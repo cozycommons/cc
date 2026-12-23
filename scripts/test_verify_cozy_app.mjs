@@ -19,22 +19,22 @@ const memberId = '11111111-1111-4111-8111-111111111111';
 test('CLI defaults to empty state and the mobile viewport, leaving identity to the manifest', () => {
   assert.deepEqual(parseArgs(['ping']), {
     slug: 'ping', state: 'empty', role: undefined, viewport: { width: 390, height: 844 },
-    out: undefined, interactive: false, skipBuild: false,
+    browser: 'chromium', out: undefined, interactive: false, skipBuild: false,
   });
   assert.deepEqual(parseArgs([
-    'workout', '--state', 'seeded', '--role', 'owner', '--viewport', '1440x900',
+    'workout', '--state', 'seeded', '--role', 'owner', '--viewport', '1440x900', '--browser', 'webkit',
     '--out', '/tmp/cozy-evidence', '--interactive', '--skip-build',
   ]), {
     slug: 'workout', state: 'seeded', role: 'owner', viewport: { width: 1440, height: 900 },
-    out: '/tmp/cozy-evidence', interactive: true, skipBuild: true,
+    browser: 'webkit', out: '/tmp/cozy-evidence', interactive: true, skipBuild: true,
   });
 });
 
 test('CLI rejects invalid and ambiguous input', () => {
   for (const args of [
     [], ['../workout'], ['ping', 'workout'], ['ping', '--state', 'demo'], ['ping', '--role', 'admin'],
-    ['ping', '--viewport', '0x844'], ['ping', '--viewport', 'oops'], ['ping', '--out', ''],
-    ['ping', '--state'], ['ping', '--unknown'],
+    ['ping', '--browser', 'firefox'], ['ping', '--viewport', '0x844'], ['ping', '--viewport', 'oops'],
+    ['ping', '--out', ''], ['ping', '--state'], ['ping', '--unknown'],
   ]) assert.throws(() => parseArgs(args), JSON.stringify(args));
 });
 
@@ -148,6 +148,16 @@ test('expected errors require an observed method, origin, path and status and a 
   assert.deepEqual(diagnose([error], [consoleError], twice).missingHttpStatuses, twice);
   assert.ok(diagnosticsPassed(diagnose([error, error], [consoleError, consoleError], twice)));
   assert.ok(diagnosticsPassed(diagnose([error, error], [consoleError, consoleError], [...expected, ...expected])));
+
+  assert.equal(diagnosticsPassed({
+    ...accepted,
+    overlays: { count: 1, hasIssues: true, issues: [{ kind: 'stretched-overlay-button' }] },
+  }), false);
+  assert.equal(diagnosticsPassed({
+    ...accepted,
+    overlays: { count: 0, hasIssues: false, issues: [] },
+    overlayIssues: [{ capture: 'finish-modal', kind: 'stretched-overlay-button' }],
+  }), false);
 });
 
 test('WebMCP init registers executable tools per document and supports unregistering', async () => {

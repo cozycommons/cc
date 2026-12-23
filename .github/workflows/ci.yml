@@ -391,6 +391,7 @@ jobs:
           else
             npx playwright install --with-deps chromium
           fi
+          npx playwright install --with-deps webkit
           npm run typecheck
           npm test
           node --test ../../scripts/test_verify_cozy_app.mjs

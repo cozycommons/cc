@@ -112,7 +112,39 @@ export async function verify({ driver, request, sql, capture, today, userId, sta
   await page.getByRole('button', { name: 'End rest', exact: true }).waitFor();
   await capture('02-active-mobile-light');
 
+  async function assertCompactOverlay(roleName, label) {
+    const dialog = page.getByRole(roleName).first();
+    await dialog.waitFor();
+    const box = await dialog.boundingBox();
+    const viewport = page.viewportSize();
+    assert.ok(box, `${label} dialog has no bounding box`);
+    assert.ok(
+      box.height < viewport.height * 0.65,
+      `${label} height (${Math.round(box.height)}px) should stay compact in a ${viewport.height}px viewport`,
+    );
+    const buttonHeights = await dialog.locator('button').evaluateAll(elements =>
+      elements.map(el => ({ text: el.textContent?.trim(), height: Math.round(el.getBoundingClientRect().height) }))
+        .filter(entry => entry.height > 0),
+    );
+    for (const button of buttonHeights) {
+      assert.ok(button.height <= 72, `${label} button "${button.text}" stretched to ${button.height}px`);
+    }
+  }
+
+  await page.locator('button[aria-label^="Options for"]').first().click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await assertCompactOverlay('alertdialog', 'Delete exercise');
+  await capture('02b-delete-exercise-modal-mobile-light');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await press('Add exercise');
+  await page.getByRole('dialog', { name: 'Add exercise' }).waitFor();
+  await capture('02c-add-exercise-modal-mobile-light');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
   await press('Review workout completion');
+  await assertCompactOverlay('alertdialog', 'Finish workout');
+  await capture('02d-finish-modal-mobile-light');
   await press('Discard workout');
   const discard = [{ ref: 'Tap again to confirm discard', action: 'press' }];
   const refusal = await webmcp.act(discard, { confirm: { expectMessage: discardMessage, accept: false } });

@@ -28,6 +28,49 @@ function withStartTimestamp(timestamps, key, startedAt) {
   return timestamps[key] ? timestamps : { ...timestamps, [key]: startedAt };
 }
 
+function hasCompletedSets(setLogs, exerciseId) {
+  return (setLogs[exerciseId] || []).some((entry) => entry.completed);
+}
+
+function withoutKeys(map, keys) {
+  let changed = false;
+  const next = { ...map };
+  for (const key of keys) {
+    if (Object.prototype.hasOwnProperty.call(next, key)) {
+      delete next[key];
+      changed = true;
+    }
+  }
+  return changed ? next : map;
+}
+
+function withoutExerciseLiftKeys(map, exerciseIds) {
+  let changed = false;
+  const next = {};
+  for (const [key, value] of Object.entries(map)) {
+    const separator = key.lastIndexOf(':');
+    const exerciseId = separator >= 0 ? key.slice(0, separator) : key;
+    if (exerciseIds.has(exerciseId)) {
+      changed = true;
+    } else {
+      next[key] = value;
+    }
+  }
+  return changed ? next : map;
+}
+
+function getGroupPendingSet(group, setLogs) {
+  if (!group) return null;
+  let next = null;
+  (group.exercises || []).forEach((exercise, exerciseIndex) => {
+    const setIndex = (setLogs[exercise.id] || []).findIndex((entry) => !entry.completed);
+    if (setIndex !== -1 && (!next || setIndex < next.setIndex)) {
+      next = { exerciseIndex, setIndex };
+    }
+  });
+  return next;
+}
+
 function generateRuntimeId(prefix) {
   return `${prefix}-${uid()}`;
 }
@@ -446,13 +489,28 @@ export function useActiveWorkout(session, { onProgress, onRestComplete } = {}) {
       const partnerHasPending = Boolean(
         exerciseIndex === 0 && partner && (setLogs[partner.id] || []).some((entry) => !entry.completed)
       );
+      const now = new Date().toISOString();
+      if (!isRestState(state) && activeExerciseId && activeExerciseId !== exerciseId) {
+        const abandonedLiftKey = `${activeExerciseId}:${round}`;
+        if (!(setLogs[activeExerciseId] || [])[round - 1]?.completed) {
+          setLiftStartedAt((prev) => withoutKeys(prev, [abandonedLiftKey]));
+        }
+        setExerciseStartedAt((prev) => {
+          const cleaned = hasCompletedSets(setLogs, activeExerciseId)
+            ? prev
+            : withoutKeys(prev, [activeExerciseId]);
+          return withStartTimestamp(cleaned, exerciseId, now);
+        });
+      } else {
+        setExerciseStartedAt((prev) => withStartTimestamp(prev, exerciseId, now));
+      }
       setFinished(false);
       setFinishedAt(null);
       setGroupIndex(selectedGroupIndex);
       setRound(idx + 1);
       beginRest(partnerHasPending ? WORKOUT_STATE.INTER_EXERCISE_REST : WORKOUT_STATE.BETWEEN_ROUND_REST);
     },
-    [setLogs, groups, beginRest]
+    [setLogs, groups, state, activeExerciseId, round, beginRest]
   );
 
   // ---- manually skip the current exercise's active set ----
@@ -501,8 +559,12 @@ export function useActiveWorkout(session, { onProgress, onRestComplete } = {}) {
     } else {
       const nextRound = next.setIndex + 1;
       const nextExerciseId = groups[next.groupIndex].exercises[next.exerciseIndex].id;
-      setExerciseStartedAt((prev) => withStartTimestamp(prev, nextExerciseId, endedAtIso));
-      setLiftStartedAt((prev) => withStartTimestamp(prev, `${nextExerciseId}:${nextRound}`, endedAtIso));
+      setExerciseStartedAt((prev) => (
+        hasCompletedSets(setLogs, nextExerciseId)
+          ? withStartTimestamp(prev, nextExerciseId, endedAtIso)
+          : { ...prev, [nextExerciseId]: endedAtIso }
+      ));
+      setLiftStartedAt((prev) => ({ ...prev, [`${nextExerciseId}:${nextRound}`]: endedAtIso }));
       setGroupIndex(next.groupIndex);
       setRound(nextRound);
       setState(next.exerciseIndex === 0 ? WORKOUT_STATE.DOING_A1 : WORKOUT_STATE.DOING_A2);
@@ -636,42 +698,55 @@ export function useActiveWorkout(session, { onProgress, onRestComplete } = {}) {
   }, [onProgress, groups, groupIndex, activeExerciseId, currentGroup, blocks, blockIndex, round, state, setLogs, startedAt, restStartedAt, exerciseStartedAt, liftStartedAt]);
 
   const deleteGroup = useCallback((index) => {
+    if (index < 0 || index >= groups.length) return;
     const removedGroup = groups[index];
     const removedIds = new Set((removedGroup?.exercises || []).map((ex) => ex.id));
-
-    setGroups((prev) => {
-      if (index < 0 || index >= prev.length) return prev;
-      const next = prev.filter((_, i) => i !== index);
-      setGroupIndex((currentIndex) => {
-        const wasCurrent = currentIndex === index;
-        let nextIndex;
-        if (wasCurrent) {
-          nextIndex = Math.min(index, Math.max(0, next.length - 1));
-        } else if (currentIndex > index) {
-          nextIndex = currentIndex - 1;
-        } else {
-          nextIndex = currentIndex;
-        }
-
-        if (wasCurrent) {
-          setRound(1);
-          setState(WORKOUT_STATE.DOING_A1);
-          setRestStartedAt(null);
-        }
-        return nextIndex;
-      });
-
-      return next;
+    const nextGroups = groups.filter((_, i) => i !== index);
+    const nextSetLogs = { ...setLogs };
+    removedIds.forEach((id) => {
+      delete nextSetLogs[id];
     });
 
-    setSetLogs((prev) => {
-      const next = { ...prev };
-      removedIds.forEach((id) => {
-        delete next[id];
-      });
-      return next;
-    });
-  }, [groups]);
+    setGroups(nextGroups);
+    setSetLogs(nextSetLogs);
+
+    if (groupIndex === index) {
+      const fallbackIndex = Math.min(index, Math.max(0, nextGroups.length - 1));
+      const pending = nextGroups.length ? getNextPendingSet(nextGroups, nextSetLogs, fallbackIndex) : null;
+      const now = new Date().toISOString();
+      if (pending) {
+        const nextExerciseId = nextGroups[pending.groupIndex].exercises[pending.exerciseIndex].id;
+        const nextRound = pending.setIndex + 1;
+        setLiftStartedAt((prev) => ({
+          ...withoutExerciseLiftKeys(prev, removedIds),
+          [`${nextExerciseId}:${nextRound}`]: now,
+        }));
+        setExerciseStartedAt((prev) => {
+          const cleaned = withoutKeys(prev, removedIds);
+          return hasCompletedSets(nextSetLogs, nextExerciseId)
+            ? withStartTimestamp(cleaned, nextExerciseId, now)
+            : { ...cleaned, [nextExerciseId]: now };
+        });
+        setGroupIndex(pending.groupIndex);
+        setRound(nextRound);
+        setState(pending.exerciseIndex === 1 ? WORKOUT_STATE.DOING_A2 : WORKOUT_STATE.DOING_A1);
+      } else {
+        setLiftStartedAt((prev) => withoutExerciseLiftKeys(prev, removedIds));
+        setExerciseStartedAt((prev) => withoutKeys(prev, removedIds));
+        setGroupIndex(fallbackIndex);
+        setRound(1);
+        setState(WORKOUT_STATE.DOING_A1);
+      }
+      setRestStartedAt(null);
+      return;
+    }
+
+    setLiftStartedAt((prev) => withoutExerciseLiftKeys(prev, removedIds));
+    setExerciseStartedAt((prev) => withoutKeys(prev, removedIds));
+    if (groupIndex > index) {
+      setGroupIndex(groupIndex - 1);
+    }
+  }, [groups, setLogs, groupIndex]);
 
   const splitGroup = useCallback((index) => {
     const updated = splitSupersetGroup(groups, index);
@@ -700,22 +775,51 @@ export function useActiveWorkout(session, { onProgress, onRestComplete } = {}) {
     [reordered[index], reordered[nextIndex]] = [reordered[nextIndex], reordered[index]];
     setGroups(reordered);
 
-    const touchesFirst = index === 0 || nextIndex === 0;
-    if (!touchesFirst) {
-      setGroupIndex((currentIndex) => {
-        if (currentIndex === index) return nextIndex;
-        if (currentIndex === nextIndex) return index;
-        return currentIndex;
-      });
+    if (isRestState(state)) {
+      if (groupIndex === index) setGroupIndex(nextIndex);
+      else if (groupIndex === nextIndex) setGroupIndex(index);
       return;
     }
 
-    const pending = getNextPendingSet(reordered, setLogs, 0);
-    setGroupIndex(pending?.groupIndex ?? 0);
-    setRound((pending?.setIndex ?? 0) + 1);
-    setState(pending?.exerciseIndex === 1 ? WORKOUT_STATE.DOING_A2 : WORKOUT_STATE.DOING_A1);
-    setRestStartedAt(null);
-  }, [groups, setLogs]);
+    if (groupIndex !== index && groupIndex !== nextIndex) return;
+
+    const earlier = Math.min(index, nextIndex);
+    const later = Math.max(index, nextIndex);
+    if (groupIndex === later) {
+      setGroupIndex(earlier);
+      return;
+    }
+
+    const promotedPending = getGroupPendingSet(reordered[earlier], setLogs);
+    if (!promotedPending) {
+      setGroupIndex(later);
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextExerciseId = reordered[earlier].exercises[promotedPending.exerciseIndex].id;
+    const nextRound = promotedPending.setIndex + 1;
+    const abandonedLiftKey = activeExerciseId && !(setLogs[activeExerciseId] || [])[round - 1]?.completed
+      ? `${activeExerciseId}:${round}`
+      : null;
+
+    setLiftStartedAt((prev) => ({
+      ...(abandonedLiftKey ? withoutKeys(prev, [abandonedLiftKey]) : prev),
+      [`${nextExerciseId}:${nextRound}`]: now,
+    }));
+    setExerciseStartedAt((prev) => {
+      const cleaned = activeExerciseId && !hasCompletedSets(setLogs, activeExerciseId)
+        ? withoutKeys(prev, [activeExerciseId])
+        : prev;
+      return hasCompletedSets(setLogs, nextExerciseId)
+        ? withStartTimestamp(cleaned, nextExerciseId, now)
+        : { ...cleaned, [nextExerciseId]: now };
+    });
+
+    setGroupIndex(earlier);
+    setRound(nextRound);
+    setState(promotedPending.exerciseIndex === 1 ? WORKOUT_STATE.DOING_A2 : WORKOUT_STATE.DOING_A1);
+  }, [groups, state, groupIndex, setLogs, activeExerciseId, round]);
 
   return {
     // State
