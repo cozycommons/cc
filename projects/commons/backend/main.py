@@ -43,7 +43,7 @@ from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
-from service_health import router as health_router
+from service_health import readiness_client, router as health_router
 from trips.routes import router as trips_router
 from bikes.routes import router as bikes_router
 from sousvide.routes import router as sousvide_router
@@ -124,7 +124,7 @@ _cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=c
 app.state.supabase: Client = _cached_supabase
 app.state.supabase_admin: Client = _cached_supabase
 app.state.analytics_supabase: Client = _service_supabase
-app.state.readiness_supabase: Client = _service_supabase
+app.state.readiness_supabase: Client = readiness_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.trips_supabase: Client = _service_supabase
 app.state.floor_planner_supabase: Client = _service_supabase
 # Partiful, Maple, and Spotify credential/token reads must never be cached so

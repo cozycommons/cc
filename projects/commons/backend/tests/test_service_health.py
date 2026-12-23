@@ -93,6 +93,11 @@ def test_ready_fails_when_database_is_unavailable():
     }
 
 
+def test_readiness_client_drops_a_stalled_connection_with_the_probe():
+    client = service_health.readiness_client("http://127.0.0.1:1", "sb_publishable_ci_placeholder")
+    assert client.postgrest.session.timeout.read == service_health._READINESS_TIMEOUT_SECONDS
+
+
 def test_ready_has_a_bounded_timeout(monkeypatch):
     monkeypatch.setattr(service_health, "_READINESS_TIMEOUT_SECONDS", 0.001)
     monkeypatch.setattr(service_health, "_check_required_schema", lambda _client: sleep(0.05))
