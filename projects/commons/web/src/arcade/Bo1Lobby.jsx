@@ -128,7 +128,7 @@ function loadSavedClientUrl() {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, name = '', fridge = null, apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -156,6 +156,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     hash.set('fridge_token', fridge.token);
     hash.set('web_game_url', fridge.game_url);
     if (name) hash.set('name', name);
+    if (profileToken && target.origin === new URL(apiOrigin || window.location.origin).origin) hash.set('profile_token', profileToken);
     if (fridge.update_url) hash.set('web_update_url', fridge.update_url);
     target.hash = hash.toString();
   }
@@ -199,7 +200,7 @@ const HOW_TO_PLAY = {
     <>The match starts by itself. The first one may pause while the map downloads.</>,
     <>Click the game, then choose a class with the arrow keys and <strong>Space</strong>.</>,
     <>Kills earn XP. New ranks unlock weapons, perks and killstreaks.</>,
-    <>The next match starts 30 seconds after one ends. To change your setup, open <strong>Classes and killstreaks</strong>. Your rank is saved in this browser.</>,
+    <>The next match starts 30 seconds after one ends. To change your setup, open <strong>Classes and killstreaks</strong>. Your rank is saved to your account.</>,
   ],
   zm: [
     <>Press <strong>Play Zombies</strong>. The game takes about a minute to start.</>,
@@ -489,8 +490,12 @@ export default function Bo1Lobby({
     setError('');
     setLaunching(true);
     let current;
+    let profile;
     try {
-      current = await request(roomPath());
+      [current, profile] = await Promise.all([
+        request(roomPath()),
+        room.settings.mode === 'mp' ? request('web-profiles/bo1/token', 'POST').catch(() => null) : null,
+      ]);
     } catch (err) {
       setLaunching(false);
       if (ROOM_LOST.has(err.status)) loseRoom(err);
@@ -507,6 +512,7 @@ export default function Bo1Lobby({
       players: current.members?.length || 1,
       name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
       fridge: current.fridge || null,
+      profileToken: profile?.token || '',
       apiOrigin: api,
     });
     if (!target) {

@@ -1,9 +1,12 @@
 const PROGRESS_KEY = 'cozy-bo1-progress';
+const PROGRESS_FILE = 'save/progress.bin';
+const PROFILE_URL = '/arcade/bo1/profile';
 const STEP_MS = 250;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
 const RETRY_CHECKS = 3;
 const NEXT_MATCH_CHECKS = 10;
+const UPLOAD_CHECKS = 10;
 const CONNECTING = 3;
 const IN_MATCH = 10;
 const MAX_PLAYERS = 18;
@@ -81,19 +84,71 @@ export function hostCommands(match) {
   ];
 }
 
-export function readProgress(storage) {
+export function readProgress(storage, key = PROGRESS_KEY) {
   try {
-    const text = atob(storage.getItem(PROGRESS_KEY) || '');
+    const text = atob(storage.getItem(key) || '');
     return Uint8Array.from(text, (c) => c.charCodeAt(0));
   } catch {
     return new Uint8Array(0);
   }
 }
 
-export function writeProgress(storage, bytes) {
+export function writeProgress(storage, bytes, key = PROGRESS_KEY) {
   let text = '';
   for (const byte of bytes) text += String.fromCharCode(byte);
-  storage.setItem(PROGRESS_KEY, btoa(text));
+  storage.setItem(key, btoa(text));
+}
+
+// The browser copy is newer only while it still carries the account's revision. Otherwise another device played since.
+export async function openProgress({ storage, token = '', say = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
+  const headers = { 'x-profile-token': token };
+  let key = PROGRESS_KEY;
+  let rev = null;
+  let uploaded = '';
+  let busy = false;
+  if (token) {
+    try {
+      const reply = await request({ headers });
+      if (!reply.ok) throw new Error(`profile ${reply.status}`);
+      const saved = await reply.json();
+      key = `${PROGRESS_KEY}:${saved.user_key}`;
+      rev = saved.rev;
+      uploaded = saved.files?.[PROGRESS_FILE] || '';
+      if (uploaded && storage.getItem(`${key}:rev`) !== String(rev)) storage.setItem(key, uploaded);
+      storage.setItem(`${key}:rev`, String(rev));
+    } catch {
+      say('could not reach your account, so this rank stays in this browser');
+    }
+  }
+  return {
+    read: () => readProgress(storage, key),
+    write: (bytes) => writeProgress(storage, bytes, key),
+    async upload(keepalive = false) {
+      const text = storage.getItem(key) || '';
+      if (rev === null || busy || text === uploaded) return;
+      busy = true;
+      try {
+        const reply = await request({
+          method: 'PUT',
+          keepalive,
+          headers: { ...headers, 'content-type': 'application/json' },
+          body: JSON.stringify({ base_rev: rev, files: { [PROGRESS_FILE]: text } }),
+        });
+        if (reply.status === 409) {
+          rev = null;
+          say('you are also playing on another device, so rank from here will not be saved to your account');
+        } else if (reply.ok) {
+          rev = (await reply.json()).rev;
+          uploaded = text;
+          storage.setItem(`${key}:rev`, String(rev));
+        }
+      } catch {
+        return;
+      } finally {
+        busy = false;
+      }
+    },
+  };
 }
 
 export function supportsMatches(game) {
@@ -102,21 +157,21 @@ export function supportsMatches(game) {
 
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
-export async function runMatch(game, match, { storage, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, say = () => {}, sleep = pause, running = () => true }) {
   const run = (line) => {
     for (const char of line) game._rex_bo1_cmd_char(char.charCodeAt(0));
     game._rex_bo1_cmd_char(0);
   };
 
   const size = game._rex_bo1_progress_size();
-  const saved = readProgress(storage);
+  const saved = progress.read();
   if (saved.length === size) saved.forEach((byte, i) => game._rex_bo1_progress_put(i, byte));
   game._rex_bo1_progress_begin();
   let version = 0;
   const save = () => {
     const now = game._rex_bo1_progress_version();
     if (now === version) return;
-    writeProgress(storage, Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i)));
+    progress.write(Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i)));
     version = now;
   };
   for (let waited = 0; waited < LOAD_WAIT_MS && !game._rex_bo1_progress_version(); waited += STEP_MS) await sleep(STEP_MS);
@@ -137,9 +192,12 @@ export async function runMatch(game, match, { storage, say = () => {}, sleep = p
 
   let playing = false;
   let idle = 0;
+  let checks = 0;
   while (running()) {
     await sleep(CHECK_MS);
     save();
+    checks += 1;
+    if (checks % UPLOAD_CHECKS === 0) progress.upload();
     if (match.kind === 'classes') continue;
     const state = game._rex_bo1_client_state();
     if (state >= CONNECTING) {

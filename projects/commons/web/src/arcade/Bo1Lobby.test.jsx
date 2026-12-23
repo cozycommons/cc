@@ -145,6 +145,16 @@ describe('Bo1Lobby', () => {
     expect(new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm' })).searchParams.has('match')).toBe(false);
   });
 
+  it('gives the account token only to the game page on the Commons API', () => {
+    const launch = {
+      roomCode: 'mp-1', wsUrl: 'wss://x', mode: 'mp', profileToken: 'wp.secret', apiOrigin: 'https://api.example.test',
+      fridge: { token: 'bf.x', game_url: '/arcade/bo1/fridge/game/' },
+    };
+    expect(buildBo1LaunchUrl('/arcade/bo1/web/', launch)).toContain('profile_token=wp.secret');
+    expect(new URL(buildBo1LaunchUrl('/arcade/bo1/web/', launch)).search).not.toContain('wp.secret');
+    expect(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', launch)).not.toContain('wp.secret');
+  });
+
   it('switches between Zombies (max 4) and Multiplayer (max 18), shows the Fridge copy is ready, and creates a room', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  botTeams, hostCommands, matchFromParams, readProgress, runMatch, supportsMatches, writeProgress,
+  botTeams, hostCommands, matchFromParams, openProgress, readProgress, runMatch, supportsMatches, writeProgress,
 } from '../../../backend/arcade/bo1_web/match.mjs';
 
 const params = (text) => matchFromParams(new URLSearchParams(text));
@@ -61,7 +61,7 @@ describe('Black Ops match start', () => {
     writeProgress(storage, Uint8Array.from([1, 2, 200, 4]));
     const game = fakeGame();
     const sleep = vi.fn(async () => { if (game.version === 1) { game.block[2] = 201; game.version = 2; } });
-    await runMatch(game, params('mode=mp&match=host'), { storage, sleep, running: forChecks(1) });
+    await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage }), sleep, running: forChecks(1) });
     expect([...readProgress(storage)]).toEqual([1, 2, 201, 4]);
   });
 
@@ -69,12 +69,12 @@ describe('Black Ops match start', () => {
     const storage = memoryStorage();
     writeProgress(storage, Uint8Array.from([9, 9]));
     const game = fakeGame();
-    await runMatch(game, params('mode=mp&match=host'), { storage, sleep: async () => {}, running: forChecks(0) });
+    await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage }), sleep: async () => {}, running: forChecks(0) });
     expect(game.block).toEqual([0, 0, 0, 0]);
   });
 
   it('looks for the host again until the guest is in, and once more after the match', async () => {
-    const options = { storage: memoryStorage(), sleep: async () => {} };
+    const options = { progress: await openProgress({ storage: memoryStorage() }), sleep: async () => {} };
     const waiting = fakeGame({ states: [0] });
     await runMatch(waiting, params('mode=mp&match=join'), { ...options, running: forChecks(6) });
     expect(waiting.joins).toBe(3);
@@ -88,7 +88,7 @@ describe('Black Ops match start', () => {
   });
 
   it('starts the next match after a break, but leaves a slow first load alone', async () => {
-    const options = { storage: memoryStorage(), sleep: async () => {} };
+    const options = { progress: await openProgress({ storage: memoryStorage() }), sleep: async () => {} };
     const starts = (game) => game.ran.filter((line) => line.startsWith('map ')).length;
     const loading = fakeGame({ states: [0] });
     await runMatch(loading, params('mode=mp&match=host'), { ...options, running: forChecks(40) });
@@ -105,5 +105,67 @@ describe('Black Ops match start', () => {
   it('knows an older copy of the game cannot do this', () => {
     expect(supportsMatches({})).toBe(false);
     expect(supportsMatches(fakeGame())).toBe(true);
+  });
+
+  function fakeAccount() {
+    const account = { rev: 0, files: {} };
+    const request = vi.fn(async ({ method, body }) => {
+      if (method !== 'PUT') return Response.json({ user_key: 'abc', ...account });
+      const sent = JSON.parse(body);
+      if (sent.base_rev !== account.rev) return Response.json({ error: 'conflict' }, { status: 409 });
+      account.rev += 1;
+      account.files = sent.files;
+      return Response.json({ rev: account.rev });
+    });
+    return { account, request };
+  }
+
+  it('carries rank to another device through the account, and back', async () => {
+    const { request } = fakeAccount();
+    const [home, laptop] = [memoryStorage(), memoryStorage()];
+    const open = (storage) => openProgress({ storage, token: 'wp.x', request });
+
+    const first = await open(home);
+    first.write(Uint8Array.from([1]));
+    await first.upload();
+    const second = await open(laptop);
+    expect([...second.read()]).toEqual([1]);
+    second.write(Uint8Array.from([2]));
+    await second.upload();
+    expect([...(await open(home)).read()]).toEqual([2]);
+  });
+
+  it('keeps browser progress that never reached the account, and uploads it later', async () => {
+    const { account, request } = fakeAccount();
+    const storage = memoryStorage();
+    (await openProgress({ storage, token: 'wp.x', request })).write(Uint8Array.from([7]));
+    const next = await openProgress({ storage, token: 'wp.x', request });
+    expect([...next.read()]).toEqual([7]);
+    await next.upload();
+    expect(account.rev).toBe(1);
+    await next.upload();
+    expect(account.rev).toBe(1);
+  });
+
+  it('does not overwrite the account when two devices play at once', async () => {
+    const { account, request } = fakeAccount();
+    const say = vi.fn();
+    const one = await openProgress({ storage: memoryStorage(), token: 'wp.x', request });
+    const two = await openProgress({ storage: memoryStorage(), token: 'wp.x', request, say });
+    one.write(Uint8Array.from([1]));
+    two.write(Uint8Array.from([2]));
+    await one.upload();
+    await two.upload();
+    expect(atob(account.files['save/progress.bin'])).toBe('\u0001');
+    expect(say).toHaveBeenCalledOnce();
+  });
+
+  it('still plays when the account cannot be reached', async () => {
+    const say = vi.fn();
+    const progress = await openProgress({ storage: memoryStorage(), token: 'wp.x', say, request: async () => { throw new Error('offline'); } });
+    progress.write(Uint8Array.from([3]));
+    await progress.upload();
+    expect([...progress.read()]).toEqual([3]);
+    expect(say).toHaveBeenCalledOnce();
   });
 });

@@ -200,6 +200,7 @@
     var hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
     var paramOf = function(key) { return hashParams.get(key) || params.get(key) || ''; };
     var fridgeToken = hashParams.get('fridge_token') || '';
+    var profileToken = hashParams.get('profile_token') || '';
     if (fridgeToken) {
       try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
     }
@@ -1236,7 +1237,10 @@
         appendLog('[cozy] this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
         return;
       }
-      await matches.runMatch(Module, match, { storage: localStorage, say: function(text) { appendLog('[cozy] ' + text); setStatus(text, 'running'); } });
+      var say = function(text) { appendLog('[cozy] ' + text); setStatus(text, 'running'); };
+      var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
+      window.addEventListener('pagehide', function() { progress.upload(true); });
+      await matches.runMatch(Module, match, { progress: progress, say: say });
     }
 
     async function start() {

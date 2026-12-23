@@ -722,7 +722,10 @@ menus:
 - **Classes and killstreaks** opens the game's class editor without a match.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
-`localStorage` (`cozy-bo1-progress`), so they stay in one browser and do not follow the Cozy account.
+`localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
+`GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
+If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
+save wins and the other says that its rank is not being saved.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
