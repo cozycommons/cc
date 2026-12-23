@@ -172,7 +172,7 @@ it('clears Analytics and unregisters the page agent when a chart refresh is forb
   expect(screen.queryByRole('region', { name: 'Analytics' })).not.toBeInTheDocument();
   expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
   expect(screen.queryByText('[{"users":12}]')).not.toBeInTheDocument();
-  expect(unregister).toHaveBeenCalledOnce();
+  await waitFor(() => expect(unregister).toHaveBeenCalledOnce());
 });
 
 it('switches to signed out when the catalog fails after a local queries error', async () => {

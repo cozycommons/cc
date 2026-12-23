@@ -3,33 +3,12 @@ import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import MultiplayerLobbies from './MultiplayerLobbies.jsx';
 import LauncherPage from './LauncherPage.jsx';
 import { FPS_CONTROLS_STORAGE_KEY } from './fpsControls.js';
 
-describe('Cozy Arcade dedicated pages (/arcade/lobbies and /arcade/launcher)', () => {
+describe('Cozy Launcher page', () => {
   beforeEach(() => {
     window.localStorage.clear();
-  });
-
-  it('renders Cozy Launcher Games, Play in Browser, and Friends Servers on /arcade/lobbies', () => {
-    render(
-      <MemoryRouter initialEntries={['/arcade/lobbies']}>
-        <MultiplayerLobbies />
-      </MemoryRouter>,
-    );
-
-    const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
-    expect(within(nav).getByRole('link', { name: 'Multiplayer' }).getAttribute('aria-current')).toBe('page');
-
-    expect(screen.getByRole('link', { name: 'MWR' }).getAttribute('href')).toBe('/arcade/h1');
-    expect(screen.getByRole('link', { name: 'Halo: Combat Evolved (OpenCE)' }).getAttribute('href')).toBe('/arcade/halo');
-    expect(screen.getByRole('link', { name: 'Star Wars: Battlefront (OpenBF)' }).getAttribute('href')).toBe(
-      '/arcade/openbf',
-    );
-    expect(screen.getByRole('link', { name: 'Call of Duty: Modern Warfare 3' }).getAttribute('href')).toBe('/arcade/mw3');
-    expect(screen.getByRole('link', { name: 'Minecraft Beta 1.7.3' }).getAttribute('href')).toBe('/arcade/minecraft');
-    expect(screen.getByRole('link', { name: 'Set up Cozy Launcher' }).getAttribute('href')).toBe('/arcade/launcher');
   });
 
   it('switches OS setup commands and persists shared FPS controls on /arcade/launcher', () => {

@@ -9,36 +9,6 @@
   padding-bottom: 48px;
 }
 
-.openbf-lobby-page {
-  background:
-    radial-gradient(ellipse 80% 50% at 78% -8%, rgba(255, 170, 70, 0.2), transparent 62%),
-    radial-gradient(ellipse 58% 45% at 10% 14%, rgba(111, 216, 255, 0.12), transparent 58%),
-    linear-gradient(150deg, #0a1224, #050a16 68%, #0b1224);
-}
-.openbf-lobby-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #ffe2a3, #ffc861 45%, #8a4d12 100%);
-  box-shadow: 0 0 0 2px rgba(255, 200, 97, 0.25), 0 0 18px rgba(255, 200, 97, 0.35);
-  flex: none;
-}
-.openbf-lobby-page .halo-hero h1 {
-  background: linear-gradient(#fff5dc 15%, #ffc861 62%, #d9872b);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.openbf-lobby-page .halo-btn-primary {
-  color: #1a1205;
-  border-color: #ffe29f;
-  background: linear-gradient(180deg, #ffe0a0, #ffc861 58%, #d9922d);
-  box-shadow: inset 0 1px rgba(255, 255, 255, 0.6), 0 6px 22px rgba(255, 180, 70, 0.32);
-}
-.openbf-lobby-page .halo-card-live {
-  border-color: rgba(255, 200, 97, 0.42);
-}
-
 .halo-lobby-bar {
   position: sticky;
   top: 0;
@@ -68,23 +38,6 @@
   gap: 11px;
   font-weight: 700;
   font-size: 16px;
-}
-
-.halo-lobby-ring {
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  border: 2.5px solid #4be3ff;
-  box-shadow: 0 0 12px rgba(75, 227, 255, 0.5), inset 0 0 8px rgba(75, 227, 255, 0.3);
-  position: relative;
-  flex: none;
-}
-.halo-lobby-ring::after {
-  content: "";
-  position: absolute;
-  inset: 5px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 207, 112, 0.78);
 }
 
 .halo-lobby-actions {
@@ -318,65 +271,4 @@
   outline: 2px solid #4be3ff;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(75, 227, 255, 0.28);
-}
-
-.halo-couch-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-  padding: 11px 14px;
-  border-radius: 12px;
-  border: 1px solid rgba(75, 227, 255, 0.26);
-  background: rgba(8, 19, 34, 0.82);
-}
-
-.halo-couch-pads {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
-.halo-pad-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #032030;
-  background: linear-gradient(180deg, #8df0ff, #54d4f2);
-}
-
-.halo-pad-chip.empty {
-  color: #9eb6cf;
-  background: rgba(136, 189, 235, 0.08);
-  border: 1px dashed rgba(136, 189, 235, 0.25);
-  font-weight: 500;
-}
-
-.halo-couch-controls {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.halo-couch-controls label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #cbe2f8;
-}
-
-.halo-couch-controls .halo-select {
-  width: auto;
-  padding: 5px 9px;
-  font-size: 12.5px;
 }

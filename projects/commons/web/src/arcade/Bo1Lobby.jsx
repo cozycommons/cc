@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmente
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
@@ -14,7 +15,7 @@ import {
   hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
-import { points, rankOf, readProgress, withProgress } from './bo1Progress.js';
+import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
@@ -474,6 +475,7 @@ export default function Bo1Lobby({
       }
       if (current.is_host && !classes) await request(roomPath(id, '/start'), 'POST').catch(() => {});
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
+      rememberGame('bo1');
       navigateTo(target);
       setTimeout(() => setLaunching(false), 5000);
     } catch (err) {

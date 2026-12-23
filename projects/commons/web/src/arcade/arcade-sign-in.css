@@ -25,8 +25,6 @@
 .arcade-account-slot .cc-account-error{padding:3px 6px;border-radius:4px;background:#fff}
 .arcade-account-slot :is(a,button):focus-visible{outline:2px solid #126cb4;outline-offset:2px}
 
-.portal-gate{padding:14px 14px 0}
-.portal-gate .arcade-sign-in{margin:0}
 .arcade-sign-in{
   display:grid;justify-items:start;gap:10px;margin:0 0 14px;padding:20px 22px;
   border:1px solid #2f86c5;border-radius:10px;

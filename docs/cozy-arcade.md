@@ -13,25 +13,42 @@ leave the player. The Player Card's Sprint time is the fastest completed
 
 ## Pages
 
-Every game is reached from its card on `/arcade` or `/arcade/lobbies`. Nothing
-on an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game
-only through that game's own lobby (OpenBF maps, MWR saves).
+Every game is reached from its card on `/arcade`. Nothing on
+an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game only
+through that game's own lobby (OpenBF maps, MWR saves).
 
 | Route | Purpose | Guest | Signed in | Launch path |
 | --- | --- | --- | --- | --- |
-| `/arcade` | Home: Xbox spotlight, Classic Games, Friends Servers | Classic Flash and Tetris play as guest; spotlight shows "Sign in to play" | Adds run history, recipes, co-op rooms | Card → `/arcade?game=<id>` → Ruffle player |
+| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
-| `/arcade/lobbies` | Multiplayer index: MWR, Black Ops, Modern Warfare 3, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
+| `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
-| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
-| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
+| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
 | `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
+
+### Home page
+
+`arcade/games.js` is the one list of games. `homeShelves()` groups them by what
+it takes to start one: Play now, With friends, Always-on worlds, Needs your PC
+and Kids. Add a game there and it appears on the home page, in search and in
+Continue playing.
+
+- A catalog game (Flash, Tetris) starts from its card and leaves the player on
+  its `?game=<id>` page. Games in a `SERIES` (Boxhead, Bejeweled) share a card.
+- A game in `MATCH_PATHS` starts through its page's `?play=1`. Details opens the
+  page without starting.
+- Continue playing comes from `arcade.recent` in this browser
+  (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
+  Ops and Modern Warfare 3 add the level from the account's save.
+- Open rooms are read every 20 seconds from the four room lists while the page is
+  visible.
 
 ### Signing in
 
@@ -40,7 +57,7 @@ Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
 - `ArcadeAccount` sits at the right of every header. It names the signed-in
   account and offers Your account, Switch account and Sign out.
 - `SignInGate` is the one sign-in card. Lobbies show it in place of their rooms;
-  Multiplayer and Cozy Launcher show it above their games.
+  Cozy Launcher shows it above its games.
 - `SignInLink` opens Google directly and returns to the same page and query.
 
 Lobbies read their session through `useArcadeSession`, which treats a Dice
@@ -725,6 +742,15 @@ The proxies in front of the API keep their own settings.
 link sees the host's match and one Play button. Zombies starts on the chosen map when the
 player is alone; with friends it still uses the game's own menus.
 
+Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
+
+- **Halo** has one dedicated server, so it runs one match at a time. Play joins the running match, or creates a room and
+  starts it. In a room, the host's Play starts everyone at once and guests go in on their own. Campaign opens the picked mission
+  with `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
+- **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
+  A room starts only through Invite friends, and its host runs the match. Campaign missions come from the player's own map
+  catalog, so they stay on the game's start page.
+
 ## Black Ops matches
 
 A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
@@ -735,13 +761,17 @@ menus:
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
+Between matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and deaths, XP, unlocks and
+the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
+the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
+
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
 save wins and the other says that its rank is not being saved.
 
-The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `bo1Progress.js` holds the
+The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
 own tables and checked byte for byte against saves the game wrote after the same purchases. It changes only the fields
 a pick touches and leaves the rest of the save alone. One difference is deliberate: dropping Warlord keeps the first
@@ -749,6 +779,10 @@ attachment, where the game removes both. If the save changed since the page read
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
 would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
+
+`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
+must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes `progress.mjs` alone must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's

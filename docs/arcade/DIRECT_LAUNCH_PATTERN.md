@@ -11,16 +11,16 @@ Every `web_bundle` game in Cozy Commons Arcade (starting with **Halo: Combat Evo
 | **Game Lobby & Configurator** | `https://cozycommons.dev/arcade/{game}` (`/:code?`) | Bespoke per-game theme, Solo & Multiplayer match config (map, mode, bots, difficulty, rules), active rooms, invites, `?play=1` Quick Play routing, and a secondary `"Manage Maps / Classic Launcher"` escape hatch. |
 | **Player Overlay & Engine** | `https://play.cozycommons.dev/arcade/w/{ticket}/` | Zero-flash pre-paint direct-launch loading splash (`?play=1&...`), Cozy Fridge on-demand chunk thawing + OPFS caching, WASM/WebGPU/WebGL boot directly into the configured match, in-game pause/HUD/pointer-lock handoff, and `#launcher` fallback on error or when opened without `?play=1`. |
 
-Add every direct-launch game to `MATCH_PATHS` in `projects/commons/web/src/arcade/ModeLobby.jsx`:
+Add every direct-launch game to `MATCH_PATHS` in `projects/commons/web/src/arcade/games.js`:
 
 ```js
-const MATCH_PATHS = {
+export const MATCH_PATHS = {
   'halo-ce': '/arcade/halo?play=1',
   openbf: '/arcade/openbf?play=1',
 };
 ```
 
-Clicking **Play now** on the `/arcade` spotlight routes to `/arcade/{game}?play=1`, which either joins a live room or immediately mints a player session and redirects to `play.cozycommons.dev/arcade/w/{ticket}/?play=1&...`.
+Clicking the game's card on `/arcade` routes to `/arcade/{game}?play=1`, which either joins a live room or immediately mints a player session and redirects to `play.cozycommons.dev/arcade/w/{ticket}/?play=1&...`.
 
 ---
 
@@ -106,7 +106,7 @@ Any failure during direct launch (WebGPU/WebGL unsupported, private window block
 
 ## 8. Checklist for Adding a New Direct-Launch Game
 
-- [ ] Add `<game>: '/arcade/<slug>?play=1'` to `MATCH_PATHS` in `ModeLobby.jsx`.
+- [ ] Add `<game>: '/arcade/<slug>?play=1'` to `MATCH_PATHS` in `games.js`.
 - [ ] Add bespoke lobby route `/arcade/<slug>/:code?` handling `?play=1` Quick Play, solo direct-launch, and auto-launching waiting room members when the host starts.
 - [ ] Add `<head>` pre-paint `<prefix>-direct` script + bespoke nostalgic `#<prefix>-direct-splash` in `games/<game>/overlay/index.html` and CSS.
 - [ ] Wire Cozy Fridge on-demand thawing into `#<prefix>-direct-splash` progress.

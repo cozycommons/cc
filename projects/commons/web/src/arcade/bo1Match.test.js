@@ -113,6 +113,38 @@ describe('Black Ops match start', () => {
     expect(starts(again)).toBe(2);
   });
 
+  function fakePanel() {
+    const panel = { seen: [], skip: false };
+    return Object.assign(panel, {
+      open: (seconds) => panel.seen.push(['open', seconds]),
+      show: (before, after) => panel.seen.push(['show', before && [...before], after && [...after]]),
+      close: () => { panel.skip = false; panel.seen.push(['close']); },
+      skipped: () => panel.skip,
+    });
+  }
+
+  it('shows the match between rounds, updates it when the game saves late, and starts early on request', async () => {
+    const starts = (game) => game.ran.filter((line) => line.startsWith('map ')).length;
+    const game = fakeGame({ size: 1, states: [10, 0, 0, 0] });
+    const after = fakePanel();
+    let check = 0;
+    const running = () => {
+      check += 1;
+      if (check === 3) { game.block[0] = 7; game.version += 1; }
+      if (check === 4) after.skip = true;
+      return check <= 4;
+    };
+    const progress = await openProgress({ storage: memoryStorage() });
+    await runMatch(game, params('mode=mp&match=host'), { progress, after, sleep: async () => {}, running });
+    expect(after.seen).toEqual([['close'], ['show', [0], [0]], ['open', 30], ['show', [0], [7]], ['close']]);
+    expect(starts(game)).toBe(2);
+
+    const guest = fakeGame({ size: 1, states: [10, 0] });
+    const waiting = fakePanel();
+    await runMatch(guest, params('mode=mp&match=join'), { progress: await openProgress({ storage: memoryStorage() }), after: waiting, sleep: async () => {}, running: forChecks(8) });
+    expect(waiting.seen).toEqual([['close'], ['show', [0], [0]], ['open', null]]);
+  });
+
   it('knows an older copy of the game cannot do this', () => {
     const match = params('mode=mp&match=host');
     expect(supportsMatches({}, match)).toBe(false);

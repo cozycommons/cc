@@ -162,9 +162,10 @@ export function supportsMatches(game, match) {
   return Boolean(game?._rex_bo1_cmd_char && game._rex_bo1_progress_begin && game._rex_bo1_join_begin);
 }
 
+const NO_PANEL = { open() {}, show() {}, close() {}, skipped: () => false };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
-export async function runMatch(game, match, { progress, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, say = () => {}, sleep = pause, running = () => true }) {
   const run = (line) => {
     for (const char of line) game._rex_bo1_cmd_char(char.charCodeAt(0));
     game._rex_bo1_cmd_char(0);
@@ -180,11 +181,14 @@ export async function runMatch(game, match, { progress, say = () => {}, sleep = 
   if (saved.length === size) saved.forEach((byte, i) => game._rex_bo1_progress_put(i, byte));
   game._rex_bo1_progress_begin();
   let version = 0;
+  let latest = null;
   const save = () => {
     const now = game._rex_bo1_progress_version();
-    if (now === version) return;
-    progress.write(Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i)));
+    if (now === version) return false;
+    latest = Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i));
+    progress.write(latest);
     version = now;
+    return true;
   };
   for (let waited = 0; waited < LOAD_WAIT_MS && !game._rex_bo1_progress_version(); waited += STEP_MS) await sleep(STEP_MS);
   if (!game._rex_bo1_progress_version()) say('your rank did not load, so this match will not count');
@@ -203,23 +207,35 @@ export async function runMatch(game, match, { progress, say = () => {}, sleep = 
   else join('looking for the host');
 
   let playing = false;
+  let resting = false;
+  let before = null;
   let idle = 0;
   let checks = 0;
   while (running()) {
-    await sleep(CHECK_MS);
-    save();
+    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) await sleep(STEP_MS);
+    const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
     if (match.kind === 'classes') continue;
     const state = game._rex_bo1_client_state();
     if (state >= CONNECTING) {
       idle = 0;
+      resting = false;
+      after.close();
       if (state >= IN_MATCH && !playing) {
         playing = true;
+        before = latest;
         run('set cl_timeout 10');
         say('in the match');
       }
       continue;
+    }
+    if (playing && !resting) {
+      resting = true;
+      after.show(before, latest);
+      after.open(match.kind === 'host' ? (NEXT_MATCH_CHECKS * CHECK_MS) / 1000 : null);
+    } else if (resting && saved) {
+      after.show(before, latest);
     }
     if (match.kind === 'join') {
       if (game._rex_bo1_join_searching()) continue;
@@ -230,7 +246,9 @@ export async function runMatch(game, match, { progress, say = () => {}, sleep = 
       if (!playing) continue;
       if (idle === 0) say(`the next match starts in ${(NEXT_MATCH_CHECKS * CHECK_MS) / 1000} seconds`);
       idle += 1;
-      if (idle < NEXT_MATCH_CHECKS) continue;
+      if (idle < NEXT_MATCH_CHECKS && !after.skipped()) continue;
+      resting = false;
+      after.close();
       host();
     }
     playing = false;

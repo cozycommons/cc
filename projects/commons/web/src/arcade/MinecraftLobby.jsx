@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { ArcadeAccount, SignInGate } from './ArcadeSignIn.jsx';
 import { getUrl } from '../api';
 import SproutCompanion from './SproutCompanion';
@@ -158,6 +159,7 @@ export default function MinecraftLobby() {
     setNotice('');
     try {
       const res = await request('wake', 'POST');
+      rememberGame('minecraft-beta');
       setData((prev) => ({
         ...(prev || { me: { linked: false }, allowlist: [] }),
         server: res.server,

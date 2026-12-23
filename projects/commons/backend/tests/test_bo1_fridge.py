@@ -325,7 +325,7 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     assert b"XEX2" not in shell.content and b"IWffu100" not in shell.content
 
     # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
-    for asset in ("match.mjs", "xiso_browser.mjs", "stfs_browser.mjs"):
+    for asset in ("after.mjs", "match.mjs", "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs"):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200
         assert res.headers["content-type"].startswith("text/javascript")

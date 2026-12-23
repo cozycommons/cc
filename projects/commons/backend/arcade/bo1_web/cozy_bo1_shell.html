@@ -20,6 +20,27 @@
   .splash-sub { font: 13px ui-monospace, monospace; color: #c9bda9; }
   .splash-track { height: 5px; background: #2b1d15; overflow: hidden; }
   .splash-fill { height: 100%; width: 32%; background: #f08a24; transform: translateX(0%); }
+  #after { position: fixed; inset: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 16px; align-content: center; justify-content: center; overflow: auto; padding: 24px; background: radial-gradient(ellipse 70% 60% at 85% 0%, rgba(214, 62, 22, 0.4), transparent 70%), rgba(8, 7, 6, 0.94); color: #f1e9dc; font-size: 15px; }
+  #after[hidden] { display: none; }
+  #after p, #after h2, #after dl, #after dd { margin: 0; }
+  .after-box { display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid rgba(233, 130, 42, 0.36); background: rgba(13, 11, 9, 0.9); }
+  .after-next { max-width: 320px; text-align: center; }
+  .after-dim, #after dt, .after-rank span { color: #c9bda9; }
+  #after h2, .after-count, .after-rank strong, .after-play { font: 400 48px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+  #after h2 { color: #f7f1e6; }
+  #after dl { display: grid; gap: 8px; }
+  #after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid rgba(233, 130, 42, 0.2); }
+  #after dd { font-weight: 600; text-align: right; }
+  .after-rank { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+  .after-rank strong { display: grid; place-items: center; min-width: 64px; height: 64px; border: 2px solid #f08a24; color: #f08a24; font-size: 36px; }
+  .after-rank div { display: grid; gap: 6px; }
+  .after-rank progress { accent-color: #f08a24; }
+  .after-count:not(:empty) { font-size: 36px; color: #f7f1e6; }
+  #after button { min-height: 44px; justify-content: center; border-radius: 2px; border-color: rgba(233, 130, 42, 0.36); background: #211d19; color: #f1e9dc; font-size: 14px; }
+  #after button:hover:not(:disabled) { border-color: #f08a24; }
+  #after button:focus-visible { outline: 3px solid #f7f1e6; outline-offset: 2px; }
+  #after button[hidden] { display: none; }
+  #after .after-play { background: #f08a24; color: #14100d; font-size: 24px; }
   #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
   #banner[hidden] { display: none; }
   #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
@@ -78,6 +99,7 @@
   </div>
 </div>
 <div id="banner" role="alert" hidden></div>
+<section id="after" aria-label="After the match" hidden></section>
 <button type="button" id="corner" aria-controls="hud" title="Toggle the BO1 drawer (F9)"><span id="corner-text">BO1</span><kbd>F9</kbd></button>
 <aside id="hud" aria-label="BO1 drawer">
   <header>
@@ -1240,7 +1262,17 @@
       var say = function(text) { appendLog('[cozy] ' + text); setStatus(text, 'running'); };
       var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
       window.addEventListener('pagehide', function() { progress.upload(true); });
-      await matches.runMatch(Module, match, { progress: progress, say: say });
+      var after;
+      if (params.get('mode') === 'mp' && match.kind !== 'classes') {
+        var panel = await import('./after.mjs');
+        after = panel.createAfterPanel($('after'), {
+          onLobby: async function() {
+            await progress.upload();
+            if (lobbyUrl()) window.location.assign(lobbyUrl());
+          },
+        });
+      }
+      await matches.runMatch(Module, match, { progress: progress, after: after, say: say });
     }
 
     async function start() {

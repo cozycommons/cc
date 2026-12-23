@@ -19,6 +19,8 @@ COPY projects/commons/web/ ./
 # The app imports hosted design systems from the repository-level packages/design-system/ tree.
 # Keep that path available in the build image as new systems are added.
 COPY packages/design-system/ /repo/packages/design-system/
+# The Black Ops page and the game page share these save rules.
+COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
 
 # Browser-visible deployment configuration is supplied explicitly at build time.
 ARG VITE_API_URL

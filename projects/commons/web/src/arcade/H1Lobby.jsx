@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
@@ -444,6 +445,7 @@ export default function H1Lobby({ onLaunchUri } = {}) {
       if (typeof onLaunchUri === 'function') {
         onLaunchUri(uri);
       } else {
+        rememberGame('h1');
         window.location.assign(uri);
       }
     } catch (err) {

@@ -5,6 +5,7 @@ COPY projects/commons/web/package.json projects/commons/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --include=optional
 COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
+COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
 ARG VITE_API_URL
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_ANON_KEY

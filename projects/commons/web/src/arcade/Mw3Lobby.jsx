@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
@@ -166,6 +167,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     if (current.is_host) await request(roomPath(id, '/start'), 'POST');
     await request(roomPath(id, '/launch'), 'POST').catch(() => {});
     const me = current.members.find((m) => m.user_id === session.user.id);
+    rememberGame('mw2');
     navigateTo(buildMw3LaunchUrl(launch, current, me?.name || ''));
   });
 

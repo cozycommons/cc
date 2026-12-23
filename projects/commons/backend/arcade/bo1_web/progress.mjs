@@ -15,6 +15,12 @@ const POINTS = 288072;
 const SPENT = 288328;
 const PRESTIGE = 296360;
 const XP = 296424;
+const KILLS = 290824;
+const DEATHS = 288360;
+const WINS = 297384;
+const LOSSES = 292264;
+const TIES = 296872;
+const REPORT = { streak: 288, weapon: 881, weaponKills: 889 };
 const ANY_WEAPON_ATTACHMENTS = 297512;
 const WEAPONS = 301982;
 const WEAPON_BITS = 143;
@@ -204,15 +210,37 @@ export function rankOf(bytes) {
   };
 }
 
+const UNLOCKS = [
+  ...GUNS,
+  { label: 'Create a Class', level: CLASS_LEVEL },
+  { label: 'killstreak choice', level: STREAK_LEVEL },
+  { label: 'camo', level: CAMO_LEVEL },
+];
+
 function nextUnlock(level) {
-  const unlocks = [
-    ...GUNS,
-    { label: 'Create a Class', level: CLASS_LEVEL },
-    { label: 'killstreak choice', level: STREAK_LEVEL },
-    { label: 'camo', level: CAMO_LEVEL },
-  ].filter((item) => item.level > level);
+  const unlocks = UNLOCKS.filter((item) => item.level > level);
   const at = Math.min(...unlocks.map((item) => item.level));
   return unlocks.length ? { level: at, labels: unlocks.filter((item) => item.level === at).map((item) => item.label) } : null;
+}
+
+export function matchReport(before, after) {
+  const gained = (bit) => Math.max(0, get(after, bit, 32) - get(before, bit, 32));
+  const [from, to] = [rankOf(before), rankOf(after)];
+  const result = (gained(WINS) && 'won') || (gained(TIES) && 'tied') || (gained(LOSSES) && 'lost') || null;
+  const weapon = GUNS.find((gun) => gun.id === get(after, REPORT.weapon, 8));
+  const weaponKills = get(after, REPORT.weaponKills, 16);
+  return {
+    result,
+    kills: gained(KILLS),
+    deaths: gained(DEATHS),
+    xp: gained(XP),
+    points: gained(POINTS),
+    streak: result ? get(after, REPORT.streak, 16) : 0,
+    weapon: result && weapon && weaponKills ? { label: weapon.label, kills: weaponKills } : null,
+    before: from,
+    after: to,
+    unlocks: UNLOCKS.filter((item) => item.level > from.level && item.level <= to.level).map((item) => item.label),
+  };
 }
 
 const itemBit = (id) => ITEMS + id * ITEM_BITS;

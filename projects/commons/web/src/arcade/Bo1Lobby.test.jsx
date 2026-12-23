@@ -21,7 +21,7 @@ vi.mock('../api', () => ({
 }));
 
 import Bo1Lobby, { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
-import { readProgress } from './bo1Progress.js';
+import { readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const META = {
