@@ -732,7 +732,7 @@ The proxies in front of the API keep their own settings.
 ## One-click Play
 
 `/arcade/bo1` and `/arcade/mw3` open on a Play tab with the last map, mode and bots (kept in `localStorage` as
-`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer). **Play** needs no separate room step:
+`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
 
 1. `hostRoom` in `web/src/arcade/codLobby.jsx` looks for a room the player already hosts and `PATCH`es its settings.
    Otherwise it creates one. The API allows one hosted room per player.
@@ -740,8 +740,9 @@ The proxies in front of the API keep their own settings.
    (`/launch`) and opens the game.
 
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
-link sees the host's match and one Play button. Zombies starts on the chosen map at once when the
-player is alone. With friends it opens a co-op room and starts when everyone who was in the lobby is in.
+link sees the host's match and one Play button. On `/arcade/bo1`, Play starts Zombies solo on the chosen map at once
+unless someone is already in the player's room. From a room page it opens a co-op room, also for a host who is still
+alone there, and starts when everyone who was in the lobby is in.
 
 Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
 
@@ -765,13 +766,28 @@ menus:
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
-Zombies co-op uses the same page code with the game's own System Link lobby, because a running Zombies game cannot be
-joined. The lobby outlives a finished game, so the next one starts 15 seconds later with whoever is still there. After
-4 minutes the host starts without anyone missing. Until frames flow steadily the game waits 60 seconds before it drops a
+Zombies co-op uses the same page code with the game's own System Link lobby. The lobby outlives a finished game, so the
+next one starts 15 seconds later, or on **Play again**, with whoever is still there. After 4 minutes the host starts
+without anyone missing.
+
+A friend who comes late joins the running game if the `bo1zm` build can take them in: `rex_bo1_late_join` answers 1 once
+its script patches fit the map, and the host's page then sets `party_joinInProgressAllowed`. The friend spectates and
+spawns beside a teammate when the round ends, as a player who died does. The host then also waits one minute instead of
+four. With an older build, or in Dead Ops Arcade, the friend's page says to wait for the next game. A solo game is not in
+the list of open rooms, and its invite link says that nobody can join.
+
+`zombies.mjs` reads the round and every player's points, kills, headshots, downs and revives from the game's own
+snapshot, which is the same on the host, on a guest and alone. Two readings must agree before a change counts. It saves
+through `/arcade/cozy-match.mjs` at each new round and at the end, under one match, so a closed tab keeps its rounds.
+Best rounds come from `best_by_map`; a game joined late is saved but never counts as a best round. The end panel is the
+shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
+pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
+
+Until frames flow steadily the game waits 60 seconds before it drops a
 silent connection, since the first frame of a map can take over 20 seconds.
 
-Between matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and deaths, XP, unlocks and
-the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
+Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
+deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
 the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
@@ -801,6 +817,10 @@ own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds toget
 translate while you play. The page fetches the pack once per `shaderPackVersion` and starts without it after 12 seconds.
 The engine checks every entry and skips the ones it cannot use. Packs come from the player's game files, so they stay in
 Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+
+Mouse sensitivity uses Counter-Strike's numbers: at 1.0, one mouse count turns the view 0.022 degrees from the hip. The
+page accepts `cs_sens` (0.05 to 10) in its address or hash. A change made in the game's own settings stays until the
+lobby sends a different number. The engine's 1.0 is five times faster, so the page divides by five.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
@@ -870,7 +890,7 @@ canvas has no focus must let go of held keys itself.
 ## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
-and host grace, with its own settings (map, mode, 0 to 10 bots) and limits (`MW3_MAX_ROOMS`, default 8, and
+and host grace, with its own settings (map, mode, 0 to 10 bots, easy, normal or hard bots) and limits (`MW3_MAX_ROOMS`, default 8, and
 `MW3_MAX_PLAYERS`, default 8). Room codes start with `mw3-`, which is how `/arcade/relay/{code}` picks the hub.
 
 **Play** opens the `mw2` web bundle with the settings in the query and the relay seat in the hash. The host's page runs
@@ -879,6 +899,10 @@ file crosses the relay. XP and unlocks save through the bundle's `profile` route
 
 The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
 `POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
+
+`GET /arcade/mw3/meta` lists Dome, Seatown and Hardhat for everyone, and each Modern Warfare 2 map whose `mp_*.ff` is in
+one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
+keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.

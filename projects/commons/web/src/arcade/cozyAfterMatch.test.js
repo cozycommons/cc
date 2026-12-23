@@ -30,6 +30,8 @@ it('says whether the match was saved', () => {
   expect(panel().textContent).toContain('Saved to your profile');
   after.show({}, { saved: { refused: 'Invalid match result: mode' } });
   expect(panel().textContent).toContain('This match could not be saved.');
+  after.show({}, { title: 'Waiting for your friends', rows: [], saved: false });
+  expect(panel().querySelector('.cozy-after-box').textContent).toBe('Waiting for your friends');
   createAfterMatch({ signedIn: false }).show({});
   expect(document.body.textContent).toContain('Sign in on Cozy Commons');
 });

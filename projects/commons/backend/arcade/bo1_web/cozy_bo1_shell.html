@@ -46,6 +46,7 @@
   #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
   #banner[hidden] { display: none; }
   #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
+  #corner.top { top: 12px; bottom: auto; }
   #corner kbd { font: 11px ui-monospace, monospace; color: var(--dim); }
   #hud { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 100vw; background: var(--panel); border-left: 1px solid var(--line); z-index: 2; backdrop-filter: blur(6px); display: flex; flex-direction: column; transition: transform 0.15s ease-out; }
   #hud.collapsed { transform: translateX(100%); }
@@ -204,7 +205,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -236,7 +237,8 @@
     function lobbyUrl() {
       var room = params.get('room') || '';
       if (window.location.hostname.indexOf('api.') !== 0 || !/^[a-z0-9-]+$/i.test(room)) return '';
-      return 'https://' + window.location.hostname.slice(4) + '/arcade/bo1/' + room;
+      var alone = params.get('mode') === 'zm' && params.get('match') === 'host' && params.get('players') === '1' && params.get('friends') !== '1';
+      return 'https://' + window.location.hostname.slice(4) + '/arcade/bo1' + (alone ? '' : '/' + room);
     }
     if (!fridgeToken && params.get('autostart') === '1' && lobbyUrl()) {
       window.location.replace(lobbyUrl());
@@ -245,6 +247,8 @@
 
     var initialMode = (paramOf('mode') || 'zm').toLowerCase() === 'mp' ? 'mp' : 'zm';
     modeSelect.value = initialMode;
+    // Zombies draws its round count in the bottom left corner. Dead Ops Arcade draws the score in the top left one.
+    $('corner').classList.toggle('top', initialMode === 'zm' && paramOf('map') !== 'zombietron');
 
     function targetBinName() {
       return modeSelect.value === 'mp' ? 'bo1mp' : 'bo1zm';
@@ -488,6 +492,20 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat) setDrawer(hud.classList.contains('collapsed'));
+    }, true);
+    // The game takes keys on window too, so a panel between matches only gets the ones this listener keeps from it.
+    // A key held since the match still releases into the game.
+    var panelKeys = new Set();
+    window.addEventListener('keydown', function(event) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden])')) {
+        panelKeys.delete(event.code);
+        return;
+      }
+      if (!event.repeat) panelKeys.add(event.code);
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('keyup', function(event) {
+      if (panelKeys.delete(event.code)) event.stopImmediatePropagation();
     }, true);
     $('fullscreen').addEventListener('click', function() {
       var stage = $('stage');
@@ -1295,17 +1313,35 @@
         note.textContent = text;
         note.hidden = false;
         clearTimeout(noteTimer);
-        if (/^(in the|starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = true; }, 8000);
+        if (/^(in the (game|match)|starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = true; }, 8000);
       };
       if (!matches.supportsMatches(Module, match)) {
         say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
+        return;
+      }
+      var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
+      if (params.get('mode') === 'zm') {
+        var score;
+        try {
+          var modules = await Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
+          score = modules[0].openScore(Module, match, {
+            matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
+            createPanel: modules[2].createAfterMatch,
+            room: params.get('room') || '',
+            onLobby: toLobby,
+          });
+          window.addEventListener('pagehide', score.keep);
+        } catch (err) {
+          appendLog('[cozy] results will not be saved: ' + err);
+        }
+        await matches.runMatch(Module, match, { score: score, say: say });
         return;
       }
       var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
       window.addEventListener('pagehide', function() { progress.upload(true); });
       var after;
       var results;
-      if (params.get('mode') === 'mp' && match.kind !== 'classes') {
+      if (match.kind !== 'classes') {
         try {
           var saver = (await import('/arcade/cozy-match.mjs')).createMatches({ game: 'bo1', token: profileToken });
           saver.flush();
@@ -1317,7 +1353,7 @@
         after = panel.createAfterPanel($('after'), {
           onLobby: async function() {
             await progress.upload();
-            if (lobbyUrl()) window.location.assign(lobbyUrl());
+            toLobby();
           },
         });
       }
