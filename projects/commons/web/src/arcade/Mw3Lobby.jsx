@@ -81,7 +81,7 @@ function fitSettings(meta, saved) {
     map: meta.maps.some((m) => m.id === map) ? map : meta.maps[0].id,
     mode: meta.modes.some((m) => m.id === mode) ? mode : meta.modes[0].id,
     bots: Math.max(0, Math.min(meta.max_bots, Number(bots) || 0)),
-    bot_skill: meta.bot_skills.some((s) => s.id === skill) ? skill : DEFAULT_SETTINGS.bot_skill,
+    ...(meta.bot_skills && { bot_skill: meta.bot_skills.some((s) => s.id === skill) ? skill : DEFAULT_SETTINGS.bot_skill }),
   };
 }
 
@@ -284,7 +284,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                     <div className="cod-picks">
                       <Pick label="Mode" value={settings.mode} options={rules.modes} disabled={busy} onChange={(mode) => change({ mode })} />
                       <Pick label="Bots" value={settings.bots} options={botOptions(rules.max_bots)} disabled={busy} onChange={(bots) => change({ bots: Number(bots) })} />
-                      <Pick label="Bot difficulty" value={settings.bot_skill} options={rules.bot_skills} disabled={busy || settings.bots === 0} onChange={(skill) => change({ bot_skill: skill })} />
+                      {rules.bot_skills && <Pick label="Bot difficulty" value={settings.bot_skill} options={rules.bot_skills} disabled={busy || settings.bots === 0} onChange={(skill) => change({ bot_skill: skill })} />}
                     </div>
                   </>
                 ) : (

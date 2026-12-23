@@ -30,16 +30,18 @@ let calls;
 let rooms;
 let profile;
 let recent;
+let skills;
 function serve(room) {
   calls = [];
   rooms = [];
   profile = { rev: 0, files: {} };
   recent = [];
+  skills = [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }];
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = url.replace('https://api.example.test/arcade/', '');
     calls.push([method, path, body && JSON.parse(body)]);
     if (path === 'mw3/rooms' && method === 'GET') return Response.json({ rooms });
-    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], bot_skills: [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }], max_bots: 10, max_players: 8 });
+    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], bot_skills: skills, max_bots: 10, max_players: 8 });
     if (path === 'web-profiles/mw2' && method === 'GET') return Response.json(profile);
     if (path === 'web-profiles/mw2') {
       const sent = JSON.parse(body);
@@ -115,6 +117,17 @@ describe('Mw3Lobby', () => {
     expect(calls).toContainEqual(['POST', 'mw3/rooms', settings]);
     expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/start', undefined]);
     expect(JSON.parse(localStorage.getItem('arcade.mw3.match'))).toEqual(settings);
+  });
+
+  it('still starts a match on a server that has no bot difficulty yet', async () => {
+    serve(makeRoom(true));
+    skills = undefined;
+    const navigateTo = open('/arcade/mw3');
+    await waitFor(() => expect(screen.queryByLabelText('Bot difficulty')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(calls).toContainEqual(['POST', 'mw3/rooms', { map: 'mp_dome', mode: 'war', bots: 6 }]);
   });
 
   it('plays again in the room you already host instead of opening a second one', async () => {
