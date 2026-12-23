@@ -264,6 +264,7 @@ class Bo1Room:
     host_user_id: str
     settings: Bo1Settings
     status: str = "waiting"
+    alone: bool = False
     match_seq: int = 0
     banned: set[str] = field(default_factory=set)
     members: dict[str, Bo1Member] = field(default_factory=dict)
@@ -387,6 +388,7 @@ class Bo1RoomHub:
             "host_user_id": room.host_user_id,
             "is_host": viewer_user_id == room.host_user_id,
             "status": room.status,
+            "alone": room.alone,
             "match_seq": room.match_seq,
             "max_players": s.max_players,
             "member_count": len(members),
@@ -422,6 +424,7 @@ class Bo1RoomHub:
         if mode is not None and mode not in MODES:
             raise HTTPException(400, "Unknown Black Ops 1 mode.")
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
+        rooms = [r for r in rooms if not r.alone or viewer_user_id in r.members]
         if mode is not None:
             rooms = [r for r in rooms if r.settings.mode == mode]
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
@@ -494,6 +497,7 @@ class Bo1RoomHub:
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
         room.settings = merged
+        room.alone = False
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 
@@ -531,9 +535,10 @@ class Bo1RoomHub:
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 
-    def start(self, code: str, *, user_id: str) -> dict[str, Any]:
+    def start(self, code: str, *, user_id: str, alone: bool = False) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
         room.status = "in_progress"
+        room.alone = alone
         room.match_seq += 1
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
@@ -859,8 +864,13 @@ async def kick_bo1_member(
 
 
 @router.post("/rooms/{code}/start")
-async def start_bo1_room(code: str, user=Depends(current_user), hub: Bo1RoomHub = Depends(bo1_hub)):
-    return hub.start(_checked_code(code), user_id=str(user.id))
+async def start_bo1_room(
+    code: str,
+    alone: bool = False,
+    user=Depends(current_user),
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    return hub.start(_checked_code(code), user_id=str(user.id), alone=alone)
 
 
 @router.post("/rooms/{code}/leave")

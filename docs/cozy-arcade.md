@@ -741,7 +741,8 @@ The proxies in front of the API keep their own settings.
 
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
 link sees the host's match and one Play button. Zombies starts on the chosen map at once when the
-player is alone. With friends it opens a co-op room and starts when everyone who was in the lobby is in.
+player never invited anyone. From a room page it opens a co-op room, also for a host who is still alone there, and
+starts when everyone who was in the lobby is in.
 
 Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
 
@@ -763,13 +764,28 @@ menus:
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
-Zombies co-op uses the same page code with the game's own System Link lobby, because a running Zombies game cannot be
-joined. The lobby outlives a finished game, so the next one starts 15 seconds later with whoever is still there. After
-4 minutes the host starts without anyone missing. Until frames flow steadily the game waits 60 seconds before it drops a
+Zombies co-op uses the same page code with the game's own System Link lobby. The lobby outlives a finished game, so the
+next one starts 15 seconds later, or on **Play again**, with whoever is still there. After 4 minutes the host starts
+without anyone missing.
+
+A friend who comes late joins the running game if the `bo1zm` build can take them in: `rex_bo1_late_join` answers 1 once
+its script patches fit the map, and the host's page then sets `party_joinInProgressAllowed`. The friend spectates and
+spawns beside a teammate when the round ends, as a player who died does. The host then also waits one minute instead of
+four. With an older build, or in Dead Ops Arcade, the friend's page says to wait for the next game. A solo game is not in
+the list of open rooms, and its invite link says that nobody can join.
+
+`zombies.mjs` reads the round and every player's points, kills, headshots, downs and revives from the game's own
+snapshot, which is the same on the host, on a guest and alone. Two readings must agree before a change counts. It saves
+through `/arcade/cozy-match.mjs` at each new round and at the end, under one match, so a closed tab keeps its rounds.
+Best rounds come from `best_by_map`; a game joined late is saved but never counts as a best round. The end panel is the
+shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
+pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
+
+Until frames flow steadily the game waits 60 seconds before it drops a
 silent connection, since the first frame of a map can take over 20 seconds.
 
-Between matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and deaths, XP, unlocks and
-the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
+Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
+deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
 the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in

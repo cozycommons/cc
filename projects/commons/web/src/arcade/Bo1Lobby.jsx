@@ -12,7 +12,7 @@ import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
   ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
+  hostRoom, loadMatch, saveMatch, useArcadeRequest, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
@@ -126,7 +126,7 @@ function loadSavedClientUrl() {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -145,6 +145,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     target.searchParams.set('match', classes ? 'classes' : isHost ? 'host' : 'join');
     target.searchParams.set('map', settings.map);
     target.searchParams.set('players', String(players));
+    if (friends) target.searchParams.set('friends', '1');
   }
   if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
@@ -187,7 +188,7 @@ function GameFiles({ fridgeStatus }) {
   );
 }
 
-function MatchFields({ meta, settings, disabled, onChange }) {
+function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
   const gametypes = meta.gametypes || DEFAULT_META.gametypes;
   return (
@@ -202,7 +203,13 @@ function MatchFields({ meta, settings, disabled, onChange }) {
         <SegmentedControlItem value="mp">Multiplayer</SegmentedControlItem>
         <SegmentedControlItem value="zm">Zombies</SegmentedControlItem>
       </SegmentedControl>
-      <Tiles label="Map" value={settings.map} options={mapsForMode(meta, settings.mode)} disabled={disabled} onChange={(map) => change({ map })} />
+      <Tiles
+        label="Map"
+        value={settings.map}
+        options={mapsForMode(meta, settings.mode).map((map) => ({ ...map, note: bestRounds[map.id] && `Best round ${bestRounds[map.id]}` }))}
+        disabled={disabled}
+        onChange={(map) => change({ map })}
+      />
       {settings.mode === 'mp' && (
         <div className="cod-picks">
           <Pick
@@ -248,9 +255,23 @@ function RankSummary({ bytes }) {
   );
 }
 
-function ZombiesNote({ players }) {
-  if (players < 2) return <p>Goes straight into your map. To play with friends, invite them first, then press Play.</p>;
-  return <p>Everyone presses Play. The game starts when all {players} of you are in. Latecomers join the next game.</p>;
+function ZombiesNote({ room }) {
+  const host = room?.members.find((m) => m.is_host);
+  if (room && !room.is_host && room.alone) return <p>{host.name} is playing a solo game, and nobody can join those. Ask them to come back to this page and press Play.</p>;
+  if (room && !room.is_host && host?.connected) return <p>If the game is already running, you join when the round ends or in the next game.</p>;
+  if (!room) return <p>Goes straight into your map. To play with friends, invite them first, then press Play.</p>;
+  if (room.members.length < 2) return <p>Nobody else is here yet. Press Play whenever you like. Friends who come later join from the same link.</p>;
+  return <p>Everyone presses Play. The game starts when all {room.members.length} of you are in.</p>;
+}
+
+function useBestRounds(request, session) {
+  const [bestRounds, setBestRounds] = useState({});
+  const load = useCallback(async () => {
+    const { best_by_map: rows = [] } = await request('matches?game=bo1');
+    setBestRounds(Object.fromEntries(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round])));
+  }, [request]);
+  useOnReturn(session, load);
+  return bestRounds;
 }
 
 export default function Bo1Lobby({
@@ -265,6 +286,7 @@ export default function Bo1Lobby({
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const [saved, updateSaved] = useSavedGame(request, 'web-profiles/bo1', session);
+  const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
   const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
@@ -443,8 +465,9 @@ export default function Bo1Lobby({
       const id = await openRoom(settings);
       const [current, profile] = await Promise.all([
         request(roomPath(id)),
-        settings.mode === 'mp' ? request('web-profiles/bo1/token', 'POST').catch(() => null) : null,
+        request('web-profiles/bo1/token', 'POST').catch(() => null),
       ]);
+      const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
       const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
         roomCode: current.code,
         wsUrl: current.relay?.url,
@@ -453,6 +476,7 @@ export default function Bo1Lobby({
         isHost: current.is_host,
         classes,
         players: current.members?.length || 1,
+        friends: Boolean(room) && current.settings.mode === 'zm',
         name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
         fridge: current.fridge || null,
         profileToken: profile?.token || '',
@@ -465,7 +489,7 @@ export default function Bo1Lobby({
           new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
         ]);
       }
-      if (current.is_host && !classes) await request(roomPath(id, '/start'), 'POST').catch(() => {});
+      if (current.is_host && !classes) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
       rememberGame('bo1');
       navigateTo(target);
@@ -489,7 +513,7 @@ export default function Bo1Lobby({
   }
 
   const activeClientUrl = resolvedClientUrl(settings.mode);
-  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl;
+  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || (room?.alone && !room.is_host);
 
   return (
     <main className="halo-lobby-page cod-lobby-page bo1-lobby-page">
@@ -548,11 +572,11 @@ export default function Bo1Lobby({
             <TabsPanel value="play" className="halo-grid">
               <section className="halo-card halo-card-live" aria-label="Match">
                 {canEdit ? (
-                  <MatchFields meta={meta} settings={settings} disabled={busy || launching} onChange={change} />
+                  <MatchFields meta={meta} settings={settings} bestRounds={bestRounds} disabled={busy || launching} onChange={change} />
                 ) : (
                   <>
                     <h2>{settings.map_label} · {settings.gametype_label}</h2>
-                    <p>{guestNote(room)}</p>
+                    {!room.alone && <p>{guestNote(room)}</p>}
                   </>
                 )}
                 {!activeClientUrl && (
@@ -572,7 +596,7 @@ export default function Bo1Lobby({
                 </button>
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
-                  : <ZombiesNote players={room?.members.length ?? 1} />}
+                  : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
