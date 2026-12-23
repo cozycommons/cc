@@ -144,12 +144,14 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
   target.searchParams.set('net_cozy_relay_url', wsUrl);
   target.searchParams.set('mode', mode);
   target.searchParams.set('autostart', '1');
-  if (mode === 'mp' && settings) {
+  if (settings) {
     target.searchParams.set('match', classes ? 'classes' : isHost ? 'host' : 'join');
     target.searchParams.set('map', settings.map);
+    target.searchParams.set('players', String(players));
+  }
+  if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
     target.searchParams.set('bots', String(settings.bots || 0));
-    target.searchParams.set('players', String(players));
     target.searchParams.set('bot_difficulty', settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY);
   }
   if (fridge?.token && fridge?.game_url) {
@@ -204,11 +206,11 @@ const HOW_TO_PLAY = {
     <>The next match starts 30 seconds after one ends. To change your setup, open <strong>Classes and killstreaks</strong>. Your rank is saved to your account.</>,
   ],
   zm: [
-    <>Press <strong>Play Zombies</strong>. The game takes about a minute to start.</>,
-    <>Click the game, then press <strong>Enter</strong> on the title screen.</>,
-    <>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>.</>,
-    <>Choose <strong>Solo</strong> to play alone, or <strong>System Link</strong> with friends from this room.</>,
-    <>Pick your map again in the game. The first round may pause while it downloads.</>,
+    <>Press <strong>Play Zombies</strong>. Alone in the room, the game starts your map by itself.</>,
+    <>With friends, press <strong>Enter</strong> on the title screen, then use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>, then <strong>System Link</strong>.</>,
+    <>The first round may pause while the map downloads.</>,
+    <>Click the game to aim. Kills and repairs earn points for doors, guns and perks.</>,
+    <>Hold <strong>R</strong> at a window to rebuild it.</>,
   ],
 };
 
