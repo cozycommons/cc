@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, RotateCcw, X } from 'lucide-react';
 import { LiveBoard } from '../components/Board.jsx';
 import {
-  BottomSheet,
   ErrorBanner,
   LoadingSkeleton,
   PlayerAvatar,
@@ -11,16 +10,25 @@ import {
   Switch,
 } from '../components/Primitives.jsx';
 import { describePlay, isThrow, joinNames, shortNames } from '../format.js';
+import PlayRail, { CardPhoto } from './PlayRail.jsx';
 import PlayerStatsTable from './PlayerStatsTable.jsx';
 import RoofConfirmation from './RoofConfirmation.jsx';
 import FifaTable from './FifaTable.jsx';
 import ScoringPad from './ScoringPad.jsx';
+import ThrowArc from './ThrowArc.jsx';
+import { nextTurn } from './nextTurn.js';
+import DiceBackBurst from './DiceBackBurst.jsx';
 
 import cozyLogo from './cozy.svg';
 import diceLogo from './dice.svg';
 import './referee.css';
 
 const TOAST_MS = 6000;
+const INVALID_CALLS = [
+  { label: 'Short', detail: 'Before center', characteristics: ['short'] },
+  { label: 'Low', detail: 'Arc too flat', characteristics: ['low'] },
+  { label: 'Both', detail: 'Short and low', characteristics: ['short', 'low'] },
+];
 
 function readRoster(match) {
   const [leftTeam, rightTeam] = match?.team_order || ['blue', 'clay'];
@@ -29,94 +37,156 @@ function readRoster(match) {
   return { leftTeam, rightTeam, leftPlayers, rightPlayers, all: [...leftPlayers, ...rightPlayers] };
 }
 
-function Celebration() {
+function throwOrderFrom(roster, plays, retossedIds, firstId) {
+  const teamOrder = [roster.leftTeam, roster.rightTeam];
+  const teams = { [roster.leftTeam]: roster.leftPlayers, [roster.rightTeam]: roster.rightPlayers };
+  const checkpoint = plays.findLastIndex((play) => play.kind === 'score_checkpoint');
+  const simulated = plays.slice(checkpoint + 1).filter((play) => isThrow(play) && !retossedIds.has(play.id));
+  const order = firstId ? [firstId] : [];
+  while (order.length < roster.all.length) {
+    const last = order.at(-1);
+    if (last) simulated.push({ thrower_id: last, outcome: 'miss' });
+    const next = last ? nextTurn(teamOrder, teams, simulated).throwerId : null;
+    order.push(next && !order.includes(next) ? next : roster.all.find((id) => !order.includes(id)));
+  }
+  return order;
+}
+
+function formatClock(seconds) {
+  const safe = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = String(safe % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+function Celebration({ winningTeam }) {
+  const primary = winningTeam === 'clay' ? '#B0512E' : '#4F77A8';
+  const palette = [primary, '#E3AE3F', primary, '#02020A'];
   return (
     <div className="dv-confetti" aria-hidden="true">
       {Array.from({ length: 48 }, (_, index) => (
-        <i key={index} style={{
-          left: `${(index * 37) % 100}%`,
-          animationDelay: `${(index * 73) % 530}ms`,
-          animationDuration: `${940 + (index * 139) % 740}ms`,
-        }} />
+        <i
+          key={index}
+          style={{
+            left: `${(index * 37) % 100}%`,
+            background: palette[index % palette.length],
+            animationDelay: `${(index * 61) % 520}ms`,
+            animationDuration: `${1050 + ((index * 139) % 820)}ms`,
+          }}
+        />
       ))}
     </div>
   );
 }
 
-function LiveHeader({ title, subtitle, onMenu }) {
+function LiveHeader({ title, clockText, subtitle, statsOpen, onToggleStats, moreOpen, onToggleMore }) {
   const navigate = useNavigate();
   return (
     <header className="dv-ref-header">
-      <button type="button" aria-label="Back to Play" onClick={() => navigate('/dice')}>
+      <button type="button" className="dv-home-btn" aria-label="Back to Play" onClick={() => navigate('/dice')}>
         <img src={cozyLogo} width="30" alt="" />
       </button>
-      <button type="button" className="dv-brand" aria-label={onMenu ? 'Game options' : 'Dice home'} onClick={onMenu || (() => navigate('/dice'))}>
-        <img src={diceLogo} width="28" alt="" /> DICE {onMenu && <span>⌄</span>}
-      </button>
-      <h1>{title}</h1>
+      <span className="dv-brand">
+        <img src={diceLogo} width="26" alt="" />
+        DICE
+      </span>
+      <span className="dv-header-meta">
+        {title}
+        {clockText ? ` · ${clockText}` : ''}
+      </span>
       <span className="dv-sr">{subtitle}</span>
+      {onToggleStats && (
+        <button
+          type="button"
+          className="dv-stats-btn"
+          aria-expanded={statsOpen}
+          onClick={onToggleStats}
+        >
+          <span>Stats</span>
+        </button>
+      )}
+      {onToggleMore && (
+        <button
+          type="button"
+          className="dv-stats-btn dv-dots-btn"
+          aria-label="More"
+          aria-expanded={moreOpen}
+          onClick={onToggleMore}
+        >
+          <span><MoreHorizontal size={18} aria-hidden="true" /></span>
+        </button>
+      )}
     </header>
   );
 }
 
-function resultLabel(play) {
-  if (play.outcome === 'caught') return play.catcher_id ? 'caught' : 'Dead';
-  if (play.outcome === 'invalid') return play.characteristics?.length === 2 ? 'Short & low' : play.characteristics?.[0] === 'low' ? 'Low' : 'Short';
-  return { point: 'Point', miss: 'Miss', sink: 'Sink', self_sink: 'Self-sink', fifa: 'Miss' }[play.outcome];
-}
+function SubPane({ title, onClose, motion, children }) {
+  const paneRef = useRef(null);
+  const dragRef = useRef(null);
 
-function PlayLog({ plays, names, scoreByEventId, retossedIds, roster, onEdit, onRetoss, onFifa, expanded, busy }) {
-  const log = useRef(null);
-  const [rows, setRows] = useState(2);
-  useEffect(() => {
-    if (expanded || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      setRows(Math.max(1, Math.floor(entry.contentRect.height / 52)));
-    });
-    observer.observe(log.current);
-    return () => observer.disconnect();
-  }, [expanded]);
-  const avatar = (id) => <PlayerAvatar id={id} name={names.full[id]} url={names.avatars[id]} size={25} />;
-  return (
-    <ol ref={log} className="dv-list dv-plays" data-expanded={expanded}>
-      {plays.slice(expanded ? 0 : -rows).reverse().map((play, position) => {
-        const index = plays.length - 1 - position;
-        const score = scoreByEventId[play.id];
-        let prev = index - 1;
-        while (prev >= 0 && !scoreByEventId[plays[prev].id]) prev -= 1;
-        const previous = scoreByEventId[plays[prev]?.id] || [0, 0];
-        const gain = score && Math.max(score[0] - previous[0], score[1] - previous[1]);
-        const scoringTeam = score?.[0] > previous[0] ? roster.leftTeam : roster.rightTeam;
-        const text = describePlay(play, names.short);
-        const voided = retossedIds.has(play.id);
-        const editable = onEdit && isThrow(play) && !voided;
-        const fifa = onFifa && editable && ['miss', 'fifa'].includes(play.outcome);
-        const retoss = onRetoss && editable && position === 0;
-        return (
-          <li key={play.id} className="dv-playline">
-            <button className="dv-record" aria-label={text} data-void={voided} disabled={busy || !editable} onClick={() => onEdit(play)}>
-              {isThrow(play) ? (
-                <>
-                  <span className="dv-identity">{avatar(play.thrower_id)}<span className="dv-truncate">{names.short[play.thrower_id]}</span></span>
-                  {!voided && gain > 0 && <b data-team={scoringTeam}>+{gain}</b>}
-                  <span className="dv-verdict">
-                    {play.catcher_id && <>{avatar(play.catcher_id)}{names.short[play.catcher_id]} </>}
-                    {resultLabel(play)}
-                  </span>
-                  {editable && <span className="dv-pen" aria-hidden="true">›</span>}
-                  {play.fifa && <small>{text}</small>}
-                  {play.outcome === 'self_sink' && gain > 0 && <small>Opponents +{gain}</small>}
-                </>
-              ) : text}
-            </button>
-            {fifa && <button className="dv-log-action" disabled={busy} onClick={() => onFifa(play)}>{play.fifa ? 'FIFA ›' : '+ FIFA'}</button>}
-            {retoss && <button className="dv-log-action" disabled={busy} onClick={() => onRetoss(play)}>Retoss</button>}
-          </li>
+  const onPointerDown = (event) => {
+    if (!event.isPrimary) return;
+    if (event.target.closest('[role="slider"], button, input, select')) return;
+    dragRef.current = { x: event.clientX, y: event.clientY, dx: 0, active: false };
+  };
+
+  const onPointerMove = (event) => {
+    const drag = dragRef.current;
+    const el = paneRef.current;
+    if (!drag || !el) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.active && dx > 12 && Math.abs(dx) > Math.abs(dy)) {
+      drag.active = true;
+    }
+    if (!drag.active) return;
+    drag.dx = Math.max(0, dx);
+    el.style.transform = `translateX(${drag.dx}px) rotate(${drag.dx / 95}deg)`;
+  };
+
+  const finishDrag = () => {
+    const drag = dragRef.current;
+    const el = paneRef.current;
+    dragRef.current = null;
+    if (!drag || !drag.active || !el) return;
+    if (drag.dx > 88) {
+      el.style.transform = '';
+      onClose();
+    } else {
+      const from = el.style.transform;
+      el.style.transform = '';
+      if (motion) {
+        el.animate?.(
+          [{ transform: from || 'none' }, { transform: 'none' }],
+          { duration: 280, easing: 'cubic-bezier(.2,1.28,.36,1)' },
         );
-      })}
-      {!plays.length && <li className="dv-slot">First throw</li>}
-      {!expanded && rows > 1 && plays.length === 1 && <li className="dv-slot">—</li>}
-    </ol>
+      }
+    }
+  };
+
+  return (
+    <>
+      <button type="button" className="dv-backstrip" aria-label="Back to scoring" onClick={onClose} />
+      <section
+        ref={paneRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="dv-pane dv-sub"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
+      >
+        <div className="dv-sh">
+          <h2>{title}</h2>
+          <button type="button" className="dv-cls" aria-label="Close" onClick={onClose}>
+            <X size={20} strokeWidth={2.4} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="dv-sub-body">{children}</div>
+      </section>
+    </>
   );
 }
 
@@ -140,23 +210,25 @@ export default function LiveRefereeView({ controller }) {
       return;
     }
   };
+
   const [throwerId, setThrowerId] = useState('');
-  const [redo, setRedo] = useState(null);
-  const [view, setView] = useState('play');
-  const [sheet, setSheet] = useState(null);
+  const [sub, setSub] = useState(null);
+  const [subOrigin, setSubOrigin] = useState(null);
   const [scoreDraft, setScoreDraft] = useState([0, 0]);
   const [editingPlay, setEditingPlay] = useState(null);
   const [editThrowerId, setEditThrowerId] = useState('');
-  const [extension, setExtension] = useState(null);
+  const [offeringSave, setOfferingSave] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const roster = useMemo(() => readRoster(match), [match]);
   const fullNames = useMemo(() => match?.player_names || {}, [match]);
   const names = useMemo(() => shortNames(fullNames), [fullNames]);
   const suggestedId = uiHints?.suggested_thrower_id;
   const firstPlayerId = roster.all[0];
-  const plays = uiHints?.active_events || match?.events || [];
+  const plays = useMemo(() => uiHints?.active_events || match?.events || [], [uiHints?.active_events, match?.events]);
   const latestPlayId = plays.at(-1)?.id;
   const isReady = match?.status === 'ready_to_finish';
+  const isCompleted = match?.status === 'completed';
 
   useEffect(() => {
     const nextId = suggestedId || firstPlayerId;
@@ -164,8 +236,22 @@ export default function LiveRefereeView({ controller }) {
   }, [suggestedId, firstPlayerId, latestPlayId]);
 
   useEffect(() => {
-    setExtension(null);
+    setOfferingSave(false);
   }, [match?.version]);
+
+  const diceBackHint = Boolean(uiHints?.dice_back);
+  const prevDiceBackRef = useRef(diceBackHint);
+  const [burstKey, setBurstKey] = useState(null);
+  useEffect(() => {
+    const was = prevDiceBackRef.current;
+    prevDiceBackRef.current = diceBackHint;
+    if (diceBackHint && !was && motion) setBurstKey(latestPlayId || 'dice-back');
+  }, [diceBackHint, latestPlayId, motion]);
+  useEffect(() => {
+    if (!burstKey) return undefined;
+    const timer = window.setTimeout(() => setBurstKey(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [burstKey]);
 
   useEffect(() => {
     if (!lastToast) return undefined;
@@ -173,85 +259,145 @@ export default function LiveRefereeView({ controller }) {
     return () => window.clearTimeout(timer);
   }, [lastToast]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const matchId = match?.id;
+  const matchCreatedAt = match?.created_at;
+  useEffect(() => {
+    if (!matchId || isCompleted) return undefined;
+    const startedMs = matchCreatedAt ? Date.parse(matchCreatedAt) : Date.now();
+    const baseMs = Number.isFinite(startedMs) ? startedMs : Date.now();
+    const sync = () => setElapsedSeconds(Math.max(0, Math.floor((Date.now() - baseMs) / 1000)));
+    sync();
+    const timer = window.setInterval(sync, 1000);
+    return () => window.clearInterval(timer);
+  }, [matchId, matchCreatedAt, isCompleted]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && sub) {
+        event.preventDefault();
+        if (subOrigin === 'fix' && (sub === 'calls' || sub === 'fifa')) {
+          setSubOrigin(null);
+          setSub('fix');
+        } else {
+          setSub(null);
+          setSubOrigin(null);
+          setEditingPlay(null);
+        }
+        return;
+      }
+      if (sub || !canScore || isReady || isCompleted || uiHints?.pending_retoss) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const idx = ['1', '2', '3', '4'].indexOf(event.key);
+      const order = throwOrderFrom(roster, plays, new Set(uiHints?.retossed_event_ids || []), throwerId);
+      if (idx !== -1 && order[idx]) {
+        setThrowerId(order[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sub, subOrigin, canScore, isReady, isCompleted, uiHints?.pending_retoss, uiHints?.retossed_event_ids, roster, plays, throwerId]);
+
   if (!match) {
     return (
-      <>
+      <div className="dv-ref" data-motion={motion}>
         <LiveHeader title="Live game" />
         <main className="dv-live-main">
           {loading && !error
             ? <LoadingSkeleton rows={5} />
             : <ErrorBanner title="Couldn’t load this game" error={error || 'It may have been deleted.'} onRetry={actions.reload} />}
         </main>
-      </>
+      </div>
     );
   }
 
   const avatars = match.player_avatars || {};
   const score = [match.score?.[0] ?? 0, match.score?.[1] ?? 0];
   const target = match.projection?.extended_target || match.rules_snapshot?.target_score || 5;
-  const isCompleted = match.status === 'completed';
+  const winBy = match.rules_snapshot?.win_by || 1;
   const pendingRetoss = uiHints?.pending_retoss || null;
   const retossedIds = new Set(uiHints?.retossed_event_ids || []);
   const playerStats = match.projection?.player_stats || match.projection?.recorded_stats?.players || {};
-  const winBy = match.rules_snapshot?.win_by || 1;
   const chance = isCompleted ? (score[0] === score[1] ? 0.5 : Number(score[0] > score[1])) : leftChance;
   const testChance = isCompleted ? null : testOdds;
   const teamNames = (ids) => joinNames(ids.map((id) => names[id] || 'Player'));
   const leftNames = teamNames(roster.leftPlayers);
   const rightNames = teamNames(roster.rightPlayers);
-  const leaders = score[0] > score[1] ? leftNames : rightNames;
+  const winningSide = score[0] >= score[1] ? 0 : 1;
+  const winningTeam = winningSide === 0 ? roster.leftTeam : roster.rightTeam;
+  const winningPlayers = winningSide === 0 ? roster.leftPlayers : roster.rightPlayers;
+  const leaders = winningSide === 0 ? leftNames : rightNames;
+  const trailers = winningSide === 0 ? rightNames : leftNames;
   const leadingScore = `${Math.max(...score)}–${Math.min(...score)}`;
-  const canManage = isDemo || isJoined;
-  const trailers = score[0] > score[1] ? rightNames : leftNames;
   const high = Math.max(...score);
-  const toggleView = (tab) => setView(view === tab ? 'play' : tab);
-  const recordPlay = (play) => actions.recordThrow({
-    throwerId,
-    ...(pendingRetoss?.event_id ? { replayOf: pendingRetoss.event_id } : {}),
-    ...play,
-  });
+  const canManage = isDemo || isJoined;
+  const canUndo = Boolean(lastToast?.onUndo) || (canScore && plays.length > 0);
 
-  const canRedo = canScore && redo?.matchId === match.id && redo.version === match.version
-    && (!isDemo || redo.previous === plays.at(-1));
-  const runRedo = () => {
-    const play = redo.play;
-    setRedo(null);
-    actions.recordThrow({
-      throwerId: play.thrower_id,
-      outcome: play.outcome,
-      catcherId: play.catcher_id,
-      fifa: play.fifa,
-      characteristics: play.characteristics,
-      replayOf: play.replay_of,
-    });
+  const closeSub = () => {
+    if (subOrigin === 'fix' && (sub === 'calls' || sub === 'fifa')) {
+      setSubOrigin(null);
+      setSub('fix');
+      return;
+    }
+    setSub(null);
+    setSubOrigin(null);
+    setEditingPlay(null);
   };
-  const runUndo = async () => {
-    setRedo(null);
-    const play = plays.at(-1);
-    const ordinary = play?.kind === 'observation' && !play.replacement_for && (!lastToast?.onUndo || lastToast.id === play.id);
-    const receipt = lastToast?.onUndo ? await lastToast.onUndo() : await actions.undo();
-    if (lastToast?.onUndo) clearToast();
-    if (ordinary && (isDemo || receipt?.accepted_version)) {
-      setRedo({ matchId: match.id, play, previous: plays.at(-2), version: isDemo ? match.version - 1 : receipt.accepted_version });
+
+  const closeAllSubs = () => {
+    setSub(null);
+    setSubOrigin(null);
+    setEditingPlay(null);
+  };
+
+  const toggleSub = (name) => {
+    if (sub === name) {
+      closeAllSubs();
+    } else {
+      setSubOrigin(null);
+      setEditingPlay(null);
+      setSub(name);
     }
   };
 
-  const openEdit = (play, start = 'edit') => {
-    setEditingPlay(play);
-    setEditThrowerId(play.thrower_id);
-    setSheet(start);
-  };
-  const openRoof = () => {
-    setEditThrowerId(throwerId);
-    setSheet('offroof');
-  };
-  const closeSheet = () => setSheet(null);
-  const thenClose = (action) => async () => {
-    closeSheet();
-    await action();
+  const thenClose = (fn) => async () => {
+    closeAllSubs();
+    await fn();
   };
 
-  const canUndo = Boolean(lastToast?.onUndo) || (canScore && plays.length > 0);
+  const recordPlay = (play) => {
+    closeAllSubs();
+    return actions.recordThrow({
+      throwerId,
+      ...(pendingRetoss?.event_id ? { replayOf: pendingRetoss.event_id } : {}),
+      ...play,
+    });
+  };
+
+  const runUndo = async () => {
+    closeAllSubs();
+    if (lastToast?.onUndo) {
+      await lastToast.onUndo();
+      clearToast();
+      return;
+    }
+    await actions.undo();
+  };
+
+  const openEdit = (play, start = 'fix') => {
+    setEditingPlay(play);
+    setEditThrowerId(play.thrower_id);
+    setSubOrigin(null);
+    setSub(start);
+  };
+
+  const openRoof = () => {
+    setEditThrowerId(throwerId || roster.all[0] || '');
+    setSubOrigin(null);
+    setSub('roof');
+  };
+
   const latestPlay = plays.at(-1);
   let lastPlayText = 'Tap who threw, then what happened';
   if (lastToast?.onUndo) lastPlayText = lastToast.summary;
@@ -259,269 +405,485 @@ export default function LiveRefereeView({ controller }) {
   else if (!canScore) lastPlayText = 'No throws yet';
 
   const throwerName = names[throwerId] || 'Player';
+  const diceBack = Boolean(uiHints?.dice_back && !isReady && !isCompleted && throwerId === suggestedId);
   let padHeading = `${throwerName} threw`;
   if (pendingRetoss) padHeading = `${throwerName} retosses`;
-  else if (uiHints?.dice_back && throwerId === suggestedId) padHeading = `Dice back! ${throwerName} threw`;
+  else if (diceBack) padHeading = `Dice back! ${throwerName} threw`;
+
+  const throwPlays = plays.filter(isThrow);
+  const editThrowNumber = editingPlay ? throwPlays.findIndex((p) => p.id === editingPlay.id) + 1 : 0;
+  const activeCallsThrowerId = subOrigin === 'fix' && editingPlay ? editThrowerId : throwerId;
+  const showVictory = !sub && (isReady || isCompleted);
+  const showUpCard = canScore && !isReady && !isCompleted;
+
+  const renderThrowerDots = (selectedId, onPick, disabledDots) => {
+    const order = throwOrderFrom(roster, plays, retossedIds, selectedId);
+    const renderDot = (id) => {
+      const team = roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam;
+      return (
+        <button
+          key={id}
+          type="button"
+          className="dv-fdot"
+          data-team={team}
+          aria-label={names[id]}
+          aria-pressed={selectedId === id}
+          disabled={disabledDots}
+          onClick={() => onPick(id)}
+        >
+          <PlayerAvatar id={id} name={fullNames[id] || names[id]} url={avatars[id]} size={40} />
+          <span className="dv-fdot-n" aria-hidden="true">{order.indexOf(id) + 1}</span>
+        </button>
+      );
+    };
+    return (
+      <div className="dv-dots" role="group" aria-label="Thrower">
+        {roster.leftPlayers.map(renderDot)}
+        <i className="dv-dots-sep" aria-hidden="true" />
+        {roster.rightPlayers.map(renderDot)}
+      </div>
+    );
+  };
 
   return (
-    <div className="dv-ref" data-motion={motion} data-busy={busy} onClickCapture={(event) => {
-      const button = event.target.closest('button');
-      if (!motion || !button || button.disabled) return;
-      const dead = button.classList.contains('dv-dead');
-      button.animate?.(dead
-        ? [0, -4, 4, -3, 2, -1, 0].map(x => ({ transform: `translateX(${x}px)` }))
-        : [{ scale: '.94', filter: 'brightness(.93)' }, { scale: '1.02' }, { scale: '1', filter: 'brightness(1)' }],
-      { duration: dead ? 245 : 205, easing: 'ease-out' });
-    }}>
+    <div
+      className="dv-ref"
+      data-motion={motion}
+      data-busy={busy}
+      onClickCapture={(event) => {
+        const button = event.target.closest('button');
+        if (!motion || !button || button.disabled || typeof button.animate !== 'function') return;
+        if (button.closest('.dv-score-clickable, .dv-ref-header, .dv-rail')) return;
+        const dead = button.classList.contains('dv-prim-dead');
+        button.animate(
+          dead
+            ? [0, -5, 5, -4, 3, -1, 0].map((x) => ({ transform: `translateX(${x}px)` }))
+            : [{ transform: 'scale(.95)' }, { transform: 'scale(1.02)', offset: 0.6 }, { transform: 'none' }],
+          { duration: dead ? 250 : 200, easing: 'ease-out' },
+        );
+      }}
+    >
       <LiveHeader
-        title={isCompleted ? 'Final score' : `First to ${target} · Win by ${winBy}`}
+        title={isCompleted ? 'Final score' : `First to ${target}`}
+        clockText={isCompleted ? '' : formatClock(elapsedSeconds)}
         subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, win by ${winBy}, ${match.ranked ? 'ranked' : 'unranked'}`}
-        onMenu={canManage ? () => setSheet('menu') : null}
+        statsOpen={sub === 'stats'}
+        onToggleStats={() => toggleSub('stats')}
+        moreOpen={sub === 'more'}
+        onToggleMore={canManage ? () => toggleSub('more') : null}
       />
 
       <main className="dv-live-main">
-        <div className="dv-live-table">
-          <div className="dv-game-panel">
-            <LiveBoard roster={roster} score={score} chance={chance} testChance={testChance} names={names} avatars={avatars} />
-            <div className="dv-log-bar">
-              <button aria-expanded={view === 'log'} onClick={() => toggleView('log')}>{view === 'log' ? '‹ Play' : `Log · ${plays.length}`}</button>
-              <button aria-expanded={view === 'stats'} onClick={() => toggleView('stats')}>{view === 'stats' ? '‹ Play' : 'Stats'}</button>
-              {canManage && (
-                <>
-                  <button disabled={busy || !canUndo} onClick={runUndo}><span aria-hidden="true">↶</span> Undo</button>
-                  <button disabled={busy || !canRedo} onClick={runRedo}><span aria-hidden="true">↷</span> Redo</button>
-                </>
-              )}
-            </div>
-            {view === 'stats' ? (
-              <PlayerStatsTable roster={roster} names={names} avatars={avatars} playerStats={playerStats} plays={plays} retossedIds={retossedIds} />
-            ) : (
-              <PlayLog
-                plays={plays}
-                names={{ full: fullNames, short: names, avatars }}
-                scoreByEventId={uiHints?.score_by_event_id || {}}
-                retossedIds={retossedIds}
-                roster={roster}
-                expanded={view === 'log'}
-                busy={busy}
-                onEdit={canScore ? openEdit : null}
-                onRetoss={canScore && !pendingRetoss ? (play) => {
-                  setView('play');
-                  actions.retoss({ targetEventId: play.id, throwerId: play.thrower_id });
-                } : null}
-                onFifa={canScore && !pendingRetoss ? (play) => openEdit(play, 'fifa') : null}
-              />
-            )}
-          </div>
-          <ErrorBanner error={error} onRetry={actions.reload} />
+        <LiveBoard
+          roster={roster}
+          score={score}
+          chance={chance}
+          testChance={testChance}
+          names={names}
+          avatars={avatars}
+          motion={motion}
+          onClick={canManage ? () => toggleSub('more') : null}
+        />
 
-          {view === 'play' && canScore && !isReady && (
-            <>
-              <div className="dv-turn-gap">
-                {uiHints?.dice_back && !isReady && (
-                  <div key={latestPlayId} className="dv-dice-back" aria-hidden="true">⚄ DICE BACK ⚂</div>
-                )}
+        <ErrorBanner error={error} onRetry={actions.reload} />
+
+        <div className="dv-tl">
+          <span>{throwPlays.length ? `${throwPlays.length} ${throwPlays.length === 1 ? 'throw' : 'throws'} · swipe` : 'Throws show up here'}</span>
+          {canManage && (
+            <button type="button" className="dv-undo-btn" disabled={busy || !canUndo} onClick={runUndo}>
+              <RotateCcw size={15} aria-hidden="true" />
+              Undo
+            </button>
+          )}
+        </div>
+
+        <PlayRail
+          plays={plays}
+          roster={roster}
+          names={names}
+          fullNames={fullNames}
+          avatars={avatars}
+          scoreByEventId={uiHints?.score_by_event_id || {}}
+          retossedIds={retossedIds}
+          throwerId={throwerId}
+          pendingRetoss={pendingRetoss}
+          diceBack={diceBack}
+          editingPlayId={editingPlay?.id || null}
+          showUpCard={showUpCard}
+          canEdit={canScore && !isCompleted}
+          busy={busy}
+          motion={motion}
+          onEdit={(play) => openEdit(play, 'fix')}
+          onRetoss={(play) => actions.retoss({ targetEventId: play.id, throwerId: play.thrower_id })}
+          onFifa={(play) => openEdit(play, 'fifa')}
+        />
+
+        <div className="dv-stage" data-open={Boolean(sub)}>
+          {showVictory ? (
+            <section className="dv-pane dv-win" aria-label={isCompleted ? 'Final score' : 'Winners'}>
+              {isReady && motion && <Celebration winningTeam={winningTeam} />}
+              <div className="dv-win-hd">
+                <span className="dv-k">{isCompleted ? 'Final' : 'Winners'}</span>
               </div>
-              <div className="dv-throwers" role="group" aria-label="Thrower">
-                {roster.all.map((id) => (
-                  <button key={id} className="dv-player" disabled={busy || Boolean(pendingRetoss)} data-team={roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam}
-                    aria-pressed={throwerId === id} onClick={() => setThrowerId(id)}>
-                    {throwerId === id && <span className="dv-up" aria-hidden="true">Up</span>}
-                    <PlayerAvatar id={id} name={fullNames[id]} url={avatars[id]} size={32} />
-                    <span className="dv-truncate">{names[id]}</span>
-                  </button>
+
+              <div className="dv-champs">
+                {winningPlayers.map((id) => (
+                  <div key={id} className="dv-card dv-champ-card" data-team={winningTeam}>
+                    <span className="dv-pic">
+                      <CardPhoto id={id} name={fullNames[id] || names[id]} url={avatars[id]} />
+                    </span>
+                    <span className="dv-cap">
+                      <b>{names[id]}</b>
+                    </span>
+                  </div>
                 ))}
               </div>
-              <ScoringPad
-                onRoof={openRoof}
-                showHeading={Boolean(pendingRetoss)}
+
+              {isReady && offeringSave ? (
+                <>
+                  <h2 className="dv-win-title">Play to</h2>
+                  <p className="dv-win-note">{score.join('–')} stays · {trailers} throw next</p>
+                  <div className="dv-lim">
+                    {[high + 1, high + 2, high + 5].map((limit) => (
+                      <button
+                        key={limit}
+                        type="button"
+                        className="dv-sub-btn dv-lim-btn"
+                        disabled={busy}
+                        onClick={() => actions.extendGame(limit)}
+                      >
+                        Play to {limit}
+                      </button>
+                    ))}
+                  </div>
+                  <button type="button" className="dv-sub-btn dv-win-btn" onClick={() => setOfferingSave(false)}>
+                    Cancel
+                  </button>
+                </>
+              ) : isReady ? (
+                <>
+                  <h2 className="dv-win-title">{leaders} win {leadingScore}</h2>
+                  {canScore && (
+                    <>
+                      <button type="button" className="dv-sub-btn dv-sub-ink dv-win-btn" disabled={busy} onClick={actions.finish}>
+                        Finish game
+                      </button>
+                      <button type="button" className="dv-sub-btn dv-sub-danger dv-win-btn" disabled={busy} onClick={() => setOfferingSave(true)}>
+                        Offer a save?
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <h2 className="dv-win-title">
+                    {score[0] === score[1] ? `Tied ${leadingScore}` : `${leaders} won ${leadingScore}`}
+                  </h2>
+                  {isDemo && (
+                    <button type="button" className="dv-sub-btn dv-sub-ink dv-win-btn" onClick={actions.reset}>
+                      Play again
+                    </button>
+                  )}
+                  {canManage && (
+                    <button type="button" className="dv-sub-btn dv-win-btn" disabled={busy} onClick={actions.reopen}>
+                      Reopen to fix a call
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          ) : (
+            <section className="dv-pane dv-pad-card" aria-label="Scoring">
+              {canScore ? (
+                <>
+                  {renderThrowerDots(throwerId, setThrowerId, busy || Boolean(pendingRetoss))}
+                  <ScoringPad
+                    roster={roster}
+                    names={names}
+                    avatars={avatars}
+                    throwerId={throwerId}
+                    heading={padHeading}
+                    showHeading={Boolean(pendingRetoss)}
+                    disabled={busy}
+                    motion={motion}
+                    onShortLow={() => {
+                      setSubOrigin(null);
+                      setSub('calls');
+                    }}
+                    onRecord={recordPlay}
+                  />
+                </>
+              ) : (
+                <div className="dv-watch-box">
+                  <p className="dv-watch-note">You’re watching live. Join to keep score.</p>
+                  <button type="button" className="dv-sub-btn dv-sub-ink dv-win-btn" disabled={busy} onClick={actions.join}>
+                    Keep score
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {sub === 'fifa' && editingPlay && (
+            <SubPane title={`${names[editingPlay.thrower_id]} missed · FIFA`} onClose={closeSub} motion={motion}>
+              <FifaTable
                 roster={roster}
                 names={names}
                 avatars={avatars}
-                throwerId={throwerId}
-                heading={padHeading}
+                play={editingPlay}
                 disabled={busy}
-                onRecord={recordPlay}
+                motion={motion}
+                onRecord={(play) => thenClose(() => actions.changeThrow({
+                  targetEventId: editingPlay.id,
+                  throwerId: editingPlay.thrower_id,
+                  ...play,
+                }))()}
               />
-            </>
+              {editingPlay.fifa && (
+                <button
+                  type="button"
+                  className="dv-sub-btn dv-miss-only"
+                  disabled={busy}
+                  onClick={thenClose(() => actions.changeThrow({
+                    targetEventId: editingPlay.id,
+                    throwerId: editingPlay.thrower_id,
+                    outcome: 'miss',
+                  }))}
+                >
+                  Miss only
+                </button>
+              )}
+            </SubPane>
           )}
 
-          {view === 'play' && canScore && isReady && extension && (
-            <div className="dv-extension">
-              <div className="dv-pad-head">
-                <h2>Offer a save?</h2>
-                <button className="dv-pad-back" onClick={() => setExtension(null)}>Cancel</button>
-              </div>
-              <div className="dv-limits">
-                {[high + 1, high + 2, high + 5].map((limit) => (
-                  <button key={limit} aria-pressed={extension === limit} onClick={() => setExtension(limit)}>{limit}</button>
+          {sub === 'calls' && (
+            <SubPane title={`${names[activeCallsThrowerId]} threw`} onClose={closeSub} motion={motion}>
+              <div className="dv-calls">
+                {INVALID_CALLS.map(({ label, detail, characteristics }) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="dv-call-btn"
+                    aria-label={label}
+                    disabled={busy}
+                    onClick={() => {
+                      if (subOrigin === 'fix' && editingPlay) {
+                        thenClose(() => actions.changeThrow({
+                          targetEventId: editingPlay.id,
+                          throwerId: editThrowerId,
+                          outcome: 'invalid',
+                          characteristics,
+                        }))();
+                      } else {
+                        recordPlay({ outcome: 'invalid', characteristics });
+                      }
+                    }}
+                  >
+                    <ThrowArc characteristics={characteristics} />
+                    <span>
+                      {label}
+                      <small>{detail}</small>
+                    </span>
+                  </button>
                 ))}
               </div>
-              <p>{score.join('–')} stays · {trailers} throw next</p>
-              <button className="dv-btn dv-btn-block" disabled={busy} onClick={() => actions.extendGame(extension)}>Play to {extension}</button>
-            </div>
+            </SubPane>
           )}
 
-          {view === 'play' && canScore && isReady && !extension && (
-            <div className="dv-result dv-victory" data-team={score[0] > score[1] ? roster.leftTeam : roster.rightTeam}>
-              <Celebration />
-              <div className="dv-champs">
-                {(score[0] > score[1] ? roster.leftPlayers : roster.rightPlayers).map((id) => (
-                  <PlayerAvatar key={id} id={id} name={names[id]} url={avatars[id]} size={42} />
-                ))}
-                <svg viewBox="0 0 40 40" width="39" height="39" aria-hidden="true">
-                  <g fill="#ffcb51" stroke="#97551d" strokeWidth="1.6" strokeLinejoin="round">
-                    <path d="M10 7H2Q2 19 13 20L12 16Q6 15 6 10H10M30 7H38Q38 19 27 20L28 16Q34 15 34 10H30" />
-                    <path d="M10 4H30Q30 21 22 23V29L28 32V35H12V32L18 29V23Q10 21 10 4Z" />
-                  </g>
-                  <path fill="#fff6d1" d="M20 7L22 11L26 11L23 14L24 18L20 16L16 18L17 14L14 11L18 11Z" />
-                </svg>
+          {sub === 'fix' && editingPlay && (
+            <SubPane title={`Fix throw ${editThrowNumber || ''}`.trim()} onClose={closeAllSubs} motion={motion}>
+              {renderThrowerDots(editThrowerId, setEditThrowerId, busy)}
+              <ScoringPad
+                roster={roster}
+                names={names}
+                avatars={avatars}
+                throwerId={editThrowerId}
+                highlightPlay={editThrowerId === editingPlay.thrower_id ? editingPlay : null}
+                disabled={busy}
+                motion={motion}
+                onShortLow={() => {
+                  setSubOrigin('fix');
+                  setSub('calls');
+                }}
+                onRecord={(play) => thenClose(() => actions.changeThrow({
+                  targetEventId: editingPlay.id,
+                  throwerId: editThrowerId,
+                  ...play,
+                }))()}
+              />
+              <div className="dv-foot3">
+                <button
+                  type="button"
+                  className="dv-sub-btn dv-sub-gold"
+                  disabled={busy}
+                  onClick={() => {
+                    setSubOrigin('fix');
+                    setSub('fifa');
+                  }}
+                >
+                  FIFA
+                </button>
+                <button
+                  type="button"
+                  className="dv-sub-btn"
+                  disabled={busy || retossedIds.has(editingPlay.id)}
+                  onClick={thenClose(() => actions.retoss({
+                    targetEventId: editingPlay.id,
+                    throwerId: editingPlay.thrower_id,
+                  }))}
+                >
+                  Retoss
+                </button>
+                <button
+                  type="button"
+                  className="dv-sub-btn dv-sub-danger"
+                  disabled={busy}
+                  onClick={thenClose(() => actions.removeMistake(editingPlay.id))}
+                >
+                  Remove
+                </button>
               </div>
-              <h2>{leaders} win!</h2>
-              <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" disabled={busy} onClick={actions.finish}>Finish game</button>
-              <button type="button" className="dv-btn dv-btn-danger dv-btn-plain dv-btn-block" onClick={() => setExtension(high + 2)}>Offer a save?</button>
-            </div>
+            </SubPane>
           )}
 
-          {view === 'play' && isCompleted && (
-            <div className="dv-result">
-              <h2>{score[0] === score[1] ? `Tied ${leadingScore}` : `${leaders} won ${leadingScore}`}</h2>
-              {isDemo && <button type="button" className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block" onClick={actions.reset}>Play again</button>}
-              {canManage && <button type="button" className="dv-btn dv-btn-plain dv-btn-block" disabled={busy} onClick={actions.reopen}>Reopen to fix a call</button>}
-            </div>
+          {sub === 'stats' && (
+            <SubPane title="Stats" onClose={closeAllSubs} motion={motion}>
+              <PlayerStatsTable
+                roster={roster}
+                names={names}
+                avatars={avatars}
+                playerStats={playerStats}
+                plays={plays}
+                retossedIds={retossedIds}
+              />
+            </SubPane>
           )}
 
-          {!canManage && !isCompleted && (
-            <button type="button" className="dv-btn dv-btn-primary" disabled={busy} onClick={actions.join}>Keep score</button>
+          {sub === 'more' && (
+            <SubPane title="More" onClose={closeAllSubs} motion={motion}>
+              <div className="dv-menu-list">
+                {canScore && (
+                  <>
+                    <button type="button" className="dv-menu-row" onClick={openRoof}>
+                      <span>
+                        Off the roof
+                        <small>Ends as 0–{target} forfeit</small>
+                      </span>
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="dv-menu-row"
+                      onClick={() => {
+                        setScoreDraft(score);
+                        setSub('score');
+                      }}
+                    >
+                      <span>
+                        Fix the score
+                        <small>Currently {score.join('–')}</small>
+                      </span>
+                      <ChevronRight size={18} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+                <div className="dv-menu-row">
+                  <span>
+                    Ranked
+                    <small>{isDemo ? 'Just for show in a demo' : 'Counts toward Elo'}</small>
+                  </span>
+                  <Switch label="Ranked" checked={match.ranked} disabled={busy} onChange={actions.toggleRanked} />
+                </div>
+                <div className="dv-menu-row">
+                  <span>Animations</span>
+                  <Switch label="Animations" checked={motion} onChange={changeMotion} />
+                </div>
+                {isDemo && (
+                  <button type="button" className="dv-menu-row dv-menu-danger" onClick={thenClose(actions.reset)}>
+                    <span>Start over</span>
+                  </button>
+                )}
+                {!isDemo && canManage && (
+                  <button type="button" className="dv-menu-row dv-menu-danger" disabled={busy} onClick={thenClose(actions.leave)}>
+                    <span>Stop keeping score</span>
+                  </button>
+                )}
+              </div>
+            </SubPane>
           )}
-          <p className="dv-sr" role="status">{!canManage && !isCompleted ? 'You’re watching' : lastPlayText}</p>
+
+          {sub === 'score' && (
+            <SubPane title="Fix the score" onClose={() => setSub('more')} motion={motion}>
+              <p className="dv-sub-note">Sets the score without adding throws to anyone’s stats.</p>
+              <div className="dv-menu-list">
+                {[[leftNames, 0], [rightNames, 1]].map(([label, index]) => (
+                  <div key={index} className="dv-menu-row">
+                    <span>{label}</span>
+                    <Stepper
+                      label={`${label} score`}
+                      value={scoreDraft[index]}
+                      onChange={(value) => setScoreDraft((draft) => draft.map((current, side) => (side === index ? value : current)))}
+                    />
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="dv-sub-btn dv-sub-ink dv-win-btn"
+                disabled={busy}
+                onClick={thenClose(() => actions.catchUp(scoreDraft, 'partial'))}
+              >
+                Set score to {scoreDraft[0]}–{scoreDraft[1]}
+              </button>
+            </SubPane>
+          )}
+
+          {sub === 'roof' && (
+            <SubPane title="Off the roof" onClose={closeAllSubs} motion={motion}>
+              <div className="dv-roof-tiles">
+                {roster.all.map((id) => {
+                  const selected = id === editThrowerId;
+                  const team = roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`dv-card dv-roof-card ${selected ? 'dv-card-up' : ''}`}
+                      data-team={team}
+                      aria-pressed={selected}
+                      onClick={() => setEditThrowerId(id)}
+                    >
+                      <span className="dv-pic">
+                        <CardPhoto id={id} name={fullNames[id] || names[id]} url={avatars[id]} />
+                      </span>
+                      <span className="dv-cap">
+                        <b>{names[id]}</b>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <RoofConfirmation
+                key={editThrowerId}
+                disabled={busy}
+                target={target}
+                team={roster.leftPlayers.includes(editThrowerId) ? leftNames : rightNames}
+                onConfirm={thenClose(() => actions.offRoof(editThrowerId))}
+              />
+            </SubPane>
+          )}
         </div>
+
+        {burstKey && (
+          <DiceBackBurst
+            key={burstKey}
+            team={roster.leftPlayers.includes(suggestedId) ? roster.leftTeam : roster.rightTeam}
+            teamLabel={roster.leftPlayers.includes(suggestedId) ? leftNames : rightNames}
+          />
+        )}
+
+        <p className="dv-sr" role="status">{!canManage && !isCompleted ? 'You’re watching' : lastPlayText}</p>
       </main>
-
-      <BottomSheet open={sheet === 'fifa'} onClose={closeSheet} title={`${names[editingPlay?.thrower_id]} missed`}>
-        {editingPlay && (
-          <FifaTable roster={roster} names={names} avatars={avatars} play={editingPlay} disabled={busy}
-            onRecord={(play) => thenClose(() => actions.changeThrow({
-              targetEventId: editingPlay.id, throwerId: editingPlay.thrower_id, ...play,
-            }))()} />
-        )}
-        {editingPlay?.fifa && <button className="dv-btn dv-btn-block" onClick={thenClose(() => actions.changeThrow({
-          targetEventId: editingPlay.id, throwerId: editingPlay.thrower_id, outcome: 'miss',
-        }))}>Miss only</button>}
-      </BottomSheet>
-
-      <BottomSheet open={Boolean(editingPlay) && ['edit', 'who', 'result'].includes(sheet)} onClose={closeSheet}
-        title={sheet === 'edit' ? `Edit throw ${plays.findIndex((p) => p.id === editingPlay?.id) + 1}` : sheet === 'who' ? 'Who threw?' : `${names[editThrowerId]} threw`}>
-        {sheet === 'edit' && (
-          <>
-            <button className="dv-field" onClick={() => setSheet('who')}>Thrower
-              <b><PlayerAvatar id={editThrowerId} name={names[editThrowerId]} url={avatars[editThrowerId]} size={28} />{names[editThrowerId]}</b> ›
-            </button>
-            <button className="dv-field" onClick={() => setSheet('result')}>Result
-              <b>{editingPlay.catcher_id && names[editingPlay.catcher_id]} {resultLabel(editingPlay)}</b> ›
-            </button>
-            <button className="dv-field" onClick={() => setSheet('fifa')}>FIFA <b>{editingPlay.fifa ? 'Edit' : 'Add'}</b> ›</button>
-            <button className="dv-field dv-repeat" disabled={busy} onClick={thenClose(() => {
-              setView('play');
-              return actions.retoss({ targetEventId: editingPlay.id, throwerId: editingPlay.thrower_id });
-            })}>Retoss for {names[editThrowerId]}</button>
-            <button className="dv-btn dv-btn-plain dv-btn-danger dv-btn-block" disabled={busy} onClick={thenClose(() => actions.removeMistake(editingPlay.id))}>Remove play</button>
-          </>
-        )}
-        {sheet === 'who' && (
-          <div className="dv-throwers">
-            {roster.all.map((id) => (
-              <button key={id} className="dv-player" aria-pressed={editThrowerId === id} data-team={roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam}
-                onClick={() => {
-                  setEditThrowerId(id);
-                  setSheet('result');
-                }}>
-                <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={30} />
-                <span className="dv-truncate">{names[id]}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {sheet === 'result' && (
-          <ScoringPad roster={roster} names={names} avatars={avatars} throwerId={editThrowerId} showHeading={false}
-            disabled={busy} onRecord={(play) => thenClose(() => actions.changeThrow({ targetEventId: editingPlay.id, throwerId: editThrowerId, ...play }))()} />
-        )}
-      </BottomSheet>
-
-      <BottomSheet open={sheet === 'menu'} onClose={closeSheet} title="Game options" subtitle={isDemo ? "Demo game · Nothing here is saved" : undefined}>
-        <div className="dv-list">
-          <div className="dv-row">
-            <div className="dv-row-body">
-              <p className="dv-row-title">Ranked</p>
-              <p className="dv-small">{isDemo ? 'Just for show in a demo' : 'Counts toward everyone’s Elo'}</p>
-            </div>
-            <Switch label="Ranked" checked={match.ranked} disabled={busy} onChange={actions.toggleRanked} />
-          </div>
-          <div className="dv-row">
-            <span className="dv-row-body dv-row-title">Animations</span>
-            <Switch label="Animations" checked={motion} onChange={changeMotion} />
-          </div>
-          {canScore && (
-            <>
-              <button type="button" className="dv-row" onClick={() => { setScoreDraft(score); setSheet('score'); }}>
-                <span className="dv-row-body">
-                  <span className="dv-row-title block">Fix the score</span>
-                  <span className="dv-small">If you missed some throws</span>
-                </span>
-                <ChevronRight size={20} />
-              </button>
-              <button type="button" className="dv-row" onClick={openRoof}>
-                <span className="dv-row-body">
-                  <span className="dv-row-title block">Off the roof</span>
-                  <span className="dv-small">Ends the game as a 0–5 loss</span>
-                </span>
-                <ChevronRight size={20} />
-              </button>
-            </>
-          )}
-          {isDemo && <button type="button" className="dv-row dv-row-title" onClick={thenClose(actions.reset)}>Start over</button>}
-          {!isDemo && <button type="button" className="dv-row dv-row-title" disabled={busy} onClick={thenClose(actions.leave)}>Stop keeping score</button>}
-        </div>
-      </BottomSheet>
-
-      <BottomSheet open={sheet === 'score'} onClose={closeSheet} title="Fix the score" subtitle="Sets the score without adding throws to anyone’s stats.">
-        <div className="dv-list">
-          {[[leftNames, 0], [rightNames, 1]].map(([label, index]) => (
-            <div key={index} className="dv-row">
-              <span className="dv-row-body dv-row-title">{label}</span>
-              <Stepper
-                label={`${label} score`}
-                value={scoreDraft[index]}
-                onChange={(value) => setScoreDraft((draft) => draft.map((current, side) => (side === index ? value : current)))}
-              />
-            </div>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="dv-btn dv-btn-primary dv-btn-lg dv-btn-block"
-          style={{ marginTop: 20 }}
-          disabled={busy}
-          onClick={thenClose(() => actions.catchUp(scoreDraft, 'partial'))}
-        >
-          Set score to {scoreDraft[0]}–{scoreDraft[1]}
-        </button>
-      </BottomSheet>
-
-      <BottomSheet open={sheet === 'offroof'} onClose={closeSheet} title="Off roof">
-        <div className="dv-throwers">
-          {roster.all.map((id) => (
-            <button key={id} className="dv-player" aria-pressed={id === editThrowerId}
-              data-team={roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam} onClick={() => setEditThrowerId(id)}>
-              <PlayerAvatar id={id} name={names[id]} url={avatars[id]} size={32} />
-              <span className="dv-truncate">{names[id]}</span>
-            </button>
-          ))}
-        </div>
-        <RoofConfirmation key={editThrowerId} disabled={busy}
-          team={roster.leftPlayers.includes(editThrowerId) ? leftNames : rightNames}
-          onConfirm={thenClose(() => actions.offRoof(editThrowerId))} />
-      </BottomSheet>
     </div>
   );
 }
