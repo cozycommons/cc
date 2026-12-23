@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__MACHINE_NAME__ · Cozy Remote</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#0e1714;color:#eef2ec;font:14px/1.4 system-ui,-apple-system,sans-serif}
+.bar{height:40px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#162722;border-bottom:1px solid #274038}
+.group{display:flex;align-items:center;gap:10px;min-width:0}
+.title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+a{color:#c9ded5;text-decoration:none}
+a:hover{color:#fff}
+.pill{font-size:12px;padding:2px 8px;border-radius:999px;font-weight:600}
+.pill.online{background:#1f4f3c;color:#c9f0dd}
+.pill.offline{background:#4d2c20;color:#f5c9b8}
+button{font:inherit;font-size:13px;padding:4px 10px;border-radius:7px;border:1px solid #355449;background:#1e362f;color:#eef2ec;cursor:pointer}
+button:hover{background:#28473e}
+form{margin:0}
+iframe{display:block;width:100%;height:calc(100vh - 40px);border:0;background:#000}
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="group">
+    <a href="/">← Machines</a>
+    <span class="title">__MACHINE_NAME__</span>
+    <span class="pill __STATUS_CLASS__">__STATUS_LABEL__</span>
+  </div>
+  <div class="group">
+    <button type="button" id="btn-reload">Reconnect</button>
+    <button type="button" id="btn-fs">Fullscreen</button>
+    <form method="post" action="/logout"><button type="submit">Sign out</button></form>
+  </div>
+</div>
+<iframe id="console-frame" src="__IFRAME_SRC__" allow="clipboard-read; clipboard-write; fullscreen"></iframe>
+<script nonce="__NONCE__">
+const frame = document.getElementById('console-frame');
+document.getElementById('btn-reload').addEventListener('click', () => {
+  frame.src = frame.src;
+});
+document.getElementById('btn-fs').addEventListener('click', () => {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  } else {
+    frame.requestFullscreen().catch(() => {});
+  }
+});
+</script>
+</body>
+</html>
