@@ -271,6 +271,10 @@ class Bo1Room:
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
 
+    def closed_to_friends(self, now: float) -> bool:
+        host = self.members.get(self.host_user_id)
+        return self.alone and host is not None and (host.relay_connected or host.loading_until > now)
+
 
 @dataclass(frozen=True)
 class Bo1RelaySeat:
@@ -388,7 +392,7 @@ class Bo1RoomHub:
             "host_user_id": room.host_user_id,
             "is_host": viewer_user_id == room.host_user_id,
             "status": room.status,
-            "alone": room.alone,
+            "alone": room.closed_to_friends(self.clock()),
             "match_seq": room.match_seq,
             "max_players": s.max_players,
             "member_count": len(members),
@@ -424,7 +428,8 @@ class Bo1RoomHub:
         if mode is not None and mode not in MODES:
             raise HTTPException(400, "Unknown Black Ops 1 mode.")
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
-        rooms = [r for r in rooms if not r.alone or viewer_user_id in r.members]
+        now = self.clock()
+        rooms = [r for r in rooms if viewer_user_id in r.members or not r.closed_to_friends(now)]
         if mode is not None:
             rooms = [r for r in rooms if r.settings.mode == mode]
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
@@ -497,7 +502,6 @@ class Bo1RoomHub:
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
         room.settings = merged
-        room.alone = False
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 

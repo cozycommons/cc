@@ -740,9 +740,9 @@ The proxies in front of the API keep their own settings.
    (`/launch`) and opens the game.
 
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
-link sees the host's match and one Play button. Zombies starts on the chosen map at once when the
-player never invited anyone. From a room page it opens a co-op room, also for a host who is still alone there, and
-starts when everyone who was in the lobby is in.
+link sees the host's match and one Play button. On `/arcade/bo1`, Play starts Zombies solo on the chosen map at once
+unless someone is already in the player's room. From a room page it opens a co-op room, also for a host who is still
+alone there, and starts when everyone who was in the lobby is in.
 
 Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
 

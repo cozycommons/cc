@@ -229,7 +229,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
   const hosting = match.kind === 'host';
   const inMenus = () => game._rex_bo1_in_menus() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
   const inGame = () => game._rex_bo1_in_menus() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
-  const friends = (count) => `${count} of ${match.players} players`;
+  const friends = (count) => (match.players > 1 && count <= match.players
+    ? `${count} of ${match.players} players` : `${count} player${count === 1 ? '' : 's'}`);
   const until = async (done, checks) => {
     for (let check = 0; check < checks && running(); check += 1) {
       if (done()) return true;
@@ -243,7 +244,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
   };
   // The game stays on an error notice until its text is gone, then returns to the menus by itself.
-  // A guest who is slow to get back can find the next game already running.
+  // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
   const settledInMenus = async (started) => {
     let settled = 0;
     let noticed = 0;
@@ -284,27 +285,29 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
 
   // A build that lets friends into a running game does not need to hold everyone up for one of them.
   const patience = game._rex_bo1_late_join && match.map !== DEAD_OPS ? LATE_FRIENDS_CHECKS : FRIENDS_CHECKS;
+  let started = false;
   let played = false;
   while (running()) {
-    if (!await settledInMenus(played && !hosting)) return;
+    if (!await settledInMenus(started)) return;
     const kept = played && game._rex_bo1_party_count() > 0;
-    if (played && inMenus()) {
+    if (played && inMenus() && (hosting || kept)) {
       say(hosting ? `the next game starts in ${NEXT_GAME_CHECKS} seconds` : 'the game is over, waiting for the host');
       const early = score.pressed();
-      if (hosting && !early) score.next(NEXT_GAME_CHECKS);
+      if (hosting && !early && score.showing()) score.next(NEXT_GAME_CHECKS);
       await until(() => (hosting ? !early && score.pressed() : !inMenus()), early ? GUESTS_BACK_CHECKS : NEXT_GAME_CHECKS);
     }
     played = false;
 
-    if (hosting) {
+    if (hosting && inMenus()) {
       if (!kept) {
         zombiesHostCommands(match).forEach(run);
         if (score.showing()) score.next();
+        else score.close();
       }
       let shown = 0;
       await until(() => {
         const count = game._rex_bo1_party_count();
-        if (count !== shown) say(`waiting for friends: ${friends(count)}`);
+        if (count !== shown && count < match.players) say(`waiting for friends: ${friends(count)}`);
         shown = count;
         return count >= match.players || (count > 0 && score.pressed());
       }, kept ? SEARCH_CHECKS : patience);
@@ -337,6 +340,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       }
     }
     score.close();
+    started = true;
+    if (!hosting && !inGame()) say('starting, the map is loading');
 
     let back = 0;
     await until(() => {
@@ -344,7 +349,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       return inGame() || notice() || back > MENU_SETTLE_CHECKS;
     }, LOADING_CHECKS);
     if (!inGame()) {
-      if (!notice() && !back) say('the map did not start. Reload the page to try again');
+      if (!notice() && !back) say('the map takes very long to load. Reload the page if nothing changes');
       continue;
     }
     played = true;

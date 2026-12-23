@@ -137,7 +137,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
   let pressed = false;
   let bests = null;
   matches.flush().catch(() => {}).then(() => matches.history()).then(({ best_by_map: rows }) => {
-    bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
+    if (matches.signedIn) bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
   }).catch(() => {});
 
   const mine = () => [...run.seats.values()].find((seat) => seat.me) || newSeat({});
@@ -165,6 +165,10 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
     ];
   };
 
+  const remember = (ended, saved) => {
+    if (!saved?.refused && !ended.joined && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
+  };
+
   function finish(why = '') {
     const ended = run;
     const result = facts();
@@ -178,7 +182,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
     show();
     panel.open({ waitingFor });
     (ended.lost ? ended.save.update(result) : ended.save.end(result)).then((saved) => {
-      if (!saved?.refused && !ended.joined && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
+      remember(ended, saved);
       if (run === ended) show(saved);
     });
   }
@@ -186,7 +190,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
   function begin(now) {
     const mode = now.map === DEAD_OPS ? 'zdoa' : 'zclassic';
     const joined = now.watching || now.round > 1 ? now.round : 0;
-    run = { map: now.map, restart: now.restart, joined, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
+    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
     close();
   }
   function close() {
@@ -204,11 +208,13 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
       last = now;
       if (!agreed) return;
       if (run && !run.done && !sameGame(now)) {
-        if (run.round > 1 || (run.map === DEAD_OPS && mine().kills)) run.save.end(facts());
+        const ended = run;
+        if (run.round > 1 || (run.map === DEAD_OPS && mine().kills)) run.save.end(facts()).then((saved) => remember(ended, saved));
         run = null;
       }
       if (run?.lost && sameGame(now)) {
         run.lost = run.done = false;
+        run.arriving = true;
         close();
       }
       if (!run || run.done) {
@@ -221,6 +227,8 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
         countSeat(run.seats.get(key), seat, now.totals);
       }
       run.time = now.time;
+      if (run.watched && !now.watching) run.arriving = false;
+      run.watched = now.watching;
       const climbed = now.round > run.round && run.round > 0;
       run.round = now.round || run.round;
       run.over = now.over;
@@ -238,7 +246,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
       if (run && !run.done && (run.round || mine().kills)) run.save.update(facts());
     },
     showing: () => showing,
-    waitingToSpawn: () => Boolean(run && !run.done && run.joined && last?.watching),
+    waitingToSpawn: () => Boolean(run && !run.done && run.arriving && last?.watching),
     press() {
       pressed = true;
       panel.open({ waitingFor: 'Starting the next game' });

@@ -203,7 +203,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, friends: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -495,8 +495,11 @@
     // A key held since the match still releases into the game.
     var panelKeys = new Set();
     window.addEventListener('keydown', function(event) {
-      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden])')) return;
-      panelKeys.add(event.code);
+      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden])')) {
+        panelKeys.delete(event.code);
+        return;
+      }
+      if (!event.repeat) panelKeys.add(event.code);
       event.stopImmediatePropagation();
     }, true);
     window.addEventListener('keyup', function(event) {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { followZombies, holdGame, openScore, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
@@ -134,11 +136,12 @@ describe('Black Ops Zombies numbers', () => {
   });
 });
 
-function follow({ best = null, waitingFor = '' } = {}) {
+function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
   const game = fakeMemory();
   const saves = [];
   const panel = { seen: [], show: (facts, view) => panel.seen.push(['show', view]), open: (how) => panel.seen.push(['open', how]), close: () => panel.seen.push(['close']) };
   const matches = {
+    signedIn,
     flush: vi.fn(async () => {}),
     history: async () => {
       if (best === null) throw new Error('offline');
@@ -156,6 +159,36 @@ function follow({ best = null, waitingFor = '' } = {}) {
   return { game, saves, panel, score, see, matches };
 }
 const last = (panel) => panel.seen.filter(([what]) => what === 'show').at(-1)[1];
+
+describe('Keys while a panel is open', () => {
+  it('keeps new keys from the game and lets go of the ones it already holds', () => {
+    const shell = readFileSync(resolve(process.cwd(), '../backend/arcade/bo1_web/cozy_bo1_shell.html'), 'utf8');
+    const listeners = shell.slice(shell.indexOf('var panelKeys'), shell.indexOf("$('fullscreen').addEventListener"));
+    const page = new EventTarget();
+    let open = false;
+    new Function('window', 'document', listeners)(page, { querySelector: () => open });
+    const down = new Set();
+    page.addEventListener('keydown', ({ code }) => down.add(code), true);
+    page.addEventListener('keyup', ({ code }) => down.delete(code), true);
+    const key = (type, code, repeat = false) => page.dispatchEvent(Object.assign(new Event(type), { code, repeat }));
+
+    key('keydown', 'KeyW');
+    open = true;
+    key('keydown', 'KeyW', true);
+    key('keydown', 'Enter');
+    expect([...down]).toEqual(['KeyW']);
+    key('keyup', 'Enter');
+    key('keyup', 'KeyW');
+    expect(down.size).toBe(0);
+
+    key('keydown', 'KeyS');
+    open = false;
+    key('keydown', 'KeyS', true);
+    expect([...down]).toEqual(['KeyS']);
+    key('keyup', 'KeyS');
+    expect(down.size).toBe(0);
+  });
+});
 
 describe('Black Ops Zombies results', () => {
   it('saves each round and the end of the game under one match, then shows it with the best round', async () => {
@@ -196,6 +229,28 @@ describe('Black Ops Zombies results', () => {
     }
     expect(last(kept.panel).note).toBe('Your best on this map is round 14.');
     expect(last(offline.panel).note).toBe('');
+  });
+
+  it('says nothing about a best round without an account', async () => {
+    const { see, panel } = follow({ best: 0, signedIn: false });
+    await settled();
+    see({ time: 1000, round: 3, seats: [{}] });
+    see({ time: 2000, over: 3, totals: true, seats: [{}] });
+    expect(last(panel).note).not.toContain('best on this map');
+    see({ time: 100, round: 1, seats: [{}] });
+    see({ time: 2000, over: 1, totals: true, seats: [{}] });
+    expect(last(panel).note).toBe('');
+  });
+
+  it('counts a round reached before the player started the map again themselves', async () => {
+    const { see, panel } = follow({ best: 5 });
+    await settled();
+    see({ time: 1000, round: 1, seats: [{}] });
+    see({ time: 9000, round: 10, seats: [{}] });
+    see({ time: 300, restart: 4, round: 1, seats: [{}] });
+    await settled();
+    see({ time: 900, restart: 4, over: 7, totals: true, seats: [{}] });
+    expect(last(panel).note).toBe('Your best on this map is round 10.');
   });
 
   it('lists friends beside your own numbers, also those who left', () => {
@@ -243,7 +298,11 @@ describe('Black Ops Zombies results', () => {
     game.connect();
     see({ me: 1, watching: 0, time: 8000, round: 7, seats: [{ id: 1 }] });
     expect(score.showing()).toBe(false);
+    expect(score.waitingToSpawn()).toBe(true);
     see({ me: 1, time: 9000, round: 8, seats: [{ id: 1, points: 400, kills: 4 }] });
+    expect(score.waitingToSpawn()).toBe(false);
+    see({ me: 1, watching: 0, time: 9500, round: 8, seats: [{ id: 1, points: 400, kills: 4 }] });
+    expect(score.waitingToSpawn()).toBe(false);
     see({ me: 1, time: 9900, over: 8, totals: true, seats: [{ id: 1, points: 450, kills: 5 }] });
     expect(saves).toHaveLength(1);
     expect(saves[0].sent.map(([how]) => how)).toEqual(['update', 'update', 'update', 'update', 'end']);
