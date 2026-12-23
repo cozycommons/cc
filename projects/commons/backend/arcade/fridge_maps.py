@@ -218,13 +218,32 @@ def _find_fridge_file(
             asset = next(filter(matches, listing.files), None)
             if asset is not None:
                 return asset
-        listing.files = [
-            asset
-            for entry in _matching_libraries(fridge, owner_user_id, game_id)
-            for asset in _library_files(fridge, entry, owner_user_id, game_id)
-        ]
-        listing.expires_at = time.monotonic() + LISTING_TTL_SECONDS
+        _refresh(listing, fridge, owner_user_id, game_id)
         return next(filter(matches, listing.files), None)
+
+
+def _refresh(listing: _Listing, fridge: FridgeStore, owner_user_id: str, game_id: str) -> None:
+    listing.files = [
+        asset
+        for entry in _matching_libraries(fridge, owner_user_id, game_id)
+        for asset in _library_files(fridge, entry, owner_user_id, game_id)
+    ]
+    listing.expires_at = time.monotonic() + LISTING_TTL_SECONDS
+
+
+def recent_fridge_names(request: Request, owner_user_id: str, game_id: str) -> set[str]:
+    """Return the lower-case names of the owner's files, at most ``LISTING_TTL_SECONDS`` old, for pages that poll."""
+    fridge = _fridge_store(request)
+    if fridge is None:
+        return set()
+    listing = _listing_for(request, owner_user_id, game_id)
+    with listing.lock:
+        if time.monotonic() >= listing.expires_at:
+            try:
+                _refresh(listing, fridge, owner_user_id, game_id)
+            except STORE_ERRORS:
+                logger.warning("arcade fridge listing failed for game %s", game_id, exc_info=True)
+        return {asset.name.lower() for asset in listing.files}
 
 
 def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id: str) -> dict[str, FridgeMapAsset]:
