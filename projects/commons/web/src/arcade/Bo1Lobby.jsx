@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
@@ -10,9 +10,11 @@ import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, botOptions, copyText, guestNote, hostRoom,
-  loadMatch, saveMatch, useArcadeRequest, usePageTitle,
+  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
+import Bo1Loadouts from './Bo1Loadouts.jsx';
+import { points, rankOf, readProgress, withProgress } from './bo1Progress.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
@@ -231,6 +233,20 @@ function MatchFields({ meta, settings, disabled, onChange }) {
   );
 }
 
+function RankSummary({ bytes }) {
+  const { level, prestige, fraction, left, next, points: balance } = rankOf(bytes);
+  const unlocks = next ? `Level ${next.level} unlocks ${next.labels.join(' and ')}` : 'Every level is unlocked';
+  return (
+    <RankBar
+      level={level}
+      title={prestige ? `Prestige ${prestige}, level ${level}` : `Level ${level}`}
+      fraction={fraction}
+      left={left}
+      note={bytes ? `${points(balance)} to spend · ${unlocks}` : 'Play a Multiplayer match to start your rank.'}
+    />
+  );
+}
+
 function ZombiesNote({ alone }) {
   if (alone) return <p>Goes straight into your map. The first round may pause while it downloads.</p>;
   return (
@@ -255,6 +271,7 @@ export default function Bo1Lobby({
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Black Ops 1');
+  const [saved, updateSaved] = useSavedGame(request, 'web-profiles/bo1', session);
   const lastSettings = useRef(null);
   const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
@@ -273,6 +290,7 @@ export default function Bo1Lobby({
   const settings = room ? room.settings : snapSettings(meta, draft || DEFAULT_DRAFT, {});
   const canEdit = !room || room.is_host;
   const gameName = modeInfo(meta, settings.mode).label;
+  const progress = useMemo(() => (saved ? readProgress(saved.files) : null), [saved]);
 
   useEffect(() => {
     if (!session) return undefined;
@@ -396,6 +414,24 @@ export default function Bo1Lobby({
     navigate('/arcade/bo1');
   });
 
+  // The game keeps its own copy while it runs, and stops saving once the account copy changes under it.
+  async function gameIsOpen() {
+    const { rooms: open = [] } = await request('bo1/rooms');
+    const mine = room?.code || open.find((r) => r.is_host)?.code;
+    if (!mine) return false;
+    const { members } = await request(roomPath(mine));
+    return members.some((m) => m.user_id === session.user.id && m.connected);
+  }
+
+  const editLoadout = (edit) => run(async () => {
+    if (await gameIsOpen()) throw new Error('Black Ops is open in another tab or device. Close it first, or that match will not save.');
+    await updateSaved((files) => {
+      const latest = readProgress(files);
+      if (!latest) throw new Error('Your saved classes could not be read. Play a match, then try again.');
+      return withProgress(files, edit(latest));
+    });
+  });
+
   function resolvedClientUrl(mode) {
     const envUrl = import.meta.env?.VITE_BO1_CLIENT_URL || '';
     const metaModeUrl = meta.client_urls?.[mode] || meta.client_url || '';
@@ -470,10 +506,12 @@ export default function Bo1Lobby({
           <div>
             <p className="cod-hero-game">Call of Duty</p>
             <h1>Black Ops</h1>
-            <p className="cod-hero-lede">
-              Hold out in Kino der Toten or fight over Nuketown, right in your browser. Zombies takes up to 4 players and
-              Multiplayer up to 18.
-            </p>
+            {saved && settings.mode === 'mp' ? <RankSummary bytes={progress} /> : (
+              <p className="cod-hero-lede">
+                Hold out in Kino der Toten or fight over Nuketown, right in your browser. Zombies takes up to 4 players and
+                Multiplayer up to 18.
+              </p>
+            )}
           </div>
           <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
         </header>
@@ -586,21 +624,19 @@ export default function Bo1Lobby({
               </PartyPanel>
             </TabsPanel>
 
-            <TabsPanel value="loadouts">
-              <section className="halo-card" aria-label="Loadouts">
-                <h2>Classes and killstreaks</h2>
-                {settings.mode === 'mp' ? (
-                  <>
-                    <p>
-                      Your rank, unlocks and classes save to your account. For now you edit classes in the game’s own editor.
-                      It opens without starting a match.
-                    </p>
-                    <button type="button" className="halo-btn halo-btn-primary" onClick={() => play({ classes: true })} disabled={cannotPlay}>
-                      {launching ? 'Opening Black Ops…' : 'Edit classes'}
-                    </button>
-                  </>
-                ) : <p>Zombies has no classes. Switch to Multiplayer on the Play tab to edit yours.</p>}
-              </section>
+            <TabsPanel value="loadouts" className="halo-grid cod-loadouts">
+              {saved ? (
+                <Bo1Loadouts bytes={progress} busy={busy || launching} onEdit={editLoadout}>
+                  {settings.mode === 'mp' && (
+                    <>
+                      <p>Face paint, reticles, emblem and clan tag are in the game’s own editor.</p>
+                      <button type="button" className="halo-btn" onClick={() => play({ classes: true })} disabled={cannotPlay}>
+                        {launching ? 'Opening Black Ops…' : 'Open the game’s editor'}
+                      </button>
+                    </>
+                  )}
+                </Bo1Loadouts>
+              ) : <section className="halo-card"><p>Loading your classes…</p></section>}
             </TabsPanel>
 
             <TabsPanel value="controls"><ControlsPanel keys={KEYS} /></TabsPanel>

@@ -21,6 +21,8 @@ vi.mock('../api', () => ({
 }));
 
 import Bo1Lobby, { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
+import { readProgress } from './bo1Progress.js';
+import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const META = {
   game: 'bo1',
@@ -324,14 +326,75 @@ describe('Bo1Lobby', () => {
     room.settings = {
       ...room.settings, mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', gametype: 'tdm', bots: 7, bot_difficulty: 'hard',
     };
-    stubRooms(() => ({ ok: true, json: async () => room }));
+    stubRooms(() => ({ ok: true, json: async () => ({ ...room, rev: 1, files: savedGame({ xp: 5000 }) }) }));
     const navigateTo = renderAt('/arcade/bo1/mp-a1b2c3');
     await screen.findByText('Mason');
     fireEvent.click(screen.getByRole('tab', { name: 'Loadouts' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit classes' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the game’s editor' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('match')).toBe('classes');
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+  });
+
+  function stubSavedGame({ connected = false, conflicts = 0 } = {}) {
+    const saves = [];
+    let doc = { rev: 3, files: savedGame({ xp: 163500, points: 60000 }) };
+    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/fridge/status')) return reply({ ready: false });
+      if (url.endsWith('/arcade/bo1/rooms')) return reply({ rooms: connected ? [makeRoom()] : [] });
+      if (url.endsWith('/arcade/bo1/rooms/zm-a1b2c3')) return reply(makeRoom());
+      if (!url.endsWith('/arcade/web-profiles/bo1')) throw new Error(`unexpected ${url}`);
+      if (options.method !== 'PUT') return reply(doc);
+      const body = JSON.parse(options.body);
+      if (saves.length < conflicts) {
+        saves.push(null);
+        doc = { rev: 4, files: savedGame({ xp: 163500, points: 9000 }) };
+        return { ok: false, status: 409, json: async () => ({ detail: 'stale' }) };
+      }
+      saves.push(body);
+      doc = { rev: body.base_rev + 1, files: body.files };
+      return reply({ rev: doc.rev });
+    }));
+    return saves;
+  }
+
+  async function buyFamas() {
+    fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+    fireEvent.click(await screen.findByText('Famas'));
+    fireEvent.click(screen.getByText('Buy and equip'));
+  }
+
+  it('shows the rank, and buys a gun into a class on the page', async () => {
+    signIn('u-host');
+    const saves = stubSavedGame();
+    renderAt('/arcade/bo1');
+    expect(await screen.findByText('60,000 points to spend · Level 23 unlocks Uzi')).toBeTruthy();
+    await buyFamas();
+    expect(await screen.findByText('58,000 points')).toBeTruthy();
+    expect(screen.getByText('Primary', { selector: '.cod-slot span' }).nextSibling.textContent).toBe('Famas');
+    expect(saves).toHaveLength(1);
+    expect(saves[0].base_rev).toBe(3);
+    expect(stat(readProgress(saves[0].files), 'class1.primary')).toBe(30);
+  });
+
+  it('applies a class change to the newest save when a match saved first', async () => {
+    signIn('u-host');
+    const saves = stubSavedGame({ conflicts: 1 });
+    renderAt('/arcade/bo1');
+    await buyFamas();
+    expect(await screen.findByText('7,000 points')).toBeTruthy();
+    expect(saves[1].base_rev).toBe(4);
+  });
+
+  it('leaves the save alone while the game is open', async () => {
+    signIn('u-host');
+    const saves = stubSavedGame({ connected: true });
+    renderAt('/arcade/bo1');
+    await buyFamas();
+    expect((await screen.findByRole('alert')).textContent).toContain('Black Ops is open in another tab');
+    expect(saves).toHaveLength(0);
   });
 
   it('launches with the ticket from a fresh room check', async () => {

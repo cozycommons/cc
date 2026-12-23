@@ -8,10 +8,10 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { webBundleHash } from './playerOrigin.js';
-import { MAX_LEVEL, STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
+import { STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, botOptions, copyText, guestNote, hostRoom,
-  loadMatch, saveMatch, useArcadeRequest, usePageTitle,
+  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -60,20 +60,6 @@ function fitSettings(meta, saved) {
   };
 }
 
-function RankBar({ progress }) {
-  const { level, left, fraction, next } = progress;
-  return (
-    <div className="cod-rank">
-      <strong className="cod-rank-level">{level}</strong>
-      <div>
-        <p><strong>Level {level}</strong>{level < MAX_LEVEL && ` · ${left.toLocaleString('en-US')} XP to level ${level + 1}`}</p>
-        <progress aria-label="Progress to the next level" max={1} value={fraction} />
-        <p>{next.length ? `Level ${next[0].level} unlocks ${next.map((item) => item.label).join(' and ')}` : 'Everything is unlocked'}</p>
-      </div>
-    </div>
-  );
-}
-
 export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(url) }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
@@ -81,12 +67,12 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Modern Warfare 3');
+  const [saved, updateSaved] = useSavedGame(request, 'web-profiles/mw2', session);
   const [meta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
-  const [saved, setSaved] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -114,15 +100,6 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     const id = code ? null : setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
-
-  useEffect(() => {
-    if (!session) return undefined;
-    let cancelled = false;
-    request('web-profiles/mw2')
-      .then((doc) => { if (!cancelled) setSaved({ rev: doc.rev, files: doc.files || {} }); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [session, request]);
 
   useEffect(() => {
     setRoom(null);
@@ -209,19 +186,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     navigate('/arcade/mw3');
   });
 
-  const chooseWeapon = (id) => run(async () => {
-    const put = (doc) => {
-      const files = withWeapon(doc.files, id);
-      return request('web-profiles/mw2', 'PUT', { base_rev: doc.rev, files }).then((reply) => setSaved({ rev: reply.rev, files }));
-    };
-    try {
-      await put(saved);
-    } catch (err) {
-      if (err.status !== 409) throw err;
-      const latest = await request('web-profiles/mw2');
-      await put({ rev: latest.rev, files: latest.files || {} });
-    }
-  });
+  const chooseWeapon = (id) => run(() => updateSaved((files) => withWeapon(files, id)));
 
   return (
     <main className="halo-lobby-page cod-lobby-page mw3-lobby-page">
@@ -232,7 +197,16 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
           <div>
             <p className="cod-hero-game">Call of Duty</p>
             <h1>Modern Warfare 3</h1>
-            {saved ? <RankBar progress={progress} /> : (
+            {saved ? (
+              <RankBar
+                level={progress.level}
+                fraction={progress.fraction}
+                left={progress.left}
+                note={progress.next.length
+                  ? `Level ${progress.next[0].level} unlocks ${progress.next.map((item) => item.label).join(' and ')}`
+                  : 'Everything is unlocked'}
+              />
+            ) : (
               <p className="cod-hero-lede">
                 Fight over Dome, Seatown and Hardhat in your browser with bots, friends or both. Up to {rules.max_players} players.
               </p>

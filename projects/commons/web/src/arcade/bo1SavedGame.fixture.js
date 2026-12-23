@@ -1,0 +1,39 @@
+// Bit offsets measured from saves the game wrote, kept apart from bo1Progress.js so a wrong offset there fails a test.
+const OFFSETS = {
+  'class1.body': [5708, 8], 'class1.equipment': [5724, 8], 'class1.primary': [5756, 8], 'class1.top': [5788, 8],
+  points: [288072, 32], spent: [288328, 32], prestige: [296360, 32], xp: [296424, 32],
+  streak1: [7117, 8], streak2: [7125, 8], streak3: [7133, 8],
+  'item29.owned': [89995, 1], 'weapon29.attachment4': [306168, 1], anyElbit: [297517, 1],
+};
+const CLASS_FIELDS = [[0, 98], [8, 188], [40, 97], [112, 63], [248, 67], [256, 150], [264, 164], [272, 178]];
+const GUNS = [[15, 1], [49, 3], [35, 1], [37, 53], [42, 4]];
+
+function write(bytes, bit, width, value) {
+  for (let i = 0; i < width; i += 1) {
+    if (Math.floor(value / 2 ** i) % 2) bytes[(320 + bit + i) >> 3] |= 1 << ((320 + bit + i) & 7);
+  }
+}
+
+export function stat(bytes, name) {
+  const [bit, width] = OFFSETS[name];
+  let value = 0;
+  for (let i = 0; i < width; i += 1) value += ((bytes[(320 + bit + i) >> 3] >> ((320 + bit + i) & 7)) & 1) * 2 ** i;
+  return value;
+}
+
+export function savedGame({ xp = 0, points = 0, prestige = 0, proReady = 0 } = {}) {
+  const bytes = new Uint8Array(39272);
+  bytes[7] = 104;
+  for (const start of [5708, 7141]) {
+    GUNS.forEach(([primary, secondary], i) => {
+      const at = start + i * 280;
+      for (const [offset, value] of [...CLASS_FIELDS, [48, primary], [152, secondary]]) write(bytes, at + offset, 8, value);
+    });
+  }
+  [193, 194, 203].forEach((id, i) => write(bytes, 7117 + i * 8, 8, id));
+  write(bytes, ...OFFSETS.xp, xp);
+  write(bytes, ...OFFSETS.points, points);
+  write(bytes, ...OFFSETS.prestige, prestige);
+  if (proReady) write(bytes, 70532 + proReady * 671, 3, 7);
+  return { 'save/progress.bin': btoa(String.fromCharCode(...bytes.subarray(0, 20000)) + String.fromCharCode(...bytes.subarray(20000))) };
+}
