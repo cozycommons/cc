@@ -2,14 +2,16 @@
 
 Keeps lobby roster, ready state, map/gametype/bot settings, and match lifecycle
 inside Cozy Commons so players never have to touch Halo's 2001 Xbox networking
-menus. When the host clicks Start Match, this router configures the headless
-`halo --server` container via its HTTP control API and hands every signed-in
+menus. When the host clicks Start Match, this router configures a free headless
+`halo --server` container (one match each) via its HTTP control API and hands every signed-in
 player a personal `/arcade/w/{ticket}/?play=1&join=<64-hex>#profile=wp.<jwt>`
 launch URL for simultaneous direct-into-match launch and join-in-progress.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import zip_longest
+import logging
 import os
 import re
 import secrets
@@ -28,6 +30,8 @@ from .origin import public_origin
 from .package_store import PackageStore
 from .store import Store
 from .web_profiles import issue_launch_ticket, issue_profile_token
+
+log = logging.getLogger(__name__)
 
 ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
 INVITE_HEX_RE = re.compile(r"([0-9a-f]{64})\s*$", re.IGNORECASE)
@@ -70,11 +74,17 @@ ALLOWED_BOT_TEAMS = ("even", "against")
 MAX_ROOMS = 40
 MAX_MEMBERS_PER_ROOM = 16
 MAX_SERVER_BOTS = 24
+FIRST_BOT_MACHINE = 97
 ROOM_IDLE_TTL_SECONDS = 30 * 60
 ROOM_IN_PROGRESS_TTL_SECONDS = 4 * 3600
 MEMBER_STALE_SECONDS = 180
 STATUS_CACHE_TTL_SECONDS = 2.5
 MIN_HUMAN_SLOTS_RESERVED = 4
+LOBBY_SECONDS = 3
+POSTGAME_SECONDS = 10
+EMPTY_MATCH_GRACE_SECONDS = 180
+EMPTY_MATCH_RELEASE_SECONDS = 60
+START_HOLD_SECONDS = 45
 
 router = APIRouter(prefix="/halo", tags=["arcade-halo"])
 
@@ -102,7 +112,10 @@ class HaloRoom:
     phone_aim_help: bool = True
     status: str = "waiting"  # waiting | in_progress
     match_seq: int = 0
+    server: int = 0
     server_invite: str | None = None
+    starting_until: float = 0.0
+    empty_since: float | None = None
     started_at: float | None = None
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
@@ -197,6 +210,10 @@ class DedicatedServerClient:
             self._status_cache = None
         st = self.status()
         if st.get("online") and st.get("invite"):
+            try:
+                self._wake_container()
+            except httpx.HTTPError as exc:
+                log.warning("Halo match server may stop while players load: %s", exc)
             return
         self._wake_container()
         deadline = time.monotonic() + max_wait_s
@@ -261,6 +278,7 @@ class DedicatedServerClient:
                     "map": data.get("map") or "",
                     "gametype": data.get("gametype") or "",
                     "players": int(data.get("players") or 0),
+                    "machines": data.get("machines"),
                     "max_players": int(data.get("max_players") or 16),
                     "tick_ms_avg": round(float(data.get("tick_ms_avg") or 0.0), 2),
                     "invite": m.group(1).lower() if m else None,
@@ -280,6 +298,7 @@ class DedicatedServerClient:
         bots_skill: str,
         bots_teams: str,
         max_players: int = 16,
+        clear_players: bool = False,
     ) -> dict[str, Any]:
         if not self.configured:
             raise HTTPException(503, "Halo dedicated server is not configured on this environment yet.")
@@ -289,7 +308,13 @@ class DedicatedServerClient:
         try:
             self._ensure_awake()
             with self._lock:
+                if clear_players:
+                    self._clear_players_locked()
                 cmds = [
+                    "sv_set server.min_players 1",
+                    f"sv_set server.lobby_seconds {LOBBY_SECONDS}",
+                    f"sv_set server.postgame_seconds {POSTGAME_SECONDS}",
+                    f"sv_rotation_set {entry}",
                     f"sv_set bots.count {effective_bots}",
                     f"sv_set bots.skill {bots_skill}",
                     f"sv_set bots.teams {bots_teams}",
@@ -337,10 +362,34 @@ class DedicatedServerClient:
             raise HTTPException(502, f"Halo dedicated server could not start the match: {exc}") from None
 
 
+    def _clear_players_locked(self) -> None:
+        resp = self._request_with_reauth_locked("GET", "/api/players")
+        resp.raise_for_status()
+        for player in resp.json().get("players") or []:
+            if player["machine"] < FIRST_BOT_MACHINE:
+                self._request_with_reauth_locked("POST", "/api/command", json={"line": f"sv_kick {int(player['slot'])}"})
+
+    def end_match(self) -> None:
+        """Show the scores and start no further round until the next start_match."""
+        with self._lock:
+            for line in ("sv_set server.min_players 16", "sv_end_game"):
+                self._request_with_reauth_locked("POST", "/api/command", json={"line": line})
+
+
+def dedicated_servers() -> list[DedicatedServerClient]:
+    """One client per comma-separated HALO_DEDICATED_URL, woken by the HALO_DEDICATED_WAKE_URL in the same place."""
+    urls, wake_urls = (
+        [url.strip() for url in os.environ.get(name, "").split(",")] for name in ("HALO_DEDICATED_URL", "HALO_DEDICATED_WAKE_URL")
+    )
+    return [DedicatedServerClient(url, wake_url=wake) for url, wake in zip_longest(urls, wake_urls[: len(urls)], fillvalue="")]
+
+
 class HaloRoomHub:
     def __init__(self, *, idle_ttl_s: float = ROOM_IDLE_TTL_SECONDS, in_progress_ttl_s: float = ROOM_IN_PROGRESS_TTL_SECONDS):
         self._lock = threading.Lock()
         self._rooms: dict[str, HaloRoom] = {}
+        self._last_room_on: dict[int, str] = {}
+        self.server_count = 1
         self.idle_ttl_s = idle_ttl_s
         self.in_progress_ttl_s = in_progress_ttl_s
 
@@ -360,22 +409,47 @@ class HaloRoomHub:
                 if room.host_user_id not in room.members and room.members:
                     room.host_user_id = next(iter(room.members))
 
-    def _active_match_room_locked(self, *, exclude_code: str | None = None) -> HaloRoom | None:
-        for room in self._rooms.values():
-            if room.code != exclude_code and room.status == "in_progress":
-                return room
-        return None
+    def _rooms_by_server_locked(self, now: float, *, exclude_code: str) -> dict[int, HaloRoom]:
+        return {
+            room.server: room
+            for room in self._rooms.values()
+            if room.code != exclude_code and (room.status == "in_progress" or room.starting_until > now)
+        }
 
-    def sync_server_liveness(self, server_status: dict[str, Any]) -> None:
-        """Keep in-progress rooms alive while their server invite is still running."""
+    def _busy_room_locked(self, *, exclude_code: str) -> HaloRoom | None:
+        taken = self._rooms_by_server_locked(time.time(), exclude_code=exclude_code)
+        return next(iter(taken.values())) if len(taken) >= self.server_count else None
+
+    @staticmethod
+    def _release_locked(room: HaloRoom) -> None:
+        room.status = "waiting"
+        room.empty_since = None
+
+    def sync_server_liveness(self, statuses: list[dict[str, Any]], *, viewed_code: str = "") -> None:
+        """Keep matches with players in them alive, and free the server of a match everyone has left.
+
+        A server that sleeps or has restarted has nobody in it. The room being viewed keeps its match for a
+        moment even then, so a guest who comes back can still start it again.
+        """
         now = time.time()
-        srv_online = bool(server_status.get("online"))
-        srv_invite = server_status.get("invite")
         with self._lock:
             self._sweep_locked(now)
             for room in self._rooms.values():
-                if room.status == "in_progress" and srv_online and srv_invite and room.server_invite == srv_invite:
+                status = statuses[room.server] if room.server < len(statuses) else {}
+                restarted = bool(status.get("online") and status.get("invite") and status["invite"] != room.server_invite)
+                played = bool(status.get("online") and not restarted and status.get("machines") != 0)
+                if room.status != "in_progress":
+                    if played and room.server_invite and self._last_room_on.get(room.server) == room.code:
+                        if room.server not in self._rooms_by_server_locked(now, exclude_code=room.code):
+                            room.status = "in_progress"
+                    continue
+                if played:
+                    room.empty_since = None
                     room.touched_at = now
+                elif now - (room.started_at or now) > EMPTY_MATCH_GRACE_SECONDS:
+                    room.empty_since = room.empty_since or now
+                    if (restarted and room.code != viewed_code) or now - room.empty_since >= EMPTY_MATCH_RELEASE_SECONDS:
+                        self._release_locked(room)
 
     def _serialize_room(self, room: HaloRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: (m.user_id != room.host_user_id, m.joined_at))
@@ -411,7 +485,7 @@ class HaloRoomHub:
             ],
             "has_invite": bool(room.server_invite),
             "server_busy_room": (
-                other.code if (other := self._active_match_room_locked(exclude_code=room.code)) is not None else None
+                other.code if (other := self._busy_room_locked(exclude_code=room.code)) is not None else None
             ),
         }
 
@@ -559,7 +633,7 @@ class HaloRoomHub:
         code: str,
         *,
         user_id: str,
-        server_status: dict[str, Any] | None = None,
+        statuses: list[dict[str, Any]],
         allow_any_member: bool = False,
     ) -> dict[str, Any]:
         now = time.time()
@@ -572,22 +646,28 @@ class HaloRoomHub:
                 raise HTTPException(403, "Only the room host can start the match.")
             if allow_any_member and user_id not in room.members:
                 raise HTTPException(403, "Join the room first.")
-            other = self._active_match_room_locked(exclude_code=code)
-            if other is not None:
-                srv_online = bool((server_status or {}).get("online"))
-                srv_invite = (server_status or {}).get("invite")
-                if server_status is not None and (not srv_online or (srv_invite and srv_invite != other.server_invite)):
-                    other.status = "waiting"
-                    other.server_invite = None
-                else:
-                    other_map = ALLOWED_MAPS.get(other.map_name, other.map_name)
-                    raise HTTPException(
-                        409,
-                        f"Dedicated server is currently running room {other.code} ({other_map}). Join that room or wait for it to finish.",
-                    )
+            taken = self._rooms_by_server_locked(now, exclude_code=code)
+            if len(taken) >= len(statuses):
+                for index, other in taken.items():
+                    status = statuses[index] if index < len(statuses) else {}
+                    gone = not status.get("online") or (status.get("invite") and status["invite"] != other.server_invite)
+                    if other.status == "in_progress" and gone:
+                        self._release_locked(other)
+                taken = self._rooms_by_server_locked(now, exclude_code=code)
+            free = [index for index in range(len(statuses)) if index not in taken]
+            if not free:
+                other = next(iter(taken.values()))
+                other_map = ALLOWED_MAPS.get(other.map_name, other.map_name)
+                raise HTTPException(
+                    409,
+                    f"Every Halo match server is busy. Room {other.code} is playing {other_map}. Join it or wait for a match to finish.",
+                )
+            if room.status != "in_progress" or room.server not in free:
+                room.server = next((index for index in free if statuses[index].get("online")), free[0])
+            room.starting_until = now + START_HOLD_SECONDS
             total_humans = sum(max(1, min(4, m.local_players)) for m in room.members.values())
             reserved_humans = max(MIN_HUMAN_SLOTS_RESERVED, total_humans + 2)
-            base_cap = int((server_status or {}).get("max_players") or 16)
+            base_cap = int(statuses[room.server].get("max_players") or 16)
             desired_cap = max(base_cap, min(32, room.bots_count + reserved_humans)) if (room.bots_count > 12 or total_humans > 12) else base_cap
             max_bots_for_room = max(0, min(MAX_SERVER_BOTS, desired_cap - reserved_humans))
             effective_bots = min(room.bots_count, max_bots_for_room)
@@ -597,10 +677,17 @@ class HaloRoomHub:
                 "bots_count": effective_bots,
                 "bots_skill": room.bots_skill,
                 "bots_teams": room.bots_teams,
+                "server": room.server,
+                "clear_players": self._last_room_on.get(room.server) != room.code,
             }
             if desired_cap > 16:
                 cfg["max_players"] = desired_cap
             return cfg
+
+    def start_failed(self, code: str) -> None:
+        with self._lock:
+            if room := self._rooms.get(code):
+                room.starting_until = 0.0
 
     def mark_started(self, code: str, *, user_id: str, invite: str, bump_seq: bool = True) -> dict[str, Any]:
         now = time.time()
@@ -610,6 +697,9 @@ class HaloRoomHub:
                 raise HTTPException(404, "Halo room not found.")
             room.status = "in_progress"
             room.server_invite = invite
+            room.starting_until = 0.0
+            room.empty_since = None
+            self._last_room_on[room.server] = room.code
             if bump_seq:
                 room.match_seq += 1
             room.started_at = now
@@ -624,10 +714,28 @@ class HaloRoomHub:
                 raise HTTPException(404, "Halo room not found.")
             if room.host_user_id != user_id:
                 raise HTTPException(403, "Only the room host can return the room to waiting.")
-            room.status = "waiting"
+            self._release_locked(room)
             room.server_invite = None
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
+
+    def playing(self) -> bool:
+        with self._lock:
+            return any(room.status == "in_progress" for room in self._rooms.values())
+
+    def next_server(self, code: str) -> int:
+        """The server of the room's match, or the one its next match would take."""
+        with self._lock:
+            room = self._rooms.get(code)
+            if room is not None and room.status == "in_progress":
+                return min(room.server, self.server_count - 1)
+            taken = self._rooms_by_server_locked(time.time(), exclude_code=code)
+            return next((index for index in range(self.server_count) if index not in taken), 0)
+
+    def server_to_end(self, code: str, *, user_id: str) -> int | None:
+        with self._lock:
+            room = self._rooms.get(code)
+            return room.server if room is not None and room.status == "in_progress" and room.host_user_id == user_id else None
 
     def leave(self, code: str, *, user_id: str) -> dict[str, Any]:
         now = time.time()
@@ -646,24 +754,38 @@ class HaloRoomHub:
 
 
 _SHARED_HUB = HaloRoomHub()
-_SHARED_SERVER_LOCK = threading.Lock()
-_SHARED_SERVER: DedicatedServerClient | None = None
+_SHARED_SERVERS = dedicated_servers()
+
+
+def halo_servers(request: Request) -> list[DedicatedServerClient]:
+    existing = getattr(request.app.state, "arcade_halo_servers", None)
+    return existing if existing is not None else _SHARED_SERVERS
 
 
 def halo_hub(request: Request) -> HaloRoomHub:
     existing = getattr(request.app.state, "arcade_halo_rooms", None)
-    return existing if existing is not None else _SHARED_HUB
+    hub = existing if existing is not None else _SHARED_HUB
+    hub.server_count = len(halo_servers(request))
+    return hub
 
 
-def halo_server_client(request: Request) -> DedicatedServerClient:
-    global _SHARED_SERVER
-    existing = getattr(request.app.state, "arcade_halo_server", None)
-    if existing is not None:
-        return existing
-    with _SHARED_SERVER_LOCK:
-        if _SHARED_SERVER is None:
-            _SHARED_SERVER = DedicatedServerClient()
-        return _SHARED_SERVER
+def _statuses(servers: list[DedicatedServerClient]) -> list[dict[str, Any]]:
+    return [server.status() for server in servers]
+
+
+async def _start_on_server(
+    request: Request, hub: HaloRoomHub, servers: list[DedicatedServerClient], code: str, cfg: dict[str, Any]
+) -> dict[str, Any]:
+    cache: EphemeralAssetCache | None = getattr(request.app.state, "arcade_ephemeral_cache", None)
+    if cache is None:
+        cache = shared_ephemeral_cache()
+    cache.touch("halo-ce", f"{cfg['map_name']}.map")
+    server = servers[cfg.pop("server")]
+    try:
+        return await run_in_threadpool(server.start_match, **cfg)
+    except BaseException:
+        hub.start_failed(code)
+        raise
 
 
 def _store(request: Request) -> Store:
@@ -741,9 +863,9 @@ def _validate_map_and_mode(map_name: str | None, gametype: str | None) -> None:
 async def halo_meta(
     request: Request,
     _user=Depends(current_user),
-    server: DedicatedServerClient = Depends(halo_server_client),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
-    srv = await run_in_threadpool(server.status)
+    srv = await run_in_threadpool(servers[0].status)
     return {
         "maps": [{"id": k, "label": v} for k, v in ALLOWED_MAPS.items()],
         "gametypes": [{"id": k, "label": v} for k, v in ALLOWED_GAMETYPES.items()],
@@ -759,7 +881,10 @@ def list_halo_rooms(
     request: Request,
     user=Depends(current_user),
     hub: HaloRoomHub = Depends(halo_hub),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
+    if hub.playing():
+        hub.sync_server_liveness(_statuses(servers))
     return {"rooms": hub.list_rooms(viewer_user_id=str(user.id))}
 
 
@@ -769,13 +894,12 @@ def create_halo_room(
     user=Depends(current_user),
     state: Store = Depends(_store),
     hub: HaloRoomHub = Depends(halo_hub),
-    server: DedicatedServerClient = Depends(halo_server_client),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     req = payload or CreateHaloRoomRequest()
     _validate_map_and_mode(req.map, req.gametype)
     display_name = state.display_name(str(user.id)) or "Spartan"
-    server.prewarm_async()
-    return hub.create_room(
+    room = hub.create_room(
         user_id=str(user.id),
         name=display_name,
         map_name=req.map,
@@ -786,6 +910,8 @@ def create_halo_room(
         phone_aim_help=req.phone_aim_help,
         local_players=req.local_players,
     )
+    servers[hub.next_server(room["code"])].prewarm_async()
+    return room
 
 
 @router.get("/rooms/{code}")
@@ -795,15 +921,17 @@ async def get_halo_room(
     user=Depends(current_user),
     state: Store = Depends(_store),
     hub: HaloRoomHub = Depends(halo_hub),
-    server: DedicatedServerClient = Depends(halo_server_client),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
     display_name = await run_in_threadpool(state.display_name, str(user.id))
-    srv = await run_in_threadpool(server.status)
+    statuses = await run_in_threadpool(_statuses, servers)
+    hub.sync_server_liveness(statuses, viewed_code=code)
+    index = hub.next_server(code)
+    srv = statuses[index]
     if not srv.get("online"):
-        server.prewarm_async()
-    hub.sync_server_liveness(srv)
+        await run_in_threadpool(servers[index].prewarm_async)
     room, invite = hub.join_or_heartbeat(code, user_id=str(user.id), name=display_name or "Spartan")
     srv_invite = srv.get("invite")
     invite_live = bool(invite and srv.get("online") and (not srv_invite or srv_invite == invite))
@@ -868,17 +996,14 @@ async def start_halo_match(
     user=Depends(current_user),
     state: Store = Depends(_store),
     hub: HaloRoomHub = Depends(halo_hub),
-    server: DedicatedServerClient = Depends(halo_server_client),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
-    srv = await run_in_threadpool(server.status)
-    cfg = hub.get_for_start(code, user_id=str(user.id), server_status=srv)
-    cache: EphemeralAssetCache | None = getattr(request.app.state, "arcade_ephemeral_cache", None)
-    if cache is None:
-        cache = shared_ephemeral_cache()
-    cache.touch("halo-ce", f"{cfg['map_name']}.map")
-    started = await run_in_threadpool(server.start_match, **cfg)
+    statuses = await run_in_threadpool(_statuses, servers)
+    hub.sync_server_liveness(statuses)
+    cfg = hub.get_for_start(code, user_id=str(user.id), statuses=statuses)
+    started = await _start_on_server(request, hub, servers, code, cfg)
     room = hub.mark_started(code, user_id=str(user.id), invite=started["invite"])
     display_name = await run_in_threadpool(state.display_name, str(user.id))
     launch_url = _member_launch_url(
@@ -906,7 +1031,7 @@ async def join_halo_match(
     user=Depends(current_user),
     state: Store = Depends(_store),
     hub: HaloRoomHub = Depends(halo_hub),
-    server: DedicatedServerClient = Depends(halo_server_client),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     """Ensure the room's match is live (waking/restarting if idled out) and return a personal launch URL."""
     if not ROOM_CODE_RE.fullmatch(code):
@@ -915,7 +1040,8 @@ async def join_halo_match(
     room, invite = hub.join_or_heartbeat(code, user_id=str(user.id), name=display_name or "Spartan")
     if room["status"] != "in_progress":
         raise HTTPException(409, "This Halo room has not started a match yet.")
-    srv = await run_in_threadpool(server.status)
+    statuses = await run_in_threadpool(_statuses, servers)
+    srv = statuses[hub.next_server(code)]
     srv_invite = srv.get("invite")
     if srv.get("online") and invite and (not srv_invite or srv_invite == invite):
         launch_url = _member_launch_url(
@@ -934,12 +1060,8 @@ async def join_halo_match(
             "needs_relaunch": False,
             "server": {k: v for k, v in srv.items() if k != "invite"},
         }
-    cfg = hub.get_for_start(code, user_id=str(user.id), server_status=srv, allow_any_member=True)
-    cache: EphemeralAssetCache | None = getattr(request.app.state, "arcade_ephemeral_cache", None)
-    if cache is None:
-        cache = shared_ephemeral_cache()
-    cache.touch("halo-ce", f"{cfg['map_name']}.map")
-    started = await run_in_threadpool(server.start_match, **cfg)
+    cfg = hub.get_for_start(code, user_id=str(user.id), statuses=statuses, allow_any_member=True)
+    started = await _start_on_server(request, hub, servers, code, cfg)
     updated = hub.mark_started(code, user_id=str(user.id), invite=started["invite"], bump_seq=False)
     launch_url = _member_launch_url(
         request,
@@ -964,9 +1086,16 @@ def end_halo_match(
     code: str,
     user=Depends(current_user),
     hub: HaloRoomHub = Depends(halo_hub),
+    servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
+    in_use = hub.server_to_end(code, user_id=str(user.id))
+    if in_use is not None:
+        try:
+            servers[in_use].end_match()
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            log.warning("Halo match server %d did not end the match of %s: %s", in_use, code, exc)
     return hub.mark_waiting(code, user_id=str(user.id))
 
 

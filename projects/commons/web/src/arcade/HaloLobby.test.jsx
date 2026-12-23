@@ -202,7 +202,7 @@ describe('HaloLobby', () => {
     mockGetSession.mockResolvedValue({ data: { session: SESSION } });
     const calls = [];
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
-      const call = `${opts.method || 'GET'} ${url.split('/arcade/halo/')[1]}`;
+      const call = `${opts.method || 'GET'} ${url.split(/\/arcade\/(?:halo\/)?/)[1]}`;
       calls.push(call);
       if (call === 'GET meta') return { ok: true, json: async () => META };
       if (call === 'GET rooms') return { ok: true, json: async () => ({ rooms }) };
@@ -220,66 +220,33 @@ describe('HaloLobby', () => {
     return { navigateTo, calls };
   }
 
-  it('goes straight from a play link into a new match, once', async () => {
-    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('d') });
-    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
-      replies: { 'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started },
+  const soloSession = { game: 'halo-ce', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' };
+
+  it('goes straight from a play link into your own match, once, without the match server', async () => {
+    localStorage.setItem('arcade.halo.match', JSON.stringify({ map: 'hangemhigh', gametype: 'team_slayer', bots_count: 12, phone_aim_help: false }));
+    const { navigateTo, calls } = openAt('/arcade/halo?play=1', { replies: { 'POST sessions': soloSession } });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const url = new URL(navigateTo.mock.calls[0][0]);
+    expect(url.origin + url.pathname).toBe('https://play.example.test/arcade/w/wl.tok/');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      play: '1', map: 'hangemhigh', gametype: 'team_slayer', bots: '12', skill: 'normal', teams: 'even', aimhelp: 'off',
     });
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
+    expect(new URLSearchParams(url.hash.slice(1)).get('profile')).toBe('wp.tok');
     await screen.findByRole('button', { name: 'Play' });
     expect(navigateTo).toHaveBeenCalledTimes(1);
-    expect(calls.filter((call) => call === 'POST rooms')).toHaveLength(1);
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual(['POST sessions']);
   });
 
-  it('joins the running match from Play instead of starting another', async () => {
-    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 3, launch_url: launchUrl('e') });
-    const { navigateTo, calls } = openAt('/arcade/halo', { rooms: [live], replies: { 'GET rooms/blood-abc123': live } });
-    await screen.findByText(/Blood Gulch · Slayer is on right now/i);
+  it('starts your own match while someone else is playing, and offers theirs', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 3 });
+    const { navigateTo, calls } = openAt('/arcade/halo', { rooms: [live], replies: { 'POST sessions': soloSession } });
+    await screen.findByText(/Blood Gulch · Slayer is on right now with 2 players/);
+    expect(screen.getByRole('link', { name: 'Join that match' }).getAttribute('href')).toBe('/arcade/halo/blood-abc123?play=1');
+    fireEvent.change(screen.getByLabelText('On this screen'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url));
-    expect(calls.some((call) => call.startsWith('POST'))).toBe(false);
-  });
-
-  it('restarts your own solo match when you pick another map', async () => {
-    const mine = makeRoom({ status: 'in_progress', match_seq: 1, member_count: 1, launch_url: launchUrl('e') });
-    const restarted = makeRoom({ status: 'in_progress', match_seq: 2, member_count: 1, launch_url: launchUrl('f') });
-    const { navigateTo, calls } = openAt('/arcade/halo', {
-      rooms: [mine],
-      replies: {
-        'GET rooms/blood-abc123': mine, 'PATCH rooms/blood-abc123': mine,
-        'POST rooms/blood-abc123/ready': mine, 'POST rooms/blood-abc123/start': restarted,
-      },
-    });
-    await screen.findByText(/Play takes you there/);
-    fireEvent.click(screen.getByRole('radio', { name: "Hang 'Em High" }));
-    await screen.findByText(/Your Blood Gulch · Slayer match is still on/);
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(restarted.launch_url));
-    expect(calls).toContain('PATCH rooms/blood-abc123');
-  });
-
-  it('never restarts a match someone else is in', async () => {
-    const shared = makeRoom({ status: 'in_progress', match_seq: 1, member_count: 2, launch_url: launchUrl('e') });
-    const { navigateTo, calls } = openAt('/arcade/halo', { rooms: [shared], replies: { 'GET rooms/blood-abc123': shared } });
-    await screen.findByText(/Play takes you there/);
-    fireEvent.click(screen.getByRole('radio', { name: "Hang 'Em High" }));
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(shared.launch_url));
-    expect(calls.some((call) => call.startsWith('PATCH'))).toBe(false);
-  });
-
-  it('starts a fresh match when the listed one has gone to sleep', async () => {
-    const asleep = makeRoom({ code: 'blood-old111', status: 'in_progress', match_seq: 2, needs_relaunch: true });
-    const started = makeRoom({ status: 'in_progress', match_seq: 1, launch_url: launchUrl('f') });
-    const { navigateTo, calls } = openAt('/arcade/halo?play=1', {
-      rooms: [asleep],
-      replies: {
-        'GET rooms/blood-old111': asleep, 'POST rooms/blood-old111/leave': { left: true },
-        'POST rooms': makeRoom(), 'POST rooms/blood-abc123/start': started, 'GET rooms/blood-abc123': started,
-      },
-    });
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(started.launch_url));
-    expect(calls).toContain('POST rooms/blood-old111/leave');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('couch')).toBe('2');
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual(['POST sessions']);
   });
 
   it('drops a friend with an invite link into the running match, once', async () => {
@@ -291,8 +258,8 @@ describe('HaloLobby', () => {
   });
 
   it('shows the lobby and the reason when a match cannot start', async () => {
-    const { navigateTo } = openAt('/arcade/halo?play=1', { replies: { 'POST rooms': makeRoom() } });
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Unexpected POST rooms\/blood-abc123\/start/);
+    const { navigateTo } = openAt('/arcade/halo?play=1', { replies: {} });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Unexpected POST sessions/);
     expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false);
     expect(navigateTo).not.toHaveBeenCalled();
   });
