@@ -1233,7 +1233,7 @@
       while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
         await new Promise(function(done) { setTimeout(done, 250); });
       }
-      if (!matches.supportsMatches(Module)) {
+      if (!matches.supportsMatches(Module, match)) {
         appendLog('[cozy] this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
         return;
       }

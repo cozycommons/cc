@@ -34,8 +34,19 @@ function fakeGame({ size = 4, states = [0] } = {}) {
 const forChecks = (n) => { let left = n; return () => (left -= 1) >= 0; };
 
 describe('Black Ops match start', () => {
-  it('reads only Multiplayer matches, drops anything that is not a plain name and keeps to 18 players', () => {
-    expect(params('mode=zm&match=host')).toBeNull();
+  it('starts the chosen Zombies map at once when alone, and leaves the menus to friends', async () => {
+    const solo = params('mode=zm&match=host&map=zombie_moon&players=1');
+    expect(solo).toEqual({ solo: true, map: 'zombie_moon' });
+    expect(params('mode=zm&match=host&map=mp_nuked;quit&players=1').map).toBe('zombie_theater');
+    expect(params('mode=zm&match=host&map=zombie_moon&players=2')).toBeNull();
+    expect(params('mode=zm&match=join&map=zombie_moon&players=1')).toBeNull();
+    const game = fakeGame();
+    await runMatch(game, solo, { sleep: async () => {} });
+    expect(game.ran).toEqual(['map zombie_moon']);
+    expect(game.version).toBe(0);
+  });
+
+  it('drops anything that is not a plain name and keeps to 18 players', () => {
     expect(params('mode=mp')).toBeNull();
     expect(params('mode=mp&match=host&map=mp_nuked;quit&gametype=dom&bots=99&players=2&bot_difficulty=god'))
       .toEqual({ kind: 'host', map: 'mp_nuked', gametype: 'dom', difficulty: 'normal', bots: 16, players: 2 });
@@ -103,8 +114,10 @@ describe('Black Ops match start', () => {
   });
 
   it('knows an older copy of the game cannot do this', () => {
-    expect(supportsMatches({})).toBe(false);
-    expect(supportsMatches(fakeGame())).toBe(true);
+    const match = params('mode=mp&match=host');
+    expect(supportsMatches({}, match)).toBe(false);
+    expect(supportsMatches(fakeGame(), match)).toBe(true);
+    expect(supportsMatches({ _rex_bo1_cmd_char() {} }, params('mode=zm&match=host&players=1'))).toBe(true);
   });
 
   function fakeAccount() {

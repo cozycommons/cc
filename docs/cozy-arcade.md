@@ -722,7 +722,8 @@ The proxies in front of the API keep their own settings.
    (`/launch`) and opens the game.
 
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
-link sees the host's match and one Play button. Zombies still uses the game's own menus after Play.
+link sees the host's match and one Play button. Zombies starts on the chosen map when the
+player is alone; with friends it still uses the game's own menus.
 
 ## Black Ops matches
 

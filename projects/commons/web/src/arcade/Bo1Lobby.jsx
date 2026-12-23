@@ -138,12 +138,14 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
   target.searchParams.set('net_cozy_relay_url', wsUrl);
   target.searchParams.set('mode', mode);
   target.searchParams.set('autostart', '1');
-  if (mode === 'mp' && settings) {
+  if (settings) {
     target.searchParams.set('match', classes ? 'classes' : isHost ? 'host' : 'join');
     target.searchParams.set('map', settings.map);
+    target.searchParams.set('players', String(players));
+  }
+  if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
     target.searchParams.set('bots', String(settings.bots || 0));
-    target.searchParams.set('players', String(players));
     target.searchParams.set('bot_difficulty', settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY);
   }
   if (fridge?.token && fridge?.game_url) {
@@ -229,14 +231,14 @@ function MatchFields({ meta, settings, disabled, onChange }) {
   );
 }
 
-function ZombiesSteps() {
+function ZombiesNote({ alone }) {
+  if (alone) return <p>Goes straight into your map. The first round may pause while it downloads.</p>;
   return (
     <>
-      <p>Zombies still opens in the game’s own menus:</p>
+      <p>With friends, Zombies still opens in the game’s own menus:</p>
       <ol className="cod-steps">
         <li>Click the game, then press <strong>Enter</strong> on the title screen.</li>
-        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>.</li>
-        <li>Choose <strong>Solo</strong>, or <strong>System Link</strong> with friends from this room, then pick your map again.</li>
+        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>, then <strong>System Link</strong>.</li>
       </ol>
     </>
   );
@@ -538,7 +540,7 @@ export default function Bo1Lobby({
                 </button>
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
-                  : <ZombiesSteps />}
+                  : <ZombiesNote alone={!room || room.members.length === 1} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>

@@ -11,6 +11,7 @@ const CONNECTING = 3;
 const IN_MATCH = 10;
 const MAX_PLAYERS = 18;
 const NAME = /^[a-z0-9_]{1,32}$/;
+const ZOMBIES_MAP = /^zombie[a-z0-9_]{1,25}$/;
 const DIFFICULTIES = new Set(['easy', 'normal', 'hard', 'fu']);
 
 const SYSTEM_LINK = [
@@ -44,6 +45,11 @@ const CLASSES = [
 
 export function matchFromParams(params) {
   const kind = params.get('match');
+  if (params.get('mode') === 'zm') {
+    if (kind !== 'host' || Number(params.get('players')) !== 1) return null;
+    const map = params.get('map') || '';
+    return { solo: true, map: ZOMBIES_MAP.test(map) ? map : 'zombie_theater' };
+  }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes'].includes(kind)) return null;
   const map = params.get('map') || 'mp_nuked';
   const gametype = params.get('gametype') || 'tdm';
@@ -151,7 +157,8 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
   };
 }
 
-export function supportsMatches(game) {
+export function supportsMatches(game, match) {
+  if (match.solo) return Boolean(game?._rex_bo1_cmd_char);
   return Boolean(game?._rex_bo1_cmd_char && game._rex_bo1_progress_begin && game._rex_bo1_join_begin);
 }
 
@@ -162,6 +169,11 @@ export async function runMatch(game, match, { progress, say = () => {}, sleep = 
     for (const char of line) game._rex_bo1_cmd_char(char.charCodeAt(0));
     game._rex_bo1_cmd_char(0);
   };
+  if (match.solo) {
+    run(`map ${match.map}`);
+    say(`starting ${match.map}`);
+    return;
+  }
 
   const size = game._rex_bo1_progress_size();
   const saved = progress.read();

@@ -134,7 +134,7 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('javascript:alert(1)', { roomCode: 'zm-1', wsUrl: 'wss://x', mode: 'zm' })).toBeNull();
   });
 
-  it('passes the match choices to Multiplayer only, and says who hosts', () => {
+  it('passes the match choices to the game, and says who hosts', () => {
     const settings = { map: 'mp_firingrange', gametype: 'dom', bots: 7, bot_difficulty: 'fu' };
     const launch = { roomCode: 'mp-1', wsUrl: 'wss://x', settings, isHost: true, players: 3 };
     const host = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp' })).searchParams;
@@ -142,7 +142,8 @@ describe('Bo1Lobby', () => {
       .toEqual(['host', 'mp_firingrange', 'dom', '7', 'fu', '3']);
     const guest = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp', isHost: false }));
     expect(guest.searchParams.get('match')).toBe('join');
-    expect(new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm' })).searchParams.has('match')).toBe(false);
+    const zombies = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm', settings: { map: 'zombie_moon', gametype: 'zclassic' } })).searchParams;
+    expect(['match', 'map', 'players', 'gametype', 'bots'].map((k) => zombies.get(k))).toEqual(['host', 'zombie_moon', '3', null, null]);
   });
 
   it('gives the account token only to the game page on the Commons API', () => {
@@ -185,6 +186,7 @@ describe('Bo1Lobby', () => {
     expect((await screen.findByRole('radio', { name: 'Nuketown' })).getAttribute('aria-checked')).toBe('true');
     fireEvent.click(screen.getByRole('radio', { name: 'Zombies' }));
     expect(await screen.findByRole('button', { name: 'Play Zombies' })).toBeTruthy();
+    expect(screen.getByText(/Goes straight into your map/)).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Kino der Toten' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByRole('combobox', { name: 'Bots' })).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Multiplayer' }));
@@ -226,6 +228,7 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('10.36.0.1')).toBeTruthy();
     expect(screen.getByText('10.36.0.2')).toBeTruthy();
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeTruthy();
+    expect(screen.getByText(/With friends, Zombies still opens/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
@@ -237,6 +240,7 @@ describe('Bo1Lobby', () => {
     expect(launched.searchParams.get('net_cozy_relay_url')).toBe(room.relay.url);
     expect(launched.searchParams.get('mode')).toBe('zm');
     expect(launched.searchParams.get('autostart')).toBe('1');
+    expect(['match', 'map', 'players'].map((k) => launched.searchParams.get(k))).toEqual(['host', 'zombie_theater', '2']);
   });
 
   it('queues the map files in the Fridge before opening the game', async () => {
