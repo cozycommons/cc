@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -156,7 +156,7 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', launch)).not.toContain('wp.secret');
   });
 
-  it('switches between Zombies (max 4) and Multiplayer (max 18), shows the Fridge copy is ready, and creates a room', async () => {
+  it('starts on Multiplayer, switches to Zombies and back, and one Play opens the match', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {
       const method = opts.method || 'GET';
@@ -175,31 +175,26 @@ describe('Bo1Lobby', () => {
           }),
         };
       }
-      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [makeRoom()] }) };
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') return { ok: true, json: async () => ({ rooms: [makeRoom({ is_host: false })] }) };
       if (url.endsWith('/arcade/bo1/rooms') && method === 'POST') return { ok: true, json: async () => makeRoom({ code: 'mp-998877', mode: 'mp' }) };
       return { ok: true, json: async () => makeRoom({ code: 'mp-998877', mode: 'mp' }) };
     });
     vi.stubGlobal('fetch', fetchMock);
-    renderAt('/arcade/bo1');
+    const navigateTo = renderAt('/arcade/bo1');
 
     expect((await screen.findByText(/ready in your Cozy Fridge/i)).textContent).not.toMatch(/could not find/i);
-    const modeSelect = await screen.findByRole('combobox', { name: 'Mode' });
-    const mapSelect = () => screen.getByRole('combobox', { name: 'Map' });
-    const maxSelect = () => screen.getByRole('combobox', { name: 'Max Players' });
-
-    await waitFor(() => expect(within(maxSelect()).getAllByRole('option')).toHaveLength(3));
-    expect(maxSelect().value).toBe('4');
-
-    fireEvent.change(modeSelect, { target: { value: 'mp' } });
-    expect(mapSelect().value).toBe('mp_nuked');
-    expect(maxSelect().value).toBe('18');
-    expect(within(maxSelect()).getAllByRole('option')).toHaveLength(17);
-
-    expect(screen.getByRole('combobox', { name: 'Bots' }).value).toBe('9');
+    expect((await screen.findByRole('radio', { name: 'Nuketown' })).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('radio', { name: 'Zombies' }));
+    expect(await screen.findByRole('button', { name: 'Play Zombies' })).toBeTruthy();
+    expect(screen.getByText(/Goes straight into your map/)).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Kino der Toten' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('combobox', { name: 'Bots' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Multiplayer' }));
+    expect((await screen.findByRole('combobox', { name: 'Bots' })).value).toBe('9');
     fireEvent.change(screen.getByRole('combobox', { name: 'Bots' }), { target: { value: '6' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Bot difficulty' }), { target: { value: 'hard' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open Multiplayer room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play Multiplayer' }));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/bo1/rooms') && opts?.method === 'POST');
       expect(JSON.parse(post[1].body)).toEqual({
@@ -211,6 +206,10 @@ describe('Bo1Lobby', () => {
         bot_difficulty: 'hard',
       });
     });
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const called = fetchMock.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([url]) => url);
+    expect(called).toContain('https://api.example.test/arcade/bo1/rooms/mp-998877/start');
+    expect(called).toContain('https://api.example.test/arcade/bo1/rooms/mp-998877/launch');
   });
 
   it('renders active players with System Link IPs and launches the BO1 browser client with room, ws, mode, and autostart=1', async () => {
@@ -229,6 +228,7 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('10.36.0.1')).toBeTruthy();
     expect(screen.getByText('10.36.0.2')).toBeTruthy();
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeTruthy();
+    expect(screen.getByText(/With friends, Zombies still opens/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
@@ -240,6 +240,7 @@ describe('Bo1Lobby', () => {
     expect(launched.searchParams.get('net_cozy_relay_url')).toBe(room.relay.url);
     expect(launched.searchParams.get('mode')).toBe('zm');
     expect(launched.searchParams.get('autostart')).toBe('1');
+    expect(['match', 'map', 'players'].map((k) => launched.searchParams.get(k))).toEqual(['host', 'zombie_theater', '2']);
   });
 
   it('queues the map files in the Fridge before opening the game', async () => {
@@ -326,9 +327,11 @@ describe('Bo1Lobby', () => {
     stubRooms(() => ({ ok: true, json: async () => room }));
     const navigateTo = renderAt('/arcade/bo1/mp-a1b2c3');
     await screen.findByText('Mason');
-    fireEvent.click(screen.getByRole('button', { name: 'Classes and killstreaks' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Loadouts' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit classes' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('match')).toBe('classes');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
   });
 
   it('launches with the ticket from a fresh room check', async () => {
@@ -356,7 +359,7 @@ describe('Bo1Lobby', () => {
     expect(await screen.findByText('This room closed')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open a new room' }));
-    expect(await screen.findByText('zm-new111')).toBeTruthy();
+    expect(await screen.findByText('Mason')).toBeTruthy();
     expect(posts).toEqual([{ mode: 'zm', map: 'zombietron', gametype: 'zdoa', max_players: 2 }]);
   });
 
