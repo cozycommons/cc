@@ -732,7 +732,7 @@ The proxies in front of the API keep their own settings.
 ## One-click Play
 
 `/arcade/bo1` and `/arcade/mw3` open on a Play tab with the last map, mode and bots (kept in `localStorage` as
-`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer). **Play** needs no separate room step:
+`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
 
 1. `hostRoom` in `web/src/arcade/codLobby.jsx` looks for a room the player already hosts and `PATCH`es its settings.
    Otherwise it creates one. The API allows one hosted room per player.
@@ -878,7 +878,7 @@ canvas has no focus must let go of held keys itself.
 ## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
-and host grace, with its own settings (map, mode, 0 to 10 bots) and limits (`MW3_MAX_ROOMS`, default 8, and
+and host grace, with its own settings (map, mode, 0 to 10 bots, easy, normal or hard bots) and limits (`MW3_MAX_ROOMS`, default 8, and
 `MW3_MAX_PLAYERS`, default 8). Room codes start with `mw3-`, which is how `/arcade/relay/{code}` picks the hub.
 
 **Play** opens the `mw2` web bundle with the settings in the query and the relay seat in the hash. The host's page runs
@@ -887,6 +887,10 @@ file crosses the relay. XP and unlocks save through the bundle's `profile` route
 
 The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
 `POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
+
+`GET /arcade/mw3/meta` lists Dome, Seatown and Hardhat for everyone, and each Modern Warfare 2 map whose `mp_*.ff` is in
+one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
+keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
