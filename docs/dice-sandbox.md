@@ -202,7 +202,9 @@ Use the failure symptom to recover without weakening an isolation guard:
 | Harness startup refuses the Supabase URL or production mode | Ambient or production configuration reached a fail-closed boundary | Stop and inspect the invocation. Use `scripts/dice-dev.sh setup` and `local`/`codespace`; do not override the URL, key, or harness marker |
 | `status` never becomes ready | A service failed during startup or a required port is occupied | Read the captured harness log, check the exact ports, run `scripts/dice-dev.sh stop`, and retry `setup`. Do not broadly kill unrelated Docker containers or processes |
 
-For a clean-room reproduction, follow the ordered checklist in `AGENTS.md`.
+For a clean-room reproduction, run `scripts/dice-dev.sh setup`, then `local`, then
+`status` from another terminal. `reset` restores the synthetic data and `stop` shuts the
+services down.
 
 Production-connected development remains an explicit human-only escape hatch:
 
