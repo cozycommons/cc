@@ -587,3 +587,23 @@ def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(mon
     finally:
         if not was_loaded:
             sys.modules.pop("main", None)
+
+
+def test_black_ops_rank_syncs_with_its_own_token_only(monkeypatch):
+    import base64
+    from arcade.web_profiles import WebProfileStore, issue_profile_token
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.arcade_web_profiles = WebProfileStore(env.client)
+    api = TestClient(env.app, base_url=API)
+    alice = {"x-profile-token": issue_profile_token("alice-user", "bo1")["token"]}
+    bob = {"x-profile-token": issue_profile_token("bob-user", "bo1")["token"]}
+    halo = {"x-profile-token": issue_profile_token("alice-user", "halo-ce")["token"]}
+    save = {"base_rev": 0, "files": {"save/progress.bin": base64.b64encode(bytes(39272)).decode("ascii")}}
+
+    assert api.get("/arcade/bo1/profile").status_code == 401
+    assert api.put("/arcade/bo1/profile", headers=halo, json=save).status_code == 401
+    assert api.put("/arcade/bo1/profile", headers=alice, json=save).json()["rev"] == 1
+    assert api.put("/arcade/bo1/profile", headers=alice, json=save).status_code == 409
+    assert api.get("/arcade/bo1/profile", headers=alice).json()["files"] == save["files"]
+    assert api.get("/arcade/bo1/profile", headers=bob).json()["files"] == {}

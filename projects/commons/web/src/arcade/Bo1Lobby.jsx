@@ -56,6 +56,13 @@ const DEFAULT_META = {
     { id: 'sd', label: 'Search & Destroy' },
     { id: 'ctf', label: 'Capture the Flag' },
   ],
+  max_bots: 17,
+  bot_difficulties: [
+    { id: 'easy', label: 'Recruit' },
+    { id: 'normal', label: 'Regular' },
+    { id: 'hard', label: 'Hardened' },
+    { id: 'fu', label: 'Veteran' },
+  ],
   client_url: '/arcade/bo1/web/',
   client_urls: { zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/' },
 };
@@ -68,6 +75,9 @@ const DEFAULT_DRAFT = {
   gametype: 'zclassic',
   max_players: 4,
 };
+
+const DEFAULT_MP_BOTS = 9;
+const DEFAULT_BOT_DIFFICULTY = 'normal';
 
 function modeInfo(meta, modeId) {
   return (meta.modes || DEFAULT_META.modes).find((m) => m.id === modeId) || DEFAULT_META.modes[0];
@@ -94,7 +104,14 @@ function snapSettings(meta, settings, patch) {
   const cap = info.max_players;
   const rawMax = modeChanged && patch.max_players === undefined ? cap : Number(next.max_players || cap);
   const max_players = Math.max(2, Math.min(cap, rawMax));
-  return { mode: info.id, map, gametype, max_players };
+  const snapped = { mode: info.id, map, gametype, max_players };
+  if (info.id !== 'mp') return snapped;
+  const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : Number(next.bots || 0);
+  return {
+    ...snapped,
+    bots: Math.max(0, Math.min(meta.max_bots ?? DEFAULT_META.max_bots, rawBots)),
+    bot_difficulty: next.bot_difficulty || DEFAULT_BOT_DIFFICULTY,
+  };
 }
 
 function playerCountOptions(cap) {
@@ -111,7 +128,7 @@ function loadSavedClientUrl() {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, fridge = null, apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -126,10 +143,20 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, fridge = nul
   target.searchParams.set('net_cozy_relay_url', wsUrl);
   target.searchParams.set('mode', mode);
   target.searchParams.set('autostart', '1');
+  if (mode === 'mp' && settings) {
+    target.searchParams.set('match', classes ? 'classes' : isHost ? 'host' : 'join');
+    target.searchParams.set('map', settings.map);
+    target.searchParams.set('gametype', settings.gametype);
+    target.searchParams.set('bots', String(settings.bots || 0));
+    target.searchParams.set('players', String(players));
+    target.searchParams.set('bot_difficulty', settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY);
+  }
   if (fridge?.token && fridge?.game_url) {
     const hash = new URLSearchParams();
     hash.set('fridge_token', fridge.token);
     hash.set('web_game_url', fridge.game_url);
+    if (name) hash.set('name', name);
+    if (profileToken && target.origin === new URL(apiOrigin || window.location.origin).origin) hash.set('profile_token', profileToken);
     if (fridge.update_url) hash.set('web_update_url', fridge.update_url);
     target.hash = hash.toString();
   }
@@ -167,16 +194,29 @@ function GameFiles({ fridgeStatus }) {
   );
 }
 
-function HowToPlay() {
+const HOW_TO_PLAY = {
+  mp: [
+    <>The host picks a map, a mode and bots, then everyone presses <strong>Play Multiplayer</strong>.</>,
+    <>The match starts by itself. The first one may pause while the map downloads.</>,
+    <>Click the game, then choose a class with the arrow keys and <strong>Space</strong>.</>,
+    <>Kills earn XP. New ranks unlock weapons, perks and killstreaks.</>,
+    <>The next match starts 30 seconds after one ends. To change your setup, open <strong>Classes and killstreaks</strong>. Your rank is saved to your account.</>,
+  ],
+  zm: [
+    <>Press <strong>Play Zombies</strong>. The game takes about a minute to start.</>,
+    <>Click the game, then press <strong>Enter</strong> on the title screen.</>,
+    <>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>.</>,
+    <>Choose <strong>Solo</strong> to play alone, or <strong>System Link</strong> with friends from this room.</>,
+    <>Pick your map again in the game. The first round may pause while it downloads.</>,
+  ],
+};
+
+function HowToPlay({ mode }) {
   return (
     <section className="halo-card" aria-label="How to play">
       <h2>How to play</h2>
       <ol className="cod-steps">
-        <li>Press <strong>Play</strong>. The game takes about a minute to start.</li>
-        <li>Click the game, then press <strong>Enter</strong> on the title screen.</li>
-        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong> or <strong>Multiplayer</strong>.</li>
-        <li>Choose <strong>Solo</strong> to play alone, or <strong>System Link</strong> with friends from this room.</li>
-        <li>Pick your map again in the game. The first round may pause while it downloads.</li>
+        {(HOW_TO_PLAY[mode] || HOW_TO_PLAY.zm).map((step, i) => <li key={i}>{step}</li>)}
       </ol>
       <dl className="cod-keys">
         {KEYS.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
@@ -242,6 +282,35 @@ function SettingsFields({ meta, settings, disabled, onChange }) {
           ))}
         </select>
       </label>
+      {settings.mode === 'mp' && (
+        <label>Bots
+          <select
+            className="halo-select"
+            value={settings.bots || 0}
+            disabled={disabled}
+            onChange={(e) => change({ bots: Number(e.target.value) })}
+          >
+            <option value={0}>No bots</option>
+            {Array.from({ length: meta.max_bots ?? DEFAULT_META.max_bots }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>{n} {n === 1 ? 'bot' : 'bots'}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {settings.mode === 'mp' && (settings.bots || 0) > 0 && (
+        <label>Bot difficulty
+          <select
+            className="halo-select"
+            value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
+            disabled={disabled}
+            onChange={(e) => change({ bot_difficulty: e.target.value })}
+          >
+            {(meta.bot_difficulties || DEFAULT_META.bot_difficulties).map((d) => (
+              <option key={d.id} value={d.id}>{d.label}</option>
+            ))}
+          </select>
+        </label>
+      )}
     </div>
   );
 }
@@ -416,13 +485,17 @@ export default function Bo1Lobby({
     try { localStorage.setItem(CLIENT_URL_STORAGE_KEY, value); } catch { /* ignore */ }
   }
 
-  async function launchInBrowser() {
+  async function launchInBrowser(classes = false) {
     if (!room?.relay?.url) return;
     setError('');
     setLaunching(true);
     let current;
+    let profile;
     try {
-      current = await request(roomPath());
+      [current, profile] = await Promise.all([
+        request(roomPath()),
+        room.settings.mode === 'mp' ? request('web-profiles/bo1/token', 'POST').catch(() => null) : null,
+      ]);
     } catch (err) {
       setLaunching(false);
       if (ROOM_LOST.has(err.status)) loseRoom(err);
@@ -433,7 +506,13 @@ export default function Bo1Lobby({
       roomCode: current.code,
       wsUrl: current.relay?.url,
       mode: current.settings.mode,
+      settings: current.settings,
+      isHost: current.is_host,
+      classes,
+      players: current.members?.length || 1,
+      name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
       fridge: current.fridge || null,
+      profileToken: profile?.token || '',
       apiOrigin: api,
     });
     if (!target) {
@@ -623,7 +702,11 @@ export default function Bo1Lobby({
                   disabled={!room.is_host || busy}
                   onChange={updateSettings}
                 />
-                <p>The map you pick here downloads first. You still choose the map inside the game.</p>
+                <p>
+                  {room.settings.mode === 'mp'
+                    ? 'The host’s game loads this map and starts the match. Everyone else joins it.'
+                    : 'The map you pick here downloads first. You still choose the map inside the game.'}
+                </p>
                 {!clientUrl && !meta.client_urls?.[room.settings.mode] && !meta.client_url && !import.meta.env?.VITE_BO1_CLIENT_URL && (
                   <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px' }}>
                     Game address
@@ -641,10 +724,20 @@ export default function Bo1Lobby({
                     <button
                       type="button"
                       className="halo-btn halo-btn-primary"
-                      onClick={launchInBrowser}
+                      onClick={() => launchInBrowser()}
                       disabled={busy || launching || !activeClientUrl}
                     >
                       {launching ? 'Opening Black Ops…' : `Play ${room.settings.mode_label}`}
+                    </button>
+                  )}
+                  {room.relay?.url && room.settings.mode === 'mp' && (
+                    <button
+                      type="button"
+                      className="halo-btn"
+                      onClick={() => launchInBrowser(true)}
+                      disabled={busy || launching || !activeClientUrl}
+                    >
+                      Classes and killstreaks
                     </button>
                   )}
                   {room.is_host && (
@@ -718,7 +811,7 @@ export default function Bo1Lobby({
                 </ul>
               </section>
             </div>
-            <HowToPlay />
+            <HowToPlay mode={room.settings.mode} />
             <GameFiles fridgeStatus={fridgeStatus} />
           </div>
         )}
