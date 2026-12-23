@@ -21,6 +21,7 @@ vi.mock('../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: 
 vi.mock('../api', () => ({ getUrl: () => 'https://api.example.test' }));
 
 import Bo1Lobby from './Bo1Lobby.jsx';
+import Mw3Lobby from './Mw3Lobby.jsx';
 import H1Lobby from './H1Lobby.jsx';
 import HaloLobby from './HaloLobby.jsx';
 import LauncherPage from './LauncherPage.jsx';
@@ -29,7 +30,7 @@ import MultiplayerLobbies from './MultiplayerLobbies.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 
 const PAGES = [
-  ['/arcade/bo1', Bo1Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
+  ['/arcade/bo1', Bo1Lobby], ['/arcade/mw3', Mw3Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
   ['/arcade/minecraft', MinecraftLobby], ['/arcade/lobbies', MultiplayerLobbies], ['/arcade/launcher', LauncherPage],
 ];
 const SIGNED_OUT = { status: 'signed-out', user: null, profile: null };

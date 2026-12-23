@@ -15,8 +15,8 @@ from arcade.openbf_rooms import (
     ROOM_CODE_RE,
     OpenbfRoomHub,
     RelaySeat,
-    _store,
     issue_relay_ticket,
+    room_store,
     verify_relay_ticket,
 )
 from arcade.openbf_rooms import router as rooms_router
@@ -45,7 +45,7 @@ def openbf():
         app.state.arcade_openbf_rooms = hub
         active = {"user": SimpleNamespace(id="alice")}
         app.dependency_overrides[current_user] = lambda: active["user"]
-        app.dependency_overrides[_store] = Names
+        app.dependency_overrides[room_store] = Names
         client = TestClient(app)
         client.__enter__()
         client.sockets = []

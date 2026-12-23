@@ -15,7 +15,7 @@ function resolveThumb(game) {
   return playerAssetUrl(raw);
 }
 
-const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
 const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1', h1: '/arcade/h1'};
 

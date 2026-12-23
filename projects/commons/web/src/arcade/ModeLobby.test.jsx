@@ -51,6 +51,7 @@ describe('ModeLobby Xbox spotlight', () => {
     const mw2 = { id: 'mw2', title: 'Call of Duty: Modern Warfare 3', kind: 'web_bundle', group: 'Xbox Games' };
     renderLobby({ games: [...GAMES.filter((g) => g.kind !== 'web_bundle'), mw2], onMode });
     expect(screen.getByRole('heading', { name: 'Call of Duty: Modern Warfare 3' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Multiplayer Lobby/ }).getAttribute('href')).toBe('/arcade/mw3');
     fireEvent.click(screen.getByRole('button', { name: 'Play now' }));
     expect(onMode).toHaveBeenCalledWith('mw2');
   });

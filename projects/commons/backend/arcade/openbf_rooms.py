@@ -8,7 +8,7 @@ import os
 import re
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -108,7 +108,7 @@ REFUSED_MODES = {
 DIFFICULTIES = ("easy", "normal", "hard", "elite")
 
 
-def _env_int(name: str, default: int, low: int, high: int) -> int:
+def env_int(name: str, default: int, low: int, high: int) -> int:
     raw = os.environ.get(name, "").strip()
     if not raw:
         return default
@@ -119,11 +119,11 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
 
 
 def max_players_per_room() -> int:
-    return _env_int("OPENBF_MAX_PLAYERS", 8, 2, 16)
+    return env_int("OPENBF_MAX_PLAYERS", 8, 2, 16)
 
 
 def max_active_rooms() -> int:
-    return _env_int("OPENBF_MAX_ROOMS", 4, 1, 64)
+    return env_int("OPENBF_MAX_ROOMS", 4, 1, 64)
 
 
 def _ticket_key() -> bytes:
@@ -208,7 +208,7 @@ class OpenbfMember:
 class OpenbfRoom:
     code: str
     host_user_id: str
-    settings: OpenbfSettings
+    settings: Any
     status: str = "waiting"
     match_seq: int = 0
     next_peer_id: int = HOST_PEER_ID + 1
@@ -251,6 +251,9 @@ def validate_settings(settings: OpenbfSettings) -> None:
 
 
 class OpenbfRoomHub:
+    game_id = GAME_ID
+    label = "Battlefront"
+
     def __init__(
         self,
         *,
@@ -267,6 +270,32 @@ class OpenbfRoomHub:
         self.clock = clock
         self.rooms: dict[str, OpenbfRoom] = {}
         self.relay: RelayListener | None = None
+
+    def validate(self, settings: Any) -> None:
+        validate_settings(settings)
+
+    def code_prefix(self, settings: Any) -> str:
+        return settings.map_name.replace("_", "-")
+
+    def describe(self, s: Any) -> dict[str, Any]:
+        return {
+            "map": s.map_name,
+            "map_label": MAPS[s.map_name].label,
+            "game": MAPS[s.map_name].game,
+            "era": s.era,
+            "era_label": ERAS[s.era],
+            "mode": s.mode,
+            "mode_label": MODES[s.mode],
+            "bots": s.bots,
+            "difficulty": s.difficulty,
+            "cheats": s.cheats,
+            "awards": s.awards,
+            "build_id": s.build_id,
+            "protocol": s.protocol,
+        }
+
+    def compatible(self, settings: Any) -> bool:
+        return settings.protocol == PROTOCOL
 
     def sweep(self) -> None:
         now = self.clock()
@@ -288,7 +317,7 @@ class OpenbfRoomHub:
         self.sweep()
         room = self.rooms.get(code)
         if room is None:
-            raise HTTPException(404, "Battlefront room not found or closed.")
+            raise HTTPException(404, f"{self.label} room not found or closed.")
         return room
 
     def _hosted_room(self, code: str, user_id: str) -> OpenbfRoom:
@@ -298,33 +327,18 @@ class OpenbfRoomHub:
         return room
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
-        s = room.settings
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
         return {
             "code": room.code,
-            "game": GAME_ID,
+            "game": self.game_id,
             "host_user_id": room.host_user_id,
             "is_host": viewer_user_id == room.host_user_id,
             "status": room.status,
             "match_seq": room.match_seq,
             "max_players": self.max_players,
             "member_count": len(members),
-            "settings": {
-                "map": s.map_name,
-                "map_label": MAPS[s.map_name].label,
-                "game": MAPS[s.map_name].game,
-                "era": s.era,
-                "era_label": ERAS[s.era],
-                "mode": s.mode,
-                "mode_label": MODES[s.mode],
-                "bots": s.bots,
-                "difficulty": s.difficulty,
-                "cheats": s.cheats,
-                "awards": s.awards,
-                "build_id": s.build_id,
-                "protocol": s.protocol,
-            },
-            "compatible": s.protocol == PROTOCOL,
+            "settings": self.describe(room.settings),
+            "compatible": self.compatible(room.settings),
             "members": [
                 {
                     "user_id": m.user_id,
@@ -343,15 +357,15 @@ class OpenbfRoomHub:
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
 
-    def create(self, *, user_id: str, name: str, settings: OpenbfSettings) -> dict[str, Any]:
-        validate_settings(settings)
+    def create(self, *, user_id: str, name: str, settings: Any) -> dict[str, Any]:
+        self.validate(settings)
         self.sweep()
         if any(room.host_user_id == user_id for room in self.rooms.values()):
-            raise HTTPException(409, "You already host a Battlefront room. Close it first.")
+            raise HTTPException(409, f"You already host a {self.label} room. Close it first.")
         if len(self.rooms) >= self.max_rooms:
-            raise HTTPException(429, "All Battlefront rooms are busy right now. Try again soon.")
+            raise HTTPException(429, f"All {self.label} rooms are busy right now. Try again soon.")
         now = self.clock()
-        slug = settings.map_name.replace("_", "-")
+        slug = self.code_prefix(settings)
         code = f"{slug}-{secrets.token_hex(3)}"
         while code in self.rooms:
             code = f"{slug}-{secrets.token_hex(3)}"
@@ -370,9 +384,9 @@ class OpenbfRoomHub:
         member = room.members.get(user_id)
         if member is None:
             if len(room.members) >= self.max_players:
-                raise HTTPException(409, "This Battlefront room is full.")
+                raise HTTPException(409, f"This {self.label} room is full.")
             if room.next_peer_id > MAX_PEER_ID:
-                raise HTTPException(409, "This Battlefront room cannot take more players.")
+                raise HTTPException(409, f"This {self.label} room cannot take more players.")
             member = OpenbfMember(user_id=user_id, name=name, peer_id=room.next_peer_id, joined_at=now)
             room.next_peer_id += 1
             room.members[user_id] = member
@@ -382,8 +396,8 @@ class OpenbfRoomHub:
 
     def update_settings(self, code: str, *, user_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
-        merged = OpenbfSettings(**{**room.settings.__dict__, **changes})
-        validate_settings(merged)
+        merged = replace(room.settings, **changes)
+        self.validate(merged)
         room.settings = merged
         return self.serialize(room, viewer_user_id=user_id)
 
@@ -481,7 +495,7 @@ def openbf_hub(conn: HTTPConnection) -> OpenbfRoomHub:
     return existing if existing is not None else _SHARED_HUB
 
 
-def _store(conn: HTTPConnection) -> Store:
+def room_store(conn: HTTPConnection) -> Store:
     return Store(conn.app.state.mcp_supabase)
 
 
@@ -489,13 +503,13 @@ def relay_url(conn: HTTPConnection, code: str) -> str:
     return f"{public_websocket_origin(conn)}/arcade/relay/{code}"
 
 
-async def _display_name(state: Store, user_id: str) -> str:
-    return (await run_in_threadpool(state.display_name, user_id)) or "Trooper"
+async def display_name(state: Store, user_id: str, fallback: str = "Trooper") -> str:
+    return (await run_in_threadpool(state.display_name, user_id)) or fallback
 
 
-def _checked_code(code: str) -> str:
+def checked_code(code: str, label: str = "Battlefront") -> str:
     if not ROOM_CODE_RE.fullmatch(code):
-        raise HTTPException(404, "Battlefront room not found or closed.")
+        raise HTTPException(404, f"{label} room not found or closed.")
     return code
 
 
@@ -578,44 +592,15 @@ async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(
     }
 
 
-@router.get("/rooms")
-async def list_openbf_rooms(user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
-    return {"rooms": hub.list_rooms(viewer_user_id=str(user.id))}
-
-
 @router.post("/rooms")
 async def create_openbf_room(
     payload: CreateOpenbfRoomRequest | None = None,
     user=Depends(current_user),
-    state: Store = Depends(_store),
+    state: Store = Depends(room_store),
     hub: OpenbfRoomHub = Depends(openbf_hub),
 ):
-    name = await _display_name(state, str(user.id))
+    name = await display_name(state, str(user.id))
     return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings())
-
-
-@router.get("/rooms/{code}")
-async def get_openbf_room(
-    code: str,
-    request: Request,
-    user=Depends(current_user),
-    state: Store = Depends(_store),
-    hub: OpenbfRoomHub = Depends(openbf_hub),
-):
-    _checked_code(code)
-    name = await _display_name(state, str(user.id))
-    room = hub.join(code, user_id=str(user.id), name=name)
-    me = next(m for m in room["members"] if m["user_id"] == str(user.id))
-    ticket = issue_relay_ticket(code, str(user.id))
-    return {
-        **room,
-        "relay": {
-            "url": relay_url(request, code),
-            "ticket": ticket["ticket"],
-            "expires_at": ticket["expires_at"],
-            "peer_id": me["peer_id"],
-        },
-    }
 
 
 @router.patch("/rooms/{code}")
@@ -625,39 +610,68 @@ async def update_openbf_room(
     user=Depends(current_user),
     hub: OpenbfRoomHub = Depends(openbf_hub),
 ):
-    return hub.update_settings(_checked_code(code), user_id=str(user.id), changes=payload.changes())
+    return hub.update_settings(checked_code(code), user_id=str(user.id), changes=payload.changes())
 
 
-@router.post("/rooms/{code}/ready")
-async def ready_openbf_room(
-    code: str,
-    payload: ReadyRequest,
-    user=Depends(current_user),
-    hub: OpenbfRoomHub = Depends(openbf_hub),
-):
-    return hub.set_ready(_checked_code(code), user_id=str(user.id), ready=payload.ready)
+def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *, fallback_name: str) -> None:
+    @router.get("/rooms")
+    async def list_rooms(user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        return {"rooms": hub.list_rooms(viewer_user_id=str(user.id))}
+
+    @router.get("/rooms/{code}")
+    async def get_room(
+        code: str,
+        request: Request,
+        user=Depends(current_user),
+        state: Store = Depends(room_store),
+        hub: OpenbfRoomHub = Depends(hub_of),
+    ):
+        checked_code(code, hub.label)
+        name = await display_name(state, str(user.id), fallback_name)
+        room = hub.join(code, user_id=str(user.id), name=name)
+        me = next(m for m in room["members"] if m["user_id"] == str(user.id))
+        ticket = issue_relay_ticket(code, str(user.id))
+        return {
+            **room,
+            "relay": {
+                "url": relay_url(request, code),
+                "ticket": ticket["ticket"],
+                "expires_at": ticket["expires_at"],
+                "peer_id": me["peer_id"],
+            },
+        }
+
+    @router.post("/rooms/{code}/ready")
+    async def ready_room(
+        code: str,
+        payload: ReadyRequest,
+        user=Depends(current_user),
+        hub: OpenbfRoomHub = Depends(hub_of),
+    ):
+        return hub.set_ready(checked_code(code, hub.label), user_id=str(user.id), ready=payload.ready)
+
+    @router.post("/rooms/{code}/kick")
+    async def kick_member(
+        code: str,
+        payload: KickRequest,
+        user=Depends(current_user),
+        hub: OpenbfRoomHub = Depends(hub_of),
+    ):
+        return hub.kick(
+            checked_code(code, hub.label), user_id=str(user.id), target_user_id=payload.user_id, ban=payload.ban,
+        )
+
+    @router.post("/rooms/{code}/start")
+    async def start_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        return hub.start(checked_code(code, hub.label), user_id=str(user.id))
+
+    @router.post("/rooms/{code}/leave")
+    async def leave_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        return hub.leave(checked_code(code, hub.label), user_id=str(user.id))
+
+    @router.post("/rooms/{code}/close")
+    async def close_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        return hub.close(checked_code(code, hub.label), user_id=str(user.id))
 
 
-@router.post("/rooms/{code}/kick")
-async def kick_openbf_member(
-    code: str,
-    payload: KickRequest,
-    user=Depends(current_user),
-    hub: OpenbfRoomHub = Depends(openbf_hub),
-):
-    return hub.kick(_checked_code(code), user_id=str(user.id), target_user_id=payload.user_id, ban=payload.ban)
-
-
-@router.post("/rooms/{code}/start")
-async def start_openbf_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
-    return hub.start(_checked_code(code), user_id=str(user.id))
-
-
-@router.post("/rooms/{code}/leave")
-async def leave_openbf_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
-    return hub.leave(_checked_code(code), user_id=str(user.id))
-
-
-@router.post("/rooms/{code}/close")
-async def close_openbf_room(code: str, user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
-    return hub.close(_checked_code(code), user_id=str(user.id))
+add_member_routes(router, openbf_hub, fallback_name="Trooper")
