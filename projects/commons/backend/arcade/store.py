@@ -25,6 +25,17 @@ def upgrade(settings: dict) -> dict:
     settings["kids"] = {**KIDS_DEFAULTS, **(kids if isinstance(kids, dict) else {})}
     return settings
 
+class MatchLimit(Exception):
+    pass
+
+
+class MatchRefused(Exception):
+    pass
+
+
+MATCH_FIELDS = "id,game,mode,map,started_at,ended_at,result,score,kills,deaths,extras,room,room_players,reported_by"
+
+
 class Store:
     def __init__(self, client: Client):
         self.client = client
@@ -175,3 +186,37 @@ class Store:
 
     def rivals(self, user_id: str, limit: int) -> list[dict]:
         return self.client.rpc("arcade_rivals", {"p_user_id": user_id, "p_limit": limit}).execute().data
+
+    def standings(self, user_id: str) -> dict[str, dict]:
+        rows = (self.client.table("arcade_standings")
+                .select("game,runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
+                .eq("user_id", user_id).execute().data)
+        return {row.pop("game"): row for row in rows}
+
+    def save_match(self, user_id: str, match_id: str, match: dict, daily_limit: int) -> dict:
+        try:
+            return self.client.rpc("arcade_save_match", {
+                "p_user_id": user_id, "p_id": match_id, "p_match": match, "p_daily_limit": daily_limit,
+            }).execute().data
+        except APIError as error:
+            # A refused row's error text holds the row, so it must not reach the logs.
+            if str(error.code)[:2] in ("22", "23"):
+                raise MatchRefused from None
+            if error.code != "P0001":
+                raise
+            if "limit" in (error.message or ""):
+                raise MatchLimit from None
+            raise ValueError("Match belongs to another game") from None
+
+    def matches(self, user_id: str, game: str | None, limit: int) -> list[dict]:
+        query = self.client.table("arcade_match_results").select(MATCH_FIELDS).eq("user_id", user_id)
+        if game:
+            query = query.eq("game", game)
+        return query.order("ended_at", desc=True).order("id").limit(limit).execute().data
+
+    def match_bests(self, user_id: str, game: str) -> list[dict]:
+        return (self.client.rpc("arcade_match_bests", {"p_user_id": user_id, "p_game": game})
+                .select(MATCH_FIELDS).execute().data)
+
+    def match_totals(self, user_id: str, best_of: tuple[str, ...] = ()) -> list[dict]:
+        return self.client.rpc("arcade_match_totals", {"p_user_id": user_id, "p_best_of": list(best_of)}).execute().data

@@ -16,6 +16,13 @@ import './halo-lobby.css';
 import './cod-lobby.css';
 
 const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
+const CONQUEST_KEY = 'cozy.openbf.conquestSide';
+const CONQUEST_SIDES = [
+  { id: 'all', label: 'Rebel Alliance' },
+  { id: 'imp', label: 'Galactic Empire' },
+  { id: 'rep', label: 'Republic' },
+  { id: 'cis', label: 'Separatists' },
+];
 const DEFAULT_NAVIGATE = (url) => {
   rememberGame('openbf');
   window.location.assign(url);
@@ -35,6 +42,11 @@ function loadSavedDraft() {
   const kept = Object.entries(saved).filter(([key, value]) => typeof value === typeof DEFAULT_DRAFT[key] && value !== '');
   const draft = { ...DEFAULT_DRAFT, ...Object.fromEntries(kept) };
   return { ...draft, bots: BOT_COUNTS.includes(draft.bots) ? draft.bots : DEFAULT_DRAFT.bots };
+}
+
+function loadSavedSide() {
+  const saved = loadMatch(CONQUEST_KEY)?.side;
+  return CONQUEST_SIDES.some((s) => s.id === saved) ? saved : 'all';
 }
 
 const gameOf = (meta, mapId) => meta.maps.find((m) => m.id === mapId)?.game || 'bf2';
@@ -149,6 +161,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const [draft, setDraft] = useState(loadSavedDraft);
   const [heroes, setHeroes] = useState(true);
   const [conquest, setConquest] = useState(false);
+  const [side, setSide] = useState(loadSavedSide);
   const [busy, setBusy] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -341,7 +354,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const waitingForHost = Boolean(room) && !room.is_host && (!running || room.compatible === false);
   function play() {
     if (room) run(() => launchRoomInBrowser(room));
-    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', era: settings.era, difficulty: settings.difficulty }));
+    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }));
     else run(() => launchSoloDirect(settings));
   }
 
@@ -440,9 +453,15 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 </>
               ) : !room && conquest ? (
                 <>
-                  <p>Take the galaxy planet by planet, on your own against the computer.</p>
+                  <p>Take the galaxy planet by planet, on your own against the computer. Your campaign saves after every battle, and Play goes on from there.</p>
                   <div className="cod-picks">
-                    <Pick label="Era" value={settings.era} options={rules.eras} disabled={busy} onChange={(era) => change({ era })} />
+                    <Pick
+                      label="Side"
+                      value={side}
+                      options={CONQUEST_SIDES}
+                      disabled={busy}
+                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); }}
+                    />
                     <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
                   </div>
                 </>

@@ -23,6 +23,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
+| `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
@@ -55,7 +56,7 @@ Continue playing.
 Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
 
 - `ArcadeAccount` sits at the right of every header. It names the signed-in
-  account and offers Your account, Switch account and Sign out.
+  account and offers Your account, Your arcade profile, Switch account and Sign out.
 - `SignInGate` is the one sign-in card. Lobbies show it in place of their rooms;
   Cozy Launcher shows it above its games.
 - `SignInLink` opens Google directly and returns to the same page and query.
@@ -812,6 +813,68 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   skips a room that differs, and its page says why until the host presses Play again.
 - **Restarts:** rooms live in the API process's memory. A backend restart or deploy closes every Battlefront, Modern
   Warfare 3 and Black Ops room and ends its match, so avoid one while people play.
+
+## Match results and the player profile
+
+Any shooter can save its matches to the player's account. `backend/arcade/matches.py` holds the format, the routes and
+the profile; migration `0114_dice_arcade_match_results.sql` holds one row per player and match.
+
+A game page imports the saver that sits next to its own files. It makes the match id, sends the profile token the page
+already holds, and keeps a result in the browser until the account has it:
+
+```js
+const { createMatches } = await import(new URL('cozy-match.mjs', document.baseURI)); // '/arcade/cozy-match.mjs' for Black Ops
+const matches = createMatches({ game: 'mw2', token: profileToken });
+matches.flush();                                                  // results that did not arrive last time
+const match = matches.start({ mode: 'war', map: 'mp_dome', room }); // when play begins; room is optional
+match.update({ kills: 6, deaths: 2 });                            // optional, so a closed tab still counts
+const saved = await match.end({ result: 'won', score: 7500, kills: 21, deaths: 9, extras: { assists: 4, streak: 6 } });
+const { recent, best_by_map } = await matches.history();
+```
+
+`saved` is the server's `{ match, rank }`, `{ refused: reason }` when the server will never take the result, or `null` when
+the player is signed out or the save is still waiting. No call rejects except `history`. Calling `update` or `end` again
+replaces the numbers under the same id.
+
+| Field | Value |
+| --- | --- |
+| `game` | `bo1`, `mw2` (Modern Warfare 3), `halo-ce` or `openbf` |
+| `mode`, `map` | The ids the game's rooms use, such as `tdm` and `mp_nuked`. Zombies is `zclassic` or `zdoa`. Also `campaign` for Halo and Battlefront, `galactic` and `xl` for Battlefront |
+| `started_at`, `ended_at` | ISO times with a zone. Without `ended_at` the match ends at the time of the save |
+| `result` | `won`, `lost`, `draw`, or nothing for a game nobody wins |
+| `score`, `kills`, `deaths` | Whole numbers, or nothing when the game does not know |
+| `room` | The room code, if there was one |
+| `extras` | Up to 16 more facts, 4 KB in all: numbers (kept to 4 decimals), booleans or text up to 64 characters |
+
+Extras with a label in the shared panel are `round`, `assists`, `headshots`, `streak`, `revives`, `downs`, `points`,
+`captures` and `xp`. `round` also decides the best match on a map; other games use the score, then the kills.
+
+- **Where:** `PUT /arcade/matches/{uuid}` and `GET /arcade/matches?game=` on the API host take a Commons session or an
+  `x-profile-token`. Launched and shared pages use `matches/{uuid}` and `matches` under their own `/arcade/w/{ticket}/` or
+  `/arcade/s/{code}/`, always with the token.
+- **Limits:** 8 KiB per save, 300 new matches a day per player, a match of at most a day that ended within 30 days.
+- **Trust:** the account comes from the session or token. The numbers come from the player's browser and can be faked, so
+  no page may call them verified. The server fills `room_players` when the room it knows has this player, map and mode. For
+  Halo that includes the people each player says share their screen.
+  `reported_by` is `server` only for results saved by server code through `save_result`, and a browser cannot replace those.
+- **Rank:** Black Ops Multiplayer and Modern Warfare 3 keep their rank in their own save, and nothing here copies it. Other
+  games get a level worked out from their saved matches each time: 50 XP a match, 150 a win and 10 a kill.
+- **Profile:** `/arcade/profile` (`ArcadeProfile.jsx`) reads `GET /arcade/player` (Commons session): a summary per game,
+  recent matches and Tetris standings. `savedRanks.js` adds the ranks kept in the Black Ops and Modern Warfare 3 saves. A
+  new game needs a `Title` in `matches.py`; `BEST_EXTRAS` there lists the extras whose best value the profile gets.
+
+`cozy-after-match.mjs`, served beside the saver, is the shared panel for the end of a match:
+
+```js
+const after = createAfterMatch({ signedIn: matches.signedIn, onAgain: nextMatch, onLobby: backToLobby });
+after.show(facts);                  // result, numbers and "Saving…"
+after.open({ seconds: 30 });        // or { waitingFor: 'Waiting for the host' }
+after.show(facts, { saved });       // adds the level and where it was saved; pass `rank` if the game has its own
+```
+
+The panel goes into `root` (the page body by default), or into the full-screen element while there is one. It takes the
+focus and keeps new key presses from the game. Key releases still reach the page, but a game that ignores keys while its
+canvas has no focus must let go of held keys itself.
 
 ## Modern Warfare 3 rooms
 

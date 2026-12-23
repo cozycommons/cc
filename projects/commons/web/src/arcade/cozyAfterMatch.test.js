@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createAfterMatch, matchRows, profileUrl } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
+
+const panel = () => document.querySelector('.cozy-after');
+const button = (name) => [...panel().querySelectorAll('button')].find((node) => node.textContent === name);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+it('shows only the numbers the game knows', () => {
+  expect(matchRows({ kills: 14, deaths: 9, score: 1400, extras: { streak: 5, weapon: 'MP5K' } }))
+    .toEqual([['Kills / deaths', '14 / 9'], ['Score', '1,400'], ['Best streak', '5']]);
+  expect(matchRows({ kills: 90, extras: { round: 14 } })).toEqual([['Kills', '90'], ['Round reached', '14']]);
+  expect(matchRows({})).toEqual([]);
+});
+
+it('says whether the match was saved', () => {
+  const after = createAfterMatch({});
+  after.show({ result: 'won' });
+  expect(panel().textContent).toContain('VictorySaving…');
+  after.show({ result: 'won' }, { saved: null });
+  expect(panel().textContent).toContain('Not saved yet');
+  after.show({}, { saved: { rank: { level: 3, level_before: 2, left: 100, fraction: 0.5 } } });
+  expect(panel().textContent).toContain('Match over');
+  expect(panel().textContent).toContain('Level up: 2 to 3');
+  expect(panel().textContent).toContain('100 XP to level 4');
+  expect(panel().textContent).toContain('Saved to your profile');
+  after.show({}, { saved: { refused: 'Invalid match result: mode' } });
+  expect(panel().textContent).toContain('This match could not be saved.');
+  createAfterMatch({ signedIn: false }).show({});
+  expect(document.body.textContent).toContain('Sign in on Cozy Commons');
+});
+
+it('links to the profile from the hosts that serve games', () => {
+  expect(profileUrl('api.example.test')).toBe('https://example.test/arcade/profile');
+  expect(profileUrl('play.example.test')).toBe('https://example.test/arcade/profile');
+  expect(profileUrl('localhost')).toBe('');
+});
+
+it('starts the next match once, by click or by the clock', () => {
+  const onAgain = vi.fn();
+  const after = createAfterMatch({ onAgain });
+  after.open({ seconds: 3 });
+  expect(panel().textContent).toContain('Next match in 3 seconds');
+  expect(document.activeElement).toBe(panel());
+  vi.advanceTimersByTime(10_000);
+  expect(onAgain).toHaveBeenCalledTimes(1);
+  after.close();
+  expect(panel().hidden).toBe(true);
+  after.open({ seconds: 3 });
+  button('Play again').click();
+  vi.advanceTimersByTime(10_000);
+  expect(onAgain).toHaveBeenCalledTimes(2);
+});
+
+it('lets a guest leave while the host decides, and keeps keys from the game', () => {
+  const onLobby = vi.fn();
+  const keys = vi.fn();
+  document.addEventListener('keydown', keys);
+  const after = createAfterMatch({ onAgain: vi.fn(), onLobby });
+  after.open({ waitingFor: 'Waiting for the host' });
+  expect(button('Play again').hidden).toBe(true);
+  button('Change match').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  button('Change match').click();
+  expect(keys).not.toHaveBeenCalled();
+  document.removeEventListener('keydown', keys);
+  expect(onLobby).toHaveBeenCalledTimes(1);
+});
+
+it('lets the game see a key released that was held when the match ended', () => {
+  const released = vi.fn();
+  document.addEventListener('keyup', released, { once: true });
+  createAfterMatch({}).open();
+  document.activeElement.dispatchEvent(new KeyboardEvent('keyup', { key: 'w', bubbles: true }));
+  expect(released).toHaveBeenCalledTimes(1);
+});
+
+it('shows inside a full-screen stage, and leaves full screen when that is a bare canvas', () => {
+  const stage = document.createElement('div');
+  const canvas = document.createElement('canvas');
+  document.body.append(stage, canvas);
+  const leave = vi.fn();
+  document.exitFullscreen = leave;
+  let full = stage;
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full });
+  const after = createAfterMatch({});
+  after.open();
+  expect(panel().parentNode).toBe(stage);
+  full = null;
+  document.dispatchEvent(new Event('fullscreenchange'));
+  expect(panel().parentNode).toBe(document.body);
+  expect(document.activeElement).toBe(panel());
+  after.close();
+  full = canvas;
+  after.open();
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(panel().parentNode).toBe(document.body);
+  delete document.fullscreenElement;
+  delete document.exitFullscreen;
+});

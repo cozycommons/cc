@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -339,11 +339,15 @@ describe('OpenbfLobby', () => {
     }));
     const navigateTo = renderAt('/arcade/openbf');
     fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Era' }), { target: { value: 'cw' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Side' }), { target: { value: 'cis' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
-    expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({ play: '1', kind: 'galactic', era: 'cw', difficulty: 'normal' });
+    expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({ play: '1', kind: 'galactic', scenario: 'cis', difficulty: 'normal' });
+    cleanup();
+    renderAt('/arcade/openbf');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
+    expect(screen.getByRole('combobox', { name: 'Side' }).value).toBe('cis');
   });
 
   it('says so when the room has closed', async () => {
