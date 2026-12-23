@@ -745,6 +745,9 @@ file crosses the relay. XP and unlocks save through the bundle's `profile` route
 The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
 `POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
 
+Opening a Modern Warfare 3 room calls `POST /arcade/mw3/warm` with its map, so the player's Fridge files start thawing
+before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
+
 ## Verification and remaining work
 
 Focused backend tests cover route authentication, encoded movie sessions,

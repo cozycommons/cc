@@ -85,6 +85,12 @@ describe('Mw3Lobby', () => {
     expect(calls.some(([method, path]) => method === 'POST' && path.endsWith('/start'))).toBe(true);
   });
 
+  it('gets the map files ready as soon as the room opens', async () => {
+    serve(makeRoom(false));
+    open('/arcade/mw3/mw3-dome-a1b2c3');
+    await waitFor(() => expect(calls).toContainEqual(['POST', 'mw3/warm', { map: 'mp_dome' }]), { timeout: 3000 });
+  });
+
   it('joins a friend as a guest without starting the match or adding bots', async () => {
     const { query, hash } = await launched(false);
     expect([query.bots, query.name, hash.role]).toEqual(['0', 'Soap', 'guest']);
