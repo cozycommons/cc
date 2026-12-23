@@ -134,7 +134,7 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('javascript:alert(1)', { roomCode: 'zm-1', wsUrl: 'wss://x', mode: 'zm' })).toBeNull();
   });
 
-  it('passes the match choices to Multiplayer only, and says who hosts', () => {
+  it('passes the match choices to the game, and says who hosts', () => {
     const settings = { map: 'mp_firingrange', gametype: 'dom', bots: 7, bot_difficulty: 'fu' };
     const launch = { roomCode: 'mp-1', wsUrl: 'wss://x', settings, isHost: true, players: 3 };
     const host = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp' })).searchParams;
@@ -142,7 +142,8 @@ describe('Bo1Lobby', () => {
       .toEqual(['host', 'mp_firingrange', 'dom', '7', 'fu', '3']);
     const guest = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp', isHost: false }));
     expect(guest.searchParams.get('match')).toBe('join');
-    expect(new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm' })).searchParams.has('match')).toBe(false);
+    const zombies = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm', settings: { map: 'zombie_moon', gametype: 'zclassic' } })).searchParams;
+    expect(['match', 'map', 'players', 'gametype', 'bots'].map((k) => zombies.get(k))).toEqual(['host', 'zombie_moon', '3', null, null]);
   });
 
   it('gives the account token only to the game page on the Commons API', () => {
