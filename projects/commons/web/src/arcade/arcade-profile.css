@@ -1,5 +1,5 @@
 .arcade-profile{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-height:60vh;align-content:start;padding:16px;color:#34495d}
-.arcade-profile h2{margin:0;color:#0b3a63;font:bold 18px/1.25 Arial,sans-serif;letter-spacing:0;text-transform:none}
+.arcade-profile :where(section:not(.arcade-sign-in),.profile-who)>h2{margin:0;color:#0b3a63;font:bold 18px/1.25 Arial,sans-serif;letter-spacing:0;text-transform:none}
 .arcade-profile :is(ul,ol,dl,dd){margin:0;padding:0;list-style:none}
 .arcade-profile .arcade-sign-in{margin:0}
 .profile-who{display:flex;align-items:center;gap:12px}
