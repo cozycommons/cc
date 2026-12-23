@@ -167,6 +167,30 @@ def test_bo1_zm_room_lifecycle_and_4_player_cap(bo1):
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").status_code == 404
 
 
+def test_bo1_solo_game_is_not_offered_to_others(bo1):
+    env = bo1()
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+
+    def listed(user):
+        return [room["code"] for room in env.as_user(user).get("/arcade/bo1/rooms").json()["rooms"]]
+
+    assert listed("bob") == [code]
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
+    assert env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/launch").json()["alone"] is True
+    assert listed("alice") == [code] and listed("bob") == []
+    assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
+
+    env.hub.relay_attach(code, "alice")
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).json()["alone"] is True
+    env.hub.relay_detach(code, "alice")
+    assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is False
+    assert listed("carol") == [code]
+
+    env.hub.relay_attach(code, "alice")
+    assert env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start").json()["alone"] is False
+    assert listed("carol") == [code]
+
+
 def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
     env = bo1()
     zm = env.as_user("host-zm").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()
