@@ -45,7 +45,8 @@ const SYSTEM_LINK = [
 const LOADING_TIMEOUTS = ['set sv_timeout 60', 'set cl_timeout 600'];
 // A first visit can stop on one frame for 20 seconds while the graphics card prepares the map.
 const ENTERING_TIMEOUTS = ['set sv_timeout 60', 'set cl_timeout 60'];
-const PLAYING_TIMEOUTS = ['set sv_timeout 45', 'set cl_timeout 15'];
+// After a lost connection the engine tries again at about 1, 2, 4, 8 and 16 seconds.
+const PLAYING_TIMEOUTS = ['set sv_timeout 45', 'set cl_timeout 20'];
 
 const ZOMBIES_LINK = [
   'disableallclients',
@@ -279,6 +280,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       waiting = score.waitingToSpawn();
       return !inGame();
     }, Infinity);
+    // The page is closing or the game crashed. A panel would hide the page's own notice.
+    if (!running()) return;
     score.leave(hosting ? 'The game stopped before it was over.' : 'The host left or the connection dropped.');
     LOADING_TIMEOUTS.forEach(run);
   };

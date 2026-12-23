@@ -124,9 +124,9 @@ describe('Black Ops match start', () => {
     const lobby = stretch(5, { party: 2 });
     const stalled = await playRoom('match=join', [...lobby, ...Array.from({ length: 9 }, () => [...stretch(12, playing), { ...playing, frames: 0 }]).flat()]);
     expect(stalled.game.ran).toContain('set cl_timeout 60');
-    expect(stalled.game.ran).not.toContain('set cl_timeout 15');
+    expect(stalled.game.ran).not.toContain('set cl_timeout 20');
     const smooth = await playRoom('match=join', [...lobby, ...stretch(60, playing)]);
-    expect(smooth.game.ran.filter((line) => line === 'set cl_timeout 15')).toHaveLength(1);
+    expect(smooth.game.ran.filter((line) => line === 'set cl_timeout 20')).toHaveLength(1);
   });
 
   it('shows why the Zombies game stopped, leaves the notice and looks for the host again', async () => {
@@ -224,7 +224,7 @@ describe('Black Ops match start', () => {
         ...stretch(5, { party: 2 }), ...stretch(3, { menus: 0, party: 2 }), ...stretch(stop, { party: 2 }), ...stretch(12, { menus: 0, party: 2 }),
       ], score);
       expect(said.filter((text) => text === 'in the game')).toHaveLength(2);
-      expect(score.seen.map(([what]) => what)).toEqual(['close', 'close', 'leave', 'close', 'leave']);
+      expect(score.seen.map(([what]) => what)).toEqual(['close', 'close', 'leave', 'close']);
       expect(checks).toBeGreaterThan(9);
     }
   });

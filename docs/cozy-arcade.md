@@ -783,8 +783,12 @@ Best rounds come from `best_by_map`; a game joined late is saved but never count
 shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
 pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
 
-Until frames flow steadily the game waits 60 seconds before it drops a
-silent connection, since the first frame of a map can take over 20 seconds.
+Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
+can take over 20 seconds. After that a Zombies guest waits 20 seconds: the engine retries a lost relay connection at
+about 1, 2, 4, 8 and 16 seconds.
+
+If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
+minutes, it stops and says to reload, which leads back to the lobby.
 
 Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
 deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
