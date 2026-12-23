@@ -156,7 +156,7 @@ export function PartyPanel({
 }) {
   return (
     <section className="halo-card" aria-label="Party">
-      <h2>Party{room && ` ${count}`}</h2>
+      <h2>Party{room && ` · ${count}`}</h2>
       {room ? (
         <ul className="halo-roster">
           {room.members.map((m) => (

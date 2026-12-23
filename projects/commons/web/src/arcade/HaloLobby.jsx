@@ -19,6 +19,7 @@ import './halo-lobby.css';
 import './cod-lobby.css';
 
 const MATCH_KEY = 'arcade.halo.match';
+const MISSION_KEY = 'arcade.halo.mission';
 const DEFAULT_META = {
   maps: [
     { id: 'bloodgulch', label: 'Blood Gulch' },
@@ -51,6 +52,18 @@ const SCREENS = [
   { id: 2, label: '2 players, split screen' },
   { id: 3, label: '3 players, split screen' },
   { id: 4, label: '4 players, split screen' },
+];
+const MISSIONS = [
+  { id: 'a10', label: 'The Pillar of Autumn' },
+  { id: 'a30', label: 'Halo' },
+  { id: 'a50', label: 'The Truth and Reconciliation' },
+  { id: 'b30', label: 'The Silent Cartographer' },
+  { id: 'b40', label: 'Assault on the Control Room' },
+  { id: 'c10', label: '343 Guilty Spark' },
+  { id: 'c20', label: 'The Library' },
+  { id: 'c40', label: 'Two Betrayals' },
+  { id: 'd20', label: 'Keyes' },
+  { id: 'd40', label: 'The Maw' },
 ];
 const AIM_HELP = [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off for everyone' }];
 
@@ -96,6 +109,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const [roomProblem, setRoomProblem] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [game, setGame] = useState('multiplayer');
+  const [mission, setMission] = useState(() => MISSIONS.find((m) => m.id === loadMatch(MISSION_KEY)?.id)?.id || 'a10');
   const [localPlayers, setLocalPlayers] = useState(1);
   const [busy, setBusy] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
@@ -176,9 +190,10 @@ export default function HaloLobby({ navigateTo = openGame }) {
     enter(joined);
   });
 
-  const playCampaign = () => run(async () => {
+  const openHalo = (query = {}) => run(async () => {
     const launch = await request('sessions', 'POST', { game: 'halo-ce' });
     const url = new URL(launch.launch_url);
+    Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
     url.hash = new URLSearchParams(webBundleHash(launch)).toString();
     navigateTo(url.toString());
   });
@@ -186,7 +201,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const canPlay = Boolean(session) && !busy && !waitingForHost && !(room && !running && room.server_busy_room) && (!code || Boolean(room));
   function play() {
     if (!canPlay) return;
-    if (campaign) playCampaign();
+    if (campaign) openHalo({ play: '1', mode: 'campaign', mission });
     else if (!room) quickPlay();
     else if (running) joinMatch();
     else startMatch();
@@ -315,11 +330,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
 
   return (
     <main className="halo-lobby-page cod-lobby-page halo-ce-page">
-      <LobbyBar title="Halo: Combat Evolved">
-        <button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>
-          {music.playing ? 'Music on' : 'Music off'}
-        </button>
-      </LobbyBar>
+      <LobbyBar title="Halo: Combat Evolved" />
 
       <div className="halo-lobby-wrap">
         <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
@@ -373,10 +384,13 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   </SegmentedControl>
                 )}
                 {campaign ? (
-                  <p>
-                    All ten missions, alone or with a second player on this screen. You pick the mission on the game’s own start page, and your
-                    checkpoints are saved to your account.
-                  </p>
+                  <Tiles
+                    label="Mission"
+                    value={mission}
+                    options={MISSIONS}
+                    disabled={busy}
+                    onChange={(id) => { saveMatch(MISSION_KEY, { id }); setMission(id); }}
+                  />
                 ) : room && !room.is_host ? (
                   <>
                     <h2>{matchName(settings)}</h2>
@@ -440,6 +454,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     <button type="button" className="halo-btn" onClick={endMatch} disabled={busy}>End match</button>
                   </div>
                 )}
+                {campaign && <p>Each mission is a 70 to 180 MB download the first time you play it.</p>}
                 {!campaign && !waitingForHost && (
                   <p>
                     {room && !running
@@ -448,26 +463,36 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   </p>
                 )}
               </section>
-              <PartyPanel
-                room={room}
-                count={room && people(room.total_human_players ?? room.member_count)}
-                bots={room?.settings.bots_count}
-                leaveLabel="Leave room"
-                busy={busy}
-                onInvite={invite}
-                onLeave={leaveRoom}
-              >
-                {pads.length > 0 && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
-                {!room && (
-                  <OpenRooms
-                    base="/arcade/halo"
-                    rooms={rooms}
-                    describe={(r) => matchName(r.settings)}
-                    linkSuffix={(r) => (r.status === 'in_progress' ? '?play=1' : '')}
-                    onJoinCode={(id) => navigate(`/arcade/halo/${encodeURIComponent(id)}`)}
-                  />
-                )}
-              </PartyPanel>
+              {campaign ? (
+                <section className="halo-card" aria-label="Saves">
+                  <h2>Saves and split screen</h2>
+                  <p>Halo’s start page has your saves, and its menu continues from your last checkpoint or adds a second player on this screen.</p>
+                  <div className="halo-lobby-actions">
+                    <button type="button" className="halo-btn halo-btn-gold" onClick={() => openHalo()} disabled={busy}>Open the start page</button>
+                  </div>
+                </section>
+              ) : (
+                <PartyPanel
+                  room={room}
+                  count={room && people(room.total_human_players ?? room.member_count)}
+                  bots={room?.settings.bots_count}
+                  leaveLabel="Leave room"
+                  busy={busy}
+                  onInvite={invite}
+                  onLeave={leaveRoom}
+                >
+                  {pads.length > 0 && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
+                  {!room && (
+                    <OpenRooms
+                      base="/arcade/halo"
+                      rooms={rooms}
+                      describe={(r) => matchName(r.settings)}
+                      linkSuffix={(r) => (r.status === 'in_progress' ? '?play=1' : '')}
+                      onJoinCode={(id) => navigate(`/arcade/halo/${encodeURIComponent(id)}`)}
+                    />
+                  )}
+                </PartyPanel>
+              )}
             </TabsPanel>
 
             <TabsPanel value="controls">
@@ -478,11 +503,10 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   this page: the D-pad moves, A picks and Start plays. In a match, choose Add Player on the join screen to bring in the others, or
                   press Space there to give the keyboard and the controller a player each.
                 </p>
-                {pads.length > 0 && (
-                  <div className="halo-lobby-actions">
-                    <button type="button" className="halo-btn" onClick={testRumble}>Test rumble</button>
-                  </div>
-                )}
+                <div className="halo-lobby-actions">
+                  {pads.length > 0 && <button type="button" className="halo-btn" onClick={testRumble}>Test rumble</button>}
+                  <button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>Lobby music</button>
+                </div>
                 <h2>Phone</h2>
                 <p>Your left thumb moves and your right thumb aims. Double-tap and hold to shoot while you aim.</p>
               </ControlsPanel>

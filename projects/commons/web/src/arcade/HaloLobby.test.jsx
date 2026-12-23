@@ -122,7 +122,7 @@ describe('HaloLobby', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Invite friends' }));
 
-    expect(await screen.findByRole('heading', { name: 'Party 2 players' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Party · 2 players' })).toBeTruthy();
     expect(screen.getByText('+ 6 bots')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
@@ -383,7 +383,7 @@ describe('HaloLobby', () => {
     expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(true);
   });
 
-  it('opens the campaign with the player’s saves', async () => {
+  it('opens the picked mission with the player’s saves', async () => {
     mockGetSession.mockResolvedValue({ data: { session: SESSION } });
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url.endsWith('/arcade/halo/meta')) return { ok: true, json: async () => META };
@@ -397,10 +397,12 @@ describe('HaloLobby', () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('radio', { name: 'Campaign' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'The Silent Cartographer' }));
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.origin + url.pathname).toBe('https://play.example.test/arcade/w/wl.tok/');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ play: '1', mode: 'campaign', mission: 'b30' });
     expect(new URLSearchParams(url.hash.slice(1)).get('profile')).toBe('wp.tok');
   });
 
