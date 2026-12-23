@@ -185,8 +185,8 @@ def select(paths, test_files):
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
-                if path.startswith("projects/commons/backend/arcade/bo1_web/"):
-                    frontend.add("arcade")  # the Black Ops page imports its save rules, and Vitest covers its modules
+                if path.startswith(("projects/commons/backend/arcade/bo1_web/", "projects/commons/backend/arcade/game_web/")):
+                    frontend.add("arcade")  # arcade pages import from both, and Vitest covers their modules
                 backend.update({project, *BACKEND_DEPENDENTS.get(project, ())})
                 if project == "trips" or path in {"projects/commons/backend/dice/routes.py", "projects/commons/backend/dice/repository.py", "projects/commons/backend/dice/schemas.py"}:
                     backend.add("trips")
