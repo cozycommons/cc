@@ -98,7 +98,7 @@ STORE_ERRORS = (httpx.HTTPError, APIError)
 BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
 BO1_WEB_ASSETS: dict[str, Path] = {
-    name: BO1_WEB_DIR / name for name in ("xiso_browser.mjs", "stfs_browser.mjs")
+    name: BO1_WEB_DIR / name for name in ("match.mjs", "xiso_browser.mjs", "stfs_browser.mjs")
 }
 BO1_WEB_HEADERS: dict[str, str] = {
     "Cross-Origin-Opener-Policy": "same-origin",

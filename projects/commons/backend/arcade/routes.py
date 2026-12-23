@@ -1591,6 +1591,16 @@ def member_web_launch_fridge_file(ticket: str, game_id: str, member_path: str, r
     return resp
 
 
+@router.get("/bo1/profile")
+def bo1_get_profile(request: Request, profiles: WebProfileStore = Depends(web_profile_store)):
+    return _serve_web_bundle_get_profile("bo1", request, profiles)
+
+
+@router.put("/bo1/profile")
+async def bo1_put_profile(request: Request, profiles: WebProfileStore = Depends(web_profile_store)):
+    return await _serve_web_bundle_put_profile("bo1", request, profiles)
+
+
 @router.get("/w/{ticket}/profile")
 def member_web_launch_get_profile(
     ticket: str,

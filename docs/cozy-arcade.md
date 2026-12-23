@@ -711,7 +711,28 @@ The API's WebSocket path runs with `TCP_NODELAY` set. Under uvicorn's defaults
 reply written as two back-to-back sends returned in 0.25 ms median on loopback.
 The proxies in front of the API keep their own settings.
 
-### Modern Warfare 3 rooms
+## Black Ops matches
+
+A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
+game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console commands, so nobody uses the game's
+menus:
+
+- The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
+- Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
+- When a match ends, the host starts the next one 30 seconds later and guests rejoin.
+- **Classes and killstreaks** opens the game's class editor without a match.
+
+Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
+`localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
+`GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
+If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
+save wins and the other says that its rank is not being saved.
+
+This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
+players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
+own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+
+## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
 and host grace, with its own settings (map, mode, 0 to 10 bots) and limits (`MW3_MAX_ROOMS`, default 8, and
