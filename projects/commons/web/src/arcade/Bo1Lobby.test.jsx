@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -242,7 +242,52 @@ describe('Bo1Lobby', () => {
     expect(launched.searchParams.get('net_cozy_relay_url')).toBe(room.relay.url);
     expect(launched.searchParams.get('mode')).toBe('zm');
     expect(launched.searchParams.get('autostart')).toBe('1');
-    expect(['match', 'map', 'players'].map((k) => launched.searchParams.get(k))).toEqual(['host', 'zombie_theater', '2']);
+    expect(['match', 'map', 'players', 'friends'].map((k) => launched.searchParams.get(k))).toEqual(['host', 'zombie_theater', '2', '1']);
+  });
+
+  it('shows your best round on each Zombies map, and gives the game a token to save the next one', async () => {
+    signIn('u-host');
+    const room = makeRoom({ is_host: false, relay: { url: 'wss://api.example.test/arcade/bo1/relay/zm-a1b2c3?ticket=br.t.s' }, fridge: { token: 'f', game_url: 'https://api.example.test/arcade/bo1/fridge/game/' } });
+    const own = makeRoom({ ...room, code: 'zm-ddeeff', is_host: true, members: [room.members[0]] });
+    vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply({ ...META, client_urls: { zm: '/arcade/bo1/web/' } });
+      if (url.endsWith('/arcade/matches?game=bo1')) {
+        return reply({ best_by_map: [{ map: 'zombie_theater', extras: { round: 24 } }, { map: 'zombietron', extras: {} }, { map: 'mp_nuked', extras: { streak: 9 } }] });
+      }
+      if (url.endsWith('/web-profiles/bo1/token')) return reply({ token: 'wp.zombies' });
+      if (url.endsWith('/arcade/bo1/rooms') && options.method !== 'POST') return reply({ rooms: [] });
+      return reply(own);
+    }));
+    const navigateTo = renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    expect(await screen.findByRole('radio', { name: /Kino der Toten\s*Best round 24/ })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Dead Ops Arcade' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    expect(new URLSearchParams(launched.hash.slice(1)).get('profile_token')).toBe('wp.zombies');
+    expect([launched.searchParams.get('players'), launched.searchParams.get('friends')]).toEqual(['1', null]);
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/start?alone=1'))).toBe(true);
+  });
+
+  it('tells a Zombies guest whether they can get in, and keeps them out of a solo game', async () => {
+    signIn('u-guest');
+    let room = makeRoom({ is_host: false, status: 'in_progress', alone: true });
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/rooms')) return reply({ rooms: [] });
+      return reply(room);
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    expect(await screen.findByText(/Mason is playing a solo game/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
+    cleanup();
+    room = { ...room, alone: false };
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    expect(await screen.findByText(/you join when the round ends or in the next game/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(false));
   });
 
   it('queues the map files in the Fridge before opening the game', async () => {

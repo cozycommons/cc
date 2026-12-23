@@ -99,7 +99,7 @@ BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
 BO1_WEB_ASSETS: dict[str, Path] = {
     name: BO1_WEB_DIR / name
-    for name in ("after.mjs", "match.mjs", "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs")
+    for name in ("after.mjs", "match.mjs", "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs")
 }
 BO1_WEB_HEADERS: dict[str, str] = {
     "Cross-Origin-Opener-Policy": "same-origin",
