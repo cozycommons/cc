@@ -81,8 +81,10 @@ size-capped cache on the VPS.
 R2 stays where it already runs: Crowdset, and [`cozy publish`](docs/cozy-publish.md)
 for small files a Cloudflare Worker serves itself. Any other paid bucket needs
 Matthew's or Jason's explicit approval, with the reason Fridge cannot do it written
-in the project's docs. To store or read files, see
-[using Fridge from a project](docs/cozy-fridge/TECH.md#using-fridge-from-a-project).
+in the project's docs. Arcade games that stream large art or media libraries also read from Cozy Fridge
+through their own lobby or backend ticket flow, never via raw Fridge links on
+Arcade pages (see [Cozy Arcade](docs/cozy-arcade.md)). To store or read files,
+see [using Fridge from a project](docs/cozy-fridge/TECH.md#using-fridge-from-a-project).
 
 ## Shell and platform support
 

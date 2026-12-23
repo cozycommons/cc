@@ -22,9 +22,15 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 ### Arcade
 
-- Sprint, Marathon and Battle run as an adapter over versioned private packages. `scripts/arcade-publish.py` publishes
-  one. The server owns profiles and runs. Frontend: `projects/commons/web/src/arcade/`.
-- `rooms.py` is the live rooms relay, on by default; `ARCADE_ROOMS=off` disables it.
+- This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
+  (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms
+  (`rooms.py`, on by default; `ARCADE_ROOMS=off` disables it), and package registry
+  (`arcade_package_versions`). Game binaries, mods, cover art, and third-party assets stay outside
+  this public repo.
+- Games integrate in three ways: (1) versioned private Flash/Ruffle packages registered via
+  `scripts/arcade-publish.py`, (2) standalone SSO-authenticated game services launched with signed
+  Commons tickets, and (3) lobby-launched web/WebGPU bundles backed by player-owned Cozy Fridge
+  libraries (see [Cozy Arcade](cozy-arcade.md)).
 - `toolchain/` decompiles and rebuilds untrusted SWFs in a disposable sandbox container, run as compute jobs
   ([toolchain](cozy-arcade-toolchain.md)).
 - Tailnet staging (`scripts/arcade-staging/`) uses synthetic accounts and data only: page `https://<host>:8453/arcade`,
