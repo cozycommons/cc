@@ -57,12 +57,12 @@ const BROWSER_MULTIPLAYER_GAMES = [
   {
     id: 'mw2',
     title: 'Call of Duty: Modern Warfare 3',
-    to: '/arcade?game=mw2',
-    tags: ['Play in Browser', 'Bots'],
+    to: '/arcade/mw3',
+    tags: ['Play in Browser', 'Bots & Friends'],
     summary:
       'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
     meta: 'PC · FPS · 2011',
-    cta: 'Open game',
+    cta: 'Open lobby',
   },
 ];
 

@@ -13,6 +13,21 @@
     linear-gradient(160deg, #15100d, #080706 62%, #120b08);
 }
 
+.mw3-lobby-page {
+  --cod-line: rgba(150, 190, 172, 0.3);
+  --cod-accent: #86d9a2;
+  --cod-soft: #a9b8b2;
+  --cod-panel: rgba(13, 18, 19, 0.93);
+  --cod-field: #090d0e;
+  --cod-title: "Bahnschrift Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif;
+  color: #e9efec;
+  background:
+    repeating-linear-gradient(0deg, rgba(134, 217, 162, 0.04) 0 1px, transparent 1px 4px),
+    radial-gradient(ellipse 60% 48% at 80% -6%, rgba(196, 214, 206, 0.24), transparent 66%),
+    radial-gradient(ellipse 46% 36% at 4% 10%, rgba(196, 82, 34, 0.2), transparent 62%),
+    linear-gradient(160deg, #141b1d, #080b0c 62%, #0d1413);
+}
+
 .h1-lobby-page {
   --cod-line: rgba(163, 190, 128, 0.32);
   --cod-accent: #b5d66b;
@@ -224,4 +239,12 @@
 @media (max-width: 760px) {
   .cod-hero { grid-template-columns: 1fr; gap: 20px; padding-top: 22px; }
   .cod-hero-art { max-width: 420px; }
+}
+
+@media (max-width: 560px) {
+  .cod-lobby-page .halo-lobby-bar-inner { flex-wrap: nowrap; }
+  .cod-lobby-page .halo-lobby-brand { min-width: 0; }
+  .cod-lobby-page .halo-lobby-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cod-lobby-page .halo-lobby-bar .halo-btn { flex: none; padding: 8px 11px; white-space: nowrap; }
+  .cod-lobby-page .halo-lobby-actions { flex: none; flex-wrap: nowrap; }
 }

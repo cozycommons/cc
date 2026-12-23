@@ -8,7 +8,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Depends, WebSocket
+from fastapi.requests import HTTPConnection
 
+from .mw3_rooms import CODE_PREFIX as MW3_CODE_PREFIX, mw3_hub
 from .openbf_rooms import (
     HOST_PEER_ID,
     MAX_DATAGRAM_BYTES,
@@ -247,7 +249,8 @@ def _parse(text: str | None) -> dict[str, Any] | None:
     return message if isinstance(message, dict) and isinstance(message.get("t"), str) else None
 
 
-def openbf_relay(hub: OpenbfRoomHub = Depends(openbf_hub)) -> OpenbfRelay:
+def openbf_relay(conn: HTTPConnection, code: str) -> OpenbfRelay:
+    hub = (mw3_hub if code.startswith(MW3_CODE_PREFIX) else openbf_hub)(conn)
     return hub.relay if isinstance(hub.relay, OpenbfRelay) else OpenbfRelay(hub)
 
 

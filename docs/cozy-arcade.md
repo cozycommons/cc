@@ -21,12 +21,13 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | --- | --- | --- | --- | --- |
 | `/arcade` | Home: Xbox spotlight, Classic Games, Friends Servers | Classic Flash and Tetris play as guest; spotlight shows "Sign in to play" | Adds run history, recipes, co-op rooms | Card → `/arcade?game=<id>` → Ruffle player |
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
-| `/arcade/lobbies` | Multiplayer index: MWR, Black Ops, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
+| `/arcade/lobbies` | Multiplayer index: MWR, Black Ops, Modern Warfare 3, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
-| `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Bots, friends relay | Web bundle; the player's own game folder or Cozy Fridge |
+| `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
+| `/arcade/mw3/:code?` | Modern Warfare 3 rooms | Sign-in prompt | Rooms with bots and friends | The same web bundle, with a room seat |
 | `/arcade/bo1/:code?` | Black Ops (2010) rooms | Sign-in prompt | Rooms, launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
@@ -730,6 +731,16 @@ save wins and the other says that its rank is not being saved.
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+
+## Modern Warfare 3 rooms
+
+`backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
+and host grace, with its own settings (map, mode, 0 to 10 bots) and limits (`MW3_MAX_ROOMS`, default 8, and
+`MW3_MAX_PLAYERS`, default 8). Room codes start with `mw3-`, which is how `/arcade/relay/{code}` picks the hub.
+
+**Play** opens the `mw2` web bundle with the settings in the query and the relay seat in the hash. The host's page runs
+the match and its bots. A guest's page loads the host's map from the guest's own files and joins, in any order; no game
+file crosses the relay. XP and unlocks save through the bundle's `profile` route.
 
 ## Verification and remaining work
 
