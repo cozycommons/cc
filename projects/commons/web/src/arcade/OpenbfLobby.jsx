@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
@@ -9,7 +10,10 @@ import './halo-lobby.css';
 
 const PROTOCOL = 13;
 const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
-const DEFAULT_NAVIGATE = (url) => window.location.assign(url);
+const DEFAULT_NAVIGATE = (url) => {
+  rememberGame('openbf');
+  window.location.assign(url);
+};
 const BOT_COUNTS = [0, 4, 8, 12, 16, 24, 32];
 const DEFAULT_META = {
   protocol: PROTOCOL,

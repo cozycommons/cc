@@ -1,0 +1,155 @@
+import React from 'react';
+import {MemoryRouter, useLocation} from 'react-router-dom';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+
+import ArcadeHome from './ArcadeHome.jsx';
+import {rstrisHubFor} from './games.js';
+import {playedWhen, recentGames, rememberGame} from './recentGames.js';
+
+const GAMES = [
+  {id: 'sprint', title: 'Sprint', shell: true},
+  {id: 'marathon', title: 'Marathon', shell: true},
+  {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'},
+  {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', coop: true},
+  {id: 'boxhead-zombie-wars', title: 'Boxhead: The Zombie Wars', kind: 'flash'},
+  {id: 'halo-ce', title: 'Halo: Combat Evolved (OpenCE)', kind: 'web_bundle', coop: true},
+  {id: 'bejeweled-blitz', title: 'Bejeweled Blitz', kind: 'web_bundle', group: 'Classic Games'},
+  {id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids'},
+];
+
+function Where() {
+  const {pathname, search, state} = useLocation();
+  return <output data-testid="where">{pathname + search}{state?.play ? ' play' : ''}</output>;
+}
+
+function open({at = '/arcade', games = GAMES, request = async () => ({rooms: []}), ...props} = {}) {
+  return render(<MemoryRouter initialEntries={[at]}>
+    <ArcadeHome games={games} hub={rstrisHubFor(games)} guest={false} canSignIn request={request} {...props} />
+    <Where />
+  </MemoryRouter>);
+}
+
+const shelf = name => within(screen.getByRole('region', {name}));
+const titles = name => shelf(name).getAllByRole('listitem').map(item => item.querySelector('strong').textContent);
+
+describe('Arcade home', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('lists each game once, on the shelf for how you start it', () => {
+    open({externalServices: [{id: 'world-one', title: 'World One'}]});
+    expect(titles('Play now')).toEqual(['Tetris Friends', 'Armor Mayhem', 'Boxhead', 'Bejeweled Blitz']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
+    expect(titles('Always-on worlds')).toEqual(['World One', 'Minecraft Beta']);
+    expect(titles('Needs your PC')).toEqual(['MW Remastered']);
+    expect(titles('Kids')).toEqual(['Cozy Kids']);
+    expect(screen.queryByText('Bubble Meadow')).toBeNull();
+    const links = {'Black Ops': '/arcade/bo1', 'Halo: Combat Evolved': '/arcade/halo?play=1', 'About Halo: Combat Evolved': '/arcade/halo', 'Minecraft Beta': '/arcade/minecraft', 'MW Remastered': '/arcade/h1', 'Cozy Kids': '/arcade/kids'};
+    for (const [name, href] of Object.entries(links)) expect(screen.getByRole('link', {name}).getAttribute('href')).toBe(href);
+  });
+
+  it('shows guests every browser game, and hides uninstalled ones once signed in', () => {
+    const games = GAMES.filter(game => game.kind !== 'web_bundle');
+    const guest = open({games, guest: true});
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 3', 'Halo: Combat Evolved', 'Battlefront']);
+    expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
+    guest.unmount();
+    open({games});
+    expect(titles('With friends')).toEqual(['Black Ops']);
+  });
+
+  it('starts a game from its card and keeps its page one link away', () => {
+    open();
+    expect(screen.getByRole('link', {name: 'About Armor Mayhem'}).getAttribute('href')).toBe('/arcade?game=armor-mayhem');
+    fireEvent.click(screen.getByRole('link', {name: 'Armor Mayhem'}));
+    expect(screen.getByTestId('where').textContent).toBe('/arcade?game=armor-mayhem play');
+  });
+
+  it('finds games by name, series entry or publisher words', () => {
+    open();
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    fireEvent.change(search, {target: {value: 'zombie wars'}});
+    expect(titles('Play now')).toEqual(['Boxhead']);
+    expect(screen.queryByRole('region', {name: 'With friends'})).toBeNull();
+    fireEvent.change(search, {target: {value: 'call of duty'}});
+    expect(titles('With friends')).toEqual(['Black Ops']);
+    fireEvent.change(search, {target: {value: 'chess'}});
+    expect(screen.getByText('No games match “chess”.')).toBeTruthy();
+  });
+
+  it('keeps the chosen shelf in the address', () => {
+    open({at: '/arcade?show=friends'});
+    expect(screen.queryByRole('region', {name: 'Play now'})).toBeNull();
+    expect(titles('With friends')).toContain('Black Ops');
+    fireEvent.click(screen.getByRole('radio', {name: 'Worlds'}));
+    expect(screen.getByTestId('where').textContent).toBe('/arcade?show=worlds');
+    fireEvent.click(screen.getByRole('radio', {name: 'All'}));
+    expect(screen.getByTestId('where').textContent).toBe('/arcade');
+  });
+
+  it('offers the last two games again, with the saved level', async () => {
+    rememberGame('armor-mayhem');
+    rememberGame('marathon');
+    rememberGame('mw2');
+    const files = {'save/profile.json': btoa(JSON.stringify({version: 1, xp: 600, primary: null}))};
+    const request = vi.fn(async path => (path === 'web-profiles/mw2' ? {rev: 1, files} : {rooms: []}));
+    open({games: [...GAMES, {id: 'mw2', title: 'MW3', kind: 'web_bundle'}], request});
+    expect(titles('Continue playing')).toEqual(['Modern Warfare 3', 'Tetris Friends']);
+    expect(await screen.findByText('Level 2 · 900 XP to 3')).toBeTruthy();
+    expect(screen.getByRole('link', {name: 'Continue Modern Warfare 3'}).getAttribute('href')).toBe('/arcade/mw3');
+  });
+
+  it('lists open rooms you can join, and skips full ones and games that fail to answer', async () => {
+    const room = (code, name, extra) => ({code, member_count: 2, max_players: 4, settings: {map_label: 'Dome'}, members: [{name, is_host: true}], ...extra});
+    const request = async path => {
+      if (path === 'bo1/rooms') return {rooms: [room('mp-1', 'Ann'), room('mp-2', 'Full', {member_count: 4})]};
+      if (path === 'mw3/rooms') return {rooms: [room('dome-1', 'Me', {is_host: true})]};
+      if (path === 'halo/rooms') return {rooms: [room('blood-1', 'Bo', {max_players: undefined})]};
+      throw new Error('down');
+    };
+    open({request});
+    const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
+    expect(rooms.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+      'Ann is in a Black Ops room. Dome, 2 of 4 playersJoin',
+      'Your Modern Warfare 3 room is open. Dome, 2 of 4 playersOpen',
+      'Bo is in a Halo room. Dome, 2 playersJoin',
+    ]);
+    expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw3/dome-1', '/arcade/halo/blood-1']);
+  });
+
+  it('asks for no rooms or levels until the account is ready', async () => {
+    rememberGame('mw2');
+    const request = vi.fn(async () => ({rooms: []}));
+    const waiting = open({ready: false, request});
+    waiting.unmount();
+    open({guest: true, request});
+    await waitFor(() => expect(screen.getByRole('region', {name: 'Play now'})).toBeTruthy());
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('uses package covers, and draws a different one for each Call of Duty game without them', () => {
+    const covers = {bo1: '/arcade/v/abc/assets/bo1.jpg'};
+    const art = id => document.querySelector(`.home-card [data-mode="${id}"]`);
+    open({guest: true, covers});
+    expect(art('bo1').querySelector('img').getAttribute('src')).toMatch(/bo1\.jpg$/);
+    expect(art('mw2').querySelector('svg').innerHTML).not.toBe(art('h1').querySelector('svg').innerHTML);
+  });
+});
+
+describe('recent games', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('keeps the newest first without repeats and survives a damaged entry', () => {
+    ['bo1', 'mw2', 'bo1'].forEach(rememberGame);
+    expect(recentGames().map(entry => entry.id)).toEqual(['bo1', 'mw2']);
+    localStorage.setItem('arcade.recent', '{"nope":1}');
+    expect(recentGames()).toEqual([]);
+  });
+
+  it('counts calendar days, not hours', () => {
+    const now = new Date(2026, 11, 23, 0, 30).getTime();
+    expect(playedWhen(now - 60_000, now)).toBe('Played today');
+    expect(playedWhen(now - 3_600_000, now)).toBe('Played yesterday');
+    expect(playedWhen(now - 5 * 86_400_000, now)).toBe('Played 5 days ago');
+  });
+});

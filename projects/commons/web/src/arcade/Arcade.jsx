@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Link, useLocation, useSearchParams} from 'react-router-dom';
+import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
@@ -10,7 +10,10 @@ import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} 
 import {CoopGuest, CoopHost} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
-import ModeLobby, {rstrisHubFor, BOXHEAD_ORDER} from './ModeLobby';
+import ArcadeHome from './ArcadeHome';
+import ModeLobby from './ModeLobby';
+import {SERIES, rstrisHubFor} from './games';
+import {rememberGame} from './recentGames';
 import RunHistory from './RunHistory';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
@@ -36,6 +39,7 @@ const UPSCALE_OPTIONS = [
   {id: 'perf', label: 'Max FPS', title: 'Lightweight low-detail path for big zombie waves'},
 ];
 const DEFAULT_CLASSIC_DISPLAY = {v: 2, upscale: 'crisp', frameRate: 60, perfHud: false, mouseAssist: false, autoPause: false};
+const BOXHEAD_ORDER = SERIES.find(series => series.id === 'boxhead').games;
 const BOXHEAD_GAMES = new Set(BOXHEAD_ORDER);
 const BOXHEAD_TAB_LABELS = {
   'boxhead-2play': '2Play',
@@ -166,6 +170,7 @@ export default function Arcade() {
   const [launching, setLaunching] = useState(false);
   const [search, setSearch] = useSearchParams();
   const route = useLocation();
+  const navigate = useNavigate();
   const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
   const requestedGame = search.get('game');
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
@@ -242,6 +247,7 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
+  const Portal = detail ? ModeLobby : ArcadeHome;
   const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm' || current?.kind === 'web_bundle';
   const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || launch?.kind === 'web_bundle' || classicSelection;
   const classicCabinet = Boolean(launch && (launch.kind === 'flash' || launch.kind === 'wasm'));
@@ -436,6 +442,7 @@ export default function Arcade() {
     try {
       const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', 'POST');
       if (!result?.url) throw new Error('Could not launch external game.');
+      rememberGame(serviceId);
       if (launchTab) launchTab.location.replace(result.url);
       else window.location.assign(result.url);
     } catch (err) {
@@ -628,6 +635,7 @@ export default function Arcade() {
       if (targetVersion && !ephemeral) payload.version = targetVersion;
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
       if (!stillHere()) return;
+      rememberGame(targetGame);
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         window.location.assign(`${next.launch_url}${webBundleQuery(next, joinRoom)}#${webBundleHash(next)}`);
         return;
@@ -645,6 +653,12 @@ export default function Arcade() {
     } catch (err) {if (stillHere()) setError(err.message);}
     finally {launchPending.current = false; setLaunching(false);}
   }
+  const autoplay = route.state?.play === true;
+  useEffect(() => {
+    if (!autoplay || !ready || !bundle?.installed || !detail) return;
+    navigate(route.pathname + route.search, {replace: true, state: null});
+    play();
+  }, [autoplay, ready, bundle?.installed, detail?.id]);
   async function openCoopRoom() {
     if (creatingCoop) return;
     setCreatingCoop(true); setError('');
@@ -922,14 +936,14 @@ export default function Arcade() {
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
-        {!launch ? <ModeLobby games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready}
+        {!launch ? <Portal games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
               <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
             ) : null}
-          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} featured={xboxRequest?.id} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
+          history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
           externalServices={guest ? [] : externalServices} launchingExternal={launchingExternal} onLaunchExternal={launchExternal}
           onPlayRecipe={recipe => play({game: recipe.game_id, version: recipe.package_digest})}>
@@ -947,7 +961,7 @@ export default function Arcade() {
           {(touch || isIOS) && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">For true fullscreen on iPhone, tap Safari’s Share menu → Add to Home Screen, then open Cozy Arcade.</p>}
           </>}
-        </ModeLobby> : <div className="arcade-layout" data-touch={padSupported && padOn && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
+        </Portal> : <div className="arcade-layout" data-touch={padSupported && padOn && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={padSupported && padOn && touchAvailable || undefined}
           data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
           data-immersive={immersive || undefined}

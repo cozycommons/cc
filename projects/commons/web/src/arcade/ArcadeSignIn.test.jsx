@@ -26,12 +26,11 @@ import H1Lobby from './H1Lobby.jsx';
 import HaloLobby from './HaloLobby.jsx';
 import LauncherPage from './LauncherPage.jsx';
 import MinecraftLobby from './MinecraftLobby.jsx';
-import MultiplayerLobbies from './MultiplayerLobbies.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 
 const PAGES = [
   ['/arcade/bo1', Bo1Lobby], ['/arcade/mw3', Mw3Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
-  ['/arcade/minecraft', MinecraftLobby], ['/arcade/lobbies', MultiplayerLobbies], ['/arcade/launcher', LauncherPage],
+  ['/arcade/minecraft', MinecraftLobby], ['/arcade/launcher', LauncherPage],
 ];
 const SIGNED_OUT = { status: 'signed-out', user: null, profile: null };
 const ALICE = { status: 'signed-in', user: { id: 'alice' }, profile: { user_id: 'alice', display_name: 'Alice', email: 'alice@example.test' } };

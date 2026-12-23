@@ -47,7 +47,6 @@ const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
-const MultiplayerLobbies = lazyWithRecovery(() => import('./arcade/MultiplayerLobbies.jsx'));
 const LauncherPage = lazyWithRecovery(() => import('./arcade/LauncherPage.jsx'));
 const KidsArcade = lazyWithRecovery(loadKidsArcade);
 const HaloLobby = lazyWithRecovery(loadHaloLobby);
@@ -110,7 +109,7 @@ export default function App() {
         <React.Suspense fallback={null}><RouteAnalytics /></React.Suspense>
         <Routes>
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
-          <Route path="/arcade/lobbies" element={<React.Suspense fallback={<ArcadeSkeleton page />}><MultiplayerLobbies /></React.Suspense>} />
+          <Route path="/arcade/lobbies" element={<Navigate replace to="/arcade?show=friends" />} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" aria-label="Loading Cozy Kids" style={{position: 'fixed', inset: 0, background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)'}} />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />

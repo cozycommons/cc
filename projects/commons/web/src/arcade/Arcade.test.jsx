@@ -624,14 +624,14 @@ it('renders package-provided game thumbnails and falls back to vector art on err
   ],
  };
  await act(async () => { renderArcade('/arcade'); });
- const shelf = within(screen.getByRole('region', {name: 'Classic Games'}));
- const card = shelf.getByRole('link', {name: 'Strike Force Heroes 2'});
+ const shelf = within(screen.getByRole('region', {name: 'Play now'}));
+ const card = shelf.getByRole('link', {name: 'Strike Force Heroes 2'}).closest('li');
  const image = card.querySelector('img.arcade-mode-thumb');
  expect(image).toHaveAttribute('src', 'http://localhost:8000' + thumb);
  fireEvent.error(image);
  expect(image).not.toBeInTheDocument();
  expect(card.querySelector('svg.arcade-mode-art')).toBeInTheDocument();
- expect(shelf.getByRole('link', {name: 'Armor Mayhem'}).querySelector('img.arcade-mode-thumb')).toBeInTheDocument();
+ expect(shelf.getByRole('link', {name: 'Armor Mayhem'}).closest('li').querySelector('img.arcade-mode-thumb')).toBeInTheDocument();
 });
 
 const shellGames = [
@@ -655,15 +655,31 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
   ? {ok: true, json: async () => ({id: 'shell-hub', game: 'blocks-shell', shell_mode: '', title: 'Blocks and Friends'})}
   : base(url, options));
  renderArcade();
- const shelf = within(await screen.findByRole('region', {name: 'Classic Games'}));
- expect(shelf.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(
+ const shelf = within(await screen.findByRole('region', {name: 'Play now'}));
+ expect(shelf.getAllByRole('link', {name: /^(?!About )/}).map(link => link.getAttribute('href'))).toEqual(
   ['rstris', 'armor-mayhem', 'boxhead-2play', 'strike-force-heroes-2'].map(id => '/arcade?game=' + id));
- expect(shelf.getByText('4 modes')).toBeVisible();
- expect(shelf.getByText('2P Co-op')).toBeVisible();
+ expect(shelf.getByText('Puzzle · 4 modes')).toBeVisible();
+ expect(shelf.getByText('2 player co-op')).toBeVisible();
  expect(screen.queryByRole('button', {name: /Play/})).toBeNull();
  fireEvent.click(shelf.getByRole('link', {name: 'Tetris Friends'}));
  await screen.findByTitle('Blocks and Friends game');
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
+});
+
+it('starts a classic from its card once, and leaves the player on its page', async () => {
+ shared.bundle = {installed: true, games: [...shellGames, {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'}]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({id: 'classic-1', game: 'armor-mayhem', kind: 'flash', title: 'Armor Mayhem'})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: 'Armor Mayhem'}));
+ await screen.findByTitle('Armor Mayhem game');
+ const launches = fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'));
+ expect(launches.map(([, options]) => JSON.parse(options.body))).toEqual([{game: 'armor-mayhem'}]);
+ fireEvent.click(screen.getByRole('button', {name: '← All Games'}));
+ expect(await screen.findByRole('region', {name: 'Continue playing'})).toHaveTextContent('Armor Mayhem');
+ expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
 });
 
 it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {

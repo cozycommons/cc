@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
 import { getUrl } from '../api';
@@ -255,7 +256,12 @@ function useOrbitalChoirMusic() {
   return { playing, toggle };
 }
 
-export default function HaloLobby({ navigateTo = (url) => window.location.assign(url) }) {
+function openGame(url) {
+  rememberGame('halo-ce');
+  window.location.assign(url);
+}
+
+export default function HaloLobby({ navigateTo = openGame }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const route = useLocation();

@@ -13,15 +13,15 @@ leave the player. The Player Card's Sprint time is the fastest completed
 
 ## Pages
 
-Every game is reached from its card on `/arcade` or `/arcade/lobbies`. Nothing
-on an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game
-only through that game's own lobby (OpenBF maps, MWR saves).
+Every game is reached from its card on `/arcade`. Nothing on
+an Arcade page opens raw Cozy Fridge files; Fridge content reaches a game only
+through that game's own lobby (OpenBF maps, MWR saves).
 
 | Route | Purpose | Guest | Signed in | Launch path |
 | --- | --- | --- | --- | --- |
-| `/arcade` | Home: Xbox spotlight, Classic Games, Friends Servers | Classic Flash and Tetris play as guest; spotlight shows "Sign in to play" | Adds run history, recipes, co-op rooms | Card → `/arcade?game=<id>` → Ruffle player |
+| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
-| `/arcade/lobbies` | Multiplayer index: MWR, Black Ops, Modern Warfare 3, Halo, OpenBF, Minecraft | Links visible | Links into each lobby | Card → lobby route |
+| `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
@@ -33,6 +33,23 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
 | `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
 
+### Home page
+
+`arcade/games.js` is the one list of games. `homeShelves()` groups them by what
+it takes to start one: Play now, With friends, Always-on worlds, Needs your PC
+and Kids. Add a game there and it appears on the home page, in search and in
+Continue playing.
+
+- A catalog game (Flash, Tetris) starts from its card and leaves the player on
+  its `?game=<id>` page. Games in a `SERIES` (Boxhead, Bejeweled) share a card.
+- A game in `MATCH_PATHS` starts through its page's `?play=1`. Details opens the
+  page without starting.
+- Continue playing comes from `arcade.recent` in this browser
+  (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
+  Ops and Modern Warfare 3 add the level from the account's save.
+- Open rooms are read every 20 seconds from the four room lists while the page is
+  visible.
+
 ### Signing in
 
 Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
@@ -40,7 +57,7 @@ Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
 - `ArcadeAccount` sits at the right of every header. It names the signed-in
   account and offers Your account, Switch account and Sign out.
 - `SignInGate` is the one sign-in card. Lobbies show it in place of their rooms;
-  Multiplayer and Cozy Launcher show it above their games.
+  Cozy Launcher shows it above its games.
 - `SignInLink` opens Google directly and returns to the same page and query.
 
 Lobbies read their session through `useArcadeSession`, which treats a Dice

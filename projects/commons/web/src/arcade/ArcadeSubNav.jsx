@@ -1,10 +1,9 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Gamepad2, Rocket, Users } from 'lucide-react';
+import { Gamepad2, Rocket } from 'lucide-react';
 
 const TABS = [
   { id: 'all', to: '/arcade', label: 'All Games', Icon: Gamepad2 },
-  { id: 'lobbies', to: '/arcade/lobbies', label: 'Multiplayer', Icon: Users },
   { id: 'launcher', to: '/arcade/launcher', label: 'Cozy Launcher', Icon: Rocket },
 ];
 
