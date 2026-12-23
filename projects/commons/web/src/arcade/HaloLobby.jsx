@@ -156,6 +156,17 @@ export default function HaloLobby({ navigateTo = openGame }) {
     return state.launch_url && localPlayers === 1 ? state : request(roomPath(roomCode, '/join'), 'POST');
   }, [request, localPlayers]);
 
+  const isOldSoloMatch = (match) => {
+    const played = { ...DEFAULT_SETTINGS, ...match.settings };
+    return match.is_host && match.member_count === 1 && Object.keys(settings).some((key) => settings[key] !== played[key]);
+  };
+
+  const restartWith = async (roomCode) => {
+    await request(roomPath(roomCode), 'PATCH', settings);
+    await request(roomPath(roomCode, '/ready'), 'POST', { local_players: localPlayers });
+    return request(roomPath(roomCode, '/start'), 'POST');
+  };
+
   const createRoom = () => request('halo/rooms', 'POST', { ...settings, local_players: localPlayers });
 
   const quickPlay = () => run(async () => {
@@ -163,7 +174,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
     try {
       const { rooms: open = [] } = await request('halo/rooms');
       const live = open.find((r) => r.status === 'in_progress');
-      const match = (live && await openLiveMatch(live.code))
+      const match = (live && await (isOldSoloMatch(live) ? restartWith(live.code) : openLiveMatch(live.code)))
         || await request(roomPath((await createRoom()).code, '/start'), 'POST');
       navigate(`/arcade/halo/${match.code}`, { replace: true });
       enter(match);
@@ -433,12 +444,14 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     </div>
                   </>
                 )}
-                {!room && !campaign && liveRoom && (
+                {!room && !campaign && liveRoom && (isOldSoloMatch(liveRoom) ? (
+                  <p>Your {matchName(liveRoom.settings)} match is still on. Play ends it and starts this one.</p>
+                ) : (
                   <p>
                     <strong>{matchName(liveRoom.settings)} is on right now with {people(liveRoom.total_human_players ?? liveRoom.member_count)}.</strong>{' '}
                     Halo runs one match at a time, so Play takes you there.
                   </p>
-                )}
+                ))}
                 {room && !running && room.server_busy_room && (
                   <p>
                     Another room is playing, and Halo runs one match at a time.{' '}
