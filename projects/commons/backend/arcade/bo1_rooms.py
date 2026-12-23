@@ -60,7 +60,7 @@ MP_GAMETYPES = (
     "dom",
     "sd",
     "ctf",
-    "hq",
+    "koth",
     "sab",
     "dem",
     "gun",
@@ -68,6 +68,13 @@ MP_GAMETYPES = (
     "shrp",
     "hlnd",
 )
+MAX_BOTS = 17
+BOT_DIFFICULTIES: dict[str, str] = {
+    "easy": "Recruit",
+    "normal": "Regular",
+    "hard": "Hardened",
+    "fu": "Veteran",
+}
 GAMETYPES: dict[str, str] = {
     "zclassic": "Classic Zombies",
     "zdoa": "Dead Ops Arcade",
@@ -76,7 +83,7 @@ GAMETYPES: dict[str, str] = {
     "dom": "Domination",
     "sd": "Search & Destroy",
     "ctf": "Capture the Flag",
-    "hq": "Headquarters",
+    "koth": "Headquarters",
     "sab": "Sabotage",
     "dem": "Demolition",
     "gun": "Gun Game",
@@ -234,6 +241,8 @@ class Bo1Settings:
     map_name: str = "zombie_theater"
     gametype: str = "zclassic"
     max_players: int = 4
+    bots: int = 0
+    bot_difficulty: str = "normal"
 
 
 @dataclass
@@ -270,14 +279,21 @@ class Bo1RelaySeat:
     max_players: int
 
 
-def default_settings_for_mode(mode: str, *, map_name: str | None = None, gametype: str | None = None, max_players: int | None = None) -> Bo1Settings:
+def default_settings_for_mode(mode: str, *, map_name: str | None = None, gametype: str | None = None, max_players: int | None = None, bots: int | None = None, bot_difficulty: str | None = None) -> Bo1Settings:
     if mode not in MODES:
         raise HTTPException(400, "Unknown Black Ops 1 mode. Choose 'zm' (Zombies) or 'mp' (Multiplayer).")
     chosen_map = map_name if map_name is not None else DEFAULT_MAP_BY_MODE[mode]
     entry = MAPS.get(chosen_map)
     chosen_gametype = gametype if gametype is not None else (entry.gametypes[0] if entry is not None else ("zclassic" if mode == "zm" else "tdm"))
     chosen_max = max_players if max_players is not None else MODE_MAX_PLAYERS[mode]
-    settings = Bo1Settings(mode=mode, map_name=chosen_map, gametype=chosen_gametype, max_players=chosen_max)
+    settings = Bo1Settings(
+        mode=mode,
+        map_name=chosen_map,
+        gametype=chosen_gametype,
+        max_players=chosen_max,
+        bots=bots if bots is not None else 0,
+        bot_difficulty=bot_difficulty if bot_difficulty is not None else "normal",
+    )
     validate_settings(settings)
     return settings
 
@@ -295,6 +311,12 @@ def validate_settings(settings: Bo1Settings) -> None:
     cap = MODE_MAX_PLAYERS[settings.mode]
     if not 2 <= settings.max_players <= cap:
         raise HTTPException(400, f"{MODES[settings.mode]} rooms support between 2 and {cap} players.")
+    if settings.bots and settings.mode != "mp":
+        raise HTTPException(400, "Bots play in Multiplayer rooms only.")
+    if not 0 <= settings.bots <= MAX_BOTS:
+        raise HTTPException(400, f"Choose between 0 and {MAX_BOTS} bots.")
+    if settings.bot_difficulty not in BOT_DIFFICULTIES:
+        raise HTTPException(400, "Unknown bot difficulty.")
 
 
 class Bo1RoomHub:
@@ -376,6 +398,9 @@ class Bo1RoomHub:
                 "gametype": s.gametype,
                 "gametype_label": GAMETYPES[s.gametype],
                 "max_players": s.max_players,
+                "bots": s.bots,
+                "bot_difficulty": s.bot_difficulty,
+                "bot_difficulty_label": BOT_DIFFICULTIES[s.bot_difficulty],
             },
             "members": [
                 {
@@ -452,7 +477,17 @@ class Bo1RoomHub:
         next_max = changes.get("max_players")
         if next_max is None:
             next_max = MODE_MAX_PLAYERS[next_mode] if mode_changed else room.settings.max_players
-        merged = Bo1Settings(mode=next_mode, map_name=next_map, gametype=next_gametype, max_players=next_max)
+        next_bots = changes.get("bots")
+        if next_bots is None:
+            next_bots = 0 if mode_changed else room.settings.bots
+        merged = Bo1Settings(
+            mode=next_mode,
+            map_name=next_map,
+            gametype=next_gametype,
+            max_players=next_max,
+            bots=next_bots,
+            bot_difficulty=changes.get("bot_difficulty") or room.settings.bot_difficulty,
+        )
         validate_settings(merged)
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
@@ -626,6 +661,8 @@ class CreateBo1RoomRequest(BaseModel):
     map: str | None = None
     gametype: str | None = None
     max_players: int | None = Field(default=None, ge=2, le=18)
+    bots: int | None = Field(default=None, ge=0, le=MAX_BOTS)
+    bot_difficulty: str | None = None
 
     def settings(self) -> Bo1Settings:
         return default_settings_for_mode(
@@ -633,6 +670,8 @@ class CreateBo1RoomRequest(BaseModel):
             map_name=self.map,
             gametype=self.gametype,
             max_players=self.max_players,
+            bots=self.bots,
+            bot_difficulty=self.bot_difficulty,
         )
 
 
@@ -642,6 +681,8 @@ class UpdateBo1RoomRequest(BaseModel):
     map: str | None = None
     gametype: str | None = None
     max_players: int | None = Field(default=None, ge=2, le=18)
+    bots: int | None = Field(default=None, ge=0, le=MAX_BOTS)
+    bot_difficulty: str | None = None
 
     def changes(self) -> dict[str, Any]:
         raw = self.model_dump(exclude_none=True)
@@ -687,6 +728,8 @@ async def bo1_meta(_user=Depends(current_user), hub: Bo1RoomHub = Depends(bo1_hu
             for key, entry in MAPS.items()
         ],
         "gametypes": [{"id": key, "label": label} for key, label in GAMETYPES.items()],
+        "max_bots": MAX_BOTS,
+        "bot_difficulties": [{"id": key, "label": label} for key, label in BOT_DIFFICULTIES.items()],
         "client_url": clients["default"],
         "client_urls": {"zm": clients["zm"], "mp": clients["mp"]},
     }

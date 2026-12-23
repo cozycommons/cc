@@ -177,7 +177,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -1011,6 +1011,7 @@
           args.push('--' + key + '=' + value);
         }
       });
+      if (params.get('match') && paramOf('name')) args.push('--offline_user_name=' + paramOf('name'));
       var gameUrl = form.elements.web_game_url.value.trim();
       var updateUrl = form.elements.web_update_url.value.trim();
       var allUrlsSameOriginFridge = (!gameUrl || isSameOriginFridgeUrl(gameUrl)) && (!updateUrl || isSameOriginFridgeUrl(updateUrl));
@@ -1224,6 +1225,20 @@
       setDrawer(true);
     }
 
+    async function startMatch() {
+      var matches = await import('./match.mjs');
+      var match = matches.matchFromParams(params);
+      if (!match) return;
+      while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
+        await new Promise(function(done) { setTimeout(done, 250); });
+      }
+      if (!matches.supportsMatches(Module)) {
+        appendLog('[cozy] this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
+        return;
+      }
+      await matches.runMatch(Module, match, { storage: localStorage, say: function(text) { appendLog('[cozy] ' + text); setStatus(text, 'running'); } });
+    }
+
     async function start() {
       if (started || busy || blockers.length) return;
       if (!haveGame()) {
@@ -1285,7 +1300,7 @@
           print: function(text) { appendLog(text); console.log(text); },
           printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
-          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); },
+          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
           onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
           onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); },
         };

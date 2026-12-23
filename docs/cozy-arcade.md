@@ -710,6 +710,24 @@ The API's WebSocket path runs with `TCP_NODELAY` set. Under uvicorn's defaults
 reply written as two back-to-back sends returned in 0.25 ms median on loopback.
 The proxies in front of the API keep their own settings.
 
+## Black Ops matches
+
+A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
+game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console commands, so nobody uses the game's
+menus:
+
+- The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
+- Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
+- When a match ends, the host starts the next one 30 seconds later and guests rejoin.
+- **Classes and killstreaks** opens the game's class editor without a match.
+
+Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
+`localStorage` (`cozy-bo1-progress`), so they stay in one browser and do not follow the Cozy account.
+
+This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
+players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
+own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+
 ## Verification and remaining work
 
 Focused backend tests cover route authentication, encoded movie sessions,

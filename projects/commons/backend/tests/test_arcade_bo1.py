@@ -194,6 +194,21 @@ def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
     assert env.as_user("host-mp").patch(f"/arcade/bo1/rooms/{mp['code']}", json={"mode": "zm"}).status_code == 409
 
 
+def test_bo1_bots_are_a_multiplayer_setting(bo1):
+    env = bo1()
+    host = env.as_user("host")
+    room = host.post("/arcade/bo1/rooms", json={"mode": "mp", "bots": 9, "bot_difficulty": "hard"}).json()
+    path = f"/arcade/bo1/rooms/{room['code']}"
+    assert (room["settings"]["bots"], room["settings"]["bot_difficulty_label"]) == (9, "Hardened")
+
+    assert host.patch(path, json={"map": "mp_villa", "gametype": "koth"}).json()["settings"]["bots"] == 9
+    assert host.patch(path, json={"bot_difficulty": "impossible"}).status_code == 400
+    assert host.patch(path, json={"bots": 18}).status_code == 422
+    assert host.patch(path, json={"mode": "zm"}).json()["settings"]["bots"] == 0
+    assert host.patch(path, json={"bots": 3}).status_code == 400
+    assert host.post("/arcade/bo1/rooms", json={"mode": "zm", "bots": 2}).status_code == 400
+
+
 def test_bo1_relay_auth_rejects_missing_invalid_or_foreign_tickets(bo1):
     env = bo1()
     code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]

@@ -134,6 +134,17 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('javascript:alert(1)', { roomCode: 'zm-1', wsUrl: 'wss://x', mode: 'zm' })).toBeNull();
   });
 
+  it('passes the match choices to Multiplayer only, and says who hosts', () => {
+    const settings = { map: 'mp_firingrange', gametype: 'dom', bots: 7, bot_difficulty: 'fu' };
+    const launch = { roomCode: 'mp-1', wsUrl: 'wss://x', settings, isHost: true, players: 3 };
+    const host = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp' })).searchParams;
+    expect(['match', 'map', 'gametype', 'bots', 'bot_difficulty', 'players'].map((k) => host.get(k)))
+      .toEqual(['host', 'mp_firingrange', 'dom', '7', 'fu', '3']);
+    const guest = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp', isHost: false }));
+    expect(guest.searchParams.get('match')).toBe('join');
+    expect(new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm' })).searchParams.has('match')).toBe(false);
+  });
+
   it('switches between Zombies (max 4) and Multiplayer (max 18), shows the Fridge copy is ready, and creates a room', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {
@@ -173,6 +184,10 @@ describe('Bo1Lobby', () => {
     expect(maxSelect().value).toBe('18');
     expect(within(maxSelect()).getAllByRole('option')).toHaveLength(17);
 
+    expect(screen.getByRole('combobox', { name: 'Bots' }).value).toBe('9');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Bots' }), { target: { value: '6' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Bot difficulty' }), { target: { value: 'hard' } });
+
     fireEvent.click(screen.getByRole('button', { name: 'Open Multiplayer room' }));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/bo1/rooms') && opts?.method === 'POST');
@@ -181,6 +196,8 @@ describe('Bo1Lobby', () => {
         map: 'mp_nuked',
         gametype: 'tdm',
         max_players: 18,
+        bots: 6,
+        bot_difficulty: 'hard',
       });
     });
   });
@@ -269,6 +286,20 @@ describe('Bo1Lobby', () => {
     return posts;
   }
   const gone = { ok: false, status: 404, json: async () => ({ detail: 'Black Ops 1 room not found or closed.' }) };
+
+  it('sends the room match, and the class editor, to the Multiplayer game', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    room.settings = {
+      ...room.settings, mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', gametype: 'tdm', bots: 7, bot_difficulty: 'hard',
+    };
+    stubRooms(() => ({ ok: true, json: async () => room }));
+    const navigateTo = renderAt('/arcade/bo1/mp-a1b2c3');
+    await screen.findByText('Mason');
+    fireEvent.click(screen.getByRole('button', { name: 'Classes and killstreaks' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('match')).toBe('classes');
+  });
 
   it('launches with the ticket from a fresh room check', async () => {
     signIn('u-host');
