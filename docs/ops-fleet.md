@@ -52,7 +52,7 @@ ssh cozy-vps coolify deploy uuid <uuid>
 ssh -t cozy-vps sudo cozy-env set backend EXAMPLE_KEY   # prompts for the value without showing it
 ssh cozy-vps 'sudo cat /path/on/the/server | sudo cozy-env set backend EXAMPLE_KEY'
 ssh cozy-vps sudo cozy-env list backend                 # names only
-ssh cozy-vps 'journalctl -t cozy-env'                   # who changed which name, and when
+ssh cozy-vps 'sudo journalctl -t cozy-env'              # who changed which name, and when
 ```
 
 - Always use `ssh -t` when typing a value. Without it your own terminal shows what you type.
