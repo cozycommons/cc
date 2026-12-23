@@ -1,0 +1,192 @@
+import React, { useCallback, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { Radio, RadioGroup } from '@/components/ui/radio';
+import { getUrl } from '../api';
+
+export const MAP_SETTLE_MS = 1000;
+export const ROOM_LOST = new Set([403, 404, 409]);
+
+export function useArcadeRequest(supabase, game) {
+  const api = getUrl().replace(/\/+$/, '');
+  return useCallback(async (path, method = 'GET', body) => {
+    const { data } = await supabase.auth.getSession();
+    if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
+    const resp = await fetch(`${api}/arcade/${path}`, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + data.session.access_token,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const payload = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const failure = new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
+      failure.status = resp.status;
+      throw failure;
+    }
+    return payload;
+  }, [api, supabase, game]);
+}
+
+export function usePageTitle(title) {
+  useEffect(() => {
+    const before = document.title;
+    document.title = `${title} · Cozy Arcade`;
+    return () => { document.title = before; };
+  }, [title]);
+}
+
+export function loadMatch(key) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return saved && typeof saved === 'object' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMatch(key, settings) {
+  try { localStorage.setItem(key, JSON.stringify(settings)); } catch { /* private window */ }
+}
+
+export async function hostRoom(request, game, settings) {
+  const { rooms = [] } = await request(`${game}/rooms`);
+  const mine = rooms.find((room) => room.is_host);
+  return mine
+    ? request(`${game}/rooms/${encodeURIComponent(mine.code)}`, 'PATCH', settings)
+    : request(`${game}/rooms`, 'POST', settings);
+}
+
+export function Pick({ label, value, options, disabled, onChange }) {
+  return (
+    <label className="cod-pick">
+      <span>{label}</span>
+      <select className="halo-select" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+        {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export const botOptions = (max) => Array.from({ length: max + 1 }, (_, n) => ({
+  id: n,
+  label: n === 0 ? 'No bots' : `${n} ${n === 1 ? 'bot' : 'bots'}`,
+}));
+
+export function Tiles({ label, value, options, disabled, onChange }) {
+  return (
+    <RadioGroup className="cod-tiles" aria-label={label} value={value} disabled={disabled} onValueChange={onChange}>
+      {options.map((option) => (
+        <Radio key={option.id} value={option.id} disabled={disabled || option.locked} className="cod-tile">
+          <span>
+            {option.label}
+            {option.note && <small>{option.note}</small>}
+          </span>
+        </Radio>
+      ))}
+    </RadioGroup>
+  );
+}
+
+export function ControlsPanel({ keys, children }) {
+  return (
+    <section className="halo-card" aria-label="Controls">
+      <h2>Keyboard and mouse</h2>
+      <dl className="cod-keys">
+        {keys.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
+      </dl>
+      {children}
+    </section>
+  );
+}
+
+export function PartyPanel({ room, busy, onInvite, onKick, onLeave, children }) {
+  const bots = room?.settings.bots || 0;
+  return (
+    <section className="halo-card" aria-label="Party">
+      <h2>Party{room && ` ${room.member_count}/${room.max_players}`}</h2>
+      {room ? (
+        <ul className="halo-roster">
+          {room.members.map((m) => (
+            <li key={m.user_id}>
+              <span className="halo-roster-name">{m.name}</span>
+              <div className="halo-lobby-actions">
+                {m.is_host && <span className="halo-tag host">Host</span>}
+                <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>
+                {room.is_host && !m.is_host && (
+                  <>
+                    <button type="button" className="halo-btn" onClick={() => onKick(m.user_id, false)} disabled={busy}>Kick</button>
+                    <button type="button" className="halo-btn halo-btn-danger" onClick={() => onKick(m.user_id, true)} disabled={busy}>Ban</button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+          {bots > 0 && <li><span className="halo-roster-name">+ {bots} {bots === 1 ? 'bot' : 'bots'}</span></li>}
+        </ul>
+      ) : (
+        <p>Just you for now. Friends who open your link land in your match.</p>
+      )}
+      <div className="halo-lobby-actions">
+        <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
+          {room ? 'Copy invite link' : 'Invite friends'}
+        </button>
+        {room && (
+          <button type="button" className="halo-btn halo-btn-danger" onClick={onLeave} disabled={busy}>
+            {room.is_host ? 'Close room' : 'Leave room'}
+          </button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+export function OpenRooms({ base, rooms, describe, onJoinCode }) {
+  function submit(event) {
+    event.preventDefault();
+    const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
+    if (code) onJoinCode(code);
+  }
+  return (
+    <>
+      {rooms.length > 0 && (
+        <>
+          <h3>Open rooms</h3>
+          <ul className="halo-roster">
+            {rooms.map((r) => (
+              <li key={r.code}>
+                <div>
+                  <strong>{describe(r)}</strong>
+                  <p>{r.member_count}/{r.max_players} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
+                </div>
+                <Link to={`${base}/${r.code}`} className="halo-btn">{r.is_host ? 'Open' : 'Join'}</Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <form className="halo-lobby-actions" onSubmit={submit}>
+        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" />
+        <button type="submit" className="halo-btn">Join by code</button>
+      </form>
+    </>
+  );
+}
+
+export function guestNote(room) {
+  const host = room.members.find((m) => m.is_host);
+  return host?.connected
+    ? `${host.name} is in the game. You can join now.`
+    : `Waiting for ${host?.name || 'the host'} to press Play. You can start loading now.`;
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

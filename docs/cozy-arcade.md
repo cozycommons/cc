@@ -27,8 +27,8 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
-| `/arcade/mw3/:code?` | Modern Warfare 3 rooms | Sign-in prompt | Rooms with bots and friends | The same web bundle, with a room seat |
-| `/arcade/bo1/:code?` | Black Ops (2010) rooms | Sign-in prompt | Rooms, launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
+| `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
+| `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, class editor link; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
 | `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
@@ -711,6 +711,19 @@ The API's WebSocket path runs with `TCP_NODELAY` set. Under uvicorn's defaults
 reply written as two back-to-back sends returned in 0.25 ms median on loopback.
 The proxies in front of the API keep their own settings.
 
+## One-click Play
+
+`/arcade/bo1` and `/arcade/mw3` open on a Play tab with the last map, mode and bots (kept in `localStorage` as
+`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer). **Play** needs no separate room step:
+
+1. `hostRoom` in `web/src/arcade/codLobby.jsx` looks for a room the player already hosts and `PATCH`es its settings.
+   Otherwise it creates one. The API allows one hosted room per player.
+2. The page reads the room for a fresh relay ticket, marks the match started (`/start`, host only), holds the seat
+   (`/launch`) and opens the game.
+
+**Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
+link sees the host's match and one Play button. Zombies still uses the game's own menus after Play.
+
 ## Black Ops matches
 
 A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
@@ -720,7 +733,7 @@ menus:
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
-- **Classes and killstreaks** opens the game's class editor without a match.
+- **Edit classes** on the Loadouts tab opens the game's class editor without a match.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
@@ -745,8 +758,12 @@ file crosses the relay. XP and unlocks save through the bundle's `profile` route
 The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
 `POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
 
-Opening a Modern Warfare 3 room calls `POST /arcade/mw3/warm` with its map, so the player's Fridge files start thawing
+The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
+
+The page shows the level, next unlock and weapon choice from `GET /arcade/web-profiles/mw2`. `mw3Progress.js` repeats
+the game's rules (XP per level, weapon and killstreak unlocks), so change both together. Picking a weapon writes
+`primary` to `save/profile.json` and keeps the saved XP. The match still refuses a weapon the player has not unlocked.
 
 ## Verification and remaining work
 

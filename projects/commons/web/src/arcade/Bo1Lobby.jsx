@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -7,12 +9,16 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
+import {
+  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, botOptions, copyText, guestNote, hostRoom,
+  loadMatch, saveMatch, useArcadeRequest, usePageTitle,
+} from './codLobby.jsx';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
+const MATCH_KEY = 'arcade.bo1.match';
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const WARM_WAIT_MS = 1500;
-const MAP_SETTLE_MS = 1000;
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -68,16 +74,8 @@ const DEFAULT_META = {
   client_urls: { zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/' },
 };
 
-const ROOM_LOST = new Set([403, 404, 409]);
-
-const DEFAULT_DRAFT = {
-  mode: 'zm',
-  map: 'zombie_theater',
-  gametype: 'zclassic',
-  max_players: 4,
-};
-
 const DEFAULT_MP_BOTS = 9;
+const DEFAULT_DRAFT = { mode: 'mp', map: 'mp_nuked', gametype: 'tdm', bots: DEFAULT_MP_BOTS };
 const DEFAULT_BOT_DIFFICULTY = 'normal';
 
 function modeInfo(meta, modeId) {
@@ -115,11 +113,7 @@ function snapSettings(meta, settings, patch) {
   };
 }
 
-function playerCountOptions(cap) {
-  const counts = [];
-  for (let n = 2; n <= cap; n += 1) counts.push(n);
-  return counts;
-}
+const playerCountOptions = (cap) => Array.from({ length: cap - 1 }, (_, i) => ({ id: i + 2, label: `${i + 2} players` }));
 
 function loadSavedClientUrl() {
   try {
@@ -173,146 +167,78 @@ function GameFiles({ fridgeStatus }) {
     !labels.some((l) => ['bo1-tu11', 'bo1-360'].includes(l)) && 'title update 11',
   ].filter(Boolean);
 
-  return (
-    <section className="halo-card" aria-label="Your game files">
-      <h2>Your game files</h2>
-      {fridgeStatus === null ? (
-        <p>Checking your Cozy Fridge…</p>
-      ) : fridgeStatus.ready ? (
-        <p>
-          <span className="halo-dot ok" style={{ display: 'inline-block', marginRight: '8px' }} aria-hidden="true" />
-          Black Ops is ready in your Cozy Fridge.
-          {missing.length > 0 && ` Could not find ${missing.join(' or ')}.`}
-        </p>
-      ) : (
-        <p>
-          Black Ops is not in your Cozy Fridge yet. You can still play: open the game and drop in your own Xbox 360 disc
-          image and title update 11.
-        </p>
-      )}
-      <p>Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>
-    </section>
+  if (fridgeStatus === null) return <p>Checking your Cozy Fridge…</p>;
+  return fridgeStatus.ready ? (
+    <p>
+      <span className="halo-dot ok cod-dot" aria-hidden="true" />
+      Black Ops is ready in your Cozy Fridge.
+      {missing.length > 0 && ` Could not find ${missing.join(' or ')}.`}
+    </p>
+  ) : (
+    <p>
+      Black Ops is not in your Cozy Fridge yet. You can still play: open the game and drop in your own Xbox 360 disc
+      image and title update 11.
+    </p>
   );
 }
 
-const HOW_TO_PLAY = {
-  mp: [
-    <>The host picks a map, a mode and bots, then everyone presses <strong>Play Multiplayer</strong>.</>,
-    <>The match starts by itself. The first one may pause while the map downloads.</>,
-    <>Click the game, then choose a class with the arrow keys and <strong>Space</strong>.</>,
-    <>Kills earn XP. New ranks unlock weapons, perks and killstreaks.</>,
-    <>The next match starts 30 seconds after one ends. To change your setup, open <strong>Classes and killstreaks</strong>. Your rank is saved to your account.</>,
-  ],
-  zm: [
-    <>Press <strong>Play Zombies</strong>. The game takes about a minute to start.</>,
-    <>Click the game, then press <strong>Enter</strong> on the title screen.</>,
-    <>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>.</>,
-    <>Choose <strong>Solo</strong> to play alone, or <strong>System Link</strong> with friends from this room.</>,
-    <>Pick your map again in the game. The first round may pause while it downloads.</>,
-  ],
-};
-
-function HowToPlay({ mode }) {
-  return (
-    <section className="halo-card" aria-label="How to play">
-      <h2>How to play</h2>
-      <ol className="cod-steps">
-        {(HOW_TO_PLAY[mode] || HOW_TO_PLAY.zm).map((step, i) => <li key={i}>{step}</li>)}
-      </ol>
-      <dl className="cod-keys">
-        {KEYS.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
-      </dl>
-    </section>
-  );
-}
-
-function SettingsFields({ meta, settings, disabled, onChange }) {
-  const info = modeInfo(meta, settings.mode);
-  const maps = mapsForMode(meta, settings.mode);
-  const gametypes = gametypesForMap(meta, settings.map);
-  const gametypeLabel = (id) => (meta.gametypes || DEFAULT_META.gametypes).find((g) => g.id === id)?.label || id;
+function MatchFields({ meta, settings, disabled, onChange }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
-
+  const gametypes = meta.gametypes || DEFAULT_META.gametypes;
   return (
-    <div className="halo-fields">
-      <label>Mode
-        <select
-          className="halo-select"
-          value={settings.mode}
-          disabled={disabled}
-          onChange={(e) => change({ mode: e.target.value })}
-        >
-          {(meta.modes || DEFAULT_META.modes).map((m) => (
-            <option key={m.id} value={m.id}>{m.label} (max {m.max_players})</option>
-          ))}
-        </select>
-      </label>
-      <label>Map
-        <select
-          className="halo-select"
-          value={settings.map}
-          disabled={disabled}
-          onChange={(e) => change({ map: e.target.value })}
-        >
-          {maps.map((m) => (
-            <option key={m.id} value={m.id}>{m.label}</option>
-          ))}
-        </select>
-      </label>
-      <label>Gametype
-        <select
-          className="halo-select"
-          value={settings.gametype}
-          disabled={disabled}
-          onChange={(e) => change({ gametype: e.target.value })}
-        >
-          {gametypes.map((id) => (
-            <option key={id} value={id}>{gametypeLabel(id)}</option>
-          ))}
-        </select>
-      </label>
-      <label>Max Players
-        <select
-          className="halo-select"
-          value={settings.max_players}
-          disabled={disabled}
-          onChange={(e) => change({ max_players: Number(e.target.value) })}
-        >
-          {playerCountOptions(info.max_players).map((n) => (
-            <option key={n} value={n}>{n} players</option>
-          ))}
-        </select>
-      </label>
+    <>
+      <SegmentedControl
+        className="cod-modes"
+        aria-label="Game"
+        value={settings.mode}
+        disabled={disabled}
+        onValueChange={(mode) => { if (mode) change({ mode }); }}
+      >
+        <SegmentedControlItem value="mp">Multiplayer</SegmentedControlItem>
+        <SegmentedControlItem value="zm">Zombies</SegmentedControlItem>
+      </SegmentedControl>
+      <Tiles label="Map" value={settings.map} options={mapsForMode(meta, settings.mode)} disabled={disabled} onChange={(map) => change({ map })} />
       {settings.mode === 'mp' && (
-        <label>Bots
-          <select
-            className="halo-select"
+        <div className="cod-picks">
+          <Pick
+            label="Mode"
+            value={settings.gametype}
+            options={gametypesForMap(meta, settings.map).map((id) => ({ id, label: gametypes.find((g) => g.id === id)?.label || id }))}
+            disabled={disabled}
+            onChange={(gametype) => change({ gametype })}
+          />
+          <Pick
+            label="Bots"
             value={settings.bots || 0}
+            options={botOptions(meta.max_bots ?? DEFAULT_META.max_bots)}
             disabled={disabled}
-            onChange={(e) => change({ bots: Number(e.target.value) })}
-          >
-            <option value={0}>No bots</option>
-            {Array.from({ length: meta.max_bots ?? DEFAULT_META.max_bots }, (_, i) => i + 1).map((n) => (
-              <option key={n} value={n}>{n} {n === 1 ? 'bot' : 'bots'}</option>
-            ))}
-          </select>
-        </label>
+            onChange={(bots) => change({ bots: Number(bots) })}
+          />
+          {settings.bots > 0 && (
+            <Pick
+              label="Bot difficulty"
+              value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
+              options={meta.bot_difficulties || DEFAULT_META.bot_difficulties}
+              disabled={disabled}
+              onChange={(bot_difficulty) => change({ bot_difficulty })}
+            />
+          )}
+        </div>
       )}
-      {settings.mode === 'mp' && (settings.bots || 0) > 0 && (
-        <label>Bot difficulty
-          <select
-            className="halo-select"
-            value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
-            disabled={disabled}
-            onChange={(e) => change({ bot_difficulty: e.target.value })}
-          >
-            {(meta.bot_difficulties || DEFAULT_META.bot_difficulties).map((d) => (
-              <option key={d.id} value={d.id}>{d.label}</option>
-            ))}
-          </select>
-        </label>
-      )}
-    </div>
+    </>
+  );
+}
+
+function ZombiesSteps() {
+  return (
+    <>
+      <p>Zombies still opens in the game’s own menus:</p>
+      <ol className="cod-steps">
+        <li>Click the game, then press <strong>Enter</strong> on the title screen.</li>
+        <li>Use the arrow keys and <strong>Space</strong> to choose <strong>Zombies</strong>.</li>
+        <li>Choose <strong>Solo</strong>, or <strong>System Link</strong> with friends from this room, then pick your map again.</li>
+      </ol>
+    </>
   );
 }
 
@@ -324,43 +250,27 @@ export default function Bo1Lobby({
   const navigate = useNavigate();
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
-
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
+  const request = useArcadeRequest(supabase, 'Black Ops 1');
   const lastSettings = useRef(null);
-  const [meta, setMeta] = useState(DEFAULT_META);
+  const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
-  const [modeFilter, setModeFilter] = useState('all');
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
-  const [draft, setDraft] = useState(DEFAULT_DRAFT);
-  const [joinCode, setJoinCode] = useState('');
+  const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+  usePageTitle('Black Ops');
 
-  const request = useCallback(async (path, method = 'GET', body) => {
-    const { data } = await supabase.auth.getSession();
-    if (!data?.session?.access_token) throw new Error('Sign in with Cozy Commons to play Black Ops 1.');
-    const resp = await fetch(`${api}/arcade/${path}`, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + data.session.access_token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const payload = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const failure = new Error(typeof payload.detail === 'string' ? payload.detail : 'Request failed.');
-      failure.status = resp.status;
-      throw failure;
-    }
-    return payload;
-  }, [api, supabase]);
+  const meta = liveMeta || DEFAULT_META;
+  const settings = room ? room.settings : snapSettings(meta, draft || DEFAULT_DRAFT, {});
+  const canEdit = !room || room.is_host;
+  const gameName = modeInfo(meta, settings.mode).label;
 
   useEffect(() => {
     if (!session) return undefined;
@@ -390,19 +300,17 @@ export default function Bo1Lobby({
     return () => { cancelled = true; };
   }, [session, request]);
 
-  const roomMode = room?.settings.mode;
-  const roomMap = room?.settings.map;
-  const queueMapFiles = useCallback(
-    () => request('bo1/fridge/warm', 'POST', { mode: roomMode, map: roomMap }),
-    [request, roomMode, roomMap],
-  );
   const fridgeReady = Boolean(fridgeStatus?.ready);
+  const wantedMode = settings.mode;
+  const wantedMap = liveMeta && (!code || room) ? settings.map : '';
 
   useEffect(() => {
-    if (!fridgeReady || !roomMap) return undefined;
-    const id = setTimeout(() => { queueMapFiles().catch(() => {}); }, MAP_SETTLE_MS);
+    if (!fridgeReady || !wantedMap) return undefined;
+    const id = setTimeout(() => {
+      request('bo1/fridge/warm', 'POST', { mode: wantedMode, map: wantedMap }).catch(() => {});
+    }, MAP_SETTLE_MS);
     return () => clearTimeout(id);
-  }, [fridgeReady, roomMap, queueMapFiles]);
+  }, [fridgeReady, wantedMode, wantedMap, request]);
 
   const loseRoom = useCallback((err) => {
     setRoom(null);
@@ -438,10 +346,10 @@ export default function Bo1Lobby({
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request, loseRoom]);
 
-  const roomPath = (suffix = '') => `bo1/rooms/${encodeURIComponent(room.code)}${suffix}`;
+  const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
   async function run(action) {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setToast('');
     try {
       await action();
     } catch (err) {
@@ -451,41 +359,38 @@ export default function Bo1Lobby({
     }
   }
 
-  const createRoom = (settings) => run(async () => {
-    const created = await request('bo1/rooms', 'POST', settings);
-    navigate(`/arcade/bo1/${created.code}`);
+  function change(next) {
+    const remembered = { ...next, max_players: undefined };
+    saveMatch(MATCH_KEY, remembered);
+    setDraft(remembered);
+    if (!room) return;
+    run(async () => {
+      const updated = await request(roomPath(room.code), 'PATCH', next);
+      setRoom((prev) => ({ ...prev, ...updated }));
+    });
+  }
+
+  const openRoom = async (wanted) => (room ? room.code : (await hostRoom(request, 'bo1', wanted)).code);
+
+  const reopenRoom = () => run(async () => {
+    const last = lastSettings.current || { mode: code.startsWith('mp') ? 'mp' : 'zm' };
+    navigate(`/arcade/bo1/${await openRoom(snapSettings(meta, DEFAULT_DRAFT, last))}`);
   });
 
-  const reopenRoom = () => createRoom(snapSettings(
-    meta,
-    DEFAULT_DRAFT,
-    lastSettings.current || { mode: code.startsWith('mp') ? 'mp' : 'zm' },
-  ));
-
-  const updateSettings = (patch) => run(async () => {
-    const next = await request(roomPath(), 'PATCH', patch);
-    setRoom((prev) => ({ ...prev, ...next }));
-  });
-
-  const toggleReady = () => run(async () => {
-    const me = room.members.find((m) => m.user_id === session?.user?.id);
-    const next = await request(roomPath('/ready'), 'POST', { ready: !me?.ready });
-    setRoom((prev) => ({ ...prev, ...next }));
-  });
-
-  const startMatch = () => run(async () => {
-    const next = await request(roomPath('/start'), 'POST');
-    setRoom((prev) => ({ ...prev, ...next }));
-    setToast('Room marked as in match.');
+  const invite = () => run(async () => {
+    const id = await openRoom(settings);
+    const link = `${window.location.origin}/arcade/bo1/${id}`;
+    if (!room) navigate(`/arcade/bo1/${id}`);
+    setToast(await copyText(link) ? 'Invite link copied.' : link);
   });
 
   const kick = (userId, ban) => run(async () => {
-    const next = await request(roomPath('/kick'), 'POST', { user_id: userId, ban });
+    const next = await request(roomPath(room.code, '/kick'), 'POST', { user_id: userId, ban });
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
   const leaveRoom = () => run(async () => {
-    await request(roomPath(room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
+    await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/bo1');
   });
 
@@ -500,92 +405,66 @@ export default function Bo1Lobby({
     try { localStorage.setItem(CLIENT_URL_STORAGE_KEY, value); } catch { /* ignore */ }
   }
 
-  async function launchInBrowser(classes = false) {
-    if (!room?.relay?.url) return;
-    setError('');
+  async function play({ classes = false } = {}) {
+    setError(''); setToast('');
     setLaunching(true);
-    let current;
-    let profile;
     try {
-      [current, profile] = await Promise.all([
-        request(roomPath()),
-        room.settings.mode === 'mp' ? request('web-profiles/bo1/token', 'POST').catch(() => null) : null,
+      const id = await openRoom(settings);
+      const [current, profile] = await Promise.all([
+        request(roomPath(id)),
+        settings.mode === 'mp' ? request('web-profiles/bo1/token', 'POST').catch(() => null) : null,
       ]);
+      const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
+        roomCode: current.code,
+        wsUrl: current.relay?.url,
+        mode: current.settings.mode,
+        settings: current.settings,
+        isHost: current.is_host,
+        classes,
+        players: current.members?.length || 1,
+        name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
+        fridge: current.fridge || null,
+        profileToken: profile?.token || '',
+        apiOrigin: api,
+      });
+      if (!target) throw new Error('Enter a valid game address (https:// or localhost) before launching.');
+      if (fridgeReady) {
+        await Promise.race([
+          request('bo1/fridge/warm', 'POST', { mode: current.settings.mode, map: current.settings.map }).catch(() => null),
+          new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
+        ]);
+      }
+      if (current.is_host && !classes) await request(roomPath(id, '/start'), 'POST').catch(() => {});
+      await request(roomPath(id, '/launch'), 'POST').catch(() => {});
+      navigateTo(target);
+      setTimeout(() => setLaunching(false), 5000);
     } catch (err) {
       setLaunching(false);
-      if (ROOM_LOST.has(err.status)) loseRoom(err);
+      if (room && ROOM_LOST.has(err.status)) loseRoom(err);
       else setError(err.message);
-      return;
     }
-    const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
-      roomCode: current.code,
-      wsUrl: current.relay?.url,
-      mode: current.settings.mode,
-      settings: current.settings,
-      isHost: current.is_host,
-      classes,
-      players: current.members?.length || 1,
-      name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
-      fridge: current.fridge || null,
-      profileToken: profile?.token || '',
-      apiOrigin: api,
-    });
-    if (!target) {
-      setLaunching(false);
-      setError('Enter a valid game address (https:// or localhost) before launching.');
-      return;
-    }
-    if (fridgeStatus?.ready) {
-      await Promise.race([
-        queueMapFiles().catch(() => null),
-        new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
-      ]);
-    }
-    await request(roomPath('/launch'), 'POST').catch(() => {});
-    navigateTo(target);
-    setTimeout(() => setLaunching(false), 5000);
   }
-
-  const warmFridge = () => run(async () => {
-    const res = await queueMapFiles();
-    setToast(`Getting ${room.settings.map_label} ready: ${res.queued_members} files queued.`);
-  });
 
   function copyNativeSyncCommand() {
     if (!room?.fridge?.token || !room?.fridge?.game_url) return;
     const base = room.fridge.game_url.replace(/\/game\/$/, '');
     const cmd = `py -I tools/cozy_bo1.py sync --fridge-url ${base} --token ${room.fridge.token} --out bo1-data --mode ${room.settings.mode} --map ${room.settings.map}`;
-    copyText(cmd, 'Windows download command copied.');
+    copyDone(cmd, 'Windows download command copied.');
   }
 
-  async function copyText(text, done) {
-    try {
-      await navigator.clipboard.writeText(text);
-      setToast(done);
-    } catch {
-      setToast(text);
-    }
+  async function copyDone(text, done) {
+    setToast(await copyText(text) ? done : text);
   }
 
-  function joinByCode(event) {
-    event.preventDefault();
-    const trimmed = joinCode.trim().toLowerCase();
-    if (trimmed) navigate(`/arcade/bo1/${encodeURIComponent(trimmed)}`);
-  }
-
-  const userId = session?.user?.id;
-  const me = room?.members.find((m) => m.user_id === userId);
-  const filteredRooms = modeFilter === 'all' ? rooms : rooms.filter((r) => r.mode === modeFilter);
-  const activeClientUrl = room ? resolvedClientUrl(room.settings.mode) : resolvedClientUrl(draft.mode);
+  const activeClientUrl = resolvedClientUrl(settings.mode);
+  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl;
 
   return (
     <main className="halo-lobby-page cod-lobby-page bo1-lobby-page">
-      <LobbyBar title="Black Ops">
-        {code && <Link to="/arcade/bo1" className="halo-btn">All rooms</Link>}
-      </LobbyBar>
+      <LobbyBar title="Black Ops" />
 
       <div className="halo-lobby-wrap">
-        <header className="cod-hero">
+        <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
           <div>
             <p className="cod-hero-game">Call of Duty</p>
             <h1>Black Ops</h1>
@@ -604,71 +483,6 @@ export default function Bo1Lobby({
           <section className="halo-card"><p>Opening the Black Ops lobby…</p></section>
         ) : !session ? (
           <SignInGate title="Sign in to play Call of Duty: Black Ops" />
-        ) : !code ? (
-          <div className="cod-lobby-stack">
-            <div className="halo-grid">
-              <section className="halo-card halo-card-live">
-                <h2>Open a room</h2>
-                <p>Pick a mode, then play alone or send friends the link.</p>
-                <SettingsFields meta={meta} settings={draft} disabled={busy} onChange={(next) => setDraft(next)} />
-                <div className="halo-lobby-actions">
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={() => createRoom(draft)} disabled={busy}>
-                    {busy ? 'Opening…' : `Open ${modeInfo(meta, draft.mode).label} room`}
-                  </button>
-                </div>
-                <form className="halo-lobby-actions" onSubmit={joinByCode}>
-                  <input
-                    className="halo-select"
-                    aria-label="Room code"
-                    placeholder="Room code (e.g. zm-a1b2c3)"
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value)}
-                  />
-                  <button type="submit" className="halo-btn">Join by code</button>
-                </form>
-              </section>
-
-              <section className="halo-card">
-                <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
-                  <h2>Open rooms</h2>
-                  <div className="halo-lobby-actions" role="group" aria-label="Filter rooms by mode">
-                    {[['all', 'All'], ['zm', 'Zombies'], ['mp', 'Multiplayer']].map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`halo-btn ${modeFilter === id ? 'halo-btn-primary' : ''}`}
-                        aria-pressed={modeFilter === id}
-                        onClick={() => setModeFilter(id)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {filteredRooms.length === 0 ? (
-                  <p>No rooms are open yet.</p>
-                ) : (
-                  <ul className="halo-roster">
-                    {filteredRooms.map((r) => (
-                      <li key={r.code}>
-                        <div>
-                          <strong>
-                            {r.settings.mode_label} · {r.settings.map_label} · {r.settings.gametype_label}
-                          </strong>
-                          <p>
-                            <code>{r.code}</code> · {r.member_count}/{r.max_players} players ·{' '}
-                            {r.status === 'in_progress' ? 'In match' : 'Waiting'}
-                          </p>
-                        </div>
-                        <Link to={`/arcade/bo1/${r.code}`} className="halo-btn halo-btn-primary">Enter room</Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </div>
-            <GameFiles fridgeStatus={fridgeStatus} />
-          </div>
         ) : roomProblem ? (
           <section className="halo-card">
             <h2>{roomProblem.closed ? 'This room closed' : 'You can’t join this room'}</h2>
@@ -681,46 +495,35 @@ export default function Bo1Lobby({
               <button type="button" className="halo-btn halo-btn-primary" onClick={reopenRoom} disabled={busy}>
                 {busy ? 'Opening…' : 'Open a new room'}
               </button>
-              <Link to="/arcade/bo1" className="halo-btn">See open rooms</Link>
+              <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
             </div>
           </section>
-        ) : !room ? (
+        ) : code && !room ? (
           <section className="halo-card">
             <p>Joining room <code>{code}</code>…</p>
-            <Link to="/arcade/bo1" className="halo-btn">Back to rooms</Link>
+            <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
           </section>
         ) : (
-          <div className="cod-lobby-stack">
-            <div className="halo-grid">
-              <section className={`halo-card ${room.status === 'in_progress' ? 'halo-card-live' : ''}`}>
-                <div className="halo-lobby-actions" style={{ justifyContent: 'space-between' }}>
-                  <h2>
-                    {room.settings.mode_label} {room.status === 'in_progress' ? 'in match' : 'room'} · <code>{room.code}</code>
-                  </h2>
-                  <div className="halo-lobby-actions">
-                    <button
-                      type="button"
-                      className="halo-btn halo-btn-gold"
-                      onClick={() => copyText(`${window.location.origin}/arcade/bo1/${room.code}`, 'Invite link copied.')}
-                    >
-                      Copy invite link
-                    </button>
-                  </div>
-                </div>
-                <SettingsFields
-                  meta={meta}
-                  settings={room.settings}
-                  disabled={!room.is_host || busy}
-                  onChange={updateSettings}
-                />
-                <p>
-                  {room.settings.mode === 'mp'
-                    ? 'The host’s game loads this map and starts the match. Everyone else joins it.'
-                    : 'The map you pick here downloads first. You still choose the map inside the game.'}
-                </p>
-                {!clientUrl && !meta.client_urls?.[room.settings.mode] && !meta.client_url && !import.meta.env?.VITE_BO1_CLIENT_URL && (
-                  <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px' }}>
-                    Game address
+          <Tabs defaultValue="play" className="cod-tabs">
+            <TabsList aria-label="Black Ops">
+              <TabsTab value="play">Play</TabsTab>
+              <TabsTab value="loadouts">Loadouts</TabsTab>
+              <TabsTab value="controls">Controls</TabsTab>
+            </TabsList>
+
+            <TabsPanel value="play" className="halo-grid">
+              <section className="halo-card halo-card-live" aria-label="Match">
+                {canEdit ? (
+                  <MatchFields meta={meta} settings={settings} disabled={busy || launching} onChange={change} />
+                ) : (
+                  <>
+                    <h2>{settings.map_label} · {settings.gametype_label}</h2>
+                    <p>{guestNote(room)}</p>
+                  </>
+                )}
+                {!activeClientUrl && (
+                  <label className="cod-row">
+                    <span>Game address</span>
                     <input
                       className="halo-select"
                       type="url"
@@ -730,102 +533,78 @@ export default function Bo1Lobby({
                     />
                   </label>
                 )}
-                <div className="halo-lobby-actions">
-                  {room.relay?.url && (
-                    <button
-                      type="button"
-                      className="halo-btn halo-btn-primary"
-                      onClick={() => launchInBrowser()}
-                      disabled={busy || launching || !activeClientUrl}
-                    >
-                      {launching ? 'Opening Black Ops…' : `Play ${room.settings.mode_label}`}
-                    </button>
-                  )}
-                  {room.relay?.url && room.settings.mode === 'mp' && (
-                    <button
-                      type="button"
-                      className="halo-btn"
-                      onClick={() => launchInBrowser(true)}
-                      disabled={busy || launching || !activeClientUrl}
-                    >
-                      Classes and killstreaks
-                    </button>
-                  )}
-                  {room.is_host && (
-                    <button type="button" className="halo-btn" onClick={startMatch} disabled={busy}>
-                      {room.status === 'in_progress' ? 'Mark new match' : 'Mark in match'}
-                    </button>
-                  )}
-                  {!room.is_host && room.status === 'waiting' && (
-                    <button type="button" className="halo-btn" onClick={toggleReady} disabled={busy}>
-                      {me?.ready ? 'Not ready' : 'Ready up'}
-                    </button>
-                  )}
-                  <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
-                    {room.is_host ? 'Close room' : 'Leave room'}
-                  </button>
-                </div>
-                <details>
-                  <summary>Advanced</summary>
-                  <div className="halo-lobby-actions">
-                    {room.relay?.url && (
-                      <button
-                        type="button"
-                        className="halo-btn"
-                        onClick={() => copyText(room.relay.url, 'System Link address copied.')}
-                      >
-                        Copy System Link address
-                      </button>
+                <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
+                  {launching ? 'Opening Black Ops…' : `Play ${gameName}`}
+                </button>
+                {settings.mode === 'mp'
+                  ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
+                  : <ZombiesSteps />}
+                <GameFiles fridgeStatus={fridgeStatus} />
+              </section>
+              <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                {!room && (
+                  <OpenRooms
+                    base="/arcade/bo1"
+                    rooms={rooms}
+                    describe={(r) => `${r.settings.mode_label} · ${r.settings.map_label} · ${r.settings.gametype_label}`}
+                    onJoinCode={(id) => navigate(`/arcade/bo1/${encodeURIComponent(id)}`)}
+                  />
+                )}
+                {room && (
+                  <details className="cod-details">
+                    <summary>System Link and Windows details</summary>
+                    {room.is_host && (
+                      <Pick
+                        label="Room size"
+                        value={settings.max_players}
+                        options={playerCountOptions(modeInfo(meta, settings.mode).max_players)}
+                        disabled={busy || launching}
+                        onChange={(n) => change(snapSettings(meta, settings, { max_players: Number(n) }))}
+                      />
                     )}
-                    {room.fridge?.token && (
-                      <>
-                        <button type="button" className="halo-btn" onClick={warmFridge} disabled={busy}>
-                          Get map ready
+                    <ul className="cod-list">
+                      {room.members.filter((m) => m.ip).map((m) => (
+                        <li key={m.user_id} className="cod-row"><span>{m.name}’s address</span><code>{m.ip}</code></li>
+                      ))}
+                    </ul>
+                    <div className="halo-lobby-actions">
+                      {room.relay?.url && (
+                        <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'System Link address copied.')}>
+                          Copy System Link address
                         </button>
+                      )}
+                      {room.fridge?.token && (
                         <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
                           Copy Windows download command
                         </button>
-                      </>
-                    )}
-                  </div>
-                </details>
-              </section>
+                      )}
+                    </div>
+                  </details>
+                )}
+              </PartyPanel>
+            </TabsPanel>
 
-              <section className="halo-card">
-                <h2>Players {room.member_count}/{room.max_players}</h2>
-                <ul className="halo-roster">
-                  {room.members.map((m) => (
-                    <li key={m.user_id}>
-                      <div>
-                        <span className="halo-roster-name">{m.name}</span>
-                        {m.ip && <p><code>{m.ip}</code></p>}
-                      </div>
-                      <div className="halo-lobby-actions">
-                        {m.is_host && <span className="halo-tag host">Host</span>}
-                        <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>
-                          {m.connected ? 'In game' : 'In lobby'}
-                        </span>
-                        {!m.is_host && (
-                          <span className={`halo-tag ${m.ready ? 'ready' : ''}`}>
-                            {m.ready ? 'Ready' : 'Waiting'}
-                          </span>
-                        )}
-                        {room.is_host && !m.is_host && (
-                          <>
-                            <button type="button" className="halo-btn" onClick={() => kick(m.user_id, false)} disabled={busy}>Kick</button>
-                            <button type="button" className="halo-btn halo-btn-danger" onClick={() => kick(m.user_id, true)} disabled={busy}>Ban</button>
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+            <TabsPanel value="loadouts">
+              <section className="halo-card" aria-label="Loadouts">
+                <h2>Classes and killstreaks</h2>
+                {settings.mode === 'mp' ? (
+                  <>
+                    <p>
+                      Your rank, unlocks and classes save to your account. For now you edit classes in the game’s own editor.
+                      It opens without starting a match.
+                    </p>
+                    <button type="button" className="halo-btn halo-btn-primary" onClick={() => play({ classes: true })} disabled={cannotPlay}>
+                      {launching ? 'Opening Black Ops…' : 'Edit classes'}
+                    </button>
+                  </>
+                ) : <p>Zombies has no classes. Switch to Multiplayer on the Play tab to edit yours.</p>}
               </section>
-            </div>
-            <HowToPlay mode={room.settings.mode} />
-            <GameFiles fridgeStatus={fridgeStatus} />
-          </div>
+            </TabsPanel>
+
+            <TabsPanel value="controls"><ControlsPanel keys={KEYS} /></TabsPanel>
+          </Tabs>
         )}
+        {session && <p className="cod-foot">Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>}
       </div>
     </main>
   );
