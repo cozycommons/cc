@@ -745,7 +745,8 @@ player is alone; with friends it still uses the game's own menus.
 Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
 
 - **Halo** has one dedicated server, so it runs one match at a time. Play joins the running match, or creates a room and
-  starts it. In a room, the host's Play starts everyone at once and guests go in on their own. Campaign opens the picked mission
+  starts it. If the running match is your own, nobody else is in it and you changed the settings, Play restarts it with them.
+  In a room, the host's Play starts everyone at once and guests go in on their own. Campaign opens the picked mission
   with `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
 - **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
   A room starts only through Invite friends, and its host runs the match. Campaign missions come from the player's own map
