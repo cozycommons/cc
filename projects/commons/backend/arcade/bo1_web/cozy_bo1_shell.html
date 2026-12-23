@@ -152,7 +152,7 @@
       <div class="row" id="pads"><span class="pill">Pad 1 –</span><span class="pill">Pad 2 –</span><span class="pill">Pad 3 –</span><span class="pill">Pad 4 –</span></div>
       <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard (click the game to lock the pointer, Esc releases)</label>
       <label class="inline"><input type="checkbox" id="ads-toggle"> Toggle ADS (right-click toggles aim down sights)</label>
-      <label>Mouse sensitivity <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.1" max="4" step="0.05" value="1"></label>
+      <label>Mouse sensitivity (same as Counter-Strike) <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
       <p class="hint">Controls: <b>WASD</b> move · <b>Shift</b> sprint · <b>C</b> crouch/prone · <b>Space</b> jump · <b>R/F</b> reload/use · <b>V/E</b> melee · <b>G</b>/MMB lethal · <b>Q</b> tactical · <b>1/2</b>/Wheel swap · <b>Tab</b> scores · <b>P/Esc</b> pause</p>
     </section>
 
@@ -204,7 +204,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -522,24 +522,36 @@
     var sensitivity = $('sensitivity');
     kbm.checked = saved.kbm !== false;
     adsToggle.checked = saved.adsToggle === true;
-    sensitivity.value = String(saved.sensitivity || 1);
+    // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0.
+    var CS_PER_ENGINE = 5;
+    var csSens = function(value) {
+      var number = Number(value);
+      return number >= 0.05 && number <= 10 ? number : 0;
+    };
+    if (!csSens(saved.csSens)) {
+      var changed = Number(saved.sensitivity) > 0 && Number(saved.sensitivity) !== 1;
+      saved.csSens = changed ? Math.min(10, Math.max(0.05, saved.sensitivity * CS_PER_ENGINE)) : 1;
+    }
+    var sentSens = csSens(paramOf('cs_sens'));
+    if (sentSens && sentSens !== saved.lobbyCsSens) saved.csSens = saved.lobbyCsSens = sentSens;
+    sensitivity.value = String(saved.csSens);
     function savePrefs() {
       saved.kbm = kbm.checked;
       saved.adsToggle = adsToggle.checked;
-      saved.sensitivity = Number(sensitivity.value);
       try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (e) {}
     }
     function applyInputPrefs() {
-      $('sens-value').textContent = Number(sensitivity.value).toFixed(2);
+      $('sens-value').textContent = saved.csSens.toFixed(2);
       if (!window.Module) return;
       Module.rexPointerLockEnabled = kbm.checked;
       if (!kbm.checked && document.pointerLockElement) document.exitPointerLock();
-      if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(Number(sensitivity.value));
+      if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(saved.csSens / CS_PER_ENGINE);
       if (Module._rex_input_set_ads_toggle) Module._rex_input_set_ads_toggle(adsToggle.checked ? 1 : 0);
     }
     kbm.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
     adsToggle.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
-    sensitivity.addEventListener('input', function() { savePrefs(); applyInputPrefs(); });
+    sensitivity.addEventListener('input', function() { saved.csSens = Number(sensitivity.value); savePrefs(); applyInputPrefs(); });
+    savePrefs();
     applyInputPrefs();
 
     var roomPattern = /^[\w-]+$/;
