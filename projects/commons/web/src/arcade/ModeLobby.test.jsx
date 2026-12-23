@@ -52,7 +52,7 @@ describe('ModeLobby', () => {
       </MemoryRouter>,
     );
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
-    expect(within(nav).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/arcade', '/arcade/launcher']);
+    expect(within(nav).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/arcade', '/arcade/launcher', '/arcade/profile']);
     const series = screen.getByRole('region', { name: 'Boxhead Series' });
     const card = within(series).getByText('Zombie Wars').closest('.portal-series-card');
     fireEvent.click(within(card).getByRole('button', { name: 'Play' }));

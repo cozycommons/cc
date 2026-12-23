@@ -8,6 +8,7 @@ import RecipesShelf from './RecipesShelf';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {FILTERS, findCard, gameLink, homeShelves, matchesSearch} from './games';
 import {playedWhen, recentGames} from './recentGames';
+import {SAVED_RANKS} from './savedRanks';
 
 const ROOM_REFRESH_MS = 20_000;
 const ROOM_GAMES = [
@@ -18,19 +19,6 @@ const ROOM_GAMES = [
 ];
 const MAX_ROOMS = 3;
 const MAX_CONTINUE = 2;
-
-const RANKS = {
-  bo1: async request => {
-    const [{rankOf, readProgress}, saved] = await Promise.all([import('../../../backend/arcade/bo1_web/progress.mjs'), request('web-profiles/bo1')]);
-    const bytes = readProgress(saved.files || {});
-    return bytes && rankOf(bytes);
-  },
-  mw2: async request => {
-    const [{progressFor, readProfile}, saved] = await Promise.all([import('./mw3Progress.js'), request('web-profiles/mw2')]);
-    const profile = readProfile(saved.files || {});
-    return profile && progressFor(profile);
-  },
-};
 
 function useLiveRooms(request, signedIn) {
   const [rooms, setRooms] = useState([]);
@@ -136,14 +124,14 @@ export default function ArcadeHome({
     .map(shelf => ({...shelf, cards: shelf.cards.filter(card => matchesSearch(card, text))}))
     .filter(shelf => shelf.cards.length > 0);
   const resume = recent.map(entry => ({...entry, card: findCard(shelves, entry.id)})).filter(entry => entry.card).slice(0, MAX_CONTINUE);
-  const ranked = resume.map(entry => entry.id).filter(id => RANKS[id]).join();
+  const ranked = resume.map(entry => entry.id).filter(id => SAVED_RANKS[id]).join();
   const launch = {opening: launchingExternal, onLaunchExternal};
 
   useEffect(() => {
     if (!signedIn || !ranked) return undefined;
     let live = true;
     for (const id of ranked.split(',')) {
-      RANKS[id](request).then(rank => {if (live && rank) setRanks(known => ({...known, [id]: rank}));}).catch(() => {});
+      SAVED_RANKS[id](request).then(rank => {if (live && rank) setRanks(known => ({...known, [id]: rank}));}).catch(() => {});
     }
     return () => {live = false;};
   }, [request, signedIn, ranked]);
