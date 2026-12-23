@@ -420,3 +420,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0112: Arcade head-to-head records between signed-in players, and the leaderboard and rivals reads.
 -- arcade_readiness() above now attests the head-to-head table, its grants and the function grants.
+
+-- 0114: Arcade match results per player, with their totals and best match per map.
+-- arcade_readiness() above now attests the results table, its grants and the function grants.

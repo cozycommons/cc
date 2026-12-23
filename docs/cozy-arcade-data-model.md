@@ -17,6 +17,7 @@ at 94–97% CPU from unrelated work during the runs.
 | `arcade_sessions` | launch | capability hash, expiry, game, pinned digest, current run | launch |
 | `arcade_runs` | started game | game, metrics jsonb, replay record, generated `has_record` | start and save functions |
 | `arcade_standings` | player and game | runs recorded, Sprint best time, Marathon best score/level, Battle rank/stars | `arcade_save_run`, in the same transaction as the record |
+| `arcade_match_results` | player and match, for shooters | mode, map, times, result, score, kills, deaths, extras jsonb, room, who reported it | `arcade_save_match`; the same id replaces the row |
 
 Package bytes live in the private `arcade-packages` bucket under their digest.
 Everything is service-role only; browsers never reach these tables.

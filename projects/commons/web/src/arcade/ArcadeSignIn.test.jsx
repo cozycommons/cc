@@ -20,6 +20,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
 vi.mock('../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: mocked.supabase }) }));
 vi.mock('../api', () => ({ getUrl: () => 'https://api.example.test' }));
 
+import ArcadeProfile from './ArcadeProfile.jsx';
 import Bo1Lobby from './Bo1Lobby.jsx';
 import Mw3Lobby from './Mw3Lobby.jsx';
 import H1Lobby from './H1Lobby.jsx';
@@ -31,6 +32,7 @@ import OpenbfLobby from './OpenbfLobby.jsx';
 const PAGES = [
   ['/arcade/bo1', Bo1Lobby], ['/arcade/mw3', Mw3Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
   ['/arcade/minecraft', MinecraftLobby], ['/arcade/launcher', LauncherPage],
+  ['/arcade/profile', ArcadeProfile],
 ];
 const SIGNED_OUT = { status: 'signed-out', user: null, profile: null };
 const ALICE = { status: 'signed-in', user: { id: 'alice' }, profile: { user_id: 'alice', display_name: 'Alice', email: 'alice@example.test' } };
@@ -60,6 +62,7 @@ describe('Arcade sign-in', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Account: Alice' }));
     expect(screen.getByRole('navigation', { name: 'Account' }).textContent).toContain('alice@example.test');
     expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Your arcade profile' }).getAttribute('href')).toBe('/arcade/profile');
   });
 
   it.each(PAGES.slice(0, 5))('treats an anonymous Dice guest as signed out on %s', async (path, Page) => {
