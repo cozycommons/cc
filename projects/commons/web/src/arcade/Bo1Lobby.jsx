@@ -14,7 +14,7 @@ import {
   hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
-import { points, rankOf, readProgress, withProgress } from './bo1Progress.js';
+import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 

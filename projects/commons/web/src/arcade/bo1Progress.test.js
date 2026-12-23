@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { equip, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from './bo1Progress.js';
+import { equip, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const load = (values) => readProgress(savedGame(values));

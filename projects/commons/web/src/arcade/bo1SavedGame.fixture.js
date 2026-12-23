@@ -1,4 +1,4 @@
-// Bit offsets measured from saves the game wrote, kept apart from bo1Progress.js so a wrong offset there fails a test.
+// Bit offsets measured from saves the game wrote, kept apart from progress.mjs so a wrong offset there fails a test.
 const OFFSETS = {
   'class1.body': [5708, 8], 'class1.equipment': [5724, 8], 'class1.primary': [5756, 8], 'class1.top': [5788, 8],
   points: [288072, 32], spent: [288328, 32], prestige: [296360, 32], xp: [296424, 32],
