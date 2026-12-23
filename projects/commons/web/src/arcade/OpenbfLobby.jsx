@@ -160,6 +160,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const userId = session?.user?.id;
   const enteredRef = useRef({ code: '', seq: 0 });
+  const launchingRef = useRef(false);
   const playOnArrivalRef = useRef(false);
   const handledPlayLinkRef = useRef(null);
   const stopPollingRef = useRef(() => null);
@@ -175,20 +176,29 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const openGame = useCallback(async (query) => navigateTo(await gameUrl(query)), [gameUrl, navigateTo]);
 
-  const launchRoomInBrowser = useCallback(async (target) => {
+  const launchRoomInBrowser = useCallback(async (target, stopped = () => false) => {
+    if (launchingRef.current) return;
     if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
-    enteredRef.current = { code: target.code, seq: target.match_seq };
-    const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
-    const url = await gameUrl({
-      play: 1, room: target.code, map, mode, era, difficulty, bots,
-      awards: awards == null ? null : Number(awards),
-      cheats: cheats == null ? null : cheats ? 'all' : 'none',
-      players: target.is_host ? 1 : null,
-      name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
-    }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
-    if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
-    await request(roomPath(target.code, '/launch'), 'POST').catch(() => {});
-    navigateTo(url);
+    launchingRef.current = true;
+    try {
+      const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
+      const url = await gameUrl({
+        play: 1, room: target.code, map, mode, era, difficulty, bots,
+        awards: awards == null ? null : Number(awards),
+        cheats: cheats == null ? null : cheats ? 'all' : 'none',
+        players: target.is_host ? 1 : null,
+        name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
+      }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
+      if (stopped()) return;
+      if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
+      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch(() => null);
+      if (stopped()) return;
+      if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
+      enteredRef.current = { code: target.code, seq: target.match_seq };
+      navigateTo(url);
+    } finally {
+      launchingRef.current = false;
+    }
   }, [gameUrl, navigateTo, request, userId]);
 
   const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
@@ -199,8 +209,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setBusy(true); setQuickPlaying(true); setError('');
     try {
       const { rooms: open = [] } = await request('openbf/rooms');
-      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false)
-        .sort((a, b) => Number(hostOf(b).connected) - Number(hostOf(a).connected));
+      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false && (r.is_host || hostOf(r)?.connected));
       for (const { code: id } of live) {
         try {
           await request(roomPath(id));
@@ -252,28 +261,16 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setRoomProblem(null);
     if (!session || !code) {
       enteredRef.current = { code: '', seq: 0 };
+      playOnArrivalRef.current = false;
       return undefined;
     }
     let cancelled = false;
     let id = null;
     let pending = null;
     const poll = async () => {
+      let state;
       try {
-        const state = await request(roomPath(code));
-        if (cancelled) return;
-        setRoom(state);
-        setError('');
-        const arriving = playOnArrivalRef.current;
-        playOnArrivalRef.current = false;
-        const hostIn = hostOf(state)?.connected;
-        if (arriving || enteredRef.current.code !== code) {
-          enteredRef.current = { code, seq: arriving || !hostIn ? state.match_seq - 1 : state.match_seq };
-        }
-        const canEnter = state.is_host ? arriving : hostIn && state.compatible !== false;
-        if (state.status === 'in_progress' && canEnter && state.match_seq > enteredRef.current.seq) {
-          setToast(arriving ? 'Dropping you into the battle…' : 'The battle is starting…');
-          await launchRoomInBrowser(state);
-        }
+        state = await request(roomPath(code));
       } catch (err) {
         if (cancelled) return;
         if (ROOM_LOST.has(err.status)) {
@@ -283,7 +280,30 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
         } else {
           setError(err.message);
         }
+        return;
       }
+      if (cancelled) return;
+      setRoom(state);
+      const arriving = playOnArrivalRef.current;
+      const hostIn = hostOf(state)?.connected;
+      if (arriving || enteredRef.current.code !== code) {
+        enteredRef.current = { code, seq: arriving || !hostIn ? state.match_seq - 1 : state.match_seq };
+      }
+      const canEnter = state.is_host ? arriving : hostIn && state.compatible !== false;
+      if (state.status === 'in_progress' && canEnter && state.match_seq > enteredRef.current.seq) {
+        setToast(arriving ? 'Dropping you into the battle…' : 'The battle is starting…');
+        try {
+          await launchRoomInBrowser(state, () => cancelled);
+        } catch (err) {
+          if (cancelled) return;
+          setToast('');
+          setError(err.message);
+          return;
+        }
+        if (cancelled) return;
+      }
+      playOnArrivalRef.current = false;
+      setError('');
     };
     const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
     const stop = () => { cancelled = true; clearInterval(id); return pending; };
