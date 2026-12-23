@@ -1,39 +1,43 @@
 import React, { useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { computeCmPer360 } from './fpsControls.js';
-import { DEFAULT_SENSITIVITY, MOUSE_GAMES, loadMouse, mouseNumber, saveMouse } from './mouse.js';
+import { DEFAULT_SENSITIVITY, mouseNumber } from './mouse.js';
 
 const PROBLEMS = {
   sensitivity: 'Enter a sensitivity from 0.05 to 10.',
   dpi: 'Enter a DPI from 100 to 32000.',
 };
 
-export default function MouseSetting({ game }) {
-  const [text, setText] = useState(() => {
-    const { sensitivity, dpi } = loadMouse();
-    return { sensitivity: String(sensitivity ?? ''), dpi: String(dpi ?? '') };
-  });
-  if (!MOUSE_GAMES.has(game)) return null;
+export default function MouseSetting({ mouse, change, keep }) {
+  const [draft, setDraft] = useState({});
+  const [editing, setEditing] = useState(null);
+  const [onlyHere, setOnlyHere] = useState(false);
 
-  const wrong = (field) => text[field].trim() !== '' && mouseNumber(field, text[field]) === null;
-  const change = (field) => (event) => {
-    const next = { ...text, [field]: event.target.value };
-    setText(next);
-    if (next[field].trim() !== '' && mouseNumber(field, next[field]) === null) return;
-    saveMouse({ ...loadMouse(), [field]: mouseNumber(field, next[field]) });
+  const wrong = (name) => Boolean(draft[name]?.trim()) && mouseNumber(name, draft[name]) === null;
+  const type = (name, text) => {
+    setDraft((prev) => ({ ...prev, [name]: text }));
+    const value = mouseNumber(name, text);
+    if (value !== null || !text.trim()) change({ ...mouse, [name]: value });
+  };
+  const leave = (name) => {
+    setEditing(null);
+    if (wrong(name)) return;
+    setDraft((prev) => ({ ...prev, [name]: undefined }));
+    keep().then(() => setOnlyHere(false), () => setOnlyHere(true));
   };
   const field = (name, label, placeholder) => (
     <label className="cod-pick">
       <span>{label}</span>
       <Input
-        inputMode="decimal" autoComplete="off" value={text[name]} placeholder={placeholder}
-        aria-invalid={wrong(name) || undefined} aria-describedby="cod-mouse-note" onChange={change(name)}
+        inputMode="decimal" autoComplete="off" value={draft[name] ?? String(mouse[name] ?? '')} placeholder={placeholder}
+        aria-invalid={(editing !== name && wrong(name)) || undefined} aria-describedby="cod-mouse-note"
+        onFocus={() => setEditing(name)} onChange={(e) => type(name, e.target.value)} onBlur={() => leave(name)}
       />
     </label>
   );
 
-  const problem = Object.keys(PROBLEMS).find(wrong);
-  const turn = computeCmPer360(mouseNumber('dpi', text.dpi), mouseNumber('sensitivity', text.sensitivity) ?? DEFAULT_SENSITIVITY);
+  const problem = Object.keys(PROBLEMS).find((name) => editing !== name && wrong(name));
+  const turn = computeCmPer360(mouse.dpi, mouse.sensitivity ?? DEFAULT_SENSITIVITY);
   return (
     <div className="cod-mouse" role="group" aria-label="Mouse">
       <div className="cod-picks">
@@ -41,7 +45,9 @@ export default function MouseSetting({ game }) {
         {field('dpi', 'Mouse DPI (optional)', '800')}
       </div>
       <p id="cod-mouse-note" aria-live="polite">
-        {problem ? PROBLEMS[problem] : `Used in every shooter here, saved in this browser.${turn ? ` A full turn takes ${turn} cm.` : ''}`}
+        {problem ? PROBLEMS[problem] : (
+          `${onlyHere ? 'Your account could not be reached, so this is saved in this browser only.' : 'Used in every shooter here and saved to your account.'}${turn ? ` A full turn takes ${turn} cm.` : ''}`
+        )}
       </p>
     </div>
   );

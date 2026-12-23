@@ -13,7 +13,7 @@ import { webBundleHash } from './playerOrigin.js';
 import { useCouchGamepads } from './haloGamepads.js';
 import { useOrbitalChoirMusic } from './haloMusic.js';
 import {
-  ControlsPanel, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, loadMatch, saveMatch, useArcadeRequest, usePageTitle,
+  ControlsPanel, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -104,6 +104,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Halo');
+  const mouse = useMouse(request, session, 'halo-ce');
   const [meta, setMeta] = useState(DEFAULT_META);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
@@ -486,7 +487,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
             </TabsPanel>
 
             <TabsPanel value="controls">
-              <ControlsPanel game="halo-ce" keys={KEYS}>
+              <ControlsPanel mouse={mouse} keys={KEYS}>
                 <h2>Controllers</h2>
                 <p>
                   Plug in up to four Xbox, PlayStation or Switch controllers and press a button on each so the browser sees them. They also work on

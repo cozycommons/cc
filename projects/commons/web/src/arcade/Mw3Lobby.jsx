@@ -12,7 +12,7 @@ import { webBundleHash } from './playerOrigin.js';
 import { STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
 import {
   ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, usePageTitle, useSavedGame,
+  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -93,6 +93,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Modern Warfare 3');
+  const mouse = useMouse(request, session, 'mw2');
   const [saved, updateSaved] = useSavedGame(request, 'web-profiles/mw2', session);
   const [meta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
@@ -342,7 +343,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
             </TabsPanel>
 
             <TabsPanel value="controls">
-              <ControlsPanel game="mw2" keys={KEYS}>
+              <ControlsPanel mouse={mouse} keys={KEYS}>
                 <p>Mouse sensitivity, volume and resolution are in the settings panel beside the game.</p>
               </ControlsPanel>
             </TabsPanel>
