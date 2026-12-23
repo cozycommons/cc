@@ -12,6 +12,7 @@ import './cod-lobby.css';
 
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const WARM_WAIT_MS = 1500;
+const MAP_SETTLE_MS = 1000;
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -389,6 +390,20 @@ export default function Bo1Lobby({
     return () => { cancelled = true; };
   }, [session, request]);
 
+  const roomMode = room?.settings.mode;
+  const roomMap = room?.settings.map;
+  const queueMapFiles = useCallback(
+    () => request('bo1/fridge/warm', 'POST', { mode: roomMode, map: roomMap }),
+    [request, roomMode, roomMap],
+  );
+  const fridgeReady = Boolean(fridgeStatus?.ready);
+
+  useEffect(() => {
+    if (!fridgeReady || !roomMap) return undefined;
+    const id = setTimeout(() => { queueMapFiles().catch(() => {}); }, MAP_SETTLE_MS);
+    return () => clearTimeout(id);
+  }, [fridgeReady, roomMap, queueMapFiles]);
+
   const loseRoom = useCallback((err) => {
     setRoom(null);
     setError('');
@@ -529,11 +544,6 @@ export default function Bo1Lobby({
     navigateTo(target);
     setTimeout(() => setLaunching(false), 5000);
   }
-
-  const queueMapFiles = () => request('bo1/fridge/warm', 'POST', {
-    mode: room.settings.mode,
-    map: room.settings.map,
-  });
 
   const warmFridge = () => run(async () => {
     const res = await queueMapFiles();
