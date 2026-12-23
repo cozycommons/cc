@@ -146,44 +146,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
     navigateTo(match.launch_url);
   }, [navigateTo]);
 
-  const openLiveMatch = useCallback(async (roomCode) => {
-    const state = await request(roomPath(roomCode));
-    if (state.status !== 'in_progress' || state.needs_relaunch) {
-      await request(roomPath(roomCode, '/leave'), 'POST');
-      return null;
-    }
-    if (localPlayers > 1) await request(roomPath(roomCode, '/ready'), 'POST', { local_players: localPlayers });
-    return state.launch_url && localPlayers === 1 ? state : request(roomPath(roomCode, '/join'), 'POST');
-  }, [request, localPlayers]);
-
-  const isOldSoloMatch = (match) => {
-    const played = { ...DEFAULT_SETTINGS, ...match.settings };
-    return match.is_host && match.member_count === 1 && Object.keys(settings).some((key) => settings[key] !== played[key]);
-  };
-
-  const restartWith = async (roomCode) => {
-    await request(roomPath(roomCode), 'PATCH', settings);
-    await request(roomPath(roomCode, '/ready'), 'POST', { local_players: localPlayers });
-    return request(roomPath(roomCode, '/start'), 'POST');
-  };
-
   const createRoom = () => request('halo/rooms', 'POST', { ...settings, local_players: localPlayers });
-
-  const quickPlay = () => run(async () => {
-    setQuickPlaying(true);
-    try {
-      const { rooms: open = [] } = await request('halo/rooms');
-      const live = open.find((r) => r.status === 'in_progress');
-      const match = (live && await (isOldSoloMatch(live) ? restartWith(live.code) : openLiveMatch(live.code)))
-        || await request(roomPath((await createRoom()).code, '/start'), 'POST');
-      navigate(`/arcade/halo/${match.code}`, { replace: true });
-      enter(match);
-    } finally {
-      setQuickPlaying(false);
-    }
-  });
-  const quickPlayRef = useRef(quickPlay);
-  quickPlayRef.current = quickPlay;
 
   const startMatch = () => run(async () => {
     const started = await request(roomPath(room.code, '/start'), 'POST');
@@ -209,11 +172,24 @@ export default function HaloLobby({ navigateTo = openGame }) {
     navigateTo(url.toString());
   });
 
+  const playSolo = () => openHalo({
+    play: '1',
+    map: settings.map,
+    gametype: settings.gametype,
+    bots: settings.bots_count,
+    skill: settings.bots_skill,
+    teams: 'even',
+    ...(localPlayers > 1 && { couch: localPlayers }),
+    ...(settings.phone_aim_help === false && { aimhelp: 'off' }),
+  });
+  const playSoloRef = useRef(playSolo);
+  playSoloRef.current = playSolo;
+
   const canPlay = Boolean(session) && !busy && !waitingForHost && !(room && !running && room.server_busy_room) && (!code || Boolean(room));
   function play() {
     if (!canPlay) return;
     if (campaign) openHalo({ play: '1', mode: 'campaign', mission });
-    else if (!room) quickPlay();
+    else if (!room) playSolo();
     else if (running) joinMatch();
     else startMatch();
   }
@@ -247,7 +223,10 @@ export default function HaloLobby({ navigateTo = openGame }) {
     handledPlayLinkRef.current = route.key;
     navigate(route.pathname, { replace: true });
     if (code) playOnArrivalRef.current = true;
-    else quickPlayRef.current();
+    else {
+      setQuickPlaying(true);
+      playSoloRef.current().finally(() => setQuickPlaying(false));
+    }
   }, [session, code, route.key, route.pathname, route.search, navigate]);
 
   useEffect(() => {
@@ -365,7 +344,6 @@ export default function HaloLobby({ navigateTo = openGame }) {
         ) : quickPlaying ? (
           <section className="halo-card halo-card-live" role="status">
             <h2>Getting you into a match…</h2>
-            <p>This takes a few seconds longer when nobody has played for a while.</p>
           </section>
         ) : roomProblem ? (
           <section className="halo-card">
@@ -444,17 +422,15 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     </div>
                   </>
                 )}
-                {!room && !campaign && liveRoom && (isOldSoloMatch(liveRoom) ? (
-                  <p>Your {matchName(liveRoom.settings)} match is still on. Play ends it and starts this one.</p>
-                ) : (
+                {!room && !campaign && liveRoom && (
                   <p>
                     <strong>{matchName(liveRoom.settings)} is on right now with {people(liveRoom.total_human_players ?? liveRoom.member_count)}.</strong>{' '}
-                    Halo runs one match at a time, so Play takes you there.
+                    <Link to={`/arcade/halo/${liveRoom.code}?play=1`}>Join that match</Link>
                   </p>
-                ))}
+                )}
                 {room && !running && room.server_busy_room && (
                   <p>
-                    Another room is playing, and Halo runs one match at a time.{' '}
+                    Another room is using the match server.{' '}
                     <Link to={`/arcade/halo/${room.server_busy_room}?play=1`}>Join that match</Link> or wait for it to end.
                   </p>
                 )}
