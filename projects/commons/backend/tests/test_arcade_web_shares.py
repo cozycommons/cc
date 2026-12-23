@@ -364,7 +364,7 @@ def test_ephemeral_vps_maps_manifest_and_streaming(monkeypatch, tmp_path):
 
 def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
     import base64
-    from arcade.web_profiles import WebProfileStore, issue_profile_token
+    from arcade.web_profiles import MAX_CONFIG_BYTES, WebProfileStore, issue_profile_token
 
     env = _make_app(monkeypatch, origin=PLAYER)
     profiles = WebProfileStore(env.client)
@@ -420,6 +420,15 @@ def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
     bob_state = player.get(f"/arcade/s/{code}/profile", headers={"x-profile-token": bob_token}).json()
     assert bob_state["synced"] is False
     assert bob_state["files"] == {}
+
+    # Halo writes a config.toml slightly over 64 KiB; it must not block the save.
+    for size, status in ((66_000, 200), (MAX_CONFIG_BYTES + 1, 400)):
+        sized = player.put(
+            f"/arcade/s/{code}/profile",
+            headers={"x-profile-token": alice_token},
+            json={"config_toml": "#" * size, "files": {"save/u/profile/savegame.bin": save_b64}},
+        )
+        assert sized.status_code == status
 
     # Rejects cache*.map files and traversal paths inside save payloads.
     bad_cache = player.put(
