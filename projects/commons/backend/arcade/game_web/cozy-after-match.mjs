@@ -65,6 +65,7 @@ function rankBox(rank) {
 }
 
 function savedLine(saved, signedIn) {
+  if (saved === false) return null;
   if (!signedIn) return element('p', 'cozy-after-dim', 'Sign in on Cozy Commons to keep your results.');
   if (saved === undefined) return element('p', 'cozy-after-dim', 'Saving…');
   if (saved === null) return element('p', 'cozy-after-dim', 'Not saved yet. It will be sent the next time you play.');
@@ -121,7 +122,7 @@ export function createAfterMatch({ root = document.body, accent = '', signedIn =
     panel.focus();
   });
 
-  // `match` is what the page passed to the match saver, `saved` is its reply. `rank` is for games with their own rank.
+  // `match` is what the page passed to the match saver, `saved` is its reply, or false when there is nothing to save. `rank` is for games with their own rank.
   function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '' } = {}) {
     const list = element('dl', '');
     for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));

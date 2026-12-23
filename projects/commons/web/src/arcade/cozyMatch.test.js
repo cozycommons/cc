@@ -39,6 +39,20 @@ it('saves one match under one id, and repeats keep its first end time', async ()
   });
 });
 
+it('continues a match under its old id and start time', async () => {
+  const request = server();
+  const matches = open(request);
+  const first = matches.start({ mode: 'war', map: 'mp_dome', room: 'mw-abcd' });
+  await first.update({ kills: 10 });
+  const { started_at } = sent(request)[0].body;
+  const again = matches.start({ mode: 'war', map: 'mp_dome', room: 'mw-abcd', id: first.id, started_at });
+  await again.end({ kills: 15 });
+  const calls = sent(request);
+  expect(again.id).toBe(first.id);
+  expect(calls[1].url).toBe(calls[0].url);
+  expect(calls[1].body).toMatchObject({ started_at, kills: 15 });
+});
+
 it('keeps a match that did not arrive and sends it on the next visit', async () => {
   const shared = storage();
   const down = vi.fn(async () => { throw new TypeError('offline'); });

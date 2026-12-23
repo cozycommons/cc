@@ -21,10 +21,11 @@ const MATCH_KEY = 'arcade.mw3.match';
 const DEFAULT_META = {
   maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }, { id: 'mp_hardhat', label: 'Hardhat' }],
   modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }],
+  bot_skills: [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }],
   max_bots: 10,
   max_players: 8,
 };
-const DEFAULT_SETTINGS = { map: 'mp_dome', mode: 'war', bots: 6 };
+const DEFAULT_SETTINGS = { map: 'mp_dome', mode: 'war', bots: 6, bot_skill: 'normal' };
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -41,8 +42,8 @@ const KEYS = [
 
 export function buildMw3LaunchUrl(session, room, name = '') {
   const url = new URL(session.launch_url);
-  const { map, mode, bots } = room.settings;
-  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, name })
+  const { map, mode, bots, bot_skill: skill = '' } = room.settings;
+  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
     .forEach(([key, value]) => { if (value !== '') url.searchParams.set(key, String(value)); });
   const hash = new URLSearchParams(webBundleHash(session));
   hash.set('relay', room.relay.url);
@@ -52,12 +53,35 @@ export function buildMw3LaunchUrl(session, room, name = '') {
   return url.toString();
 }
 
+const OUTCOMES = { won: 'Victory', lost: 'Defeat', draw: 'Draw' };
+
+function LastMatch({ match }) {
+  const { score, kills, deaths, extras } = match;
+  const rows = [
+    ['Kills / deaths', kills == null || deaths == null ? null : `${kills} / ${deaths}`],
+    ['Score', score?.toLocaleString('en-US')],
+    ['Best streak', extras.streak],
+    ['XP earned', extras.xp?.toLocaleString('en-US')],
+  ].filter(([, value]) => value != null);
+  return (
+    <section className="halo-card" aria-label="Last match">
+      <h2>Last match: {OUTCOMES[match.result] || 'Not finished'}</h2>
+      <p>{match.map_label} · {match.mode_label}</p>
+      <ul className="cod-list">
+        {rows.map(([label, value]) => <li key={label} className="cod-row"><span>{label}</span><strong>{value}</strong></li>)}
+      </ul>
+      <p><Link to="/arcade/profile">All your matches</Link></p>
+    </section>
+  );
+}
+
 function fitSettings(meta, saved) {
-  const { map, mode, bots } = { ...DEFAULT_SETTINGS, ...saved };
+  const { map, mode, bots, bot_skill: skill } = { ...DEFAULT_SETTINGS, ...saved };
   return {
     map: meta.maps.some((m) => m.id === map) ? map : meta.maps[0].id,
     mode: meta.modes.some((m) => m.id === mode) ? mode : meta.modes[0].id,
     bots: Math.max(0, Math.min(meta.max_bots, Number(bots) || 0)),
+    ...(meta.bot_skills && { bot_skill: meta.bot_skills.some((s) => s.id === skill) ? skill : DEFAULT_SETTINGS.bot_skill }),
   };
 }
 
@@ -74,6 +98,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
   const [rejoins, setRejoins] = useState(0);
+  const [lastMatch, setLastMatch] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -83,6 +108,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const rules = meta || DEFAULT_META;
   const settings = room ? room.settings : fitSettings(rules, draft);
   const canEdit = !room || room.is_host;
+  const ownMap = rules.maps.find((m) => m.id === settings.map);
   const progress = progressFor(saved && readProfile(saved.files));
 
   useEffect(() => {
@@ -102,6 +128,13 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     const id = code ? null : setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
+
+  useEffect(() => {
+    if (!session) return undefined;
+    let cancelled = false;
+    request('matches?game=mw2').then(({ recent = [] }) => { if (!cancelled) setLastMatch(recent[0] || null); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [session, request]);
 
   useEffect(() => {
     setRoom(null);
@@ -261,6 +294,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                     <div className="cod-picks">
                       <Pick label="Mode" value={settings.mode} options={rules.modes} disabled={busy} onChange={(mode) => change({ mode })} />
                       <Pick label="Bots" value={settings.bots} options={botOptions(rules.max_bots)} disabled={busy} onChange={(bots) => change({ bots: Number(bots) })} />
+                      {rules.bot_skills && <Pick label="Bot difficulty" value={settings.bot_skill} options={rules.bot_skills} disabled={busy || settings.bots === 0} onChange={(skill) => change({ bot_skill: skill })} />}
                     </div>
                   </>
                 ) : (
@@ -269,6 +303,8 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                     <p>{guestNote(room)}</p>
                   </>
                 )}
+                {ownMap?.note && <p>This Modern Warfare 2 map runs from your own files. It has no map sounds, smoke or breakable glass yet, and friends need their own copy to join.</p>}
+                {room && meta && !ownMap && <p>This Modern Warfare 2 map is not in your Cozy Fridge. You need your own copy to join.</p>}
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta}>
                   {busy ? 'Starting…' : 'Play'}
                 </button>
@@ -284,6 +320,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                   />
                 )}
               </PartyPanel>
+              {lastMatch && <LastMatch match={lastMatch} />}
             </TabsPanel>
 
             <TabsPanel value="loadout" className="halo-grid">

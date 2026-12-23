@@ -17,7 +17,7 @@ const LAUNCH = { kind: 'web_bundle', game: 'mw2', launch_url: 'https://play.exam
 function makeRoom(isHost) {
   return {
     code: 'mw3-dome-a1b2c3', status: 'waiting', is_host: isHost, max_players: 8, member_count: 2,
-    settings: { map: 'mp_dome', map_label: 'Dome', mode: 'war', mode_label: 'Team Deathmatch', bots: 6 },
+    settings: { map: 'mp_dome', map_label: 'Dome', mode: 'war', mode_label: 'Team Deathmatch', bots: 6, bot_skill: 'hard', bot_skill_label: 'Hard' },
     members: [
       { user_id: isHost ? 'u-host' : 'u-other', name: 'Price', is_host: true, connected: false },
       { user_id: isHost ? 'u-other' : 'u-host', name: 'Soap', is_host: false, connected: false },
@@ -29,15 +29,21 @@ function makeRoom(isHost) {
 let calls;
 let rooms;
 let profile;
+let recent;
+let skills;
+let mw2Maps;
 function serve(room) {
   calls = [];
   rooms = [];
   profile = { rev: 0, files: {} };
+  recent = [];
+  mw2Maps = [];
+  skills = [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }];
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = url.replace('https://api.example.test/arcade/', '');
     calls.push([method, path, body && JSON.parse(body)]);
     if (path === 'mw3/rooms' && method === 'GET') return Response.json({ rooms });
-    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], max_bots: 10, max_players: 8 });
+    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }, ...mw2Maps], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], bot_skills: skills, max_bots: 10, max_players: 8 });
     if (path === 'web-profiles/mw2' && method === 'GET') return Response.json(profile);
     if (path === 'web-profiles/mw2') {
       const sent = JSON.parse(body);
@@ -45,6 +51,7 @@ function serve(room) {
       profile = { rev: profile.rev + 1, files: sent.files };
       return Response.json(profile);
     }
+    if (path === 'matches?game=mw2') return Response.json({ recent, best_by_map: [] });
     if (path === 'sessions') return Response.json(LAUNCH);
     if (path.startsWith('mw3/')) return room ? Response.json(room) : Response.json({ detail: 'Modern Warfare 3 room not found or closed.' }, { status: 404 });
     return Response.json({});
@@ -74,19 +81,73 @@ async function launched(isHost) {
 describe('Mw3Lobby', () => {
   beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+  it('shows how the last match went', async () => {
+    serve(null);
+    recent = [
+      { id: 'm-2', result: 'won', map_label: 'Dome', mode_label: 'Team Deathmatch', score: 1200, kills: 12, deaths: 0, extras: { streak: 5, xp: 1700 } },
+      { id: 'm-1', result: 'lost', map_label: 'Seatown', mode_label: 'Free-for-all', score: 100, kills: 1, deaths: 9, extras: {} },
+    ];
+    open('/arcade/mw3');
+    const card = await screen.findByRole('region', { name: 'Last match' });
+    expect(card).toHaveTextContent('Last match: Victory');
+    expect(card).toHaveTextContent('Dome · Team Deathmatch');
+    expect(card).toHaveTextContent('Kills / deaths12 / 0Score1,200Best streak5XP earned1,700');
+    expect(screen.getByRole('link', { name: 'All your matches' })).toHaveAttribute('href', '/arcade/profile');
+  });
+
+  it('labels a Modern Warfare 2 map and says what it lacks', async () => {
+    serve(null);
+    mw2Maps = [{ id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
+    open('/arcade/mw3');
+    const tile = await screen.findByRole('radio', { name: 'Rust Modern Warfare 2' });
+    expect(screen.queryByText(/no map sounds/)).toBeNull();
+    fireEvent.click(tile);
+    expect(await screen.findByText(/no map sounds, smoke or breakable glass yet/)).toBeInTheDocument();
+  });
+
+  it('tells a guest who does not have the map', async () => {
+    const room = makeRoom(false);
+    room.settings = { ...room.settings, map: 'mp_rust', map_label: 'Rust' };
+    serve(room);
+    open('/arcade/mw3/mw3-rust-a1b2c3');
+    expect(await screen.findByText(/not in your Cozy Fridge/)).toBeInTheDocument();
+  });
+
+  it('calls an abandoned match unfinished', async () => {
+    serve(null);
+    recent = [{ id: 'm-1', result: null, map_label: 'Dome', mode_label: 'Free-for-all', score: 0, kills: 0, deaths: 2, extras: {} }];
+    open('/arcade/mw3');
+    const card = await screen.findByRole('region', { name: 'Last match' });
+    expect(card).toHaveTextContent('Last match: Not finished');
+    expect(card).toHaveTextContent('Kills / deaths0 / 2');
+    expect(card).not.toHaveTextContent('XP earned');
+  });
+
   it('goes from the chosen match straight into the game with one Play, and remembers the choice', async () => {
     serve(makeRoom(true));
     const navigateTo = open('/arcade/mw3');
     fireEvent.click(await screen.findByRole('radio', { name: 'Seatown' }));
     fireEvent.change(screen.getByLabelText('Mode'), { target: { value: 'dm' } });
     fireEvent.change(screen.getByLabelText('Bots'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Bot difficulty'), { target: { value: 'easy' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
-    const settings = { map: 'mp_seatown', mode: 'dm', bots: 3 };
+    const settings = { map: 'mp_seatown', mode: 'dm', bots: 3, bot_skill: 'easy' };
     expect(calls).toContainEqual(['POST', 'mw3/rooms', settings]);
     expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/start', undefined]);
     expect(JSON.parse(localStorage.getItem('arcade.mw3.match'))).toEqual(settings);
+  });
+
+  it('still starts a match on a server that has no bot difficulty yet', async () => {
+    serve(makeRoom(true));
+    skills = undefined;
+    const navigateTo = open('/arcade/mw3');
+    await waitFor(() => expect(screen.queryByLabelText('Bot difficulty')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(calls).toContainEqual(['POST', 'mw3/rooms', { map: 'mp_dome', mode: 'war', bots: 6 }]);
   });
 
   it('plays again in the room you already host instead of opening a second one', async () => {
@@ -96,7 +157,7 @@ describe('Mw3Lobby', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
-    expect(calls).toContainEqual(['PATCH', 'mw3/rooms/mw3-dome-a1b2c3', { map: 'mp_dome', mode: 'war', bots: 6 }]);
+    expect(calls).toContainEqual(['PATCH', 'mw3/rooms/mw3-dome-a1b2c3', { map: 'mp_dome', mode: 'war', bots: 6, bot_skill: 'normal' }]);
     expect(calls.some(([method, path]) => method === 'POST' && path === 'mw3/rooms')).toBe(false);
   });
 
@@ -129,7 +190,7 @@ describe('Mw3Lobby', () => {
 
   it('starts the match for the host with the room settings, and keeps tokens out of the query', async () => {
     const { url, query, hash } = await launched(true);
-    expect(query).toEqual({ play: '1', room: 'mw3-dome-a1b2c3', map: 'mp_dome', gametype: 'war', bots: '6', name: 'Price' });
+    expect(query).toEqual({ play: '1', room: 'mw3-dome-a1b2c3', map: 'mp_dome', gametype: 'war', bots: '6', bot_skill: 'hard', name: 'Price' });
     expect(hash).toEqual({
       profile: 'wp.me', fridge_api: '/arcade/w/wl.tok/arcade/mw2/fridge',
       relay: 'wss://api.example.test/arcade/relay/mw3-dome-a1b2c3', relay_ticket: 'or.ticket.sig', role: 'host',
@@ -147,6 +208,7 @@ describe('Mw3Lobby', () => {
   it('joins a friend as a guest without starting the match or adding bots', async () => {
     const { query, hash } = await launched(false);
     expect([query.bots, query.name, hash.role]).toEqual(['0', 'Soap', 'guest']);
+    expect(query).not.toHaveProperty('bot_skill');
     expect(calls.some(([, path]) => path.endsWith('/start'))).toBe(false);
   });
 

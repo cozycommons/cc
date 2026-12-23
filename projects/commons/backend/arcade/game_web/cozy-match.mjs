@@ -91,9 +91,9 @@ export function createMatches({ game, token = '', storage = browserStorage(), ur
       if (!reply.ok) throw new Error(`matches ${reply.status}`);
       return reply.json();
     },
-    start({ mode, map, room }) {
-      const id = crypto.randomUUID();
-      let body = { game, mode, map, started_at: new Date().toISOString(), ...(room ? { room } : {}) };
+    // A page that comes back to a match it already saved passes the same id and start time.
+    start({ mode, map, room, id = crypto.randomUUID(), started_at = new Date().toISOString() }) {
+      let body = { game, mode, map, started_at, ...(room ? { room } : {}) };
       let ended = '';
       const save = (facts, at) => {
         body = { ...body, ...facts, ended_at: at, extras: { ...body.extras, ...facts.extras } };

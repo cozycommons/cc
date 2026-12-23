@@ -32,6 +32,19 @@ export function useArcadeRequest(supabase, game) {
   }, [api, supabase, game]);
 }
 
+// Loads now, and again when the player comes back to this tab from the game.
+export function useOnReturn(session, load) {
+  useEffect(() => {
+    if (!session) return undefined;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') load().catch(() => {});
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [session, load]);
+}
+
 // Another tab, device or the game itself can save first, so a refused save is applied again to the newest copy.
 export function useSavedGame(request, path, session) {
   const [saved, setSaved] = useState(null);
@@ -42,15 +55,7 @@ export function useSavedGame(request, path, session) {
     return next;
   }, [request, path]);
 
-  useEffect(() => {
-    if (!session) return undefined;
-    const refresh = () => {
-      if (document.visibilityState === 'visible') load().catch(() => {});
-    };
-    refresh();
-    document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
-  }, [session, load]);
+  useOnReturn(session, load);
 
   const update = useCallback(async (edit) => {
     const put = async (doc) => {
