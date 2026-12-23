@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Radio, RadioGroup } from '@/components/ui/radio';
 import { getUrl } from '../api';
+import MouseSetting from './MouseSetting.jsx';
 
 export const MAP_SETTLE_MS = 1000;
 export const ROOM_LOST = new Set([403, 404, 409]);
@@ -144,10 +145,11 @@ export function RankBar({ level, title = `Level ${level}`, fraction, left, note 
   );
 }
 
-export function ControlsPanel({ keys, children }) {
+export function ControlsPanel({ game, keys, children }) {
   return (
     <section className="halo-card" aria-label="Controls">
       <h2>Keyboard and mouse</h2>
+      <MouseSetting game={game} />
       <dl className="cod-keys">
         {keys.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
       </dl>
