@@ -240,3 +240,11 @@
   .cod-hero { grid-template-columns: 1fr; gap: 20px; padding-top: 22px; }
   .cod-hero-art { max-width: 420px; }
 }
+
+@media (max-width: 560px) {
+  .cod-lobby-page .halo-lobby-bar-inner { flex-wrap: nowrap; }
+  .cod-lobby-page .halo-lobby-brand { min-width: 0; }
+  .cod-lobby-page .halo-lobby-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cod-lobby-page .halo-lobby-bar .halo-btn { flex: none; padding: 8px 11px; white-space: nowrap; }
+  .cod-lobby-page .halo-lobby-actions { flex: none; flex-wrap: nowrap; }
+}
