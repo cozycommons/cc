@@ -256,11 +256,11 @@ describe('Black Ops Zombies results', () => {
   it('lists friends beside your own numbers, also those who left', () => {
     const { see, panel, saves } = follow({ waitingFor: 'Waiting for the host' });
     const nikolai = { id: 1, name: 'Nikolai', points: 700, kills: 4 };
-    see({ me: 1, time: 1000, round: 1, seats: [{ points: 500 }, nikolai] });
+    see({ me: 1, time: 1000, round: 1, seats: [{ points: 500, kills: 1 }, nikolai] });
     see({ me: 1, time: 2000, round: 1, seats: [nikolai] });
     see({ me: 1, time: 3000, over: 1, totals: true, seats: [{ ...nikolai, revives: 1 }] });
     expect(last(panel).rows).toEqual([
-      ['Points earned', '700'], ['Kills', '4'], ['Headshots', '0'], ['Downs', '0'], ['Revives', '1'], ['Dempsey', '0 kills · 500 points'],
+      ['Points earned', '700'], ['Kills', '4'], ['Headshots', '0'], ['Downs', '0'], ['Revives', '1'], ['Dempsey', '1 kill · 500 points'],
     ]);
     expect(panel.seen).toContainEqual(['open', { waitingFor: 'Waiting for the host' }]);
     expect(saves[0].sent.at(-1)[1].extras.players).toBe(2);

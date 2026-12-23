@@ -161,7 +161,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
       ['Kills', number(kills)],
       ...(run.map === DEAD_OPS ? [] : [['Headshots', number(headshots)], ['Downs', number(downs)]]),
       ...(run.map === DEAD_OPS || !friends.length ? [] : [['Revives', number(revives)]]),
-      ...friends.map((seat) => [seat.name || 'Friend', `${number(seat.kills)} kills · ${number(seat.points)} points`]),
+      ...friends.map((seat) => [seat.name || 'Friend', `${number(seat.kills)} ${seat.kills === 1 ? 'kill' : 'kills'} · ${number(seat.points)} points`]),
     ];
   };
 
