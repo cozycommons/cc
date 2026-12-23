@@ -52,7 +52,6 @@ class Bo1RelayLimits:
     datagram_bytes: int = MAX_DATAGRAM_BYTES
     queue: int = 256
     control_frame_bytes: int = 4096
-    idle_s: float = 120.0
     grace_slack_s: float = 0.05
     max_datagrams_per_sec: float = 500.0
     datagram_burst: float = 1000.0
@@ -264,11 +263,7 @@ class Bo1Relay:
 
     async def _read(self, peer: Bo1Peer) -> None:
         while peer.closing is None:
-            try:
-                message = await asyncio.wait_for(peer.websocket.receive(), self.limits.idle_s)
-            except asyncio.TimeoutError:
-                peer.close(4408, "idle")
-                return
+            message = await peer.websocket.receive()
             if message["type"] == "websocket.disconnect":
                 return
             data = message.get("bytes")

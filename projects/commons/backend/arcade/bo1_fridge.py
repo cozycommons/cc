@@ -405,7 +405,7 @@ def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None
     core_names = (
         {"default.xex", "code_post_gfx.ff", "common.ff", "common_zombie.ff"}
         if mode == "zm"
-        else {"default_mp.xex", "code_post_gfx_mp.ff", "common_mp.ff"}
+        else {"default_mp.xex", "code_post_gfx_mp.ff", "common_mp.ff", "ui_mp.ff", "ui_viewer_mp.ff"}
     )
     if map_name:
         core_names.update({f"{map_name}.ff", f"{map_name}_load.bik"})

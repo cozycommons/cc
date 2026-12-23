@@ -397,6 +397,31 @@ def test_bo1_room_expiry_and_host_grace_cleanup(bo1):
 
 
 @pytest.mark.asyncio
+async def test_bo1_relay_keeps_a_host_that_plays_only_bots_and_sends_nothing(monkeypatch):
+    class SilentWebSocket:
+        def __init__(self):
+            self.gone = asyncio.Event()
+
+        async def receive(self) -> dict:
+            await self.gone.wait()
+            return {"type": "websocket.disconnect", "code": 1000}
+
+    async def time_out_at_once(awaitable, timeout):
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    peer = SimpleNamespace(websocket=SilentWebSocket(), closing=None)
+    peer.close = lambda code, reason: setattr(peer, "closing", (code, reason))
+    with monkeypatch.context() as patched:
+        patched.setattr(asyncio, "wait_for", time_out_at_once)
+        reader = asyncio.create_task(Bo1Relay(Bo1RoomHub(max_rooms=1))._read(peer))
+        await asyncio.sleep(0.05)
+    assert peer.closing is None and not reader.done()
+    peer.websocket.gone.set()
+    await asyncio.wait_for(reader, timeout=2.0)
+
+
+@pytest.mark.asyncio
 async def test_bo1_relay_async_concurrent_fanout_and_clean_disconnect():
     """Direct async WebSocket integration test verifying concurrent 12-byte relay fan-out & teardown."""
 

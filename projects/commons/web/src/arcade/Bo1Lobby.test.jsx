@@ -263,6 +263,24 @@ describe('Bo1Lobby', () => {
     expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]);
   });
 
+  it('starts fetching the map as soon as the room is open', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    const warmed = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      if (url.endsWith('/arcade/bo1/fridge/warm')) {
+        warmed.push(JSON.parse(options.body));
+        return { ok: true, json: async () => ({ queued_members: 3 }) };
+      }
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
+      return { ok: true, json: async () => room };
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    await waitFor(() => expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]), { timeout: 3000 });
+  });
+
   it('opens the game even when the Fridge is slow to queue the map files', async () => {
     signIn('u-host');
     const room = makeRoom();
