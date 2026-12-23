@@ -794,6 +794,22 @@ This needs a `bo1mp` build with the exports that `supportsMatches` checks. With 
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
+## Battlefront rooms
+
+The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the lobby (`/arcade/openbf/rooms`) and
+`openbf_relay.py` only forwards datagrams, so nobody can join until the host's game has loaded.
+
+- **Going in:** the host's **Play** starts a new match (`/start`). Every player's Play then holds their seat for 15 minutes
+  (`/launch`) and opens the game with their display name, cut to the 10 ASCII characters the engine takes. Guests in the
+  lobby go in on their own once the host is connected to the relay, also for later matches. They can press Play sooner.
+- **Kick and ban:** opening or polling a room does not bring a kicked player back. **Join again** (`POST /rooms/{code}/join`)
+  does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 rooms work the same way.
+- **Versions:** players on different engine builds cannot play together. The host's `/launch` stores the SHA-256 of
+  `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now. Quick
+  Play skips a room that differs, and its page says why until the host presses Play again.
+- **Restarts:** rooms live in the API process's memory. A backend restart or deploy closes every Battlefront, Modern
+  Warfare 3 and Black Ops room and ends its match, so avoid one while people play.
+
 ## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
