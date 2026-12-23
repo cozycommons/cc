@@ -91,6 +91,9 @@ it('omits startMode when launching the unified Rstris Hub (empty shell_mode)', a
     await vi.waitFor(() => expect(load).toHaveBeenCalled());
     expect(load.mock.calls[0][0].parameters).not.toHaveProperty('startMode');
     expect(load.mock.calls[0][0].parameters).not.toHaveProperty('touch');
+    expect(Number(load.mock.calls[0][0].parameters.displayFps)).toBeGreaterThanOrEqual(60);
+    expect(player.config.wmode).toBe('direct');
+    expect(player.config.logLevel).toBe('error');
   } finally {
     append.mockRestore();
     send.mockRestore();
@@ -204,4 +207,39 @@ it('tells the page which mode the shell entered, through the no-eval player only
     delete window.arcadePracticeCall;
     delete window.RufflePlayer;
   }
+});
+
+it('auto-detects high-refresh desktop monitors (144 Hz) and caps touch devices at 120 Hz', async () => {
+  const runWithDt = async (dtMs, isTouch) => {
+    document.body.innerHTML = '<div id="game"></div><div id="perf" hidden></div><p id="status"></p>';
+    const player = document.createElement('div');
+    player.tabIndex = 0;
+    const load = vi.fn(async () => {});
+    player.ruffle = () => ({load});
+    window.RufflePlayer = {sources: {local: {createPlayer: () => player}}};
+    const append = vi.spyOn(document.head, 'append').mockImplementation(script => { script.onload(); });
+    const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+    let now = 1000;
+    vi.stubGlobal('requestAnimationFrame', cb => setTimeout(() => { now += dtMs; cb(now); }, 0));
+    vi.stubGlobal('matchMedia', query => ({matches: isTouch && query === '(pointer: coarse)'}));
+    try {
+      new Function(source)();
+      window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8080', source: window, data: {
+        type: 'arcade-launch', settings: {sound: false}, launch: {
+          trusted: true, game: 'blocks-shell', shell_mode: '', root: '/arcade/v/package', frame_rate: 0, entry: 'shell.swf',
+          origins: {}, callbacks: {}, session: 's', input: {targets: {}, keys: {}, buttons: {}},
+        },
+      }}));
+      await vi.waitFor(() => expect(load).toHaveBeenCalled());
+      return load.mock.calls[0][0].parameters.displayFps;
+    } finally {
+      append.mockRestore();
+      send.mockRestore();
+      vi.unstubAllGlobals();
+      delete window.RufflePlayer;
+    }
+  };
+  expect(await runWithDt(6.94, false)).toBe('144');
+  expect(await runWithDt(4.17, false)).toBe('240');
+  expect(await runWithDt(4.17, true)).toBe('120');
 });
