@@ -1,6 +1,6 @@
 import React from 'react';
 
-const TITLES = {sprint: 'Sprint', marathon: 'Marathon', battle: 'Battle'};
+export const TITLES = {sprint: 'Sprint', marathon: 'Marathon', battle: 'Battle'};
 // A Battle record's match type; records from before the game sent it have none.
 const MATCH_TYPES = {timed: 'Timed', 'last-one-standing': 'Last one standing'};
 const SHOWN = 8;
@@ -15,7 +15,7 @@ function cleared(run) {
   return run.metrics.lines >= 40 && run.metrics.elapsed_ms > 0;
 }
 
-function result(run) {
+export function result(run) {
   const m = run.metrics;
   if (run.game === 'sprint') return cleared(run)
     ? {value: clock(m.elapsed_ms), detail: '40 lines'}
@@ -48,7 +48,7 @@ function bests(runs) {
   return tiles;
 }
 
-function ago(seconds, now) {
+export function ago(seconds, now) {
   const elapsed = Math.max(0, now / 1000 - seconds);
   if (elapsed < 60) return 'Just now';
   if (elapsed < 3600) return `${Math.floor(elapsed / 60)} min ago`;

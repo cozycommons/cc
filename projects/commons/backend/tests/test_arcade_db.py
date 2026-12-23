@@ -432,3 +432,93 @@ def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladde
     assert board("sprint", ada, friends=True) == [(1, "Grace", False), (2, "Ada", True)]
     assert board("battle", alan, friends=True) == [(1, "Linus", False)]
     assert board("marathon", kat, friends=True) == []
+
+
+def match_facts(**changes):
+    return {"game": "bo1", "mode": "zclassic", "map": "zombie_theater", "started_at": "2026-12-23T18:00:00+00:00",
+            "ended_at": "2026-12-23T18:30:00+00:00", "kills": 100, "extras": {"round": 10}, "reported_by": "player", **changes}
+
+
+def test_match_results_replace_by_id_and_stay_with_their_player(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    match_id = str(uuid4())
+    first = state.save_match(alice, match_id, match_facts(room="zm-abc123", room_players=3), 10)
+    assert "user_id" not in first and first["room_players"] == 3
+    # The final save arrives after the room closed. The room server's count stays.
+    last = state.save_match(alice, match_id, match_facts(room="zm-abc123", kills=140, extras={"round": 14}), 10)
+    assert (last["kills"], last["extras"], last["room_players"]) == (140, {"round": 14}, 3)
+    assert state.save_match(alice, match_id, match_facts(room="zm-abc123", room_players=1), 10)["room_players"] == 3
+    # The count was checked against that map and mode, so it does not move to another one.
+    assert state.save_match(alice, match_id, match_facts(room="zm-abc123", map="zombie_moon"), 10)["room_players"] is None
+    assert state.save_match(alice, match_id, match_facts(room=None), 10)["room_players"] is None
+    # The same id from another account is another match, not a way to change this one.
+    state.save_match(bob, match_id, match_facts(kills=1), 10)
+    assert [row["kills"] for row in state.matches(alice, "bo1", 20)] == [100]
+    assert [row["kills"] for row in state.matches(bob, None, 20)] == [1]
+    with pytest.raises(ValueError):
+        state.save_match(alice, match_id, match_facts(game="mw2", mode="war"), 10)
+
+
+def test_a_player_cannot_overwrite_a_result_the_server_reported(players):
+    client, (alice, _), sql = players
+    state = Store(client)
+    match_id = str(uuid4())
+    state.save_match(alice, match_id, match_facts(kills=5), 10)
+    state.save_match(alice, match_id, match_facts(kills=7, reported_by="server"), 10)
+    assert state.save_match(alice, match_id, match_facts(kills=999), 10)["kills"] == 7
+
+
+def test_new_matches_have_a_daily_limit_but_repeats_do_not(players):
+    from arcade.store import MatchLimit
+    client, (alice, bob), sql = players
+    state = Store(client)
+    ids = [str(uuid4()), str(uuid4())]
+    for match_id in ids + ids:
+        state.save_match(alice, match_id, match_facts(), 2)
+    with pytest.raises(MatchLimit):
+        state.save_match(alice, str(uuid4()), match_facts(), 2)
+    state.save_match(bob, str(uuid4()), match_facts(), 2)
+    sql(f"UPDATE public.arcade_match_results SET created_at = now() - interval '2 days' WHERE user_id = '{alice}';")
+    state.save_match(alice, str(uuid4()), match_facts(), 2)
+
+
+def test_match_totals_and_bests_per_map(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    for facts in (
+        match_facts(kills=300, extras={"round": 9, "note": "text", "solo": True}),
+        match_facts(kills=120, extras={"round": 21, "points": 8000}, ended_at="2026-12-23T19:00:00+00:00"),
+        match_facts(map="zombie_moon", kills=5, extras={}),
+        match_facts(mode="tdm", map="mp_nuked", score=900, kills=9, deaths=4, result="won", extras={}),
+        match_facts(mode="tdm", map="mp_nuked", score=1500, kills=7, deaths=6, result="lost", extras={}),
+    ):
+        state.save_match(alice, str(uuid4()), facts, 10)
+    state.save_match(bob, str(uuid4()), match_facts(kills=9999, extras={"round": 99}), 10)
+    totals = {row["mode"]: row for row in state.match_totals(alice, ("round", "points", "note", "solo"))}
+    zombies, tdm = totals["zclassic"], totals["tdm"]
+    assert (zombies["matches"], zombies["kills"], zombies["deaths"], zombies["bests"]) == (3, 425, None, {"round": 21, "points": 8000})
+    assert zombies["seconds"] == 2 * 1800 + 3600
+    assert (tdm["won"], tdm["lost"], tdm["drawn"], tdm["best_score"], tdm["best_kills"], tdm["deaths"]) == (1, 1, 0, 1500, 9, 10)
+    bests = {row["map"]: row for row in state.match_bests(alice, "bo1")}
+    assert (bests["zombie_theater"]["extras"]["round"], bests["zombie_theater"]["kills"]) == (21, 120)
+    assert bests["mp_nuked"]["score"] == 1500 and set(bests) == {"zombie_theater", "zombie_moon", "mp_nuked"}
+    assert "user_id" not in bests["mp_nuked"]
+    assert [row["bests"] for row in state.match_totals(alice)] == [{}, {}]
+    assert state.match_totals(str(uuid4())) == []
+
+
+def test_browsers_cannot_reach_match_results(players):
+    from arcade.store import MatchRefused
+    client, (alice, _), sql = players
+    state = Store(client)
+    for bad in ({"kills": -1}, {"result": "victory"}, {"extras": {"note": "x" * 5000}}, {"ended_at": "2026-12-25T18:30:00+00:00"}):
+        with pytest.raises(MatchRefused):
+            state.save_match(alice, str(uuid4()), match_facts(**bad), 10)
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_match_results','SELECT,INSERT,UPDATE,DELETE');") == "f"
+        for function in ("arcade_save_match(uuid,uuid,jsonb,integer)", "arcade_match_totals(uuid,text[])", "arcade_match_bests(uuid,text)"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    sql(f"DELETE FROM auth.users WHERE id = '{alice}';")
+    assert state.matches(alice, None, 20) == []

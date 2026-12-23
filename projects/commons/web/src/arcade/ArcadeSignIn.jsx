@@ -4,8 +4,10 @@ import AccountMenu from '../components/AccountMenu.jsx';
 import { signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import './arcade-sign-in.css';
 
+const PROFILE_LINK = [{ label: 'Your arcade profile', to: '/arcade/profile' }];
+
 export function ArcadeAccount() {
-  return <div className="arcade-account-slot"><AccountMenu showName /></div>;
+  return <div className="arcade-account-slot"><AccountMenu showName items={PROFILE_LINK} /></div>;
 }
 
 // Opens Google directly and returns to this exact page. The href covers new tabs and a failed start.
