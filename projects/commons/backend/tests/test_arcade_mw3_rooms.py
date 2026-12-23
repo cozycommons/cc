@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from arcade import fridge_maps
 from arcade.mw3_rooms import MAX_WARM_BYTES, Mw3RoomHub, files_for_map
 from arcade.mw3_rooms import router as rooms_router
 from arcade.openbf_relay import router as relay_router
@@ -42,7 +44,7 @@ def test_host_picks_map_mode_and_bots_and_only_the_host_changes_them(env):
     }
     path = f"/arcade/mw3/rooms/{room['code']}"
     assert env.client.patch(path, json={"mode": "dm", "bots": 0}).json()["settings"]["mode"] == "dm"
-    assert env.client.patch(path, json={"map": "mp_rust"}).status_code == 400
+    assert env.client.patch(path, json={"map": "mp_unknown"}).status_code == 400
     assert env.client.patch(path, json={"bots": 11}).status_code == 422
     assert env.client.patch(path, json={"bot_skill": "hard"}).json()["settings"]["bot_skill_label"] == "Hard"
     assert env.client.patch(path, json={"bot_skill": "veteran"}).status_code == 400
@@ -63,12 +65,56 @@ def test_only_the_files_the_map_needs_are_warmed():
         "common_mp.ff", "iw_00.iwd", "mp_dome.ff", "mp_dome_load.ff", "patch_mp.ff", "patch_mp_dome.ff",
     ]
     assert files_for_map(library(mp_dome__ff=1, iw_00__iwd=MAX_WARM_BYTES), "mp_dome") == []
+    both = library(
+        mp_dome__ff=60, mp_rust__ff=30, mp_rundown__ff=30, common_mp__ff=49, iw_00__iwd=134,
+        iw_mw2_mp_rust__iwd=28, iw_mw2_mp_rundown__iwd=60,
+    )
+    assert sorted(files_for_map(both, "mp_dome")) == ["common_mp.ff", "iw_00.iwd", "mp_dome.ff"]
+    assert sorted(files_for_map(both, "mp_rust")) == ["common_mp.ff", "iw_00.iwd", "iw_mw2_mp_rust.iwd", "mp_rust.ff"]
 
 
 def test_warming_needs_a_known_map_and_is_quiet_without_a_fridge(env):
     client = env.as_user("alice")
-    assert client.post("/arcade/mw3/warm", json={"map": "mp_rust"}).status_code == 400
+    assert client.post("/arcade/mw3/warm", json={"map": "mp_unknown"}).status_code == 400
     assert client.post("/arcade/mw3/warm", json={"map": "mp_dome"}).json() == {"items": [], "missing": []}
+
+
+class Fridge:
+    def __init__(self):
+        self.calls = 0
+        self.down = False
+
+    def library(self, owner_user_id, app=None):
+        self.calls += 1
+        if self.down:
+            raise httpx.ConnectError("down")
+        return [{"id": owner_user_id, "label": "mw2-maps", "owner_user_id": owner_user_id}]
+
+    def members(self, library_id, cursor, limit):
+        names = ["main/iw_mw2_mp_rust.iwd", "zone/english/mp_dome.ff", "zone/english/mp_nightshift.ff", "zone/english/mp_rust.ff"]
+        return [{"path": path, "size": 1, "sha256": "0" * 64} for path in names if library_id == "alice"]
+
+    def items_between(self, library_id, first, last):
+        return []
+
+
+def test_mw2_maps_are_offered_to_players_who_have_them(env, monkeypatch):
+    fridge = env.client.app.state.fridge_store = Fridge()
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(fridge_maps.time, "monotonic", lambda: clock.now)
+    own = [{"id": "mp_dome", "label": "Dome"}, {"id": "mp_seatown", "label": "Seatown"}, {"id": "mp_hardhat", "label": "Hardhat"}]
+    alice = own + [
+        {"id": "mp_rust", "label": "Rust", "note": "Modern Warfare 2"},
+        {"id": "mp_nightshift", "label": "Skidrow", "note": "Modern Warfare 2"},
+    ]
+    assert env.as_user("bob").get("/arcade/mw3/meta").json()["maps"] == own
+    for _ in range(5):
+        assert env.as_user("alice").get("/arcade/mw3/meta").json()["maps"] == alice
+    assert fridge.calls == 2
+    fridge.down = True
+    clock.now += fridge_maps.LISTING_TTL_SECONDS
+    assert env.client.get("/arcade/mw3/meta").json()["maps"] == alice
+    assert env.as_user("cara").get("/arcade/mw3/meta").json()["maps"] == own
 
 
 def test_players_meet_on_the_shared_relay(env):

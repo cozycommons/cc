@@ -872,6 +872,10 @@ file crosses the relay. XP and unlocks save through the bundle's `profile` route
 The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
 `POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
 
+`GET /arcade/mw3/meta` lists Dome, Seatown and Hardhat for everyone, and each Modern Warfare 2 map whose `mp_*.ff` is in
+one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
+keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
+
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
 

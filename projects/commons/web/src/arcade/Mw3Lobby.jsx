@@ -107,6 +107,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const rules = meta || DEFAULT_META;
   const settings = room ? room.settings : fitSettings(rules, draft);
   const canEdit = !room || room.is_host;
+  const ownMap = rules.maps.find((m) => m.id === settings.map);
   const progress = progressFor(saved && readProfile(saved.files));
 
   useEffect(() => {
@@ -293,6 +294,8 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                     <p>{guestNote(room)}</p>
                   </>
                 )}
+                {ownMap?.note && <p>This Modern Warfare 2 map runs from your own files. It has no map sounds, smoke or breakable glass yet, and friends need their own copy to join.</p>}
+                {room && meta && !ownMap && <p>This Modern Warfare 2 map is not in your Cozy Fridge. You need your own copy to join.</p>}
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta}>
                   {busy ? 'Starting…' : 'Play'}
                 </button>

@@ -31,17 +31,19 @@ let rooms;
 let profile;
 let recent;
 let skills;
+let mw2Maps;
 function serve(room) {
   calls = [];
   rooms = [];
   profile = { rev: 0, files: {} };
   recent = [];
+  mw2Maps = [];
   skills = [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }];
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = url.replace('https://api.example.test/arcade/', '');
     calls.push([method, path, body && JSON.parse(body)]);
     if (path === 'mw3/rooms' && method === 'GET') return Response.json({ rooms });
-    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], bot_skills: skills, max_bots: 10, max_players: 8 });
+    if (path === 'mw3/meta') return Response.json({ maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }, ...mw2Maps], modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }], bot_skills: skills, max_bots: 10, max_players: 8 });
     if (path === 'web-profiles/mw2' && method === 'GET') return Response.json(profile);
     if (path === 'web-profiles/mw2') {
       const sent = JSON.parse(body);
@@ -91,6 +93,24 @@ describe('Mw3Lobby', () => {
     expect(card).toHaveTextContent('Dome · Team Deathmatch');
     expect(card).toHaveTextContent('Kills / deaths12 / 0Score1,200Best streak5XP earned1,700');
     expect(screen.getByRole('link', { name: 'All your matches' })).toHaveAttribute('href', '/arcade/profile');
+  });
+
+  it('labels a Modern Warfare 2 map and says what it lacks', async () => {
+    serve(null);
+    mw2Maps = [{ id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
+    open('/arcade/mw3');
+    const tile = await screen.findByRole('radio', { name: 'Rust Modern Warfare 2' });
+    expect(screen.queryByText(/no map sounds/)).toBeNull();
+    fireEvent.click(tile);
+    expect(await screen.findByText(/no map sounds, smoke or breakable glass yet/)).toBeInTheDocument();
+  });
+
+  it('tells a guest who does not have the map', async () => {
+    const room = makeRoom(false);
+    room.settings = { ...room.settings, map: 'mp_rust', map_label: 'Rust' };
+    serve(room);
+    open('/arcade/mw3/mw3-rust-a1b2c3');
+    expect(await screen.findByText(/not in your Cozy Fridge/)).toBeInTheDocument();
   });
 
   it('calls an abandoned match unfinished', async () => {
