@@ -3,11 +3,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
+from .fridge_maps import MAX_WARM_MAPS, FridgeMapAsset, list_fridge_maps, warm_fridge_maps
 from .openbf_rooms import OpenbfRoomHub, add_member_routes, checked_code, display_name, env_int, room_store
 from .store import Store
 
@@ -15,6 +16,7 @@ CODE_PREFIX = "mw3-"
 MAPS = {"mp_dome": "Dome", "mp_seatown": "Seatown", "mp_hardhat": "Hardhat"}
 MODES = {"dm": "Free-for-all", "war": "Team Deathmatch"}
 MAX_BOTS = 10
+MAX_WARM_BYTES = 2 * 1024**3
 
 
 @dataclass
@@ -73,7 +75,38 @@ class UpdateMw3RoomRequest(BaseModel):
     bots: int | None = Field(default=None, ge=0, le=MAX_BOTS)
 
 
+class WarmMw3Request(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    map: str
+
+
+def files_for_map(files: dict[str, FridgeMapAsset], map_name: str) -> list[str]:
+    zones, archives = [], []
+    for name in files:
+        lower = name.lower()
+        if lower.endswith(".iwd"):
+            archives.append(name)
+        elif lower.endswith(".ff"):
+            zone = lower.removesuffix(".ff").removeprefix("patch_")
+            if not zone.startswith("mp_") or zone.removesuffix("_load") == map_name:
+                zones.append(name)
+    wanted = zones + archives
+    if len(wanted) > MAX_WARM_MAPS or sum(files[name].size for name in wanted) > MAX_WARM_BYTES:
+        return []
+    return wanted
+
+
 router = APIRouter(prefix="/mw3", tags=["arcade-mw3"])
+
+
+@router.post("/warm")
+def warm_mw3_map(payload: WarmMw3Request, request: Request, user=Depends(current_user)):
+    if payload.map not in MAPS:
+        raise HTTPException(400, "Unknown Modern Warfare 3 map.")
+    wanted = files_for_map(list_fridge_maps(request, str(user.id), Mw3RoomHub.game_id), payload.map)
+    if not wanted:
+        return {"items": [], "missing": []}
+    return warm_fridge_maps(request, str(user.id), Mw3RoomHub.game_id, wanted, {"Cache-Control": "private, no-store"})
 
 
 @router.get("/meta")

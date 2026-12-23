@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arcade.mw3_rooms import Mw3RoomHub
+from arcade.mw3_rooms import MAX_WARM_BYTES, Mw3RoomHub, files_for_map
 from arcade.mw3_rooms import router as rooms_router
 from arcade.openbf_relay import router as relay_router
 from arcade.openbf_rooms import OpenbfRoomHub, room_store
@@ -46,6 +46,26 @@ def test_host_picks_map_mode_and_bots_and_only_the_host_changes_them(env):
     assert env.as_user("bob").get(path).json()["settings"]["bots"] == 0
     assert env.client.patch(path, json={"bots": 3}).status_code == 403
     assert env.as_user("cara").get(path).json()["detail"] == "This Modern Warfare 3 room is full."
+
+
+def test_only_the_files_the_map_needs_are_warmed():
+    def library(**sizes):
+        return {name.replace("__", "."): SimpleNamespace(size=size) for name, size in sizes.items()}
+
+    files = library(
+        mp_dome__ff=60, mp_dome_load__ff=1, patch_mp_dome__ff=1, mp_seatown__ff=70, mp_seatown_load__ff=1,
+        patch_mp_seatown__ff=1, patch_mp__ff=1, common_mp__ff=49, iw_00__iwd=134, server__cfg=1,
+    )
+    assert sorted(files_for_map(files, "mp_dome")) == [
+        "common_mp.ff", "iw_00.iwd", "mp_dome.ff", "mp_dome_load.ff", "patch_mp.ff", "patch_mp_dome.ff",
+    ]
+    assert files_for_map(library(mp_dome__ff=1, iw_00__iwd=MAX_WARM_BYTES), "mp_dome") == []
+
+
+def test_warming_needs_a_known_map_and_is_quiet_without_a_fridge(env):
+    client = env.as_user("alice")
+    assert client.post("/arcade/mw3/warm", json={"map": "mp_rust"}).status_code == 400
+    assert client.post("/arcade/mw3/warm", json={"map": "mp_dome"}).json() == {"items": [], "missing": []}
 
 
 def test_players_meet_on_the_shared_relay(env):

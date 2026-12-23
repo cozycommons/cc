@@ -19,6 +19,7 @@ const DEFAULT_META = {
 };
 const DEFAULT_SETTINGS = { map: 'mp_dome', mode: 'war', bots: 6 };
 const ROOM_LOST = new Set([403, 404, 409]);
+const MAP_SETTLE_MS = 1000;
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -77,7 +78,7 @@ function HowToPlay() {
       <h2>How to play</h2>
       <ol className="cod-steps">
         <li>The host presses <strong>Play</strong> first. Friends open the invite link and press <strong>Play</strong> too.</li>
-        <li>The first load takes a few minutes while your game files stream in.</li>
+        <li>The first load takes a few minutes while your game files stream in. Your browser keeps them, so later loads are faster.</li>
         <li>Click the game to take control. Late friends drop into the match that is running.</li>
         <li>3, 5 and 7 kills in a row earn a UAV, a missile strike and a sentry gun.</li>
         <li>XP unlocks new weapons as you level up.</li>
@@ -172,6 +173,13 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     poll();
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
+
+  const roomMap = room?.settings.map;
+  useEffect(() => {
+    if (!roomMap) return undefined;
+    const id = setTimeout(() => { request('mw3/warm', 'POST', { map: roomMap }).catch(() => {}); }, MAP_SETTLE_MS);
+    return () => clearTimeout(id);
+  }, [roomMap, request]);
 
   const roomPath = (suffix = '') => `mw3/rooms/${encodeURIComponent(room.code)}${suffix}`;
 
