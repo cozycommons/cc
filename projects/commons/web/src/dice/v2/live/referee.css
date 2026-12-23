@@ -156,9 +156,9 @@
 }
 
 .dv-ref .dv-live-main {
-  --row-a: clamp(42px, 7.2cqh, 62px);
-  --row-b: clamp(50px, 9cqh, 78px);
-  --row-c: clamp(54px, 10cqh, 88px);
+  --row-a: clamp(46px, 8.6cqh, 68px);
+  --row-b: clamp(56px, 11cqh, 86px);
+  --row-c: clamp(62px, 12.8cqh, 100px);
   --dots-h: 56px;
   --pad-gap: 8px;
   --pad-h: calc(var(--dots-h) + var(--row-a) + var(--row-b) + var(--row-c) + 3 * var(--pad-gap) + 6px);
@@ -367,8 +367,8 @@
 
 .dv-rail {
   flex: 1 1 0;
-  min-height: 132px;
-  max-height: 250px;
+  min-height: 112px;
+  max-height: 220px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -634,7 +634,7 @@
 
 .dv-sub,
 .dv-win {
-  top: min(0px, calc(var(--pad-h) - 372px));
+  top: -148px;
 }
 
 .dv-pad-card {
@@ -1472,14 +1472,14 @@
 @container ref (min-height: 800px) {
   .dv-ref .dv-live-main {
     --dots-h: 62px;
-    --row-a: 64px;
-    --row-b: 82px;
-    --row-c: 92px;
+    --row-a: 72px;
+    --row-b: 90px;
+    --row-c: 108px;
     --pad-gap: 10px;
     --pad-h: calc(var(--dots-h) + var(--row-a) + var(--row-b) + var(--row-c) + 3 * var(--pad-gap) + 6px);
   }
   .dv-rail {
-    max-height: 290px;
+    max-height: 260px;
   }
   .dv-fdot {
     width: 52px;
@@ -1495,8 +1495,14 @@
 }
 
 @container ref (min-height: 900px) {
+  .dv-ref .dv-live-main {
+    --row-a: 76px;
+    --row-b: 98px;
+    --row-c: 116px;
+    --pad-h: calc(var(--dots-h) + var(--row-a) + var(--row-b) + var(--row-c) + 3 * var(--pad-gap) + 6px);
+  }
   .dv-rail {
-    max-height: 340px;
+    max-height: 300px;
   }
   .dv-card,
   .dv-slot {
