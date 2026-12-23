@@ -37,12 +37,15 @@ def test_host_picks_map_mode_and_bots_and_only_the_host_changes_them(env):
     room = env.as_user("alice").post("/arcade/mw3/rooms", json={"map": "mp_seatown", "bots": 4}).json()
     assert room["code"].startswith("mw3-seatown-")
     assert room["settings"] == {
-        "map": "mp_seatown", "map_label": "Seatown", "mode": "war", "mode_label": "Team Deathmatch", "bots": 4,
+        "map": "mp_seatown", "map_label": "Seatown", "mode": "war", "mode_label": "Team Deathmatch",
+        "bots": 4, "bot_skill": "normal", "bot_skill_label": "Normal",
     }
     path = f"/arcade/mw3/rooms/{room['code']}"
     assert env.client.patch(path, json={"mode": "dm", "bots": 0}).json()["settings"]["mode"] == "dm"
     assert env.client.patch(path, json={"map": "mp_rust"}).status_code == 400
     assert env.client.patch(path, json={"bots": 11}).status_code == 422
+    assert env.client.patch(path, json={"bot_skill": "hard"}).json()["settings"]["bot_skill_label"] == "Hard"
+    assert env.client.patch(path, json={"bot_skill": "veteran"}).status_code == 400
     assert env.as_user("bob").get(path).json()["settings"]["bots"] == 0
     assert env.client.patch(path, json={"bots": 3}).status_code == 403
     assert env.as_user("cara").get(path).json()["detail"] == "This Modern Warfare 3 room is full."

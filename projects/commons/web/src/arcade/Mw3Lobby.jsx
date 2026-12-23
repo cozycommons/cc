@@ -21,10 +21,11 @@ const MATCH_KEY = 'arcade.mw3.match';
 const DEFAULT_META = {
   maps: [{ id: 'mp_dome', label: 'Dome' }, { id: 'mp_seatown', label: 'Seatown' }, { id: 'mp_hardhat', label: 'Hardhat' }],
   modes: [{ id: 'dm', label: 'Free-for-all' }, { id: 'war', label: 'Team Deathmatch' }],
+  bot_skills: [{ id: 'easy', label: 'Easy' }, { id: 'normal', label: 'Normal' }, { id: 'hard', label: 'Hard' }],
   max_bots: 10,
   max_players: 8,
 };
-const DEFAULT_SETTINGS = { map: 'mp_dome', mode: 'war', bots: 6 };
+const DEFAULT_SETTINGS = { map: 'mp_dome', mode: 'war', bots: 6, bot_skill: 'normal' };
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -41,8 +42,8 @@ const KEYS = [
 
 export function buildMw3LaunchUrl(session, room, name = '') {
   const url = new URL(session.launch_url);
-  const { map, mode, bots } = room.settings;
-  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, name })
+  const { map, mode, bots, bot_skill: skill = '' } = room.settings;
+  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
     .forEach(([key, value]) => { if (value !== '') url.searchParams.set(key, String(value)); });
   const hash = new URLSearchParams(webBundleHash(session));
   hash.set('relay', room.relay.url);
@@ -53,11 +54,12 @@ export function buildMw3LaunchUrl(session, room, name = '') {
 }
 
 function fitSettings(meta, saved) {
-  const { map, mode, bots } = { ...DEFAULT_SETTINGS, ...saved };
+  const { map, mode, bots, bot_skill: skill } = { ...DEFAULT_SETTINGS, ...saved };
   return {
     map: meta.maps.some((m) => m.id === map) ? map : meta.maps[0].id,
     mode: meta.modes.some((m) => m.id === mode) ? mode : meta.modes[0].id,
     bots: Math.max(0, Math.min(meta.max_bots, Number(bots) || 0)),
+    bot_skill: meta.bot_skills.some((s) => s.id === skill) ? skill : DEFAULT_SETTINGS.bot_skill,
   };
 }
 
@@ -252,6 +254,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                     <div className="cod-picks">
                       <Pick label="Mode" value={settings.mode} options={rules.modes} disabled={busy} onChange={(mode) => change({ mode })} />
                       <Pick label="Bots" value={settings.bots} options={botOptions(rules.max_bots)} disabled={busy} onChange={(bots) => change({ bots: Number(bots) })} />
+                      <Pick label="Bot difficulty" value={settings.bot_skill} options={rules.bot_skills} disabled={busy || settings.bots === 0} onChange={(skill) => change({ bot_skill: skill })} />
                     </div>
                   </>
                 ) : (
