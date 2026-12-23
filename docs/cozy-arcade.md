@@ -742,6 +742,9 @@ and host grace, with its own settings (map, mode, 0 to 10 bots) and limits (`MW3
 the match and its bots. A guest's page loads the host's map from the guest's own files and joins, in any order; no game
 file crosses the relay. XP and unlocks save through the bundle's `profile` route.
 
+The game page joins the relay only after its map has loaded. The Modern Warfare 3 and Black Ops lobbies therefore call
+`POST /rooms/{code}/launch` on **Play**, which holds that player's seat for 15 minutes or until they connect.
+
 ## Verification and remaining work
 
 Focused backend tests cover route authentication, encoded movie sessions,

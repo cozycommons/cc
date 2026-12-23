@@ -231,6 +231,7 @@ describe('Bo1Lobby', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(fetch.mock.calls.some(([url, options]) => url.endsWith('/rooms/zm-a1b2c3/launch') && options.method === 'POST')).toBe(true);
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(launched.origin + launched.pathname).toBe('https://bo1.cozycommons.dev/zm/');
     expect(launched.searchParams.get('room')).toBe('zm-a1b2c3');

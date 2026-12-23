@@ -34,6 +34,7 @@ MAX_SUBNET_OCTET = 254
 
 HOST_GRACE_SECONDS = 180.0
 MEMBER_STALE_SECONDS = 180.0
+LOADING_GRACE_SECONDS = 900.0
 ROOM_IDLE_TTL_SECONDS = 30 * 60.0
 RELAY_TICKET_PREFIX = "br."
 RELAY_TICKET_TTL_SECONDS = 6 * 3600
@@ -254,6 +255,7 @@ class Bo1Member:
     peer_ip: int | None = None
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
+    loading_until: float = 0.0
 
 
 @dataclass
@@ -355,7 +357,7 @@ class Bo1RoomHub:
 
     @staticmethod
     def _present(member: Bo1Member, now: float, grace: float) -> bool:
-        return member.relay_connected or member.last_seen_at >= now - grace
+        return member.relay_connected or member.loading_until > now or member.last_seen_at >= now - grace
 
     def _room(self, code: str) -> Bo1Room:
         self.sweep()
@@ -506,6 +508,16 @@ class Bo1RoomHub:
         room.touched_at = now
         return self.serialize(room, viewer_user_id=user_id)
 
+    def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._room(code)
+        member = room.members.get(user_id)
+        if member is None:
+            raise HTTPException(403, "Join the room first.")
+        now = self.clock()
+        member.loading_until = now + LOADING_GRACE_SECONDS
+        room.touched_at = now
+        return self.serialize(room, viewer_user_id=user_id)
+
     def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
         if target_user_id == user_id:
@@ -591,6 +603,7 @@ class Bo1RoomHub:
             assigned_ip = ip_from_octet(octet)
         now = self.clock()
         member.relay_connected = True
+        member.loading_until = 0.0
         member.peer_ip = assigned_ip
         member.last_seen_at = now
         room.touched_at = now
@@ -828,6 +841,11 @@ async def ready_bo1_room(
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
     return hub.set_ready(_checked_code(code), user_id=str(user.id), ready=payload.ready)
+
+
+@router.post("/rooms/{code}/launch")
+async def launch_bo1_room(code: str, user=Depends(current_user), hub: Bo1RoomHub = Depends(bo1_hub)):
+    return hub.launch(_checked_code(code), user_id=str(user.id))
 
 
 @router.post("/rooms/{code}/kick")

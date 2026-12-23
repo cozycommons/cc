@@ -541,6 +541,7 @@ export default function Bo1Lobby({
         new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
       ]);
     }
+    await request(roomPath('/launch'), 'POST').catch(() => {});
     navigateTo(target);
     setTimeout(() => setLaunching(false), 5000);
   }
