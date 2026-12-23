@@ -801,12 +801,15 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
 
 - **Going in:** the host's **Play** starts a new match (`/start`). Every player's Play then holds their seat for 15 minutes
   (`/launch`) and opens the game with their display name, cut to the 10 ASCII characters the engine takes. Guests in the
-  lobby go in on their own once the host is connected to the relay, also for later matches. They can press Play sooner.
+  lobby go in on their own once the host is connected to the relay, and again after the host presses Play here again. The
+  site does not see battles the host starts inside the game, so guests press Play for those. They can also press it sooner.
+  Quick Play joins only a battle whose host is connected, or your own.
 - **Kick and ban:** opening or polling a room does not bring a kicked player back. **Join again** (`POST /rooms/{code}/join`)
   does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 rooms work the same way.
 - **Versions:** players on different engine builds cannot play together. The host's `/launch` stores the SHA-256 of
-  `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now. Quick
-  Play skips a room that differs, and its page says why until the host presses Play again.
+  `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now, as far
+  as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play
+  skips a room that differs, and its page says why until the host presses Play again.
 - **Restarts:** rooms live in the API process's memory. A backend restart or deploy closes every Battlefront, Modern
   Warfare 3 and Black Ops room and ends its match, so avoid one while people play.
 
