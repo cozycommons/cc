@@ -28,7 +28,7 @@ Set `MIGRATION_TOKEN` in the shell environment for this command. To back up the 
 ## Verification
 
 ```sh
-npx playwright install chromium
+npx playwright install chromium webkit
 npm run typecheck
 npm test
 npm run build

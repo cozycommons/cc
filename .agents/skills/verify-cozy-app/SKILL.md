@@ -10,6 +10,7 @@ Run from the repository root with Node 24+, the app's local npm dependencies, an
 ```bash
 node scripts/verify-cozy-app.mjs workout
 node scripts/verify-cozy-app.mjs workout --state seeded
+node scripts/verify-cozy-app.mjs workout --state seeded --browser webkit
 node scripts/verify-cozy-app.mjs workout --role contributor --viewport 390x844
 node scripts/verify-cozy-app.mjs workout --state seeded --interactive
 ```
@@ -21,8 +22,9 @@ Unregistered SDK starters can run locally as private apps with synthetic members
 1. Exercise the user story with the relevant state and role. Check the visible result and the canonical app state after mutations.
 2. Compare the WebMCP snapshot and query results with the visible controls. Flag raw controls absent from the UI SDK snapshot. If the harness reports `webmcpRegistered: false`, check whether that app is expected to register tools.
 3. For each changed `data-agent-confirm` flow, refuse first and verify state stays unchanged. Then accept and verify the intended change. Match the actual dialog text.
-4. Check diagnostics for console errors, uncaught exceptions, failed requests, HTTP errors, unexpected dialogs, and horizontal overflow. **Open the saved PNGs with an image-reading tool** and inspect real mobile and desktop layouts, relevant themes, and changed states.
-5. Fix any issues, rebuild, and re-run from a new isolated session. Save the captures and the behavior assertions that establish the result.
+4. Check diagnostics for console errors, uncaught exceptions, failed requests, HTTP errors, unexpected dialogs, horizontal overflow, and overlay geometry issues (`overlays` / `overlayIssues`, such as stretched dialog buttons or viewport-overflowing modals). **Capture every modal, alert dialog, sheet, and menu state you touch—not just top-level tabs—open the saved PNGs with an image-reading tool**, and inspect real mobile and desktop layouts, relevant themes, and changed states.
+5. For any layout, overlay, modal, CSS positioning, or `@ui-sdk` wrapper change, run mobile verification in **both Chromium and WebKit** (`--browser webkit`, which catches iOS Safari layout bugs that Chromium hides).
+6. Fix any issues, rebuild, and re-run from a new isolated session. Save the captures and the behavior assertions that establish the result.
 
 ## Interactive commands
 

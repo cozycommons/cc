@@ -42,8 +42,9 @@ function DialogContent({ className, ...props }) {
   return (
     <SdkDialogContent
       data-slot="dialog-content"
+      // Use flex-col instead of grid: WebKit stretches fixed grid + h-fit popovers with inset-0 to max-height.
       className={cn(
-        "fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md gap-4 overflow-auto rounded-xl border border-border bg-card p-6 text-card-foreground shadow-lg",
+        "fixed inset-0 z-50 m-auto flex flex-col h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md gap-4 overflow-auto rounded-xl border border-border bg-card p-6 text-card-foreground shadow-lg",
         className
       )}
       {...props}

@@ -467,8 +467,8 @@ export default function ExerciseLibrary() {
           </DialogTrigger>
         </header>
         <DialogBackdrop />
-        <DialogContent className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
-          <DialogTitle>New exercise</DialogTitle>
+        <DialogContent className="overflow-hidden">
+          <DialogTitle className="shrink-0">New exercise</DialogTitle>
           <AddExerciseForm
             value={addForm}
             onChange={setAddForm}
