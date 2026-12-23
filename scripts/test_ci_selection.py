@@ -184,6 +184,7 @@ class SelectionTests(unittest.TestCase):
             ("infra/apps/edge/wrangler.jsonc", "app-edge"),
             ("projects/maple-shipper/test_shipper.py", "clients"),
             ("projects/espn-connector/popup.js", "clients"),
+            ("projects/remote/server.py", "clients"),
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)

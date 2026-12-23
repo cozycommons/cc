@@ -147,7 +147,7 @@ def select(paths, test_files):
             if path == COZY_APP_MANIFEST.as_posix():
                 apps = True
                 cozy_app_dirs.update(cozy_apps)
-        elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/", "projects/coach-client/")):
+        elif path.startswith(("projects/maple-shipper/", "projects/espn-connector/", "projects/coach-client/", "projects/remote/")):
             clients = True
         elif path.startswith("infra/apps/") or path in {"scripts/wait-apps-manifest.py", "scripts/test_wait_apps_manifest.py"}:
             apps = True
