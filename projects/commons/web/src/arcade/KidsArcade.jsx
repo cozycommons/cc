@@ -6,7 +6,7 @@ import {useArcadeSession} from './useArcadeSession.js';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow from './KidsMeadow.jsx';
-import {quietKidsSound} from './kidsSounds.js';
+import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import './kids-arcade.css';
 
@@ -366,6 +366,18 @@ export default function KidsArcade() {
     setNotice('');
   }, []);
 
+  useEffect(() => {
+    playInSilentMode(!kidsSettings.muted);
+    return () => playInSilentMode(false);
+  }, [kidsSettings.muted]);
+
+  const toggleSound = () => {
+    const muted = !kidsSettings.muted;
+    setKidsMuted(muted);
+    if (!muted) KIDS_SOUNDS.day();
+    void persistKidsSettings({...kidsSettings, muted});
+  };
+
   const sendMute = useCallback(() => {
     if (launch?.kind !== 'web_bundle') return;
     frameRef.current?.contentWindow?.postMessage({type: 'cozy-mute', muted: kidsSettings.muted}, frameOrigin);
@@ -433,9 +445,9 @@ export default function KidsArcade() {
             <div className="kids-actions">
               <button
                 type="button"
-                className="kids-pill"
+                className={`kids-pill${kidsSettings.muted ? ' is-muted' : ''}`}
                 aria-label={kidsSettings.muted ? 'Unmute calm sound' : 'Mute sound'}
-                onClick={() => void persistKidsSettings({...kidsSettings, muted: !kidsSettings.muted})}
+                onClick={toggleSound}
               >
                 {kidsSettings.muted ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
                 <span className="kids-hide-sm">{kidsSettings.muted ? 'Muted' : 'Sound'}</span>

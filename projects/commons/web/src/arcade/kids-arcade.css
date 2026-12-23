@@ -83,6 +83,13 @@
   box-shadow: 0 1px 0 #D8C7AC;
 }
 
+.kids-pill.is-muted {
+  background: #C4503C;
+  color: #FFFDF7;
+  border-color: #97392A;
+  box-shadow: 0 3px 0 #97392A;
+}
+
 .kids-pill.active {
   background: #6B9071;
   color: #FFFDF7;
