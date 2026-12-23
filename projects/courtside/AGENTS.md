@@ -1,26 +1,25 @@
 # Courtside
 
-The owner's private fantasy basketball app for one ESPN points league. Prod: https://courtside.example.ts.net:8444/
-(end every reply about the app with it). Merging to `main` deploys on the Mac mini within a minute
-(deploy/launchd/README.md); never rebuild prod by hand.
+The owner's private fantasy basketball app for one ESPN points league. This file holds the current architecture and the
+hard rules; feature detail is in `docs/<feature>.md`. Which git workflow applies depends on the checkout:
 
-This file is the current architecture and the hard rules. Why something is the way it is lives in
-[docs/decisions/](docs/decisions/) (append-only history), and each feature's detail in `docs/<feature>.md`.
-Open work is tracked in beads (`bd ready`); the structural plan and its reasons are in
-[docs/simplification-roadmap.md](docs/simplification-roadmap.md).
+- **`cozycommons/cc` (this directory)** is the public copy: follow the root [AGENTS.md](../../AGENTS.md) (branch, PR, CI).
+  `docs/decisions/` is private and absent here, and `courtside.example.ts.net` stands in for the real host.
+- **The standalone `~/repos/courtside`** runs prod. Work in a worktree under `~/worktrees/courtside/`; do not switch
+  branches in the main checkout, because deploy reads it. No PRs or CI: run `scripts/check`, then
+  `git pull --rebase origin main && git push origin HEAD:main`. That deploys on the Mac mini within a minute
+  ([launchd](deploy/launchd/README.md)), so do not rebuild prod by hand. End every reply about the app with
+  https://courtside.example.ts.net:8444/
 
 ## Workflow
 
-- Work in a worktree under `~/worktrees/courtside/`; never switch branches in `~/repos/courtside` (deploy reads it).
-  No PRs or CI: run `scripts/check`, then `git pull --rebase origin main && git push origin HEAD:main`.
-- `scripts/check` runs the slop lint on your diff, the backend tests and the frontend tests. A change is done when it
-  passes and, for anything a user sees or a job does, you have checked it on prod (API, CLI or browser).
+- `scripts/check` runs the slop lint on your diff, the backend tests and the frontend tests (`COURTSIDE_PYTHON` overrides
+  the venv). A change is done when it passes and, for anything a user sees or a job does, you have checked it on prod.
 - When the owner corrects you, make the fix structural: a lint rule in `scripts/lint.py`, a test, an API shape or a
   `courtside` command. Add prose here only for what code cannot check.
-- Code comments state a current contract or a non-obvious constraint. No owner quotes, dates, version history,
-  study results or justifications for workarounds in code: those go in `docs/decisions/`. The lint rejects new ones.
-- Record a decision (owner call, promotion, rollback, study verdict) as a dated entry in `docs/decisions/` and
-  link it from the feature doc. Do not restate it here.
+- Code comments state a current contract or a non-obvious constraint. History, study results and owner calls go in
+  `docs/decisions/` as dated, append-only entries linked from the feature doc; the lint rejects them in code.
+- Open work is in beads (`bd ready`); the plan is [docs/simplification-roadmap.md](docs/simplification-roadmap.md).
 
 ## Architecture
 
@@ -48,7 +47,7 @@ Open work is tracked in beads (`bd ready`); the structural plan and its reasons 
 - Lineup slot moves are authorized: preview, apply, reread ESPN. After any verified roster change, set today's lineup.
 - Adds, drops and waiver claims need the owner's explicit yes on the exact transaction, then run at once through
   `courtside swap --apply` (`--next-day` after the lock) or `courtside waiver --add --drop --apply`. Trades have no
-  execution path. Never drop or trade Jared McCain without that yes.
+  execution path. Jared McCain is never dropped or traded without that yes.
 - Autopilot may make unattended free-agent swaps, free moves and approved plan steps only under the guards in
   [docs/autopilot.md](docs/autopilot.md), [docs/free-moves.md](docs/free-moves.md) and
   [docs/plan-mode.md](docs/plan-mode.md). Never weaken a guard or change its config without the owner.

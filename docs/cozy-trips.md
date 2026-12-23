@@ -215,7 +215,9 @@ The Docker network publishes only to 127.0.0.1, and the runner verifies that.
 - UI: `http://localhost:8815/trips`
 - API/OpenAPI: `http://localhost:8011/docs`
 - Supabase API/database: loopback ports 55321/55322
-- Private phone preview: `https://desktop-r5cm15p.tail9170c8.ts.net:8451/trips`
+- Private phone preview: `https://<host>:8451/trips`, where `<host>` is a tailnet name
+  allowed by both `projects/commons/web/vite.trips.config.js` and
+  `infra/supabase/trips-local.toml`
 
 Use the local account buttons to exercise actual Supabase sessions. Google OAuth
 continues to use the existing shared client in the normal app; it is deliberately

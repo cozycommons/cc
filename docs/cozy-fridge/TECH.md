@@ -457,6 +457,22 @@ Fridge treats a Tailscale login as the ownership witness only together with
 an already enrolled node of the same Commons owner. Reachability alone never
 approves anything.
 
+### Using Fridge from a project
+
+The storage policy is in [AGENTS.md](../../AGENTS.md#storage-cozy-fridge-first).
+
+- Freeze the files into the owner's Fridge with the `fridge` CLI. Publish a
+  library when a page or a game has to read them ([Library CLI](#library-cli)).
+- A signed-in page reads through a library ticket
+  (`POST /fridge/library/{library_id}/ticket`).
+- A hosted game server reads through
+  `POST /arcade/external/{service_id}/fridge-ticket`, limited to libraries
+  published with `--app <service_id>` ([Hosted game servers](#hosted-game-servers)).
+  FarmVille is the reference.
+- Pack many small files into chunks of a few MiB with an index. Each cold read
+  is one thaw from Google Drive, and a library holds at most 20,000 members.
+- Keep only a size-capped cache on the VPS.
+
 ### Hosted game servers
 
 A self-hosted Arcade game (`ARCADE_EXTERNAL_GAMES_JSON`) can read a library
