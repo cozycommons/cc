@@ -1,0 +1,164 @@
+// The after-match panel shared by game pages: result, numbers, rank, what was saved, then play again.
+const TITLES = { won: 'Victory', lost: 'Defeat', draw: 'Draw' };
+const EXTRAS = [
+  ['round', 'Round reached'], ['assists', 'Assists'], ['headshots', 'Headshots'], ['streak', 'Best streak'],
+  ['revives', 'Revives'], ['downs', 'Downs'], ['points', 'Points'], ['captures', 'Captures'], ['xp', 'Match XP'],
+];
+const STYLE = `
+.cozy-after { --after-accent: #f0a04b; position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-wrap: wrap; gap: 16px; align-content: safe center; justify-content: center; overflow: auto; padding: 24px; background: rgba(10, 10, 12, 0.92); color: #f4efe6; font: 15px/1.45 system-ui, sans-serif; }
+.cozy-after[hidden], .cozy-after [hidden] { display: none; }
+.cozy-after:focus { outline: none; }
+.cozy-after :is(h2, p, dl, dd) { margin: 0; }
+.cozy-after-box { box-sizing: border-box; display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; background: #18181c; }
+.cozy-after-next { max-width: 320px; text-align: center; }
+.cozy-after h2 { font-size: 34px; line-height: 1.1; }
+.cozy-after dl { display: grid; gap: 8px; }
+.cozy-after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
+.cozy-after :is(dt, .cozy-after-dim) { color: #c4beb3; }
+.cozy-after dd { font-weight: 600; text-align: right; }
+.cozy-after-rank { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+.cozy-after-rank > strong { display: grid; place-items: center; min-width: 56px; height: 56px; border: 2px solid var(--after-accent); border-radius: 8px; color: var(--after-accent); font-size: 26px; }
+.cozy-after-rank > div { display: grid; gap: 6px; }
+.cozy-after progress { width: 100%; accent-color: var(--after-accent); }
+.cozy-after a { color: inherit; }
+.cozy-after button { min-height: 44px; padding: 0 18px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 6px; background: #26262c; color: inherit; font: inherit; cursor: pointer; }
+.cozy-after button.cozy-after-play { border-color: transparent; background: var(--after-accent); color: #15120d; font-size: 18px; font-weight: 700; }
+.cozy-after button:disabled { opacity: 0.6; cursor: default; }
+.cozy-after :is(button, a):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+`;
+
+const number = (value) => value.toLocaleString('en-US');
+
+export function matchRows({ score, kills, deaths, extras = {} }) {
+  const known = (value) => typeof value === 'number';
+  return [
+    known(kills) && known(deaths) && ['Kills / deaths', `${number(kills)} / ${number(deaths)}`],
+    known(kills) && !known(deaths) && ['Kills', number(kills)],
+    known(score) && ['Score', number(score)],
+    ...EXTRAS.map(([key, label]) => known(extras[key]) && [label, number(extras[key])]),
+  ].filter(Boolean);
+}
+
+// The arcade lives on the domain above the hosts that serve games. Local servers have no such page.
+export function profileUrl(host = globalThis.location?.hostname || '') {
+  return /^(api|play)\../.test(host) ? `https://${host.replace(/^(api|play)\./, '')}/arcade/profile` : '';
+}
+
+function element(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+
+function rankBox(rank) {
+  const bar = element('progress', '');
+  bar.max = 1;
+  bar.value = rank.fraction;
+  bar.setAttribute('aria-label', 'Progress to the next level');
+  const up = rank.level_before && rank.level > rank.level_before;
+  return element('div', 'cozy-after-rank',
+    element('strong', '', String(rank.level)),
+    element('div', '',
+      element('b', '', up ? `Level up: ${rank.level_before} to ${rank.level}` : `Level ${rank.level}`), bar,
+      element('span', 'cozy-after-dim', rank.note || (rank.left ? `${number(rank.left)} XP to level ${rank.level + 1}` : 'Top level'))));
+}
+
+function savedLine(saved, signedIn) {
+  if (!signedIn) return element('p', 'cozy-after-dim', 'Sign in on Cozy Commons to keep your results.');
+  if (saved === undefined) return element('p', 'cozy-after-dim', 'Saving…');
+  if (saved === null) return element('p', 'cozy-after-dim', 'Not saved yet. It will be sent the next time you play.');
+  if (saved.refused) return element('p', 'cozy-after-dim', 'This match could not be saved.');
+  const url = profileUrl();
+  if (!url) return element('p', 'cozy-after-dim', 'Saved to your profile.');
+  const link = element('a', '', 'your profile');
+  link.href = url;
+  // The game and its room stay open behind the new tab.
+  link.target = '_blank';
+  link.rel = 'noopener';
+  return element('p', 'cozy-after-dim', 'Saved to ', link, '.');
+}
+
+export function createAfterMatch({ root = document.body, accent = '', signedIn = true, onAgain, againLabel = 'Play again', onLobby, lobbyLabel = 'Change match' }) {
+  const style = element('style', '', STYLE);
+  const report = element('div', 'cozy-after-box');
+  const waiting = element('p', '');
+  const play = element('button', 'cozy-after-play', againLabel);
+  const lobby = element('button', '', lobbyLabel);
+  const panel = element('section', 'cozy-after', report, element('div', 'cozy-after-box cozy-after-next', waiting, play, lobby));
+  panel.setAttribute('aria-label', 'After the match');
+  panel.tabIndex = -1;
+  panel.hidden = true;
+  if (accent) panel.style.setProperty('--after-accent', accent);
+  // A browser draws only the full-screen element and what is inside it.
+  const place = () => {
+    const full = document.fullscreenElement;
+    const flat = full?.matches('canvas, video, iframe');
+    if (flat) document.exitFullscreen();
+    const home = !full || flat || full.contains(root) ? root : full;
+    if (panel.parentNode !== home) home.append(style, panel);
+  };
+  root.append(style, panel);
+  let timer = 0;
+  let focused = null;
+
+  const again = () => {
+    clearInterval(timer);
+    play.disabled = true;
+    onAgain?.();
+  };
+  play.type = 'button';
+  lobby.type = 'button';
+  lobby.hidden = !onLobby;
+  play.addEventListener('click', again);
+  lobby.addEventListener('click', () => { lobby.disabled = true; onLobby(); });
+  // Games listen for keys on the page, so a key pressed here must stop here. A release goes through: the key may
+  // have been held since the match.
+  panel.addEventListener('keydown', (event) => event.stopPropagation());
+  document.addEventListener('fullscreenchange', () => {
+    if (panel.hidden || !panel.isConnected) return;
+    place();
+    panel.focus();
+  });
+
+  // `match` is what the page passed to the match saver, `saved` is its reply. `rank` is for games with their own rank.
+  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '' } = {}) {
+    const list = element('dl', '');
+    for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));
+    report.replaceChildren(...[
+      element('h2', '', title), list, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
+    ].filter(Boolean));
+  }
+
+  return {
+    show,
+    // `seconds` starts the next match by itself. `waitingFor` hides Play again, for a guest whose host decides.
+    open({ seconds = 0, waitingFor = '' } = {}) {
+      clearInterval(timer);
+      let left = seconds;
+      const tick = () => {
+        waiting.textContent = waitingFor || (seconds ? `Next match in ${Math.max(0, left)} seconds` : '');
+        if (seconds && left <= 0) again();
+        left -= 1;
+      };
+      play.disabled = false;
+      play.hidden = Boolean(waitingFor) || !onAgain;
+      lobby.disabled = false;
+      tick();
+      waiting.hidden = !waiting.textContent;
+      if (seconds) timer = setInterval(tick, 1000);
+      if (panel.hidden) focused = document.activeElement;
+      place();
+      panel.hidden = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+      // Not a button: the player may still be pressing jump, and Space would start the next match.
+      panel.focus();
+    },
+    close() {
+      clearInterval(timer);
+      if (panel.hidden) return;
+      panel.hidden = true;
+      focused?.focus?.();
+    },
+  };
+}
