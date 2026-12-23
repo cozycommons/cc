@@ -28,6 +28,21 @@
     linear-gradient(160deg, #141b1d, #080b0c 62%, #0d1413);
 }
 
+.halo-ce-page {
+  --cod-line: rgba(112, 184, 220, 0.3);
+  --cod-accent: #6fd0ff;
+  --cod-soft: #a8bfce;
+  --cod-panel: rgba(9, 19, 32, 0.93);
+  --cod-field: #06101c;
+  --cod-title: "Bahnschrift Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif;
+  color: #eaf4fb;
+  background:
+    radial-gradient(ellipse 120% 70% at 92% -34%, transparent 58%, rgba(111, 208, 255, 0.3) 59%, rgba(111, 208, 255, 0.06) 63%, transparent 64%),
+    radial-gradient(ellipse 56% 40% at 78% 0%, rgba(38, 118, 164, 0.5), transparent 66%),
+    radial-gradient(ellipse 50% 36% at 4% 10%, rgba(64, 128, 74, 0.2), transparent 62%),
+    linear-gradient(160deg, #0b1829, #050b15 62%, #0a1624);
+}
+
 .h1-lobby-page {
   --cod-line: rgba(163, 190, 128, 0.32);
   --cod-accent: #b5d66b;

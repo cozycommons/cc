@@ -151,11 +151,12 @@ export function ControlsPanel({ keys, children }) {
   );
 }
 
-export function PartyPanel({ room, busy, onInvite, onKick, onLeave, children }) {
-  const bots = room?.settings.bots || 0;
+export function PartyPanel({
+  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, leaveLabel, busy, onInvite, onKick, onLeave, children,
+}) {
   return (
     <section className="halo-card" aria-label="Party">
-      <h2>Party{room && ` ${room.member_count}/${room.max_players}`}</h2>
+      <h2>Party{room && ` ${count}`}</h2>
       {room ? (
         <ul className="halo-roster">
           {room.members.map((m) => (
@@ -163,8 +164,9 @@ export function PartyPanel({ room, busy, onInvite, onKick, onLeave, children }) 
               <span className="halo-roster-name">{m.name}</span>
               <div className="halo-lobby-actions">
                 {m.is_host && <span className="halo-tag host">Host</span>}
-                <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>
-                {room.is_host && !m.is_host && (
+                {m.local_players > 1 && <span className="halo-tag">{m.local_players} on one screen</span>}
+                {m.connected != null && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
+                {onKick && room.is_host && !m.is_host && (
                   <>
                     <button type="button" className="halo-btn" onClick={() => onKick(m.user_id, false)} disabled={busy}>Kick</button>
                     <button type="button" className="halo-btn halo-btn-danger" onClick={() => onKick(m.user_id, true)} disabled={busy}>Ban</button>
@@ -184,7 +186,7 @@ export function PartyPanel({ room, busy, onInvite, onKick, onLeave, children }) 
         </button>
         {room && (
           <button type="button" className="halo-btn halo-btn-danger" onClick={onLeave} disabled={busy}>
-            {room.is_host ? 'Close room' : 'Leave room'}
+            {leaveLabel || (room.is_host ? 'Close room' : 'Leave room')}
           </button>
         )}
       </div>
@@ -193,7 +195,7 @@ export function PartyPanel({ room, busy, onInvite, onKick, onLeave, children }) 
   );
 }
 
-export function OpenRooms({ base, rooms, describe, onJoinCode }) {
+export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoinCode }) {
   function submit(event) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
@@ -209,9 +211,9 @@ export function OpenRooms({ base, rooms, describe, onJoinCode }) {
               <li key={r.code}>
                 <div>
                   <strong>{describe(r)}</strong>
-                  <p>{r.member_count}/{r.max_players} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
+                  <p>{r.max_players ? `${r.member_count}/${r.max_players}` : r.total_human_players ?? r.member_count} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
                 </div>
-                <Link to={`${base}/${r.code}`} className="halo-btn">{r.is_host ? 'Open' : 'Join'}</Link>
+                <Link to={`${base}/${r.code}${linkSuffix(r)}`} className="halo-btn">{r.is_host ? 'Open' : 'Join'}</Link>
               </li>
             ))}
           </ul>
