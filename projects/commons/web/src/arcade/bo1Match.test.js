@@ -20,6 +20,7 @@ function fakeGame({ size = 4, states = [0] } = {}) {
     version: 0,
     joins: 0,
     _rex_bo1_cmd_char(code) { if (code) line += String.fromCharCode(code); else { ran.push(line); line = ''; } },
+    typed() { const text = line; line = ''; return text; },
     _rex_bo1_progress_size: () => size,
     _rex_bo1_progress_put(i, v) { block[i] = v; },
     _rex_bo1_progress_get: (i) => block[i],
@@ -34,19 +35,135 @@ function fakeGame({ size = 4, states = [0] } = {}) {
 const forChecks = (n) => { let left = n; return () => (left -= 1) >= 0; };
 
 describe('Black Ops match start', () => {
-  it('starts the chosen Zombies map at once when alone, and leaves the menus to friends', async () => {
+  it('starts the chosen Zombies map at once when alone', async () => {
     const solo = params('mode=zm&match=host&map=zombie_moon&players=1');
     expect(solo).toEqual({ solo: true, map: 'zombie_moon' });
-    expect(params('mode=zm&match=host&map=mp_nuked;quit&players=1').map).toBe('zombie_theater');
-    expect(params('mode=zm&match=host&map=zombie_moon&players=2')).toBeNull();
+    expect(params('mode=zm&match=host&map=mp_nuked;quit&players=9')).toEqual({ zombies: true, kind: 'host', map: 'zombie_theater', players: 4 });
     expect(params('mode=zm&match=join&map=zombie_moon&players=1')).toBeNull();
+    expect(params('mode=zm&match=join&map=zombie_moon')).toBeNull();
     const game = fakeGame();
     await runMatch(game, solo, { sleep: async () => {} });
     expect(game.ran).toEqual(['map zombie_moon']);
     expect(game.version).toBe(0);
   });
 
-  it('drops anything that is not a plain name and keeps to 18 players', () => {
+  function fakeRoom(steps) {
+    let at = 0;
+    let frames = 0;
+    const game = fakeGame();
+    const now = () => steps[Math.min(at, steps.length - 1)];
+    return Object.assign(game, {
+      _rex_bo1_client_state: () => now().state ?? 10,
+      _rex_bo1_in_menus: () => now().menus ?? 1,
+      _rex_bo1_party_count: () => now().party ?? 0,
+      _rex_webgpu_presented_frames: () => frames,
+      next: () => { at += 1; frames += now().frames ?? 60; },
+    });
+  }
+  const stretch = (checks, step) => Array.from({ length: checks }, () => step);
+  async function playRoom(query, steps) {
+    const game = fakeRoom(steps);
+    const said = [];
+    let left = steps.length;
+    await runMatch(game, params(`mode=zm&players=2&${query}`), {
+      say: (text) => said.push(text), sleep: async () => { left -= 1; game.next(); }, running: () => left > 0,
+    });
+    return { game, said };
+  }
+
+  it('hosts Zombies co-op: opens the room in the menus, waits for everyone, then starts', async () => {
+    const { game, said } = await playRoom('match=host&map=zombie_pentagon', [
+      ...stretch(5, { state: 0, menus: 0 }), ...stretch(4, {}), ...stretch(3, { party: 1 }), { party: 2 },
+      ...stretch(3, { state: 6, menus: 0, party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }),
+    ]);
+    expect(said).toEqual([
+      'waiting for friends: 1 of 2 players', 'waiting for friends: 2 of 2 players',
+      'starting with 2 of 2 players', 'in the game',
+    ]);
+    expect(game.ran).toContain('set ui_mapname zombie_pentagon');
+    expect(game.ran.indexOf('xpartygo')).toBeGreaterThan(game.ran.indexOf('xstartpartyhost'));
+    expect(game.ran.some((line) => line.startsWith('map '))).toBe(false);
+    expect(game.joins).toBe(0);
+  });
+
+  it('sends nothing to the game before the Zombies menus are up', async () => {
+    const { game } = await playRoom('match=host', [...stretch(9, { state: 0, menus: 0 }), ...stretch(2, {})]);
+    expect(game.ran).toEqual([]);
+  });
+
+  it('joins Zombies co-op, searches again until the host is there and after the host leaves', async () => {
+    const { game, said } = await playRoom('match=join', [
+      ...stretch(30, {}), ...stretch(3, { party: 2 }), ...stretch(4, { state: 10, menus: 0, party: 2 }), ...stretch(40, {}),
+    ]);
+    expect(said.slice(0, 5)).toEqual([
+      'looking for the host', 'no open game yet. If your friends are already playing, you join their next game', 'in the room, waiting for the host to start',
+      'in the game', 'the game is over, waiting for the host',
+    ]);
+    expect(said[5]).toBe('looking for the host');
+    expect(game.joins).toBeGreaterThan(2);
+    expect(game.ran).not.toContain('xpartygo');
+  });
+
+  it('starts the next Zombies game from the same room, without the friends who left', async () => {
+    const steps = [
+      ...stretch(5, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }),
+      ...stretch(45, { party: 1 }), ...stretch(3, { state: 10, menus: 0, party: 1 }),
+    ];
+    const host = await playRoom('match=host', steps);
+    expect(host.said).toContain('starting with 1 of 2 players');
+    expect(host.game.ran.filter((line) => line === 'xstartpartyhost')).toHaveLength(1);
+    expect(host.game.ran.filter((line) => line === 'xpartygo')).toHaveLength(2);
+    expect(host.game.ran.lastIndexOf('set cl_timeout 600')).toBeGreaterThan(host.game.ran.indexOf('set cl_timeout 60'));
+
+    const guest = await playRoom('match=join', steps);
+    expect(guest.game.ran.filter((line) => line === 'xsignin')).toHaveLength(1);
+    expect(guest.game.joins).toBe(0);
+  });
+
+  it('waits out long stalls on a first visit before it shortens the timeouts', async () => {
+    const playing = { state: 10, menus: 0, party: 2 };
+    const lobby = stretch(5, { party: 2 });
+    const stalled = await playRoom('match=join', [...lobby, ...Array.from({ length: 9 }, () => [...stretch(12, playing), { ...playing, frames: 0 }]).flat()]);
+    expect(stalled.game.ran).toContain('set cl_timeout 60');
+    expect(stalled.game.ran).not.toContain('set cl_timeout 15');
+    const smooth = await playRoom('match=join', [...lobby, ...stretch(60, playing)]);
+    expect(smooth.game.ran.filter((line) => line === 'set cl_timeout 15')).toHaveLength(1);
+  });
+
+  it('shows why the Zombies game stopped, leaves the notice and looks for the host again', async () => {
+    const steps = [
+      ...stretch(5, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }),
+      ...stretch(12, { state: 0, menus: 0 }), ...stretch(40, {}),
+    ];
+    const game = fakeRoom(steps);
+    let text = 'Server Disconnected';
+    let left = steps.length;
+    const said = [];
+    Object.assign(game, {
+      _rex_bo1_dvar_query: () => {
+        const asked = game.typed();
+        return asked === 'com_errorMessage' && left < 52 ? text.length : 0;
+      },
+      _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+    });
+    await runMatch(game, params('mode=zm&match=join&players=2'), {
+      say: (line) => said.push(line),
+      sleep: async () => { left -= 1; game.next(); if (game.ran.includes('set com_errorMessage ""')) text = ''; },
+      running: () => left > 0,
+    });
+    expect(said).toContain('Server Disconnected. Going back to the menus');
+    expect(said.lastIndexOf('looking for the host')).toBeGreaterThan(said.indexOf('Server Disconnected. Going back to the menus'));
+    expect(game.ran.filter((line) => line === 'set com_errorMessage ""')).toHaveLength(1);
+    expect(game.joins).toBeGreaterThan(0);
+  });
+
+  it('says so when the Zombies map does not start', async () => {
+    const { said } = await playRoom('match=host', [...stretch(4, {}), ...stretch(320, { party: 2 })]);
+    expect(said).toContain('the map did not start. Reload the page to try again');
+  });
+
+  it('reads known matches, drops anything that is not a plain name and keeps to 18 players', () => {
+    expect(params('mode=zm&match=classes')).toBeNull();
     expect(params('mode=mp')).toBeNull();
     expect(params('mode=mp&match=host&map=mp_nuked;quit&gametype=dom&bots=99&players=2&bot_difficulty=god'))
       .toEqual({ kind: 'host', map: 'mp_nuked', gametype: 'dom', difficulty: 'normal', bots: 16, players: 2 });
@@ -96,6 +213,19 @@ describe('Black Ops match start', () => {
     await runMatch(joined, params('mode=mp&match=join'), { ...options, say: (text) => said.push(text), running: forChecks(7) });
     expect(joined.joins).toBe(2);
     expect(said).toEqual(['looking for the host', 'in the match', 'looking for the next match']);
+  });
+
+  it('gives a stalled first Multiplayer frame a minute, then notices a lost host sooner', async () => {
+    const options = { progress: await openProgress({ storage: memoryStorage() }), sleep: async () => {}, running: forChecks(14) };
+    const stalled = Object.assign(fakeGame({ states: [10] }), { _rex_webgpu_presented_frames: () => 40 });
+    await runMatch(stalled, params('mode=mp&match=join'), options);
+    expect(stalled.ran).toContain('set cl_timeout 60');
+    expect(stalled.ran).not.toContain('set cl_timeout 10');
+
+    let drawn = 0;
+    const smooth = Object.assign(fakeGame({ states: [10] }), { _rex_webgpu_presented_frames: () => (drawn += 90) });
+    await runMatch(smooth, params('mode=mp&match=join'), { ...options, running: forChecks(14) });
+    expect(smooth.ran.filter((line) => line === 'set cl_timeout 10')).toHaveLength(1);
   });
 
   it('starts the next match after a break, but leaves a slow first load alone', async () => {
@@ -149,7 +279,9 @@ describe('Black Ops match start', () => {
     const match = params('mode=mp&match=host');
     expect(supportsMatches({}, match)).toBe(false);
     expect(supportsMatches(fakeGame(), match)).toBe(true);
-    expect(supportsMatches({ _rex_bo1_cmd_char() {} }, params('mode=zm&match=host&players=1'))).toBe(true);
+    const older = { _rex_bo1_cmd_char() {} };
+    expect(supportsMatches(older, params('mode=zm&match=host&players=1'))).toBe(true);
+    expect(supportsMatches(older, params('mode=zm&match=host&players=2'))).toBe(false);
   });
 
   function fakeAccount() {

@@ -739,8 +739,8 @@ The proxies in front of the API keep their own settings.
    (`/launch`) and opens the game.
 
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
-link sees the host's match and one Play button. Zombies starts on the chosen map when the
-player is alone; with friends it still uses the game's own menus.
+link sees the host's match and one Play button. Zombies starts on the chosen map at once when the
+player is alone. With friends it opens a co-op room and starts when everyone who was in the lobby is in.
 
 Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
 
@@ -761,6 +761,11 @@ menus:
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
+
+Zombies co-op uses the same page code with the game's own System Link lobby, because a running Zombies game cannot be
+joined. The lobby outlives a finished game, so the next one starts 15 seconds later with whoever is still there. After
+4 minutes the host starts without anyone missing. Until frames flow steadily the game waits 60 seconds before it drops a
+silent connection, since the first frame of a map can take over 20 seconds.
 
 Between matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and deaths, XP, unlocks and
 the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
