@@ -28,8 +28,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 12px;
-  flex-shrink: 0;
+  position: relative;
+  pointer-events: none;
 }
 
 .kids-brand {
@@ -45,23 +45,19 @@
 
 .kids-title {
   margin: 0;
-  font-size: clamp(20px, 2.5vw, 28px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 253, 247, 0.85);
+  font-size: clamp(16px, 2vw, 21px);
   font-weight: 800;
-  line-height: 1.05;
-  letter-spacing: -0.02em;
-}
-
-.kids-sub {
-  margin: 2px 0 0;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #75685C;
+  line-height: 1;
 }
 
 .kids-actions {
   display: flex;
   align-items: center;
   gap: 10px;
+  pointer-events: auto;
 }
 
 .kids-pill {
@@ -74,7 +70,10 @@
   color: #3B322B;
   border: 2px solid #D8C7AC;
   box-shadow: 0 3px 0 #D8C7AC;
-  font: 700 13.5px/1 inherit;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
 }
@@ -103,7 +102,10 @@
   border: 2px solid #D8C7AC;
   box-shadow: 0 3px 0 #D8C7AC;
   color: #3B322B;
-  font: 700 13.5px/1 inherit;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
   cursor: pointer;
 }
 
@@ -122,9 +124,11 @@
 }
 
 .kids-notice {
-  max-width: 960px;
-  width: 100%;
-  margin: 0 auto 10px;
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 10px 0;
+  pointer-events: none;
   padding: 10px 14px;
   border-radius: 14px;
   background: #FFFDF7;
@@ -132,125 +136,6 @@
   font-size: 13.5px;
   font-weight: 700;
   color: #75685C;
-}
-
-.kids-shelf {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 4px 2px 14px;
-}
-
-.kids-grid {
-  list-style: none;
-  margin: 0 auto;
-  padding: 0;
-  max-width: 1180px;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 16px;
-}
-
-.kids-card {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  padding: 12px 12px 15px;
-  border-radius: 26px;
-  background: #FFFDF7;
-  border: 2.5px solid #D8C7AC;
-  box-shadow: 0 6px 0 #D8C7AC, 0 12px 24px rgba(59, 50, 43, 0.06);
-  color: #3B322B;
-  cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
-}
-
-.kids-card:active {
-  transform: translateY(4px);
-  box-shadow: 0 2px 0 #D8C7AC;
-}
-
-.kids-card-art {
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  border-radius: 18px;
-  overflow: hidden;
-  display: block;
-  margin-bottom: 10px;
-  border: 1.5px solid rgba(59, 50, 43, 0.08);
-}
-
-.kids-card-art img,
-.kids-card-art svg {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.kids-card-title {
-  font-size: 18px;
-  font-weight: 800;
-  padding: 0 4px;
-}
-
-.kids-card-desc {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #75685C;
-  padding: 4px 4px 0;
-  line-height: 1.35;
-}
-
-.kids-empty {
-  max-width: 520px;
-  margin: 40px auto;
-  padding: 26px 24px;
-  text-align: center;
-  border-radius: 26px;
-  background: #FFFDF7;
-  border: 2.5px solid #D8C7AC;
-}
-
-.kids-empty h2 {
-  margin: 0 0 8px;
-  font-size: 20px;
-}
-
-.kids-empty p {
-  margin: 0;
-  font-size: 14px;
-  color: #75685C;
-  line-height: 1.5;
-}
-
-.kids-fridge-strip {
-  max-width: 1180px;
-  margin: 22px auto 0;
-  padding: 14px 18px;
-  border-radius: 22px;
-  background: rgba(255, 253, 247, 0.8);
-  border: 2px solid #D8C7AC;
-}
-
-.kids-fridge-strip h2 {
-  margin: 0 0 10px;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #75685C;
-}
-
-.kids-fridge-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 /* ACTIVE GAME STAGE */

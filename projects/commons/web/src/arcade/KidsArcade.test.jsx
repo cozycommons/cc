@@ -1,5 +1,5 @@
 import React from 'react';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import KidsArcade from './KidsArcade.jsx';
@@ -94,6 +94,44 @@ describe('KidsArcade', () => {
     expect(screen.getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
   });
 
+  it('gives toddler games a place in the meadow and puts the others on the train', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const train = await screen.findByRole('list', {name: 'Game train'});
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    expect(within(train).queryByRole('button', {name: 'Play Bath Time'})).toBeNull();
+    expect(within(train).getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
+  });
+
+  it('shows games without waiting for Cozy Fridge', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+  });
+
+  it('shows the last known games before the server answers', async () => {
+    const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    unmount();
+    fetch.mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(screen.getByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    expect(screen.queryByText(/Halo/)).toBeNull();
+  });
+
+  it('gives signed-out visitors a playable meadow, a way in, and no remembered games', async () => {
+    localStorage.setItem('arcade.kids.catalog.v1', JSON.stringify([shared.bundle.games[4]]));
+    shared.session = null;
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByText(/hold Parents to sign in/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Barn'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
+    expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+  });
+
   it('launches Flash Kids games in the isolated /arcade/frame player', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Silly Head'}));
@@ -114,7 +152,7 @@ describe('KidsArcade', () => {
   it.each([
     ['toddler', ['Play Bath Time']],
     ['older', ['Play Bubble Meadow', 'Play Silly Head']],
-    ['all', ['Play Bubble Meadow', 'Play Silly Head', 'Play Bath Time']],
+    ['all', ['Play Bath Time', 'Play Bubble Meadow', 'Play Silly Head']],
   ])('shows only the games that fit the %s age setting', async (preset, names) => {
     shared.profile.kids.preset = preset;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
