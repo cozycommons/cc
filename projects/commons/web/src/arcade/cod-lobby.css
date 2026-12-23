@@ -165,6 +165,7 @@
 }
 .cod-lobby-page .arcade-sign-in :is(p, .arcade-sign-in-note) { color: var(--cod-soft); }
 .cod-lobby-page .arcade-sign-in .arcade-sign-in-note a { color: var(--cod-accent); }
+.cod-lobby-page .halo-card p a { color: var(--cod-accent); text-decoration: underline; }
 .cod-lobby-page .arcade-sign-in .arcade-sign-in-button,
 .cod-lobby-page .arcade-sign-in .arcade-sign-in-button:hover {
   border-color: var(--cod-accent);
