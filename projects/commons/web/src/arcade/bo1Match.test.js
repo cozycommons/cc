@@ -11,7 +11,7 @@ function memoryStorage() {
 }
 
 function fakeGame({ size = 4, states = [0] } = {}) {
-  const block = new Array(size).fill(0);
+  const block = Array.from({ length: size }, () => 0);
   const ran = [];
   let line = '';
   return {
