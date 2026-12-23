@@ -735,6 +735,10 @@ menus:
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
+Between matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and deaths, XP, unlocks and
+the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
+the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
+
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
@@ -749,6 +753,10 @@ attachment, where the game removes both. If the save changed since the page read
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
 would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
+
+`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
+must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes `progress.mjs` alone must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's

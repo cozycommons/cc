@@ -4,6 +4,8 @@ const OFFSETS = {
   points: [288072, 32], spent: [288328, 32], prestige: [296360, 32], xp: [296424, 32],
   streak1: [7117, 8], streak2: [7125, 8], streak3: [7133, 8],
   'item29.owned': [89995, 1], 'weapon29.attachment4': [306168, 1], anyElbit: [297517, 1],
+  kills: [290824, 32], deaths: [288360, 32], wins: [297384, 32], losses: [292264, 32], ties: [296872, 32],
+  matchStreak: [288, 16], matchGun: [881, 8], matchGunKills: [889, 16],
 };
 const CLASS_FIELDS = [[0, 98], [8, 188], [40, 97], [112, 63], [248, 67], [256, 150], [264, 164], [272, 178]];
 const GUNS = [[15, 1], [49, 3], [35, 1], [37, 53], [42, 4]];
@@ -21,7 +23,7 @@ export function stat(bytes, name) {
   return value;
 }
 
-export function savedGame({ xp = 0, points = 0, prestige = 0, proReady = 0 } = {}) {
+export function savedGame({ proReady = 0, ...stats } = {}) {
   const bytes = new Uint8Array(39272);
   bytes[7] = 104;
   for (const start of [5708, 7141]) {
@@ -31,9 +33,7 @@ export function savedGame({ xp = 0, points = 0, prestige = 0, proReady = 0 } = {
     });
   }
   [193, 194, 203].forEach((id, i) => write(bytes, 7117 + i * 8, 8, id));
-  write(bytes, ...OFFSETS.xp, xp);
-  write(bytes, ...OFFSETS.points, points);
-  write(bytes, ...OFFSETS.prestige, prestige);
+  for (const [name, value] of Object.entries(stats)) write(bytes, ...OFFSETS[name], value);
   if (proReady) write(bytes, 70532 + proReady * 671, 3, 7);
   return { 'save/progress.bin': btoa(String.fromCharCode(...bytes.subarray(0, 20000)) + String.fromCharCode(...bytes.subarray(20000))) };
 }
