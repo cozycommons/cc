@@ -1,15 +1,16 @@
+import { DEFAULT_CS, readCs } from '../../../backend/arcade/game_web/cozy-cs-sens.mjs';
+
 export const MOUSE_KEY = 'cozy_arcade_mouse_v1';
-export const DEFAULT_SENSITIVITY = 1;
+export const DEFAULT_SENSITIVITY = DEFAULT_CS;
 export const ACCOUNT_PATH = 'web-profiles/shooters';
 const ACCOUNT_FILE = 'save/mouse.json';
 export const MOUSE_GAMES = new Set();
 
-const RANGES = { sensitivity: [0.05, 10], dpi: [100, 32000] };
+const readDpi = (text) => (Number(text) >= 100 && Number(text) <= 32000 ? Number(text) : null);
 
 export function mouseNumber(field, text) {
-  const value = Number(String(text ?? '').trim().replace(',', '.'));
-  const [min, max] = RANGES[field];
-  return value >= min && value <= max ? value : null;
+  const value = String(text ?? '').trim().replace(',', '.');
+  return field === 'dpi' ? readDpi(value) : readCs(value);
 }
 
 const clean = (saved) => ({ sensitivity: mouseNumber('sensitivity', saved?.sensitivity), dpi: mouseNumber('dpi', saved?.dpi) });

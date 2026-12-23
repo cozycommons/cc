@@ -813,6 +813,25 @@ This needs a `bo1mp` build with the exports that `supportsMatches` checks. With 
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
+## Mouse sensitivity
+
+Every shooter uses Counter-Strike's numbers: at 1.0, one raw mouse count turns the view 0.022 degrees from the hip. The
+lobbies share one setting (`MouseSetting.jsx`, `mouse.js`). It is kept in the browser and, through
+`web-profiles/shooters`, on the player's account, and it goes to the game as `cs_sens` (0.05 to 10). A lobby only shows and
+sends it once its game is in `MOUSE_GAMES`, so add a game there after the version that reads `cs_sens` is live.
+
+The game page reads it through the shared helper, served beside `cozy-match.mjs`:
+
+```js
+const { createCsSens, createCarry } = await import(new URL('cozy-cs-sens.mjs', document.baseURI));
+const sens = createCsSens({ game: 'mw2', before: { value: old.mouseSensitivity, usual: 1, scale: 5 } });
+applyToEngine(sens.get() / 5);         // each game converts to its own unit
+applyToEngine(sens.set(slider.value) / 5); // the page's slider, or a change in the game's own menu
+```
+
+A change made in the game stays until the lobby sends a different number. `before` moves a game's older setting over and
+can go once players have moved. `createCarry` is only for an engine that takes whole counts.
+
 ## Match results and the player profile
 
 Any shooter can save its matches to the player's account. `backend/arcade/matches.py` holds the format, the routes and
