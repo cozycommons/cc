@@ -1,3 +1,5 @@
+import { matchResult } from './progress.mjs';
+
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
@@ -196,6 +198,7 @@ export function supportsMatches(game, match) {
 }
 
 const NO_PANEL = { open() {}, show() {}, close() {}, skipped: () => false };
+const NO_RESULTS = { start: () => null };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
 function commandRunner(game) {
@@ -321,7 +324,7 @@ async function runZombiesRoom(game, match, { say, sleep, running }) {
   }
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, say = () => {}, sleep = pause, running = () => true }) {
   const run = commandRunner(game);
   if (match.solo) {
     run(`map ${match.map}`);
@@ -369,6 +372,12 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, say = 
   let playing = false;
   let resting = false;
   let before = null;
+  let result = null;
+  const report = () => {
+    after.show(before, latest);
+    const facts = before && latest ? matchResult(before, latest) : null;
+    if (facts) result?.end(facts);
+  };
   let idle = 0;
   let checks = 0;
   while (running()) {
@@ -385,6 +394,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, say = 
       if (state >= IN_MATCH && !playing) {
         playing = true;
         before = latest;
+        result = results.start();
         steady = 0;
         run('set cl_timeout 60');
         say('in the match');
@@ -398,10 +408,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, say = 
     }
     if (playing && !resting) {
       resting = true;
-      after.show(before, latest);
+      report();
       after.open(match.kind === 'host' ? (NEXT_MATCH_CHECKS * CHECK_MS) / 1000 : null);
     } else if (resting && saved) {
-      after.show(before, latest);
+      report();
     }
     if (match.kind === 'join') {
       if (game._rex_bo1_join_searching()) continue;

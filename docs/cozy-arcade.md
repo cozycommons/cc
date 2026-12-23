@@ -797,6 +797,14 @@ This needs a `bo1mp` build with the exports that `supportsMatches` checks. With 
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
+`bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
+translate while you play. The page fetches the pack once per `shaderPackVersion` and starts without it after 12 seconds.
+The engine checks every entry and skips the ones it cannot use. Packs come from the player's game files, so they stay in
+Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+
+Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
+if the game writes its numbers late. A match that ended before anyone scored is not saved.
+
 ## Match results and the player profile
 
 Any shooter can save its matches to the player's account. `backend/arcade/matches.py` holds the format, the routes and

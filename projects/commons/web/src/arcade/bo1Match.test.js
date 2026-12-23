@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   botTeams, hostCommands, matchFromParams, openProgress, readProgress, runMatch, supportsMatches, writeProgress,
 } from '../../../backend/arcade/bo1_web/match.mjs';
+import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
+import { savedGame } from './bo1SavedGame.fixture.js';
 
 const params = (text) => matchFromParams(new URLSearchParams(text));
 
@@ -273,6 +275,25 @@ describe('Black Ops match start', () => {
     const waiting = fakePanel();
     await runMatch(guest, params('mode=mp&match=join'), { progress: await openProgress({ storage: memoryStorage() }), after: waiting, sleep: async () => {}, running: forChecks(8) });
     expect(waiting.seen).toEqual([['close'], ['show', [0], [0]], ['open', null]]);
+  });
+
+  it('saves each match once, and again when the game saves its numbers late', async () => {
+    const start = [...savedBytes(savedGame({ kills: 4, deaths: 3, wins: 2, xp: 100 }))];
+    const end = [...savedBytes(savedGame({ kills: 9, deaths: 5, wins: 3, xp: 700, matchStreak: 3 }))];
+    const game = fakeGame({ size: start.length, states: [10, 0, 0, 10, 0] });
+    game.block.splice(0, start.length, ...start);
+    const ends = [];
+    const results = { start: vi.fn(() => { const id = results.start.mock.calls.length; return { end: (facts) => ends.push([id, facts]) }; }) };
+    const after = fakePanel();
+    let check = 0;
+    const running = () => {
+      check += 1;
+      if (check === 3) { game.block.splice(0, end.length, ...end); game.version += 1; after.skip = true; }
+      return check <= 5;
+    };
+    await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage: memoryStorage() }), after, results, sleep: async () => {}, running });
+    expect(results.start).toHaveBeenCalledTimes(2);
+    expect(ends).toEqual([[1, { result: 'won', kills: 5, deaths: 2, extras: { streak: 3, xp: 600 } }]]);
   });
 
   it('knows an older copy of the game cannot do this', () => {
