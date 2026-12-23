@@ -463,12 +463,25 @@ def test_rooms_on_another_engine_are_marked_until_their_host_relaunches(openbf):
     assert compatible(played)
 
 
-def test_rooms_stay_open_while_the_package_store_is_down(openbf):
-    def down():
-        raise RuntimeError("storage is down")
-
+def test_room_requests_never_wait_for_the_package_store(openbf, monkeypatch):
     env = openbf()
-    env.client.app.state.arcade_packages = SimpleNamespace(current=down)
+    packages = env.client.app.state.arcade_packages = PackageStore(Client())
+    packages.publish(web_bundle_package_bytes(game_id="openbf", extra_assets={
+        "web/openbf/pkg/game_bg.wasm": (b"\x00asm", "application/wasm"),
+    }), "admin")
     code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
-    assert env.client.post(f"/arcade/openbf/rooms/{code}/launch").json()["compatible"] is True
-    assert env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").status_code == 200
+    path = f"/arcade/openbf/rooms/{code}"
+    assert env.client.post(f"{path}/launch").json()["compatible"] is True
+    engine = env.hub.rooms[code].engine
+    assert engine
+
+    waits = []
+    for slow in ("active_digest", "version", "current"):
+        monkeypatch.setattr(packages, slow, lambda *_: waits.append(1))
+    packages.active = "f" * 64
+    assert env.as_user("bob").get(path).json()["compatible"] is True
+    assert env.client.post(f"{path}/ready", json={"ready": True}).status_code == 200
+    assert env.client.post(f"{path}/leave").json()["left"] is True
+    assert env.as_user("alice").post(f"{path}/launch").status_code == 200
+    assert env.hub.rooms[code].engine == engine
+    assert waits == []

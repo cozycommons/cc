@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import math
 import os
 import re
@@ -39,7 +38,6 @@ RELAY_TICKET_TTL_SECONDS = 6 * 3600
 ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
 RELAY_TICKET_RE = re.compile(r"^or\.[A-Za-z0-9_-]{16,400}\.[A-Za-z0-9_-]{22}$")
-logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class OpenbfMap:
@@ -528,16 +526,13 @@ def openbf_hub(conn: HTTPConnection) -> OpenbfRoomHub:
     return existing if existing is not None else _SHARED_HUB
 
 
-def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(openbf_hub)) -> None:
+async def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(openbf_hub)) -> None:
+    # Only a package this process already holds: PackageStore.current() can lock, query or download, and rooms must
+    # not wait for that. POST /arcade/sessions loads the active one just before each /launch.
     packages = getattr(conn.app.state, "arcade_packages", None)
-    if packages is None or not hub.rooms:
-        return
-    try:
-        bundle = packages.current()
-    except Exception:  # Rooms live in memory and keep working while Storage is down.
-        logger.warning("Could not read the active Battlefront engine", exc_info=True)
-        return
-    hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file") if bundle else None
+    bundle = packages.loaded.get(packages.active) if packages else None
+    if bundle:
+        hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file")
 
 
 def room_store(conn: HTTPConnection) -> Store:
