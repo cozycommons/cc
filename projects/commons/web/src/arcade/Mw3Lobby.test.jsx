@@ -29,10 +29,12 @@ function makeRoom(isHost) {
 let calls;
 let rooms;
 let profile;
+let recent;
 function serve(room) {
   calls = [];
   rooms = [];
   profile = { rev: 0, files: {} };
+  recent = [];
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = url.replace('https://api.example.test/arcade/', '');
     calls.push([method, path, body && JSON.parse(body)]);
@@ -45,6 +47,7 @@ function serve(room) {
       profile = { rev: profile.rev + 1, files: sent.files };
       return Response.json(profile);
     }
+    if (path === 'matches?game=mw2') return Response.json({ recent, best_by_map: [] });
     if (path === 'sessions') return Response.json(LAUNCH);
     if (path.startsWith('mw3/')) return room ? Response.json(room) : Response.json({ detail: 'Modern Warfare 3 room not found or closed.' }, { status: 404 });
     return Response.json({});
@@ -73,6 +76,30 @@ async function launched(isHost) {
 
 describe('Mw3Lobby', () => {
   beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+  it('shows how the last match went', async () => {
+    serve(null);
+    recent = [
+      { id: 'm-2', result: 'won', map_label: 'Dome', mode_label: 'Team Deathmatch', score: 1200, kills: 12, deaths: 0, extras: { streak: 5, xp: 1700 } },
+      { id: 'm-1', result: 'lost', map_label: 'Seatown', mode_label: 'Free-for-all', score: 100, kills: 1, deaths: 9, extras: {} },
+    ];
+    open('/arcade/mw3');
+    const card = await screen.findByRole('region', { name: 'Last match' });
+    expect(card).toHaveTextContent('Last match: Victory');
+    expect(card).toHaveTextContent('Dome · Team Deathmatch');
+    expect(card).toHaveTextContent('Kills / deaths12 / 0Score1,200Best streak5XP earned1,700');
+    expect(screen.getByRole('link', { name: 'All your matches' })).toHaveAttribute('href', '/arcade/profile');
+  });
+
+  it('calls an abandoned match unfinished', async () => {
+    serve(null);
+    recent = [{ id: 'm-1', result: null, map_label: 'Dome', mode_label: 'Free-for-all', score: 0, kills: 0, deaths: 2, extras: {} }];
+    open('/arcade/mw3');
+    const card = await screen.findByRole('region', { name: 'Last match' });
+    expect(card).toHaveTextContent('Last match: Not finished');
+    expect(card).toHaveTextContent('Kills / deaths0 / 2');
+    expect(card).not.toHaveTextContent('XP earned');
+  });
 
   it('goes from the chosen match straight into the game with one Play, and remembers the choice', async () => {
     serve(makeRoom(true));

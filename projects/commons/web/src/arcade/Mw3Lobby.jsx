@@ -53,6 +53,28 @@ export function buildMw3LaunchUrl(session, room, name = '') {
   return url.toString();
 }
 
+const OUTCOMES = { won: 'Victory', lost: 'Defeat', draw: 'Draw' };
+
+function LastMatch({ match }) {
+  const { score, kills, deaths, extras } = match;
+  const rows = [
+    ['Kills / deaths', kills == null || deaths == null ? null : `${kills} / ${deaths}`],
+    ['Score', score?.toLocaleString('en-US')],
+    ['Best streak', extras.streak],
+    ['XP earned', extras.xp?.toLocaleString('en-US')],
+  ].filter(([, value]) => value != null);
+  return (
+    <section className="halo-card" aria-label="Last match">
+      <h2>Last match: {OUTCOMES[match.result] || 'Not finished'}</h2>
+      <p>{match.map_label} · {match.mode_label}</p>
+      <ul className="cod-list">
+        {rows.map(([label, value]) => <li key={label} className="cod-row"><span>{label}</span><strong>{value}</strong></li>)}
+      </ul>
+      <p><Link to="/arcade/profile">All your matches</Link></p>
+    </section>
+  );
+}
+
 function fitSettings(meta, saved) {
   const { map, mode, bots, bot_skill: skill } = { ...DEFAULT_SETTINGS, ...saved };
   return {
@@ -75,6 +97,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
+  const [lastMatch, setLastMatch] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -103,6 +126,13 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
     const id = code ? null : setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
+
+  useEffect(() => {
+    if (!session) return undefined;
+    let cancelled = false;
+    request('matches?game=mw2').then(({ recent = [] }) => { if (!cancelled) setLastMatch(recent[0] || null); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [session, request]);
 
   useEffect(() => {
     setRoom(null);
@@ -278,6 +308,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
                   />
                 )}
               </PartyPanel>
+              {lastMatch && <LastMatch match={lastMatch} />}
             </TabsPanel>
 
             <TabsPanel value="loadout" className="halo-grid">
