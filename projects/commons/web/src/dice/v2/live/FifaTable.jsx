@@ -186,16 +186,22 @@ export default function FifaTable({ roster, names, avatars, play, disabled, moti
         >
           Goal<em>+1</em>
         </button>
-      </div>
-      <div className="dv-foot2">
-        <button type="button" className="dv-sub-btn dv-swap-btn" disabled={disabled} onClick={swap}>
-          <ArrowUpDown size={16} aria-hidden="true" />
-          {names[otherDefenderId]} kicked
+        <button
+          type="button"
+          className="dv-pt dv-pt-swap"
+          style={kickRight ? { right: 0 } : { left: 0 }}
+          disabled={disabled}
+          onClick={swap}
+        >
+          <span>
+            <ArrowUpDown size={14} aria-hidden="true" /> {names[otherDefenderId]}
+          </span>
+          <em>kicked</em>
         </button>
-        <button type="button" className="dv-sub-btn" disabled={disabled} onClick={() => finishRecord('no_catch', {}, 'none')}>
-          No catch
-        </button>
       </div>
+      <button type="button" className="dv-sub-btn dv-no-catch" disabled={disabled} onClick={() => finishRecord('no_catch', {}, 'none')}>
+        No catch
+      </button>
     </div>
   );
 }

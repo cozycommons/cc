@@ -111,7 +111,7 @@ export default function PlayRail({
     if (!motion || typeof track.animate !== 'function') return;
     track.getAnimations?.().forEach((a) => a.cancel());
 
-    const cardWidth = 114;
+    const cardWidth = (track.querySelector('.dv-card, .dv-slot')?.offsetWidth || 106) + 8;
     if (added) {
       const latestEl = track.querySelector('[data-latest="true"]');
       const latestPlay = plays[plays.length - 1];

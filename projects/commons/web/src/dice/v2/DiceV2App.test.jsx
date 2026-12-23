@@ -120,6 +120,21 @@ describe('Dice live referee', () => {
       expect(lastPlay()).toBe('Riley scored');
     });
 
+    it('numbers the thrower faces in throwing order from whoever is up', () => {
+      const badges = () => Object.fromEntries(
+        within(screen.getByRole('group', { name: 'Thrower' }))
+          .getAllByRole('button')
+          .map((button) => [button.getAttribute('aria-label'), button.textContent]),
+      );
+      expect(badges()).toEqual({ Alex: '1', Sam: '2', Jordan: '3', Riley: '4' });
+      tap('Point +1');
+      expect(badges()).toEqual({ Alex: '4', Sam: '1', Jordan: '2', Riley: '3' });
+      tap('Riley');
+      expect(badges()).toEqual({ Alex: '4', Sam: '3', Jordan: '2', Riley: '1' });
+      fireEvent.keyDown(window, { key: '2' });
+      expect(pad().getByRole('heading', { name: 'Jordan threw' })).toBeTruthy();
+    });
+
     it('keeps the next slot when the same thrower takes an extra toss', () => {
       tap('Miss');
       tap('Alex');

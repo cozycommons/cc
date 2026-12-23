@@ -46,7 +46,7 @@ export default function ScoringPad({
       {heading && (
         <h2 className={showHeading ? 'dv-pad-heading' : 'dv-sr'}>{heading}</h2>
       )}
-      <div className="dv-spec3">
+      <div className="dv-spec2">
         <button
           type="button"
           className="dv-spec-btn"
@@ -64,15 +64,6 @@ export default function ScoringPad({
           onClick={() => onRecord({ outcome: 'sink' })}
         >
           Sink +1
-        </button>
-        <button
-          type="button"
-          className="dv-spec-btn"
-          data-now={isCurrent('invalid') || undefined}
-          disabled={disabled}
-          onClick={onShortLow}
-        >
-          Short / low
         </button>
       </div>
 
@@ -96,7 +87,7 @@ export default function ScoringPad({
         ))}
       </div>
 
-      <div className="dv-prim3">
+      <div className="dv-prim4">
         <button
           type="button"
           className="dv-prim-btn dv-prim-point"
@@ -123,6 +114,15 @@ export default function ScoringPad({
           onClick={() => onRecord({ outcome: 'miss' })}
         >
           Miss
+        </button>
+        <button
+          type="button"
+          className="dv-prim-btn dv-prim-short"
+          data-now={isCurrent('invalid') || undefined}
+          disabled={disabled}
+          onClick={onShortLow}
+        >
+          Short / low
         </button>
       </div>
     </div>

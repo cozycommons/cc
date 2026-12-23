@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronRight, RotateCcw, X } from 'lucide-react';
+import { ChevronRight, MoreHorizontal, RotateCcw, X } from 'lucide-react';
 import { LiveBoard } from '../components/Board.jsx';
 import {
   ErrorBanner,
@@ -16,6 +16,8 @@ import RoofConfirmation from './RoofConfirmation.jsx';
 import FifaTable from './FifaTable.jsx';
 import ScoringPad from './ScoringPad.jsx';
 import ThrowArc from './ThrowArc.jsx';
+import { nextTurn } from './nextTurn.js';
+import DiceBackBurst from './DiceBackBurst.jsx';
 
 import cozyLogo from './cozy.svg';
 import diceLogo from './dice.svg';
@@ -33,6 +35,21 @@ function readRoster(match) {
   const leftPlayers = match?.teams?.[leftTeam] || [];
   const rightPlayers = match?.teams?.[rightTeam] || [];
   return { leftTeam, rightTeam, leftPlayers, rightPlayers, all: [...leftPlayers, ...rightPlayers] };
+}
+
+function throwOrderFrom(roster, plays, retossedIds, firstId) {
+  const teamOrder = [roster.leftTeam, roster.rightTeam];
+  const teams = { [roster.leftTeam]: roster.leftPlayers, [roster.rightTeam]: roster.rightPlayers };
+  const checkpoint = plays.findLastIndex((play) => play.kind === 'score_checkpoint');
+  const simulated = plays.slice(checkpoint + 1).filter((play) => isThrow(play) && !retossedIds.has(play.id));
+  const order = firstId ? [firstId] : [];
+  while (order.length < roster.all.length) {
+    const last = order.at(-1);
+    if (last) simulated.push({ thrower_id: last, outcome: 'miss' });
+    const next = last ? nextTurn(teamOrder, teams, simulated).throwerId : null;
+    order.push(next && !order.includes(next) ? next : roster.all.find((id) => !order.includes(id)));
+  }
+  return order;
 }
 
 function formatClock(seconds) {
@@ -62,7 +79,7 @@ function Celebration({ winningTeam }) {
   );
 }
 
-function LiveHeader({ title, clockText, subtitle, statsOpen, onToggleStats }) {
+function LiveHeader({ title, clockText, subtitle, statsOpen, onToggleStats, moreOpen, onToggleMore }) {
   const navigate = useNavigate();
   return (
     <header className="dv-ref-header">
@@ -86,6 +103,17 @@ function LiveHeader({ title, clockText, subtitle, statsOpen, onToggleStats }) {
           onClick={onToggleStats}
         >
           <span>Stats</span>
+        </button>
+      )}
+      {onToggleMore && (
+        <button
+          type="button"
+          className="dv-stats-btn dv-dots-btn"
+          aria-label="More"
+          aria-expanded={moreOpen}
+          onClick={onToggleMore}
+        >
+          <span><MoreHorizontal size={18} aria-hidden="true" /></span>
         </button>
       )}
     </header>
@@ -211,6 +239,20 @@ export default function LiveRefereeView({ controller }) {
     setOfferingSave(false);
   }, [match?.version]);
 
+  const diceBackHint = Boolean(uiHints?.dice_back);
+  const prevDiceBackRef = useRef(diceBackHint);
+  const [burstKey, setBurstKey] = useState(null);
+  useEffect(() => {
+    const was = prevDiceBackRef.current;
+    prevDiceBackRef.current = diceBackHint;
+    if (diceBackHint && !was && motion) setBurstKey(latestPlayId || 'dice-back');
+  }, [diceBackHint, latestPlayId, motion]);
+  useEffect(() => {
+    if (!burstKey) return undefined;
+    const timer = window.setTimeout(() => setBurstKey(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [burstKey]);
+
   useEffect(() => {
     if (!lastToast) return undefined;
     const timer = window.setTimeout(clearToast, TOAST_MS);
@@ -248,13 +290,14 @@ export default function LiveRefereeView({ controller }) {
       const tag = event.target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const idx = ['1', '2', '3', '4'].indexOf(event.key);
-      if (idx !== -1 && roster.all[idx]) {
-        setThrowerId(roster.all[idx]);
+      const order = throwOrderFrom(roster, plays, new Set(uiHints?.retossed_event_ids || []), throwerId);
+      if (idx !== -1 && order[idx]) {
+        setThrowerId(order[idx]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sub, subOrigin, canScore, isReady, isCompleted, uiHints?.pending_retoss, roster.all]);
+  }, [sub, subOrigin, canScore, isReady, isCompleted, uiHints?.pending_retoss, uiHints?.retossed_event_ids, roster, plays, throwerId]);
 
   if (!match) {
     return (
@@ -373,30 +416,34 @@ export default function LiveRefereeView({ controller }) {
   const showVictory = !sub && (isReady || isCompleted);
   const showUpCard = canScore && !isReady && !isCompleted;
 
-  const renderThrowerTiles = (selectedId, onPick, disabledTiles) => (
-    <div className="dv-who4" role="group" aria-label="Thrower">
-      {roster.all.map((id, index) => {
-        const active = selectedId === id;
-        const team = roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam;
-        return (
-          <button
-            key={id}
-            type="button"
-            className="dv-ptile"
-            data-team={team}
-            aria-pressed={active}
-            disabled={disabledTiles}
-            onClick={() => onPick(id)}
-          >
-            <span className="dv-num" aria-hidden="true">{index + 1}</span>
-            {active && <span className="dv-upb" aria-hidden="true">UP</span>}
-            <PlayerAvatar id={id} name={fullNames[id] || names[id]} url={avatars[id]} size={32} />
-            <span className="dv-truncate">{names[id]}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  const renderThrowerDots = (selectedId, onPick, disabledDots) => {
+    const order = throwOrderFrom(roster, plays, retossedIds, selectedId);
+    const renderDot = (id) => {
+      const team = roster.leftPlayers.includes(id) ? roster.leftTeam : roster.rightTeam;
+      return (
+        <button
+          key={id}
+          type="button"
+          className="dv-fdot"
+          data-team={team}
+          aria-label={names[id]}
+          aria-pressed={selectedId === id}
+          disabled={disabledDots}
+          onClick={() => onPick(id)}
+        >
+          <PlayerAvatar id={id} name={fullNames[id] || names[id]} url={avatars[id]} size={40} />
+          <span className="dv-fdot-n" aria-hidden="true">{order.indexOf(id) + 1}</span>
+        </button>
+      );
+    };
+    return (
+      <div className="dv-dots" role="group" aria-label="Thrower">
+        {roster.leftPlayers.map(renderDot)}
+        <i className="dv-dots-sep" aria-hidden="true" />
+        {roster.rightPlayers.map(renderDot)}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -422,6 +469,8 @@ export default function LiveRefereeView({ controller }) {
         subtitle={isDemo ? 'Nothing here is saved' : `First to ${target}, win by ${winBy}, ${match.ranked ? 'ranked' : 'unranked'}`}
         statsOpen={sub === 'stats'}
         onToggleStats={() => toggleSub('stats')}
+        moreOpen={sub === 'more'}
+        onToggleMore={canManage ? () => toggleSub('more') : null}
       />
 
       <main className="dv-live-main">
@@ -437,6 +486,16 @@ export default function LiveRefereeView({ controller }) {
         />
 
         <ErrorBanner error={error} onRetry={actions.reload} />
+
+        <div className="dv-tl">
+          <span>{throwPlays.length ? `${throwPlays.length} ${throwPlays.length === 1 ? 'throw' : 'throws'} · swipe` : 'Throws show up here'}</span>
+          {canManage && (
+            <button type="button" className="dv-undo-btn" disabled={busy || !canUndo} onClick={runUndo}>
+              <RotateCcw size={15} aria-hidden="true" />
+              Undo
+            </button>
+          )}
+        </div>
 
         <PlayRail
           plays={plays}
@@ -465,17 +524,6 @@ export default function LiveRefereeView({ controller }) {
               {isReady && motion && <Celebration winningTeam={winningTeam} />}
               <div className="dv-win-hd">
                 <span className="dv-k">{isCompleted ? 'Final' : 'Winners'}</span>
-                {canManage && (
-                  <span className="dv-win-actions">
-                    <button type="button" className="dv-undo-btn" disabled={busy || !canUndo} onClick={runUndo}>
-                      <RotateCcw size={16} aria-hidden="true" />
-                      Undo
-                    </button>
-                    <button type="button" className="dv-more-btn" aria-expanded={sub === 'more'} onClick={() => toggleSub('more')}>
-                      More
-                    </button>
-                  </span>
-                )}
               </div>
 
               <div className="dv-champs">
@@ -548,7 +596,7 @@ export default function LiveRefereeView({ controller }) {
             <section className="dv-pane dv-pad-card" aria-label="Scoring">
               {canScore ? (
                 <>
-                  {renderThrowerTiles(throwerId, setThrowerId, busy || Boolean(pendingRetoss))}
+                  {renderThrowerDots(throwerId, setThrowerId, busy || Boolean(pendingRetoss))}
                   <ScoringPad
                     roster={roster}
                     names={names}
@@ -564,15 +612,6 @@ export default function LiveRefereeView({ controller }) {
                     }}
                     onRecord={recordPlay}
                   />
-                  <div className="dv-footbar">
-                    <button type="button" className="dv-undo-btn" disabled={busy || !canUndo} onClick={runUndo}>
-                      <RotateCcw size={16} aria-hidden="true" />
-                      Undo
-                    </button>
-                    <button type="button" className="dv-more-btn" aria-expanded={sub === 'more'} onClick={() => toggleSub('more')}>
-                      More
-                    </button>
-                  </div>
                 </>
               ) : (
                 <div className="dv-watch-box">
@@ -653,7 +692,7 @@ export default function LiveRefereeView({ controller }) {
 
           {sub === 'fix' && editingPlay && (
             <SubPane title={`Fix throw ${editThrowNumber || ''}`.trim()} onClose={closeAllSubs} motion={motion}>
-              {renderThrowerTiles(editThrowerId, setEditThrowerId, busy)}
+              {renderThrowerDots(editThrowerId, setEditThrowerId, busy)}
               <ScoringPad
                 roster={roster}
                 names={names}
@@ -834,6 +873,14 @@ export default function LiveRefereeView({ controller }) {
             </SubPane>
           )}
         </div>
+
+        {burstKey && (
+          <DiceBackBurst
+            key={burstKey}
+            team={roster.leftPlayers.includes(suggestedId) ? roster.leftTeam : roster.rightTeam}
+            teamLabel={roster.leftPlayers.includes(suggestedId) ? leftNames : rightNames}
+          />
+        )}
 
         <p className="dv-sr" role="status">{!canManage && !isCompleted ? 'You’re watching' : lastPlayText}</p>
       </main>
