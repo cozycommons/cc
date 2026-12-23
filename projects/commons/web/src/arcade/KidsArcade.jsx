@@ -380,7 +380,7 @@ export default function KidsArcade() {
 
   let message = notice;
   if (!message && bundle && visibleGames.length === 0) {
-    if (guest) message = 'Grown-ups: hold Parents to sign in and open the games.';
+    if (guest) message = 'Grown-ups: hold Parents to open the games.';
     else if (allKidsGames.length > 0) message = 'Grown-ups: every game is hidden. Hold Parents to change the age or turn games back on.';
     else message = 'Grown-ups: no Kids games are published yet.';
   }

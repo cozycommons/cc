@@ -84,6 +84,7 @@
 .km-cloud { width: min(21vh, 21vw); }
 .km-cloud-a { top: 11%; left: 25%; animation: km-drift 26s ease-in-out infinite alternate; }
 .km-cloud-b { top: 15%; right: 22%; animation: km-drift 32s ease-in-out -11s infinite alternate-reverse; }
+.has-note .km-cloud-a { top: max(11%, 118px); }
 .is-rain .km-cloud { filter: brightness(0.82); }
 
 .km-rainbow {
@@ -328,6 +329,7 @@
   .km-cloud { width: 23vw; }
   .km-cloud-a { top: 11%; left: 8%; }
   .km-cloud-b { top: 13%; right: 8%; }
+  .has-note .km-sun, .has-note .km-cloud { top: max(11%, 116px); }
   .km-spot-barn { left: 3%; top: 23%; }
   .km-spot-house { right: 3%; top: 23%; }
   .km-spot-tub { left: 5%; top: 49%; }
@@ -344,6 +346,7 @@
   .km-spot-barn, .km-spot-house { top: 19%; }
   .km-spot-tub, .km-spot-picnic { top: 27%; }
   .km-garden { display: none; }
+  .has-note .km-cloud-a { top: 62px; left: 30%; }
   .km-duck-walk, .km-frog { bottom: calc(var(--car) - 2vh); }
 }
 

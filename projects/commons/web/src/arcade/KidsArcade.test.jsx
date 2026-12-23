@@ -126,8 +126,12 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    expect(await screen.findByText(/hold Parents to sign in/i)).toBeInTheDocument();
+    expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
     expect(screen.getByRole('button', {name: 'Barn'})).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('list', {name: 'Game train'}));
+    expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
+    fireEvent.pointerDown(screen.getByRole('button', {name: 'Toot the train'}));
+    expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
   });

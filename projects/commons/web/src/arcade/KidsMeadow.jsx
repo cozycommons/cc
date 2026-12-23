@@ -118,7 +118,7 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
   };
 
   return (
-    <div className="km-track" ref={trackRef} onPointerDown={(event) => event.stopPropagation()}>
+    <div className="km-track" ref={trackRef} onPointerDown={(event) => { if (event.target.closest('.km-car')) event.stopPropagation(); }}>
       <ul className="km-train" aria-label="Game train">
         <li className="km-engine">
           <button type="button" className="km-car" aria-label="Toot the train" onClick={(event) => toot(event.currentTarget, true)}><EngineArt /></button>
@@ -215,7 +215,7 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
 
   return (
     <div
-      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${rows.length > 1 ? ' two-trains' : ''}`}
+      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${rows.length > 1 ? ' two-trains' : ''}${showToys ? ' has-note' : ''}`}
       onPointerDown={sprinkle}
       onPointerMove={drag}
       onPointerUp={stopDrag}

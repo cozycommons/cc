@@ -138,6 +138,10 @@
   color: #75685C;
 }
 
+@media (max-height: 480px) and (min-width: 780px) {
+  .kids-notice { position: absolute; top: max(10px, env(safe-area-inset-top)); left: calc(max(18px, env(safe-area-inset-left)) + 168px); max-width: calc(100% - 440px); margin: 0; }
+}
+
 /* ACTIVE GAME STAGE */
 .kids-stage {
   position: fixed;
