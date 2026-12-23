@@ -28,6 +28,7 @@ const loadH1Lobby = sharedImport(() => import('./arcade/H1Lobby.jsx'));
 const loadOpenbfLobby = sharedImport(() => import('./arcade/OpenbfLobby.jsx'));
 const loadBo1Lobby = sharedImport(() => import('./arcade/Bo1Lobby.jsx'));
 const loadMinecraftLobby = sharedImport(() => import('./arcade/MinecraftLobby.jsx'));
+const loadKidsArcade = sharedImport(() => import('./arcade/KidsArcade.jsx'));
 function loadArcadeWithCatalog() {
   import('./arcade/guestCatalog.js').then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
   return loadArcade();
@@ -47,7 +48,7 @@ const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
 const MultiplayerLobbies = lazyWithRecovery(() => import('./arcade/MultiplayerLobbies.jsx'));
 const LauncherPage = lazyWithRecovery(() => import('./arcade/LauncherPage.jsx'));
-const KidsArcade = lazyWithRecovery(() => import('./arcade/KidsArcade.jsx'));
+const KidsArcade = lazyWithRecovery(loadKidsArcade);
 const HaloLobby = lazyWithRecovery(loadHaloLobby);
 const H1Lobby = lazyWithRecovery(loadH1Lobby);
 const OpenbfLobby = lazyWithRecovery(loadOpenbfLobby);
@@ -109,7 +110,7 @@ export default function App() {
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/lobbies" element={<React.Suspense fallback={<ArcadeSkeleton page />}><MultiplayerLobbies /></React.Suspense>} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
-          <Route path="/arcade/kids" element={<React.Suspense fallback={<p>Loading…</p>}><SupabaseProvider><KidsArcade /></SupabaseProvider></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" aria-label="Loading Cozy Kids" style={{position: 'fixed', inset: 0, background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)'}} />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />

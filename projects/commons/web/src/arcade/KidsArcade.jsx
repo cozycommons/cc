@@ -1,22 +1,24 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Home, Lock, Snowflake, Volume2, VolumeX, X} from 'lucide-react';
+import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useArcadeSession} from './useArcadeSession.js';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
-import {playerAssetUrl} from './playerOrigin';
-import ModeArt from './ModeArt';
+import KidsMeadow from './KidsMeadow.jsx';
+import {quietKidsSound} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import './kids-arcade.css';
 
 const LOCAL_PREFS_KEY = 'arcade.kids.settings.v1';
+const CATALOG_KEY = 'arcade.kids.catalog.v1';
 const DEFAULT_KIDS_SETTINGS = {
   hidden_ids: [],
   hold_to_exit: true,
   muted: false,
   preset: 'all',
 };
+const OPENING_MS = 550;
 
 export function isKidsGame(game) {
   return String(game?.group || '').trim().toLowerCase() === 'kids';
@@ -58,11 +60,22 @@ function saveLocalPrefs(next) {
   }
 }
 
-function tilePalette(id) {
-  const palettes = ['#E8F0E8', '#EAE7F2', '#F8EEDC', '#E8EFF5', '#F2EBE2', '#EFE7D8', '#F3E8E2'];
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  return palettes[hash % palettes.length];
+function loadCachedBundle() {
+  try {
+    const games = JSON.parse(localStorage.getItem(CATALOG_KEY));
+    return Array.isArray(games) && games.length > 0 ? {games} : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedBundle(games) {
+  try {
+    if (games.length > 0) localStorage.setItem(CATALOG_KEY, JSON.stringify(games));
+    else localStorage.removeItem(CATALOG_KEY);
+  } catch {
+    // Ignore restricted storage frames.
+  }
 }
 
 function HoldButton({durationMs, requireHold = true, onComplete, className, ariaLabel, children}) {
@@ -137,15 +150,17 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
 export default function KidsArcade() {
   const {supabase} = useSupabase();
   const session = useArcadeSession(supabase);
-  const [bundle, setBundle] = useState(null);
+  const [bundle, setBundle] = useState(loadCachedBundle);
   const [fridgeItems, setFridgeItems] = useState([]);
   const [kidsSettings, setKidsSettings] = useState(loadLocalPrefs);
   const [launch, setLaunch] = useState(null);
-  const [launching, setLaunching] = useState(false);
+  const [openingId, setOpeningId] = useState(null);
   const [parentOpen, setParentOpen] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [notice, setNotice] = useState('');
   const frameRef = useRef(null);
+  const openingRef = useRef(false);
+  const editedRef = useRef(false);
 
   const api = getUrl().replace(/\/$/, '');
   const guest = session === null;
@@ -226,23 +241,25 @@ export default function KidsArcade() {
           if (!cancelled) {
             setBundle(cat);
             setFridgeItems([]);
+            saveCachedBundle([]);
           }
           return;
         }
-        const [pkg, prof, fridgeResp] = await Promise.all([
+        void request('/fridge/library').then((library) => {
+          if (!cancelled) setFridgeItems((library?.items || []).filter(isKidsFridgeLibrary));
+        }).catch(() => {});
+        const [pkg, prof] = await Promise.all([
           request('package'),
           request('profile').catch(() => null),
-          request('/fridge/library').catch(() => null),
         ]);
         if (cancelled) return;
         setBundle(pkg);
-        if (prof?.kids && typeof prof.kids === 'object') {
+        saveCachedBundle((pkg.games || []).filter(isKidsGame));
+        if (!editedRef.current && prof?.kids && typeof prof.kids === 'object') {
           const merged = {...DEFAULT_KIDS_SETTINGS, ...prof.kids};
           setKidsSettings(merged);
           saveLocalPrefs(merged);
         }
-        const kidsFridge = (fridgeResp?.items || []).filter(isKidsFridgeLibrary);
-        setFridgeItems(kidsFridge);
       } catch (err) {
         if (!cancelled) setNotice(err?.message || 'Could not load Cozy Kids shelf.');
       }
@@ -285,6 +302,7 @@ export default function KidsArcade() {
   );
 
   const persistKidsSettings = useCallback(async (next) => {
+    editedRef.current = true;
     setKidsSettings(next);
     saveLocalPrefs(next);
     if (guest) return;
@@ -303,12 +321,17 @@ export default function KidsArcade() {
   }, [guest, request]);
 
   const playGame = useCallback(async (game) => {
-    if (launching) return;
-    setLaunching(true);
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpeningId(game.id);
     setNotice('');
     try {
       const endpoint = guest ? 'guest/sessions' : 'sessions';
-      const next = await request(endpoint, 'POST', {game: game.id});
+      const [next] = await Promise.all([
+        request(endpoint, 'POST', {game: game.id}),
+        new Promise((resolve) => { setTimeout(resolve, OPENING_MS); }),
+      ]);
+      quietKidsSound();
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
         setLaunch({
@@ -322,9 +345,10 @@ export default function KidsArcade() {
     } catch (err) {
       setNotice(err?.message || 'Could not start this game right now.');
     } finally {
-      setLaunching(false);
+      openingRef.current = false;
+      setOpeningId(null);
     }
-  }, [guest, launching, request]);
+  }, [guest, request]);
 
   const openFridgeItem = useCallback(async (item) => {
     setNotice('');
@@ -354,6 +378,13 @@ export default function KidsArcade() {
     void persistKidsSettings({...kidsSettings, hidden_ids: Array.from(current)});
   }, [kidsSettings, persistKidsSettings]);
 
+  let message = notice;
+  if (!message && bundle && visibleGames.length === 0) {
+    if (guest) message = 'Grown-ups: hold Parents to sign in and open the games.';
+    else if (allKidsGames.length > 0) message = 'Grown-ups: every game is hidden. Hold Parents to change the age or turn games back on.';
+    else message = 'Grown-ups: no Kids games are published yet.';
+  }
+
   return (
     <div className="kids-shell">
       {/* ACTIVE GAME STAGE */}
@@ -382,14 +413,21 @@ export default function KidsArcade() {
 
       {/* KID-SAFE SHELF */}
       {!launch && (
-        <div className="kids-launcher">
+        <main className="kids-launcher">
+          <KidsMeadow
+            games={visibleGames}
+            fridgeItems={fridgeItems}
+            ready={bundle !== null}
+            guest={guest}
+            muted={kidsSettings.muted}
+            openingId={openingId}
+            onPlay={playGame}
+            onOpenFridge={openFridgeItem}
+          />
           <header className="kids-topbar">
             <div className="kids-brand">
               <img src="/arcade-kids-icon.svg" alt="" width="38" height="38" className="kids-brand-icon" />
-              <div>
-                <h1 className="kids-title">Cozy Kids</h1>
-                <p className="kids-sub">Slow Play &bull; Ad-Free</p>
-              </div>
+              <h1 className="kids-title">Cozy Kids</h1>
             </div>
 
             <div className="kids-actions">
@@ -416,59 +454,8 @@ export default function KidsArcade() {
             </div>
           </header>
 
-          {notice && <p className="kids-notice" role="status">{notice}</p>}
-
-          <main className="kids-shelf">
-            {visibleGames.length > 0 ? (
-              <ul className="kids-grid" aria-label="Kids games">
-                {visibleGames.map((game) => {
-                  const thumb = playerAssetUrl(game.thumb_url);
-                  return (
-                    <li key={game.id}>
-                      <button
-                        type="button"
-                        className="kids-card"
-                        disabled={launching}
-                        onClick={() => void playGame(game)}
-                        aria-label={`Play ${game.title}`}
-                      >
-                        <span className="kids-card-art" style={{background: tilePalette(game.id)}}>
-                          <ModeArt mode={game.id} kind={game.kind} thumb={thumb} />
-                        </span>
-                        <span className="kids-card-title">{game.title}</span>
-                        {game.description && <span className="kids-card-desc">{game.description}</span>}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <div className="kids-empty">
-                <h2>No Kids games on this shelf yet</h2>
-                <p>
-                  {allKidsGames.length > 0
-                    ? 'Your Parent Corner settings hide every game. Hold Parents to change the age or turn games back on.'
-                    : 'Publish games with group: "Kids" in Cozy Arcade (Flash or HTML5 web_bundle) to populate this shelf.'}
-                </p>
-              </div>
-            )}
-
-            {fridgeItems.length > 0 && (
-              <section className="kids-fridge-strip" aria-label="From Cozy Fridge">
-                <h2><Snowflake size={16} aria-hidden="true" />From Cozy Fridge</h2>
-                <ul className="kids-fridge-list">
-                  {fridgeItems.map((item) => (
-                    <li key={item.library_id}>
-                      <button type="button" className="kids-pill" onClick={() => void openFridgeItem(item)}>
-                        {item.label}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-          </main>
-        </div>
+          {message && <p className="kids-notice" role="status">{message}</p>}
+        </main>
       )}
 
       {/* PARENT CORNER MODAL (ONLY REACHABLE VIA HOLD) */}
@@ -531,7 +518,7 @@ export default function KidsArcade() {
                       <label key={game.id} className="kids-toggle">
                         <span>
                           <strong>{game.title}</strong>
-                          <small>{game.kind === 'web_bundle' ? 'HTML5 Bundle' : 'Classic Flash'}</small>
+                          {game.description && <small>{game.description}</small>}
                         </span>
                         <input
                           type="checkbox"
