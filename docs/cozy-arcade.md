@@ -24,8 +24,8 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
-| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) rooms | Sign-in prompt | Rooms, `?play=1` starts a match | Web bundle; the player's own media in OPFS |
-| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
+| `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
@@ -741,6 +741,15 @@ The proxies in front of the API keep their own settings.
 **Invite friends** opens the same room without starting the match and copies `/arcade/<game>/<code>`. A guest on that
 link sees the host's match and one Play button. Zombies starts on the chosen map when the
 player is alone; with friends it still uses the game's own menus.
+
+Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) with their own rooms:
+
+- **Halo** has one dedicated server, so it runs one match at a time. Play joins the running match, or creates a room and
+  starts it. In a room, the host's Play starts everyone at once and guests go in on their own. Campaign opens the picked mission
+  with `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
+- **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
+  A room starts only through Invite friends, and its host runs the match. Campaign missions come from the player's own map
+  catalog, so they stay on the game's start page.
 
 ## Black Ops matches
 

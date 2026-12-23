@@ -100,7 +100,7 @@ describe('OpenbfLobby', () => {
     vi.restoreAllMocks();
   });
 
-  it('groups maps by game and snaps mode and era to a valid combo before creating a room', async () => {
+  it('lists each game’s maps and snaps mode and era to a valid combo before creating a room', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {
       const method = opts.method || 'GET';
@@ -113,11 +113,7 @@ describe('OpenbfLobby', () => {
     renderAt('/arcade/openbf');
 
     const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(mapSelect.querySelectorAll('option')).toHaveLength(5));
-    const groups = [...mapSelect.querySelectorAll('optgroup')];
-    expect(groups.map((g) => g.label)).toEqual(['Battlefront II', 'Battlefront I']);
-    expect([...groups[0].querySelectorAll('option')].map((o) => o.value)).toEqual(['bf2_kas2', 'bf2_spa1', 'tat2']);
-    expect([...groups[1].querySelectorAll('option')].map((o) => o.value)).toEqual(['bf1_bes2', 'bf1_geo1']);
+    await waitFor(() => expect(optionValues(mapSelect)).toEqual(['bf2_kas2', 'bf2_spa1', 'tat2']));
 
     const mode = () => screen.getByRole('combobox', { name: 'Mode' });
     const era = () => screen.getByRole('combobox', { name: 'Era' });
@@ -130,11 +126,13 @@ describe('OpenbfLobby', () => {
     expect(mode().value).toBe('ass');
     expect(era().value).toBe('gcw');
 
+    fireEvent.change(screen.getByRole('combobox', { name: 'Game' }), { target: { value: 'bf1' } });
+    expect(optionValues(mapSelect)).toEqual(['bf1_bes2', 'bf1_geo1']);
     fireEvent.change(mapSelect, { target: { value: 'bf1_geo1' } });
     expect(mode().value).toBe('con');
     expect(era().value).toBe('cw');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open Room' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/openbf/rooms') && opts?.method === 'POST');
       expect(JSON.parse(post[1].body)).toMatchObject({ map: 'bf1_geo1', mode: 'con', era: 'cw' });
@@ -152,7 +150,7 @@ describe('OpenbfLobby', () => {
     renderAt('/arcade/openbf/bf2-kas2-abc123');
 
     const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(mapSelect.querySelectorAll('optgroup')).toHaveLength(2));
+    await waitFor(() => expect(optionValues(mapSelect)).toContain('bf2_spa1'));
     fireEvent.change(mapSelect, { target: { value: 'bf2_spa1' } });
     await waitFor(() => {
       const patch = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'PATCH');
@@ -160,9 +158,9 @@ describe('OpenbfLobby', () => {
     });
   });
 
-  it('lets the host launch the browser engine as the relay host', async () => {
+  it('puts the host back into a running battle as the relay host', async () => {
     signIn('u-host');
-    const room = makeRoom();
+    const room = makeRoom({ status: 'in_progress', match_seq: 1 });
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
       if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
@@ -172,8 +170,7 @@ describe('OpenbfLobby', () => {
     }));
     const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Host in Browser →' }));
-    expect(screen.queryByRole('button', { name: 'Join in Browser →' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.searchParams.get('play')).toBe('1');
@@ -190,7 +187,7 @@ describe('OpenbfLobby', () => {
     expect(hash.get('profile')).toBe('wp.tok');
   });
 
-  it('deploys solo directly with ?play=1 and selected Instant Action config', async () => {
+  it('starts your own battle with the settings on the page', async () => {
     signIn('u-host');
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
@@ -202,9 +199,10 @@ describe('OpenbfLobby', () => {
     }));
     const navigateTo = renderAt('/arcade/openbf');
     const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(mapSelect.querySelectorAll('option')).toHaveLength(5));
-    fireEvent.change(mapSelect, { target: { value: 'bf1_bes2' } });
-    fireEvent.click(screen.getByRole('button', { name: /Deploy Now \(Solo\)/ }));
+    await waitFor(() => expect(optionValues(mapSelect)).toHaveLength(3));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Game' }), { target: { value: 'bf1' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Awards' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.searchParams.get('play')).toBe('1');
@@ -213,6 +211,8 @@ describe('OpenbfLobby', () => {
     expect(url.searchParams.get('bots')).toBe('16');
     expect(url.searchParams.get('heroes')).toBe('1');
     expect(url.searchParams.get('dlc_heroes')).toBe('1');
+    expect(url.searchParams.get('awards')).toBe('0');
+    expect(url.searchParams.get('cheats')).toBe('none');
     expect(url.hash).toBe('#profile=wp.tok');
   });
 
@@ -257,7 +257,7 @@ describe('OpenbfLobby', () => {
 
   it('lets a guest join the browser engine as a relay guest', async () => {
     signIn('u-guest');
-    const room = makeRoom({ is_host: false, relay: { ...makeRoom().relay, peer_id: 1 } });
+    const room = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, relay: { ...makeRoom().relay, peer_id: 1 } });
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
       if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
@@ -267,15 +267,14 @@ describe('OpenbfLobby', () => {
     }));
     const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Join in Browser →' }));
-    expect(screen.queryByRole('button', { name: 'Host in Browser →' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
     expect(hash.get('role')).toBe('guest');
     expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
   });
 
-  it('launches the host immediately on Start Match even when /start omits relay', async () => {
+  it('starts the battle for everyone when the host presses Play, even when /start omits relay', async () => {
     signIn('u-host');
     const waiting = makeRoom({ status: 'waiting', match_seq: 0 });
     const startedNoRelay = { ...waiting, status: 'in_progress', match_seq: 1, relay: undefined };
@@ -290,7 +289,7 @@ describe('OpenbfLobby', () => {
       return { ok: true, json: async () => waiting };
     }));
     const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
-    fireEvent.click(await screen.findByRole('button', { name: 'Start Match' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.searchParams.get('play')).toBe('1');
@@ -315,10 +314,35 @@ describe('OpenbfLobby', () => {
       return { ok: true, json: async () => waiting };
     }));
     const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
-    await screen.findByText(/Waiting Room/i);
+    expect((await screen.findByRole('button', { name: 'Waiting for the host' })).disabled).toBe(true);
     expect(navigateTo).not.toHaveBeenCalled();
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 4500 });
     const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
     expect(hash.get('role')).toBe('guest');
+  });
+
+  it('starts Galactic Conquest directly', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (opts.method === 'POST') return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      return { ok: true, json: async () => ({}) };
+    }));
+    const navigateTo = renderAt('/arcade/openbf');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Era' }), { target: { value: 'cw' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({ play: '1', kind: 'galactic', era: 'cw', difficulty: 'normal' });
+  });
+
+  it('says so when the room has closed', async () => {
+    signIn('u-guest');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async () => ({ detail: 'Room not found.' }) })));
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    expect(await screen.findByText('This room closed')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Start your own battle' }).getAttribute('href')).toBe('/arcade/openbf');
   });
 });
