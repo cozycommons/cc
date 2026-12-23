@@ -744,7 +744,8 @@ save wins and the other says that its rank is not being saved.
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `bo1Progress.js` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
 own tables and checked byte for byte against saves the game wrote after the same purchases. It changes only the fields
-a pick touches and leaves the rest of the save alone. If the save changed since the page read it, the page reloads it
+a pick touches and leaves the rest of the save alone. One difference is deliberate: dropping Warlord keeps the first
+attachment, where the game removes both. If the save changed since the page read it, the page reloads it
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
 would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.

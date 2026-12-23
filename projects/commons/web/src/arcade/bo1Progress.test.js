@@ -67,6 +67,10 @@ describe('Black Ops saved progress', () => {
     expect(pick(optionsFor(bytes, 0, 'perk1'), 'Scavenger Pro')).toMatchObject({ state: 'locked', note: '0 of 3 challenges' });
     const ready = equip(load({ points: 60000, proReady: 152 }), 0, 'perk1', 152);
     expect(pick(optionsFor(ready, 0, 'perk1'), 'Scavenger Pro')).toMatchObject({ state: 'buy', cost: 3000 });
+    const pro = equip(ready, 0, 'perk1', 153);
+    expect(stat(pro, 'class1.body')).toBe(99);
+    expect(optionsFor(pro, 0, 'perk1').map((option) => option.label).slice(0, 4)).toEqual(['Lightweight', 'Lightweight Pro', 'Scavenger Pro', 'Ghost']);
+    expect(pick(optionsFor(equip(ready, 1, 'perk1', 152), 1, 'perk1'), 'Scavenger')).toMatchObject({ selected: true });
   });
 
   it('keeps killstreaks in order with one per kill count', () => {

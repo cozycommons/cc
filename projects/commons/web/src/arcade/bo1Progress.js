@@ -239,12 +239,12 @@ function gunStatus(bytes, gun) {
   return forSale(bytes, gun.cost);
 }
 
-function perkOptions(bytes, perks) {
+function perkOptions(bytes, perks, current) {
   return perks.flatMap((perk) => {
     const base = { ...perk, ...(owns(bytes, perk) ? owned : forSale(bytes, perk.cost)) };
     const pro = { id: perk.id + 1, label: `${perk.label} Pro`, cost: PRO_COST };
     const done = [0, 1, 2].filter((n) => get(bytes, itemBit(perk.id) + n, 1)).length;
-    if (owns(bytes, pro)) return [base, { ...pro, ...owned }];
+    if (owns(bytes, pro)) return [...(current === perk.id ? [base] : []), { ...pro, ...owned }];
     if (done < 3) return [base, { ...pro, ...locked(`${done} of 3 challenges`) }];
     return [base, { ...pro, ...(owns(bytes, perk) ? forSale(bytes, PRO_COST) : locked(`Buy ${perk.label} first`)) }];
   });
@@ -292,7 +292,7 @@ export function optionsFor(bytes, index, slot) {
   const current = field(bytes, index, slot);
   let options;
   if (slot === 'primary_camo') options = camoOptions(bytes, index);
-  else if (slot.startsWith('perk')) options = perkOptions(bytes, GEAR[slot]);
+  else if (slot.startsWith('perk')) options = perkOptions(bytes, GEAR[slot], current);
   else if (GEAR[slot]) options = GEAR[slot].map((item) => ({ ...item, ...(owns(bytes, item) ? owned : forSale(bytes, item.cost)) }));
   else {
     options = GUNS
