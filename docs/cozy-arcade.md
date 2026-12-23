@@ -28,7 +28,7 @@ only through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) rooms | Sign-in prompt | Rooms, Fridge maps | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
-| `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, class editor link; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
+| `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
 | `/arcade/s/:code` | Secret web-bundle share link | Plays | Plays, profile sync | Player origin |
@@ -734,13 +734,20 @@ menus:
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
-- **Edit classes** on the Loadouts tab opens the game's class editor without a match.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
 save wins and the other says that its rank is not being saved.
+
+The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `bo1Progress.js` holds the
+save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
+own tables and checked byte for byte against saves the game wrote after the same purchases. It changes only the fields
+a pick touches and leaves the rest of the save alone. If the save changed since the page read it, the page reloads it
+and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
+would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
+editor** on the Loadouts tab starts without a match.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's

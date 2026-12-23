@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Radio, RadioGroup } from '@/components/ui/radio';
 import { getUrl } from '../api';
@@ -27,6 +27,43 @@ export function useArcadeRequest(supabase, game) {
     }
     return payload;
   }, [api, supabase, game]);
+}
+
+// Another tab, device or the game itself can save first, so a refused save is applied again to the newest copy.
+export function useSavedGame(request, path, session) {
+  const [saved, setSaved] = useState(null);
+  const load = useCallback(async () => {
+    const doc = await request(path);
+    const next = { rev: doc.rev, files: doc.files || {} };
+    setSaved(next);
+    return next;
+  }, [request, path]);
+
+  useEffect(() => {
+    if (!session) return undefined;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') load().catch(() => {});
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [session, load]);
+
+  const update = useCallback(async (edit) => {
+    const put = async (doc) => {
+      const files = edit(doc.files);
+      const reply = await request(path, 'PUT', { base_rev: doc.rev, files });
+      setSaved({ rev: reply.rev, files });
+    };
+    try {
+      await put(saved);
+    } catch (err) {
+      if (err.status !== 409) throw err;
+      await put(await load());
+    }
+  }, [request, path, saved, load]);
+
+  return [saved, update];
 }
 
 export function usePageTitle(title) {
@@ -86,6 +123,19 @@ export function Tiles({ label, value, options, disabled, onChange }) {
         </Radio>
       ))}
     </RadioGroup>
+  );
+}
+
+export function RankBar({ level, title = `Level ${level}`, fraction, left, note }) {
+  return (
+    <div className="cod-rank">
+      <strong className="cod-rank-level">{level}</strong>
+      <div>
+        <p><strong>{title}</strong>{left > 0 && ` · ${left.toLocaleString('en-US')} XP to level ${level + 1}`}</p>
+        <progress aria-label="Progress to the next level" max={1} value={fraction} />
+        <p>{note}</p>
+      </div>
+    </div>
   );
 }
 

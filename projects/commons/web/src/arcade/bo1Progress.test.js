@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { equip, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from './bo1Progress.js';
+import { savedGame, stat } from './bo1SavedGame.fixture.js';
+
+const load = (values) => readProgress(savedGame(values));
+const pick = (options, label) => options.find((option) => option.label === label);
+
+describe('Black Ops saved progress', () => {
+  it('reads rank, points and the default classes', () => {
+    const bytes = load({ xp: 163500, points: 60000 });
+    expect(rankOf(bytes)).toMatchObject({ level: 22, prestige: 0, points: 60000, left: 18500, next: { level: 23, labels: ['Uzi'] } });
+    expect(Object.fromEntries(slotsOf(bytes, 0).map((slot) => [slot.id, slot.value]))).toMatchObject({
+      primary: 'MP5K', primary_attachments: 'None', secondary: 'ASP', lethal: 'Frag', tactical: 'Willy Pete', equipment: 'None',
+      perk1: 'Lightweight', perk2: 'Hardened', perk3: 'Tactical Mask',
+    });
+    expect(rankOf(load({ xp: 1262500 }))).toMatchObject({ level: 50, left: 0, fraction: 1, next: null });
+    expect(rankOf(null)).toMatchObject({ level: 1, points: 0, left: 300 });
+  });
+
+  it('refuses a save of another size or version', () => {
+    expect(readProgress({})).toBeNull();
+    expect(readProgress({ 'save/progress.bin': btoa('short') })).toBeNull();
+    const bytes = load({});
+    bytes[7] = 105;
+    expect(readProgress(withProgress({}, bytes))).toBeNull();
+  });
+
+  it('buys and equips a gun the way the game writes it', () => {
+    const before = load({ xp: 163500, points: 60000 });
+    const after = equip(before, 0, 'primary', 29);
+    expect(stat(after, 'class1.primary')).toBe(29);
+    expect(stat(after, 'item29.owned')).toBe(1);
+    expect(stat(after, 'points')).toBe(58000);
+    expect(stat(after, 'spent')).toBe(2000);
+    expect(stat(before, 'class1.primary')).toBe(15);
+    expect(stat(equip(after, 1, 'primary', 29), 'points')).toBe(58000);
+  });
+
+  it('locks guns by level, price and what else you own', () => {
+    const guns = optionsFor(load({ xp: 163500, points: 1999 }), 0, 'primary');
+    expect(pick(guns, 'AUG')).toMatchObject({ state: 'locked', note: 'Level 26' });
+    expect(pick(guns, 'Famas')).toMatchObject({ state: 'locked', note: '2,000 points' });
+    expect(pick(guns, 'Kiparis')).toMatchObject({ state: 'locked', note: 'Buy 7 more submachine guns first' });
+    expect(pick(guns, 'M16')).toMatchObject({ state: 'owned' });
+    expect(() => equip(load({ points: 60000 }), 0, 'primary', 27)).toThrow('AUG is locked: Level 26.');
+  });
+
+  it('swaps attachments, and fits a compatible pair only with Warlord', () => {
+    let bytes = equip(load({ xp: 163500, points: 60000 }), 0, 'primary', 29);
+    bytes = equip(bytes, 0, 'primary_attachments', 'elbit');
+    expect(stat(bytes, 'class1.top')).toBe(4);
+    expect(stat(bytes, 'weapon29.attachment4')).toBe(1);
+    expect(stat(bytes, 'anyElbit')).toBe(1);
+    expect(slotsOf(equip(bytes, 0, 'primary_attachments', 'silencer'), 0)[1].value).toBe('Suppressor');
+
+    bytes = equip(bytes, 0, 'perk2', 168);
+    expect(pick(optionsFor(bytes, 0, 'primary_attachments'), 'ACOG Sight')).toMatchObject({ state: 'locked', note: 'Not with Red Dot Sight' });
+    bytes = equip(bytes, 0, 'primary_attachments', 'silencer');
+    expect(slotsOf(bytes, 0)[1].value).toBe('Red Dot Sight + Suppressor');
+    expect(slotsOf(equip(bytes, 0, 'perk2', 164), 0)[1].value).toBe('Red Dot Sight');
+    expect(slotsOf(equip(bytes, 0, 'primary', 35), 0)[1].value).toBe('None');
+  });
+
+  it('dresses the character for perk 1, and sells Pro perks after their challenges', () => {
+    const bytes = equip(load({ points: 60000 }), 0, 'perk1', 152);
+    expect(stat(bytes, 'class1.body')).toBe(99);
+    expect(pick(optionsFor(bytes, 0, 'perk1'), 'Scavenger Pro')).toMatchObject({ state: 'locked', note: '0 of 3 challenges' });
+    const ready = equip(load({ points: 60000, proReady: 152 }), 0, 'perk1', 152);
+    expect(pick(optionsFor(ready, 0, 'perk1'), 'Scavenger Pro')).toMatchObject({ state: 'buy', cost: 3000 });
+  });
+
+  it('keeps killstreaks in order with one per kill count', () => {
+    let bytes = load({ xp: 163500, points: 60000 });
+    expect(pick(streakOptions(bytes), 'Gunship')).toMatchObject({ state: 'locked', note: 'Take one off first' });
+    bytes = toggleStreak(bytes, 193);
+    expect([1, 2, 3].map((n) => stat(bytes, `streak${n}`))).toEqual([194, 203, 192]);
+    expect(pick(streakOptions(bytes), 'Napalm Strike')).toMatchObject({ state: 'locked', note: 'Same kills as Care Package' });
+    bytes = toggleStreak(bytes, 195);
+    expect([1, 2, 3].map((n) => stat(bytes, `streak${n}`))).toEqual([195, 194, 203]);
+    expect(stat(bytes, 'points')).toBe(58800);
+    expect(pick(streakOptions(load({ points: 60000 })), 'RC-XD')).toMatchObject({ state: 'locked', note: 'Level 10' });
+  });
+});
