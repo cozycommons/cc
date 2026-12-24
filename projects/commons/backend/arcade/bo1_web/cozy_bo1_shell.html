@@ -98,12 +98,12 @@
       <div class="splash-title">Black Ops</div>
       <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
       <div class="splash-sub" id="splash-status">Getting the game ready…</div>
-      <p class="splash-keys"><span><b>Enter</b> start</span><span><b>Arrows + Space</b> choose</span><span><b>C</b> back</span><span><b>Mouse</b> look and fire</span><span><b>R</b> reload or use</span></p>
+      <p class="splash-keys"><span><b>WASD</b> move</span><span><b>Shift</b> sprint</span><span><b>C</b> crouch</span><span><b>Space</b> jump</span><span><b>R/F</b> reload/use</span><span><b>V/E</b> melee</span><span><b>G/Q</b> grenades</span><span><b>1/2/Wheel</b> swap</span><span><b>Mouse</b> fire/ADS</span><span><b>Tab</b> scores</span><span><b>P/Esc</b> pause</span></p>
     </div>
   </div>
+  <section id="after" aria-label="After the match" hidden></section>
 </div>
 <div id="banner" role="alert" hidden></div>
-<section id="after" aria-label="After the match" hidden></section>
 <button type="button" id="corner" aria-controls="hud" title="Toggle the BO1 drawer (F9)"><span id="corner-text">BO1</span><kbd>F9</kbd></button>
 <aside id="hud" aria-label="BO1 drawer">
   <header>
@@ -152,7 +152,9 @@
       <h2 id="h-input">Input</h2>
       <div class="row" id="pads"><span class="pill">Pad 1 –</span><span class="pill">Pad 2 –</span><span class="pill">Pad 3 –</span><span class="pill">Pad 4 –</span></div>
       <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard (click the game to lock the pointer, Esc releases)</label>
-      <label>Mouse sensitivity <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.1" max="4" step="0.05" value="1"></label>
+      <label class="inline"><input type="checkbox" id="ads-toggle"> Toggle ADS (right-click toggles aim down sights)</label>
+      <label>Mouse sensitivity (same as Counter-Strike) <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
+      <p class="hint">Controls: <b>WASD</b> move · <b>Shift</b> sprint · <b>C</b> crouch/prone · <b>Space</b> jump · <b>R/F</b> reload/use · <b>V/E</b> melee · <b>G</b>/MMB lethal · <b>Q</b> tactical · <b>1/2</b>/Wheel swap · <b>Tab</b> scores · <b>P/Esc</b> pause</p>
     </section>
 
     <section aria-labelledby="h-net">
@@ -203,7 +205,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, friends: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -535,23 +537,34 @@
     }
 
     var kbm = $('kbm');
+    var adsToggle = $('ads-toggle');
     var sensitivity = $('sensitivity');
     kbm.checked = saved.kbm !== false;
-    sensitivity.value = String(saved.sensitivity || 1);
+    adsToggle.checked = saved.adsToggle === true;
+    // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0.
+    var CS_PER_ENGINE = 5;
+    var mouse = { get: function() { return 1; }, set: function() {} };
+    import('/arcade/cozy-cs-sens.mjs').then(function(shared) {
+      mouse = shared.createCsSens({ game: 'bo1', sent: paramOf('cs_sens'), before: { value: saved.sensitivity, usual: 1, scale: CS_PER_ENGINE } });
+      sensitivity.value = String(mouse.get());
+      applyInputPrefs();
+    }).catch(function(err) { appendLog('[cozy] mouse sensitivity stays at 1.0: ' + err); });
     function savePrefs() {
       saved.kbm = kbm.checked;
-      saved.sensitivity = Number(sensitivity.value);
+      saved.adsToggle = adsToggle.checked;
       try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (e) {}
     }
     function applyInputPrefs() {
-      $('sens-value').textContent = Number(sensitivity.value).toFixed(2);
+      $('sens-value').textContent = mouse.get().toFixed(2);
       if (!window.Module) return;
       Module.rexPointerLockEnabled = kbm.checked;
       if (!kbm.checked && document.pointerLockElement) document.exitPointerLock();
-      if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(Number(sensitivity.value));
+      if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
+      if (Module._rex_input_set_ads_toggle) Module._rex_input_set_ads_toggle(adsToggle.checked ? 1 : 0);
     }
     kbm.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
-    sensitivity.addEventListener('input', function() { savePrefs(); applyInputPrefs(); });
+    adsToggle.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
+    sensitivity.addEventListener('input', function() { mouse.set(sensitivity.value); applyInputPrefs(); });
     applyInputPrefs();
 
     var roomPattern = /^[\w-]+$/;
@@ -993,8 +1006,11 @@
       }
     });
 
+    var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
+    var shaderPackVersion = 'v6';
     function shaderStat(i) { return window.Module && Module._rex_webgpu_shader_cache_stat ? Module._rex_webgpu_shader_cache_stat(i) : null; }
     window.__bo1ClearShaderCache = async function() {
+      try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
       if (window.Module && Module._rex_webgpu_shader_cache_clear) {
         Module._rex_webgpu_shader_cache_clear();
         return 'cleared by the GPU worker on its next frame';
@@ -1005,6 +1021,13 @@
     $('cache-clear').addEventListener('click', function() {
       window.__bo1ClearShaderCache().then(function(what) { $('cache-stats').textContent = what; });
     });
+    function flushShaderCache() {
+      if (window.Module && Module._rex_webgpu_shader_cache_flush) {
+        try { Module._rex_webgpu_shader_cache_flush(); } catch (e) {}
+      }
+    }
+    window.addEventListener('pagehide', flushShaderCache);
+    document.addEventListener('visibilitychange', function() { if (document.hidden) flushShaderCache(); });
 
     var lastPresents = null;
     var lastTick = performance.now();
@@ -1186,7 +1209,7 @@
         p01_fps: low01,
         max_ms: maxMs,
         avg_ms: avgMs,
-        shader_cache: shaderStat(0) !== null ? { hits: shaderStat(1), misses: shaderStat(2), stored: shaderStat(4) } : null,
+        shader_cache: shaderStat(0) !== null ? { enabled: shaderStat(0), hits: shaderStat(1), misses: shaderStat(2), tint_compiles: shaderStat(3), stored: shaderStat(4), compile_ms: Number(shaderStat(5).toFixed(1)), file_bytes: shaderStat(6), flushes: shaderStat(10), seeded: shaderStat(12), flush_ms: Number((shaderStat(13) || 0).toFixed(1)) } : null,
       };
     }
     function resetBo1PerfWindow() {
@@ -1332,7 +1355,15 @@
       var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
       window.addEventListener('pagehide', function() { progress.upload(true); });
       var after;
+      var results;
       if (match.kind !== 'classes') {
+        try {
+          var saver = (await import('/arcade/cozy-match.mjs')).createMatches({ game: 'bo1', token: profileToken });
+          saver.flush();
+          results = { start: function() { return saver.start({ mode: match.gametype, map: match.map, room: params.get('room') || '' }); } };
+        } catch (err) {
+          appendLog('[cozy] results will not be saved: ' + err);
+        }
         var panel = await import('./after.mjs');
         after = panel.createAfterPanel($('after'), {
           onLobby: async function() {
@@ -1341,7 +1372,7 @@
           },
         });
       }
-      await matches.runMatch(Module, match, { progress: progress, after: after, say: say, running: running });
+      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
     }
 
     async function start() {
@@ -1377,6 +1408,71 @@
       appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm} (parallel streaming compile)');
 
       try {
+        if (navigator.storage && navigator.storage.persist) {
+          navigator.storage.persist().catch(function() {});
+        }
+        // Optional pre-warmed WGSL shader pack fetched strictly from the Fridge bin/web path as
+        // .bin.gz, decompressed via DecompressionStream('gzip'), and staged to seed-pack.bin so
+        // WebGpuShaderCache::Open() verifies checksums and merges/dedupes into shaders.bin via
+        // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). Bounded by a strict
+        // deadline so a stalled pack download never blocks game startup.
+        var seedAbortMs = 10000;
+        var seedHardCapMs = 12000;
+        var seedPromise = (async function() {
+          if (typeof DecompressionStream !== 'function') return;
+          var ac = typeof AbortController === 'function' ? new AbortController() : null;
+          var seedTimer = setTimeout(function() { if (ac) ac.abort(); }, seedAbortMs);
+          var wr = null;
+          var d2 = null;
+          try {
+            var root = await opfsRoot();
+            var d1 = await root.getDirectoryHandle(shaderCacheDir, { create: true });
+            d2 = await d1.getDirectoryHandle('v1', { create: true });
+            var existingSize = 0;
+            try { existingSize = (await (await d2.getFileHandle('shaders.bin')).getFile()).size; } catch (e) {}
+            var savedPacks = {};
+            try { savedPacks = JSON.parse(localStorage.getItem(shaderPackMarkerKey) || '{}') || {}; } catch (e) {}
+            if (existingSize === 0) {
+              savedPacks = {};
+              try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
+            }
+            if (savedPacks[binName] === shaderPackVersion) return;
+            var packUrl = fridgeBinBase + 'shader-pack-' + binName + '.bin.gz';
+            if (fridgeToken && !isSameOriginFridgeUrl(packUrl)) return;
+            var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+            var resp = await nativeFetch(packUrl, {
+              headers: headers,
+              credentials: 'omit',
+              signal: ac ? ac.signal : undefined,
+            });
+            if (!resp.ok || !resp.body) return;
+            var fh = await d2.getFileHandle('seed-pack.bin', { create: true });
+            wr = await fh.createWritable();
+            var decompressed = resp.body.pipeThrough(new DecompressionStream('gzip'));
+            await decompressed.pipeTo(wr, ac ? { signal: ac.signal } : undefined);
+            wr = null;
+            var f = await fh.getFile();
+            if (f.size < 40) {
+              await d2.removeEntry('seed-pack.bin').catch(function() {});
+              return;
+            }
+            var hdr = new DataView(await f.slice(0, 8).arrayBuffer());
+            // Validate RSC1 record magic (0x31435352) before marking; C++ SeedFromBytes()
+            // checks format_version & per-record XXH3 checksums and safely skips mismatches.
+            if (hdr.getUint32(0, true) !== 0x31435352 || hdr.getUint32(4, true) === 0) {
+              await d2.removeEntry('seed-pack.bin').catch(function() {});
+              return;
+            }
+            savedPacks[binName] = shaderPackVersion;
+            try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
+            appendLog('[cozy] staged ' + binName + ' shader pack (' + formatBytes(f.size) + ' decompressed) from ' + packUrl);
+          } catch (e) {
+            if (wr) { try { await wr.abort(); } catch (e2) {} }
+            if (d2) { try { await d2.removeEntry('seed-pack.bin'); } catch (e2) {} }
+          } finally {
+            clearTimeout(seedTimer);
+          }
+        })();
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
         var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
         var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js', sharedDeadline);
@@ -1421,6 +1517,7 @@
           setStatus('script error', 'error');
           resetStartState();
         };
+        await Promise.race([seedPromise, new Promise(function(resolve) { setTimeout(resolve, seedHardCapMs); })]);
         document.body.appendChild(script);
         setDrawer(false);
         Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });

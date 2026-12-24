@@ -368,7 +368,13 @@ class PackageStore:
             if not entry.is_dir():
                 continue
             if entry.name.startswith("tmp-"):
-                shutil.rmtree(entry, ignore_errors=True)
+                # Another process may still be unpacking into a recent one.
+                try:
+                    abandoned = entry.stat().st_mtime < time.time() - 3600
+                except OSError:
+                    continue
+                if abandoned:
+                    shutil.rmtree(entry, ignore_errors=True)
             elif entry.name.startswith("v-") and DIGEST.fullmatch(entry.name[2:]):
                 try:
                     mtime = entry.stat().st_mtime

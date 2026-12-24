@@ -336,6 +336,8 @@
 .cod-lobby-page .cod-row .halo-select { width: min(62%, 260px); }
 .cod-lobby-page .cod-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
 .cod-lobby-page .cod-pick { display: grid; gap: 5px; font-size: 13px; color: var(--cod-soft); }
+.cod-lobby-page .cod-pick input { border-color: var(--cod-line); border-radius: 2px; background: var(--cod-field); color: #fff; }
+.cod-lobby-page .cod-mouse { display: grid; gap: 8px; max-width: 460px; }
 .cod-lobby-page .cod-checks { display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .cod-lobby-page .cod-check { display: flex; align-items: center; gap: 9px; min-height: 32px; font-size: 14px; cursor: pointer; }
 .cod-lobby-page .cod-check [data-slot="checkbox"] { border-color: var(--cod-line); border-radius: 2px; background: var(--cod-field); color: #140d05; }
