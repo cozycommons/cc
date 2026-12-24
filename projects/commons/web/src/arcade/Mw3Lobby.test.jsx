@@ -136,7 +136,7 @@ describe('Mw3Lobby', () => {
     expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Invite friends' })).toBeDisabled();
     expect(screen.queryByRole('radio')).toBeNull();
-    expect(screen.getByRole('link', { name: 'Play Modern Warfare 3 instead' })).toHaveAttribute('href', '/arcade/mw3');
+    expect(screen.queryByText(/Modern Warfare 3/)).toBeNull();
   });
 
   it('launches a Modern Warfare 2 map and remembers which game it was', async () => {

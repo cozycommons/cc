@@ -160,12 +160,12 @@ export const FILTERS = [
 
 const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
-  mw2: {title: 'Modern Warfare 3', tag: 'Bots · Friends', line: 'Dome, Seatown and Hardhat', words: 'Call of Duty MW3'},
   'mw2-maps': {title: 'Modern Warfare 2', tag: 'Bots · Friends', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
   openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
 };
 
+export const MW3_MAPS = new Set(['mp_dome', 'mp_seatown', 'mp_hardhat']);
 const MINECRAFT = {id: 'minecraft-beta', title: 'Minecraft Beta', tag: 'Friends server', line: 'Beta 1.7.3 survival. Wakes when you join', action: 'Open'};
 const REMASTERED = {id: 'h1', title: 'MW Remastered', tag: 'Cozy Launcher', line: 'Bots and friends from your own Steam copy', action: 'Open', words: 'Call of Duty Modern Warfare MWR'};
 const KIDS_ART = ['bath-time', 'peekaboo-meadow', 'snack-time', 'bedtime'];
@@ -214,6 +214,7 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     }];
   });
   const xbox = games.filter(isXbox);
+  const claimed = new Set(Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id));
   const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
     {id: 'play', title: 'Play now', note: 'Opens in your browser. No setup.', cards: [
@@ -222,7 +223,7 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     ]},
     {id: 'friends', title: 'With friends', note: 'Play bots on your own, or send a link and play together.', cards: [
       ...known.map(id => lobbyCard({id, ...FRIENDS_CARDS[id]})),
-      ...xbox.filter(game => !FRIENDS_CARDS[game.id]).map(game => ({...playCard(game), autoplay: false})),
+      ...xbox.filter(game => !claimed.has(game.id)).map(game => ({...playCard(game), autoplay: false})),
     ]},
     {id: 'worlds', title: 'Always-on worlds', note: 'Your place is saved between visits.', cards: [
       ...services.map(service => ({id: service.id, title: service.title, game: service, external: true, action: 'Open',

@@ -42,7 +42,9 @@ does not fit in a tool argument:
    it (automatically chunking archives >36 MB into content-addressed parts) and
    makes it the version new launches get. Running games keep their version.
 
-`arcade_versions` lists published versions and the active one;
+`arcade_performance(game?, map_id?, days=7, only_mine=false, report_id?)` says why games were slow
+for real players: causes ranked by time lost, maps, graphics cards, and whether the newest package
+is slower than the last. `arcade_versions` lists published versions and the active one;
 `arcade_activate(digest)` previews, and with `dry_run=false` performs, a
 rollback; `arcade_prune(keep_recent=2, dry_run=true)` previews, and with
 `dry_run=false` deletes, stale Storage blobs and unreferenced chunks while

@@ -1,7 +1,7 @@
 """Performance reports from game pages: why frames were slow, for the admin query page.
 
 Reports are what a player's own browser measured. They sit in analytics_events under the app `arcade`, which the
-public /track/events route refuses, so only a launch or share link with its profile token can write one.
+public /track/events route refuses, so only a page holding a profile token for its game can write one.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from .matches import HEADERS, ID_PATTERN, share_player, share_store, ticket_player
+from .matches import HEADERS, ID_PATTERN, share_player, share_store, ticket_player, token_user
 from .web_profiles import verify_launch_ticket
 
 logger = logging.getLogger(__name__)
@@ -62,6 +62,12 @@ class Moment(Strict):
     frames: list[list[Number | None]] = Field(max_length=8)
 
 
+class Script(Strict):
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9_.$ ():-]{1,100}$")]
+    ms: Count
+    count: Count
+
+
 class Report(Strict):
     game: str
     map: str | None = Field(default=None, pattern=ID_PATTERN)
@@ -72,6 +78,7 @@ class Report(Strict):
     causes: list[Cause] = Field(default_factory=list, max_length=32)
     columns: list[Name] = Field(default_factory=list, max_length=96)
     moments: list[Moment] = Field(default_factory=list, max_length=6)
+    scripts: list[Script] = Field(default_factory=list, max_length=5)
     load: dict[Name, Number | None] = Field(default_factory=dict, max_length=16)
     settings: dict[Name, bool | Number | Annotated[str, Field(pattern=VERSION)]] = Field(default_factory=dict, max_length=24)
     screen: dict[Literal["width", "height", "refreshHz"], Number | None] = Field(default_factory=dict)
@@ -179,6 +186,12 @@ def share_sender(request: Request, code: str) -> tuple[str, str, str | None]:
 
 
 router = APIRouter()
+
+
+@router.put("/performance/{report_id}", status_code=204)
+async def save_from_black_ops(report_id: UUID, request: Request) -> Response:
+    """Its page has a profile token for its own game and no launch ticket, so the report names no package."""
+    return await save(request, token_user(request, "bo1"), "bo1", report_id, None)
 
 
 @router.put("/w/{ticket}/performance/{report_id}", status_code=204)

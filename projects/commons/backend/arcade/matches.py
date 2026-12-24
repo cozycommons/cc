@@ -57,6 +57,7 @@ PAGE_FILES = {
         "cozy-perf.mjs",
         "cozy-frame-drops.mjs",
         "cozy-perf-report.mjs",
+        "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
     )
 }
