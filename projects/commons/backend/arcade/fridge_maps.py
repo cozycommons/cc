@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Any, Generic, TypeVar
 
 import httpx
 from fastapi import Request, Response
@@ -54,38 +55,49 @@ class FridgeMapAsset:
     library_owner_id: str = ""
 
 
+K = TypeVar("K")
+V = TypeVar("V")
+
+
 @dataclass
-class _Listing:
+class TTLCacheSlot(Generic[V]):
     lock: threading.Lock = field(default_factory=threading.Lock)
     expires_at: float = float("-inf")
-    files: list[FridgeMapAsset] = field(default_factory=list)
+    value: V | None = None
 
 
-class _Listings:
-    def __init__(self) -> None:
+class BoundedTTLCache(Generic[K, V]):
+    """Thread-safe bounded LRU mapping of keys to per-key locked TTL slots."""
+
+    def __init__(self, max_entries: int = MAX_LISTINGS) -> None:
+        self._max_entries = max(1, int(max_entries))
         self._lock = threading.Lock()
-        self._by_game: dict[tuple[str, str], _Listing] = {}
+        self._slots: dict[K, TTLCacheSlot[V]] = {}
 
-    def of(self, owner_user_id: str, game_id: str) -> _Listing:
-        key = (owner_user_id, game_id)
+    def of(self, key: K) -> TTLCacheSlot[V]:
         with self._lock:
-            listing = self._by_game.pop(key, None) or _Listing()
-            while len(self._by_game) >= MAX_LISTINGS:
-                self._by_game.pop(next(iter(self._by_game)))
-            self._by_game[key] = listing
-            return listing
+            slot = self._slots.pop(key, None) or TTLCacheSlot()
+            while len(self._slots) >= self._max_entries:
+                self._slots.pop(next(iter(self._slots)))
+            self._slots[key] = slot
+            return slot
 
 
-_listings_guard = threading.Lock()
+_state_caches_guard = threading.Lock()
 
 
-def _listing_for(request: Request, owner_user_id: str, game_id: str) -> _Listing:
+def state_ttl_cache(request: Request, attr_name: str, *, max_entries: int = MAX_LISTINGS) -> BoundedTTLCache[Any, Any]:
     state = request.app.state
-    with _listings_guard:
-        listings = getattr(state, "arcade_fridge_listings", None)
-        if listings is None:
-            listings = state.arcade_fridge_listings = _Listings()
-    return listings.of(owner_user_id, game_id)
+    with _state_caches_guard:
+        cache = getattr(state, attr_name, None)
+        if cache is None:
+            cache = BoundedTTLCache(max_entries=max_entries)
+            setattr(state, attr_name, cache)
+        return cache
+
+
+def _listing_for(request: Request, owner_user_id: str, game_id: str) -> TTLCacheSlot[list[FridgeMapAsset]]:
+    return state_ttl_cache(request, "arcade_fridge_listings", max_entries=MAX_LISTINGS).of((owner_user_id, game_id))
 
 
 def _fridge_store(request: Request | None) -> FridgeStore | None:
@@ -217,16 +229,16 @@ def _find_fridge_file(
 ) -> FridgeMapAsset | None:
     listing = _listing_for(request, owner_user_id, game_id)
     with listing.lock:
-        if time.monotonic() < listing.expires_at:
-            asset = next(filter(matches, listing.files), None)
+        if time.monotonic() < listing.expires_at and listing.value is not None:
+            asset = next(filter(matches, listing.value), None)
             if asset is not None:
                 return asset
         _refresh(listing, fridge, owner_user_id, game_id)
-        return next(filter(matches, listing.files), None)
+        return next(filter(matches, listing.value or ()), None)
 
 
-def _refresh(listing: _Listing, fridge: FridgeStore, owner_user_id: str, game_id: str) -> None:
-    listing.files = [
+def _refresh(listing: TTLCacheSlot[list[FridgeMapAsset]], fridge: FridgeStore, owner_user_id: str, game_id: str) -> None:
+    listing.value = [
         asset
         for entry in _matching_libraries(fridge, owner_user_id, game_id)
         for asset in _library_files(fridge, entry, owner_user_id, game_id)
@@ -246,7 +258,7 @@ def recent_fridge_names(request: Request, owner_user_id: str, game_id: str) -> s
                 _refresh(listing, fridge, owner_user_id, game_id)
             except STORE_ERRORS:
                 logger.warning("arcade fridge listing failed for game %s", game_id, exc_info=True)
-        return {asset.name.lower() for asset in listing.files}
+        return {asset.name.lower() for asset in (listing.value or ())}
 
 
 def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id: str) -> dict[str, FridgeMapAsset]:
@@ -474,20 +486,52 @@ def _stream_asset(
     )
 
 
+def hot_cache_row(
+    fridge: FridgeStore,
+    config: fridge_cache.CacheConfig,
+    owner_user_id: str,
+    library_id: str,
+    member_path: str,
+    *,
+    expected_size: int | None = None,
+    expected_item_id: str | None = None,
+) -> dict[str, Any] | None:
+    hit = fridge_routes._hot_cache_get(fridge, owner_user_id, library_id, member_path)
+    if hit is None:
+        return None
+    member_size = expected_size
+    item_id = expected_item_id
+    if isinstance(hit, tuple) and len(hit) == 3:
+        _, member, hit_item_id = hit
+        if item_id is None:
+            item_id = hit_item_id
+        if member_size is None:
+            member_size = member["size"]
+    if item_id is None or member_size is None:
+        return None
+    path = config.item_path(item_id)
+    if not path.is_file() or path.stat().st_size != member_size:
+        fridge_routes._hot_cache_drop_items([item_id])
+        return None
+    return {"item_id": item_id, "state": "hot", "size": member_size, "bytes_ready": member_size}
+
+
 def _hot_row(
     fridge: FridgeStore,
     config: fridge_cache.CacheConfig,
     owner_user_id: str,
     asset: FridgeMapAsset,
     item_id: str,
-) -> dict | None:
-    if fridge_routes._hot_cache_get(fridge, owner_user_id, asset.library_id, asset.member_path) is None:
-        return None
-    path = config.item_path(item_id)
-    if not path.is_file() or path.stat().st_size != asset.size:
-        fridge_routes._hot_cache_drop_items([item_id])
-        return None
-    return {"item_id": item_id, "state": "hot", "size": asset.size, "bytes_ready": asset.size}
+) -> dict[str, Any] | None:
+    return hot_cache_row(
+        fridge,
+        config,
+        owner_user_id,
+        asset.library_id,
+        asset.member_path,
+        expected_size=asset.size,
+        expected_item_id=item_id,
+    )
 
 
 def warm_fridge_maps(

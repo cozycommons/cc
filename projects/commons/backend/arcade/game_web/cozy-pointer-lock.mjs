@@ -22,6 +22,7 @@ export function createPointerLock(canvas, {
     : null;
   let lastOptions = null;
   let unadjustedSupported = true;
+  let pendingRequest = null;
   let suppressUntil = 0;
   let cooldownUntil = 0;
   let remainingDrop = 0;
@@ -99,28 +100,40 @@ export function createPointerLock(canvas, {
     });
   }
 
-  async function request() {
-    if (!nativeLock) return false;
-    if (locked()) return true;
-    if (unadjustedSupported) {
+  function request() {
+    if (!nativeLock) return Promise.resolve(false);
+    if (locked()) return Promise.resolve(true);
+    if (pendingRequest) return pendingRequest;
+    const run = (async () => {
       try {
-        const ok = await invokeLock({ unadjustedMovement: true });
-        if (ok) return true;
-      } catch (err) {
-        // Cache unsupported so subsequent user gestures invoke plain requestPointerLock() synchronously on Safari.
-        if (err && (err.name === 'NotSupportedError' || /unadjusted/i.test(String(err.message || '')))) {
-          unadjustedSupported = false;
+        if (unadjustedSupported) {
+          try {
+            const ok = await invokeLock({ unadjustedMovement: true });
+            return ok || locked();
+          } catch (err) {
+            if (!err || err.name !== 'NotSupportedError') {
+              suppressUntil = 0;
+              onError?.(err);
+              return false;
+            }
+            // Cache unsupported so subsequent user gestures invoke plain requestPointerLock() synchronously on Safari.
+            unadjustedSupported = false;
+          }
+          if (locked()) return true;
         }
+        try {
+          return await invokeLock(null);
+        } catch (err) {
+          suppressUntil = 0;
+          onError?.(err);
+          return false;
+        }
+      } finally {
+        if (pendingRequest === run) pendingRequest = null;
       }
-      if (locked()) return true;
-    }
-    try {
-      return await invokeLock(null);
-    } catch (err) {
-      suppressUntil = 0;
-      onError?.(err);
-      return false;
-    }
+    })();
+    pendingRequest = run;
+    return run;
   }
 
   function release() {
