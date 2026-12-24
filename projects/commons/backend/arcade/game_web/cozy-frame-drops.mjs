@@ -7,18 +7,24 @@ const MEDIAN_EVERY = 16;
 const BIN_MS = 0.25;
 const BINS = 1000;
 const TYPICAL_WEIGHT = 1 / 64;
+const TYPICAL_FRAMES = 30;
+const STANDS_OUT = 1.4;
 const COUNTED_MS = [33.4, 50, 100];
 
 const round = (n, digits = 2) => (Number.isFinite(n) ? Number(n.toFixed(digits)) : null);
 
-// `judge(row, at, typical, medianMs)` names a slow frame's cause: `row[at + 1 + i]` is column i, NaN when not measured,
-// and `typical[1 + i]` its running mean over the frames that were not slow. Earlier frames are at `row.back(at, n)`.
+// A slow frame took over twice the recent median, or over `slowMs` and well over the median: on a PC that is always
+// slower than `slowMs`, only the frames that stand out are slow, and the rest is `steadySlowSeconds` in the summary.
+// `judge(row, at, typical, medianMs, settled)` names its cause: `row[at + 1 + i]` is column i, NaN when not measured,
+// and `typical[1 + i]` its running mean over the other frames. Until `settled` that mean is of too few frames to compare
+// with, so say 'unknown' unless the frame's own numbers show the cause. Earlier frames are at `row.back(at, n)`.
 // What the first `startMs` lost is also given on its own: loading's leftovers, not drops while playing.
 export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, before = 30, after = 10, startMs = 5000 }) {
   const width = columns.length + 1;
   const span = before + 1 + after;
   const ring = new Float64Array(RING * width);
   const typical = new Float64Array(width);
+  const learned = new Uint32Array(width);
   const recent = new Float64Array(RECENT);
   const sorted = new Float64Array(RECENT);
   const kept = Array.from({ length: worst }, () => ({
@@ -35,8 +41,11 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
   let totalMs = 0;
   let worstMs = 0;
   let slow = 0;
+  let usualFrames = 0;
+  let steadySlowMs = 0;
+  let judging = 0;
 
-  ring.back = (at, n) => (n > count || n >= RING ? -1 : (at - n * width + ring.length) % ring.length);
+  ring.back = (at, n) => (n > judging || n >= RING ? -1 : (at - n * width + ring.length) % ring.length);
 
   function reset() {
     count = 0;
@@ -45,8 +54,11 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
     totalMs = 0;
     worstMs = 0;
     slow = 0;
+    usualFrames = 0;
+    steadySlowMs = 0;
     open.at = -1;
     typical.fill(0);
+    learned.fill(0);
     binMs.fill(0);
     binFrames.fill(0);
     over.fill(0);
@@ -92,41 +104,59 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
     return (count % RING) * width;
   }
 
+  function judgeFrame(frame, ms, matchMs) {
+    const at = (frame % RING) * width;
+    judging = frame;
+    if (medianMs > slowMs) steadySlowMs += ms;
+    if (ms > 2 * medianMs || (ms > slowMs && ms > STANDS_OUT * medianMs)) {
+      const cause = judge(ring, at, typical, medianMs, usualFrames >= TYPICAL_FRAMES);
+      const lost = ms - medianMs;
+      let tally = causes.get(cause);
+      if (!tally) causes.set(cause, tally = { frames: 0, lostMs: 0, startLostMs: 0 });
+      tally.frames += 1;
+      tally.lostMs += lost;
+      if (matchMs <= startMs) tally.startLostMs += lost;
+      slow += 1;
+      if (open.at < 0 || ms > open.ms) {
+        open.at = frame;
+        open.ms = ms;
+        open.medianMs = medianMs;
+        open.matchMs = matchMs;
+        open.cause = cause;
+      }
+    } else {
+      usualFrames += 1;
+      for (let i = 1; i < width; i += 1) {
+        const value = ring[at + i];
+        if (value !== value) continue;
+        learned[i] += 1;
+        typical[i] += (value - typical[i]) * Math.max(TYPICAL_WEIGHT, 1 / learned[i]);
+      }
+    }
+    if (open.at >= 0 && frame - open.at >= after) close();
+  }
+
   function commit(ms) {
     if (!(ms > 0)) return;
-    const at = (count % RING) * width;
-    ring[at] = ms;
+    ring[(count % RING) * width] = ms;
     totalMs += ms;
     if (ms > worstMs) worstMs = ms;
     const bin = Math.min(BINS, Math.floor(ms / BIN_MS));
     binMs[bin] += ms;
     binFrames[bin] += 1;
     for (let i = 0; i < COUNTED_MS.length; i += 1) if (ms > COUNTED_MS[i]) over[i] += 1;
-    if (ms > slowMs || (medianMs > 0 && ms > 2 * medianMs)) {
-      const cause = judge(ring, at, typical, medianMs);
-      let tally = causes.get(cause);
-      if (!tally) causes.set(cause, tally = { frames: 0, lostMs: 0, startLostMs: 0 });
-      tally.frames += 1;
-      const lost = Math.max(0, ms - medianMs);
-      tally.lostMs += lost;
-      if (totalMs <= startMs) tally.startLostMs += lost;
-      slow += 1;
-      if (open.at < 0 || ms > open.ms) {
-        open.at = count;
-        open.ms = ms;
-        open.medianMs = medianMs;
-        open.matchMs = totalMs;
-        open.cause = cause;
-      }
-    } else {
-      for (let i = 1; i < width; i += 1) {
-        const value = ring[at + i];
-        if (value === value) typical[i] += (value - typical[i]) * TYPICAL_WEIGHT;
-      }
-    }
-    noteMedian(ms);
     count += 1;
-    if (open.at >= 0 && count - open.at > after) close();
+    const judged = medianMs > 0;
+    if (judged) judgeFrame(count - 1, ms, totalMs);
+    noteMedian(ms);
+    if (judged || !(medianMs > 0)) return;
+    // The first frames waited for a median to be judged by.
+    let matchMs = 0;
+    for (let frame = 0; frame < count; frame += 1) {
+      const frameMs = ring[frame * width];
+      matchMs += frameMs;
+      judgeFrame(frame, frameMs, matchMs);
+    }
   }
 
   // The mean of the slowest hundredth: whole bins from the top, then the last one's own mean for what is left of it.
@@ -156,6 +186,7 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
       over50: over[1],
       over100: over[2],
       slowFrames: slow,
+      steadySlowSeconds: round(steadySlowMs / 1000, 1),
     };
   }
 

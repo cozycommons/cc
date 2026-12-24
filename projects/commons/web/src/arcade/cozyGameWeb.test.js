@@ -415,7 +415,7 @@ it('keeps the frames around a slow one, with its cause and what was lost to it',
     { cause: 'work', frames: 2, lostMs: 44, startLostMs: 44 }, { cause: 'unknown', frames: 1, lostMs: 11, startLostMs: 11 },
   ]);
   expect(summary()).toEqual({
-    frames: 312, seconds: 3.2, avgFps: 98.3, onePctLowFps: 35.3, worstMs: 40, over33: 1, over50: 0, over100: 0, slowFrames: 3,
+    frames: 312, seconds: 3.2, avgFps: 98.3, onePctLowFps: 35.3, worstMs: 40, over33: 1, over50: 0, over100: 0, slowFrames: 3, steadySlowSeconds: 0,
   });
 });
 
@@ -435,6 +435,48 @@ it('keeps the worst twenty of a whole match, not the first, and starts again whe
   expect(summary()).toMatchObject({ frames: 0, avgFps: null, onePctLowFps: null, worstMs: null });
   steady(99);
   expect(summary().onePctLowFps).toBeNull();
+});
+
+it('learns what is usual on a PC that is always slow, and counts only the frames that stand out there', () => {
+  const seen = [];
+  const { frame, summary, causes, moments } = drops((row, at, typical, medianMs, settled) => {
+    seen.push([typical[1], medianMs, settled]);
+    return row[at + 1] - typical[1] >= (row[at] - medianMs) / 2 ? 'work' : 'unknown';
+  });
+  for (let i = 0; i < 1000; i += 1) frame(30, 25);
+  seen.length = 0;
+  frame(90, 25);
+  for (let i = 0; i < 20; i += 1) frame(30, 25);
+  expect(seen).toEqual([[25, 30, true]]);
+  expect(causes()).toEqual([{ cause: 'unknown', frames: 1, lostMs: 60, startLostMs: 0 }]);
+  expect(moments()[0]).toMatchObject({ ms: 90, cause: 'unknown' });
+  expect(summary()).toMatchObject({ slowFrames: 1, steadySlowSeconds: 30.7, over33: 1, avgFps: 33.3 });
+});
+
+it('judges the first frames once there is a median, each with only the frames before it', () => {
+  const before = [];
+  const { frame, steady, moments, causes, reset } = drops((row, at) => { before.push([row[at], row.back(at, 1), row.back(at, 2)]); return 'load'; });
+  steady(300);
+  reset();
+  frame(120);
+  frame(80);
+  steady(13);
+  expect(causes()).toEqual([]);
+  frame(10);
+  expect(before).toEqual([[120, -1, -1], [80, 0, -1]]);
+  expect(causes()).toEqual([{ cause: 'load', frames: 2, lostMs: 180, startLostMs: 180 }]);
+  expect(moments()).toHaveLength(1);
+  expect(moments()[0]).toMatchObject({ ms: 120, slowFrame: 0, medianMs: 10, atSeconds: 0.1 });
+});
+
+it('tells the judge when it has seen too few frames to compare with', () => {
+  const settled = [];
+  const { frame, steady } = drops((...args) => { settled.push(args[4]); return 'unknown'; });
+  steady(10);
+  frame(60);
+  steady(25);
+  frame(60);
+  expect(settled).toEqual([false, true]);
 });
 
 it('says null, never 0, for what was not measured, and counts a match longer than any buffer', () => {
