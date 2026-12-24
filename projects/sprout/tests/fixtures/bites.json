@@ -1,0 +1,478 @@
+{
+  "version": 1,
+  "publishedAt": "2026-12-23T00:00:00.000Z",
+  "packs": [
+    {
+      "id": "buy-and-sell",
+      "lane": "cantonese",
+      "title": "Buy or sell"
+    },
+    {
+      "id": "whos-paying",
+      "lane": "cantonese",
+      "title": "Who's paying?"
+    },
+    {
+      "id": "cha-chaan-teng",
+      "lane": "cantonese",
+      "title": "Cha chaan teng"
+    },
+    {
+      "id": "watch-together",
+      "lane": "cantonese",
+      "title": "Watch together"
+    },
+    {
+      "id": "tw-breakfast-shop",
+      "lane": "mandarin",
+      "title": "Breakfast shop"
+    },
+    {
+      "id": "tw-bubble-tea",
+      "lane": "mandarin",
+      "title": "Bubble tea"
+    }
+  ],
+  "bites": [
+    {
+      "id": "buy-or-sell-tones",
+      "lane": "cantonese",
+      "packId": "buy-and-sell",
+      "title": "Buy or sell?",
+      "intro": "One sound, two tones, opposite meanings.",
+      "band": 1,
+      "kidSafe": true,
+      "estSeconds": 60,
+      "patternTags": [],
+      "kind": "tone_pair",
+      "speakerId": "hk-voice-1",
+      "phrases": [
+        {
+          "id": "buy",
+          "text": "買",
+          "english": "to buy",
+          "syllables": [
+            {
+              "char": "買",
+              "reading": "maai5",
+              "tone": 5
+            }
+          ],
+          "audio": {
+            "ref": {
+              "label": "sprout-watch-feed",
+              "path": "bites/audio/buy-maai5.m4a"
+            },
+            "speakerId": "hk-voice-1",
+            "source": "native_recording",
+            "leadMs": 150,
+            "durationMs": 900
+          },
+          "f0": null
+        },
+        {
+          "id": "sell",
+          "text": "賣",
+          "english": "to sell",
+          "syllables": [
+            {
+              "char": "賣",
+              "reading": "maai6",
+              "tone": 6
+            }
+          ],
+          "audio": {
+            "ref": {
+              "label": "sprout-watch-feed",
+              "path": "bites/audio/sell-maai6.m4a"
+            },
+            "speakerId": "hk-voice-1",
+            "source": "native_recording",
+            "leadMs": 150,
+            "durationMs": 900
+          },
+          "f0": null
+        }
+      ]
+    },
+    {
+      "id": "ill-get-the-bill",
+      "lane": "cantonese",
+      "packId": "whos-paying",
+      "title": "I'll get the bill",
+      "intro": "Win the fight over who pays.",
+      "band": 1,
+      "kidSafe": true,
+      "estSeconds": 60,
+      "patternTags": [],
+      "kind": "cultural",
+      "phrases": [
+        {
+          "id": "my-treat",
+          "text": "我嚟埋單",
+          "english": "I'll get the bill",
+          "syllables": [
+            {
+              "char": "我",
+              "reading": "ngo5",
+              "tone": 5
+            },
+            {
+              "char": "嚟",
+              "reading": "lai4",
+              "tone": 4
+            },
+            {
+              "char": "埋",
+              "reading": "maai4",
+              "tone": 4
+            },
+            {
+              "char": "單",
+              "reading": "daan1",
+              "tone": 1
+            }
+          ],
+          "audio": null,
+          "f0": null
+        },
+        {
+          "id": "dont-fight",
+          "text": "唔好同我爭",
+          "english": "Don't fight me for it",
+          "syllables": [
+            {
+              "char": "唔",
+              "reading": "m4",
+              "tone": 4
+            },
+            {
+              "char": "好",
+              "reading": "hou2",
+              "tone": 2
+            },
+            {
+              "char": "同",
+              "reading": "tung4",
+              "tone": 4
+            },
+            {
+              "char": "我",
+              "reading": "ngo5",
+              "tone": 5
+            },
+            {
+              "char": "爭",
+              "reading": "zaang1",
+              "tone": 1
+            }
+          ],
+          "audio": null,
+          "f0": null
+        }
+      ]
+    },
+    {
+      "id": "iced-milk-tea-less-sweet",
+      "lane": "cantonese",
+      "packId": "cha-chaan-teng",
+      "title": "Iced milk tea, less sweet",
+      "intro": "Order the way regulars do.",
+      "band": 1,
+      "kidSafe": true,
+      "estSeconds": 75,
+      "patternTags": [],
+      "kind": "speak",
+      "phrases": [
+        {
+          "id": "what-to-drink",
+          "text": "飲咩呀？",
+          "english": "What would you like to drink?",
+          "syllables": [
+            {
+              "char": "飲",
+              "reading": "jam2",
+              "tone": 2
+            },
+            {
+              "char": "咩",
+              "reading": "me1",
+              "tone": 1
+            },
+            {
+              "char": "呀",
+              "reading": "aa3",
+              "tone": 3
+            }
+          ],
+          "audio": null,
+          "f0": null
+        },
+        {
+          "id": "order",
+          "text": "凍奶茶，少甜，唔該。",
+          "english": "Iced milk tea, less sweet, please.",
+          "syllables": [
+            {
+              "char": "凍",
+              "reading": "dung3",
+              "tone": 3
+            },
+            {
+              "char": "奶",
+              "reading": "naai5",
+              "tone": 5
+            },
+            {
+              "char": "茶",
+              "reading": "caa4",
+              "tone": 4
+            },
+            {
+              "char": "少",
+              "reading": "siu2",
+              "tone": 2
+            },
+            {
+              "char": "甜",
+              "reading": "tim4",
+              "tone": 4
+            },
+            {
+              "char": "唔",
+              "reading": "m4",
+              "tone": 4
+            },
+            {
+              "char": "該",
+              "reading": "goi1",
+              "tone": 1
+            }
+          ],
+          "audio": null,
+          "f0": null
+        }
+      ],
+      "turns": [
+        {
+          "role": "partner",
+          "phraseId": "what-to-drink"
+        },
+        {
+          "role": "learner",
+          "phraseId": "order"
+        }
+      ]
+    },
+    {
+      "id": "the-last-egg-waffle",
+      "lane": "cantonese",
+      "packId": "watch-together",
+      "title": "The last egg waffle",
+      "intro": "Watch how they settle it.",
+      "band": 2,
+      "kidSafe": true,
+      "estSeconds": 45,
+      "patternTags": [
+        "kei4-sat6",
+        "syun3-laa1"
+      ],
+      "kind": "clip",
+      "clipId": "egg-waffle-stand",
+      "lineIds": [
+        "l1",
+        "l2",
+        "l3"
+      ],
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    },
+    {
+      "id": "breakfast-shop-hello",
+      "lane": "mandarin",
+      "packId": "tw-breakfast-shop",
+      "title": "Breakfast shop hello",
+      "intro": "Everyone gets called handsome before 10 am.",
+      "band": 1,
+      "kidSafe": true,
+      "estSeconds": 60,
+      "patternTags": [],
+      "kind": "cultural",
+      "phrases": [
+        {
+          "id": "handsome",
+          "text": "帥哥，今天吃什麼？",
+          "english": "Hey handsome, what are you having today?",
+          "syllables": [
+            {
+              "char": "帥",
+              "reading": "shuài",
+              "tone": 4
+            },
+            {
+              "char": "哥",
+              "reading": "gē",
+              "tone": 1
+            },
+            {
+              "char": "今",
+              "reading": "jīn",
+              "tone": 1
+            },
+            {
+              "char": "天",
+              "reading": "tiān",
+              "tone": 1
+            },
+            {
+              "char": "吃",
+              "reading": "chī",
+              "tone": 1
+            },
+            {
+              "char": "什",
+              "reading": "shén",
+              "tone": 2
+            },
+            {
+              "char": "麼",
+              "reading": "me",
+              "tone": 5
+            }
+          ],
+          "audio": null,
+          "f0": null
+        },
+        {
+          "id": "egg-pancake",
+          "text": "一個蛋餅，一杯大冰奶。",
+          "english": "One egg pancake and a large iced milk tea.",
+          "syllables": [
+            {
+              "char": "一",
+              "reading": "yí",
+              "tone": 2
+            },
+            {
+              "char": "個",
+              "reading": "ge",
+              "tone": 5
+            },
+            {
+              "char": "蛋",
+              "reading": "dàn",
+              "tone": 4
+            },
+            {
+              "char": "餅",
+              "reading": "bǐng",
+              "tone": 3
+            },
+            {
+              "char": "一",
+              "reading": "yì",
+              "tone": 4
+            },
+            {
+              "char": "杯",
+              "reading": "bēi",
+              "tone": 1
+            },
+            {
+              "char": "大",
+              "reading": "dà",
+              "tone": 4
+            },
+            {
+              "char": "冰",
+              "reading": "bīng",
+              "tone": 1
+            },
+            {
+              "char": "奶",
+              "reading": "nǎi",
+              "tone": 3
+            }
+          ],
+          "audio": null,
+          "f0": null
+        }
+      ]
+    },
+    {
+      "id": "bubble-tea-in-one-breath",
+      "lane": "mandarin",
+      "packId": "tw-bubble-tea",
+      "title": "Bubble tea in one breath",
+      "intro": "Drink, sugar, ice, in that order.",
+      "band": 1,
+      "kidSafe": true,
+      "estSeconds": 60,
+      "patternTags": [],
+      "kind": "speak",
+      "phrases": [
+        {
+          "id": "order",
+          "text": "珍珠奶茶，微糖少冰。",
+          "english": "Bubble tea, light sugar, less ice.",
+          "syllables": [
+            {
+              "char": "珍",
+              "reading": "zhēn",
+              "tone": 1
+            },
+            {
+              "char": "珠",
+              "reading": "zhū",
+              "tone": 1
+            },
+            {
+              "char": "奶",
+              "reading": "nǎi",
+              "tone": 3
+            },
+            {
+              "char": "茶",
+              "reading": "chá",
+              "tone": 2
+            },
+            {
+              "char": "微",
+              "reading": "wéi",
+              "tone": 2
+            },
+            {
+              "char": "糖",
+              "reading": "táng",
+              "tone": 2
+            },
+            {
+              "char": "少",
+              "reading": "shǎo",
+              "tone": 3
+            },
+            {
+              "char": "冰",
+              "reading": "bīng",
+              "tone": 1
+            }
+          ],
+          "audio": null,
+          "f0": null
+        }
+      ],
+      "turns": [
+        {
+          "role": "learner",
+          "phraseId": "order"
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 /* Scoped palette tokens for the 32x32 CozyMascot-style Sprout animal sprites.
    Loaded only on pages that render SproutCritter so Review's cold budget stays untouched. */
-.sp-original {
+.sp-original,
+.sf-avatar {
   --critter-dark-edge: #63586b;
   --critter-cocoa-edge: #8d5c40;
   --critter-h: #6b4532;

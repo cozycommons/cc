@@ -1,6 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { act } from "react";
+import { act as reactAct } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
@@ -11,6 +11,11 @@ import { parseChatGptExportClientSide } from "./exportParser";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+async function act(run: () => unknown): Promise<void> {
+  await reactAct(async () => { await run(); });
+  await reactAct(async () => { await vi.dynamicImportSettled(); });
+}
 
 const MOCK_STATE = {
   prefs: {
@@ -81,6 +86,14 @@ const MOCK_BANK = {
 describe("Sprout frontend", () => {
   let container: HTMLDivElement;
 
+  const openTab = async (name: string) => {
+    const tab = Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) => el.textContent === name);
+    expect(tab, `tab ${name}`).toBeTruthy();
+    await act(async () => {
+      tab?.click();
+    });
+  };
+
   beforeEach(() => {
     if (!Element.prototype.getAnimations) {
       Element.prototype.getAnimations = () => [];
@@ -112,24 +125,22 @@ describe("Sprout frontend", () => {
     vi.unstubAllGlobals();
   });
 
-  test("renders Speak phrase packs, preserved clickable Roadmap/Courses/Library tabs, and exposes UI SDK agent snapshot", async () => {
+  test("keeps Speak, Roadmap and Courses in Library and exposes the four tabs in the UI SDK agent snapshot", async () => {
     const root = createRoot(container);
     await act(async () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Checking In & Questions");
     expect(container.textContent).toContain("你講乜嘢呀？");
     expect(container.textContent).toContain("講 ↔ 說");
     expect(container.textContent).not.toContain("[object Object]");
-    expect(container.textContent).toContain("Roadmap");
-    expect(container.textContent).toContain("Courses");
-    expect(container.textContent).toContain("Library");
 
-    const agent = createAgent();
-    const snap = agent.snapshot();
-    expect(JSON.stringify(snap)).toContain("Roadmap");
-    expect(JSON.stringify(snap)).toContain("Courses");
+    const snap = JSON.stringify(createAgent().snapshot());
+    for (const name of ["Watch", "Journey", "Words", "Library", "Courses", "Roadmap", "Movies", "Practice", "Corpus"]) {
+      expect(snap).toContain(name);
+    }
 
     const roadmapTab = Array.from(container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Roadmap"),
@@ -189,7 +200,7 @@ describe("Sprout frontend", () => {
     await click("Courses");
     expect(container.textContent).not.toContain("Your Fridge Courses");
     expect(calls).not.toContain(base + "screening.json");
-    await click("Library");
+    await click("Movies");
     expect(container.querySelector("a[href='https://drive.google.com/file/d/sample_show_2/view']")).toBeTruthy();
     expect(warm).toEqual([]);
     await click("In Sprout");
@@ -289,9 +300,10 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Private Tea House");
     expect(container.textContent).toContain("Play clip");
-    expect(container.textContent).toContain("Release cccccccc");
+    expect(container.textContent).toContain("PUBLISHED PHRASE PACKS");
 
     await act(async () => {
       root.unmount();
@@ -386,19 +398,13 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Fridge · 1 packs");
+    await openTab("Practice");
     expect(container.textContent).toContain("FRIDGE PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
     expect(container.textContent).toContain("Play clip");
     expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
 
-    const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Courses"),
-    );
-    expect(coursesTab?.textContent).toContain("Soon");
-    await act(async () => {
-      coursesTab?.click();
-    });
+    await openTab("Courses");
     expect(container.textContent).toContain("Course Library");
     expect(container.textContent).not.toContain("sprout-packs");
     expect(container.textContent).not.toContain("sprout-corpus");
@@ -460,8 +466,9 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Checking In & Questions");
-    expect(container.textContent).not.toContain("Fridge · ");
+    expect(container.textContent).not.toContain("FRIDGE PHRASE PACKS");
 
     await act(async () => {
       releasePacksJson(
@@ -479,7 +486,7 @@ describe("Sprout frontend", () => {
       );
     });
 
-    expect(container.textContent).toContain("Fridge · 1 packs");
+    expect(container.textContent).toContain("FRIDGE PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
 
     await act(async () => {
@@ -633,7 +640,6 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Fridge · 1 course");
     const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
       el.textContent?.includes("Courses"),
     ) as HTMLElement | undefined;
@@ -1198,7 +1204,7 @@ describe("Sprout frontend", () => {
     const kickstarter = {
       id: "ks",
       rank: 3,
-      title: "Confident Cantonese Kickstarter",
+      title: "Sample Cantonese Kickstarter",
       fridgeLabel: "sprout-cantonese-kickstarter",
       lessons: [
         { id: "k0", title: "0.0 Intro to Jyutping", order: 0, available: true, videos: [] },

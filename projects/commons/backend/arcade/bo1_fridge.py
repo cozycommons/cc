@@ -326,6 +326,11 @@ def _base_cors_headers() -> dict[str, str]:
     }
 
 
+def _is_web_program(area: str, rel_path: str) -> bool:
+    lower = rel_path.lower()
+    return area == "bin" and lower.startswith("web/") and lower.endswith((".js", ".wasm"))
+
+
 def _find_entry(index: dict[str, Any], area: str, rel_path: str) -> dict[str, Any] | None:
     area_info = (index.get("areas") or {}).get(area)
     if not isinstance(area_info, dict):
@@ -601,6 +606,12 @@ def bo1_fridge_stream_file(
         "ETag": f'"{entry.get("sha256", "")}"',
         "Content-Type": _content_type_for(rel_path),
     }
+    # Builds replace each other at one address, so the browser may keep the program but asks before each use.
+    if entry.get("sha256") and wanted is None and _is_web_program(area, rel_path):
+        headers["Cache-Control"] = "private, no-cache"
+        if fridge_cache.etag_matches(request.headers.get("if-none-match", ""), headers["ETag"]):
+            headers.pop("Content-Type")
+            return Response(status_code=304, headers=headers)
     if size == 0:
         headers["Content-Length"] = "0"
         return Response(b"", status_code=200, headers=headers)

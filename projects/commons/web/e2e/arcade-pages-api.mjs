@@ -13,6 +13,7 @@ export const GAMES = [
 ];
 const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
+  bundle('handheld', 'Game Boy & DS', {group: 'Handheld Games'}), bundle('pokemon-gen1', 'Creature Quest', {group: 'Handheld Games'}),
   bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
 ];
 const COVERS = Object.fromEntries(['bo1', 'mw2', 'h1', 'halo-ce', 'openbf', 'bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
@@ -79,6 +80,7 @@ const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', crea
 const VAULT = {fridge: true, devices: [DEVICE], games: [
   {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', available: true, uploaded: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
   {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', available: true, uploaded: false, saved_at: null, play_ms: 0, held: 0},
+  {id: 9, name: 'Touch Puzzles', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: day(1), play_ms: 0, held: 0},
 ]};
 const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
 
@@ -95,6 +97,7 @@ const REPLIES = {
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
   'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
+  'GET vault/games/9/saves': {saves: [save(1, {source: 'play', current: true, save_count: null, info: {}, bytes: 524288})], more: false},
   'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
 };
 

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
+from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -63,6 +64,7 @@ from .bo1_rooms import router as bo1_rooms_router
 from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
+from .handheld import router as handheld_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
 from .performance import router as performance_router
@@ -89,6 +91,7 @@ router.include_router(bo1_relay_router)
 router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
+router.include_router(handheld_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -592,11 +595,6 @@ def _portal_extras(request: Request) -> dict:
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
 
 
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
-
-
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
@@ -662,6 +660,9 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "halo.wasm": "halo.wasm",
     "halo.data": "halo.data",
     "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+    "cores/mgba/core.wasm": "cores/mgba/core.wasm",
+    "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
+    "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
