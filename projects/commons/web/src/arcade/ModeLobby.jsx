@@ -5,7 +5,7 @@ import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import RecipesShelf from './RecipesShelf';
-import {GAME_INFO, MODES, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
+import {GAME_INFO, MODES, asListed, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
@@ -169,7 +169,7 @@ export default function ModeLobby({
         {boards}
         {others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
-          <ul className="portal-related">{others.map(game => <li key={game.id}>
+          <ul className="portal-related">{others.map(asListed).map(game => <li key={game.id}>
             <Link to={gameLink(game.id)}><GameCover game={game} />{game.title}</Link>
           </li>)}</ul>
         </section>}
