@@ -244,6 +244,30 @@ describe("ShadowSheet", () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  test("a line too long to check never opens the microphone", async () => {
+    await show();
+    await untilSpeak();
+    await show(null);
+    open.mockClear();
+    const syllables = Array.from({ length: 41 }, () => request.syllables[0]);
+    await show({ ...request, syllables });
+    await wait(0);
+    expect(document.body.textContent).toContain("Listen to this line");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  test("a new turn starts fresh when the microphone sends nothing before it", async () => {
+    await show();
+    await untilSpeak();
+    await silence(8000);
+    await wait(1500);
+    expect(phase()).toBe("arm");
+    await wait(300);
+    expect(phase()).toBe("speak");
+    await silence(100);
+    expect(phase()).toBe("speak");
+  });
+
   test("a blocked microphone explains what to do", async () => {
     open.mockRejectedValue(new DOMException("Denied", "NotAllowedError"));
     await show();

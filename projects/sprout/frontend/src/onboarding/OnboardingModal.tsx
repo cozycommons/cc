@@ -460,12 +460,21 @@ function SpeakCheck({
   const [recording, setRecording] = useState<number | null>(null);
   const [heard, setHeard] = useState<Record<number, number[]>>({});
   const [status, setStatus] = useState("");
+  const life = useRef(new AbortController());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    life.current = controller;
+    return () => controller.abort();
+  }, []);
 
   async function record(index: number) {
+    const { signal } = life.current;
     setRecording(index);
     setStatus("");
     try {
-      const samples = await recordPitch(3000);
+      const samples = await recordPitch(3000, signal);
+      if (signal.aborted) return;
       const next = { ...heard, [index]: samples };
       setHeard(next);
       const voice = voiceRefOf(Object.values(next).flat());

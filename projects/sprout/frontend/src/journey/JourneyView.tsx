@@ -81,6 +81,7 @@ export function JourneyView({
   const day = table.current;
   const finished = day !== null && day.completions.filter((entry) => entry.userId === mine).length >= 3;
   const shown = journey.find((entry) => entry.stop.id === opened) ?? null;
+  if (playing && day && playing.tableId !== day.id) setPlaying(null);
 
   function play(slot: number) {
     table.clearProblem();

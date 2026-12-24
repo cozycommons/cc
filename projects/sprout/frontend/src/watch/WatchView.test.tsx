@@ -535,6 +535,18 @@ describe("word lookup", () => {
     expect(writes.at(-1)).toEqual({ method: "PATCH", path: "/api/sprout/words/card-1", body: { memory_trick: "egg boy" } });
   });
 
+  test("saving a known word puts it back in study", async () => {
+    await render();
+    await click(word("l1w6"));
+    await click(button("I know this"));
+    await settle();
+    expect(button("I know this").getAttribute("aria-pressed")).toBe("true");
+    await click(button("Save word"));
+    await settle();
+    expect(button("Save word").getAttribute("aria-pressed")).toBe("true");
+    expect(button("I know this").getAttribute("aria-pressed")).toBe("false");
+  });
+
   test("a failed save says so and leaves the button off", async () => {
     await render();
     await click(word("l1w6"));

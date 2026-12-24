@@ -42,6 +42,7 @@ async function recordTurn({ nodeIds = [], onProgress }: ShadowRequest, passed: b
 export function useSpeechLoop(
   request: ShadowRequest,
   prefs: UserPrefs,
+  canSpeak: boolean,
   meter: RefObject<HTMLElement | null>,
   onDone: () => void,
 ): SpeechLoop {
@@ -104,13 +105,13 @@ export function useSpeechLoop(
     const controller = new AbortController();
     life.current = controller;
     audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
-    if (micWorked) start();
+    if (micWorked && canSpeak) start();
     return () => {
       controller.abort();
       closeMic();
       stopSpeaking();
     };
-  }, [request, start, closeMic]);
+  }, [request, canSpeak, start, closeMic]);
 
   useEffect(() => {
     const onHidden = () => {
@@ -167,6 +168,7 @@ export function useSpeechLoop(
     const session = mic.current;
     if (!session || !turnId) return;
     if (phase === "arm") {
+      vad.current = newVad();
       const room: number[] = [];
       onFrame.current = ({ rms }) => {
         room.push(rms);

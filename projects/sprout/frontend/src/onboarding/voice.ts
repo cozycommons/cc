@@ -1,6 +1,6 @@
 import { detectPitchHz } from "../pitch";
 
-export async function recordPitch(ms: number): Promise<number[]> {
+export async function recordPitch(ms: number, signal: AbortSignal): Promise<number[]> {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   });
@@ -18,7 +18,7 @@ export async function recordPitch(ms: number): Promise<number[]> {
         analyser.getFloatTimeDomainData(frame);
         const hz = detectPitchHz(frame, context.sampleRate);
         if (hz !== null) samples.push(hz);
-        if (Date.now() - started >= ms) {
+        if (signal.aborted || Date.now() - started >= ms) {
           window.clearInterval(timer);
           resolve();
         }

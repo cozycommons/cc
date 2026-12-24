@@ -14,6 +14,7 @@ const POLL_MS = 20_000;
 const tableKey = (userId: string | null) => `sprout:${userId}:table`;
 const nameKey = (userId: string | null) => `sprout:${userId}:table-name`;
 const message = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Try again.");
+const lostSeat = (error: unknown) => error instanceof Error && "status" in error && error.status === 403;
 
 interface TableOptions extends Pick<ShellProps, "lane" | "userId" | "prefs"> {
   companion: AvatarId;
@@ -23,6 +24,7 @@ interface TableOptions extends Pick<ShellProps, "lane" | "userId" | "prefs"> {
 }
 
 export interface Playing {
+  tableId: string;
   slot: number;
   day: string;
   bite: BiteItem;
@@ -52,6 +54,13 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
     }
   }, [userId]);
 
+  const leaveSeat = useCallback(async () => {
+    window.localStorage.removeItem(tableKey(userId));
+    setTable(null);
+    setActiveId(null);
+    await listTables();
+  }, [userId, listTables]);
+
   useEffect(() => {
     void listTables();
   }, [listTables]);
@@ -71,6 +80,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
           if (!active) return;
           pollError.current = message(error);
           setProblem(pollError.current);
+          if (lostSeat(error)) void leaveSeat();
         },
       );
     };
@@ -84,7 +94,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [activeId]);
+  }, [activeId, leaveSeat]);
 
   const family = table && table.id === activeId ? table : null;
   const alone = tables !== null && activeId === null;
@@ -114,7 +124,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
   const own: TableDetail | null =
     alone && solo?.lane === lane
       ? {
-          id: "solo",
+          id: `solo ${lane}`,
           name: "Sprout",
           tz: "UTC",
           createdBy: mine,
@@ -195,20 +205,17 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
       if (!family) return;
       try {
         await tablesApi.leave(family.id);
-        window.localStorage.removeItem(tableKey(userId));
-        setTable(null);
-        setActiveId(null);
-        setProblem(null);
-        await listTables();
       } catch (error) {
-        setProblem(message(error));
+        if (!lostSeat(error)) return setProblem(message(error));
       }
+      setProblem(null);
+      await leaveSeat();
     },
     open(slot: number, substitute = false): Playing | null {
       const dish = current?.bites.find((entry) => entry.slot === slot);
       if (!dish || !current) return null;
       const found = dishFor(substitute ? { ...dish, biteId: "unavailable" } : dish, dinerFor(current.day, current.id));
-      return { slot, day: current.day, ...found };
+      return { tableId: current.id, slot, day: current.day, ...found };
     },
     async finish(slot: number, day: string, score: number | null) {
       if (!family) {

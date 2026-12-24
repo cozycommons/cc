@@ -71,6 +71,14 @@ describe("table bites", () => {
     expect(open[0].map((bite) => bite.id)).toContain(without?.bite.id);
   });
 
+  test("a child gets a kid-safe dish when the family picked one that is not", () => {
+    const grown: BiteItem = { ...open[1][0], id: "grown-ups", kidSafe: false };
+    const dish = { slot: 2, biteId: grown.id, title: grown.title };
+    const shared = { ...diner, feed: feedPool([grown]) };
+    expect(dishFor(dish, shared)).toEqual({ bite: grown, substituted: false });
+    expect(dishFor(dish, { ...shared, kids: true })).toMatchObject({ substituted: true, bite: { kidSafe: true } });
+  });
+
   test("each graded step has exactly one right answer, and reply bites climb five steps", () => {
     for (const bite of open.flat()) {
       const steps = stepsFor(bite, [], open);

@@ -104,6 +104,31 @@ describe("onboarding flow", () => {
     expect(calls.onClose).toHaveBeenCalled();
   });
 
+  test("leaving the voice step stops the microphone", async () => {
+    const stop = vi.fn();
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } });
+    vi.stubGlobal("AudioContext", class {
+      sampleRate = 48_000;
+      resume = async () => {};
+      close = async () => {};
+      createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData() {} });
+      createMediaStreamSource = () => ({ connect() {} });
+    });
+    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
+    await click("Kids mode");
+    await click("Start");
+    await click("飯");
+    await click("Next");
+    for (let i = 0; i < 5; i += 1) await click("Not yet");
+    await click("I can't play sound right now");
+    await act(async () => document.querySelector<HTMLElement>(".ob-play")?.click());
+    expect(document.querySelector(".ob-play")?.textContent).toContain("Listening");
+    expect(stop).not.toHaveBeenCalled();
+    await click("I can't speak right now");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
   test("Skip only marks onboarding as seen", async () => {
     const calls = handlers();
     await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));

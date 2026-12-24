@@ -47,7 +47,7 @@ export function proposeDishes(diner: Diner): TableBiteSlot[] {
 
 export function dishFor(dish: TableBiteSlot, diner: Diner): { bite: BiteItem; substituted: boolean } {
   const found = [...diner.feed, ...diner.open].flat().find((bite) => bite.id === dish.biteId);
-  if (found) return { bite: found, substituted: false };
+  if (found && (!diner.kids || found.kidSafe)) return { bite: found, substituted: false };
   return { bite: dishOfDay(dish.slot, diner.lane, diner.day), substituted: true };
 }
 

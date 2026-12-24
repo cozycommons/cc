@@ -67,17 +67,18 @@ describe("JourneyView", () => {
   let table: ReturnType<typeof family> | null;
   let requests: { url: string; method: string; body: unknown }[];
   let inviteStatus: number;
+  let seated: boolean;
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
   const onOpenGraph = vi.fn();
   const onPrefsChange = vi.fn();
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
-  function Harness({ feed }: { feed: boolean }) {
+  function Harness({ feed, lane }: { feed: boolean; lane: (typeof lanes)[number] }) {
     const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
     return (
       <JourneyView
-        lane="cantonese"
+        lane={lane}
         userId="u1"
         prefs={prefs}
         onPrefsChange={async (patch) => {
@@ -98,8 +99,8 @@ describe("JourneyView", () => {
   }
 
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-  const render = async (feed = false) => {
-    await act(async () => root.render(<Harness feed={feed} />));
+  const render = async (feed = false, lane: (typeof lanes)[number] = "cantonese") => {
+    await act(async () => root.render(<Harness feed={feed} lane={lane} />));
     await settle();
     await settle();
   };
@@ -123,6 +124,7 @@ describe("JourneyView", () => {
     table = null;
     requests = [];
     inviteStatus = 200;
+    seated = true;
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -130,7 +132,10 @@ describe("JourneyView", () => {
       requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
       if (url.endsWith("/api/sprout/graph/progress")) return Response.json({ nodes: [], due_node_ids: [] });
       if (url.endsWith("/api/sprout/tables")) {
-        return Response.json({ tables: table ? [{ id: TABLE, name: table.name, tz: "UTC", joinedAt: now }] : [] });
+        return Response.json({ tables: table && seated ? [{ id: TABLE, name: table.name, tz: "UTC", joinedAt: now }] : [] });
+      }
+      if (!seated && url.includes(`/tables/${TABLE}`)) {
+        return Response.json({ detail: "You are not at this table" }, { status: 403 });
       }
       if (url.endsWith(`/tables/${TABLE}`)) return Response.json(table);
       if (url.endsWith("/invite")) {
@@ -194,6 +199,29 @@ describe("JourneyView", () => {
     await click(button("Invite"));
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(document.querySelector<HTMLInputElement>("[data-agent-secret]")?.value).toContain("/table/join/");
+  });
+
+  test("a seat given up on another device goes back to solo bites", async () => {
+    table = family([member(1, "Ming", "red-panda"), member(2, "Ma", "panda")]);
+    await render();
+    expect(container.querySelectorAll(".jn-members li")).toHaveLength(2);
+    seated = false;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await settle();
+    await settle();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("You are not at this table");
+    expect(container.querySelector('[aria-label="Family"]')?.textContent).toContain("Study with family?");
+    expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
+  });
+
+  test("changing language closes an open solo bite", async () => {
+    await render();
+    await click(container.querySelector<HTMLElement>(".jn-bite button, button.jn-bite"));
+    expect(container.querySelector(".jn")).toBeNull();
+    await render(false, "mandarin");
+    expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
+    await render();
+    expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
   });
 
   test("Detailed is remembered, and Simple is the default", async () => {

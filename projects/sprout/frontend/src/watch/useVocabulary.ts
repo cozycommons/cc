@@ -77,6 +77,7 @@ export function useVocabulary(
       memory_trick,
     });
     setSaved((now) => new Map(now).set(word.lexKey, card));
+    setKnown((now) => toggled(now, word.lexKey, false));
     void onChanged().catch(() => undefined);
   }
 

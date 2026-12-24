@@ -64,10 +64,10 @@ const moods: Partial<Record<Phase, CritterMood>> = { speak: "listen", checking: 
 
 function SpeechStage({ request, prefs, onPrefsChange, onOpenCourseLesson, onClose }: ShadowSheetProps & { request: ShadowRequest }) {
   const stage = useRef<HTMLDivElement>(null);
-  const loop = useSpeechLoop(request, prefs, stage, onClose);
+  const canSpeak = request.syllables.length > 0 && request.syllables.length <= MAX_SYLLABLES;
+  const loop = useSpeechLoop(request, prefs, canSpeak, stage, onClose);
   const { state, online, sent } = loop;
   const { phase, outcome } = state;
-  const canSpeak = request.syllables.length > 0 && request.syllables.length <= MAX_SYLLABLES;
   const visible = answerVisible(state);
   const shown = visible ? outcome : null;
   const finished = phase === "pass" || phase === "retry";
