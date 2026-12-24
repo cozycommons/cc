@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "publishedAt": "2026-12-23T00:00:00.000Z",
+  "clips": [
+    {
+      "clipId": "egg-waffle-stand",
+      "lane": "cantonese",
+      "title": "The last egg waffle",
+      "show": {
+        "id": "sample-street",
+        "title": "Sample Street"
+      },
+      "band": 2,
+      "kidSafe": true,
+      "durationMs": 7100,
+      "clipPath": "clips/egg-waffle-stand/clip.json",
+      "videoPath": "clips/egg-waffle-stand/scene.mp4",
+      "posterPath": "clips/egg-waffle-stand/poster.jpg",
+      "patternTags": [
+        "kei4-sat6",
+        "jyun4-loi4",
+        "syun3-laa1"
+      ],
+      "interestScore": 82,
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "kei4-sat6",
+      "lane": "cantonese",
+      "kind": "glue",
+      "label": "其實",
+      "reading": "kei4 sat6",
+      "gloss": "actually",
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    },
+    {
+      "id": "jyun4-loi4",
+      "lane": "cantonese",
+      "kind": "glue",
+      "label": "原來",
+      "reading": "jyun4 loi4",
+      "gloss": "so it turns out"
+    },
+    {
+      "id": "so2-ji5",
+      "lane": "cantonese",
+      "kind": "structure",
+      "label": "所以",
+      "reading": "so2 ji5",
+      "gloss": "so, therefore",
+      "template": "因為 A，所以 B"
+    },
+    {
+      "id": "gan1-zyu6",
+      "lane": "cantonese",
+      "kind": "glue",
+      "label": "跟住",
+      "reading": "gan1 zyu6",
+      "gloss": "and then"
+    },
+    {
+      "id": "hou2-ci5",
+      "lane": "cantonese",
+      "kind": "structure",
+      "label": "好似",
+      "reading": "hou2 ci5",
+      "gloss": "seems like",
+      "template": "好似 A 咁"
+    },
+    {
+      "id": "seoi1-jin4",
+      "lane": "cantonese",
+      "kind": "structure",
+      "label": "雖然",
+      "reading": "seoi1 jin4",
+      "gloss": "although",
+      "template": "雖然 A，但係 B"
+    },
+    {
+      "id": "gong2-zan1",
+      "lane": "cantonese",
+      "kind": "glue",
+      "label": "講真",
+      "reading": "gong2 zan1",
+      "gloss": "honestly"
+    },
+    {
+      "id": "syun3-laa1",
+      "lane": "cantonese",
+      "kind": "glue",
+      "label": "算啦",
+      "reading": "syun3 laa1",
+      "gloss": "forget it"
+    }
+  ],
+  "gluePacks": [
+    {
+      "id": "honest-openers",
+      "lane": "cantonese",
+      "title": "Say what you really mean",
+      "blurb": "Small words that set up what comes next.",
+      "patternIds": [
+        "kei4-sat6",
+        "gong2-zan1",
+        "jyun4-loi4",
+        "syun3-laa1"
+      ],
+      "moments": [
+        {
+          "patternId": "kei4-sat6",
+          "clipId": "egg-waffle-stand",
+          "lineId": "l1",
+          "note": "Admits what they wanted all along.",
+          "interestScore": 82
+        },
+        {
+          "patternId": "jyun4-loi4",
+          "clipId": "egg-waffle-stand",
+          "lineId": "l2",
+          "note": "Finds out they share a favourite.",
+          "interestScore": 78
+        },
+        {
+          "patternId": "syun3-laa1",
+          "clipId": "egg-waffle-stand",
+          "lineId": "l3",
+          "note": "Gives in and shares.",
+          "interestScore": 74
+        }
+      ],
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    },
+    {
+      "id": "join-your-thoughts",
+      "lane": "cantonese",
+      "title": "Join two thoughts",
+      "blurb": "Link reasons, contrasts and what happened next.",
+      "patternIds": [
+        "so2-ji5",
+        "gan1-zyu6",
+        "hou2-ci5",
+        "seoi1-jin4"
+      ],
+      "moments": []
+    }
+  ]
+}

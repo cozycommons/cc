@@ -1,0 +1,150 @@
+.ob {
+  justify-items: stretch;
+}
+
+.ob-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ob-head progress {
+  flex: 1;
+}
+
+.ob-title {
+  margin: 0;
+  color: var(--text);
+  font: 700 26px/1.18 var(--font-display);
+  text-align: center;
+}
+
+.ob-lead {
+  margin: 0;
+  color: var(--dim);
+  text-align: center;
+}
+
+.ob > .sf-avatar {
+  justify-self: center;
+}
+
+.ob-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ob-choices legend {
+  width: 100%;
+  margin-bottom: 8px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ob-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ob-list {
+  display: grid;
+  gap: 8px;
+}
+
+[data-surface] :is(.ob-chip, .ob-word, .ob-play, .ob-text) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 15px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+[data-surface] :is(.ob-chip, .ob-word)[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[data-surface] .ob-word {
+  min-height: 60px;
+  padding: 0 10px;
+  border-radius: 14px;
+  font-size: 32px;
+}
+
+[data-surface] .ob-play {
+  flex-direction: column;
+  min-height: 84px;
+  padding: 12px 18px;
+  border-radius: 22px;
+  font-size: 18px;
+}
+
+[data-surface] .ob-text {
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  text-decoration: underline;
+}
+
+.ob-sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 32px;
+}
+
+.ob-lookup {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 150px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+  text-align: center;
+}
+
+.ob-card {
+  display: grid;
+  place-items: center;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--card);
+  box-shadow: 0 14px 34px rgb(70 40 20 / 0.1);
+  font: 600 64px/1.2 "PingFang HK", "PingFang TC", "Noto Sans TC", sans-serif;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+}
+
+.ob-problem {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #f6e1da;
+  color: #7c1f19;
+  text-align: center;
+}

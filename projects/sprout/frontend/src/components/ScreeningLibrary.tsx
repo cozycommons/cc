@@ -5,7 +5,6 @@ import { fridgeApi } from "../api";
 import { fetchFridgeJson, getFridgeTicket, safeFridgeMemberUrl } from "../fridgeData";
 import { FridgeVideo } from "./FridgeVideo";
 
-export const screeningLabel = "sprout-movies-tv";
 const filters = ["All", "In Sprout", "Movie", "TV", "Other"] as const;
 type Filter = (typeof filters)[number];
 type Entry = { id: string; title: string; group: string; kind: "Movie" | "TV" | "Other"; file?: string };

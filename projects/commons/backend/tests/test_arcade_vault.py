@@ -254,7 +254,7 @@ def test_limits_leave_nothing_behind(world, monkeypatch):
 
 
 @real_database
-def test_a_full_vault_drops_the_oldest_save_that_is_not_current(world, monkeypatch):
+def test_a_full_vault_drops_the_newest_save_that_is_not_current(world, monkeypatch):
     phone, rom, http = world.phone, world.rom, world.http
     page = f"/arcade/vault/games/{rom}/saves"
     first = phone.push(rom, gen3(1)).json()["id"]
@@ -263,7 +263,7 @@ def test_a_full_vault_drops_the_oldest_save_that_is_not_current(world, monkeypat
     http.post(f"{page}/{first}/use")
     monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 3 * 131072)
     assert phone.push(rom, gen3(4)).status_code == 200
-    assert [save["save_count"] for save in http.get(page).json()["saves"]] == [4, 3, 1]
+    assert [save["save_count"] for save in http.get(page).json()["saves"]] == [4, 2, 1]
     assert len(world.files) == 3 and phone.pull(rom) == gen3(4)
     monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 131072)
     assert phone.push(rom, gen3(5)).status_code == 507
@@ -275,6 +275,23 @@ def test_a_save_dropped_while_it_is_sent_again_is_still_stored(world, monkeypatc
     monkeypatch.setattr(save_vault.SaveVault, "_has_save", lambda *_: True)
     world.phone.push(world.rom, gen3(1))
     assert world.phone.pull(world.rom) == gen3(1)
+
+    def fails(*_, **__):
+        raise httpx.ConnectError("down")
+    with monkeypatch.context() as patch:
+        patch.setattr(Files, "upload", fails)
+        with pytest.raises(httpx.ConnectError):
+            world.phone.push(world.rom, gen3(2))
+    assert world.phone.pull(world.rom) == gen3(1) and len(world.files) == 1
+    world.phone.push(world.rom, gen3(2))
+    assert world.phone.pull(world.rom) == gen3(2) and len(world.files) == 2
+
+
+@real_database
+def test_a_replaced_state_has_the_hash_of_its_new_file(world):
+    for data in (b"state one", b"state two"):
+        state = world.phone.push(world.rom, data, "state", "slot1.manicstate").json()["id"]
+        assert world.sql(f"SELECT file_sha256 FROM public.arcade_vault_saves WHERE id = {state}") == hashlib.sha256(data).hexdigest()
 
 
 @real_database
@@ -398,7 +415,33 @@ def test_a_flood_from_a_stolen_password_pushes_out_only_itself(world, monkeypatc
     for count in range(12):
         assert phone.push(rom, gen3(100 + count, trainer_id=666)).status_code == 200
     kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
-    assert kept == [111, 110, 109, 3, 2, 1]
+    assert kept == [111, 110, 100, 3, 2, 1]
+
+
+@real_database
+def test_a_flood_on_the_day_of_real_saves_leaves_them(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    page = f"/arcade/vault/games/{rom}/saves"
+    real = [phone.push(rom, b"real %d" % count).json()["id"] for count in (1, 2)]
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 60)
+    for count in range(15):
+        assert phone.push(rom, b"junk %d" % (10 + count)).status_code == 200
+    kept = [save["id"] for save in world.http.get(page).json()["saves"]]
+    assert kept[-2:] == real[::-1] and len(kept) == len(world.files) == 8
+    assert phone.push(rom, b"real 3").status_code == 200 and phone.pull(rom) == b"real 3"
+    assert world.http.post(f"{page}/{real[1]}/use").status_code == 200 and phone.pull(rom) == b"real 2"
+
+
+@real_database
+def test_a_long_day_in_a_full_vault_keeps_its_first_saves_and_the_last_two(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    last_week = phone.push(rom, gen3(1)).json()["id"]
+    world.sql(f"UPDATE public.arcade_vault_saves SET created_at = now() - interval '7 days' WHERE id = {last_week}")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 5 * 131072)
+    for count in range(2, 13):
+        assert phone.push(rom, gen3(count)).status_code == 200 and phone.pull(rom) == gen3(count)
+    kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
+    assert kept == [12, 11, 3, 2, 1] and len(world.files) == 5
 
 
 @real_database

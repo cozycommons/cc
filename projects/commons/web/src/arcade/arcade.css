@@ -80,7 +80,7 @@
 .arcade[data-immersive] :is(.arcade-bar,.arcade-shell-subbar,.arcade-shell-strip){visibility:hidden;pointer-events:none}
 
 .arcade .arcade-play{--rim:#ba7348;margin-top:14px;padding:16px 52px;border:0;border-radius:10px;background:#ffd777;color:#211937;font-size:1.1rem;font-weight:900;letter-spacing:.16em;text-transform:uppercase}
-.arcade .arcade-play:hover:not(:disabled){background:#ffe49e}
+.arcade .arcade-play:where(:hover:not(:disabled)){background:#ffe49e}
 
 .arcade .arcade-finish{position:absolute;inset:0;margin:0;display:grid;place-items:center;background:rgb(5 7 13 / .6)}
 .arcade-finish>div{min-width:min(340px,80%);padding:30px 44px;text-align:center;background:var(--panel);border:1px solid;border-color:var(--line);border-top:3px solid var(--accent);border-radius:14px;box-shadow:0 20px 60px #000c}

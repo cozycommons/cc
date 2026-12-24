@@ -37,7 +37,9 @@ create table if not exists auth.users (
   raw_app_meta_data jsonb not null default '{}',
   raw_user_meta_data jsonb not null default '{}',
   last_sign_in_at timestamptz,
-  is_anonymous boolean not null default false
+  is_anonymous boolean not null default false,
+  banned_until timestamptz,
+  deleted_at timestamptz
 );
 create or replace function auth.uid() returns uuid language sql stable as $$
   select coalesce(
