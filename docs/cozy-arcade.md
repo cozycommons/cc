@@ -31,6 +31,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
+| `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
@@ -1119,6 +1120,10 @@ The game page joins the relay only after its map has loaded. The Modern Warfare 
 `GET /arcade/mw3/meta` lists Dome, Seatown and Hardhat for everyone, and each Modern Warfare 2 map whose `mp_*.ff` is in
 one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
 keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
+
+`/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
+its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
+`mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.

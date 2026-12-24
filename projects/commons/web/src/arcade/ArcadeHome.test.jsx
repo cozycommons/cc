@@ -52,7 +52,8 @@ describe('Arcade home', () => {
   it('shows guests every browser game, and hides uninstalled ones once signed in', () => {
     const games = GAMES.filter(game => game.kind !== 'web_bundle');
     const guest = open({games, guest: true});
-    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 3', 'Halo: Combat Evolved', 'Battlefront']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 3', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
+    expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
     expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
     guest.unmount();
     open({games});
@@ -183,7 +184,8 @@ describe('Arcade home', () => {
     const art = id => document.querySelector(`.home-card [data-mode="${id}"]`);
     open({guest: true, covers});
     expect(art('bo1').querySelector('img').getAttribute('src')).toMatch(/bo1\.jpg$/);
-    expect(art('mw2').querySelector('svg').innerHTML).not.toBe(art('h1').querySelector('svg').innerHTML);
+    const drawn = ['mw2', 'mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
+    expect(new Set(drawn).size).toBe(3);
   });
 });
 
