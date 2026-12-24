@@ -53,11 +53,11 @@ export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after, { seen = null, saved = false } = {}) {
+    show(before, after, { seen = null, saved = false, note = '' } = {}) {
       const report = before && after ? matchReport(before, after) : null;
       const { medals, ...view } = afterMatch(report, seen, gametype);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';
-      panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });
+      panel.show({ result }, { ...view, saved, note, feature: medals.length ? medalRow(medals) : null });
     },
     open(seconds) {
       skip = false;

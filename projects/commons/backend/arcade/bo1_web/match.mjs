@@ -66,7 +66,10 @@ const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
 const LET_FRIENDS_IN = ['set party_joinInProgressAllowed 1', 'set sv_timeout 60'];
 const DEAD_OPS = 'zombietron';
 
-const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_basictraining 1'];
+const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_privatematch 0', 'set xblive_basictraining 1'];
+// Ranked play ends a team match after half a minute when nobody is on the other team, and a private match does not.
+const PRIVATE = ['set onlinegame 1', 'set xblive_basictraining 0', 'set xblive_privatematch 1'];
+const NO_XP = 'No XP this time. The match started with one player and no bots.';
 
 const CLASSES = [
   'disableallclients',
@@ -111,9 +114,7 @@ const isAlone = ({ bots, players, gametype }) => !bots && players === 1 && gamet
 // The game subtracts party_playerCount from these to decide how many bots to add, and seats each person who joins
 // on the host's team until bot_friends is reached. It plays 6 for any team set to 0, and adds no bots once
 // party_playerCount covers both teams, so a match without bots asks for one a side with both places taken.
-// Ranked play ends a team match after half a minute when a team is empty, so someone alone plays 6 against 6 there.
 export function botTeams({ bots, players, gametype }) {
-  if (isAlone({ bots, players, gametype })) return { friends: 6, enemies: 6, people: 1 };
   if (!bots) return { friends: 1, enemies: 1, people: Math.max(2, players) };
   if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1, people: players };
   const friends = Math.max(players, Math.ceil((bots + players) / 2));
@@ -121,7 +122,7 @@ export function botTeams({ bots, players, gametype }) {
 }
 
 function botWords(match) {
-  if (isAlone(match)) return '6 against 6 with bots';
+  if (isAlone(match)) return "no bots. You won't earn XP playing alone without bots.";
   return match.bots === 1 ? '1 bot' : `${match.bots || 'no'} bots`;
 }
 
@@ -133,7 +134,7 @@ export function hostCommands(match) {
     ...SYSTEM_LINK,
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
-    ...COMBAT_TRAINING,
+    ...(isAlone(match) ? PRIVATE : COMBAT_TRAINING),
     `set party_playerCount ${people}`,
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
@@ -432,9 +433,13 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   for (let waited = 0; waited < LOAD_WAIT_MS && !game._rex_bo1_progress_version(); waited += STEP_MS) await sleep(STEP_MS);
   if (!game._rex_bo1_progress_version()) say('your rank did not load, so this match will not count');
 
+  let people = match.players;
+  let unranked = false;
   const host = () => {
-    hostCommands(match).forEach(run);
-    say(matchLine(match));
+    const next = { ...match, players: people };
+    unranked = isAlone(next);
+    hostCommands(next).forEach(run);
+    say(matchLine(next));
   };
   const join = (text) => {
     [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);
@@ -454,6 +459,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let result = null;
   let seen = null;
   const report = () => {
+    if (unranked) {
+      after.show(before, before, { seen, saved: false, note: NO_XP });
+      return;
+    }
     const facts = before && latest ? matchResult(before, latest) : null;
     const sending = facts && result?.end(facts);
     const [ended, from, to] = [result, before, latest];
@@ -490,6 +499,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       }
       drawn = frames();
       if (state >= IN_MATCH) seen = readBoard(game) || seen;
+      if (seen && !match.bots) people = seen.seats.length;
       continue;
     }
     if (playing && !resting) {

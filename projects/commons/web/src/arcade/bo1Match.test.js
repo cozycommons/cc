@@ -338,7 +338,7 @@ describe('Black Ops match start', () => {
     expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2, people: 4 });
     expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5, people: 1 });
     // The game turns a team of 0 into 6, and adds bots whenever the teams add up to more than the people.
-    for (const [players, gametype] of [[2, 'tdm'], [3, 'tdm'], [4, 'dom'], [1, 'dm'], [2, 'dm']]) {
+    for (const [players, gametype] of [[1, 'tdm'], [2, 'tdm'], [3, 'tdm'], [4, 'dom'], [1, 'dm'], [2, 'dm']]) {
       const { friends, enemies, people } = botTeams({ bots: 0, players, gametype });
       expect(Math.min(friends, enemies)).toBeGreaterThan(0);
       expect(people).toBeGreaterThanOrEqual(friends + enemies);
@@ -351,9 +351,7 @@ describe('Black Ops match start', () => {
     expect(line('map=mp_duga&gametype=dm&bots=0')).toBe('Grid, Free-for-All, no bots');
     expect(line('map=mp_villa&gametype=dom&bots=1&players=2')).toBe('Villa, Domination, 1 bot');
     expect(line('map=mp_nuked&gametype=tdm&bots=0&players=2')).toBe('Nuketown, Team Deathmatch, no bots');
-    // Someone alone in a team mode still gets full teams, because the game ends a match with an empty team.
-    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, 6 against 6 with bots');
-    expect(botTeams({ bots: 0, players: 1, gametype: 'tdm' })).toEqual({ friends: 6, enemies: 6, people: 1 });
+    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, no bots. You won\'t earn XP playing alone without bots.');
   });
 
   it('loads the map last, after ranked play is on', () => {
@@ -361,6 +359,14 @@ describe('Black Ops match start', () => {
     expect(lines.at(-1)).toBe('map mp_villa');
     expect(lines).toContain('set xblive_basictraining 1');
     expect(lines).toContain('set bot_difficulty hard');
+  });
+
+  it('plays a private match for someone alone without bots, because ranked play ends when a team is empty', () => {
+    const ranked = (query) => hostCommands(params(`mode=mp&match=host&${query}`)).includes('set xblive_basictraining 1');
+    expect(ranked('gametype=tdm&bots=0')).toBe(false);
+    expect(ranked('gametype=tdm&bots=1')).toBe(true);
+    expect(ranked('gametype=tdm&bots=0&players=2')).toBe(true);
+    expect(ranked('gametype=dm&bots=0')).toBe(true);
   });
 
   it('restores saved progress, then saves it again when the game changes it', async () => {
@@ -444,7 +450,7 @@ describe('Black Ops match start', () => {
       return check <= 4;
     };
     const progress = await openProgress({ storage: memoryStorage() });
-    await runMatch(game, params('mode=mp&match=host'), { progress, after, sleep: async () => {}, running });
+    await runMatch(game, params('mode=mp&match=host&bots=5'), { progress, after, sleep: async () => {}, running });
     expect(after.seen).toEqual([['close'], ['show', [0], [0]], ['open', 30], ['show', [0], [7]], ['close']]);
     expect(starts(game)).toBe(2);
 
@@ -468,9 +474,40 @@ describe('Black Ops match start', () => {
       if (check === 3) { game.block.splice(0, end.length, ...end); game.version += 1; after.skip = true; }
       return check <= 5;
     };
-    await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage: memoryStorage() }), after, results, sleep: async () => {}, running });
+    await runMatch(game, params('mode=mp&match=host&bots=5'), { progress: await openProgress({ storage: memoryStorage() }), after, results, sleep: async () => {}, running });
     expect(results.start).toHaveBeenCalledTimes(2);
     expect(ends).toEqual([[1, { result: 'won', kills: 5, deaths: 2, extras: { streak: 3, xp: 600 } }]]);
+  });
+
+  it('says a match alone without bots earns nothing, and plays ranked again once a friend is there', async () => {
+    const [base, client, snapshot] = [0x82900000, 0x82970000, 0x82980000];
+    const heap = new Uint8Array(1 << 20);
+    const view = new DataView(heap.buffer);
+    vi.stubGlobal('HEAPU8', heap);
+    const people = (names) => {
+      view.setUint32(0x82964ea0 - base, client);
+      view.setUint32(client + 40 - base, snapshot);
+      view.setInt32(snapshot + 9980 - base, names.length);
+      names.forEach((name, i) => {
+        view.setInt32(snapshot + 124672 + 216 * i - base, i);
+        heap.set([...name].map((letter) => letter.charCodeAt(0)), snapshot + 124672 + 216 * i + 64 - base);
+      });
+    };
+    people(['Matt']);
+    const game = Object.assign(fakeGame({ states: [10, 0, 0, 10, 0] }), { _rex_bo1_guest_ptr: (address) => address - base });
+    const [shown, said] = [[], []];
+    const end = vi.fn(async () => {});
+    const after = { ...fakePanel(), show: (from, to, extra) => shown.push(extra), skipped: () => true };
+    const running = forChecks(5);
+    await runMatch(game, params('mode=mp&match=host&gametype=tdm'), {
+      progress: await openProgress({ storage: memoryStorage() }), after, results: { start: () => ({ end }) }, say: (text) => said.push(text),
+      sleep: async () => { game.block[0] += 1; game.version += 1; }, running: () => { people(['Matt', 'Woods']); return running(); },
+    });
+    vi.unstubAllGlobals();
+    expect(said[0]).toMatch(/^Nuketown, Team Deathmatch, no bots. You won't earn XP/);
+    expect(shown[0]).toMatchObject({ saved: false, note: expect.stringMatching(/^No XP/) });
+    expect(shown[0].seen.seats).toHaveLength(2);
+    expect(game.ran.filter((line) => line.startsWith('set xblive_basictraining')).slice(0, 2)).toEqual(['set xblive_basictraining 0', 'set xblive_basictraining 1']);
   });
 
   it('knows an older copy of the game cannot do this', () => {
