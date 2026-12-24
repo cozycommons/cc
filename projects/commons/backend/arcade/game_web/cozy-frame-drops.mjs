@@ -10,6 +10,9 @@ const TYPICAL_WEIGHT = 1 / 64;
 const TYPICAL_FRAMES = 30;
 const STANDS_OUT = 1.4;
 const COUNTED_MS = [33.4, 50, 100];
+const HELD_OVER_MS = 100;
+const MOST_HELD = 4;
+const STILL_COVERED_MS = 2000; // Chrome lets short bursts of frames through between two slow ones.
 
 const round = (n, digits = 2) => (Number.isFinite(n) ? Number(n.toFixed(digits)) : null);
 
@@ -18,6 +21,8 @@ const round = (n, digits = 2) => (Number.isFinite(n) ? Number(n.toFixed(digits))
 // `judge(row, at, typical, medianMs, settled)` names its cause: `row[at + 1 + i]` is column i, NaN when not measured,
 // and `typical[1 + i]` its running mean over the other frames. Until `settled` that mean is of too few frames to compare
 // with, so say 'unknown' unless the frame's own numbers show the cause. Earlier frames are at `row.back(at, n)`.
+// Chrome draws a game about once a second while something covers it, and still calls the page visible. Two such frames in
+// a row, with the long ones around them, are only `throttledSeconds`. A long frame on its own is a freeze, and counts.
 // What the first `startMs` lost is also given on its own: loading's leftovers, not drops while playing.
 export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, before = 30, after = 10, startMs = 5000 }) {
   const width = columns.length + 1;
@@ -44,6 +49,10 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
   let usualFrames = 0;
   let steadySlowMs = 0;
   let judging = 0;
+  const held = []; // Lengths of the last long frames: a drop, or the start of a throttled stretch?
+  let throttled = false;
+  let throttledMs = 0;
+  let throttledAt = -Infinity;
 
   ring.back = (at, n) => (n > judging || n >= RING ? -1 : (at - n * width + ring.length) % ring.length);
 
@@ -56,6 +65,10 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
     slow = 0;
     usualFrames = 0;
     steadySlowMs = 0;
+    held.length = 0;
+    throttled = false;
+    throttledMs = 0;
+    throttledAt = -Infinity;
     open.at = -1;
     typical.fill(0);
     learned.fill(0);
@@ -101,7 +114,7 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
 
   // Where the next frame's columns go in `row`; `commit` then counts it.
   function next() {
-    return (count % RING) * width;
+    return ((count + held.length) % RING) * width;
   }
 
   function judgeFrame(frame, ms, matchMs) {
@@ -136,8 +149,35 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
     if (open.at >= 0 && frame - open.at >= after) close();
   }
 
+  const onceASecond = (ms) => Math.abs(ms - 1000) <= 50;
+
   function commit(ms) {
     if (!(ms > 0)) return;
+    if (onceASecond(ms) && totalMs - throttledAt < STILL_COVERED_MS) throttled = true;
+    if (ms <= HELD_OVER_MS) {
+      settle();
+      throttled = false;
+      add(ms);
+    } else if (throttled) {
+      throttledMs += ms;
+      throttledAt = totalMs;
+    } else {
+      held.push(ms);
+      if (onceASecond(ms) && onceASecond(held.at(-2))) {
+        for (const one of held) throttledMs += one;
+        held.length = 0;
+        throttled = true;
+        throttledAt = totalMs;
+      } else if (held.length === MOST_HELD) settle();
+    }
+  }
+
+  // Each held frame's columns already wait in the ring, right behind the counted ones.
+  function settle() {
+    while (held.length) add(held.shift());
+  }
+
+  function add(ms) {
     ring[(count % RING) * width] = ms;
     totalMs += ms;
     if (ms > worstMs) worstMs = ms;
@@ -175,6 +215,7 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
   }
 
   function summary() {
+    settle();
     const low = onePctLowMs();
     return {
       frames: count,
@@ -187,10 +228,12 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
       over100: over[2],
       slowFrames: slow,
       steadySlowSeconds: round(steadySlowMs / 1000, 1),
+      throttledSeconds: round(throttledMs / 1000, 1),
     };
   }
 
   function causeTotals() {
+    settle();
     return Array.from(causes, ([cause, { frames, lostMs, startLostMs }]) => (
       { cause, frames, lostMs: Math.round(lostMs), startLostMs: Math.round(startLostMs) }))
       .sort((a, b) => b.lostMs - a.lostMs);
@@ -200,6 +243,7 @@ export function createFrameDrops({ columns, judge, slowMs = 25, worst = 20, befo
 
   // Slowest first. Each frame is `[ms, ...columns]`, null where nothing was measured; `slowFrame` is its place among them.
   function moments(limit = worst) {
+    settle();
     close();
     return kept.filter((moment) => moment.ms > 0).sort((a, b) => b.ms - a.ms).slice(0, limit).map((moment) => ({
       atSeconds: round(moment.matchMs / 1000, 1),
