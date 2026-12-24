@@ -285,6 +285,24 @@ export async function fetchFridgeJson<T>(
   throw new Error(lastError || `Timed out thawing ${normalizedPath} from Fridge.`);
 }
 
+export async function fetchOptionalFridgeJson(
+  libraryId: string,
+  memberPath: string,
+  options?: { maxAttempts?: number; signal?: AbortSignal },
+): Promise<unknown> {
+  const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
+    ({ members }) => members.some((member) => member.path === memberPath),
+    () => true,
+  );
+  if (!listed) return null;
+  try {
+    return (await fetchFridgeJson<unknown>(libraryId, memberPath, options)).data;
+  } catch (error) {
+    if (error instanceof Error && error.message.endsWith("(404)")) return null;
+    throw error;
+  }
+}
+
 export async function prefetchFridgeFiles(libraryId: string, paths: readonly string[]): Promise<void> {
   const key = (path: string) => `${libraryId}/${path}`;
   const fresh = paths.filter((path) => isSafeFridgeMemberPath(path) && !prefetchedFiles.has(key(path)));

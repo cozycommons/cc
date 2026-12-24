@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
+import type { CourseRef } from "../../../src/contracts/watch.ts";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember } from "../api";
 import { getFridgeTicket, loadFridgeCatalog, peekFridgeTicket } from "../fridgeData";
 import { prefetchUpcomingLessons } from "../prefetch";
@@ -171,6 +172,7 @@ interface FridgeCourseStudioProps {
   onJumpSpeak?: () => void;
   onJumpReview?: () => void;
   initialMode?: "courses" | "roadmap";
+  openLesson?: CourseRef | null;
 }
 
 export function FridgeCourseStudio({
@@ -181,6 +183,7 @@ export function FridgeCourseStudio({
   onJumpSpeak,
   onJumpReview,
   initialMode = "courses",
+  openLesson = null,
 }: FridgeCourseStudioProps) {
   const catalogLib = useMemo(() => findCatalogLibrary(fridgeItems), [fridgeItems]);
   const libsByLabel = useMemo(
@@ -204,6 +207,9 @@ export function FridgeCourseStudio({
     initialMode === "roadmap" ? { page: "home" } : { page: "courses" },
   );
   const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (openLesson) setRoute({ page: "lesson", lesson: openLesson.lessonId });
+  }, [openLesson]);
 
   const [playerPhase, setPlayerPhase] = useState<"idle" | "opening" | "thawing" | "playing" | "failed">("idle");
   const [playerSrc, setPlayerSrc] = useState<string>("");
@@ -676,58 +682,51 @@ export function FridgeCourseStudio({
     );
   }
 
-  if (route.page === "lesson") {
+  if (route.page === "lesson" && lessonPlace) {
     return (
       <div ref={rootRef} className="sp-stack" onClickCapture={follow} data-testid="sprout-original-lesson">
-        {lessonPlace ? (
-          <LessonPage
-            model={lessonPlace.model}
-            stop={lessonPlace.stop}
-            lesson={lessonPlace.lesson}
-            done={doneIds.has(lessonPlace.lesson.id)}
-            onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
-            onNext={(next) => {
-              if (!doneIds.has(lessonPlace.lesson.id)) {
-                toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id);
-              }
-              go(lessonPage(next));
-            }}
-            player={{
-              phase: playerPhase,
-              src: playerSrc,
-              error: playerError,
-              member: playerMember,
-              attempt: playerAttempt,
-              video: activeVideo,
-              select: selectVideo,
-              onReady: () => setMemberChecks((n) => n + 1),
-              onError: () => setPlayerPhase("thawing"),
-            }}
-            pdf={{
-              active: activePdf,
-              phase: pdfPhase,
-              src: pdfSrc,
-              error: pdfError,
-              member: pdfMember,
-              attempt: pdfAttempt,
-              open: openLessonPdf,
-              close: closeLessonPdf,
-            }}
-          />
-        ) : (
-          <div className="sp-original sprout-desktop page-shell">
-            <div className="sp-main desk-view">
-              <div className="desk-view-inner">
-                <NotFound />
-              </div>
-            </div>
-          </div>
-        )}
+        <LessonPage
+          model={lessonPlace.model}
+          stop={lessonPlace.stop}
+          lesson={lessonPlace.lesson}
+          done={doneIds.has(lessonPlace.lesson.id)}
+          onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
+          onNext={(next) => {
+            if (!doneIds.has(lessonPlace.lesson.id)) {
+              toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id);
+            }
+            go(lessonPage(next));
+          }}
+          player={{
+            phase: playerPhase,
+            src:
+              playerSrc && openLesson?.timestampSec && openLesson.lessonId === activeLessonId && videoIndex === 0
+                ? `${playerSrc}#t=${openLesson.timestampSec}`
+                : playerSrc,
+            error: playerError,
+            member: playerMember,
+            attempt: playerAttempt,
+            video: activeVideo,
+            select: selectVideo,
+            onReady: () => setMemberChecks((n) => n + 1),
+            onError: () => setPlayerPhase("thawing"),
+          }}
+          pdf={{
+            active: activePdf,
+            phase: pdfPhase,
+            src: pdfSrc,
+            error: pdfError,
+            member: pdfMember,
+            attempt: pdfAttempt,
+            open: openLessonPdf,
+            close: closeLessonPdf,
+          }}
+        />
       </div>
     );
   }
 
-  const page = route.page === "courses" ? "courses" : "roadmap";
+  const page = route.page === "courses" || route.page === "lesson" ? "courses" : "roadmap";
   const model =
     route.page === "roadmap" || route.page === "stop"
       ? models.find((entry) => entry.course.id === route.course)
@@ -743,7 +742,12 @@ export function FridgeCourseStudio({
     >
       <div className="sp-main desk-view" data-page-ready={page}>
         <div className={"desk-view-inner desk-page-" + page}>
-          {route.page === "courses" ? (
+          {route.page === "lesson" && (
+            <p className="desk-notice" role="status">
+              That lesson isn’t in your saved courses. Here are the ones you have.
+            </p>
+          )}
+          {page === "courses" ? (
             <CourseLibrary models={models} phone={false} />
           ) : route.page === "roadmap" ? (
             model ? <CourseRoadmap model={model} /> : <NotFound />

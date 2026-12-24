@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { Lane } from "./contracts/watch.ts";
+import { ReviewExtras } from "./contracts/words.ts";
+
+export { Lane, type LaneType } from "./contracts/watch.ts";
 
 export class ApiError extends Error {
   constructor(
@@ -8,9 +12,6 @@ export class ApiError extends Error {
     super(message);
   }
 }
-
-export const Lane = z.enum(["cantonese", "mandarin"]);
-export type LaneType = z.infer<typeof Lane>;
 
 export const ScriptMode = z.enum(["traditional", "simplified"]);
 
@@ -57,6 +58,7 @@ export const LevelSetInput = z.strictObject({
 export const ReviewInput = z.strictObject({
   card_id: z.string().trim().min(1).max(128),
   rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  ...ReviewExtras.shape,
 });
 
 export const CardCreateInput = z.strictObject({

@@ -241,6 +241,8 @@ export function minutes(lesson: Lesson) {
   return seconds ? Math.max(1, Math.round(seconds / 60)) : null;
 }
 
+export const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
+
 export function stopPercent(model: CourseModel) {
   const reachable = model.stops.filter((stop) => stop.state !== "unavailable");
   const done = reachable.filter((stop) => stop.state === "done").length;

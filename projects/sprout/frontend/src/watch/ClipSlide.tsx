@@ -1,0 +1,167 @@
+import { useEffect, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { BookOpen, Play, VolumeX } from "lucide-react";
+import type { CourseRef, FeedCard, WatchClipV3, WatchLineV3, WatchWordV3 } from "../../../src/contracts/watch.ts";
+import type { UserPrefs } from "../../../src/contracts/words.ts";
+import { cueAt, startCue, type Cue } from "./cues";
+import { Deck } from "./Deck";
+import { Rail, type Speed } from "./Rail";
+import type { Vocabulary } from "./useVocabulary";
+
+interface ClipSlideProps {
+  card: FeedCard;
+  clip: WatchClipV3 | null;
+  posterUrl: string | undefined;
+  current: boolean;
+  playing: boolean;
+  paused: boolean;
+  sound: boolean;
+  failed: boolean;
+  speed: Speed;
+  prefs: UserPrefs;
+  pickedId: string | null;
+  vocabulary: Vocabulary;
+  getVideo: () => HTMLVideoElement | null;
+  onStage: () => void;
+  onSound: () => void;
+  onRetry: () => void;
+  onWord: (clip: WatchClipV3, active: WatchLineV3, tapped: WatchLineV3, word: WatchWordV3) => void;
+  onDismiss: () => void;
+  onReadings: () => void;
+  onSpeed: (speed: Speed) => void;
+  onShadow: (clip: WatchClipV3, line: WatchLineV3) => void;
+  onOpenCourse: (ref: CourseRef) => void;
+}
+
+const LOOP_SLACK_MS = 60;
+const MAX_SHADOW_SYLLABLES = 40;
+
+export function canShadow(line: WatchLineV3): boolean {
+  const count = line.words.reduce((total, word) => total + word.syllables.length, 0);
+  return line.shadow.ok && count > 0 && count <= MAX_SHADOW_SYLLABLES;
+}
+
+export function ClipSlide({
+  card,
+  clip,
+  posterUrl,
+  current,
+  playing,
+  paused,
+  sound,
+  failed,
+  speed,
+  prefs,
+  pickedId,
+  vocabulary,
+  getVideo,
+  onStage,
+  onSound,
+  onRetry,
+  onWord,
+  onDismiss,
+  onReadings,
+  onSpeed,
+  onShadow,
+  onOpenCourse,
+}: ClipSlideProps) {
+  const [liveCue, setLiveCue] = useState<Cue>(startCue);
+  const [loopId, setLoopId] = useState<string | null>(null);
+  const cue = current ? liveCue : startCue;
+  const line = clip?.lines[cue.line];
+  const loopLine = clip?.lines.find((candidate) => candidate.id === loopId);
+  const courseRef = card.courseRefs?.[0] ?? clip?.courseRefs?.[0];
+
+  useEffect(() => {
+    if (!current) return;
+    return () => {
+      setLiveCue(startCue);
+      setLoopId(null);
+    };
+  }, [current]);
+
+  useEffect(() => {
+    if (!clip || !playing) return;
+    let frame = requestAnimationFrame(function tick() {
+      const video = getVideo();
+      if (video) {
+        let ms = Math.round(video.currentTime * 1000);
+        if (loopLine && (ms >= loopLine.endMs || ms < loopLine.startMs - LOOP_SLACK_MS)) {
+          ms = loopLine.startMs;
+          video.currentTime = ms / 1000;
+        }
+        const next = cueAt(clip.lines, ms);
+        setLiveCue((now) => (now.line === next.line && now.word === next.word ? now : next));
+      }
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [clip, playing, loopLine, getVideo]);
+
+  return (
+    <article className="wt-slide" aria-label={card.title} data-clip={card.clipId} data-current={current} inert={!current}>
+      <div className="wt-peek">{posterUrl && <img src={posterUrl} alt="" />}</div>
+      <div className="wt-screen">
+        {posterUrl && <img className="wt-poster" src={posterUrl} alt="" />}
+        <Button
+          className="wt-stage"
+          aria-label={paused ? "Play clip" : "Pause clip"}
+          onClick={onStage}
+        >
+          {paused && !pickedId && <Play size={44} fill="currentColor" aria-hidden="true" />}
+        </Button>
+        {!sound && !failed && (
+          <Button className="wt-sound" onClick={onSound}>
+            <VolumeX size={18} aria-hidden="true" />
+            Tap for sound
+          </Button>
+        )}
+      </div>
+      <div className="wt-meta">
+        <h2>{card.title}</h2>
+        {courseRef && (
+          <Button className="wt-course" title={courseRef.title} onClick={() => onOpenCourse(courseRef)}>
+            <BookOpen size={15} aria-hidden="true" />
+            Learn more in course
+          </Button>
+        )}
+      </div>
+      {failed ? (
+        <div className="wt-failed" role="alert">
+          <p>This clip did not load.</p>
+          <Button className="sf-btn" onClick={onRetry}>Try again</Button>
+        </div>
+      ) : clip && line ? (
+        <div
+          className="wt-body"
+          onClick={(event) => {
+            if (event.target instanceof Element && !event.target.closest("button, [role=menu]")) onDismiss();
+          }}
+        >
+          <Deck
+            clip={clip}
+            cue={cue}
+            opts={prefs.display_opts}
+            readingMode={prefs.reading_mode}
+            pickedId={pickedId}
+            onWord={(tapped, word) => onWord(clip, line, tapped, word)}
+          />
+          <Rail
+            looping={loopLine !== undefined}
+            readings={prefs.reading_mode !== "hanzi"}
+            speed={speed}
+            lineSaved={vocabulary.isLineSaved(clip, line)}
+            canShadow={canShadow(line)}
+            onLoop={() => setLoopId(loopLine ? null : line.id)}
+            onReadings={onReadings}
+            onSpeed={onSpeed}
+            onSaveLine={() => void vocabulary.toggleLine(clip, line)}
+            onShadow={() => onShadow(clip, line)}
+          />
+        </div>
+      ) : (
+        <p className="wt-wait" role="status">Loading clip</p>
+      )}
+    </article>
+  );
+}

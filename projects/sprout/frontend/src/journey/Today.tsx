@@ -1,0 +1,90 @@
+import { Button } from "@ui-sdk/react/button";
+import { Check, Lightbulb, MessageCircle, Play, Quote } from "lucide-react";
+import type { AvatarId, TableDetail } from "../../../src/contracts/table.ts";
+import type { LaneType } from "../../../src/contracts/watch.ts";
+import { Avatar } from "../Avatar";
+import { dishName } from "../table/bites";
+import type { Playing } from "../table/useTable";
+import type { StopProgress } from "./stops";
+
+const icons = { Watch: Play, Phrase: Quote, Culture: Lightbulb, Reply: MessageCircle };
+
+interface TodayProps {
+  lane: LaneType;
+  day: TableDetail | null;
+  mine: string;
+  stop: StopProgress | null;
+  companion: AvatarId;
+  peek: (slot: number) => Playing | null;
+  onPlay: (slot: number) => void;
+  onOpenStop: (stopId: string) => void;
+  onOpenGraph: () => void;
+}
+
+export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenStop, onOpenGraph }: TodayProps) {
+  const done = new Set(day?.completions.filter((entry) => entry.userId === mine).map((entry) => entry.slot));
+  const bites = [1, 2, 3].map((slot) => {
+    const bite = day ? peek(slot)?.bite : undefined;
+    const name = dishName(slot, bite);
+    return { name, slot, Icon: icons[name], done: done.has(slot), bite };
+  });
+  const next = bites.find((entry) => !entry.done);
+  const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
+  const nodes = stop?.stop[lane].nodes ?? [];
+  const related = bites.some(({ bite }) => bite?.patternTags.some((tag) => nodes.includes(`pattern:${tag}`)));
+  const focus = stop && (related || !next) ? stop : null;
+
+  return (
+    <section className="jn-today" aria-labelledby="jn-today">
+      <p className="jn-eyebrow">{next ? "Today · 3 min" : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
+      <div className="jn-today-head">
+        <div>
+          <h2 id="jn-today">
+            {focus ? (
+              <>
+                {focus.stop.title} <span lang={lang}>{focus.stop[lane].label}</span>
+              </>
+            ) : next ? (
+              "Three quick bites"
+            ) : (
+              "You walked the whole road"
+            )}
+          </h2>
+          <p>{focus ? focus.stop.blurb : (next?.bite?.intro ?? "Pick any stop to say it again.")}</p>
+        </div>
+        <Avatar id={companion} size={72} mood={next ? "idle" : "cheer"} />
+      </div>
+      <ol className="jn-bites" aria-label="Today's three bites">
+        {bites.map(({ name, slot, Icon, done: finished, bite }) => (
+          <li key={slot}>
+            <Button
+              className="jn-bite"
+              data-done={finished}
+              data-next={next?.slot === slot}
+              disabled={!bite}
+              aria-label={`${name}: ${bite?.title ?? "loading"}. ${finished ? "Finished" : "Not finished"}`}
+              onClick={() => onPlay(slot)}
+            >
+              <span className="jn-bite-icon" aria-hidden="true">{finished ? <Check size={16} strokeWidth={3} /> : <Icon size={16} />}</span>
+              <strong>{name}</strong>
+              <span>{bite?.title ?? "Loading"}</span>
+            </Button>
+          </li>
+        ))}
+      </ol>
+      {next ? (
+        <Button className="sf-btn" disabled={!next.bite} onClick={() => onPlay(next.slot)}>
+          {done.size === 0 ? "Start today" : `Continue with ${next.name}`}
+        </Button>
+      ) : focus ? (
+        <Button className="sf-btn" onClick={() => onOpenStop(focus.stop.id)}>
+          Next stop
+        </Button>
+      ) : (
+        <Button className="sf-btn" onClick={onOpenGraph}>
+          See your graph
+        </Button>
+      )}
+    </section>
+  );
+}

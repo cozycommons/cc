@@ -4,8 +4,20 @@ Sprout is a standalone Cozy App (Cloudflare Worker + per-user SQLite Durable Obj
 
 ## Architecture
 
+- **Four tabs:** Watch, Journey, Words (with the learning graph) and Library (Courses, Roadmap, Movies, Practice, Corpus). `frontend/src/navigation.ts` holds the places and the one-time move from the old saved tab. `/table` and invite links open Journey. `frontend/src/shell.ts` types what the shell passes to every tab.
+- **Watch** (`frontend/src/watch/`) plays short clips from the Fridge library labeled `sprout-watch-feed`. Tapping a word opens its meaning, saves it or marks it known, opens a linked course lesson and starts speaking practice.
+- **Journey** (`frontend/src/journey/`) shows today's three bites and a road of 12 stops in Simple or Detailed view. `stops.ts` holds the stops. A stop finishes when every graph node on it has been spoken. Skip and "I know this" save to `journey_marks` in the user's preferences.
+- **Family strip** (`frontend/src/journey/FamilyStrip.tsx`, `frontend/src/table/`) lets up to six people share the day's bites. A learner with no family gets their own bites, kept on the device. The library's `bites.json` supplies bites. Without it, `openBites.ts` serves an original family week in both languages. Bites never use the browser's speech voice: a phrase with no recording shows "Read it aloud".
+- **Words** (`frontend/src/words/`) runs the FSRS study session, saved words, known words and saved sentences. `/api/sprout/review` and the word routes share one scheduler, `reviewWord`.
+- **Learning graph** (`frontend/src/graph/`) links glue patterns, characters, tone pairs, clips and course lessons. `core.ts` and `model.ts` hold the built-in patterns and the graph logic. The Worker imports both, so keep them free of DOM code. A `graph.json` in the feed library adds patterns, clips and course lessons. Never put private lesson titles or IDs in this repository.
+- **Speaking practice** (`frontend/src/speech/ShadowSheet.tsx`) is one sheet that Watch, Journey, Words and the graph open with a `ShadowRequest`. The browser compares pitch. The speech agent checks the words when it is online, and the sheet says "Checking tune only" when it is not. A pass marks the matching graph nodes as spoken.
+- **Onboarding** (`frontend/src/onboarding/`) opens once for a new user and again from "Check my level". It sets the language, display settings and four-axis level.
+- **Loading:** each tab, sheet and the onboarding flow is a separate chunk behind `LazyBoundary`, fetched when opened or when the browser is idle. Keep runtime `zod` imports out of `SproutApp.tsx` and the modules it imports directly.
+- **Characters:** `Avatar.tsx` draws every companion as a `SproutCritter` medallion. Callers pass an animal, size and mood (`idle`, `listen`, `check` or `cheer`).
 - **1 SQLite Durable Object per Commons user (`user:<uuid>`):** stores learner preferences, 4-axis Level-Set calibrations (`Ear / Tone / Read / Speak`), FSRS Ear Review cards, review logs, personal corpus lake sentences, and tutor/voice sessions.
 - **100% Open CC-BY Starter Data:** ships 8 level-grouped (`L1–L4`, 48 dual-lane sentences) Phrase Packs, 60 Hong Kong Cantonese ↔ Taiwan Mandarin Bridge pairs, 11 tone minimal pairs, and 16 link-only Learn Shelf references sourced exclusively from CC-BY 2.0 Tatoeba, CC-BY 4.0 HKCanCor, and Taiwan MOE TBCL. No purchased video courses or scraped dictionaries are bundled.
+- **Shared Durable Objects:** `SproutTableDO` (one per table) holds seats, invites and completions. `SpeechBrokerDO` (one) relays scoring requests to the speech agent, which connects by WebSocket to `/api/speech/agent` with an `X-Sprout-Speech-Key` header that matches the `SPROUT_SPEECH_KEY` secret. The route returns 404 until that secret is set.
+- **Schema changes:** append a numbered step to `src/migrations.ts`. Do not edit a step that has shipped.
 - **Pluggable Local Extension Hook:** the Roadmap, Courses, and Library views preserve Sprout's clickable reference layout with a "Coming soon" state and an optional `local_plugin_url` preference (`https://` or `http://localhost`) for self-hosted video courses and private corpora.
 - **iOS-Ready JSON API + MCP:** all app actions run through `/api/sprout/*` JSON routes, in-browser WebMCP (`@ui-sdk/react/agent`), and Remote MCP (`projects/commons/backend/sprout_mcp/`).
 
@@ -16,6 +28,10 @@ Run from `projects/sprout/`:
 - `npm run deploy:check` — TypeScript check, Worker + frontend Vitest suites, and Vite production build
 - `npm run build` — frontend build + credential-free `wrangler deploy --dry-run`
 - `npm run dev` — local Worker dev server
+- `npm run contracts -- schema <dir>` — write JSON Schemas for the contracts in `src/contracts/`
+- `npm run contracts -- validate <kind> <file...>` — check files such as `clip.json`, `feed.json`, `bites.json` or `graph.json`. Run this on generated data, because JSON Schema cannot express the checks between fields.
+
+From the repository root, `node scripts/verify-cozy-app.mjs sprout --role owner` drives the tabs in a browser and saves screenshots.
 
 ### Private movies and TV
 

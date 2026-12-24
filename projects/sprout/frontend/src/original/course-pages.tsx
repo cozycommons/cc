@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  count,
   lessonKind,
   lessonPage,
   minutes,
@@ -57,8 +58,8 @@ export function CourseLibrary({ models, phone }: { models: CourseModel[]; phone:
             <div className="desk-library-body">
               <h2 className="desk-h4">{model.course.title}</h2>
               <p className="desk-muted">
-                {model.stops.filter((stop) => stop.state !== "unavailable").length} stops ·{" "}
-                {model.groups.length} sections
+                {count(model.stops.filter((stop) => stop.state !== "unavailable").length, "stop")} ·{" "}
+                {count(model.groups.length, "section")}
                 {model.next ? " · Next: " + model.next.title : ""}
               </p>
               <div className="desk-bar-meta">
