@@ -208,7 +208,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
       }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
       if (stopped()) return;
       if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
-      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch(() => null);
+      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });
       if (stopped()) return;
       if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
       enteredRef.current = { code: target.code, seq: target.match_seq };
@@ -294,6 +294,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
           clearInterval(id);
           setRoom(null);
           setRoomProblem(err);
+          setError('');
+          setToast('');
         } else {
           setError(err.message);
         }
@@ -301,6 +303,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
       }
       if (cancelled) return;
       setRoom(state);
+      // A launch from before the session was refreshed gives up by itself.
+      if (launchingRef.current) return;
       const arriving = playOnArrivalRef.current;
       const hostIn = hostOf(state)?.connected;
       if (arriving || enteredRef.current.code !== code) {

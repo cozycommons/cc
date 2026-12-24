@@ -562,6 +562,38 @@ describe('OpenbfLobby rooms', () => {
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
+  it('launches a host whose session was refreshed in the middle of it', async () => {
+    signIn('u-host');
+    server.room = makeRoom({ status: 'in_progress', match_seq: 1 });
+    let answer;
+    server.replies['POST sessions'] = () => new Promise((resolve) => { answer = () => resolve(null); });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123?play=1');
+    await waitFor(() => expect(answer).toBeTruthy());
+    const refreshed = { access_token: 'supa-jwt', user: { id: 'u-host', is_anonymous: false } };
+    await act(async () => mockOnAuthStateChange.mock.calls.forEach(([told]) => told('SIGNED_IN', refreshed)));
+    await nextPoll();
+    server.replies = {};
+    answer();
+    await nextPoll();
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    await nextPoll();
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not open the game for a player removed while it was loading', async () => {
+    signIn('u-guest');
+    server.replies[`POST ${ROOM}/launch`] = () => {
+      server.replies[`GET ${ROOM}`] = kicked;
+      return Response.json({ detail: 'Join the room first.' }, { status: 403 });
+    };
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123?play=1');
+    expect(await screen.findByText('Join the room first.')).toBeTruthy();
+    await nextPoll();
+    expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+    expect(screen.queryByText('Join the room first.')).toBeNull();
+    expect(navigateTo).not.toHaveBeenCalled();
+  });
+
   it('Quick Play starts your own battle when the only live room’s host is not there', async () => {
     signIn('u-guest');
     server.rooms = [guestRoom({ hostIn: false })];
