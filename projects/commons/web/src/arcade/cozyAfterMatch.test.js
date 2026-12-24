@@ -60,13 +60,14 @@ it('lists both teams, finds the player, and leaves the list alone when only the 
     title: 'Dome', line: 'Domination', columns: ['Player', 'Kills', 'Deaths'],
     teams: [
       { name: 'Red', note: '200 points', ours: true, players: [{ name: 'Ann', tag: 'You', me: true, cells: [9, 0] }] },
-      { name: 'Blue', players: [{ name: 'Bo', cells: [3, 4] }] },
+      { name: 'Blue', players: [{ name: 'Bo', cells: [{ value: 0, best: false }, { value: 4, best: true }] }] },
     ],
   };
   after.show({ result: 'won' }, { board, news: 'New record', saved: 'Not saved: a test match.' });
   after.open();
   const tables = [...panel().querySelectorAll('table')];
-  expect(tables.map((table) => table.textContent)).toEqual(['Red200 pointsPlayerKillsDeathsAnnYou90', 'BluePlayerKillsDeathsBo34']);
+  expect(tables.map((table) => table.textContent)).toEqual(['Red200 pointsPlayerKillsDeathsAnnYou90', 'BluePlayerKillsDeathsBo04']);
+  expect([...panel().querySelectorAll('.cozy-after-best')].map((cell) => cell.textContent)).toEqual(['4']);
   expect(tables.map((table) => table.className)).toEqual(['cozy-after-ours', '']);
   expect(panel().querySelector('.cozy-after-me').textContent).toBe('AnnYou90');
   expect(panel().querySelector('.cozy-after-box').textContent).toBe('VictoryNew recordNot saved: a test match.');

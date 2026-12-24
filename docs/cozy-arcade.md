@@ -906,7 +906,7 @@ createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
 - `show(facts, { rows, title, news, saved })` chooses the numbers and the words. `news` is a line under the title, and `saved`
   may be a sentence that says why a match was not saved.
 - `show(facts, { board })` lists every player by team: `{ title, line, columns, teams: [{ name, note, ours, players: [{ name,
-  tag, me, cells }] }] }`.
+  tag, me, cells }] }] }`. A cell is a number, a text, or `{ value, best }` to light up the best in its column.
 - `onLeave` adds a third button, and `offer({ note, again, lobby })` changes the line and the labels while the panel is up.
 
 Kills, deaths and score fit any shooter, so they should not be the main thing a player reads. `show` takes what made this

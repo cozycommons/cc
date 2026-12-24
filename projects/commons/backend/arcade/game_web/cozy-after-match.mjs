@@ -42,6 +42,7 @@ const STYLE = `
 .cozy-after :is(th, td):last-child { padding-right: 8px; }
 .cozy-after th { position: sticky; top: 0; background: var(--after-button); color: var(--after-dim); font-size: 12px; font-weight: 400; }
 .cozy-after tr.cozy-after-me { color: var(--after-accent); font-weight: 700; }
+.cozy-after td.cozy-after-best { color: var(--after-accent); font-weight: 700; }
 .cozy-after-name { display: flex; align-items: center; gap: 6px; }
 .cozy-after-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cozy-after-name b { flex: none; padding: 0 5px; background: var(--after-accent); color: var(--after-on-accent); font-size: 11px; }
@@ -110,7 +111,7 @@ function boardRow({ name, tag, me, cells }) {
   who.title = name;
   return element('tr', me ? 'cozy-after-me' : '',
     element('td', '', element('div', 'cozy-after-name', who, ...(tag ? [element('b', '', tag)] : []))),
-    ...cells.map((cell) => element('td', '', String(cell))));
+    ...cells.map((cell) => element('td', cell?.best ? 'cozy-after-best' : '', String(cell?.value ?? cell))));
 }
 
 function boardTeam({ name, note = '', ours, players }, columns) {
