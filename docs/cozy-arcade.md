@@ -903,7 +903,11 @@ createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
 - `css` comes after the shared rules. Set the `--after-*` properties on `.cozy-after` first (accent, box, text, line,
   button, radius, fonts); `[data-result="won"]`, `"lost"` and `"draw"` give each ending its own look.
 - `art` is one element behind the panel, such as a canvas the game draws from files the player already loaded.
-- `show(facts, { rows, title })` chooses the numbers and the words.
+- `show(facts, { rows, title, news, saved })` chooses the numbers and the words. `news` is a line under the title, and `saved`
+  may be a sentence that says why a match was not saved.
+- `show(facts, { board })` lists every player by team: `{ title, line, columns, teams: [{ name, note, ours, players: [{ name,
+  tag, me, cells }] }] }`.
+- `onLeave` adds a third button, and `offer({ note, again, lobby })` changes the line and the labels while the panel is up.
 
 Keep game names and game art out of the shared file.
 
