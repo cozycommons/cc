@@ -1364,10 +1364,7 @@
           },
         });
       }
-      var enterPressed = false;
-      window.addEventListener('keydown', function(event) { if (event.code === 'Enter' && !event.repeat) enterPressed = true; }, true);
-      var startKey = { clear: function() { enterPressed = false; }, pressed: function() { return enterPressed; } };
-      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, startKey: startKey, say: say, running: running });
+      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
     }
 
     async function start() {
