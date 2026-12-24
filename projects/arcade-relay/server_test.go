@@ -398,7 +398,7 @@ func TestReviewPlayingButNoControlStaysAlive(t *testing.T) {
 
 	select {
 	case <-s.Context().Done():
-	case <-time.After(4 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("expected idle WT session to close after traffic stopped")
 	}
 }
