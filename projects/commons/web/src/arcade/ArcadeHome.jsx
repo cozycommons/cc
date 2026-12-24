@@ -153,7 +153,7 @@ export default function ArcadeHome({
       {resume.length > 0 && browsing && <section aria-labelledby="home-continue">
         <h2 id="home-continue">Continue playing</h2>
         <ul className="home-continue">
-          {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.id] : null} {...launch} />)}
+          {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
         </ul>
       </section>}
       <LiveRooms rooms={rooms} coopRooms={coopRooms} games={games} />

@@ -1,6 +1,6 @@
 import {playerAssetUrl} from './playerOrigin';
 
-export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'mw2-maps': '/arcade/mw2', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
 // Continue goes back into the last match. The card on its shelf opens the lobby to choose one.
 const RESUME_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
@@ -104,7 +104,7 @@ export const GAME_INFO = {
   mw2: {
     genre: 'PC · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2011,
     renderer: 'WebGPU',
-    summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
+    summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
   },
 };
@@ -154,7 +154,8 @@ export const FILTERS = [
 
 const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
-  mw2: {title: 'Modern Warfare 3', tag: 'Bots · Friends', line: 'Dome, Seatown and Hardhat', words: 'Call of Duty'},
+  mw2: {title: 'Modern Warfare 3', tag: 'Bots · Friends', line: 'Dome, Seatown and Hardhat', words: 'Call of Duty MW3'},
+  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Bots · Friends', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
   openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
 };
@@ -206,7 +207,7 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     }];
   });
   const xbox = games.filter(isXbox);
-  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === id));
+  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
     {id: 'play', title: 'Play now', note: 'Opens in your browser. No setup.', cards: [
       ...(hub ? [{...playCard(hub, `Puzzle · ${hubModes} ${hubModes === 1 ? 'mode' : 'modes'}`), autoplay: Boolean(hub.shell)}] : []),
