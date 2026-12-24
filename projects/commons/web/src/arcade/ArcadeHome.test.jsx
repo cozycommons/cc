@@ -49,6 +49,13 @@ describe('Arcade home', () => {
     for (const [name, href] of Object.entries(links)) expect(screen.getByRole('link', {name}).getAttribute('href')).toBe(href);
   });
 
+  it('puts a handheld game with the games you play alone', () => {
+    open({games: [...GAMES, {id: 'pokemon-gen1', title: 'Pokémon', kind: 'web_bundle', group: 'Handheld Games'}]});
+    expect(titles('Play now')).toContain('Pokémon');
+    expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
+    expect(shelf('Play now').getByText('Touch or keyboard')).toBeTruthy();
+  });
+
   it('shows guests every browser game, and hides uninstalled ones once signed in', () => {
     const games = GAMES.filter(game => game.kind !== 'web_bundle');
     const guest = open({games, guest: true});
