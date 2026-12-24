@@ -832,6 +832,21 @@ applyToEngine(sens.set(slider.value) / 5); // the page's slider, or a change in 
 A change made in the game stays until the lobby sends a different number. `before` moves a game's older setting over and
 can go once players have moved. `createCarry` is only for an engine that takes whole counts.
 
+## Shared browser-game helpers (`game_web/`)
+
+Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
+zero-dependency helpers to every shooter:
+
+- `cozy-quality.mjs`: shared quality and scaling (`auto`, `performance`, `balanced`, `high`). `auto` picks `performance`
+  (downscaled up to 720p / 75% with sharpening) on laptops, 2x Retina Macs, iGPUs and phones, and `high` (native up to
+  4K `3840x2160` at up to 3x DPR) on high-end discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`,
+  `computeCanvasSize`, `detectGpuTier`, `CAS_WGSL`, and `createCasBlit` (5-tap contrast-adaptive sharpening pass, 0 ms
+  added input lag).
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with plain fallback,
+  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
+- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
+  engine/worker-pushed frame deltas without fabricating missing metrics.
+
 ## Match results and the player profile
 
 Any shooter can save its matches to the player's account. `backend/arcade/matches.py` holds the format, the routes and
