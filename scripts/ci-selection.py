@@ -17,7 +17,8 @@ DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat mod
 BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SINGLE_SHARD_LIMIT = 20
-JOBS = ("frontend-tests", "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
+FRONTEND_JOBS = ("frontend-tests", "arcade-pages")
+JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
@@ -264,6 +265,7 @@ def select(paths, test_files):
             raise ValueError(f"Selected {label} projects have no test files")
     return {
         "frontend-tests": bool(frontend),
+        "arcade-pages": "arcade" in frontend,
         "backend-tests": bool(backend),
         "backend-container": bool(backend),
         "trips": trips,
@@ -403,7 +405,7 @@ def main():
     elif args.command == "gate":
         if not args.target:
             parser.error("gate requires a target")
-        jobs = ("frontend-tests",) if args.target == "frontend" else JOBS[1:]
+        jobs = FRONTEND_JOBS if args.target == "frontend" else JOBS[len(FRONTEND_JOBS):]
         check_gate(json.loads(os.environ["CI_NEEDS"]), jobs,
                    required_jobs=BACKEND_REQUIRED_JOBS if args.target == "backend" else ())
 
