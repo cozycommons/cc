@@ -433,8 +433,11 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
 		releaseUnauth()
-		// Log only the validated static profile enum (never raw path/query/user input).
-		log.Printf("arcade-relay: wt upgrade failed (profile=%s): %v", profile, err)
+		profileLabel := ProfileIPv412
+		if profile == ProfilePeer16 {
+			profileLabel = ProfilePeer16
+		}
+		log.Printf("arcade-relay: wt upgrade failed (profile=%s)", profileLabel)
 		return
 	}
 	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth)
