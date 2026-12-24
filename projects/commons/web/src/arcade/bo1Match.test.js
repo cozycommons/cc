@@ -355,7 +355,7 @@ describe('Black Ops match start', () => {
     expect(line('map=mp_duga&gametype=dm&bots=0')).toBe('Grid, Free-for-All, no bots');
     expect(line('map=mp_villa&gametype=dom&bots=1&players=2')).toBe('Villa, Domination, 1 bot');
     expect(line('map=mp_nuked&gametype=tdm&bots=0&players=2')).toBe('Nuketown, Team Deathmatch, no bots');
-    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, no bots. You won\'t earn XP playing alone without bots.');
+    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('No bots. No XP when you play alone.');
   });
 
   it('loads the map last, after ranked play is on', () => {
@@ -466,7 +466,7 @@ describe('Black Ops match start', () => {
     it('starts a match without XP for someone whose friend never comes, by Enter or after 5 minutes', async () => {
       for (const options of [{ checks: 110 }, { checks: 9, enterAt: 6 }]) {
         const { game, said } = await wait('gametype=tdm&bots=0&players=2', { people: 1, ...options });
-        expect(said.slice(0, 3)).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, "Nuketown, Team Deathmatch, no bots. You won't earn XP playing alone without bots."]);
+        expect(said.slice(0, 3)).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, 'No bots. No XP when you play alone.']);
         expect(counts(game, 'map mp_nuked')).toBe(2);
         expect(game.ran.lastIndexOf('set xblive_privatematch 1')).toBeGreaterThan(game.ran.indexOf('map mp_nuked'));
         expect(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 15')).toBeGreaterThan(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 420'));
@@ -561,7 +561,7 @@ describe('Black Ops match start', () => {
       progress: await openProgress({ storage: memoryStorage() }), after, results: { start: () => ({ end }) }, say: (text) => said.push(text),
       sleep: async () => { game.block[0] += 1; game.version += 1; }, running,
     });
-    expect(said[0]).toMatch(/^Nuketown, Team Deathmatch, no bots. You won't earn XP/);
+    expect(said[0]).toBe('No bots. No XP when you play alone.');
     expect(shown[0]).toMatchObject({ saved: false, note: expect.stringMatching(/^No XP/) });
     expect(shown[0].seen.seats).toHaveLength(2);
     expect(game.ran.filter((line) => line.startsWith('set xblive_basictraining')).slice(0, 2)).toEqual(['set xblive_basictraining 0', 'set xblive_basictraining 1']);

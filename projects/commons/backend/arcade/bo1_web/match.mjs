@@ -126,11 +126,13 @@ export function botTeams({ bots, players, gametype }) {
 }
 
 function botWords(match) {
-  if (isAlone(match)) return "no bots. You won't earn XP playing alone without bots.";
   return match.bots === 1 ? '1 bot' : `${match.bots || 'no'} bots`;
 }
 
-export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
+// The loading screen names the map and mode, and one short line leaves its titles readable.
+export const matchLine = (match) => (isAlone(match)
+  ? 'No bots. No XP when you play alone.'
+  : [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', '));
 
 const isWaiting = ({ bots, players, gametype }) => !bots && players > 1 && gametype !== 'dm';
 const countdown = ({ gametype }, seconds) => `set scr_${gametype}_game_prematchperiod ${seconds}`;
