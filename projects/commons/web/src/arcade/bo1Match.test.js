@@ -457,6 +457,59 @@ describe('Black Ops match start', () => {
     expect(ends).toEqual([[1, { result: 'won', kills: 5, deaths: 2, extras: { streak: 3, xp: 600 } }]]);
   });
 
+  describe('when the host leaves a finished match', () => {
+    const [base, client, updates] = [0x82900000, 0x82970000, 0x82970000 + 36];
+    const running = [...savedBytes(savedGame({ losses: 1, completed: 3 }))];
+    const finished = [...savedBytes(savedGame({ losses: 1, completed: 4 }))];
+
+    async function play({ kind = 'join', finishAt = 8, silentFrom = 20, seconds = 60, hiccup = [] }) {
+      const heap = new Uint8Array(1 << 20);
+      const view = new DataView(heap.buffer);
+      view.setUint32(0x82964ea0 - base, client);
+      vi.stubGlobal('HEAPU8', heap);
+      const game = Object.assign(fakeGame({ size: running.length }), {
+        _rex_bo1_guest_ptr: (address) => address - base,
+        _rex_bo1_client_state: () => (game.ran.includes('disconnect') ? 0 : 10),
+      });
+      const after = fakePanel();
+      let now = 0;
+      let leftAt = null;
+      const sleep = async (ms) => {
+        now += ms / 1000;
+        const alive = now < silentFrom && !(now >= hiccup[0] && now < hiccup[1]);
+        if (alive) view.setInt32(updates - base, Math.round(now * 1000));
+        if (now === finishAt) { game.block.splice(0, finished.length, ...finished); game.version += 1; }
+        if (leftAt === null && game.ran.includes('disconnect')) leftAt = now;
+      };
+      const storage = memoryStorage();
+      writeProgress(storage, Uint8Array.from(running));
+      await runMatch(game, params(`mode=mp&match=${kind}`), { progress: await openProgress({ storage }), after, sleep, running: () => now < seconds });
+      vi.unstubAllGlobals();
+      return { leaves: game.ran.filter((line) => line === 'disconnect').length, leftAt, seen: after.seen.map(([what]) => what) };
+    }
+
+    it('takes the friend straight to the results, once', async () => {
+      const { leaves, leftAt, seen } = await play({ silentFrom: 20, seconds: 27 });
+      expect(leaves).toBe(1);
+      expect(leftAt).toBeGreaterThan(21);
+      expect(leftAt).toBeLessThan(23);
+      expect(seen).toContain('open');
+    });
+
+    it('stays while the host still sends, and through a short hiccup', async () => {
+      expect((await play({ silentFrom: Infinity })).leaves).toBe(0);
+      expect((await play({ silentFrom: Infinity, hiccup: [20, 21.5] })).leaves).toBe(0);
+    });
+
+    it('leaves a dropped connection in a running match to the game', async () => {
+      expect((await play({ finishAt: Infinity })).leaves).toBe(0);
+    });
+
+    it('never makes the host leave', async () => {
+      expect((await play({ kind: 'host' })).leaves).toBe(0);
+    });
+  });
+
   it('knows an older copy of the game cannot do this', () => {
     const match = params('mode=mp&match=host');
     expect(supportsMatches({}, match)).toBe(false);
