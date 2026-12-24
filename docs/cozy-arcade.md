@@ -902,6 +902,40 @@ The panel goes into `root` (the page body by default), or into the full-screen e
 focus and keeps new key presses from the game. Key releases still reach the page, but a game that ignores keys while its
 canvas has no focus must let go of held keys itself.
 
+What the panel does is the same in every game. How it looks belongs to the game, which passes a `theme` from its own page:
+
+```js
+createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
+```
+
+- `css` comes after the shared rules. Set the `--after-*` properties on `.cozy-after` first (accent, box, text, line,
+  button, radius, fonts); `[data-result="won"]`, `"lost"` and `"draw"` give each ending its own look.
+- `art` is one element behind the panel, such as a canvas the game draws from files the player already loaded.
+- `show(facts, { rows, title, news, saved })` chooses the numbers and the words. `news` is a line under the title, and `saved`
+  may be a sentence that says why a match was not saved.
+- `show(facts, { board })` lists every player by team: `{ title, line, columns, teams: [{ name, note, ours, players: [{ name,
+  tag, me, cells }] }] }`. A cell is a number, a text, or `{ value, best }` to light up the best in its column.
+- `onLeave` adds a third button, and `offer({ note, again, lobby })` changes the line and the labels while the panel is up.
+
+Kills, deaths and score fit any shooter, so they should not be the main thing a player reads. `show` takes what made this
+match this game's own:
+
+```js
+after.show(facts, {
+  news: 'You took the last command post with 12 reinforcements left.',
+  highlights: [{ label: 'Command posts taken', value: 4, best: true }], // three or four; `best` marks a personal best
+  feature: battleGraph,                                                 // one element, such as a canvas
+  rows: [['Kills / deaths', '14 / 9']],                                 // the ordinary numbers, small and below
+});
+```
+
+`show(facts, { awards: [{ label, winner, mine }] })` lists the match's own prizes, such as the original game's end-of-round
+awards, with who won each. `mine` marks the player's own.
+
+Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
+
+Keep game names and game art out of the shared file.
+
 ## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban
