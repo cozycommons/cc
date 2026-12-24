@@ -257,19 +257,20 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
       try {
         const [m, list] = await Promise.all([request('openbf/meta'), request('openbf/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        if (code) clearInterval(id);
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
     };
+    id = setInterval(refresh, 4000);
     refresh();
-    if (code) return () => { cancelled = true; };
-    const id = setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
 

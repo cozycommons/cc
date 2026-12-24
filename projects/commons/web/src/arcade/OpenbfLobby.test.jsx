@@ -461,6 +461,22 @@ describe('OpenbfLobby rooms', () => {
     expect(calls.slice(calls.indexOf(`POST ${ROOM}/leave`))).not.toContain(`GET ${ROOM}`);
   });
 
+  it('asks for the maps again in a room until they come, and then no more', async () => {
+    signIn('u-guest');
+    server.replies['GET openbf/meta'] = () => Response.json({ detail: 'Busy.' }, { status: 502 });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    const asked = () => calls.filter((call) => call === 'GET openbf/meta').length;
+    await waitFor(() => expect(asked()).toBe(1));
+    expect((await screen.findByRole('button', { name: 'Play' })).disabled).toBe(true);
+    server.replies = {};
+    await nextPoll();
+    await nextPoll();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
+    await nextPoll();
+    await nextPoll();
+    expect(asked()).toBe(2);
+  });
+
   it('puts a kicked player back only when they ask', async () => {
     signIn('u-guest');
     server.replies[`GET ${ROOM}`] = kicked;
