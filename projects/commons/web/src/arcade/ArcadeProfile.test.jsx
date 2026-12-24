@@ -1,5 +1,5 @@
 import React from 'react';
-import {MemoryRouter} from 'react-router-dom';
+import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
@@ -27,28 +27,42 @@ const GAMES = [game('bo1-zm', 'Black Ops Zombies'), game('bo1', 'Black Ops Multi
 const NOTHING = {name: 'Ann', avatar: '1.gif', games: GAMES, recent: [], tetris: {standings: {}, runs: []}};
 
 let player;
+let peer;
+let roster;
 let saves;
 let status;
-function open() {
+function open(path = '/arcade/profile') {
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
-    const path = String(url).replace('https://api.example.test/arcade/', '');
-    if (path === 'player') return status === 200 ? Response.json(player) : Response.json({detail: 'Arcade is restarting.'}, {status});
-    if (path === 'profile/name') {
+    const endpoint = String(url).replace('https://api.example.test/arcade/', '');
+    if (endpoint === 'player') return status === 200 ? Response.json(player) : Response.json({detail: 'Arcade is restarting.'}, {status});
+    if (endpoint === 'players') return Response.json({players: roster});
+    if (endpoint.startsWith('players/')) return peer ? Response.json(peer) : Response.json({detail: 'Player not found.'}, {status: 404});
+    if (endpoint === 'profile/name') {
       const {nickname} = JSON.parse(options.body);
       return nickname === 'Taken' ? Response.json({detail: 'Someone else already goes by that name. Try another one.'}, {status: 409})
         : Response.json({nickname, name: nickname || 'Ann'});
     }
-    if (path.startsWith('web-profiles/')) return Response.json({rev: 1, files: saves[path.slice(13)] || {}});
+    if (endpoint === 'profile/card') {
+      const body = JSON.parse(options.body);
+      return Response.json({card: {...player.card, ...body}, avatar: body.avatar || player.avatar});
+    }
+    if (endpoint === 'package') return Response.json({installed: true, games: [], covers: {}});
+    if (endpoint.startsWith('web-profiles/')) return Response.json({rev: 1, files: saves[endpoint.slice(13)] || {}});
     return Response.json({covers: {}});
   }));
-  return render(<MemoryRouter initialEntries={['/arcade/profile']}><ArcadeProfile /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[path]}>
+    <Routes>
+      <Route path="/arcade/profile" element={<ArcadeProfile />} />
+      <Route path="/arcade/profile/:handle" element={<ArcadeProfile />} />
+    </Routes>
+  </MemoryRouter>);
 }
 
 const card = name => within(screen.getByRole('heading', {name}).closest('li'));
 const stats = name => Object.fromEntries(card(name).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling.textContent]));
 
 describe('Arcade profile', () => {
-  beforeEach(() => {localStorage.clear(); player = NOTHING; saves = {}; status = 200;});
+  beforeEach(() => {localStorage.clear(); player = NOTHING; peer = null; roster = []; saves = {}; status = 200;});
 
   it('shows a level and bests for each game that was played, and lists the rest', async () => {
     player = {...NOTHING, games: [
@@ -141,5 +155,49 @@ describe('Arcade profile', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     expect((await screen.findByRole('link', {name: 'Choose a game'})).getAttribute('href')).toBe('/arcade');
     expect(screen.queryByRole('heading', {name: 'Games'})).toBeNull();
+  });
+
+  it('customizes the calling card bio and banner through PUT profile/card', async () => {
+    player = {...NOTHING, username: 'ann', card: {bio: '', banner: 'starfall', showcase: ''}};
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: /Customize card/i}));
+    const save = screen.getByRole('button', {name: 'Save card'});
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Bio'), {target: {value: 'Kino solo runner'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Crimson Ops'}));
+    expect(save).not.toBeDisabled();
+    fireEvent.click(save);
+    expect(await screen.findByRole('status')).toHaveTextContent('Card saved');
+    expect(screen.getByText('Kino solo runner')).toBeTruthy();
+  });
+
+  it('views another player profile at /arcade/profile/:handle with H2H banner and hides edit controls', async () => {
+    roster = [
+      {username: 'ann', name: 'Ann', is_me: true, games_played: 2},
+      {username: 'bo', name: 'Bo', is_me: false, games_played: 3},
+    ];
+    peer = {
+      ...NOTHING,
+      name: 'Bo',
+      real_name: 'Bo Example',
+      username: 'bo',
+      is_me: false,
+      card: {bio: 'Battlefront main', banner: 'covenant-cyan', showcase: 'halo-ce'},
+      vs_me: {tetris_h2h: {wins: 5, losses: 2, draws: 0}},
+      medals: [{id: 'halo-spartan', label: 'Spartan', detail: 'Halo: CE', game: 'halo-ce', tier: 'silver'}],
+      games: [
+        ...GAMES.slice(0, 3),
+        game('halo-ce', 'Halo: Combat Evolved', {matches: 4, won: 3, lost: 1, kills: 40, deaths: 20, rank: {xp: 600, level: 2, fraction: 0.2, left: 400}}),
+        GAMES[4],
+      ],
+    };
+    open('/arcade/profile/bo');
+    expect(await screen.findByRole('heading', {name: 'Bo'})).toBeTruthy();
+    expect(screen.getByText('Battlefront main')).toBeTruthy();
+    expect(screen.getByText('5–2')).toBeTruthy();
+    expect(screen.getByRole('link', {name: /Back to your profile/i}).getAttribute('href')).toBe('/arcade/profile');
+    expect(screen.queryByRole('button', {name: /Customize card/i})).toBeNull();
+    expect(screen.queryByRole('button', {name: /Pick an arcade name/i})).toBeNull();
+    expect(screen.getByRole('navigation', {name: 'Arcade players'})).toBeTruthy();
   });
 });

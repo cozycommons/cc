@@ -208,7 +208,8 @@ class ArcadeName(BaseModel):
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
     profile = state.profile(str(user.id))
-    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
+    settings = {key: profile["settings"][key] for key in DEFAULTS if key in profile["settings"]}
+    return {**settings, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -223,13 +224,16 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
-    saved = state.profile(str(user.id))["settings"]
+    profile = state.profile(str(user.id))
+    saved = profile["settings"]
     data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
         existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
-    state.save_profile(str(user.id), data, avatar=avatar)
-    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+    merged = {**saved, **data}
+    state.save_profile(str(user.id), merged, avatar=avatar)
+    effective_avatar = profile.get("avatar") if avatar is None else (avatar or None)
+    return {**data, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
 
 @router.put("/profile/name")
 def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):

@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ChevronRight} from 'lucide-react';
+import {Award, ChevronRight} from 'lucide-react';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import {otherName} from './ArcadeName.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
@@ -29,7 +29,7 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
     return () => {live = false;};
   }, [request, signedIn]);
 
-  if (!signedIn) return <section className="home-profile" aria-label="Your arcade profile">
+  if (!signedIn) return <section className="home-profile" data-banner="starfall" aria-label="Your arcade profile">
     <div>
       <strong>Keep your levels and best scores</strong>
       <span>Sign in for an arcade profile with your recent matches, and to play with friends.</span>
@@ -40,12 +40,26 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
   const name = player?.name || identity?.display_name || 'Your profile';
   const realName = otherName(identity?.display_name, name);
   const best = highlights(player, ranks);
-  return <section className="home-profile" aria-label="Your arcade profile">
-    <PlayerCharacter url={player?.character_url} size={48}>
-      <PlayerAvatar profile={{...identity, display_name: name}} size={48} linkToProfile={false} />
-    </PlayerCharacter>
+  const banner = player?.card?.banner || 'starfall';
+  const bio = player?.card?.bio?.trim();
+  const medalCount = Array.isArray(player?.medals)
+    ? player.medals.filter(medal => medal?.earned !== false).length
+    : 0;
+  return <section className="home-profile" data-banner={banner} aria-label="Your arcade profile">
+    <span className="home-profile-avatar">
+      <PlayerCharacter url={player?.character_url} size={56}>
+        <PlayerAvatar profile={{...identity, display_name: name}} size={56} linkToProfile={false} />
+      </PlayerCharacter>
+    </span>
     <div>
-      <strong>{name}{realName && <small>{realName}</small>}</strong>
+      <span className="home-profile-head">
+        <strong>{name}{realName && <small>{realName}</small>}</strong>
+        {medalCount > 0 && <span className="home-profile-medals">
+          <Award size={13} aria-hidden="true" />
+          {medalCount} {medalCount === 1 ? 'medal' : 'medals'}
+        </span>}
+      </span>
+      {bio && <p className="home-profile-bio">{bio}</p>}
       {best.length > 0 ? <ul>{best.map(([game, value]) => <li key={game}>{game} <b>{value}</b></li>)}</ul>
         : <span>Levels, best scores and recent matches from every game</span>}
     </div>

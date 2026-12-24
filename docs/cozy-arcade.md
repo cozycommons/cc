@@ -24,7 +24,8 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade?game=<series>` | Choose a game in a `SERIES` (`boxhead`, `bejeweled`) | Same | Same | Card → the game |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
-| `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
+| `/arcade/profile` | Arcade passport: calling card, career HUD, medals, bespoke per-game dossiers, handhelds, worlds, and filterable recent matches | Sign-in prompt | Your own profile + player switcher (`PUT /arcade/profile/card`) | |
+| `/arcade/profile/:handle` | Another Cozy Commons member's arcade passport with head-to-head comparison | Sign-in prompt | Read-only view of that member (`GET /arcade/players/:handle`) | |
 | `/arcade/saves` | Emulator saves from the player's own phone: history, restore, download, device passwords | Sign-in prompt | Your own saves | Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |

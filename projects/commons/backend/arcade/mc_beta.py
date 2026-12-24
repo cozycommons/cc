@@ -232,14 +232,24 @@ def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
     nicknames = {str(row.get("user_id")): row.get("nickname") for row in rows}
 
     display_names: dict[str, str] = {}
+    commons_usernames: dict[str, str] = {}
     if linked_rows:
         try:
-            profile_rows = store.client.table("commons_profiles").select("user_id,display_name").execute().data or []
+            profile_rows = (
+                store.client.table("commons_profiles")
+                .select("user_id,display_name,username")
+                .execute()
+                .data
+                or []
+            )
             for prow in profile_rows:
                 uid = str(prow.get("user_id") or "")
                 dname = str(prow.get("display_name") or "").strip()
+                uname = str(prow.get("username") or "").strip()
                 if uid and dname:
                     display_names[uid] = dname
+                if uid and uname:
+                    commons_usernames[uid] = uname
         except Exception:
             pass
 
@@ -249,6 +259,7 @@ def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
         entries.append({
             "user_id": uid,
             "display_name": display_names.get(uid) or nick or "Cozy Member",
+            "commons_username": commons_usernames.get(uid) or None,
             "username": str(settings["minecraft_username"]).strip(),
             "uuid": settings.get("minecraft_uuid") or None,
             "verified": bool(settings.get("minecraft_verified", False)),
@@ -302,6 +313,7 @@ async def minecraft_status(request: Request, user=Depends(current_user)):
             "allowlist": [
                 {
                     "display_name": e["display_name"],
+                    "commons_username": e["commons_username"],
                     "username": e["username"],
                     "verified": e["verified"],
                     "is_me": e["user_id"] == user.id,
@@ -362,6 +374,7 @@ async def link_minecraft_account(body: LinkMinecraftRequest, request: Request, u
             "allowlist": [
                 {
                     "display_name": e["display_name"],
+                    "commons_username": e["commons_username"],
                     "username": e["username"],
                     "verified": e["verified"],
                     "is_me": e["user_id"] == user.id,
@@ -401,6 +414,7 @@ async def unlink_minecraft_account(request: Request, user=Depends(current_user))
             "allowlist": [
                 {
                     "display_name": e["display_name"],
+                    "commons_username": e["commons_username"],
                     "username": e["username"],
                     "verified": e["verified"],
                     "is_me": e["user_id"] == user.id,

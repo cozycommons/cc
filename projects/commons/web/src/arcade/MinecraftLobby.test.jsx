@@ -56,7 +56,10 @@ describe('MinecraftLobby', () => {
             ok: true,
             me: { linked: true, username: 'Notch', verified: true },
             sync: { synced: true, reloaded: false },
-            allowlist: [{ display_name: 'Matthew', username: 'Notch', verified: true, is_me: true }],
+            allowlist: [
+              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true },
+              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false },
+            ],
           }),
         };
       }
@@ -100,6 +103,8 @@ describe('MinecraftLobby', () => {
 
     expect(await screen.findByText(/Allowlisted as/i)).toBeTruthy();
     expect(screen.getAllByText('Notch').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole('link', { name: 'Matthew' }).getAttribute('href')).toBe('/arcade/profile');
+    expect(screen.getByRole('link', { name: 'Katherine' }).getAttribute('href')).toBe('/arcade/profile/katherine');
 
     fireEvent.click(screen.getByRole('button', { name: /Wake Server/i }));
     await waitFor(() => {
@@ -124,7 +129,10 @@ describe('MinecraftLobby', () => {
               version: 'Beta 1.7.3',
             },
             me: { linked: true, username: 'Notch', verified: true },
-            allowlist: [{ display_name: 'Matthew', username: 'Notch', verified: true, is_me: true }],
+            allowlist: [
+              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true },
+              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false },
+            ],
           }),
         };
       }

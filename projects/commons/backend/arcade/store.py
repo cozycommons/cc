@@ -63,6 +63,55 @@ class Store:
         return {"settings": settings, "legacy_settings": row["legacy_settings"], "avatar": row["avatar"],
                 "legacy_launch_name": row["legacy_launch_name"]}
 
+    def profile_readonly(self, user_id: str) -> dict:
+        """Read `arcade_profiles` without inserting a row when the user has never opened Arcade."""
+        rows = (self.client.table("arcade_profiles")
+                .select("settings,legacy_settings,avatar,nickname,legacy_launch_name")
+                .eq("user_id", user_id).limit(1).execute().data)
+        if not rows:
+            settings = upgrade({**DEFAULTS, "nickname": ""})
+            return {"settings": settings, "legacy_settings": DEFAULT_XML, "avatar": None,
+                    "nickname": "", "legacy_launch_name": None}
+        row = rows[0]
+        raw_settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
+        nickname = row.get("nickname") or ""
+        settings = upgrade({**DEFAULTS, **raw_settings, "nickname": nickname})
+        return {"settings": settings, "legacy_settings": row.get("legacy_settings"),
+                "avatar": row.get("avatar"), "nickname": nickname,
+                "legacy_launch_name": row.get("legacy_launch_name")}
+
+    def commons_profile(self, user_id: str) -> dict | None:
+        """Read only public member identity columns from `commons_profiles`."""
+        rows = (self.client.table("commons_profiles")
+                .select("user_id,display_name,username")
+                .eq("user_id", user_id).limit(1).execute().data)
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "user_id": row.get("user_id"),
+            "display_name": row.get("display_name"),
+            "username": row.get("username"),
+        }
+
+    def head_to_head_between(self, user_id: str, opponent_id: str) -> dict | None:
+        """Read the pairwise Tetris Battle head-to-head record from `user_id`'s perspective."""
+        if not user_id or not opponent_id or user_id == opponent_id:
+            return None
+        rows = (self.client.table("arcade_head_to_head")
+                .select("wins,losses,draws,last_played_at")
+                .eq("user_id", user_id).eq("opponent_id", opponent_id)
+                .limit(1).execute().data)
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "wins": int(row.get("wins") or 0),
+            "losses": int(row.get("losses") or 0),
+            "draws": int(row.get("draws") or 0),
+            "last_played_at": row.get("last_played_at"),
+        }
+
     def display_name(self, user_id: str) -> str | None:
         """The name other players see: the nickname, or the real name when it is not shared with anyone."""
         return self.client.rpc("arcade_own_name", {"p_user_id": user_id}).execute().data

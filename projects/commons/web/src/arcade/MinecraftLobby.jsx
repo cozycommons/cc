@@ -324,15 +324,31 @@ export default function MinecraftLobby() {
                 <p className="mc-muted">No Cozy members have linked a Minecraft username yet.</p>
               ) : (
                 <ul className="mc-roster">
-                  {allowlist.map((entry) => (
-                    <li key={entry.username} className={entry.is_me ? 'is-me' : ''}>
-                      <div>
-                        <strong>{entry.username}</strong>
-                        <span>{entry.display_name}{entry.is_me ? ' (you)' : ''}</span>
-                      </div>
-                      {entry.verified && <span className="mc-verified-tag">Mojang</span>}
-                    </li>
-                  ))}
+                  {allowlist.map((entry) => {
+                    const profileTo = entry.is_me
+                      ? '/arcade/profile'
+                      : entry.commons_username
+                        ? `/arcade/profile/${encodeURIComponent(entry.commons_username)}`
+                        : null;
+                    return (
+                      <li key={entry.username} className={entry.is_me ? 'is-me' : ''}>
+                        <div>
+                          <strong>{entry.username}</strong>
+                          <span>
+                            {profileTo ? (
+                              <Link to={profileTo} style={{ color: '#a9d9b4', textDecoration: 'underline' }}>
+                                {entry.display_name}
+                              </Link>
+                            ) : (
+                              entry.display_name
+                            )}
+                            {entry.is_me ? ' (you)' : ''}
+                          </span>
+                        </div>
+                        {entry.verified && <span className="mc-verified-tag">Mojang</span>}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </section>

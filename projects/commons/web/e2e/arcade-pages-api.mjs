@@ -64,15 +64,67 @@ const META = {
 
 const played = (id, game, name, extra) => ({id, game, name, matches: 0, won: 0, lost: 0, drawn: 0, kills: null, deaths: null, seconds: 0, best_score: null, best_kills: null, bests: {}, last_played_at: null, rank: null, ...extra});
 const PLAYER = {
-  name: 'Soggy Noodle', nickname: 'Soggy Noodle', avatar: null, character_url: null,
+  name: 'Soggy Noodle', nickname: 'Soggy Noodle', real_name: 'Ann Example', username: 'ann', is_me: true,
+  avatar: '1.gif', character_url: null,
+  card: {bio: 'Late-night Kino runs and 40L Sprint.', banner: 'starfall', showcase: 'bo1-zm'},
+  career: {arcade_level: 15, total_matches: 17, total_wins: 8, total_kills: 1320, total_deaths: 55, total_seconds: 12600, games_played: 4, games_total: 6},
   games: [
-    played('bo1-zm', 'bo1', 'Black Ops Zombies', {matches: 3, kills: 1204, deaths: 4, best_kills: 611, bests: {round: 14, points: 90000}, last_played_at: day(1), rank: {xp: 600, level: 2, prestige: 0, fraction: 0.1, left: 900}}),
-    played('bo1', 'bo1', 'Black Ops Multiplayer'), played('mw2', 'mw2', 'Modern Warfare 3'),
-    played('halo-ce', 'halo-ce', 'Halo: Combat Evolved', {matches: 2, won: 1, lost: 1, best_score: 25, last_played_at: day(2), rank: {xp: 250, level: 1, prestige: 0, fraction: 0.5, left: 250}}),
+    played('bo1-zm', 'bo1', 'Black Ops Zombies', {
+      matches: 3, kills: 1204, deaths: 4, seconds: 3600, best_kills: 611,
+      bests: {round: 14, points: 90000, headshots: 320, revives: 5},
+      map_bests: [{map: 'zombie_theater', map_label: 'Kino der Toten', mode: 'zclassic', mode_label: 'Classic Zombies', round: 14, kills: 611}],
+      last_played_at: day(1), rank: {xp: 600, level: 2, prestige: 0, fraction: 0.1, left: 900},
+    }),
+    played('bo1', 'bo1', 'Black Ops Multiplayer', {
+      matches: 4, won: 3, lost: 1, kills: 84, deaths: 40, seconds: 1800, best_kills: 28,
+      combat_record: {
+        level: 12, prestige: 0, points: 4500, kills: 84, deaths: 40, wins: 3, losses: 1, ties: 0,
+        loadout: {primary: 'AK74u', primary_attachments: 'Grip + Rapid Fire', primary_camo: 'Tiger', secondary: 'Python', perk1: 'Lightweight', perk2: 'Sleight of Hand', perk3: 'Marathon'},
+        streaks: [{label: 'Spy Plane', kills: 3}, {label: 'Care Package', kills: 5}, {label: 'Blackbird', kills: 8}],
+      },
+      last_played_at: day(2), rank: {xp: 12000, level: 12, prestige: 0, fraction: 0.4, left: 800},
+    }),
+    played('mw2', 'mw2', 'Modern Warfare 3'),
+    played('halo-ce', 'halo-ce', 'Halo: Combat Evolved', {
+      matches: 2, won: 1, lost: 1, kills: 32, deaths: 11, seconds: 1200, best_score: 25,
+      map_bests: [{map: 'a10', map_label: 'The Pillar of Autumn', mode: 'campaign', mode_label: 'Campaign', score: 25}],
+      last_played_at: day(2), rank: {xp: 250, level: 1, prestige: 0, fraction: 0.5, left: 250},
+    }),
     played('openbf', 'openbf', 'Star Wars: Battlefront'),
   ],
-  recent: [{id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'}],
-  tetris: {standings: {sprint: {best_time_ms: 61234}}, runs: []},
+  recent: [
+    {id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'},
+    {id: 'm-2', game: 'bo1', mode: 'tdm', map: 'mp_nuked', started_at: day(2), ended_at: day(2), result: 'won', score: 2800, kills: 28, deaths: 10, extras: {}, title: 'bo1', name: 'Black Ops Multiplayer', map_label: 'Nuketown', mode_label: 'Team Deathmatch'},
+  ],
+  tetris: {
+    standings: {sprint: {best_time_ms: 61234, runs_recorded: 8}},
+    ranks: {sprint: 1, marathon: null, battle: null},
+    rivals: [{name: 'Bo', real_name: 'Bo Example', username: 'bo', avatar: '2.gif', character_url: null, wins: 4, losses: 2, draws: 0, last_played_at: day(2)}],
+    totals: {runs: 8, lines: 320, four_line_clears: 22, max_combo: 5},
+    runs: [],
+  },
+  handhelds: {
+    total_play_ms: 7_500_000,
+    games: [{name: 'Homebrew Quest', platform: 'Game Boy Advance', play_ms: 7_500_000, last_played_at: day(2), trainer: 'Ann', save_play_seconds: 10800, save_count: 3}],
+  },
+  worlds: {minecraft: {linked: true, username: 'AnnCraft', verified: true, linked_at: 1734000000}, has_character_service: true},
+  medals: [
+    {id: 'zombie-survivor', label: 'Round 10 Survivor', detail: 'Round 14 on Black Ops Zombies', game: 'bo1-zm', tier: 'silver'},
+    {id: 'multi-game-regular', label: 'Arcade Regular', detail: '4 games played', game: 'arcade', tier: 'gold'},
+  ],
+  vs_me: null,
+};
+const PEER_PLAYER = {
+  ...PLAYER,
+  name: 'Bo', nickname: 'Bo', real_name: 'Bo Example', username: 'bo', is_me: false,
+  card: {bio: 'Battlefront and Tetris Battle.', banner: 'covenant-cyan', showcase: 'halo-ce'},
+  vs_me: {tetris_h2h: {wins: 4, losses: 2, draws: 0, last_played_at: day(2)}},
+};
+const PLAYERS_ROSTER = {
+  players: [
+    {name: 'Soggy Noodle', real_name: 'Ann Example', username: 'ann', avatar: '1.gif', character_url: null, is_me: true, banner: 'starfall', games_played: 4, total_matches: 17, highlight: 'Round 14 · Zombies', last_active_at: day(1)},
+    {name: 'Bo', real_name: 'Bo Example', username: 'bo', avatar: '2.gif', character_url: null, is_me: false, banner: 'covenant-cyan', games_played: 2, total_matches: 9, highlight: 'Level 1 · Halo', last_active_at: day(2)},
+  ],
 };
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
@@ -89,7 +141,7 @@ const REPLIES = {
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
   'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
-  'GET player': PLAYER, 'GET matches': {recent: [], best_by_map: []},
+  'GET player': PLAYER, 'GET players': PLAYERS_ROSTER, 'GET matches': {recent: [], best_by_map: []},
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
@@ -107,6 +159,8 @@ export function reply(method, path, query, body, origin) {
   if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
   if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
   if (path === 'profile/name') return {nickname: body.nickname, name: body.nickname || 'Ann Example'};
+  if (path === 'profile/card') return {card: {...PLAYER.card, ...body}, avatar: body.avatar || PLAYER.avatar};
+  if (path.startsWith('players/')) return path.slice(8).toLowerCase() === 'ann' ? PLAYER : PEER_PLAYER;
   if (path === 'profile' || path === 'profile/kids') return {...REPLIES['GET profile'], ...body};
   if (/^web-profiles\/[\w-]+$/.test(path)) return {rev: 1, files: {}};
   if (/^web-profiles\/[\w-]+\/token$/.test(path)) return {token: 'wp.made-up'};
