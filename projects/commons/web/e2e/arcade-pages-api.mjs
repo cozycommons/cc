@@ -77,8 +77,8 @@ const PLAYER = {
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
 const VAULT = {fridge: true, devices: [DEVICE], games: [
-  {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', in_fridge: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
-  {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', in_fridge: true, saved_at: null, play_ms: 0, held: 0},
+  {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', available: true, uploaded: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
+  {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', available: true, uploaded: false, saved_at: null, play_ms: 0, held: 0},
 ]};
 const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
 

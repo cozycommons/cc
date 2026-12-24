@@ -426,3 +426,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0115: Emulator save vault: device tokens, games and every kept save.
 -- arcade_readiness() above now attests the three vault tables, their grants and the function grants.
+
+-- 0116: Game files added from the Saves page, on arcade_vault_games.
+-- arcade_readiness() above now attests the file columns and the two function grants.

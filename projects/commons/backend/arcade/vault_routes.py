@@ -3,22 +3,30 @@ from __future__ import annotations
 
 import base64
 import binascii
+import gzip
+import hashlib
 import logging
 import re
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import PurePosixPath
+from typing import IO
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
-from .save_vault import HISTORY_SHOWN, SaveVault, UnknownDevice, VaultFull, VaultMissing
+from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +35,13 @@ ROM_LABEL = "roms"
 PLATFORMS = {"gba": (1, "Game Boy Advance"), "gbc": (2, "Game Boy Color"), "gb": (3, "Game Boy")}
 PLATFORM_BY_ID = {number: platform for platform, (number, _) in PLATFORMS.items()}
 MAX_ROM_BYTES = 64 * 1024 * 1024
+MAX_ADDED_ROM_BYTES = 32 * 1024 * 1024
+MAX_ROM_UPLOADS = 8
+MAX_PART_BYTES = 2 * 1024 * 1024
+UPLOAD_IDLE_SECONDS = 600
+UPLOAD_LOST = "The upload was interrupted. Start it again."
+PACK_BYTES = 1024 * 1024
+GAME_BOY_LOGO = bytes.fromhex("ceed6666cc0d000b")
 MAX_SAVE_BYTES = 1024 * 1024
 MAX_STATE_BYTES = 8 * 1024 * 1024
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
@@ -83,6 +98,15 @@ def library(request: Request, user_id: str) -> tuple[list[dict], dict[str, Fridg
     return games, found
 
 
+def available(game: dict, found: dict[str, FridgeMapAsset]) -> bool:
+    return bool(game["rom_blob"]) or game["rom_sha256"] in found
+
+
+def is_game(platform: str, head: bytes) -> bool:
+    """The marks every cartridge header carries, because the console refuses to start without them."""
+    return head[0xB2:0xB3] == b"\x96" if platform == "gba" else head[0x104:0x10C] == GAME_BOY_LOGO
+
+
 def answer(call, *args):
     try:
         return call(*args)
@@ -133,6 +157,81 @@ async def read_capped(request: Request, limit: int) -> bytes:
     return bytes(body)
 
 
+@dataclass
+class Staged:
+    upload_id: str
+    file: IO[bytes]
+    size: int = 0
+    touched: float = field(default_factory=time.monotonic)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+class Uploads:
+    """Game files on their way in, one per player. A page sends small parts because the proxy ends a request after a minute."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.by_user: dict[str, Staged] = {}
+
+    def add(self, user_id: str, upload_id: str, offset: int, part: bytes) -> int:
+        staged = self._begin(user_id, upload_id) if offset == 0 else self._find(user_id, upload_id)
+        with staged.lock:
+            if staged.file.closed or (offset != staged.size and offset + len(part) != staged.size):
+                raise HTTPException(409, UPLOAD_LOST, headers=HEADERS)
+            if offset + len(part) > MAX_ADDED_ROM_BYTES:
+                raise HTTPException(413, "Games can be up to 32 MB", headers=HEADERS)
+            staged.file.seek(offset)
+            staged.file.write(part)
+            staged.size, staged.touched = offset + len(part), time.monotonic()
+            return staged.size
+
+    @contextmanager
+    def finish(self, user_id: str, upload_id: str):
+        staged = self._find(user_id, upload_id)
+        with self.lock:
+            if self.by_user.get(user_id) is staged:
+                del self.by_user[user_id]
+        with staged.lock, staged.file:
+            if staged.file.closed:
+                raise HTTPException(409, UPLOAD_LOST, headers=HEADERS)
+            staged.file.seek(0)
+            yield staged.file
+
+    def _begin(self, user_id: str, upload_id: str) -> Staged:
+        with self.lock:
+            now = time.monotonic()
+            for owner, old in list(self.by_user.items()):
+                if (owner == user_id or now - old.touched > UPLOAD_IDLE_SECONDS) and old.lock.acquire(blocking=False):
+                    old.file.close()
+                    old.lock.release()
+                    del self.by_user[owner]
+            if user_id in self.by_user or len(self.by_user) >= MAX_ROM_UPLOADS:
+                raise HTTPException(503, "Other games are uploading. Try again in a few minutes.",
+                                    headers={**HEADERS, "Retry-After": "60"})
+            staged = self.by_user[user_id] = Staged(upload_id, tempfile.TemporaryFile())
+            return staged
+
+    def _find(self, user_id: str, upload_id: str) -> Staged:
+        with self.lock:
+            staged = self.by_user.get(user_id)
+        if staged is None or staged.upload_id != upload_id:
+            raise HTTPException(409, UPLOAD_LOST, headers=HEADERS)
+        return staged
+
+
+uploads = Uploads()
+
+
+def pack(source: IO[bytes], packed: IO[bytes]) -> str:
+    digest = hashlib.sha256()
+    with gzip.GzipFile(fileobj=packed, mode="wb", mtime=0) as out:
+        while chunk := source.read(PACK_BYTES):
+            digest.update(chunk)
+            out.write(chunk)
+    packed.flush()
+    return digest.hexdigest()
+
+
 # ---- The Saves page
 
 def web_save(row: dict, head_save_id: int | None) -> dict:
@@ -155,10 +254,55 @@ def vault_overview(request: Request, user=Depends(current_user)):
         "devices": state.devices(user_id),
         "games": [{
             "id": game["id"], "name": title(game), "platform": PLATFORMS[game["platform"]][1],
-            "in_fridge": game["rom_sha256"] in found, "saved_at": game["head_at"], "play_ms": game["play_ms"],
+            "available": available(game, found), "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
             "held": waiting.count(game["id"]),
-        } for game in games],
+        } for game in games if available(game, found) or game["head_at"] or game["id"] in waiting],
     })
+
+
+@router.put("/vault/uploads/{upload_id}")
+async def vault_upload_part(upload_id: UUID, request: Request, offset: int = Query(ge=0, le=MAX_ADDED_ROM_BYTES),
+                            user=Depends(current_user)):
+    part = await read_capped(request, MAX_PART_BYTES)
+    if not part:
+        raise HTTPException(422, "That file is empty", headers=HEADERS)
+    return reply({"received": await run_in_threadpool(uploads.add, str(user.id), str(upload_id), offset, part)})
+
+
+class NewGame(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    upload_id: UUID
+    name: str = Field(min_length=1, max_length=255)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/vault/games")
+def vault_add_game(body: NewGame, request: Request, user=Depends(current_user)):
+    file_name = clean_name(body.name, "")
+    platform = platform_of(file_name)
+    if platform is None:
+        raise HTTPException(422, "Choose a .gba, .gbc or .gb file", headers=HEADERS)
+    user_id = str(user.id)
+    with uploads.finish(user_id, str(body.upload_id)) as source, tempfile.NamedTemporaryFile() as packed:
+        head = source.read(512)
+        size = source.seek(0, 2)
+        source.seek(0)
+        if not is_game(platform, head):
+            raise HTTPException(422, "That file is not a Game Boy game", headers=HEADERS)
+        if pack(source, packed) != body.sha256:
+            raise HTTPException(422, "The upload was damaged on the way. Try again.", headers=HEADERS)
+        try:
+            game_id = vault(request).add_rom(user_id, body.sha256, file_name, platform, size, packed.name)
+        except VaultFull:
+            raise HTTPException(507, f"You can keep {MAX_ROMS} games here. Remove one first.", headers=HEADERS) from None
+    return reply({"id": game_id}, 201)
+
+
+@router.delete("/vault/games/{game_id}/rom")
+def vault_remove_rom(game_id: int, request: Request, user=Depends(current_user_live)):
+    require_live_user(user)
+    answer(vault(request).remove_rom, str(user.id), checked(game_id))
+    return reply({"ok": True})
 
 
 @router.get("/vault/games/{game_id}/saves")
@@ -249,8 +393,9 @@ def romm_time(value: str | None) -> str | None:
 
 def romm_rom(game: dict, rom: FridgeMapAsset | None) -> dict:
     number, name = PLATFORMS[game["platform"]]
+    size = game["rom_bytes"] or (rom.size if rom else None)
     return {
-        "id": game["id"], "name": title(game), "fs_name": game["file_name"], **({"fs_size_bytes": rom.size} if rom else {}),
+        "id": game["id"], "name": title(game), "fs_name": game["file_name"], **({"fs_size_bytes": size} if size else {}),
         "platform_id": number, "platform_display_name": name, "has_manual": False,
         "rom_user": {"last_played": romm_time(game["last_played_at"])},
     }
@@ -270,13 +415,16 @@ def romm_library(request: Request, user_id: str) -> tuple[list[dict], dict[str, 
         return library(request, user_id)
     except STORE_ERRORS:
         logger.warning("arcade save vault could not read Fridge", exc_info=True)
+        games = vault(request).games(user_id)
+        if any(game["rom_blob"] for game in games):
+            return games, {}
         raise HTTPException(503, "Cozy Fridge is not answering", headers={**HEADERS, "Retry-After": "5"}) from None
 
 
 @romm.get("/platforms")
 def romm_platforms(request: Request, user_id: str = Depends(device_user)):
     games, found = romm_library(request, user_id)
-    here = [game["platform"] for game in games if game["rom_sha256"] in found]
+    here = [game["platform"] for game in games if available(game, found)]
     return reply([{"id": number, "name": name, "rom_count": here.count(platform)}
                   for platform, (number, name) in PLATFORMS.items() if platform in here])
 
@@ -286,16 +434,18 @@ def romm_roms(request: Request, user_id: str = Depends(device_user), platform_id
               search_term: str = Query("", max_length=200), limit: int = Query(250, ge=1, le=1000),
               offset: int = Query(0, ge=0, le=100000)):
     games, found = romm_library(request, user_id)
-    items = [game for game in games if game["rom_sha256"] in found
+    items = [game for game in games if available(game, found)
              and platform_id in (None, PLATFORMS[game["platform"]][0])
              and search_term.strip().lower() in game["file_name"].lower()]
-    return reply({"items": [romm_rom(game, found[game["rom_sha256"]]) for game in items[offset:offset + limit]],
+    return reply({"items": [romm_rom(game, found.get(game["rom_sha256"])) for game in items[offset:offset + limit]],
                   "total": len(items), "limit": limit, "offset": offset})
 
 
 @romm.get("/roms/{rom_id}")
 def romm_one_rom(rom_id: int, request: Request, user_id: str = Depends(device_user)):
     game = answer(vault(request).game, user_id, checked(rom_id))
+    if game["rom_blob"]:
+        return reply(romm_rom(game, None))
     try:
         rom = roms(request, user_id).get(game["rom_sha256"])
     except STORE_ERRORS:
@@ -308,10 +458,13 @@ def romm_one_rom(rom_id: int, request: Request, user_id: str = Depends(device_us
 @romm.get("/roms/{rom_id}/content/{file_name:path}")
 def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = Depends(device_user)):
     game = answer(vault(request).game, user_id, checked(rom_id))
+    if game["rom_blob"]:
+        return StreamingResponse(vault(request).open_rom(user_id, game), media_type="application/octet-stream",
+                                 headers={**HEADERS, "Content-Length": str(game["rom_bytes"])})
     _, found = romm_library(request, user_id)
     rom = found.get(game["rom_sha256"])
     if rom is None:
-        raise HTTPException(404, "That game is not in your Fridge", headers=HEADERS)
+        raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)
     return stream_fridge_file(request, user_id, rom, HEADERS)
 
 

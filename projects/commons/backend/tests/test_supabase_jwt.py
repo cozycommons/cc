@@ -1029,6 +1029,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("DELETE", "/arcade/web-shares/{share_id}"),
         ("DELETE", "/arcade/vault/devices/{device_id}"),
         ("POST", "/arcade/vault/devices"),
+        ("DELETE", "/arcade/vault/games/{game_id}/rom"),
         ("GET", "/arcade/ephemeral-cache"),
         ("POST", "/arcade/ephemeral-cache/sweep"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
