@@ -940,6 +940,9 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+- `cozy-frame-drops.mjs`: `createFrameDrops({ columns, judge })` keeps a match's worst 20 slow frames (over 25 ms or
+  twice the recent median) with the 30 frames before and 10 after each, and totals the time lost by cause for the whole
+  match. The game names its columns and judges each cause; what it could not measure is `NaN` and reads back as `null`.
 - `cozy-relay.mjs`: `createArcadeRelay()` connects to `projects/arcade-relay/` over HTTP/3 WebTransport unreliable
   datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
   back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +

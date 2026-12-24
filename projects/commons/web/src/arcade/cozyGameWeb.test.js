@@ -12,6 +12,7 @@ import {
 } from '../../../backend/arcade/game_web/cozy-quality.mjs';
 import { createPointerLock } from '../../../backend/arcade/game_web/cozy-pointer-lock.mjs';
 import { createCozyPerf } from '../../../backend/arcade/game_web/cozy-perf.mjs';
+import { createFrameDrops } from '../../../backend/arcade/game_web/cozy-frame-drops.mjs';
 
 function storage() {
   const items = new Map();
@@ -375,4 +376,75 @@ it('implements the full window.__cozyPerf contract with O(1) ring buffer, work m
   expect(small.snapshot().windowFrames).toBe(100);
   expect(small.snapshot().maxMs).toBe(8);
   expect(small.snapshot().freezesOver100).toBe(0);
+});
+
+function drops(judge = () => 'unknown') {
+  const recorder = createFrameDrops({ columns: ['work', 'load'], judge });
+  const frame = (ms, work = 2, load = 1) => {
+    const at = recorder.next();
+    recorder.row[at + 1] = work;
+    recorder.row[at + 2] = load;
+    recorder.commit(ms);
+  };
+  return { ...recorder, frame, steady: (n, ms = 10) => { for (let i = 0; i < n; i += 1) frame(ms); } };
+}
+
+it('keeps the frames around a slow one, with its cause and what was lost to it', () => {
+  const seen = [];
+  const { frame, steady, moments, causes, summary } = drops((row, at, typical, medianMs) => {
+    seen.push([row[at + 1], typical[1] > 0 && typical[1] <= 2, row[row.back(at, 1) + 1], medianMs]);
+    return row[at + 1] > 20 ? 'work' : 'unknown';
+  });
+  steady(200);
+  frame(40, 35, 9);
+  steady(50);
+  frame(21, 3);
+  steady(9);
+  frame(24, 30);
+  steady(50);
+  expect(seen).toEqual([[35, true, 2, 10], [3, true, 2, 10], [30, true, 2, 10]]);
+  const [worst, second, ...rest] = moments();
+  expect(rest).toEqual([]);
+  expect(worst).toMatchObject({ ms: 40, medianMs: 10, cause: 'work', slowFrame: 30, atSeconds: 2 });
+  expect(worst.frames).toHaveLength(41);
+  expect(worst.frames[30]).toEqual([40, 35, 9]);
+  expect(worst.frames[31]).toEqual([10, 2, 1]);
+  expect(second).toMatchObject({ ms: 24, cause: 'work' });
+  expect(second.frames[second.slowFrame - 10]).toEqual([21, 3, 1]);
+  expect(causes()).toEqual([
+    { cause: 'work', frames: 2, lostMs: 44, startLostMs: 44 }, { cause: 'unknown', frames: 1, lostMs: 11, startLostMs: 11 },
+  ]);
+  expect(summary()).toEqual({
+    frames: 312, seconds: 3.2, avgFps: 98.3, onePctLowFps: 35.3, worstMs: 40, over33: 1, over50: 0, over100: 0, slowFrames: 3,
+  });
+});
+
+it('keeps the worst twenty of a whole match, not the first, and starts again when asked', () => {
+  const { frame, steady, moments, summary, reset, causes } = drops();
+  steady(100);
+  for (let i = 0; i < 60; i += 1) {
+    frame(30 + i);
+    steady(40);
+  }
+  expect(moments().map(({ ms }) => ms)).toEqual(Array.from({ length: 20 }, (_, i) => 89 - i));
+  expect(moments(3)).toHaveLength(3);
+  expect(summary().slowFrames).toBe(60);
+  reset();
+  expect(moments()).toEqual([]);
+  expect(causes()).toEqual([]);
+  expect(summary()).toMatchObject({ frames: 0, avgFps: null, onePctLowFps: null, worstMs: null });
+  steady(99);
+  expect(summary().onePctLowFps).toBeNull();
+});
+
+it('says null, never 0, for what was not measured, and counts a match longer than any buffer', () => {
+  const { frame, steady, moments, summary, causes } = drops();
+  steady(20000);
+  frame(1500, NaN, 0);
+  steady(2);
+  const [moment] = moments();
+  expect(moment.frames[moment.slowFrame]).toEqual([1500, null, 0]);
+  expect(moment.frames).toHaveLength(33);
+  expect(summary()).toMatchObject({ frames: 20003, worstMs: 1500, over100: 1, onePctLowFps: 57.3 });
+  expect(causes()).toEqual([{ cause: 'unknown', frames: 1, lostMs: 1490, startLostMs: 0 }]);
 });
