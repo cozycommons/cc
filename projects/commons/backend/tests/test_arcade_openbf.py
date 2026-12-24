@@ -119,6 +119,63 @@ def test_web_profile_rows_without_rev_read_as_rev_one():
     assert profiles.put("alice", "halo-ce", {"base_rev": 1})["rev"] == 2
 
 
+def test_web_profile_keeps_one_earlier_copy_per_day_played(monkeypatch):
+    from arcade import web_profiles
+
+    day = web_profiles.DAY_SECONDS
+    clock = {"now": 20_000 * day}
+    monkeypatch.setattr(web_profiles.time, "time", lambda: clock["now"])
+    profiles = WebProfileStore(None)
+    earlier = f"{web_profiles.PROFILE_PREFIX}/alice/bo1/earlier/"
+
+    def save(text):
+        profiles.put("alice", "bo1", {"config_toml": text})
+
+    def kept():
+        return {key.removeprefix(earlier): profiles._decode(blob)["config_toml"]
+                for key, blob in profiles._mem.items() if key.startswith(earlier)}
+
+    save("monday 1")
+    clock["now"] += 3600
+    save("monday 2")
+    assert kept() == {}
+
+    clock["now"] += day
+    save("tuesday 1")
+    save("tuesday 2")
+    monday = f"{20_000 % 14}.json.gz"
+    assert kept() == {monday: "monday 2"}
+
+    for i in range(40):
+        clock["now"] += day
+        save(f"later {i}")
+    assert len(kept()) == web_profiles.EARLIER_DAYS
+    assert set(kept().values()) == {f"later {i}" for i in range(25, 39)}
+    assert profiles.get("alice", "bo1")["config_toml"] == "later 39"
+
+
+def test_web_profile_keeps_an_unreadable_save_before_replacing_it():
+    profiles = WebProfileStore(None)
+    key = profiles._key("alice", "bo1")
+    profiles._mem[key] = b"\x1f\x8bbroken"
+    profiles.put("alice", "bo1", {})
+    assert profiles._mem["web-profiles/alice/bo1/earlier/unreadable.json.gz"] == b"\x1f\x8bbroken"
+
+
+def test_web_profile_still_saves_when_the_earlier_copy_fails(monkeypatch):
+    profiles = WebProfileStore(None)
+    upload = profiles._upload
+
+    def fail_earlier(key, blob):
+        if "/earlier/" in key:
+            raise RuntimeError("storage is down")
+        upload(key, blob)
+
+    monkeypatch.setattr(profiles, "_upload", fail_earlier)
+    profiles._mem[profiles._key("alice", "bo1")] = b"broken"
+    assert profiles.put("alice", "bo1", {})["ok"]
+
+
 def test_web_profile_http_conflict_returns_409_on_player_and_api_routes(monkeypatch):
     env = _make_app(monkeypatch, origin=PLAYER)
     env.app.state.arcade_web_profiles = WebProfileStore(None)
