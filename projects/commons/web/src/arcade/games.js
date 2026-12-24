@@ -160,7 +160,7 @@ export const FILTERS = [
 
 const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
-  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Bots · Friends', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
+  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Experimental', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
   openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
 };

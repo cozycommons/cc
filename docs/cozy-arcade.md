@@ -1181,7 +1181,8 @@ keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 `/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
 its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
 `mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3. Modern Warfare 3 has no home card, and the home page
-lists only rooms on Modern Warfare 2 maps. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
+lists only rooms on Modern Warfare 2 maps. The card and the page say Experimental until the original game replaces the
+stand-in engine. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
