@@ -63,6 +63,7 @@ from .bo1_rooms import router as bo1_rooms_router
 from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
+from .handheld import router as handheld_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
 from .performance import router as performance_router
@@ -89,6 +90,7 @@ router.include_router(bo1_relay_router)
 router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
+router.include_router(handheld_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -662,6 +664,9 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "halo.wasm": "halo.wasm",
     "halo.data": "halo.data",
     "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+    "cores/mgba/core.wasm": "cores/mgba/core.wasm",
+    "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
+    "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",

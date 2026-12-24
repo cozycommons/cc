@@ -37,6 +37,7 @@ GAME_ALLOWED_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "openbf": (".pak",),
     "mw2": (".ff", ".iwd", ".cfg"),
     "pokemon-gen1": (".gb", ".gbc", ".gba", ".pack"),
+    "handheld": (".gb", ".gbc", ".gba", ".nds"),
 }
 GAME_ALLOWED_EXACT_NAMES: dict[str, frozenset[str]] = {
     "openbf": frozenset({"paks.json", "catalog.json"}),

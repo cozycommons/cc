@@ -43,6 +43,14 @@ describe('webBundleHash', () => {
     expect(hash.get('fridge_api')).toBe('/arcade/w/wl.tok/arcade/mw2/fridge');
   });
 
+  it('gives only the handheld player the save vault and the game to open', () => {
+    const launch = {launch_url: 'https://play.example.test/arcade/w/wl.tok/', game: 'handheld'};
+    expect(webBundleHash(launch, 7)).toBe(new URLSearchParams({fridge_api: '/arcade/w/wl.tok/arcade/handheld/fridge',
+      vault_api: '/arcade/w/wl.tok/arcade/handheld/vault', game: '7'}).toString());
+    expect(new URLSearchParams(webBundleHash(launch)).has('game')).toBe(false);
+    expect(new URLSearchParams(webBundleHash({...launch, game: 'mw2'})).has('vault_api')).toBe(false);
+  });
+
   it('omits the Fridge API for an unexpected game id', () => {
     const hash = new URLSearchParams(webBundleHash({launch_url: 'https://play.example.test/arcade/w/wl.tok/', game: '../x'}));
     expect(hash.has('fridge_api')).toBe(false);
