@@ -17,6 +17,11 @@ workerDefaults:
   mcpServers:
     Coolify:
       warpId: 01a2214f-ab9a-70fd-a6de-c9d71526fb76
+scorerDefaults:
+  model: auto
+selfImprovement:
+  failedRunThreshold: 3
+  reviewerType: admins
 blueprint:
   worker: foreman
   start:
