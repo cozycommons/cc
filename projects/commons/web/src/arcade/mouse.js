@@ -4,7 +4,7 @@ export const MOUSE_KEY = 'cozy_arcade_mouse_v1';
 export const DEFAULT_SENSITIVITY = DEFAULT_CS;
 export const ACCOUNT_PATH = 'web-profiles/shooters';
 const ACCOUNT_FILE = 'save/mouse.json';
-export const MOUSE_GAMES = new Set(['mw2', 'bo1']);
+export const MOUSE_GAMES = new Set(['mw2', 'bo1', 'halo-ce']);
 
 const readDpi = (text) => (Number(text) >= 100 && Number(text) <= 32000 ? Number(text) : null);
 
