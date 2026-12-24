@@ -257,7 +257,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     reached.add(path);
     return at;
   }
-  async function click(kind, target, step) {
+  async function click(kind, target, step, brief = false) {
     let spot = await run('point', kind, target);
     for (let tries = 0; tries < 20; tries += 1) {
       const before = String(spot);
@@ -265,7 +265,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
       spot = await run('point', kind, target);
       if (String(spot) === before) break;
     }
-    if (!Array.isArray(spot)) {problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
+    if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
     lastEvent = Date.now();
     const [x, y] = spot;
@@ -309,7 +309,8 @@ async function visit(chrome, base, visitor) {
     const step = [path, ...(via ? [via] : []), target].map((part, n) => (n ? `“${part.label.slice(0, 50)}”` : part)).join(' → ');
     await tab.open(path);
     if (via && (!await tab.click(via.kind, via, step) || !await tab.settle())) return;
-    if (!await tab.click(target.kind, target, step)) return;
+    // A button a click reveals may be there only briefly, such as “Copied”.
+    if (!await tab.click(target.kind, target, step, Boolean(via))) return;
     const at = await tab.check(step, await tab.settle());
     const inside = at.startsWith(base);
     const landed = inside && at.slice(base.length).split('#')[0];
