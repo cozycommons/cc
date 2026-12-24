@@ -59,12 +59,20 @@ describe('Arcade home', () => {
   it('shows guests every browser game, and hides uninstalled ones once signed in', () => {
     const games = GAMES.filter(game => game.kind !== 'web_bundle');
     const guest = open({games, guest: true});
-    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 3', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
     expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
     expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
     guest.unmount();
     open({games});
     expect(titles('With friends')).toEqual(['Black Ops']);
+  });
+
+  it('leaves Modern Warfare 3 off the page while Modern Warfare 2 runs on its bundle', () => {
+    rememberGame('mw2');
+    open({games: [...GAMES, {id: 'mw2', title: 'Modern Warfare 3', kind: 'web_bundle'}]});
+    expect(titles('With friends')).toContain('Modern Warfare 2');
+    expect(screen.queryByText('Modern Warfare 3')).toBeNull();
+    expect(screen.queryByRole('link', {name: /^Continue/})).toBeNull();
   });
 
   it('starts a game from its card and keeps its page one link away', () => {
@@ -149,20 +157,23 @@ describe('Arcade home', () => {
   it('offers the last two games again, with the saved level', async () => {
     rememberGame('armor-mayhem');
     rememberGame('marathon');
-    rememberGame('mw2');
+    rememberGame('mw2-maps');
     const files = {'save/profile.json': btoa(JSON.stringify({version: 1, xp: 600, primary: null}))};
     const request = vi.fn(async path => (path === 'web-profiles/mw2' ? {rev: 1, files} : {rooms: []}));
     open({games: [...GAMES, {id: 'mw2', title: 'MW3', kind: 'web_bundle'}], request});
-    expect(titles('Continue playing')).toEqual(['Modern Warfare 3', 'Tetris Friends']);
+    expect(titles('Continue playing')).toEqual(['Modern Warfare 2', 'Tetris Friends']);
     expect(await screen.findByText('Level 2 · 900 XP to 3')).toBeTruthy();
-    expect(screen.getByRole('link', {name: 'Continue Modern Warfare 3'}).getAttribute('href')).toBe('/arcade/mw3');
+    expect(screen.getByRole('link', {name: 'Continue Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
   });
 
   it('lists open rooms you can join, and skips full ones and games that fail to answer', async () => {
     const room = (code, name, extra) => ({code, member_count: 2, max_players: 4, settings: {map_label: 'Dome'}, members: [{name, is_host: true}], ...extra});
     const request = async path => {
       if (path === 'bo1/rooms') return {rooms: [room('mp-1', 'Ann'), room('mp-2', 'Full', {member_count: 4})]};
-      if (path === 'mw3/rooms') return {rooms: [room('dome-1', 'Me', {is_host: true})]};
+      if (path === 'mw3/rooms') return {rooms: [
+        room('dome-1', 'Me', {is_host: true, settings: {map: 'mp_dome', map_label: 'Dome'}}),
+        room('rust-1', 'Me', {is_host: true, settings: {map: 'mp_rust', map_label: 'Rust'}}),
+      ]};
       if (path === 'halo/rooms') return {rooms: [room('blood-1', 'Bo', {max_players: undefined})]};
       throw new Error('down');
     };
@@ -170,10 +181,10 @@ describe('Arcade home', () => {
     const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
     expect(rooms.getAllByRole('listitem').map(item => item.textContent)).toEqual([
       'Ann is in a Black Ops room. Dome, 2 of 4 playersJoin',
-      'Your Modern Warfare 3 room is open. Dome, 2 of 4 playersOpen',
+      'Your Modern Warfare 2 room is open. Rust, 2 of 4 playersOpen',
       'Bo is in a Halo room. Dome, 2 playersJoin',
     ]);
-    expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw3/dome-1', '/arcade/halo/blood-1']);
+    expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw2/rust-1', '/arcade/halo/blood-1']);
   });
 
   it('asks for no rooms or levels until the account is ready', async () => {
@@ -191,8 +202,8 @@ describe('Arcade home', () => {
     const art = id => document.querySelector(`.home-card [data-mode="${id}"]`);
     open({guest: true, covers});
     expect(art('bo1').querySelector('img').getAttribute('src')).toMatch(/bo1\.jpg$/);
-    const drawn = ['mw2', 'mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
-    expect(new Set(drawn).size).toBe(3);
+    const drawn = ['mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
+    expect(new Set(drawn).size).toBe(2);
   });
 });
 
