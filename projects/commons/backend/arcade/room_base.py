@@ -39,12 +39,14 @@ WT_PROFILES = frozenset({"peer16", "ipv4_12"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WT_PEERS_CACHE_TTL_S = 30.0
 _WT_PEERS_BACKOFF_S = 10.0
+_WT_PEERS_UNREACHABLE_HOLD_S = 150.0
 
 logger = logging.getLogger(__name__)
 _wt_peers_lock = threading.Lock()
 _wt_peers_cache: dict[str, tuple[float, set[str]]] = {}
 _wt_peers_inflight: set[str] = set()
 _wt_peers_backoff_until: dict[str, float] = {}
+_wt_peers_pending_since: dict[str, float] = {}
 
 
 def _is_private_admin_host(hostname: str | None) -> bool:
@@ -124,6 +126,7 @@ def wt_relay_notify_close(code: str, reason: str) -> None:
         with _wt_peers_lock:
             _wt_peers_cache.pop(code, None)
             _wt_peers_backoff_until.pop(code, None)
+            _wt_peers_pending_since.pop(code, None)
         _wt_admin_post_async("close", f"/internal/rooms/{code}/close", {"reason": reason})
 
 
@@ -173,6 +176,7 @@ def wt_relay_refresh_peers_async(code: str) -> None:
                 with _wt_peers_lock:
                     _wt_peers_cache[code] = (time.monotonic(), peers)
                     _wt_peers_backoff_until.pop(code, None)
+                    _wt_peers_pending_since.pop(code, None)
         except Exception as exc:
             logger.warning("arcade wt relay admin peers failed (%s)", type(exc).__name__)
             with _wt_peers_lock:
@@ -184,24 +188,36 @@ def wt_relay_refresh_peers_async(code: str) -> None:
     threading.Thread(target=_fetch, daemon=True).start()
 
 
-def wt_relay_cached_peers(code: str) -> set[str] | None:
-    """Non-blocking cache read for active Go relay peers; triggers an async refresh if stale."""
+def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str] | None, bool]:
+    """Return (fresh_live_peers, hold_off) for non-blocking sweep() presence checks.
+
+    When the admin bridge is configured and the peer snapshot is missing or stale, triggers an async
+    refresh. When need_fresh is True (someone in the room would otherwise be closed/timed out),
+    returns hold_off=True so active matches are never closed before the relay answers; if the relay
+    remains unreachable past _WT_PEERS_UNREACHABLE_HOLD_S, hold_off flips to False.
+    """
     if wt_relay_admin_config() is None or not ROOM_CODE_RE.fullmatch(code):
-        return None
+        return None, False
     now = time.monotonic()
-    result: set[str] | None = None
-    stale = True
+    hold_off = False
     with _wt_peers_lock:
         cached = _wt_peers_cache.get(code)
-        if cached is not None:
-            age = now - cached[0]
-            if age <= _WT_PEERS_CACHE_TTL_S * 3:
-                result = set(cached[1])
-            if age < _WT_PEERS_CACHE_TTL_S:
-                stale = False
-    if stale:
-        wt_relay_refresh_peers_async(code)
-    return result
+        if cached is not None and now - cached[0] < _WT_PEERS_CACHE_TTL_S:
+            _wt_peers_pending_since.pop(code, None)
+            return set(cached[1]), False
+        if need_fresh:
+            since = _wt_peers_pending_since.setdefault(code, now)
+            hold_off = (now - since) < _WT_PEERS_UNREACHABLE_HOLD_S
+            if not hold_off:
+                _wt_peers_pending_since.pop(code, None)
+    wt_relay_refresh_peers_async(code)
+    return None, hold_off
+
+
+def wt_relay_cached_peers(code: str) -> set[str] | None:
+    """Non-blocking cache read for active Go relay peers; triggers an async refresh if stale."""
+    peers, _ = wt_relay_sweep_state(code)
+    return peers
 
 
 def wt_relay_csp_origins() -> list[str]:
@@ -421,14 +437,30 @@ class BaseRoomHub:
         now = self.clock()
         for code in list(self.rooms):
             room = self.rooms[code]
-            live_wt = wt_relay_cached_peers(code)
+            host = room.members.get(room.host_user_id)
+            someone_absent = (
+                host is None
+                or not self._present(host, now, self.host_grace_s)
+                or (
+                    self.room_idle_ttl_s is not None
+                    and hasattr(room, "touched_at")
+                    and not any(m.relay_connected for m in room.members.values())
+                    and room.touched_at < now - self.room_idle_ttl_s
+                )
+                or any(
+                    m.user_id != room.host_user_id and not self._present(m, now, self.member_stale_s)
+                    for m in room.members.values()
+                )
+            )
+            live_wt, hold_off = wt_relay_sweep_state(code, need_fresh=someone_absent)
             if live_wt:
                 for uid in live_wt:
                     m = room.members.get(uid)
                     if m is not None:
                         m.last_seen_at = now
                 self._touch(room, now)
-            host = room.members.get(room.host_user_id)
+            if hold_off:
+                continue
             if host is None or not self._present(host, now, self.host_grace_s):
                 self._close(room, "host_left")
                 continue

@@ -37,3 +37,11 @@ Single static Go sidecar serving unreliable **WebTransport datagrams** (HTTP/3 o
 cd projects/arcade-relay
 go test -race -v -count=1 ./...
 ```
+
+## Pre-Launch Checklist (Before Enabling in Production)
+
+1. **Fresh ticket before connect & reconnect:** Because `wt2.` tickets expire after `90 s` while a game load can take minutes, game pages adopting `cozy-relay.mjs` must request a fresh ticket from the lobby right before connecting and before every reconnect (backed by `/arcade/internal/relay/authorize`).
+2. **Forwarded client IPs behind a TCP/443 proxy:** If `/ws/` is fronted by an existing TCP/443 reverse proxy, every browser shares the proxy's peer IP, turning the `8` pending-unauth-per-IP cap into a global cap of 8. Configure trusted proxy forwarding or adjust the unauth per-IP cap for the proxy before enabling proxied WebSockets.
+3. **Require restart-safe revocation in production:** Require either `ARCADE_RELAY_VERIFY_URL` (recommended) or `ARCADE_RELAY_STATE_FILE` at startup in production so bans, kicks, and closed rooms always survive restarts.
+4. **Measure bare QUIC connection memory:** The unauth limiter caps WebTransport/WebSocket sessions, not bare QUIC connections that never open an HTTP/3 WebTransport session. Benchmark RSS with several hundred idle QUIC connections against the 96 MiB container cap before turning the service on.
+5. **Provisioning & real-room gate:** Before provisioning on `cozy-vps`, present ports, DNS, TLS certificate, current TCP/443 owner, container-to-container route, and a two-browser room test (covering kick, ban, and large Black Ops frames) for sign-off.

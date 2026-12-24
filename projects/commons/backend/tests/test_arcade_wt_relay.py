@@ -11,6 +11,7 @@ import time
 
 from starlette.requests import Request
 
+from arcade import openbf_rooms, room_base
 from arcade.bo1_rooms import Bo1RoomHub, Bo1Settings
 from arcade.room_base import (
     WT_TICKET_KEY_DOMAIN,
@@ -18,7 +19,9 @@ from arcade.room_base import (
     WT_TICKET_PREFIX,
     _wt_peers_backoff_until,
     _wt_peers_cache,
+    _wt_peers_inflight,
     _wt_peers_lock,
+    _wt_peers_pending_since,
     issue_wt_relay_ticket,
     truncate_utf8,
     wt_relay_admin_config,
@@ -219,6 +222,8 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
         with _wt_peers_lock:
             _wt_peers_cache.clear()
             _wt_peers_backoff_until.clear()
+            _wt_peers_inflight.clear()
+            _wt_peers_pending_since.clear()
 
         now = [1000.0]
         hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
@@ -276,3 +281,113 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachable_bound(monkeypatch):
+    secret = "third-review-secret-0123"
+    live_peers: list[str] = ["host", "guest"]
+    calls: list[str] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+        def do_GET(self):
+            calls.append(self.path)
+            body = json.dumps({"ok": True, "user_ids": live_peers}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length:
+                self.rfile.read(length)
+            calls.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+    server = HTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
+
+        # Case 1 & 2: quiet match survives both when cache was empty and when cache went stale.
+        real_monotonic = time.monotonic
+        for asked_before in (False, True):
+            with _wt_peers_lock:
+                _wt_peers_cache.clear()
+                _wt_peers_inflight.clear()
+                _wt_peers_backoff_until.clear()
+                _wt_peers_pending_since.clear()
+            calls.clear()
+            live_peers[:] = ["host", "guest"]
+            now = [1000.0]
+            mono = [real_monotonic()]
+            monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
+
+            hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
+            code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+            hub.join(code, user_id="guest", name="Guest")
+            if asked_before:
+                hub.sweep()
+                deadline = real_monotonic() + 2.0
+                while code not in _wt_peers_cache and real_monotonic() < deadline:
+                    time.sleep(0.02)
+                assert code in _wt_peers_cache
+
+            now[0] += 600.0
+            mono[0] += 600.0
+            hub.sweep()
+            assert code in hub.rooms, f"quiet match closed prematurely (asked_before={asked_before})"
+            deadline = real_monotonic() + 2.0
+            while (_wt_peers_cache.get(code) or (0.0, set()))[0] < mono[0] and real_monotonic() < deadline:
+                time.sleep(0.02)
+            # Subsequent sweep with fresh live peers refreshes last_seen_at and keeps the room open.
+            hub.sweep()
+            assert code in hub.rooms
+            assert not any(path.endswith("/close") for path in calls)
+
+        # Case 3: relay explicitly answers nobody is connected -> room closes on sweep.
+        live_peers[:] = []
+        now[0] += 600.0
+        mono[0] += 600.0
+        hub.sweep()  # stale -> triggers refresh and holds off once
+        assert code in hub.rooms
+        deadline = real_monotonic() + 2.0
+        while (_wt_peers_cache.get(code) or (0.0, {"x"}))[1] != set() and real_monotonic() < deadline:
+            time.sleep(0.02)
+        hub.sweep()  # fresh empty answer -> closes immediately
+        assert code not in hub.rooms
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    # Case 4: relay is completely unreachable -> holds off within bound, then closes once bound elapses.
+    with _wt_peers_lock:
+        _wt_peers_cache.clear()
+        _wt_peers_inflight.clear()
+        _wt_peers_backoff_until.clear()
+        _wt_peers_pending_since.clear()
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:1")
+    now2 = [2000.0]
+    mono2 = [5000.0]
+    monkeypatch.setattr(room_base.time, "monotonic", lambda: mono2[0])
+    hub2 = openbf_rooms.OpenbfRoomHub(clock=lambda: now2[0])
+    code2 = hub2.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    now2[0] += 600.0
+    mono2[0] += 600.0
+    hub2.sweep()
+    assert code2 in hub2.rooms  # holds off while waiting
+    now2[0] += 60.0
+    mono2[0] += 60.0
+    hub2.sweep()
+    assert code2 in hub2.rooms  # still within 150s unreachable bound
+    now2[0] += 100.0
+    mono2[0] += 100.0
+    hub2.sweep()
+    assert code2 not in hub2.rooms  # closes cleanly past the 150s bound
