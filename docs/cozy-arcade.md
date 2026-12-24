@@ -879,12 +879,17 @@ can go once players have moved. `createCarry` is only for an engine that takes w
 Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
 zero-dependency helpers to every shooter:
 
-- `cozy-quality.mjs`: shared quality and scaling (`auto`, `performance`, `balanced`, `high`). `auto` picks `performance`
-  (downscaled up to 720p / 75% with sharpening) on laptops, 2x Retina Macs, iGPUs and phones, and `high` (native up to
-  4K `3840x2160` at up to 3x DPR) on high-end discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`,
-  `computeCanvasSize`, `detectGpuTier`, `CAS_WGSL`, and `createCasBlit` (5-tap spatial contrast-adaptive sharpening
-  pass, no frame interpolation).
-- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with plain fallback,
+- `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
+  `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
+  masked Safari `"Apple GPU"` / mid-range GPUs, and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end
+  discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
+  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (hitch-immune,
+  VSync-safe discrete-step DRS with exponential backoff), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port,
+  BSD-3-Clause; verify on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game),
+  `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with Safari-safe cached
+  fallback, tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock mouse
+  spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by default),
   patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
   engine/worker-pushed frame deltas without fabricating missing metrics.
