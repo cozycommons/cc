@@ -105,6 +105,17 @@ it('leads with what happened in this game', () => {
   expect(box.querySelectorAll('.best')).toHaveLength(1);
 });
 
+it('names who won each award', () => {
+  const after = createAfterMatch({});
+  after.show({ result: 'lost' });
+  const box = panel().querySelector('.cozy-after-awards');
+  expect(box.hidden).toBe(true);
+  after.show({ result: 'lost' }, { awards: [{ label: 'Tank Buster', winner: 'Hugo (3)', mine: true }, { label: 'Dead Eye', winner: 'Ada (7)' }] });
+  expect(box.hidden).toBe(false);
+  expect(box.textContent).toBe('AwardsTank BusterHugo (3)Dead EyeAda (7)');
+  expect(box.querySelector('.mine').textContent).toBe('Tank BusterHugo (3)');
+});
+
 it('links to the profile from the hosts that serve games', () => {
   expect(profileUrl('api.example.test')).toBe('https://example.test/arcade/profile');
   expect(profileUrl('play.example.test')).toBe('https://example.test/arcade/profile');

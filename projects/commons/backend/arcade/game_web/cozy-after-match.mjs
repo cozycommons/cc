@@ -28,7 +28,9 @@ const STYLE = `
 .cozy-after-rank > div { display: grid; gap: 6px; }
 .cozy-after progress { width: 100%; accent-color: var(--after-accent); }
 .cozy-after a { color: inherit; }
-.cozy-after-board { flex: 1 1 100%; max-width: 940px; min-width: 0; }
+:is(.cozy-after-awards, .cozy-after-board) { flex: 1 1 100%; max-width: 940px; min-width: 0; }
+.cozy-after .cozy-after-awards dl { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 20px; }
+.cozy-after-awards .mine :is(dt, dd) { color: var(--after-accent); }
 .cozy-after h3 { margin: 0; font-size: 19px; line-height: 1.2; }
 .cozy-after-teams { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; align-items: start; max-height: 45vh; overflow: auto; }
 .cozy-after table { --after-side: var(--after-theirs); width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.25; }
@@ -128,8 +130,9 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   const play = element('button', 'cozy-after-play', againLabel);
   const lobby = element('button', '', lobbyLabel);
   const leave = element('button', '', leaveLabel);
+  const honours = element('div', 'cozy-after-box cozy-after-awards');
   const board = element('div', 'cozy-after-box cozy-after-board');
-  const panel = element('section', 'cozy-after', report, element('div', 'cozy-after-box cozy-after-next', waiting, play, lobby, leave), board);
+  const panel = element('section', 'cozy-after', report, element('div', 'cozy-after-box cozy-after-next', waiting, play, lobby, leave), honours, board);
   panel.setAttribute('aria-label', 'After the match');
   panel.tabIndex = -1;
   panel.hidden = true;
@@ -151,6 +154,7 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   let timer = 0;
   let focused = null;
   let listed = null;
+  honours.hidden = true;
   board.hidden = true;
 
   const again = () => {
@@ -191,17 +195,24 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   function findMe() {
     const me = board.querySelector('.cozy-after-me');
     const tables = board.querySelector('.cozy-after-teams');
-    if (me) tables.scrollTop = me.offsetTop - tables.clientHeight / 2;
+    if (me && me.offsetTop + me.offsetHeight > tables.clientHeight) tables.scrollTop = me.offsetTop - tables.clientHeight / 2;
   }
 
   // `match` is what the page passed to the match saver. `saved` is its reply, false when there is nothing to save, or a sentence
   // that says why it was not saved. `rank` is for games with their own rank.
   // `board` lists everyone: { title, line, columns, teams: [{ name, note, ours, players: [{ name, tag, me, cells }] }] }.
   // The first column is the name and `cells` fill the rest. The same object again leaves the list as it is.
+  // `awards` are the match's own prizes, whoever won them: { label, winner, mine }.
   // `news` is one line on how the match went, `highlights` ({ label, value, best }) and `feature` (an element) are what made it this game's own.
-  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', news = '', note = '', highlights = [], feature = null, board: everyone = null } = {}) {
+  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', news = '', note = '', highlights = [], feature = null, awards = [], board: everyone = null } = {}) {
     panel.dataset.result = match.result || '';
     if (everyone !== listed) list(everyone);
+    honours.hidden = !awards.length;
+    honours.replaceChildren(element('h3', '', 'Awards'), element('dl', '', ...awards.map(({ label, winner, mine }) => {
+      const line = element('div', mine ? 'mine' : '', element('dt', '', label), element('dd', '', winner));
+      line.title = `${label}: ${winner}`;
+      return line;
+    })));
     const numbers = element('dl', '');
     for (const [label, value] of rows) numbers.append(element('div', '', element('dt', '', label), element('dd', '', value)));
     const top = element('dl', 'cozy-after-highlights');
@@ -210,7 +221,7 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
     }
     report.replaceChildren(...[
       element('h2', '', title), news && element('p', 'cozy-after-news', news), feature,
-      highlights.length > 0 && top, rows.length > 0 && numbers, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
+      highlights.length > 0 && top, rows.length > 0 && numbers, rank && rankBox(rank), note && element('p', 'cozy-after-note', note), savedLine(saved, signedIn),
     ].filter(Boolean));
   }
 

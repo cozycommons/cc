@@ -921,6 +921,9 @@ after.show(facts, {
 });
 ```
 
+`show(facts, { awards: [{ label, winner, mine }] })` lists the match's own prizes, such as the original game's end-of-round
+awards, with who won each. `mine` marks the player's own.
+
 Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
 
 Keep game names and game art out of the shared file.
