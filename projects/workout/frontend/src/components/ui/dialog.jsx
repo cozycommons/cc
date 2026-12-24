@@ -6,8 +6,9 @@ import { cn } from './utils.js';
 export const Dialog = Primitive.Dialog;
 
 export const dialogBackdropClass = 'fixed inset-0 bg-[var(--backdrop)]';
+// Use flex-col instead of grid: WebKit stretches fixed grid + h-fit popovers with top/bottom insets to max-height.
 export const dialogPanelClass =
-  'fixed grid h-fit max-h-[calc(var(--visual-viewport-height,100dvh)-1.5rem-env(safe-area-inset-bottom))] w-[calc(100%-1.5rem)] gap-3 overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] border border-border bg-popover p-4 text-popover-foreground shadow-(--shadow-lg) outline-none';
+  'fixed flex flex-col h-fit max-h-[calc(var(--visual-viewport-height,100dvh)-1.5rem-env(safe-area-inset-bottom))] w-[calc(100%-1.5rem)] gap-3 overflow-y-auto overscroll-contain rounded-[var(--radius-xl)] border border-border bg-popover p-4 text-popover-foreground shadow-(--shadow-lg) outline-none';
 export const dialogCenterClass =
   'inset-x-0 top-[var(--visual-viewport-top,0px)] bottom-[var(--keyboard-inset,0px)] m-auto';
 

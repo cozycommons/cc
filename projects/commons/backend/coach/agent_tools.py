@@ -36,6 +36,7 @@ from .constants import (
 )
 from .replays import CoachReplayStore
 from .store import CoachStore
+from . import flash_service
 from .flash_service import FlashSearchBusyError
 
 GameId = Annotated[str, StringConstraints(pattern=GAME_ID_RE.pattern)]
@@ -200,7 +201,13 @@ def set_profile(
 
 def analyze_match(client, user, match_id: str, game_id: str = DEFAULT_GAME):
     try:
-        return replays_for(client).analyze_match(str(user.id), game_id, match_id)
+        assets = assets_for(client)
+        return replays_for(client).analyze_match(
+            str(user.id),
+            game_id,
+            match_id,
+            lambda map_id: flash_service.collision_path(assets, game_id, map_id) if map_id else None,
+        )
     except (FlashSearchBusyError, LookupError, ValueError, OSError) as err:
         raise ToolError(str(err)) from None
 

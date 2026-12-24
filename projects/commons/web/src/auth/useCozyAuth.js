@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { returnHere } from './googleSignIn.js';
 
 export function useCozyAuth() {
   const { supabase, auth } = useSupabase();
@@ -17,5 +18,5 @@ export function useCozyAuth() {
     });
     return () => { active = false; subscription.unsubscribe(); };
   }, [supabase]);
-  return { ...state, supabase, signIn: () => auth.signInWithGoogle(`${window.location.origin}${window.location.pathname}${window.location.search}`) };
+  return { ...state, supabase, signIn: () => auth.signInWithGoogle(returnHere()) };
 }

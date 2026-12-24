@@ -101,3 +101,38 @@ test('answers health and serves static assets without looking up any DO', async 
   expect(assets).toHaveBeenCalledOnce();
   expect(getByName).not.toHaveBeenCalled();
 });
+
+test('private bootstrap reports active session and settings for the authenticated viewer only', async () => {
+  const anonymous = await request('/workout/bootstrap');
+  expect(anonymous.status).toBe(401);
+  expect(getByName).not.toHaveBeenCalled();
+
+  const active = { session_id: 'bootstrap-session', session: { blocks: [] }, progress: { round: 2 } };
+  const editor = { 'X-Commons-App-User': first };
+  await request('/workout/session/active', { method: 'PUT', headers: editor, body: JSON.stringify(active) });
+  await request('/workout/profile', {
+    method: 'PUT',
+    headers: editor,
+    body: JSON.stringify({ disabled_exercise_ids: [], working_time_per_set_seconds: 120 }),
+  });
+
+  for (const prefix of ['/workout', '/api/workout']) {
+    const headers = { 'X-Commons-App-User': first.toUpperCase(), 'X-Commons-App-Role': 'viewer' };
+    const bootstrap = await request(prefix + '/bootstrap', { headers });
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.headers.get('Cache-Control')).toBe('no-store');
+    expect(await bootstrap.json()).toEqual({
+      status: 'ok', user_id: first,
+      active: { ...active, updated_at: expect.any(String) },
+      settings: await (await request(prefix + '/profile/settings', { headers })).json(),
+    });
+    const isolated = await request(prefix + '/bootstrap', { headers: { 'X-Commons-App-User': second } });
+    expect(await isolated.json()).toMatchObject({
+      status: 'ok', user_id: second, active: null, settings: { working_time_per_set_seconds: 90 },
+    });
+    const wrongMethod = await request(prefix + '/bootstrap', { method: 'POST', headers: editor });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get('Allow')).toBe('GET');
+    expect(await (await request(prefix + '/health', { headers })).json()).toEqual({ status: 'ok' });
+  }
+});

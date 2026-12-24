@@ -23,6 +23,14 @@
       "project_dir": "projects/vital",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "public"
+    },
+    {
+      "slug": "sprout",
+      "host": "sprout.cozycommons.dev",
+      "binding": "SPROUT",
+      "project_dir": "projects/sprout",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
     }
   ]
 }

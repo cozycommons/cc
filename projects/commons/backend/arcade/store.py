@@ -7,11 +7,14 @@ from uuid import uuid4
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from commons_account.profile import own_profile
 from .controls import DEFAULT_PAD, SPRINT
 
 # `controls` holds bindings per game id; a game without one uses controls.default_binding().
+KIDS_DEFAULTS = {"hidden_ids": [], "hold_to_exit": True, "muted": False, "preset": "all"}
 DEFAULTS = {"das_ms": 200, "arr_ms": 35, "controls": {},
-            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": ""}
+            "sound": True, "opponent_level": 0, "frame_rate": 60, "nickname": "",
+            "kids": dict(KIDS_DEFAULTS)}
 DEFAULT_XML = "<UserSettings><CurDas>9001</CurDas><CurArr>9007</CurArr></UserSettings>"
 
 def upgrade(settings: dict) -> dict:
@@ -19,7 +22,24 @@ def upgrade(settings: dict) -> dict:
     keys = settings.pop("keys", None)
     if keys is not None and SPRINT not in settings["controls"]:
         settings["controls"] = {**settings["controls"], SPRINT: {"keys": keys, "pad": dict(DEFAULT_PAD)}}
+    kids = settings.get("kids")
+    settings["kids"] = {**KIDS_DEFAULTS, **(kids if isinstance(kids, dict) else {})}
     return settings
+
+class NameTaken(Exception):
+    pass
+
+
+class MatchLimit(Exception):
+    pass
+
+
+class MatchRefused(Exception):
+    pass
+
+
+MATCH_FIELDS = "id,game,mode,map,started_at,ended_at,result,score,kills,deaths,extras,room,room_players,reported_by"
+
 
 class Store:
     def __init__(self, client: Client):
@@ -27,7 +47,7 @@ class Store:
 
     def profile(self, user_id: str) -> dict:
         def read():
-            return (self.client.table("arcade_profiles").select("settings,legacy_settings,avatar")
+            return (self.client.table("arcade_profiles").select("settings,legacy_settings,avatar,nickname,legacy_launch_name")
                     .eq("user_id", user_id).limit(1).execute().data)
         rows = read()
         if not rows:
@@ -39,25 +59,37 @@ class Store:
             rows = read()
         row = rows[0]
         # `avatar` is the movie's tile (NULL until the player picks one).
-        return {"settings": upgrade({**DEFAULTS, **row["settings"]}), "legacy_settings": row["legacy_settings"],
-                "avatar": row["avatar"]}
+        settings = upgrade({**DEFAULTS, **row["settings"], "nickname": row["nickname"] or ""})
+        return {"settings": settings, "legacy_settings": row["legacy_settings"], "avatar": row["avatar"],
+                "legacy_launch_name": row["legacy_launch_name"]}
 
     def display_name(self, user_id: str) -> str | None:
-        """Custom Arcade in-game nickname if set, otherwise the Commons profile name."""
-        arows = (self.client.table("arcade_profiles").select("settings")
-                 .eq("user_id", user_id).limit(1).execute().data)
-        if arows and isinstance(arows[0].get("settings"), dict):
-            nick = str(arows[0]["settings"].get("nickname") or "").strip()
-            if nick:
-                return nick[:16]
-        rows = (self.client.table("commons_profiles").select("display_name")
-                .eq("user_id", user_id).limit(1).execute().data)
-        return rows[0]["display_name"] if rows else None
+        """The name other players see: the nickname, or the real name when it is not shared with anyone."""
+        return self.client.rpc("arcade_own_name", {"p_user_id": user_id}).execute().data
+
+    def set_nickname(self, user_id: str, nickname: str) -> str:
+        try:
+            return self.client.rpc("arcade_set_nickname", {
+                "p_user_id": user_id, "p_nickname": nickname,
+            }).execute().data or ""
+        except APIError as error:
+            if error.code == "P0001":
+                raise NameTaken from None
+            raise
+
+    def member(self, user) -> dict:
+        """How a hosted game server should know this person, with a Commons profile made on first use."""
+        own_profile(self.client, user)
+        return self.members(str(user.id))[0]
+
+    def members(self, user_id: str | None = None) -> list[dict]:
+        return self.client.rpc("arcade_members", {"p_user_id": user_id}).execute().data
 
     def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None,
                      avatar: str | None = None):
-        self.profile(user_id)
-        changes = {"settings": settings}
+        # Only set_nickname changes the name. The copy in settings is for a rollback to the release before 0116.
+        nickname = self.profile(user_id)["settings"]["nickname"]
+        changes = {"settings": {**settings, "nickname": nickname}}
         if legacy_settings is not None:
             changes["legacy_settings"] = legacy_settings
         if avatar is not None:
@@ -158,3 +190,50 @@ class Store:
                 .select("runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
                 .eq("user_id", user_id).eq("game", game).limit(1).execute().data)
         return rows[0] if rows else None
+
+    def record_match(self, user_id: str, opponent_id: str, outcome: str):
+        self.client.rpc("arcade_record_match", {
+            "p_user_id": user_id, "p_opponent_id": opponent_id, "p_outcome": outcome,
+        }).execute()
+
+    def leaderboard(self, game: str, user_id: str, friends: bool, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_leaderboard", {
+            "p_game": game, "p_user_id": user_id, "p_friends": friends, "p_limit": limit,
+        }).execute().data
+
+    def rivals(self, user_id: str, limit: int) -> list[dict]:
+        return self.client.rpc("arcade_rivals", {"p_user_id": user_id, "p_limit": limit}).execute().data
+
+    def standings(self, user_id: str) -> dict[str, dict]:
+        rows = (self.client.table("arcade_standings")
+                .select("game,runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")
+                .eq("user_id", user_id).execute().data)
+        return {row.pop("game"): row for row in rows}
+
+    def save_match(self, user_id: str, match_id: str, match: dict, daily_limit: int) -> dict:
+        try:
+            return self.client.rpc("arcade_save_match", {
+                "p_user_id": user_id, "p_id": match_id, "p_match": match, "p_daily_limit": daily_limit,
+            }).execute().data
+        except APIError as error:
+            # A refused row's error text holds the row, so it must not reach the logs.
+            if str(error.code)[:2] in ("22", "23"):
+                raise MatchRefused from None
+            if error.code != "P0001":
+                raise
+            if "limit" in (error.message or ""):
+                raise MatchLimit from None
+            raise ValueError("Match belongs to another game") from None
+
+    def matches(self, user_id: str, game: str | None, limit: int) -> list[dict]:
+        query = self.client.table("arcade_match_results").select(MATCH_FIELDS).eq("user_id", user_id)
+        if game:
+            query = query.eq("game", game)
+        return query.order("ended_at", desc=True).order("id").limit(limit).execute().data
+
+    def match_bests(self, user_id: str, game: str) -> list[dict]:
+        return (self.client.rpc("arcade_match_bests", {"p_user_id": user_id, "p_game": game})
+                .select(MATCH_FIELDS).execute().data)
+
+    def match_totals(self, user_id: str, best_of: tuple[str, ...] = ()) -> list[dict]:
+        return self.client.rpc("arcade_match_totals", {"p_user_id": user_id, "p_best_of": list(best_of)}).execute().data

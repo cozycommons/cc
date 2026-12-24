@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpen, CalendarDays, Dumbbell, UserRound } from "lucide-react";
 import SessionBuilder from "./SessionBuilder";
 import ExerciseLibrary from "./ExerciseLibrary";
@@ -6,13 +6,20 @@ import Calendar from "./Calendar";
 import ActiveWorkoutFlow from "./ActiveWorkoutFlow";
 import {
   getActiveWorkoutSession,
-  saveActiveWorkoutSession,
+  invalidateProfileDependentQueries,
+  peekWorkoutProfileSettings,
+  calendarActivityRange,
+  prefetchActivityLog,
+  prefetchExerciseLibrary,
+  prefetchExercisePreferences,
   getWorkoutProfileSettings as getWorkoutProfileSettingsApi,
   updateWorkoutProfileSettings as updateWorkoutProfileSettingsApi,
 } from "./api";
 import {
   getWorkoutProfileSettings as getLocalWorkoutProfileSettings,
+  normalizeBackendWorkoutProfileSettings,
   replaceWorkoutProfileSettings,
+  sameWorkoutProfileSettings,
   getJayceeMode,
   setJayceeMode as persistJayceeMode,
   getDarkMode,
@@ -21,9 +28,7 @@ import {
   DEFAULT_WEEKLY_SET_TARGETS,
 } from "./store";
 import {
-  loadCurrentSessionSnapshot,
-  saveCurrentSessionSnapshot,
-  toActiveSessionPersistencePayload,
+  reconcileActiveSession,
   toCurrentSessionSnapshot,
 } from "./sessionPersistence";
 import {
@@ -32,6 +37,8 @@ import {
   legacyActiveSessionFromCanonicalSession,
 } from "./sessionModel";
 
+import { getWorkoutAccount, setWorkoutAccount } from "./account";
+import { useWorkoutQuery } from "./useWorkoutQuery";
 import WorkoutAuthPrompt from "./WorkoutAuthPrompt";
 import { Button } from "../components/ui/button";
 import { Card, CardTitle } from "../components/ui/card";
@@ -73,14 +80,6 @@ function toActiveSession(builderSession) {
       }
     : null;
 }
-function toLocalProfileSettings(apiSettings) {
-  const payload = apiSettings && typeof apiSettings === "object" ? apiSettings : {};
-  return {
-    workingTimePerSetSeconds: Number(payload.working_time_per_set_seconds) || 90,
-    weeklySetTargets: payload.weekly_set_targets,
-  };
-}
-
 function toApiProfileSettings(localSettings) {
   return {
     working_time_per_set_seconds: localSettings.workingTimePerSetSeconds,
@@ -187,21 +186,23 @@ function ProfileTab({
     }
 
     setAttemptedSave(false);
-    const normalized = replaceWorkoutProfileSettings(value);
+    const previousSettings = getLocalWorkoutProfileSettings();
+    let normalized = replaceWorkoutProfileSettings(value);
     setDraftSettings(draftFromSettings(normalized));
 
     setSaving(true);
     try {
       const response = await updateWorkoutProfileSettingsApi(toApiProfileSettings(normalized));
-      const persisted = replaceWorkoutProfileSettings(toLocalProfileSettings(response));
-      setDraftSettings(draftFromSettings(persisted));
+      if (getWorkoutAccount() !== user.id) return;
+      normalized = replaceWorkoutProfileSettings(normalizeBackendWorkoutProfileSettings(response));
+      setDraftSettings(draftFromSettings(normalized));
       setSaveStatus({ tone: "success", text: "Saved to your workout profile." });
     } catch (error) {
       console.warn("Workout profile settings saved locally; remote sync failed.", error);
       setSaveStatus({ tone: "warning", text: "Saved locally. Cloud sync pending." });
     } finally {
       setSaving(false);
-      onProfileSettingsSaved();
+      if (!sameWorkoutProfileSettings(previousSettings, normalized)) onProfileSettingsSaved();
     }
   };
 
@@ -288,10 +289,34 @@ function ProfileTab({
   );
 }
 
-export default function WorkoutApp({ user, authLoading = false }) {
+function prefetchTab(tab) {
+  if (tab === 'library') {
+    void prefetchExerciseLibrary();
+    void prefetchExercisePreferences();
+  }
+  if (tab === 'calendar') {
+    const today = new Date();
+    void prefetchActivityLog(calendarActivityRange(today.getFullYear(), today.getMonth() + 1));
+  }
+}
+
+export default function WorkoutApp(props) {
+  const account = props.user?.id || undefined;
+  const [readyAccount, setReadyAccount] = useState(getWorkoutAccount);
+  useLayoutEffect(() => {
+    setWorkoutAccount(account);
+    setReadyAccount(account);
+  }, [account]);
+  if (readyAccount !== account) return null;
+  return <AccountWorkoutApp key={account} {...props} />;
+}
+
+function AccountWorkoutApp({ user, authLoading = false, initialBootstrap }) {
+  const isAuthenticated = Boolean(user?.id);
   const [activeTab, setActiveTab] = useState("builder");
   const [activeSession, setActiveSession] = useState(null);
-  const [restoringSession, setRestoringSession] = useState(false);
+  const [restoringSession, setRestoringSession] = useState(isAuthenticated);
+  const restoreRequest = useRef(null);
   const [profileSettingsVersion, setProfileSettingsVersion] = useState(0);
   const [jayceeMode, setJayceeModeState] = useState(() => getJayceeMode());
   const [darkMode, setDarkModeState] = useState(() => getDarkMode());
@@ -311,123 +336,45 @@ export default function WorkoutApp({ user, authLoading = false }) {
   }, [theme, palette]);
 
   const hasActiveSession = Boolean(activeSession);
-  const isAuthenticated = Boolean(user);
-  const activeSessionRef = useRef(activeSession);
 
   useEffect(() => {
-    activeSessionRef.current = activeSession;
-  }, [activeSession]);
-
-  useEffect(() => {
-    let cancelled = false;
-    function syncSnapshotToRemote(sessionSnapshot) {
-      const payload = toActiveSessionPersistencePayload(sessionSnapshot, sessionSnapshot?.resumeProgress);
-      if (!payload) return;
-      void saveActiveWorkoutSession(payload).catch((error) => {
-        console.warn("Failed to flush active workout snapshot to backend.", error);
-      });
-    }
-    function reconcileSnapshot(sessionSnapshot) {
-      return saveCurrentSessionSnapshot(sessionSnapshot, sessionSnapshot?.resumeProgress) || sessionSnapshot;
-    }
-
-    function restoreFromLocalStorage(navigate = true) {
-      const localSession = loadCurrentSessionSnapshot();
-      if (!localSession) return false;
-      const reconciledSession = reconcileSnapshot(localSession);
-      if (!cancelled) {
-        setActiveSession(reconciledSession);
-        if (navigate) setActiveTab("builder");
-      }
-      syncSnapshotToRemote(reconciledSession);
-      return true;
-    }
-
-    function handleVisibilityRestore() {
-      if (!isAuthenticated || cancelled) return;
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      if (activeSessionRef.current?.id) return;
-      restoreFromLocalStorage(false);
-    }
-
-    async function restoreActiveSession() {
-      if (!isAuthenticated) {
-        setActiveSession(null);
-        setRestoringSession(false);
-        return;
-      }
-      setRestoringSession(true);
-      if (restoreFromLocalStorage()) {
-        if (!cancelled) setRestoringSession(false);
-        return;
-      }
-      try {
-        const active = await getActiveWorkoutSession();
-        if (cancelled) return;
-        const hasRestorableSession = active?.session?.groups?.length || active?.session?.blocks?.length;
-        if (active?.session_id && hasRestorableSession) {
-          const restoredSession = toCurrentSessionSnapshot({
-            ...active.session,
-            id: active.session_id,
-            resumeProgress: active.progress || {},
-            updatedAt: active.updated_at || null,
-          });
-          if (restoredSession) {
-            const reconciledSession = reconcileSnapshot(restoredSession);
-            setActiveSession(reconciledSession);
-            setActiveTab("builder");
-          }
-        }
-      } catch (error) {
-        if (!cancelled) {
-          console.warn("Failed to restore active workout session.", error);
-        }
-      } finally {
-        if (!cancelled) {
-          setRestoringSession(false);
-        }
-      }
-    }
-
-    restoreActiveSession();
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", handleVisibilityRestore);
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("focus", handleVisibilityRestore);
-    }
-    return () => {
-      cancelled = true;
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", handleVisibilityRestore);
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("focus", handleVisibilityRestore);
-      }
+    if (!isAuthenticated) return;
+    const finishRestore = active => {
+      if (getWorkoutAccount() !== user.id) return;
+      setActiveSession(reconcileActiveSession(active));
+      setRestoringSession(false);
     };
-  }, [isAuthenticated]);
-  useEffect(() => {
-    let cancelled = false;
-
-    async function syncProfileSettings() {
-      if (!isAuthenticated) return;
-      try {
-        const profileSettings = await getWorkoutProfileSettingsApi();
-        if (cancelled) return;
-        replaceWorkoutProfileSettings(toLocalProfileSettings(profileSettings));
-        setProfileSettingsVersion((version) => version + 1);
-      } catch (error) {
-        if (!cancelled) {
-          console.warn("Failed to sync workout profile settings.", error);
-        }
-      }
+    if (initialBootstrap && Object.hasOwn(initialBootstrap, 'active')) {
+      finishRestore(initialBootstrap.active);
+      return;
     }
+    let cancelled = false;
+    restoreRequest.current ??= getActiveWorkoutSession();
+    void restoreRequest.current.then(active => {
+      if (!cancelled) finishRestore(active);
+    }).catch(error => {
+      if (cancelled || error.isAuthError) return;
+      console.warn("Failed to restore active workout session.", error);
+      finishRestore(undefined);
+    });
+    return () => { cancelled = true; };
+  }, [initialBootstrap, isAuthenticated, user?.id]);
 
-    syncProfileSettings();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthenticated]);
+  const exitActiveSession = useCallback(id => {
+    setActiveSession(current => current?.id === id ? null : current);
+  }, []);
+
+  const { data: remoteSettings } = useWorkoutQuery(peekWorkoutProfileSettings, getWorkoutProfileSettingsApi, {
+    enabled: isAuthenticated,
+  });
+  useEffect(() => {
+    if (!remoteSettings) return;
+    const settings = normalizeBackendWorkoutProfileSettings(remoteSettings);
+    if (sameWorkoutProfileSettings(getLocalWorkoutProfileSettings(), settings)) return;
+    replaceWorkoutProfileSettings(settings);
+    invalidateProfileDependentQueries(user.id);
+    setProfileSettingsVersion(version => version + 1);
+  }, [remoteSettings, user?.id]);
 
   const handleProfileSettingsSaved = useCallback(() => {
     setProfileSettingsVersion((version) => version + 1);
@@ -459,7 +406,9 @@ export default function WorkoutApp({ user, authLoading = false }) {
               <ActiveWorkoutFlow
                 key={`${activeSession.id}:${activeSession.resumeProgress?.startedAt || ""}`}
                 session={activeSession}
-                onExit={() => setActiveSession(null)}
+                isVisible={activeTab === "builder"}
+                profileSettingsVersion={profileSettingsVersion}
+                onExit={exitActiveSession}
               />
             </div>
           )}
@@ -478,15 +427,7 @@ export default function WorkoutApp({ user, authLoading = false }) {
             <SessionBuilder
               onStartSession={(session) => {
                 const nextSession = toCurrentSessionSnapshot(toActiveSession(session));
-                if (!nextSession) return;
-                const reconciledSession = saveCurrentSessionSnapshot(nextSession, nextSession?.resumeProgress) || nextSession;
-                setActiveSession(reconciledSession);
-                const payload = toActiveSessionPersistencePayload(reconciledSession, reconciledSession?.resumeProgress);
-                if (payload) {
-                  void saveActiveWorkoutSession(payload).catch((error) => {
-                    console.warn("Failed to persist new active workout session.", error);
-                  });
-                }
+                if (nextSession) setActiveSession(nextSession);
               }}
               profileSettingsVersion={profileSettingsVersion}
             />
@@ -535,6 +476,8 @@ export default function WorkoutApp({ user, authLoading = false }) {
                 type="button"
                 variant="ghost"
                 onClick={() => setActiveTab(id)}
+                onPointerEnter={isAuthenticated && !isActive ? () => prefetchTab(id) : undefined}
+                onFocus={isAuthenticated && !isActive ? () => prefetchTab(id) : undefined}
                 aria-current={isActive ? "page" : undefined}
                 className="min-w-0 flex-col gap-0.5! rounded-xl px-1! py-1 text-xs! text-muted-foreground aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
               >

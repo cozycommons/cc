@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Highrise reference check</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 1120px; padding: 20px 14px; background: #101218; color: #e8ebf1; font: 16px/1.5 system-ui, sans-serif; }
+  h1, h2, p { margin: 0 0 8px; }
+  h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+  p, figcaption { color: #aeb8ca; }
+  a { color: #8cded6; }
+  label { display: block; margin: 20px 0 4px; font-weight: 600; }
+  select { width: 100%; min-height: 44px; padding: 6px; font: inherit; color: inherit; background: #191e28; border: 1px solid #56627a; border-radius: 6px; }
+  article { margin: 16px 0; border: 1px solid #353d4d; border-radius: 8px; padding: 12px; background: #191e28; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  figure { margin: 0; }
+  .pair a, .missing { display: grid; place-items: center; aspect-ratio: 16 / 9; background: #0b0d11; }
+  .pair img { display: block; width: 100%; height: auto; }
+  .missing { font-size: .85rem; text-align: center; padding: 4px; color: #aeb8ca; }
+</style>
+</head>
+<body>
+<header>
+  <a href="/watch3d?game=csgo&amp;map=de_highrise">Open Highrise</a>
+  <h1>Highrise reference check</h1>
+  <p>Compare the game and viewer from the same pose. The largest measured differences appear first.</p>
+  <p id="status" role="status">Loading reference shots…</p>
+</header>
+<main hidden>
+  <label for="shot">Choose a shot</label>
+  <select id="shot"></select>
+  <article aria-labelledby="title">
+    <h2 id="title"></h2>
+    <p id="metrics"></p>
+    <div class="pair">
+      <figure id="game"><figcaption>Game</figcaption></figure>
+      <figure id="viewer"><figcaption>Viewer</figcaption></figure>
+    </div>
+  </article>
+</main>
+<script type="module">
+const $ = id => document.getElementById(id);
+function showImage(side, row) {
+  const figure = $(side);
+  figure.firstElementChild.nextElementSibling?.remove();
+  if (row[side]) {
+    const link = document.createElement("a"), img = document.createElement("img");
+    link.href = row[side];
+    img.src = row[side];
+    img.width = 1600;
+    img.height = 900;
+    img.alt = (side === "game" ? "Game" : "Viewer") + " at " + row.title;
+    link.append(img);
+    figure.append(link);
+  } else {
+    const missing = document.createElement("div");
+    missing.className = "missing";
+    missing.textContent = "No image yet";
+    figure.append(missing);
+  }
+}
+const percent = n => (100 * n).toFixed(2) + "%";
+try {
+  const res = await fetch("/api/highrise-ref", { cache: "no-store" });
+  if (!res.ok) throw new Error("Reference data unavailable.");
+  const rows = await res.json(), ranked = rows.filter(row => row.score).length;
+  const waiting = rows.filter(row => !row.game).length;
+  const outside = rows.filter(row => row.outside_map).length;
+  $("status").textContent = ranked + " of " + (rows.length - outside) + " in-map poses scored. " +
+    outside + " outside-map poses excluded. " +
+    (waiting ? "Waiting for " + waiting + " game images." : "All game images are present.");
+  const choose = $("shot");
+  const show = () => {
+    const row = rows[choose.selectedIndex];
+    $("title").textContent = row.title;
+    $("metrics").textContent = row.score
+      ? "Edge match " + percent(row.score.edge_similarity) + " · Sky mismatch " + percent(row.score.hole_fraction)
+      : row.outside_map ? "This camera sits in solid space outside the map and is excluded from ranking." : "This pose has no current score.";
+    showImage("game", row);
+    showImage("viewer", row);
+  };
+  rows.forEach((row, i) => choose.add(new Option((row.score ? (i + 1) + ". " : "") + row.title +
+    (row.outside_map ? " (outside map)" : ""), row.shot)));
+  if (rows.length) {
+    choose.addEventListener("change", show);
+    document.querySelector("main").hidden = false;
+    show();
+  }
+} catch {
+  $("status").textContent = "Reload the page to retry loading the reference shots.";
+}
+</script>
+</body>
+</html>

@@ -7,6 +7,7 @@ from time import perf_counter
 
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
+from supabase import Client, ClientOptions, create_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -14,9 +15,19 @@ _process_start = perf_counter()
 _READINESS_TIMEOUT_SECONDS = float(os.getenv("READINESS_TIMEOUT_SECONDS", "2"))
 
 
+def readiness_client(url: str, key: str) -> Client:
+    """A client of its own that gives up on a stalled connection as soon as the probe does.
+
+    The shared client keeps one HTTP/2 connection and waits up to 120 seconds on it, so a
+    single stall failed enough probes in a row for the proxy to take the whole API offline.
+    """
+    return create_client(url, key, ClientOptions(postgrest_client_timeout=_READINESS_TIMEOUT_SECONDS))
+
+
 def _check_required_schema(supabase) -> None:
     """Attest the actual schemas required by the shared application."""
-    for name in ("dice_release_readiness", "trips_release_readiness", "floor_planner_release_readiness", "cc_mcp_release_readiness"):
+    for name in ("dice_release_readiness", "trips_release_readiness", "floor_planner_release_readiness", "cc_mcp_release_readiness",
+                 "fridge_release_readiness"):
         result = supabase.rpc(name).execute()
         if result.data is not True:
             raise RuntimeError(f"Release schema attestation failed: {name}")

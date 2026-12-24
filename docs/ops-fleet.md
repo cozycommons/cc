@@ -8,12 +8,13 @@ How developer machines and coding agents inspect, deploy, and publish Cozy Commo
 
 ## 1. Standard Sanctioned Interfaces
 
-Every workstation in the fleet uses the same four interfaces:
+Every workstation in the fleet uses the same five interfaces:
 
 | Surface | Standard Command | Where Credentials Live |
 |---|---|---|
 | **VPS Health** | `ssh cozy-vps ~/vps-health.sh --trend` | Per-machine SSH key (`~/.ssh/config` host alias `cozy-vps`) |
 | **Coolify Ops** | `ssh cozy-vps coolify ...` | Single `read` + `deploy` token on `cozy-vps` (`~/.config/coolify/config.json`, `chmod 600`, bound to `http://127.0.0.1:8000`) |
+| **Coolify Settings** | `ssh -t cozy-vps sudo cozy-env set <app> <KEY>` | Separate `read` + `write` token on `cozy-vps` (`/etc/cozy-env/token`, root-only) |
 | **GitHub / Releases** | `gh ...` / `sdk/commons_package.py --gh-release TAG` | Local `gh` auth on each workstation |
 | **Arcade Publish / Prune** | Cozy Commons MCP (`arcade_publish_github`, `arcade_prune`, `arcade_activate`) | Verified admin OAuth session |
 
@@ -43,10 +44,32 @@ ssh cozy-vps coolify app restart <uuid>
 ssh cozy-vps coolify deploy uuid <uuid>
 ```
 
+### Add or replace an application setting
+
+`cozy-env` ([`scripts/cozy-env.py`](../scripts/cozy-env.py)) is the approved way to change a setting over SSH. Agents use it only when the owner asked for that setting to change.
+
+```bash
+ssh -t cozy-vps sudo cozy-env set backend EXAMPLE_KEY   # prompts for the value without showing it
+ssh cozy-vps 'sudo cat /path/on/the/server | sudo cozy-env set backend EXAMPLE_KEY'
+ssh cozy-vps sudo cozy-env list backend                 # names only
+ssh cozy-vps 'sudo journalctl -t cozy-env'              # who changed which name, and when
+```
+
+- Always use `ssh -t` when typing a value. Without it your own terminal shows what you type.
+- An existing setting is replaced only after a yes at the prompt, or with `--replace`.
+- New settings are runtime-only and literal. Add `--build-time` only for public values that a build needs, such as `VITE_*`.
+- Coolify copies a new setting to preview deployments. Replacing a setting leaves the preview copy unchanged.
+- The running app keeps its old settings until it restarts. The command prints the restart to run and never runs it.
+- It cannot show values, delete settings or restart apps.
+
+Setup, once per server: copy the reviewed script from `main` and install it with `sudo install -m 0755 cozy-env.py /usr/local/sbin/cozy-env`. Create a Coolify API token with only `read` and `write`, then run `ssh -t cozy-vps sudo cozy-env login`. It refuses a token that can read secret values. To rotate, run `login` with a new token and delete the old one in Coolify.
+
+The token itself can change more in Coolify than this command does, and anyone with `sudo` on the VPS can read it. The command prevents mistakes; it does not contain a stolen SSH key.
+
 ### Hard Guardrails for Agents & Operators
 1. **Least-privilege Coolify token (`read` + `deploy` ONLY):**
    - Never grant `read:sensitive`, `write`, or `root` to the persistent fleet CLI token. With `read` + `deploy`, `coolify app env list` redacts secret values (`********`) so secrets cannot accidentally spill into agent transcripts.
-   - Add or rotate application secrets manually in the Coolify UI (or with a short-lived `write` token deleted immediately afterward), and never pass secret values in shell `argv` or chat.
+   - Add or rotate application secrets with `cozy-env` or in the Coolify UI, and never pass secret values in shell `argv` or chat. The `cozy-env` token is for that command only: never read it, copy it or call the API with it directly.
 2. **Runtime-only secrets:** Mark application runtime secrets (such as `ARCADE_GITHUB_TOKEN`) as **runtime-only** (`is_buildtime = false`) so they never enter Docker build layers or build logs.
 3. **Arcade release publishing is always two-step (`dry_run=true` first):**
    - `coolify-cli` does **not** have a dry-run mode — verify the target UUID with `coolify app list` before restarting or deploying.

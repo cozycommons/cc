@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from supabase import create_client
 
-from arcade.store import Store
+from arcade.store import NameTaken, Store
 from tests.dice_test_database import is_isolated_dice_test_database
 
 pytestmark = pytest.mark.skipif(
@@ -151,7 +151,7 @@ def test_package_import_requires_commons_admin_before_reading_body(players):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
-    from arcade.routes import router, current_user
+    from arcade.routes import router, current_user_live
     from arcade.package_store import PackageStore
     client, (alice,_), sql = players
     app = FastAPI()
@@ -163,7 +163,7 @@ def test_package_import_requires_commons_admin_before_reading_body(players):
     app.include_router(router,prefix="/arcade")
     browser = TestClient(app)
     assert browser.post("/arcade/package",content=b"not a package").status_code == 401
-    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")
+    app.dependency_overrides[current_user_live] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")
     assert browser.post("/arcade/package",content=b"not a package",
                         headers={"Authorization":"Bearer ordinary-user"}).status_code == 403
 
@@ -357,3 +357,223 @@ def test_shell_results_follow_the_run_across_retries_and_modes(players):
     for fn in ("arcade_start_shell_run(uuid,uuid,text)", "arcade_save_shell_record(uuid,uuid,uuid,text,jsonb,text)"):
         for role in ("anon", "authenticated"):
             assert sql(f"SELECT has_function_privilege('{role}','public.{fn}','EXECUTE');") == "f"
+
+
+@pytest.fixture
+def ladder(players):
+    client, pair, execute = players
+    extra = [str(uuid4()) for _ in range(3)]
+    execute("INSERT INTO auth.users(id) VALUES " + ",".join(f"('{user}')" for user in extra) + ";")
+    try:
+        yield client, [*pair, *extra], execute
+    finally:
+        execute("DELETE FROM auth.users WHERE id IN (" + ",".join(f"'{user}'" for user in extra) + ");")
+
+
+def test_head_to_head_keeps_both_sides_of_every_match_and_refuses_a_self_match(ladder):
+    client, (ada, grace, linus, *_), sql = ladder
+    state = Store(client)
+    sql(f"INSERT INTO public.commons_profiles(user_id, display_name) VALUES ('{ada}', 'Ada'), ('{grace}', 'Grace'), ('{linus}', 'Linus');")
+    state.profile(grace)
+    client.table("arcade_profiles").update({"avatar": "12.gif"}).eq("user_id", grace).execute()
+    for outcome in ("win", "win", "lose", "draw"):
+        state.record_match(ada, grace, outcome)
+    state.record_match(linus, ada, "win")
+    rivals = state.rivals(ada, 20)
+    assert [(row["name"], row["wins"], row["losses"], row["draws"]) for row in rivals] == [
+        ("Linus", 0, 1, 0), ("Grace", 2, 1, 1)]
+    assert rivals[1]["avatar"] == "12.gif" and rivals[0]["avatar"] is None
+    assert [(row["name"], row["wins"], row["losses"]) for row in state.rivals(grace, 20)] == [("Ada", 1, 2)]
+    assert len(state.rivals(ada, 1)) == 1
+    for bad in ((ada, ada, "win"), (ada, grace, "forfeit")):
+        with pytest.raises(Exception, match="Arcade match unavailable"):
+            state.record_match(*bad)
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_head_to_head','SELECT');") == "f"
+        for function in ("arcade_record_match(uuid,uuid,text)", "arcade_leaderboard(text,uuid,boolean,integer)",
+                         "arcade_rivals(uuid,integer)"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+
+
+def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladder):
+    client, users, sql = ladder
+    ada, grace, linus, kat, alan = sorted(users)
+    state = Store(client)
+    names = {ada: "Ada", grace: "Grace", linus: "Linus", kat: "Katherine", alan: "Alan"}
+    sql("INSERT INTO public.commons_profiles(user_id, display_name) VALUES "
+        + ",".join(f"('{user}', '{name}')" for user, name in names.items()) + ";")
+    state.profile(kat)
+    state.set_nickname(kat, " kat the great ")
+    sprint = {ada: 61230, grace: 49870, linus: 114010, kat: 49870}
+    marathon = {grace: 15366, linus: 14140, alan: 900}
+    battle = {ada: (3, 4), grace: (2, 9), linus: (3, 6)}
+    rows = ([f"('{u}','sprint',1,{t},NULL,NULL,NULL,NULL)" for u, t in sprint.items()]
+            + [f"('{u}','marathon',1,NULL,{s},4,NULL,NULL)" for u, s in marathon.items()]
+            + [f"('{u}','battle',1,NULL,NULL,NULL,{r},{h})" for u, (r, h) in battle.items()]
+            + [f"('{alan}','sprint',1,NULL,NULL,NULL,NULL,NULL)"])
+    sql("INSERT INTO public.arcade_standings(user_id,game,runs_recorded,best_time_ms,best_score,best_level,rank,half_stars) VALUES "
+        + ",".join(rows) + ";")
+
+    def board(game, viewer, friends=False, limit=10):
+        return [(row["place"], row["name"], row["me"]) for row in state.leaderboard(game, viewer, friends, limit)]
+
+    assert board("sprint", ada) == [(1, "Grace", False), (1, "kat the great", False), (3, "Ada", True), (4, "Linus", False)]
+    assert board("sprint", linus, limit=2) == [(1, "Grace", False), (1, "kat the great", False), (4, "Linus", True)]
+    assert board("sprint", alan, limit=1) == [(1, "Grace", False)]
+    assert [row["best_time_ms"] for row in state.leaderboard("sprint", linus, False, 1)] == [49870, 114010]
+    assert board("marathon", ada) == [(1, "Grace", False), (2, "Linus", False), (3, "Alan", False)]
+    assert [(row["user_id"], row["real_name"]) for row in state.leaderboard("sprint", ada, False, 2)][1] == (kat, "Katherine")
+    top = state.leaderboard("marathon", ada, False, 1)[0]
+    assert (top["best_score"], top["best_level"]) == (15366, 4)
+    assert board("battle", grace) == [(1, "Linus", False), (2, "Ada", False), (3, "Grace", True)]
+
+    state.record_match(ada, grace, "win")
+    state.record_match(linus, alan, "lose")
+    assert board("sprint", ada, friends=True) == [(1, "Grace", False), (2, "Ada", True)]
+    assert board("battle", alan, friends=True) == [(1, "Linus", False)]
+    assert board("marathon", kat, friends=True) == []
+
+
+def test_arcade_names_belong_to_one_player_and_real_names_may_repeat(ladder):
+    client, users, sql = ladder
+    ada, other_ada, linus, kat, newcomer = users
+    state = Store(client)
+    sql("INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES "
+        f"('{ada}','Ada Example','ada-example'),('{other_ada}','ada example','ada-example-2'),"
+        f"('{linus}','Linus Example','linus-example'),('{kat}','Kat Example','kat-example');")
+    # Two people with one real name are told apart by username until they pick an arcade name.
+    assert [state.display_name(user) for user in (ada, other_ada, linus, newcomer)] == [
+        "ada-example", "ada-example-2", "Linus Example", None]
+    assert state.set_nickname(ada, "Soggy Noodle") == "Soggy Noodle"
+    assert state.display_name(ada) == "Soggy Noodle" and state.display_name(other_ada) == "ada-example-2"
+    for taken in ("soggy noodle", "SoggyNoodle", "Soggy_Noodle!", "Linus Example", "linus-example", "Ada Example 2"):
+        with pytest.raises(NameTaken):
+            state.set_nickname(kat, taken)
+    assert state.set_nickname(ada, "SOGGY noodle") == "SOGGY noodle"
+    assert state.set_nickname(kat, "Kat Example") == "Kat Example"
+    # Saving other settings does not change the name. The copy in settings lets the release before 0116 read it.
+    state.save_profile(ada, {**state.profile(ada)["settings"], "das_ms": 133, "nickname": "Linus Example"})
+    assert state.profile(ada)["settings"]["nickname"] == "SOGGY noodle"
+    assert sql(f"SELECT settings->>'nickname' FROM public.arcade_profiles WHERE user_id = '{ada}';") == "SOGGY noodle"
+    # A newcomer whose real name and username are both someone's nickname still shows a different name.
+    sql(f"INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES ('{newcomer}', 'Soggy Noodle', 'soggy-noodle');")
+    assert state.display_name(newcomer) == f"soggy-noodle-{newcomer[:4]}"
+    assert state.members(newcomer)[0]["handle"] == f"soggy-noodle-{newcomer[:4]}"
+
+    sql(f"UPDATE public.arcade_profiles SET legacy_launch_name = 'ada' WHERE user_id = '{ada}';")
+    listed = {row["sub"]: row for row in state.members()}
+    assert set(users) <= set(listed)
+    assert listed[ada] == {"sub": ada, "handle": "SOGGY noodle", "displayName": "Ada Example", "legacyUsername": "ada"}
+    assert state.members(linus) == [{"sub": linus, "handle": "linus-example", "displayName": "Linus Example", "legacyUsername": f"cozy_{linus[:8]}"}]
+    sql(f"UPDATE public.arcade_profiles SET legacy_launch_shared = true WHERE user_id = '{ada}';")
+    assert state.members(ada)[0]["legacyUsername"] == ""
+    assert state.set_nickname(ada, "") == "" and state.profile(ada)["settings"]["nickname"] == ""
+    with pytest.raises(Exception, match="arcade_profiles_nickname_check"):
+        state.set_nickname(ada, "!!!")
+    for function in ("arcade_set_nickname(uuid,text)", "arcade_handle(uuid)", "arcade_own_name(uuid)", "arcade_members(uuid)", "arcade_name_key(text)"):
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+
+
+def test_two_players_racing_for_a_name_leave_one_winner(ladder):
+    client, users, _ = ladder
+
+    def claim(user):
+        try:
+            return Store(client).set_nickname(user, "Same Name")
+        except NameTaken:
+            return None
+
+    with ThreadPoolExecutor(5) as pool:
+        assert sorted(pool.map(claim, users), key=str) == [None] * 4 + ["Same Name"]
+
+
+def match_facts(**changes):
+    return {"game": "bo1", "mode": "zclassic", "map": "zombie_theater", "started_at": "2026-12-23T18:00:00+00:00",
+            "ended_at": "2026-12-23T18:30:00+00:00", "kills": 100, "extras": {"round": 10}, "reported_by": "player", **changes}
+
+
+def test_match_results_replace_by_id_and_stay_with_their_player(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    match_id = str(uuid4())
+    first = state.save_match(alice, match_id, match_facts(room="zm-abc123", room_players=3), 10)
+    assert "user_id" not in first and first["room_players"] == 3
+    # The final save arrives after the room closed. The room server's count stays.
+    last = state.save_match(alice, match_id, match_facts(room="zm-abc123", kills=140, extras={"round": 14}), 10)
+    assert (last["kills"], last["extras"], last["room_players"]) == (140, {"round": 14}, 3)
+    assert state.save_match(alice, match_id, match_facts(room="zm-abc123", room_players=1), 10)["room_players"] == 3
+    # The count was checked against that map and mode, so it does not move to another one.
+    assert state.save_match(alice, match_id, match_facts(room="zm-abc123", map="zombie_moon"), 10)["room_players"] is None
+    assert state.save_match(alice, match_id, match_facts(room=None), 10)["room_players"] is None
+    # The same id from another account is another match, not a way to change this one.
+    state.save_match(bob, match_id, match_facts(kills=1), 10)
+    assert [row["kills"] for row in state.matches(alice, "bo1", 20)] == [100]
+    assert [row["kills"] for row in state.matches(bob, None, 20)] == [1]
+    with pytest.raises(ValueError):
+        state.save_match(alice, match_id, match_facts(game="mw2", mode="war"), 10)
+
+
+def test_a_player_cannot_overwrite_a_result_the_server_reported(players):
+    client, (alice, _), sql = players
+    state = Store(client)
+    match_id = str(uuid4())
+    state.save_match(alice, match_id, match_facts(kills=5), 10)
+    state.save_match(alice, match_id, match_facts(kills=7, reported_by="server"), 10)
+    assert state.save_match(alice, match_id, match_facts(kills=999), 10)["kills"] == 7
+
+
+def test_new_matches_have_a_daily_limit_but_repeats_do_not(players):
+    from arcade.store import MatchLimit
+    client, (alice, bob), sql = players
+    state = Store(client)
+    ids = [str(uuid4()), str(uuid4())]
+    for match_id in ids + ids:
+        state.save_match(alice, match_id, match_facts(), 2)
+    with pytest.raises(MatchLimit):
+        state.save_match(alice, str(uuid4()), match_facts(), 2)
+    state.save_match(bob, str(uuid4()), match_facts(), 2)
+    sql(f"UPDATE public.arcade_match_results SET created_at = now() - interval '2 days' WHERE user_id = '{alice}';")
+    state.save_match(alice, str(uuid4()), match_facts(), 2)
+
+
+def test_match_totals_and_bests_per_map(players):
+    client, (alice, bob), sql = players
+    state = Store(client)
+    for facts in (
+        match_facts(kills=300, extras={"round": 9, "note": "text", "solo": True}),
+        match_facts(kills=120, extras={"round": 21, "points": 8000}, ended_at="2026-12-23T19:00:00+00:00"),
+        match_facts(map="zombie_moon", kills=5, extras={}),
+        match_facts(mode="tdm", map="mp_nuked", score=900, kills=9, deaths=4, result="won", extras={}),
+        match_facts(mode="tdm", map="mp_nuked", score=1500, kills=7, deaths=6, result="lost", extras={}),
+    ):
+        state.save_match(alice, str(uuid4()), facts, 10)
+    state.save_match(bob, str(uuid4()), match_facts(kills=9999, extras={"round": 99}), 10)
+    totals = {row["mode"]: row for row in state.match_totals(alice, ("round", "points", "note", "solo"))}
+    zombies, tdm = totals["zclassic"], totals["tdm"]
+    assert (zombies["matches"], zombies["kills"], zombies["deaths"], zombies["bests"]) == (3, 425, None, {"round": 21, "points": 8000})
+    assert zombies["seconds"] == 2 * 1800 + 3600
+    assert (tdm["won"], tdm["lost"], tdm["drawn"], tdm["best_score"], tdm["best_kills"], tdm["deaths"]) == (1, 1, 0, 1500, 9, 10)
+    bests = {row["map"]: row for row in state.match_bests(alice, "bo1")}
+    assert (bests["zombie_theater"]["extras"]["round"], bests["zombie_theater"]["kills"]) == (21, 120)
+    assert bests["mp_nuked"]["score"] == 1500 and set(bests) == {"zombie_theater", "zombie_moon", "mp_nuked"}
+    assert "user_id" not in bests["mp_nuked"]
+    assert [row["bests"] for row in state.match_totals(alice)] == [{}, {}]
+    assert state.match_totals(str(uuid4())) == []
+
+
+def test_browsers_cannot_reach_match_results(players):
+    from arcade.store import MatchRefused
+    client, (alice, _), sql = players
+    state = Store(client)
+    for bad in ({"kills": -1}, {"result": "victory"}, {"extras": {"note": "x" * 5000}}, {"ended_at": "2026-12-25T18:30:00+00:00"}):
+        with pytest.raises(MatchRefused):
+            state.save_match(alice, str(uuid4()), match_facts(**bad), 10)
+    for role in ("anon", "authenticated"):
+        assert sql(f"SELECT has_table_privilege('{role}','public.arcade_match_results','SELECT,INSERT,UPDATE,DELETE');") == "f"
+        for function in ("arcade_save_match(uuid,uuid,jsonb,integer)", "arcade_match_totals(uuid,text[])", "arcade_match_bests(uuid,text)"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    sql(f"DELETE FROM auth.users WHERE id = '{alice}';")
+    assert state.matches(alice, None, 20) == []

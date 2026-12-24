@@ -5,6 +5,8 @@ COPY projects/commons/web/package.json projects/commons/web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --include=optional
 COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
+COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
+COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
 ARG VITE_API_URL
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_ANON_KEY
@@ -16,16 +18,25 @@ RUN npm run build -- --base=/crowdset/ && node scripts/check-bundle-size.js
 FROM python:3.12-slim
 COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 RUN node --version
-ENV PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=65536 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
     CROWDSET_DATA_DIR=/data CROWDSET_STATIC_DIR=/static
 WORKDIR /app
 COPY projects/commons/backend/requirements-crowdset.txt ./requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install --require-hashes --only-binary=:all: -r requirements.txt \
+    && rm -rf /usr/local/lib/python3.12/site-packages/pip \
+              /usr/share/doc/* /usr/share/man/* \
+    && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} + \
     && groupadd --system --gid 999 app && useradd --system --uid 999 --gid app --home-dir /app app \
     && mkdir /data && chown app:app /data
 COPY --chown=app:app projects/commons/backend/crowdset/ /app/crowdset/
 COPY --chown=app:app projects/commons/backend/compute/ /app/compute/
+RUN rm -rf /app/crowdset/test_*.py /app/crowdset/tests /app/compute/tests
 COPY --from=frontend /repo/projects/commons/web/dist /static
 USER 999:999
 EXPOSE 8010

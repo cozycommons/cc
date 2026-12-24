@@ -137,12 +137,12 @@ function weaponKind(name) {
   if (/operator|outlaw|marshal|awp|ssg|scar-20|g3sg1/.test(n)) return "sniper";
   if (/vandal|ak-47|ak47|galil/.test(n)) return "vandal";
   if (/phantom|m4a1|m4a4|aug|sg 553/.test(n)) return "phantom";
-  if (/guardian|bulldog|famas/.test(n)) return "guardian";
+  if (/guardian|bulldog|warden|famas/.test(n)) return "guardian";
   if (/spectre|mp5|mp7|mp9|p90|ump/.test(n)) return "spectre";
   if (/stinger|mac-10|pp-bizon/.test(n)) return "stinger";
   if (/bucky|judge|shorty|nova|xm1014|mag-7|sawed/.test(n)) return "shotgun";
   if (/ares|odin|negev|m249/.test(n)) return "lmg";
-  if (/sheriff|deagle|desert eagle|r8/.test(n)) return "sheriff";
+  if (/sheriff|bandit|deagle|desert eagle|r8/.test(n)) return "sheriff";
   if (/ghost|usp/.test(n)) return "ghost";
   if (/classic|frenzy|glock|p2000|p250|five-seven|tec-9|cz75|dual/.test(n)) return "pistol";
   return "vandal";
@@ -171,11 +171,14 @@ function buildWeapon(kind, withHands) {
       cyl([0.115, 0.018, -0.01], 0.047, 0.047, 0.052, 0x67e8f9, "y", 0.22, 12),
       cyl([0.10, 0.095, -0.01], 0.032, 0.038, 0.034, DARK, "y", 0.22, 10),
       box([0.152, 0.048, -0.01], [0.016, 0.115, 0.022], 0xeab308, 0.16),
-      box([0.078, 0.108, 0.02], [0.032, 0.032, 0.008], STEEL_HI, 0.22),
-      // Left support hand pulling pin
-      box([0.065, 0.055, -0.088], [0.074, 0.064, 0.062], GLOVE, 0.14),
-      cyl([-0.05, -0.035, -0.155], 0.038, 0.044, 0.20, SLEEVE, "x", 0.28, 8)
+      box([0.078, 0.108, 0.02], [0.032, 0.032, 0.008], STEEL_HI, 0.22)
     );
+    if (withHands) {
+      parts.push(
+        box([0.065, 0.055, -0.088], [0.074, 0.064, 0.062], GLOVE, 0.14),
+        cyl([-0.05, -0.035, -0.155], 0.038, 0.044, 0.20, SLEEVE, "x", 0.28, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
@@ -188,11 +191,14 @@ function buildWeapon(kind, withHands) {
       // Dual-edge energy suppression blade
       box([0.17, 0.085, 0.0], [0.22, 0.046, 0.012], 0x38bdf8, 0.36),
       box([0.175, 0.088, 0.0], [0.18, 0.022, 0.016], 0xa78bfa, 0.36),
-      box([0.275, 0.132, 0.0], [0.075, 0.026, 0.009], 0xe0f2fe, 0.52),
-      // Left balance hand
-      box([0.05, -0.04, -0.13], [0.072, 0.06, 0.06], GLOVE, 0.18),
-      cyl([-0.08, -0.12, -0.20], 0.038, 0.044, 0.20, SLEEVE, "x", 0.32, 8)
+      box([0.275, 0.132, 0.0], [0.075, 0.026, 0.009], 0xe0f2fe, 0.52)
     );
+    if (withHands) {
+      parts.push(
+        box([0.05, -0.04, -0.13], [0.072, 0.06, 0.06], GLOVE, 0.18),
+        cyl([-0.08, -0.12, -0.20], 0.038, 0.044, 0.20, SLEEVE, "x", 0.32, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
@@ -205,25 +211,104 @@ function buildWeapon(kind, withHands) {
       box([0.185, 0.052, -0.04], [0.055, 0.028, 0.034], 0xfde047, 0.18),
       // Swept sculpted wings
       box([0.12, 0.058, -0.135], [0.09, 0.016, 0.14], 0x10b981, 0.12, -0.28, 0.24),
-      box([0.12, 0.058, 0.055], [0.09, 0.016, 0.14], 0x10b981, 0.12, 0.28, -0.24),
-      // Left cradling hand
-      box([0.09, -0.025, -0.105], [0.078, 0.062, 0.066], GLOVE, 0.16),
-      cyl([-0.04, -0.11, -0.17], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      box([0.12, 0.058, 0.055], [0.09, 0.016, 0.14], 0x10b981, 0.12, 0.28, -0.24)
     );
+    if (withHands) {
+      parts.push(
+        box([0.09, -0.025, -0.105], [0.078, 0.062, 0.066], GLOVE, 0.16),
+        cyl([-0.04, -0.11, -0.17], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
   if (kind === "ability_orb") {
     tip = 0.26;
-    // Phoenix Curveball / elemental orb hovered above gloved palms
+    // Phoenix Curveball / radiant fire orb hovered above gloved palms
     parts.push(
-      oval([0.125, 0.038, -0.035], [0.115, 0.115, 0.115], 0xfb923c, 0, 12),
-      oval([0.125, 0.038, -0.035], [0.072, 0.072, 0.072], 0xfef08a, 0, 10),
-      // Open fingers framing the orb
-      box([0.085, -0.048, -0.005], [0.065, 0.024, 0.064], GLOVE, -0.35),
-      box([0.09, -0.042, -0.092], [0.072, 0.054, 0.062], GLOVE, 0.15),
-      cyl([-0.04, -0.12, -0.165], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      oval([0.125, 0.038, -0.035], [0.118, 0.118, 0.118], 0xfb923c, 0, 12),
+      oval([0.125, 0.038, -0.035], [0.074, 0.074, 0.074], 0xfef08a, 0, 10),
+      box([0.125, 0.085, -0.035], [0.045, 0.055, 0.045], 0xf97316, 0.45, 0.35)
     );
+    if (withHands) {
+      parts.push(
+        box([0.085, -0.048, -0.005], [0.065, 0.024, 0.064], GLOVE, -0.35),
+        box([0.09, -0.042, -0.092], [0.072, 0.054, 0.062], GLOVE, 0.15),
+        cyl([-0.04, -0.12, -0.165], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      );
+    }
+    return { geometry: mergeGeometries(parts), tip, kind };
+  }
+
+  if (kind === "ability_wall") {
+    tip = 0.28;
+    // Sage Barrier Orb: crystalline jade-ice prism suspended between splayed palms
+    parts.push(
+      oval([0.135, 0.048, -0.045], [0.112, 0.112, 0.112], 0x5eead4, 0, 10),
+      box([0.135, 0.048, -0.045], [0.128, 0.128, 0.128], 0x99f6e4, 0.78, 0.78, 0.35),
+      box([0.135, 0.048, -0.045], [0.072, 0.155, 0.072], 0xe0fdfa, 0.22, 0.45)
+    );
+    if (withHands) {
+      parts.push(
+        box([0.095, -0.032, 0.022], [0.082, 0.030, 0.064], GLOVE, -0.25, 0.18),
+        box([0.095, -0.032, -0.115], [0.082, 0.030, 0.064], GLOVE, -0.22, -0.18),
+        cyl([-0.035, -0.115, -0.175], 0.038, 0.044, 0.21, SLEEVE, "x", 0.36, 8)
+      );
+    }
+    return { geometry: mergeGeometries(parts), tip, kind };
+  }
+
+  if (kind === "ability_smoke") {
+    tip = 0.26;
+    // Controller Dark Cover / Ruse / Cloudburst shadowed orb with tilted void ring
+    parts.push(
+      oval([0.13, 0.044, -0.04], [0.105, 0.105, 0.105], 0x5b3fa8, 0, 12),
+      oval([0.13, 0.044, -0.04], [0.062, 0.062, 0.062], 0xc4b5fd, 0, 10),
+      cyl([0.13, 0.044, -0.04], 0.082, 0.082, 0.016, 0x8b5cf6, "y", 0.42, 12)
+    );
+    if (withHands) {
+      parts.push(
+        box([0.088, -0.044, -0.008], [0.076, 0.028, 0.066], GLOVE, -0.30),
+        box([0.088, -0.036, -0.105], [0.076, 0.042, 0.062], GLOVE, 0.18),
+        cyl([-0.04, -0.115, -0.17], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      );
+    }
+    return { geometry: mergeGeometries(parts), tip, kind };
+  }
+
+  if (kind === "ability_rose") {
+    tip = 0.27;
+    // Vyse Arc Rose / Shear: obsidian & rose-gold metallic thorn blossom emitter
+    parts.push(
+      box([0.13, 0.042, -0.03], [0.092, 0.092, 0.092], 0x2e1c47, 0.78, 0.78),
+      box([0.138, 0.048, -0.03], [0.065, 0.065, 0.065], 0xc084fc, 0.35, 0.4),
+      box([0.175, 0.066, -0.03], [0.075, 0.016, 0.018], 0xf0abfc, 0.45),
+      box([0.145, 0.096, -0.03], [0.018, 0.068, 0.018], 0xe879f9, -0.22)
+    );
+    if (withHands) {
+      parts.push(
+        box([0.085, -0.035, -0.095], [0.076, 0.056, 0.062], GLOVE, 0.20),
+        cyl([-0.04, -0.115, -0.165], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      );
+    }
+    return { geometry: mergeGeometries(parts), tip, kind };
+  }
+
+  if (kind === "ability_rift") {
+    tip = 0.27;
+    // Yoru Blindside / Omen Shrouded Step dimensional cobalt rift core
+    parts.push(
+      oval([0.13, 0.044, -0.032], [0.098, 0.098, 0.098], 0x2563eb, 0, 12),
+      oval([0.13, 0.044, -0.032], [0.056, 0.056, 0.056], 0x93c5fd, 0, 10),
+      box([0.13, 0.044, -0.032], [0.145, 0.018, 0.022], 0x60a5fa, 0.55, 0.4),
+      box([0.13, 0.044, -0.032], [0.022, 0.145, 0.018], 0x38bdf8, -0.45, 0.5)
+    );
+    if (withHands) {
+      parts.push(
+        box([0.085, -0.038, -0.095], [0.076, 0.054, 0.062], GLOVE, 0.22),
+        cyl([-0.04, -0.115, -0.165], 0.038, 0.044, 0.20, SLEEVE, "x", 0.34, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
@@ -233,10 +318,14 @@ function buildWeapon(kind, withHands) {
     parts.push(
       cyl([0.12, 0.018, -0.015], 0.052, 0.046, 0.125, RECEIVER, "y", 0.18, 8),
       cyl([0.12, 0.018, -0.015], 0.056, 0.056, 0.042, 0xf97316, "y", 0.18, 8),
-      cyl([0.11, 0.082, -0.015], 0.028, 0.038, 0.024, 0xfef08a, "y", 0.18, 8),
-      box([0.075, 0.032, -0.095], [0.072, 0.06, 0.06], GLOVE, 0.18),
-      cyl([-0.05, -0.055, -0.16], 0.038, 0.044, 0.20, SLEEVE, "x", 0.32, 8)
+      cyl([0.11, 0.082, -0.015], 0.028, 0.038, 0.024, 0xfef08a, "y", 0.18, 8)
     );
+    if (withHands) {
+      parts.push(
+        box([0.075, 0.032, -0.095], [0.072, 0.06, 0.06], GLOVE, 0.18),
+        cyl([-0.05, -0.055, -0.16], 0.038, 0.044, 0.20, SLEEVE, "x", 0.32, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
@@ -244,12 +333,17 @@ function buildWeapon(kind, withHands) {
     tip = 0.24;
     // Open tactical cast gauntlet with radiant wrist emitter
     parts.push(
-      box([0.105, -0.02, -0.01], [0.095, 0.034, 0.078], GLOVE, 0.28),
-      box([0.01, -0.085, 0.025], [0.065, 0.032, 0.082], 0x38bdf8, -0.25),
-      oval([0.145, 0.03, -0.04], [0.075, 0.075, 0.075], 0x7dd3fc, 0, 10),
-      box([0.085, -0.015, -0.11], [0.086, 0.034, 0.074], GLOVE, 0.26),
-      cyl([-0.045, -0.105, -0.17], 0.038, 0.044, 0.20, SLEEVE, "x", 0.36, 8)
+      oval([0.145, 0.03, -0.04], [0.082, 0.082, 0.082], 0x7dd3fc, 0, 10),
+      box([0.09, -0.015, -0.02], [0.068, 0.032, 0.068], 0x38bdf8, 0.24)
     );
+    if (withHands) {
+      parts.push(
+        box([0.105, -0.02, -0.01], [0.095, 0.034, 0.078], GLOVE, 0.28),
+        box([0.01, -0.085, 0.025], [0.065, 0.032, 0.082], 0x38bdf8, -0.25),
+        box([0.085, -0.015, -0.11], [0.086, 0.034, 0.074], GLOVE, 0.26),
+        cyl([-0.045, -0.105, -0.17], 0.038, 0.044, 0.20, SLEEVE, "x", 0.36, 8)
+      );
+    }
     return { geometry: mergeGeometries(parts), tip, kind };
   }
 
@@ -502,6 +596,8 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       }`,
   });
   const ownedGeos = [];
+  let gaitPhase = 0;
+  let lastGaitT = null;
   const xrayMeshes = [];
   let xrayOn = false;
 
@@ -635,7 +731,7 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       xrayOn = next;
       for (let i = 0; i < xrayMeshes.length; i++) xrayMeshes[i].visible = next;
     },
-    pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt, shotAge = Infinity) {
+    pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt, shotAge = Infinity, abilityAnim = null) {
       if (options.models) {
         if (!player) {
           player = options.models.player(options.team, xrayMat, options.trackMesh);
@@ -657,14 +753,58 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       rig.rotation.y = -yaw * Math.PI / 180;
       rig.rotation.z = fall * 1.48;
       rig.position.y = -hip * fall * 0.80 - duck * 0.22;
-      const recoilKick = shotAge >= 0 && shotAge < 0.14 ? (1 - shotAge / 0.14) ** 2 : 0;
-      gunPivot.position.x = -0.055 * recoilKick;
-      gunPivot.rotation.z = pitch * Math.PI / 180 + 0.11 * recoilKick;
 
-      const stride = speed < 0.2 ? 0 : speed < 3.0 ? 0.28 : 0.56;
-      const phase = t * (speed < 3.0 ? 8.5 : 13.0);
+      // 3rd-person ability throw/cast silhouette & arm wind-up/release telegraphing
+      const activeCast = !fall && abilityAnim && abilityAnim.dt >= -0.46 && abilityAnim.dt <= 0.34 ? abilityAnim : null;
+      if (gunMesh) {
+        const wantName = activeCast && activeCast.dt < 0.24 ? activeCast.kind : (weapon || "vandal");
+        const nextGeo = getWeapon(wantName, false).geometry;
+        if (gunMesh.geometry !== nextGeo) gunMesh.geometry = nextGeo;
+      }
+
+      const recoilKick = shotAge >= 0 && shotAge < 0.14 ? (1 - shotAge / 0.14) ** 2 : 0;
+      let castPitch = 0;
+      let castFwd = 0;
+      let castLift = 0;
+      if (activeCast) {
+        const dt = activeCast.dt;
+        if (dt < 0) {
+          const w = THREE.MathUtils.smoothstep(dt, -0.44, 0);
+          if (activeCast.style === "underhand") {
+            castPitch = -0.38 * w;
+            castLift = -0.05 * w;
+            castFwd = -0.04 * w;
+          } else if (activeCast.style === "wall_place" || activeCast.style === "smoke_cast" || activeCast.style === "snap_cast" || activeCast.style === "cast") {
+            castPitch = 0.28 * w;
+            castLift = 0.11 * w;
+            castFwd = 0.05 * w;
+          } else {
+            castPitch = 0.62 * w;
+            castLift = 0.12 * w;
+            castFwd = -0.06 * w;
+          }
+        } else {
+          const f = Math.min(1, dt / 0.28);
+          const whip = Math.sin(Math.min(1, f * 1.7) * Math.PI * 0.5) * (1 - THREE.MathUtils.smoothstep(dt, 0.16, 0.34));
+          castPitch = activeCast.style === "underhand" ? 0.42 * whip : -0.45 * whip;
+          castFwd = 0.12 * whip;
+          castLift = 0.06 * whip;
+        }
+      }
+      gunPivot.position.x = -0.055 * recoilKick + castFwd;
+      gunPivot.position.y = 0.44 + castLift;
+      gunPivot.rotation.z = pitch * Math.PI / 180 + 0.11 * recoilKick + castPitch;
+
+      const stride = speed < 0.15 ? 0 : THREE.MathUtils.smoothstep(speed, 0.15, 5.4) * 0.56;
+      const omega = THREE.MathUtils.lerp(7.5, 13.0, THREE.MathUtils.smoothstep(speed, 0.2, 5.4));
+      if (lastGaitT === null || t < lastGaitT - 0.001 || t - lastGaitT > 0.25) {
+        gaitPhase = t * omega;
+      } else if (speed >= 0.15) {
+        gaitPhase += (t - lastGaitT) * omega;
+      }
+      lastGaitT = t;
       for (let i = 0; i < 2; i++) {
-        const swing = (i ? 1 : -1) * stride * Math.sin(phase);
+        const swing = (i ? 1 : -1) * stride * Math.sin(gaitPhase);
         const leg = legs[i];
         leg.upper.rotation.z = swing + 0.55 * duck;
         // Bend knee backward naturally during stride and deep fold during crouch
@@ -758,7 +898,7 @@ export function gunOverlay(renderer, models) {
 
   return (aspect, name, age, state = null) => {
     const ab = !models ? state?.abilityAnim || null : null;
-    const drawName = ab && ab.dt < 0.26 ? ab.kind : name;
+    const drawName = ab && ab.dt < 0.28 ? ab.kind : name;
     const kind = weaponKind(drawName);
     const view = models?.view(drawName, state?.team);
     if (models && !view) return;
@@ -834,86 +974,160 @@ export function gunOverlay(renderer, models) {
     } else {
       let ax = 0, ay = 0, az = 0, aRotX = 0, aRotY = 0, aRotZ = 0;
       castGlow.visible = false;
+      const mfx = state?.moveFx || null;
+      if (mfx) {
+        if (mfx.dash > 0.01) {
+          const d = mfx.dash;
+          az += 0.055 * d;
+          ay -= 0.026 * d;
+          aRotX += (mfx.bank || 0) * 0.24 * d;
+          aRotZ -= 0.14 * d;
+        }
+        if (mfx.updraft > 0.01) {
+          ay -= 0.036 * mfx.updraft;
+          aRotZ -= 0.12 * mfx.updraft;
+        }
+        if (mfx.warp > 0.01) {
+          az += 0.07 * mfx.warp;
+          aRotZ -= 0.18 * mfx.warp;
+        }
+      }
       if (ab) {
         const dt = ab.dt;
         if (dt < 0) {
-          // Phase 1: equip rise [-0.40 .. -0.22] + wind-up cock [-0.22 .. 0]
-          const equip = THREE.MathUtils.smoothstep(dt, -0.40, -0.22);
-          const wind = THREE.MathUtils.smoothstep(dt, -0.22, 0);
-          ay -= (1 - equip) * 0.22;
-          aRotZ -= (1 - equip) * 0.45;
+          // Phase 1: equip rise [-0.48 .. -0.24] + expressive wind-up / charge [-0.24 .. 0]
+          const equip = THREE.MathUtils.smoothstep(dt, -0.48, -0.24);
+          const wind = THREE.MathUtils.smoothstep(dt, -0.24, 0);
+          ay -= (1 - equip) * 0.24;
+          aRotZ -= (1 - equip) * 0.46;
           if (ab.style === "underhand") {
-            ay -= 0.055 * wind;
-            az += 0.05 * wind;
-            aRotZ -= 0.34 * wind;
-            aRotX += 0.16 * wind;
+            ay -= 0.062 * wind;
+            az += 0.055 * wind;
+            aRotZ -= 0.36 * wind;
+            aRotX += 0.18 * wind;
           } else if (ab.style === "curve_left" || ab.style === "curve_right") {
             const dir = ab.style === "curve_left" ? -1 : 1;
-            ax += dir * 0.075 * wind;
-            ay += 0.04 * wind;
-            aRotY -= dir * 0.32 * wind;
-            aRotX += dir * 0.35 * wind;
+            ax += dir * 0.082 * wind;
+            ay += 0.044 * wind;
+            aRotY -= dir * 0.36 * wind;
+            aRotX += dir * 0.38 * wind;
           } else if (ab.style === "blade") {
-            ax += 0.04 * wind;
-            ay += 0.095 * wind;
-            az += 0.07 * wind;
-            aRotZ += 0.52 * wind;
-            aRotX -= 0.24 * wind;
+            ax += 0.045 * wind;
+            ay += 0.105 * wind;
+            az += 0.075 * wind;
+            aRotZ += 0.56 * wind;
+            aRotX -= 0.26 * wind;
+          } else if (ab.style === "wall_place") {
+            // Sage two-hand crystalline raise & hum before summoning the Barrier Orb wall
+            ax -= 0.095 * equip;
+            ay += 0.062 * wind + Math.sin(t * 26) * 0.004 * wind;
+            az -= 0.035 * wind;
+            aRotZ += 0.16 * wind;
+          } else if (ab.style === "smoke_cast") {
+            // Controller orb float & channel
+            ax -= 0.082 * equip;
+            ay += 0.052 * wind + Math.sin(t * 18) * 0.005 * wind;
+            aRotY += 0.14 * wind;
+            aRotZ += 0.20 * wind;
+          } else if (ab.style === "snap_cast") {
+            // Vyse Arc Rose / Breach Flashpoint / Omen TP crisp snap-draw
+            ax -= 0.06 * wind;
+            ay += 0.058 * wind;
+            az += 0.045 * wind;
+            aRotX -= 0.22 * wind;
+            aRotZ += 0.28 * wind;
+          } else if (ab.style === "rift_throw") {
+            // Yoru Blindside spin-flick windup
+            ax += 0.055 * wind;
+            ay += 0.072 * wind;
+            az += 0.06 * wind;
+            aRotY -= 0.34 * wind;
+            aRotZ += 0.44 * wind;
           } else if (ab.style === "cast") {
-            ax -= 0.065 * wind;
-            ay += 0.045 * wind;
-            aRotZ += 0.22 * wind;
+            ax -= 0.068 * wind;
+            ay += 0.048 * wind;
+            aRotZ += 0.24 * wind;
           } else {
             // Overhand throw wind-up
-            ay += 0.08 * wind;
-            az += 0.065 * wind;
-            aRotZ += 0.42 * wind;
+            ay += 0.088 * wind;
+            az += 0.07 * wind;
+            aRotZ += 0.45 * wind;
           }
-        } else if (dt < 0.26) {
-          // Phase 2: crisp release snap & follow-through [0 .. +0.26]
-          const f = dt / 0.26;
-          const snap = Math.sin(Math.min(1, f * 1.9) * Math.PI * 0.5);
-          const drop = THREE.MathUtils.smoothstep(dt, 0.14, 0.26);
-          if (ab.style === "underhand") {
-            ay += 0.08 * snap - 0.18 * drop;
-            az -= 0.12 * snap;
-            aRotZ += 0.44 * snap - 0.3 * drop;
-          } else if (ab.style === "curve_left" || ab.style === "curve_right") {
-            const dir = ab.style === "curve_left" ? -1 : 1;
-            ax -= dir * 0.12 * snap;
-            az -= 0.11 * snap;
-            ay -= 0.16 * drop;
-            aRotY += dir * 0.55 * snap;
-            aRotX -= dir * 0.48 * snap;
-          } else if (ab.style === "blade") {
-            az -= 0.18 * snap;
-            ay += 0.03 * (1 - snap) - 0.20 * drop;
-            aRotZ -= 0.68 * snap;
-            aRotX += 0.22 * snap;
-          } else if (ab.style === "cast") {
-            ax -= 0.08 * (1 - drop);
-            az -= 0.10 * snap;
-            ay += 0.04 * (1 - drop) - 0.18 * drop;
-            aRotZ -= 0.26 * snap;
-          } else {
-            // Overhand whip forward
-            az -= 0.16 * snap;
-            ay -= 0.06 * snap + 0.18 * drop;
-            aRotZ -= 0.58 * snap;
-          }
-          if (dt < 0.14) {
-            const gAmt = (1 - dt / 0.14) ** 1.6;
+          // Subtle pre-release charge glow as the ability primes
+          if (wind > 0.2) {
             castGlow.visible = true;
             castGlowMat.color.setHex(ab.accent ?? 0x7dd3fc);
-            castGlowMat.opacity = 0.82 * gAmt;
+            castGlowMat.opacity = 0.38 * wind;
+            castGlow.position.set(0.14, 0.04, -0.03);
+            castGlow.scale.setScalar(0.11 + 0.07 * wind + 0.015 * Math.sin(t * 32));
+          }
+        } else if (dt < 0.28) {
+          // Phase 2: crisp release snap & follow-through [0 .. +0.28]
+          const f = dt / 0.28;
+          const snap = Math.sin(Math.min(1, f * 1.9) * Math.PI * 0.5);
+          const drop = THREE.MathUtils.smoothstep(dt, 0.15, 0.28);
+          if (ab.style === "underhand") {
+            ay += 0.088 * snap - 0.18 * drop;
+            az -= 0.13 * snap;
+            aRotZ += 0.46 * snap - 0.3 * drop;
+          } else if (ab.style === "curve_left" || ab.style === "curve_right") {
+            const dir = ab.style === "curve_left" ? -1 : 1;
+            ax -= dir * 0.13 * snap;
+            az -= 0.12 * snap;
+            ay -= 0.16 * drop;
+            aRotY += dir * 0.58 * snap;
+            aRotX -= dir * 0.50 * snap;
+          } else if (ab.style === "blade") {
+            az -= 0.20 * snap;
+            ay += 0.035 * (1 - snap) - 0.20 * drop;
+            aRotZ -= 0.72 * snap;
+            aRotX += 0.24 * snap;
+          } else if (ab.style === "wall_place") {
+            ax -= 0.095 * (1 - drop);
+            az -= 0.14 * snap;
+            ay += 0.085 * snap - 0.22 * drop;
+            aRotZ -= 0.38 * snap;
+          } else if (ab.style === "smoke_cast") {
+            ax -= 0.085 * (1 - drop);
+            az -= 0.12 * snap;
+            ay += 0.055 * (1 - drop) - 0.18 * drop;
+            aRotZ -= 0.30 * snap;
+          } else if (ab.style === "snap_cast") {
+            ax -= 0.07 * (1 - drop);
+            az -= 0.15 * snap;
+            ay += 0.04 * (1 - drop) - 0.18 * drop;
+            aRotX += 0.32 * snap;
+            aRotZ -= 0.42 * snap;
+          } else if (ab.style === "rift_throw") {
+            ax -= 0.09 * snap;
+            az -= 0.16 * snap;
+            ay -= 0.05 * snap + 0.18 * drop;
+            aRotY += 0.52 * snap;
+            aRotZ -= 0.60 * snap;
+          } else if (ab.style === "cast") {
+            ax -= 0.082 * (1 - drop);
+            az -= 0.11 * snap;
+            ay += 0.042 * (1 - drop) - 0.18 * drop;
+            aRotZ -= 0.28 * snap;
+          } else {
+            // Overhand whip forward
+            az -= 0.17 * snap;
+            ay -= 0.065 * snap + 0.18 * drop;
+            aRotZ -= 0.62 * snap;
+          }
+          if (dt < 0.16) {
+            const gAmt = (1 - dt / 0.16) ** 1.5;
+            castGlow.visible = true;
+            castGlowMat.color.setHex(ab.accent ?? 0x7dd3fc);
+            castGlowMat.opacity = 0.88 * gAmt;
             castGlow.position.set(0.16, 0.04, -0.02);
-            castGlow.scale.setScalar(0.16 + 0.22 * (1 - gAmt));
+            castGlow.scale.setScalar(0.18 + 0.26 * (1 - gAmt));
           }
         } else {
-          // Phase 3: smooth weapon re-equip [+0.26 .. +0.46]
-          const back = 1 - THREE.MathUtils.smoothstep(dt, 0.26, 0.46);
-          ay -= 0.19 * back;
-          aRotZ -= 0.34 * back;
+          // Phase 3: smooth weapon re-equip [+0.28 .. +0.52]
+          const back = 1 - THREE.MathUtils.smoothstep(dt, 0.28, 0.52);
+          ay -= 0.20 * back;
+          aRotZ -= 0.36 * back;
         }
       }
       rig.position.set(Math.min(0.245, aspect * 0.135) + bobX + ax,
@@ -930,7 +1144,7 @@ export function gunOverlay(renderer, models) {
       rig.position.y += 0.038 * cycle.tilt;
       rig.position.z += 0.054 * cycle.pull;
     }
-    const showFlash = !suppressed && !(ab && ab.dt < 0.26) && (view ? view.muzzle[0] > 0 : kind !== "knife") && age < 0.04;
+    const showFlash = !suppressed && !(ab && ab.dt < 0.28) && (view ? view.muzzle[0] > 0 : kind !== "knife") && age < 0.04;
     flash.visible = showFlash;
     if (showFlash) {
       const fScale = 0.45 + 0.35 * (1 - age / 0.04);

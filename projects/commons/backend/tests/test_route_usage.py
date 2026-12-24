@@ -27,7 +27,7 @@ from trips.routes import current_user
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 TODAY = date(2026, 12, 15)
 USER_ID = str(uuid4())
-MIGRATION = Path(__file__).resolve().parents[1] / "migrations/0111_analytics_route_usage.sql"
+MIGRATION = Path(__file__).resolve().parents[1] / "migrations/0118_analytics_route_usage.sql"
 
 
 class Rpc:

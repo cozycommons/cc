@@ -410,7 +410,7 @@ function steps(id, row, form, plan) {
 function tradeoff(id, row, target) {
   const canWait = target >= SAFE_HOLD_C;
   const saved = row.saved_minutes >= 1 ? `${fmtMinutes(row.saved_minutes)} faster than classic` : 'No faster than classic';
-  if (id === 'hot_and_pull') return `Fastest of the three: ${saved}. It can’t wait: take it out on time and sear straight away.`;
+  if (id === 'hot_and_pull') return `Fastest of the three: ${saved}. It can’t wait: take it out on time and sear right away.`;
   if (id === 'hot_then_drop') {
     return canWait ? `${saved}, slower than pulling, but it can wait once the bath is cool.` : `${saved}, slower than pulling.`;
   }
@@ -606,7 +606,7 @@ function Schedule({ id, row, form, plan, cook, readings, party, eatAt, onEatAt, 
             : live != null ? 'It logs a reading a minute. The log tunes the planner to your kitchen.'
               : 'Log one now, then every 10 minutes or so. The log tunes the planner to your kitchen.'}</p>
         </div>
-      ) : <p className="cc-help">Estimates: the thermometer has the last word.</p>}
+      ) : <p className="cc-help">These are estimates; verify with a thermometer.</p>}
       {party > 0 && <Burst key={party} />}
     </section>
   );
@@ -1022,7 +1022,7 @@ function RulerGuide({ mm, onChange }) {
         <p className="cc-help">
           {picked ? `Up to ${picked.where.replace(/ tall$/, '')}: about ${fmtInches(mm)}. ` : 'Tap where it reaches. '}
           Fingers differ by about {Math.round(FINGER_SPREAD * 100)}%, about {Math.round(FINGER_SPREAD * TIME_PER_THICKNESS * 100)}% on
-          cook time: close enough to plan, and the thermometer has the last word.
+          cook time: close enough to plan; verify with a thermometer.
         </p>
       </div>
     </details>
@@ -1237,7 +1237,7 @@ export default function SousVideApp() {
   const lb = measured(form.lb);
   const sides = sizedIn(form);
   const fromWeight = lb ? { empty: 'from weight', label: 'From weight' } : { empty: 'unknown', label: 'Unknown' };
-  const loading = <p className="cc-caption sv-loading" aria-busy="true"><Sprite name="pot" scale={3} />Working out the heat…</p>;
+  const loading = <p className="cc-caption sv-loading" aria-busy="true"><Sprite name="pot" scale={3} />Calculating…</p>;
   const answer = (
     <PlanError query={query}>
       <Suspense fallback={loading}>
@@ -1339,7 +1339,7 @@ export default function SousVideApp() {
 
   return (
     <div className="sv-page">
-      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" onSignIn={null} />
+      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main">
         <div className="sv-progress" role="progressbar" aria-label="Progress" aria-valuemin={1} aria-valuemax={PROGRESS.length}
           aria-valuenow={step} aria-valuetext={`${HEADINGS[PROGRESS[step - 1]]}, step ${step} of ${PROGRESS.length}`}>

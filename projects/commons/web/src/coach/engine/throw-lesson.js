@@ -81,7 +81,7 @@ export function throwLesson(main, api, change, close) {
   hold.oncontextmenu=e=>e.preventDefault();
   hold.onkeydown=e=>{if([" ","Enter"].includes(e.key)){e.preventDefault();compare(true);}};
   hold.onkeyup=e=>{if([" ","Enter"].includes(e.key))compare(false);};
-  window.addEventListener("blur",()=>compare(false));
+  window.addEventListener("blur",()=>compare(false), { signal: api.signal });
   return {
     get active(){return !!info;},
     get agent(){return info?.agent;},

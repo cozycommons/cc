@@ -1,0 +1,149 @@
+name: Publish Commons images to GHCR
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-commons-images.yml
+      - projects/commons/backend/**
+      - projects/commons/web/**
+      - packages/design-system/**
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which image(s) to build and push (all, backend, web)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - backend
+          - web
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-commons-images
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            t="${INPUT_TARGET:-all}"
+            echo "backend=$([ "$t" = "all" ] || [ "$t" = "backend" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
+          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/backend/|projects/commons/web/src/(mcp-app|json-render|components/ui|lib)/|packages/design-system/|\.github/workflows/publish-commons-images\.yml)'; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "backend=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/web/|packages/design-system/|\.github/workflows/publish-commons-images\.yml)'; then
+            echo "web=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  backend:
+    needs: detect
+    if: needs.detect.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker logout >/dev/null 2>&1 || true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and smoke-check backend image
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          docker buildx build --load \
+            --cache-from=type=gha,scope=commons-backend \
+            --cache-to=type=gha,scope=commons-backend,mode=max \
+            -t "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" \
+            -t "ghcr.io/cozycommons/commons-backend:main" \
+            -f projects/commons/backend/Dockerfile .
+          docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" -ec \
+            'psql --version && python -c "import fastapi, httpx, arcade.routes, arcade.halo_rooms"'
+      - name: Push backend image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/cozycommons/commons-backend:sha-${short_sha}"
+          docker push "ghcr.io/cozycommons/commons-backend:main"
+          echo "Published ghcr.io/cozycommons/commons-backend:sha-${short_sha}" >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker logout >/dev/null 2>&1 || true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and smoke-check web image
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          docker buildx build --load \
+            --cache-from=type=gha,scope=commons-web \
+            --cache-to=type=gha,scope=commons-web,mode=max \
+            --build-arg VITE_API_URL=https://api.cozycommons.dev \
+            --build-arg VITE_SUPABASE_URL=https://dhjnrnhjghsulbevfhno.supabase.co \
+            --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG \
+            -t "ghcr.io/cozycommons/commons-web:sha-${short_sha}" \
+            -t "ghcr.io/cozycommons/commons-web:main" \
+            -f projects/commons/web/Dockerfile .
+          docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-web:sha-${short_sha}" -ec \
+            'test -f /usr/share/nginx/html/index.html && test -f /etc/nginx/templates/default.conf.template'
+      - name: Push web image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/cozycommons/commons-web:sha-${short_sha}"
+          docker push "ghcr.io/cozycommons/commons-web:main"
+          echo "Published ghcr.io/cozycommons/commons-web:sha-${short_sha}" >> "$GITHUB_STEP_SUMMARY"

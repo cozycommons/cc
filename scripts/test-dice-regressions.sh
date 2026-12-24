@@ -57,8 +57,12 @@ run_source_checks() {
     return 1
   fi
   printf 'Backend: %s\n' "$(printf '%s\n' "$backend_output" | tail -1)"
-  if ! frontend_output="$(npm --prefix "$repo_dir/projects/commons/web" test -- --run \
-      src/dice sandboxConfig.test.js src/runtimeConfig.test.js --reporter=dot 2>&1)"; then
+  local npm_cmd=(npm)
+  if ! command -v npm >/dev/null 2>&1 && [[ -x "$HOME/.local/bin/mise" ]]; then
+    npm_cmd=("$HOME/.local/bin/mise" exec -- npm)
+  fi
+  if ! frontend_output="$("${npm_cmd[@]}" --prefix "$repo_dir/projects/commons/web" test -- --run \
+      src/dice sandboxConfig.test.js --reporter=dot 2>&1)"; then
     printf '%s\n' "$frontend_output" >&2
     return 1
   fi

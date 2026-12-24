@@ -27,19 +27,23 @@ from .controls import GAME_ID
 from .package import Package
 
 BUCKET = "arcade-packages"
-MAX_UPLOAD = 100 * 1024 * 1024
+MAX_UPLOAD = 250 * 1024 * 1024
 SINGLE_OBJECT_LIMIT = 36 * 1024 * 1024
 CHUNK_SIZE = 24 * 1024 * 1024
-MAX_UPLOAD_PARTS = 8
+MAX_UPLOAD_PARTS = 12
 PARTS_PREFIX = "parts"
 CHUNK_FORMAT = "cozy-chunked-v1"
 GITHUB_FORMAT = "cozy-github-v1"
 AUTO_PRUNE_KEEP = 3
-MAX_UNPACKED = 260 * 1024 * 1024
+MAX_UNPACKED = 600 * 1024 * 1024
 FRAME_RATES = {0, 60, 100, 144, 240}
-GAME_KINDS = {"rstris", "flash", "wasm"}
+GAME_KINDS = {"rstris", "flash", "wasm", "web_bundle"}
 ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
-OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb")
+OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb", "web_root", "age_band")
+AGE_BANDS = ("toddler", "older")
+COMPRESSED_WEB_TYPES = frozenset({
+    "application/wasm", "text/javascript", "text/javascript; charset=utf-8", "application/javascript",
+})
 THUMB_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
@@ -56,11 +60,26 @@ logger = logging.getLogger(__name__)
 
 
 def precompress(bundle: Package) -> None:
-    """Write a .gz beside each runtime file so routes can send it compressed."""
+    """Write a .gz beside each runtime file and large web-bundle WASM/JS blob so routes can send them compressed."""
     for path in (bundle.root / "player").iterdir():
         if path.suffix in COMPRESSED_PLAYER and path.is_file():
             with path.open("rb") as source, gzip.GzipFile(path.with_name(path.name + ".gz"), "wb",
                                                          compresslevel=6, mtime=0) as target:
+                shutil.copyfileobj(source, target)
+    seen_blobs: set[str] = set()
+    for key, entry in bundle.manifest.get("assets", {}).items():
+        if not isinstance(key, str) or not key.startswith("web/") or not isinstance(entry, dict):
+            continue
+        if entry.get("content_type") not in COMPRESSED_WEB_TYPES:
+            continue
+        digest = entry.get("file", "")
+        if not digest or digest in seen_blobs:
+            continue
+        seen_blobs.add(digest)
+        blob = bundle.root / "files" / digest
+        gz_path = blob.with_name(blob.name + ".gz")
+        if blob.is_file() and not gz_path.exists():
+            with blob.open("rb") as source, gzip.GzipFile(gz_path, "wb", compresslevel=6, mtime=0) as target:
                 shutil.copyfileobj(source, target)
 
 
@@ -198,6 +217,8 @@ def check_games(bundle: Package) -> None:
             raise ValueError("Invalid game kind")
         if "aspect" in game and (not isinstance(game["aspect"], str) or not ASPECT_RATIO.fullmatch(game["aspect"])):
             raise ValueError("Invalid game aspect ratio")
+        if "age_band" in game and game["age_band"] not in AGE_BANDS:
+            raise ValueError("Invalid game age band")
         if "coop" in game and not isinstance(game["coop"], bool):
             raise ValueError("Invalid game coop flag")
         for text_key in ("description", "group", "controls_hint"):
@@ -208,6 +229,34 @@ def check_games(bundle: Package) -> None:
             thumb_asset = bundle.manifest["assets"].get(thumb_key) if isinstance(thumb_key, str) else None
             if not isinstance(thumb_asset, dict) or thumb_asset.get("content_type") not in THUMB_CONTENT_TYPES:
                 raise ValueError("Invalid game thumbnail asset")
+        if game.get("kind") == "web_bundle" or "web_root" in game:
+            if game.get("kind") != "web_bundle":
+                raise ValueError("web_root is only valid for web_bundle games")
+            expected_root = f"web/{game_id}/"
+            web_root = game.get("web_root")
+            if not isinstance(web_root, str) or web_root != expected_root:
+                raise ValueError("Invalid web_bundle root")
+            entry_key = game.get("entry")
+            if entry_key != expected_root + "index.html":
+                raise ValueError("web_bundle entry must be <web_root>index.html")
+            entry_asset = bundle.manifest["assets"].get(entry_key)
+            if not isinstance(entry_asset, dict) or not str(entry_asset.get("content_type", "")).startswith("text/html"):
+                raise ValueError("web_bundle entry must be an HTML asset")
+            for asset_key in bundle.manifest["assets"]:
+                if isinstance(asset_key, str) and asset_key.startswith(expected_root):
+                    rel = PurePosixPath(asset_key[len(expected_root):])
+                    if rel.is_absolute() or ".." in rel.parts or not rel.parts:
+                        raise ValueError("Invalid web_bundle asset path")
+
+
+def check_covers(bundle: Package) -> None:
+    covers = bundle.manifest.get("covers", {})
+    if not isinstance(covers, dict) or len(covers) > 32:
+        raise ValueError("Invalid game covers")
+    for game_id, key in covers.items():
+        asset = bundle.manifest["assets"].get(key) if isinstance(key, str) else None
+        if not GAME_ID.match(game_id) or not isinstance(asset, dict) or asset.get("content_type") not in THUMB_CONTENT_TYPES:
+            raise ValueError("Invalid game cover asset")
 
 
 def unpack(content: bytes, destination: Path) -> Package:
@@ -249,6 +298,7 @@ def unpack(content: bytes, destination: Path) -> Package:
     if not isinstance(manifest.get("assets"), dict):
         raise ValueError("Missing game assets")
     check_games(bundle)
+    check_covers(bundle)
     if not isinstance(manifest.get("wire_key"), str) or not 4 <= len(manifest["wire_key"].encode()) <= 56:
         raise ValueError("Invalid game compatibility key")
     if not (destination / "player/ruffle.js").is_file():
@@ -318,7 +368,13 @@ class PackageStore:
             if not entry.is_dir():
                 continue
             if entry.name.startswith("tmp-"):
-                shutil.rmtree(entry, ignore_errors=True)
+                # Another process may still be unpacking into a recent one.
+                try:
+                    abandoned = entry.stat().st_mtime < time.time() - 3600
+                except OSError:
+                    continue
+                if abandoned:
+                    shutil.rmtree(entry, ignore_errors=True)
             elif entry.name.startswith("v-") and DIGEST.fullmatch(entry.name[2:]):
                 try:
                     mtime = entry.stat().st_mtime
@@ -654,6 +710,11 @@ class PackageStore:
         if active:
             protected.add(active)
         protected |= self._protected_recipe_digests()
+        try:
+            from .shares import shared_web_shares
+            protected |= shared_web_shares(self.client).active_digests()
+        except Exception:
+            pass
 
         recent_rows = self.client.table("arcade_package_versions").select("digest,published_at") \
             .order("published_at", desc=True).limit(100).execute().data or []

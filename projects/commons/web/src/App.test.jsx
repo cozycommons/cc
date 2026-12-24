@@ -35,10 +35,10 @@ describe('top-level routes', () => {
 
     expect(await screen.findByRole('main')).toBeInTheDocument();
     expect(container).not.toBeEmptyDOMElement();
-    expect(await screen.findByRole('region', { name: 'Projects' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Dice beer die records and stats' })).toHaveAttribute('href', '/dice');
-    expect(screen.getByRole('link', { name: 'Open Crowdset concert videos' })).toHaveAttribute('href', '/crowdset');
-    expect(screen.getByRole('link', { name: 'Open Cozy Trips shared trip expenses' })).toHaveAttribute('href', '/trips');
+    expect(await screen.findByRole('region', { name: 'Play' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Open Dice:/ })).toHaveAttribute('href', '/dice');
+    expect(screen.getByRole('link', { name: /^Open Crowdset:/ })).toHaveAttribute('href', '/crowdset');
+    expect(screen.getByRole('link', { name: /^Open Trips:/ })).toHaveAttribute('href', '/trips');
   });
 
   it('shares Supabase with Cozy Trips and preserves direct trip links', async () => {
@@ -102,7 +102,7 @@ describe('top-level routes', () => {
     render(<App />);
 
     await waitFor(() => expect(window.location.pathname).toBe('/'));
-    expect(await screen.findByRole('region', { name: 'Projects' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Play' })).toBeInTheDocument();
   });
 
   it('serves Dice and initializes Supabase under /dice', async () => {

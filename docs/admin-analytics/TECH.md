@@ -69,7 +69,7 @@ marker advances to 83; the shell check now includes analytics files when
 calculating the latest version, matching the runner. Historical files remain
 unchanged. The attestation checks required analytics objects and identity column.
 
-`0111_analytics_route_usage.sql` adds three service-role-only tables with RLS:
+`0118_analytics_route_usage.sql` adds three service-role-only tables with RLS:
 `analytics_route_inventory`, `analytics_route_usage_daily` and
 `analytics_route_users_daily`. Writes go only through
 `analytics_register_routes(jsonb)` and `analytics_record_route_usage(jsonb, jsonb)`,

@@ -39,10 +39,10 @@ def database():
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute('CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY, raw_user_meta_data jsonb, created_at timestamptz, last_sign_in_at timestamptz, is_anonymous boolean)')
             conn.execute("INSERT INTO auth.users(id, raw_user_meta_data, is_anonymous) VALUES (%s, '{\"full_name\":\"Synthetic Named\"}', false), (%s, '{}', true)", (NAMED, ANONYMOUS))
-            conn.execute('CREATE TABLE public.dice_schema_migrations(version integer PRIMARY KEY); INSERT INTO public.dice_schema_migrations VALUES (111)')
+            conn.execute('CREATE TABLE public.dice_schema_migrations(version integer PRIMARY KEY); INSERT INTO public.dice_schema_migrations VALUES (118); GRANT SELECT ON public.dice_schema_migrations TO service_role')
             conn.execute("CREATE FUNCTION public.dice_release_readiness() RETURNS boolean LANGUAGE sql AS 'SELECT true'")
             conn.execute('GRANT USAGE ON SCHEMA public TO service_role')
-            for migration in ('0020_analytics_events.sql', '0035_analytics_events_context.sql', '0083_analytics_workspace.sql', '0111_analytics_route_usage.sql'):
+            for migration in ('0020_analytics_events.sql', '0035_analytics_events_context.sql', '0083_analytics_workspace.sql', '0118_analytics_route_usage.sql'):
                 conn.execute((MIGRATIONS / migration).read_text())
             conn.execute(sql.SQL('CREATE ROLE {} LOGIN IN ROLE commons_analytics_reader PASSWORD {}').format(sql.Identifier(reader_role), sql.Literal(password)))
         yield url, f'postgresql://{reader_role}:{password}@{HOST}/{database}'
@@ -90,7 +90,10 @@ def test_flushes_increment_and_reader_sees_usage_users_and_unused_routes(databas
         assert conn.execute('SELECT calls FROM public.analytics_route_usage_daily WHERE route = %s AND status_class = 2', ('/dice/me',)).fetchone() == (7,)
         assert conn.execute('SELECT count(*) FROM public.analytics_route_inventory').fetchone() == (3,)
         assert conn.execute('SELECT count(*) FROM public.analytics_route_users_daily WHERE day = %s', (EXPIRED,)).fetchone() == (0,)
+        conn.execute('SET ROLE service_role')
         assert conn.execute('SELECT public.analytics_route_usage_readiness()').fetchone() == (True,)
+        assert conn.execute('SELECT public.dice_release_readiness()').fetchone() == (True,)
+        conn.execute('RESET ROLE')
         queries = dict(conn.execute("SELECT title, sql FROM public.analytics_saved_queries WHERE title IN ('Route usage', 'Unused routes', 'Route users')").fetchall())
 
     start = datetime.combine(TODAY - timedelta(days=10), time(), timezone.utc)

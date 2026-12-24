@@ -68,3 +68,28 @@ it('binds the first gamepad button pressed after listening starts', async () => 
   expect(latest.pad).toEqual({left: 15});
   expect(screen.getByRole('button', {name: 'Gamepad button for Move left'})).toHaveTextContent('D-pad →');
 });
+
+it('offers Boxhead solo WASD and classic 2P presets when editing Boxhead controls', () => {
+  const bhActions = [
+    {id: 'up', name: 'Move up', game_key: 'ArrowUp'},
+    {id: 'down', name: 'Move down', game_key: 'ArrowDown'},
+    {id: 'left', name: 'Move left', game_key: 'ArrowLeft'},
+    {id: 'right', name: 'Move right', game_key: 'ArrowRight'},
+    {id: 'fire', name: 'Shoot / Use', game_key: 'Slash'},
+    {id: 'prev_weapon', name: 'Prev weapon', game_key: 'Comma'},
+    {id: 'next_weapon', name: 'Next weapon', game_key: 'Period'},
+  ];
+  function BoxheadHarness() {
+    const [binding, setBinding] = useState({keys: {}, pad: {}});
+    latest = binding;
+    return <Controls game="boxhead-2play" actions={bhActions} binding={binding} onChange={setBinding}/>;
+  }
+  render(<BoxheadHarness />);
+  fireEvent.click(screen.getByRole('button', {name: 'Solo · WASD + Space'}));
+  expect(latest.keys).toEqual({
+    up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD',
+    fire: 'Space', prev_weapon: 'KeyQ', next_weapon: 'KeyE',
+  });
+  fireEvent.click(screen.getByRole('button', {name: 'Classic 2P (Arrows)'}));
+  expect(latest.keys).toEqual({});
+});

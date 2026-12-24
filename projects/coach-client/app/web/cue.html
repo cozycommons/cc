@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sticky note · Tape</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; --bg: #0b0e14; --panel: #131924; --line: #283347; --text: #f1f5fb; --muted: #98a4b8; --accent: #69dcb1; --warn: #f9ce79; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: radial-gradient(circle at 50% 25%, #162133, var(--bg) 72%); color: var(--text); font: 14px/1.4 Inter, system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; padding: clamp(14px, 3vw, 28px); gap: 14px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: #101622; font: 700 11px/1.2 Inter, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .pill.practice { border-color: #69dcb180; color: var(--accent); background: #102522; }
+  .pill.compete { border-color: #83e6f580; color: #83e6f5; background: #112230; }
+  .pill.warn { border-color: #f9ce7999; color: var(--warn); background: #2a2210; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  select, button, a.btn { min-height: 36px; padding: 0 11px; border: 1px solid #354259; border-radius: 7px; background: #131a26; color: var(--text); font: 600 12px/1 Inter, sans-serif; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover, a.btn:hover, select:hover { border-color: var(--accent); }
+  button[aria-pressed="true"] { background: #152b27; border-color: var(--accent); color: #b9fae0; }
+  main { display: grid; place-items: center; text-align: center; padding: 12px; }
+  .note { max-width: 780px; width: 100%; border: 1px solid #314059; border-top: 3px solid var(--accent); border-radius: 16px; background: linear-gradient(160deg, #182234 0%, var(--panel) 55%); padding: clamp(24px, 5vw, 52px); box-shadow: 0 20px 50px #0006; transition: box-shadow .25s ease, border-color .25s ease; }
+  .note.pulse { border-color: #8cf0eb; box-shadow: 0 0 0 3px #69dcb155, 0 20px 50px #0006; }
+  .eyebrow { font: 700 11px/1.2 Inter, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+  h1 { margin: 0; font: 700 clamp(32px, 6.2vw, 68px)/1.04 "Space Grotesk", sans-serif; letter-spacing: -.04em; text-wrap: balance; }
+  .sub { margin: 16px 0 0; color: var(--muted); font-size: 13px; }
+  .pb-mini { margin: 20px 0 0; padding-top: 16px; border-top: 1px solid #263348; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; text-align: left; }
+  @media (max-width: 620px) { .pb-mini { grid-template-columns: 1fr; } }
+  .pb-side { padding: 10px 12px; border-radius: 9px; background: #0e141f; border: 1px solid #243146; }
+  .pb-side strong { display: block; font: 700 10.5px/1.2 Inter, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+  .pb-side.def strong { color: #83e6f5; }
+  .pb-side p { margin: 0; font-size: 12.5px; line-height: 1.4; color: #d8e2f0; }
+  .edit-row { display: flex; gap: 8px; justify-content: center; margin-top: 18px; }
+  .edit-row input { width: min(420px, 100%); min-height: 38px; padding: 0 12px; border: 1px solid #384660; border-radius: 7px; background: #0d121b; color: var(--text); font: 500 13px Inter, sans-serif; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="controls">
+    <span class="pill practice" id="mode-pill">Practice</span>
+    <span class="pill" id="load-pill">0/3 games today</span>
+    <span class="pill" id="sleep-pill" hidden></span>
+  </div>
+  <div class="controls">
+    <select id="map-select" aria-label="Map"></select>
+    <button type="button" id="chime-btn" aria-pressed="false" title="Play a soft reminder chime every 100 seconds">Round chime: off</button>
+    <a class="btn" href="/before-queue">Before you queue</a>
+  </div>
+</header>
+<main>
+  <section class="note" id="note">
+    <p class="eyebrow" id="cue-label">One cue this game</p>
+    <h1 id="cue-text">Loading cue...</h1>
+    <p class="sub" id="cue-sub">Keep this window on a second screen so you remember your cue during buy phase.</p>
+    <div class="pb-mini" id="pb-mini" hidden>
+      <div class="pb-side att"><strong id="pb-att-lbl">Attack default</strong><p id="pb-att"></p></div>
+      <div class="pb-side def"><strong id="pb-def-lbl">Defense default</strong><p id="pb-def"></p></div>
+    </div>
+    <form class="edit-row" id="cue-form" hidden>
+      <input id="cue-input" maxlength="80" placeholder="Custom cue (leave empty for default)" aria-label="Custom cue">
+      <button type="submit">Save</button>
+      <button type="button" id="cue-reset">Reset</button>
+    </form>
+  </section>
+</main>
+<footer>
+  <span id="status">Auto-refreshes every 60 seconds.</span>
+  <button type="button" id="edit-toggle">Edit cue</button>
+</footer>
+<script>
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+let currentMap = params.get("map") || "";
+let defaultCue = "";
+let chimeTimer = 0;
+let audioCtx = null;
+
+function playChime() {
+  const note = $("#note");
+  note.classList.add("pulse");
+  setTimeout(() => note.classList.remove("pulse"), 600);
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(660, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.06, audioCtx.currentTime + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.3);
+    const pb = d.playbook;
+    const pbBox = $("#pb-mini");
+    if (pb && pb.attack && pb.defense) {
+      $("#pb-att-lbl").textContent = `${pb.agent} · Attack`;
+      $("#pb-def-lbl").textContent = `${pb.agent} · Defense`;
+      $("#pb-att").textContent = pb.attack;
+      $("#pb-def").textContent = pb.defense;
+      pbBox.hidden = false;
+    } else {
+      pbBox.hidden = true;
+    }
+  } catch {}
+}
+
+function setChime(on) {
+  const btn = $("#chime-btn");
+  btn.setAttribute("aria-pressed", String(on));
+  btn.textContent = on ? "Round chime: on" : "Round chime: off";
+  clearInterval(chimeTimer);
+  chimeTimer = 0;
+  if (on) {
+    playChime();
+    chimeTimer = setInterval(playChime, 100_000);
+  }
+}
+
+$("#chime-btn").onclick = () => {
+  const on = $("#chime-btn").getAttribute("aria-pressed") !== "true";
+  setChime(on);
+};
+
+$("#edit-toggle").onclick = () => {
+  const form = $("#cue-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) $("#cue-input").focus();
+};
+
+$("#cue-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const val = $("#cue-input").value.trim();
+  await fetch("/api/readiness", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({cue: val || null}),
+  });
+  $("#cue-form").hidden = true;
+  await load();
+};
+
+$("#cue-reset").onclick = async () => {
+  $("#cue-input").value = "";
+  await fetch("/api/readiness", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({cue: null}),
+  });
+  $("#cue-form").hidden = true;
+  await load();
+};
+
+async function load() {
+  try {
+    const res = await fetch("/api/cue?" + new URLSearchParams({map: currentMap}));
+    if (!res.ok) throw Error(res.status);
+    const d = await res.json();
+    defaultCue = d.default_cue || "";
+    $("#cue-text").textContent = d.cue || defaultCue;
+    $("#cue-label").textContent = d.map ? `${d.map} · ${d.card_title || "One cue this game"}` : (d.card_title || "One cue this game");
+    $("#cue-input").placeholder = defaultCue || "Custom cue";
+    const modePill = $("#mode-pill");
+    const isPractice = d.mode !== "compete";
+    modePill.textContent = isPractice ? "Practice mode" : "Compete mode";
+    modePill.className = "pill " + (isPractice ? "practice" : "compete");
+    const st = d.session_today || {games_today: 0, cap: 3};
+    const loadPill = $("#load-pill");
+    loadPill.textContent = `${st.games_today}/${st.cap} ranked games today`;
+    loadPill.className = "pill" + (isPractice && st.games_today >= st.cap ? " warn" : "");
+    const sleepPill = $("#sleep-pill");
+    if (d.sleep) {
+      sleepPill.hidden = false;
+      sleepPill.textContent = "Sleep: " + d.sleep;
+      sleepPill.className = "pill" + (d.sleep === "tired" ? " warn" : "");
+    } else {
+      sleepPill.hidden = true;
+    }
+    const sel = $("#map-select");
+    const maps = d.maps || [];
+    if (maps.length && sel.options.length !== maps.length) {
+      sel.replaceChildren(...maps.map(m => {
+        const opt = document.createElement("option");
+        opt.value = m;
+        opt.textContent = m;
+        return opt;
+      }));
+    }
+    if (d.map) {
+      currentMap = d.map;
+      sel.value = d.map;
+    }
+    sel.hidden = !maps.length;
+    if (isPractice && st.games_today >= st.cap) {
+      $("#cue-sub").textContent = "You reached your 3-game practice cap today. Switch to Compete mode or rest before queueing again.";
+    } else if (d.sleep === "tired") {
+      $("#cue-sub").textContent = "You logged tired sleep today, so keep the session short or warm up without forcing rank.";
+    } else {
+      $("#cue-sub").textContent = "Keep this window on a second screen so you remember your cue during buy phase.";
+    }
+    const pb = d.playbook;
+    const pbBox = $("#pb-mini");
+    if (pb && pb.attack && pb.defense) {
+      $("#pb-att-lbl").textContent = `${pb.agent} · Attack`;
+      $("#pb-def-lbl").textContent = `${pb.agent} · Defense`;
+      $("#pb-att").textContent = pb.attack;
+      $("#pb-def").textContent = pb.defense;
+      pbBox.hidden = false;
+    } else {
+      pbBox.hidden = true;
+    }
+  } catch {
+    $("#status").textContent = "Could not refresh cue right now.";
+  }
+}
+
+$("#map-select").onchange = (e) => {
+  currentMap = e.target.value;
+  const u = new URL(location.href);
+  u.searchParams.set("map", currentMap);
+  history.replaceState(null, "", u);
+  load();
+};
+
+load();
+setInterval(load, 60_000);
+</script>
+</body>
+</html>

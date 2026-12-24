@@ -1,16 +1,24 @@
 import { DEFAULT_WEEKLY_SET_TARGETS } from './store';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  calendarActivityRange,
   getExerciseLibrary,
   getCalendarMonth,
   getWeeklySummary,
   listActivityLog,
+  peekActivityLog,
+  peekCalendarMonth,
+  peekExerciseLibrary,
+  peekWeeklySummary,
+  prefetchCalendarMonth,
   logLift,
   updateLiftActivity,
   logMuayThai,
   logRun,
   deleteActivity,
 } from './api';
+import { sundayWeekStart } from './queryCache';
+import { useWorkoutQuery } from './useWorkoutQuery';
 import { ChevronDown, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import {
   AlertDialog,
@@ -147,22 +155,6 @@ function getFirstDayOfWeek(year, month) {
 function toIsoDate(year, monthIndex, day) {
   return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
-function calendarMonthKey(year, monthIndex) {
-  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
-}
-function toSundayWeekStartIso(year, monthIndex, day) {
-  const localDate = new Date(year, monthIndex, day);
-  const weekStart = new Date(localDate);
-  weekStart.setDate(localDate.getDate() - localDate.getDay());
-  return toIsoDate(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate());
-}
-function getMonthDateRangeIso(year, monthIndex) {
-  return {
-    startDate: toIsoDate(year, monthIndex, 1),
-    endDate: toIsoDate(year, monthIndex, getDaysInMonth(year, monthIndex)),
-  };
-}
-
 function normalizeActivityType(activityType) {
   if (activityType === 'muay_thai') return 'mt';
   return activityType;
@@ -495,6 +487,30 @@ function LogInput({ label, onValueChange, ...props }) {
   );
 }
 
+function useAdjacentMonthPrefetch(year, month, enabled) {
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function prefetch() {
+      for (const delta of [-1, 1]) {
+        if (signal.aborted) return;
+        const adjacent = new Date(year, month + delta, 1);
+        await prefetchCalendarMonth(adjacent.getFullYear(), adjacent.getMonth() + 1, { signal, isBackground: true });
+      }
+    }
+
+    const idle = typeof window.requestIdleCallback === 'function';
+    const id = idle ? window.requestIdleCallback(prefetch, { timeout: 1500 }) : window.setTimeout(prefetch, 350);
+    return () => {
+      controller.abort();
+      if (idle) window.cancelIdleCallback(id);
+      else window.clearTimeout(id);
+    };
+  }, [year, month, enabled]);
+}
+
 export default function Calendar() {
   const today = useMemo(() => new Date(), []);
   const [viewYear, setViewYear] = useState(today.getFullYear());
@@ -507,166 +523,77 @@ export default function Calendar() {
   const [editingLift, setEditingLift] = useState(null);
   const [liftDate, setLiftDate] = useState('');
   const liftFormRef = useRef(null);
-  const [exerciseLibrary, setExerciseLibrary] = useState([]);
-  const [loadingExerciseLibrary, setLoadingExerciseLibrary] = useState(false);
   const [mtDuration, setMtDuration] = useState('');
   const [mtType, setMtType] = useState('technical');
   const [runDistance, setRunDistance] = useState('');
   const [runDuration, setRunDuration] = useState('');
-  const [refresh, setRefresh] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteError, setDeleteError] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const deleteTriggerRef = useRef(null);
   const selectedDayRef = useRef(null);
   const deletedRef = useRef(false);
-  const [monthActivitiesByKey, setMonthActivitiesByKey] = useState({});
-  const [activityLog, setActivityLog] = useState(null);
-  const [weeklyMuscleGroups, setWeeklyMuscleGroups] = useState([]);
-  const [loadingMonth, setLoadingMonth] = useState(false);
   const [savingLog, setSavingLog] = useState(false);
-  const [calendarError, setCalendarError] = useState(null);
-  const [detailsError, setDetailsError] = useState(null);
-  const [weeklyError, setWeeklyError] = useState(null);
   const [logError, setLogError] = useState(null);
-  const prevWeeklyReferenceDateRef = useRef(null);
-  const loadedDetailsRef = useRef(null);
-  const currentMonthKey = useMemo(() => calendarMonthKey(viewYear, viewMonth), [viewYear, viewMonth]);
-  const monthActivitiesByDay = useMemo(
-    () => monthActivitiesByKey[currentMonthKey] || {},
-    [currentMonthKey, monthActivitiesByKey],
-  );
+  const range = useMemo(() => calendarActivityRange(viewYear, viewMonth + 1), [viewYear, viewMonth]);
+  const peekMonthlyLog = useCallback(() => peekActivityLog(range), [range]);
+  const loadMonthlyLog = useCallback(options => listActivityLog({ ...range, ...options }), [range]);
+  const monthlyLog = useWorkoutQuery(peekMonthlyLog, loadMonthlyLog);
+  const peekMonth = useCallback(() => peekCalendarMonth(viewYear, viewMonth + 1), [viewYear, viewMonth]);
+  const loadMonth = useCallback(options => getCalendarMonth(viewYear, viewMonth + 1, options), [viewYear, viewMonth]);
+  const monthMarkers = useWorkoutQuery(peekMonth, loadMonth, {
+    enabled: Boolean(monthlyLog.error && monthlyLog.data === undefined),
+  });
+  const hasFullMonthlyLog = Array.isArray(monthlyLog.data);
+  const monthlyReady = hasFullMonthlyLog || Boolean(monthMarkers.data);
+  useAdjacentMonthPrefetch(viewYear, viewMonth, monthlyReady);
+
+  const weeklyReferenceDate = useMemo(() => {
+    const fallbackDay = selectedDay || (viewYear === today.getFullYear() && viewMonth === today.getMonth() ? today.getDate() : 1);
+    return sundayWeekStart(toIsoDate(viewYear, viewMonth, fallbackDay));
+  }, [selectedDay, today, viewMonth, viewYear]);
+  const peekWeek = useCallback(() => peekWeeklySummary(weeklyReferenceDate), [weeklyReferenceDate]);
+  const loadWeek = useCallback(options => getWeeklySummary(weeklyReferenceDate, options), [weeklyReferenceDate]);
+  const weekly = useWorkoutQuery(peekWeek, loadWeek);
+
+  const library = useWorkoutQuery(peekExerciseLibrary, getExerciseLibrary, { enabled: logForm === 'lift' });
   const exerciseOptions = useMemo(() => (
-    (exerciseLibrary || [])
+    (library.data || [])
       .map((exercise) => ({
         id: String(exercise?.id || ''),
         name: String(exercise?.name || exercise?.id || ''),
       }))
       .filter((exercise) => exercise.id && exercise.name)
       .sort((a, b) => a.name.localeCompare(b.name))
-  ), [exerciseLibrary]);
+  ), [library.data]);
+  const loadingExerciseLibrary = library.loading;
+  const detailsError = monthlyLog.data === undefined ? monthlyLog.error?.message : null;
+  const calendarError = !monthlyReady ? monthMarkers.error?.message : null;
+  const weeklyError = weekly.data === undefined ? weekly.error?.message : null;
+  const loadingMonth = !monthlyReady && (monthlyLog.loading || monthMarkers.loading);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadMonthData() {
-      setLoadingMonth(true);
-      setCalendarError(null);
-      try {
-        const monthResponse = await getCalendarMonth(viewYear, viewMonth + 1);
-        if (cancelled) return;
-
-        const byDay = {};
-        for (const day of monthResponse?.days || []) {
-          const dateKey = String(day?.date || '');
-          const dayNumber = Number(dateKey.split('-')[2]);
-          if (!dayNumber) continue;
-          const mappedActivities = (day.activities || []).map((activityType, index) => ({
-            id: `${dateKey}-${activityType}-${index}`,
-            type: normalizeActivityType(activityType),
-            date: dateKey,
-          }));
-          if (mappedActivities.length) {
-            byDay[dayNumber] = mappedActivities;
-          }
-        }
-        setMonthActivitiesByKey((prev) => ({ ...prev, [currentMonthKey]: byDay }));
-      } catch (error) {
-        if (cancelled) return;
-        setCalendarError(error?.message || 'Failed to load calendar data.');
-        setMonthActivitiesByKey((prev) => ({ ...prev, [currentMonthKey]: {} }));
-      } finally {
-        if (!cancelled) setLoadingMonth(false);
+  const activitiesByDate = useMemo(() => {
+    const days = new Map();
+    for (const row of monthlyLog.data || []) {
+      if (!days.has(row.date)) days.set(row.date, []);
+      days.get(row.date).push(toUiActivity(row));
+    }
+    return days;
+  }, [monthlyLog.data]);
+  const monthActivitiesByDay = useMemo(() => {
+    const days = {};
+    if (hasFullMonthlyLog) {
+      for (const [date, activities] of activitiesByDate) {
+        days[Number(date.slice(-2))] = activities;
       }
+      return days;
     }
-
-    loadMonthData();
-    return () => {
-      cancelled = true;
-    };
-  }, [currentMonthKey, refresh, viewMonth, viewYear]);
-
-  const hasSelectedDay = selectedDay !== null;
-
-  useEffect(() => {
-    const loaded = loadedDetailsRef.current;
-    if (loaded?.key === currentMonthKey && loaded.refresh === refresh) return;
-    let cancelled = false;
-    setDetailsError(null);
-
-    async function loadActivityDetails() {
-      const { startDate, endDate } = getMonthDateRangeIso(viewYear, viewMonth);
-      try {
-        const response = await listActivityLog({
-          startDate,
-          endDate,
-          limit: null,
-          forceRefresh: refresh !== (loaded?.refresh ?? 0),
-        });
-        if (cancelled) return;
-        loadedDetailsRef.current = { key: currentMonthKey, refresh };
-        setActivityLog({ key: currentMonthKey, entries: (response || []).map(toUiActivity) });
-      } catch (error) {
-        if (cancelled) return;
-        setDetailsError(error?.message || 'Failed to load activity details.');
-      }
+    for (const { date, activities } of monthMarkers.data?.days || []) {
+      days[Number(date.slice(-2))] = activities.map(type => ({ type: normalizeActivityType(type) }));
     }
-
-    if (hasSelectedDay) {
-      void loadActivityDetails();
-      return () => { cancelled = true; };
-    }
-
-    if ('requestIdleCallback' in window) {
-      const id = window.requestIdleCallback(loadActivityDetails, { timeout: 1200 });
-      return () => {
-        cancelled = true;
-        window.cancelIdleCallback(id);
-      };
-    }
-
-    const id = window.setTimeout(loadActivityDetails, 250);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(id);
-    };
-  }, [currentMonthKey, hasSelectedDay, refresh, viewMonth, viewYear]);
-
-  const weeklyReferenceDate = useMemo(() => {
-    const fallbackDay = selectedDay || (viewYear === today.getFullYear() && viewMonth === today.getMonth() ? today.getDate() : 1);
-    return toSundayWeekStartIso(viewYear, viewMonth, fallbackDay);
-  }, [selectedDay, today, viewMonth, viewYear]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const weekChanged = prevWeeklyReferenceDateRef.current !== weeklyReferenceDate;
-    prevWeeklyReferenceDateRef.current = weeklyReferenceDate;
-
-    async function loadWeeklyData() {
-      // Clear immediately only when week actually changes.
-      if (weekChanged) setWeeklyMuscleGroups([]);
-      setWeeklyError(null);
-      try {
-        const response = await getWeeklySummary(weeklyReferenceDate, { forceRefresh: refresh > 0 });
-        if (cancelled) return;
-        setWeeklyMuscleGroups(response?.muscle_groups || []);
-      } catch (error) {
-        if (cancelled) return;
-        setWeeklyError(error?.message || 'Failed to load weekly summary.');
-        setWeeklyMuscleGroups([]);
-      }
-    }
-
-    loadWeeklyData();
-    return () => {
-      cancelled = true;
-    };
-  }, [weeklyReferenceDate, refresh]);
-
-  const selectedDateKey = useMemo(
-    () => (selectedDay ? toIsoDate(viewYear, viewMonth, selectedDay) : null),
-    [selectedDay, viewYear, viewMonth]
-  );
+    return days;
+  }, [activitiesByDate, hasFullMonthlyLog, monthMarkers.data]);
+  const selectedDateKey = selectedDay ? toIsoDate(viewYear, viewMonth, selectedDay) : null;
 
   const daysInMonth = getDaysInMonth(viewYear, viewMonth);
   const firstDay = getFirstDayOfWeek(viewYear, viewMonth);
@@ -676,10 +603,8 @@ export default function Calendar() {
   for (let i = 0; i < firstDay; i += 1) cells.push(null);
   for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
 
-  const hasActivityDetails = activityLog?.key === currentMonthKey;
-  const selectedActivities = hasActivityDetails
-    ? activityLog.entries.filter((item) => item.date === selectedDateKey)
-    : [];
+  const hasActivityDetails = monthlyLog.data !== undefined;
+  const selectedActivities = activitiesByDate.get(selectedDateKey) ?? [];
 
   const requestDelete = (item, trigger) => {
     deleteTriggerRef.current = trigger;
@@ -693,45 +618,19 @@ export default function Calendar() {
     setDeleting(true);
     setDeleteError(null);
     try {
-      await deleteActivity(deleteTarget.id);
+      await deleteActivity(deleteTarget.id, deleteTarget);
       deletedRef.current = true;
       setDeleteTarget(null);
-      setActivityLog((previous) => previous && ({
-        ...previous,
-        entries: previous.entries.filter((item) => item.id !== deleteTarget.id),
-      }));
       if (editingLift?.id === deleteTarget.id) {
         resetLiftForm();
         setLogForm(null);
       }
-      setRefresh((previous) => previous + 1);
     } catch (error) {
       setDeleteError(error?.message || 'Could not delete activity. Try again.');
     } finally {
       setDeleting(false);
     }
   };
-
-  useEffect(() => {
-    if (logForm !== 'lift' || exerciseLibrary.length) return;
-    let cancelled = false;
-    setLoadingExerciseLibrary(true);
-    getExerciseLibrary()
-      .then((response) => {
-        if (cancelled) return;
-        setExerciseLibrary(Array.isArray(response) ? response : []);
-      })
-      .catch((error) => {
-        if (cancelled) return;
-        setLogError(error?.message || 'Failed to load exercises.');
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingExerciseLibrary(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [exerciseLibrary.length, logForm]);
 
   const handleSaveMuayThai = useCallback(async () => {
     const duration = toPositiveInteger(mtDuration);
@@ -755,7 +654,6 @@ export default function Calendar() {
       setMtDuration('');
       setMtType('technical');
       setLogForm(null);
-      setRefresh((r) => r + 1);
     } catch (error) {
       setLogError(error?.message || 'Failed to save Muay Thai log.');
     } finally {
@@ -787,7 +685,6 @@ export default function Calendar() {
       setRunDistance('');
       setRunDuration('');
       setLogForm(null);
-      setRefresh((r) => r + 1);
     } catch (error) {
       setLogError(error?.message || 'Failed to save run log.');
     } finally {
@@ -953,7 +850,7 @@ export default function Calendar() {
           duration_minutes: duration,
           completed_sets: completedSets,
           note: liftNote,
-        });
+        }, { date: editingLift.date, activity_type: 'lift' });
       } else {
         await logLift({
           date,
@@ -965,7 +862,6 @@ export default function Calendar() {
       }
       resetLiftForm();
       setLogForm(null);
-      setRefresh((r) => r + 1);
     } catch (error) {
       setLogError(error?.message || 'Failed to save lift log.');
     } finally {
@@ -1137,7 +1033,7 @@ export default function Calendar() {
                     <Plus size={16} aria-hidden="true" /> Add exercise
                   </Button>
                 </fieldset>
-                {logError && <StatusMessage tone="danger">{logError}</StatusMessage>}
+                {(logError || (!library.data && library.error)) && <StatusMessage tone="danger">{logError || library.error?.message}</StatusMessage>}
                 <Button type="submit" disabled={savingLog}>
                   {savingLog ? 'Saving…' : editingLift ? 'Update lift' : 'Save lift'}
                 </Button>
@@ -1181,7 +1077,7 @@ export default function Calendar() {
         </div>
 
         <section className="grid min-w-0 gap-2 md:col-start-1 md:row-start-2">
-          <WeeklyMuscleCoverage weeklyMuscleGroups={weeklyMuscleGroups} />
+          <WeeklyMuscleCoverage weeklyMuscleGroups={weekly.data?.muscle_groups} />
           {weeklyError && <StatusMessage tone="danger">Could not load weekly volume. {weeklyError}</StatusMessage>}
         </section>
       </div>

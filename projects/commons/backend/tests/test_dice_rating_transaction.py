@@ -208,17 +208,6 @@ rollback;
 
 
 def test_canonical_rating_commit_rechecks_source_after_waiting_for_writer():
-    migration = subprocess.run(
-        [
-            "psql", DB_URL, "--no-psqlrc", "--set", "ON_ERROR_STOP=1",
-            "--single-transaction", "--file", str(CANONICAL_MIGRATION),
-        ],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert migration.returncode == 0, migration.stdout + migration.stderr
     captured = subprocess.run(
         [
             "psql", DB_URL, "--no-psqlrc", "--tuples-only", "--no-align",
@@ -248,15 +237,20 @@ select jsonb_build_object(
         stderr=subprocess.PIPE,
         text=True,
     )
-    assert writer.stdin is not None
+    assert writer.stdin is not None and writer.stdout is not None
     writer.stdin.write(f"""
 begin;
 update public.dice_games set ranked = not ranked where id = '{game['id']}'::uuid;
+\\echo LOCKED
 select pg_sleep(1);
 commit;
 """)
     writer.stdin.close()
-    time.sleep(0.2)
+    while True:
+        line = writer.stdout.readline()
+        if not line or line.strip() == "LOCKED":
+            break
+    assert line.strip() == "LOCKED", writer.stderr.read() if writer.stderr else "writer did not acquire lock"
 
     def json_arg(value):
         return "$payload$" + json.dumps(value, separators=(",", ":")) + "$payload$::jsonb"

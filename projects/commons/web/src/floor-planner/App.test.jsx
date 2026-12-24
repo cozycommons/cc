@@ -9,6 +9,10 @@ let editorState;
 const user = { id: 'person-1', email: 'person@example.test' };
 const supabase = {};
 const signIn = vi.fn();
+vi.mock('../components/commonsIdentity.js', () => ({
+  useCommonsIdentity: () => ({ status: 'signed-in', user, profile: { user_id: user.id, display_name: 'Person', email: user.email } }),
+  signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
+}));
 vi.mock('./ScanPanel', () => ({ default: () => <section aria-label="Attached scan" /> }));
 vi.mock('./useFloorPlanDocument', () => ({
   usePlannerAuth: () => ({ supabase, user, loading: false, signIn }),
@@ -87,6 +91,14 @@ describe('FloorPlannerApp', () => {
     expect(screen.getByRole('button', { name: 'Recover local draft' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reload latest' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Wall' })).toBeEnabled();
+  });
+
+  it.each(['saved', 'access-error'])('offers the shared account menu when the plan is %s', (status) => {
+    editorState = { ...editorState, status };
+    renderEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Account: Person' }));
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
 
   it('shows view-only canvas controls without owner sharing for public plans', () => {

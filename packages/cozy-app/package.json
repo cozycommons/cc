@@ -8,6 +8,8 @@
     "./http": "./src/http.ts",
     "./worker": "./src/worker.ts",
     "./client": "./src/client.ts",
+    "./release": "./src/release.ts",
+    "./blobs": "./src/blobs.ts",
     "./testing": "./src/testing.mjs"
   }
 }

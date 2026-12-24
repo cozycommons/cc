@@ -22,13 +22,14 @@ Scopes are exactly the two reads the tracker needs:
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 import os
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from connector_auth import explicit_mock_enabled
+from connector_auth import explicit_mock_enabled, pkce_challenge
 from . import fixtures
 
 API_BASE = "https://api.spotify.com/v1"
@@ -100,11 +101,14 @@ class SpotifyClient:
             raise SpotifyError(f"Spotify request failed: {type(e).__name__}")
 
     # -- OAuth ----------------------------------------------------------
-    def authorize_url(self, redirect_uri: str, state: str) -> str:
+    def authorize_url(self, redirect_uri: str, state: str, code_challenge: str) -> str:
         query = urllib.parse.urlencode(
             {
                 "client_id": self._client_id,
+                "code_challenge_method": "S256",
+                "code_challenge": code_challenge,
                 "response_type": "code",
+                "show_dialog": "true",
                 "redirect_uri": redirect_uri,
                 "scope": SCOPES,
                 "state": state,
@@ -112,7 +116,7 @@ class SpotifyClient:
         )
         return f"{ACCOUNTS_BASE}/authorize?{query}"
 
-    def exchange_code(self, code: str, redirect_uri: str) -> dict:
+    def exchange_code(self, code: str, redirect_uri: str, code_verifier: str) -> dict:
         return self._request(
             "POST",
             f"{ACCOUNTS_BASE}/api/token",
@@ -120,6 +124,7 @@ class SpotifyClient:
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri,
+                "code_verifier": code_verifier,
             },
         )
 
@@ -173,15 +178,15 @@ class MockSpotifyClient:
     ACCESS_TOKEN = "mock-access-token"
     REFRESH_TOKEN = "mock-refresh-token"
 
-    def authorize_url(self, redirect_uri: str, state: str) -> str:
+    def authorize_url(self, redirect_uri: str, state: str, code_challenge: str) -> str:
         query = urllib.parse.urlencode(
-            {"redirect_uri": redirect_uri, "state": state, "code": "mock-code"}
+            {"redirect_uri": redirect_uri, "state": state, "code": f"mock-code.{code_challenge}"}
         )
         return f"{redirect_uri}?{query}" if "?" not in redirect_uri else f"{redirect_uri}&{query}"
 
-    def exchange_code(self, code: str, redirect_uri: str) -> dict:
-        if not code:
-            raise SpotifyAuthError("missing authorization code")
+    def exchange_code(self, code: str, redirect_uri: str, code_verifier: str) -> dict:
+        if not hmac.compare_digest(code.encode(), f"mock-code.{pkce_challenge(code_verifier)}".encode()):
+            raise SpotifyAuthError("authorization code does not match the verifier")
         return {
             "access_token": self.ACCESS_TOKEN,
             "refresh_token": self.REFRESH_TOKEN,

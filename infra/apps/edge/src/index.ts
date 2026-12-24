@@ -148,7 +148,10 @@ function filterSetCookie(cookie: string, host: string): string | null {
   return kept.join(";");
 }
 
-function appResponse(response: Response, host: string, cacheablePublic: boolean) {
+const immutableBlobPath = /^\/api\/blobs\/(?:app|me)\/[0-9a-f]{64}$/;
+const immutableBlobCache = "private, max-age=31536000, immutable";
+
+function appResponse(response: Response, host: string, cacheablePublic: boolean, pathname: string) {
   const cookies = response.headers.getSetCookie();
   const appCookies: string[] = [];
   let cookiesChanged = false;
@@ -179,7 +182,13 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean)
       outgoing.headers.set("Vary", [...vary.values()].join(", "));
     }
   } else {
-    outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
+    const keepImmutableBlob =
+      immutableBlobPath.test(pathname) &&
+      (response.status === 200 || response.status === 206) &&
+      response.headers.get("Cache-Control") === immutableBlobCache;
+    if (!keepImmutableBlob) {
+      outgoing.headers.set("Cache-Control", privateCache["Cache-Control"]);
+    }
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
     outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
@@ -238,7 +247,7 @@ export default {
           if (!service || typeof service === "string") return unavailable();
           const response = await service.fetch(forwarded);
           const cacheablePublic = decision.public_route && decision.user_id === null;
-          return appResponse(response, host, cacheablePublic);
+          return appResponse(response, host, cacheablePublic, url.pathname);
         }
       }
     } catch {

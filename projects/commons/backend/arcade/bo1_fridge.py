@@ -1,0 +1,695 @@
+"""Owner-scoped Cozy Fridge chunk-aware Range streaming for Black Ops 1 (WebGPU + Native).
+
+Zero copyrighted assets are stored in Git or shared across members. Each player
+freezes their own extracted Xbox 360 Black Ops 1 tree (`bo1-fridge-index.json` +
+8 MiB chunked members) into their own Cozy Fridge library (`app='arcade'`,
+label `bo1-360` / `bo1` / `bo1-*`).
+
+When launching either:
+  - Browser WebGPU (`bo1zm.wasm` / `bo1mp.wasm` via `HttpRangeDevice`), or
+  - Local Native (`cozy_bo1.py` thin client syncing `game/` + `update/`),
+
+this module maps logical file paths (`game/images.pak`, `game/zombie_theater.ff`,
+`update/default.xexp`, `bin/web/bo1zm.wasm`) + HTTP `Range` offsets onto ONLY the
+exact 8 MiB Fridge chunk(s) covering the requested byte window.
+"""
+from __future__ import annotations
+
+import base64
+from collections.abc import Callable
+from functools import wraps
+import hashlib
+import hmac
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import threading
+import time
+from typing import Any, Iterator, Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from postgrest.exceptions import APIError
+from pydantic import BaseModel, ConfigDict, Field
+
+from commons_account.routes import bearer, current_user, current_user_live
+from fridge import cache as fridge_cache
+from fridge import routes as fridge_routes
+from fridge.store import Store as FridgeStore
+from fridge.store import StoreRefusal
+
+from .fridge_maps import (
+    ARCADE_APP_SLUG,
+    _fridge_store,
+    _published_sort_key,
+    _refusal_response,
+    hot_cache_row,
+    state_ttl_cache,
+)
+
+logger = logging.getLogger(__name__)
+
+BO1_FRIDGE_TOKEN_PREFIX = "bo1f."
+BO1_FRIDGE_TOKEN_PURPOSE = "bo1-fridge-thaw"
+BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 2 * 3600
+BO1_FRIDGE_TOKEN_TTL_SECONDS = BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS
+BO1_FRIDGE_TOKEN_RE = re.compile(r"^bo1f\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
+WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
+
+ALLOWED_AREAS = frozenset({"game", "update", "content", "bin"})
+INDEX_MEMBER_PATH = "bo1-fridge-index.json"
+MAX_WARM_CHUNKS = 160
+ZOMBIES_BOOT_CHUNKS: dict[str, tuple[int, ...] | None] = {
+    "images_low.pak": None,
+    "frontend.ff": None,
+    "treyarch.bik": None,
+    "snd.all.pak": (0, 2, 18, 19, 76),
+    "snd.english.pak": (0, 44),
+    "snd_dev.all.pak": None,
+    "snd_dev.english.pak": None,
+    "images.pak": (0, 17),
+}
+IMAGE_CHUNKS_READ_BY_MAP: dict[str, tuple[int, ...]] = {
+    "zombie_theater": (
+        0, 17, 28, 31, 36, 38, 37, 92, 270, 230, 97, 164, 68, 65, 64, 106, 5, 147, 276, 255, 272,
+        226, 190, 112, 172, 132, 275, 93, 191, 274, 111, 32, 85, 115, 83, 193, 122, 134, 149, 139,
+        140, 202, 107, 203, 131, 108, 146, 84, 250, 154, 90, 192, 189, 81, 128, 169, 86, 69, 29,
+        201, 120, 246, 96, 245, 206, 105, 30, 260, 156,
+    ),
+}
+AREA_SOURCE_TTL_SECONDS = 30.0
+MAX_AREA_SOURCES = 64
+STORE_ERRORS = (httpx.HTTPError, APIError)
+
+BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
+BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
+BO1_WEB_ASSETS: dict[str, Path] = {
+    name: BO1_WEB_DIR / name
+    for name in ("after.mjs", "match.mjs", "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs")
+}
+BO1_WEB_HEADERS: dict[str, str] = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+
+_FALLBACK_FRIDGE_TOKEN_KEY = secrets.token_bytes(32)
+_INDEX_CACHE_LOCK = threading.Lock()
+_INDEX_CACHE: dict[tuple[str, str], dict[str, Any]] = {}
+
+
+def _fridge_token_key() -> bytes:
+    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+    if material:
+        return hashlib.sha256(f"cozy-arcade-bo1-fridge-v1:{material}".encode("utf-8")).digest()
+    return _FALLBACK_FRIDGE_TOKEN_KEY
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(raw: str) -> bytes:
+    return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+
+
+def _hmac_sig16(key: bytes, payload: str) -> str:
+    return _b64url_encode(hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest()[:16])
+
+
+def issue_bo1_fridge_token(user_id: str, *, ttl_seconds: int = BO1_FRIDGE_TOKEN_TTL_SECONDS) -> dict[str, Any]:
+    uid = str(user_id or "")[:64]
+    if not uid:
+        raise ValueError("Invalid user id")
+    ttl = max(60, min(BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS, int(ttl_seconds)))
+    exp = int(time.time()) + ttl
+    raw = json.dumps(
+        {"p": BO1_FRIDGE_TOKEN_PURPOSE, "u": uid, "e": exp, "n": secrets.token_hex(6)},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    payload = _b64url_encode(raw)
+    sig = _hmac_sig16(_fridge_token_key(), payload)
+    return {
+        "token": f"{BO1_FRIDGE_TOKEN_PREFIX}{payload}.{sig}",
+        "expires_at": exp,
+        "purpose": BO1_FRIDGE_TOKEN_PURPOSE,
+    }
+
+
+def verify_bo1_fridge_token(token: Any) -> dict[str, Any] | None:
+    if not isinstance(token, str):
+        return None
+    if token.startswith(WRONG_PURPOSE_PREFIXES) or not BO1_FRIDGE_TOKEN_RE.fullmatch(token):
+        return None
+    payload, _, sig = token.removeprefix(BO1_FRIDGE_TOKEN_PREFIX).partition(".")
+    if not hmac.compare_digest(sig, _hmac_sig16(_fridge_token_key(), payload)):
+        return None
+    try:
+        claims = json.loads(_b64url_decode(payload).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(claims, dict):
+        return None
+    if claims.get("p") != BO1_FRIDGE_TOKEN_PURPOSE:
+        return None
+    uid, exp = claims.get("u"), claims.get("e")
+    if not isinstance(uid, str) or not uid or not isinstance(exp, int) or exp < int(time.time()):
+        return None
+    return {"user_id": uid, "expires_at": exp}
+
+
+def _retry_when_store_fails(endpoint: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(endpoint)
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return endpoint(*args, **kwargs)
+        except STORE_ERRORS:
+            logger.warning("bo1 fridge store call failed", exc_info=True)
+            return _refusal_response(StoreRefusal("unavailable"), _base_cors_headers())
+
+    return guarded
+
+
+def _matches_bo1_label(label: str) -> bool:
+    norm = (label or "").strip().lower()
+    return norm == "bo1" or norm.startswith("bo1-")
+
+
+def _owner_bo1_libraries(fridge: FridgeStore, owner_user_id: str) -> list[dict[str, Any]]:
+    """Return all strictly-owned `bo1` / `bo1-*` Fridge libraries newest-first (never shared)."""
+    entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
+    owned = [
+        entry
+        for entry in entries
+        if _matches_bo1_label(entry.get("label", ""))
+        and str(entry.get("owner_user_id") or owner_user_id) == owner_user_id
+    ]
+    owned.sort(key=_published_sort_key, reverse=True)
+    return owned
+
+
+def _resolve_area_library(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    area: str,
+    base_headers: dict[str, str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
+    source = state_ttl_cache(request, "bo1_area_sources", max_entries=MAX_AREA_SOURCES).of((owner_user_id, area))
+    with source.lock:
+        if time.monotonic() < source.expires_at and source.value is not None:
+            library, index = source.value
+            return library, index, None
+        library, index, error = _look_up_area_library(request, fridge, owner_user_id, area, base_headers)
+        if error is None and library is not None and index is not None:
+            source.value = (library, index)
+            source.expires_at = time.monotonic() + AREA_SOURCE_TTL_SECONDS
+        return library, index, error
+
+
+def _look_up_area_library(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    area: str,
+    base_headers: dict[str, str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
+    """Find the newest owned BO1 library containing `area` (supports combined `bo1-360` or split `bo1-game` + `bo1-tu11`)."""
+    libs = _owner_bo1_libraries(fridge, owner_user_id)
+    if not libs:
+        return None, None, JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+    last_err: Response | None = None
+    for lib in libs:
+        index, err = _load_bo1_index(request, fridge, owner_user_id, lib, base_headers)
+        if err is not None:
+            last_err = err
+            continue
+        if isinstance(((index or {}).get("areas") or {}).get(area), dict):
+            return lib, index, None
+    if last_err is not None:
+        return None, None, last_err
+    return None, None, JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+
+
+def _load_bo1_index(
+    request: Request,
+    fridge: FridgeStore,
+    owner_user_id: str,
+    lib: dict[str, Any],
+    base_headers: dict[str, str],
+) -> tuple[dict[str, Any] | None, Response | None]:
+    library_id = str(lib.get("id") or "")
+    library_label = str(lib.get("label") or "bo1-360")
+    config = fridge_routes.cache_config(request)
+    fridge_routes.maybe_sweep(fridge, config)
+
+    try:
+        opened = fridge_routes.open_members(
+            fridge,
+            config,
+            owner_user_id,
+            library_id,
+            [INDEX_MEMBER_PATH],
+            endpoint="arcade_map",
+            app=ARCADE_APP_SLUG,
+            library_label=library_label,
+        )
+    except StoreRefusal as refusal:
+        return None, _refusal_response(refusal, base_headers)
+
+    item_key = fridge_cache.item_id(library_id, INDEX_MEMBER_PATH)
+    sha = str(opened[0].get("sha256") or "") if opened else ""
+    if sha:
+        with _INDEX_CACHE_LOCK:
+            cached = _INDEX_CACHE.get((library_id, sha))
+            if cached is not None:
+                return cached, None
+
+    try:
+        row = fridge_routes.wait_for(fridge, item_key, 0)
+    except fridge_routes.FridgeError as err:
+        return None, JSONResponse(
+            {"error": {"code": err.code}},
+            status_code=err.status,
+            headers={**base_headers, "X-Content-Type-Options": "nosniff", **err.headers},
+        )
+
+    path = config.item_path(row["item_id"])
+    if not path.is_file() or (row.get("size", 0) > 0 and path.stat().st_size < row["size"]):
+        return None, JSONResponse(
+            {"error": {"code": "thawing"}},
+            status_code=503,
+            headers={**base_headers, "Retry-After": "3"},
+        )
+
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, JSONResponse({"error": {"code": "invalid_index"}}, status_code=500, headers=base_headers)
+
+    if sha:
+        with _INDEX_CACHE_LOCK:
+            if len(_INDEX_CACHE) > 32:
+                _INDEX_CACHE.clear()
+            _INDEX_CACHE[(library_id, sha)] = parsed
+    return parsed, None
+
+
+def _content_type_for(rel_path: str) -> str:
+    lower = rel_path.lower()
+    if lower.endswith(".wasm"):
+        return "application/wasm"
+    if lower.endswith((".js", ".mjs")):
+        return "text/javascript; charset=utf-8"
+    if lower.endswith(".json"):
+        return "application/json"
+    return "application/octet-stream"
+
+
+def _base_cors_headers() -> dict[str, str]:
+    return {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Accept-Ranges": "bytes",
+    }
+
+
+def _find_entry(index: dict[str, Any], area: str, rel_path: str) -> dict[str, Any] | None:
+    area_info = (index.get("areas") or {}).get(area)
+    if not isinstance(area_info, dict):
+        return None
+    norm = rel_path.lstrip("/").replace("\\", "/")
+    for entry in area_info.get("files") or []:
+        if entry.get("path") == norm:
+            return entry
+    lower = norm.lower()
+    for entry in area_info.get("files") or []:
+        if str(entry.get("path") or "").lower() == lower:
+            return entry
+    return None
+
+
+def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None) -> list[str]:
+    members: list[str] = [INDEX_MEMBER_PATH]
+    seen: set[str] = {INDEX_MEMBER_PATH}
+
+    def add_entry(entry: dict[str, Any], only: tuple[int, ...] | None = None) -> None:
+        if "member" in entry:
+            m = str(entry["member"])
+            if m not in seen:
+                seen.add(m)
+                members.append(m)
+        else:
+            chunks = entry.get("chunks") or []
+            for index_in_file in range(len(chunks)) if only is None else only:
+                if index_in_file >= len(chunks):
+                    continue
+                m = str(chunks[index_in_file]["path"])
+                if m not in seen:
+                    seen.add(m)
+                    members.append(m)
+
+    # Always warm update/ (TU11 default.xexp + patch*.ff)
+    for entry in ((index.get("areas") or {}).get("update") or {}).get("files") or []:
+        add_entry(entry)
+
+    core_names = (
+        {"default.xex", "code_post_gfx.ff", "common.ff", "common_zombie.ff"}
+        if mode == "zm"
+        else {"default_mp.xex", "code_post_gfx_mp.ff", "common_mp.ff", "ui_mp.ff", "ui_viewer_mp.ff"}
+    )
+    if map_name:
+        core_names.update({f"{map_name}.ff", f"{map_name}_load.bik"})
+    boot_chunks = ZOMBIES_BOOT_CHUNKS if mode == "zm" else {"images_low.pak": (0, 1)}
+
+    game_files = {
+        str(entry.get("path") or "").rsplit("/", 1)[-1].lower(): entry
+        for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []
+    }
+    for leaf, entry in game_files.items():
+        if leaf in core_names:
+            add_entry(entry)
+    for leaf, only in boot_chunks.items():
+        if leaf in game_files:
+            add_entry(game_files[leaf], only)
+    if map_name in IMAGE_CHUNKS_READ_BY_MAP and "images.pak" in game_files:
+        add_entry(game_files["images.pak"], IMAGE_CHUNKS_READ_BY_MAP[map_name])
+
+    return members[:MAX_WARM_CHUNKS]
+
+
+async def _fridge_owner_user_id(request: Request) -> str:
+    token = (request.headers.get("x-cozy-fridge-token") or "").strip()
+    if token:
+        claims = verify_bo1_fridge_token(token)
+        if claims is None:
+            raise HTTPException(401, "Invalid or expired BO1 Fridge token.")
+        return claims["user_id"]
+    user = await run_in_threadpool(current_user, request, await bearer(request))
+    uid = str(getattr(user, "id", "") or "")
+    if not uid:
+        raise HTTPException(401, "Sign in with Cozy Commons to access your BO1 Fridge library.")
+    return uid
+
+
+class Bo1FridgeTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ttl_seconds: int = Field(default=BO1_FRIDGE_TOKEN_TTL_SECONDS, ge=60, le=BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS)
+
+
+class Bo1FridgeWarmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["zm", "mp"] = "zm"
+    map: str | None = Field(default=None, max_length=64)
+
+
+router = APIRouter(prefix="/bo1", tags=["arcade-bo1-fridge"])
+fridge_router = APIRouter(prefix="/fridge", tags=["arcade-bo1-fridge"])
+web_router = APIRouter(prefix="/web", tags=["arcade-bo1-web"])
+
+
+@web_router.get("")
+def bo1_web_redirect(request: Request) -> RedirectResponse:
+    query = f"?{request.url.query}" if request.url.query else ""
+    return RedirectResponse(url=f"/arcade/bo1/web/{query}", status_code=307, headers=BO1_WEB_HEADERS)
+
+
+@web_router.get("/")
+def bo1_web_shell() -> Response:
+    if not BO1_WEB_SHELL.is_file():
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
+    return FileResponse(BO1_WEB_SHELL, media_type="text/html; charset=utf-8", headers=BO1_WEB_HEADERS)
+
+
+@web_router.get("/{asset}")
+def bo1_web_asset(asset: str) -> Response:
+    path = BO1_WEB_ASSETS.get(asset)
+    if path is None or not path.is_file():
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
+    return FileResponse(path, media_type="text/javascript; charset=utf-8", headers=BO1_WEB_HEADERS)
+
+
+@fridge_router.post("/token")
+async def bo1_fridge_mint_token(
+    response: Response,
+    body: Bo1FridgeTokenRequest | None = None,
+    user: Any = Depends(current_user_live),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    ttl = body.ttl_seconds if body is not None else BO1_FRIDGE_TOKEN_TTL_SECONDS
+    return issue_bo1_fridge_token(str(user.id), ttl_seconds=ttl)
+
+
+@fridge_router.get("/status")
+@_retry_when_store_fails
+def bo1_fridge_status(
+    request: Request,
+    response: Response,
+    owner_user_id: str = Depends(_fridge_owner_user_id),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "private, no-store"
+    fridge = _fridge_store(request)
+    if fridge is None:
+        return {"ready": False, "reason": "fridge_unavailable"}
+    libs = _owner_bo1_libraries(fridge, owner_user_id)
+    if not libs:
+        return {"ready": False, "reason": "no_bo1_library", "expected_labels": ["bo1-game", "bo1-tu11", "bo1-360"]}
+    return {
+        "ready": True,
+        "library_id": str(libs[0].get("id") or ""),
+        "library_label": str(libs[0].get("label") or ""),
+        "libraries": [
+            {"id": str(lib.get("id") or ""), "label": str(lib.get("label") or ""), "published_at": lib.get("published_at")}
+            for lib in libs
+        ],
+    }
+
+
+@fridge_router.post("/warm")
+@_retry_when_store_fails
+def bo1_fridge_warm(
+    request: Request,
+    body: Bo1FridgeWarmRequest | None = None,
+    owner_user_id: str = Depends(_fridge_owner_user_id),
+) -> Response:
+    base_headers = _base_cors_headers()
+    fridge = _fridge_store(request)
+    if fridge is None:
+        return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
+    libs = _owner_bo1_libraries(fridge, owner_user_id)
+    if not libs:
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+    req = body or Bo1FridgeWarmRequest()
+    config = fridge_routes.cache_config(request)
+    all_states: dict[str, str] = {}
+    queued_total = 0
+    seen_areas: set[str] = set()
+    for lib in libs:
+        index, err = _load_bo1_index(request, fridge, owner_user_id, lib, base_headers)
+        if err is not None:
+            return err
+        # Warm only areas owned by this library that a newer library hasn't already covered
+        filtered_areas = {
+            area: info
+            for area, info in ((index or {}).get("areas") or {}).items()
+            if area not in seen_areas
+        }
+        if not filtered_areas:
+            continue
+        seen_areas.update(filtered_areas.keys())
+        members = _warm_members_for_map({"areas": filtered_areas}, req.mode, req.map)
+        try:
+            opened = fridge_routes.open_members(
+                fridge,
+                config,
+                owner_user_id,
+                str(lib["id"]),
+                members,
+                endpoint="fridge_warm",
+                app=ARCADE_APP_SLUG,
+                library_label=str(lib.get("label") or "bo1-360"),
+            )
+        except StoreRefusal as refusal:
+            return _refusal_response(refusal, base_headers)
+        queued_total += len(members)
+        for item in opened:
+            all_states[str(item["path"])] = str(item["state"])
+    return JSONResponse(
+        {
+            "library_label": str(libs[0].get("label") or ""),
+            "mode": req.mode,
+            "map": req.map,
+            "queued_members": queued_total,
+            "states": all_states,
+        },
+        status_code=200,
+        headers=base_headers,
+    )
+
+
+@fridge_router.get("/{area}/manifest.json")
+@_retry_when_store_fails
+def bo1_fridge_manifest(
+    area: str,
+    request: Request,
+    owner_user_id: str = Depends(_fridge_owner_user_id),
+) -> Response:
+    base_headers = _base_cors_headers()
+    if area not in ALLOWED_AREAS:
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+    fridge = _fridge_store(request)
+    if fridge is None:
+        return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
+    _lib, index, err = _resolve_area_library(request, fridge, owner_user_id, area, base_headers)
+    if err is not None:
+        return err
+    area_info = ((index or {}).get("areas") or {}).get(area)
+    if not isinstance(area_info, dict):
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+    files = [
+        {"path": f["path"], "size": int(f["size"]), "sha256": str(f.get("sha256") or "")}
+        for f in (area_info.get("files") or [])
+    ]
+    return JSONResponse({"files": files}, status_code=200, headers=base_headers)
+
+
+@fridge_router.api_route("/{area}/{rel_path:path}", methods=["GET", "HEAD"])
+@_retry_when_store_fails
+def bo1_fridge_stream_file(
+    area: str,
+    rel_path: str,
+    request: Request,
+    owner_user_id: str = Depends(_fridge_owner_user_id),
+) -> Response:
+    base_headers = _base_cors_headers()
+    if area not in ALLOWED_AREAS or not rel_path or ".." in rel_path.split("/"):
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+    fridge = _fridge_store(request)
+    if fridge is None:
+        return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
+    lib, index, err = _resolve_area_library(request, fridge, owner_user_id, area, base_headers)
+    if err is not None or lib is None:
+        return err or JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+
+    entry = _find_entry(index or {}, area, rel_path)
+    if entry is None:
+        return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+
+    size = int(entry["size"])
+    wanted = fridge_cache.byte_range(request.headers.get("range"), size)
+    if wanted is False:
+        return JSONResponse(
+            {"error": {"code": "invalid_request"}},
+            status_code=416,
+            headers={**base_headers, "Content-Range": f"bytes */{size}"},
+        )
+
+    headers = {
+        **base_headers,
+        "ETag": f'"{entry.get("sha256", "")}"',
+        "Content-Type": _content_type_for(rel_path),
+    }
+    if size == 0:
+        headers["Content-Length"] = "0"
+        return Response(b"", status_code=200, headers=headers)
+
+    start, end = wanted or (0, size - 1)
+    served_bytes = end - start + 1
+    headers["Content-Length"] = str(served_bytes)
+    if wanted:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    if request.method == "HEAD":
+        return Response(b"", status_code=206 if wanted else 200, headers=headers)
+
+    library_id = str(lib["id"])
+    library_label = str(lib.get("label") or "bo1-360")
+    config = fridge_routes.cache_config(request)
+
+    # Plan which Fridge member slice(s) cover [start, end]
+    slices: list[tuple[str, int, int]] = []
+    if "member" in entry:
+        slices.append((str(entry["member"]), start, end))
+    else:
+        chunk_bytes = int(entry["chunk_bytes"])
+        chunks = entry.get("chunks") or []
+        first_idx = start // chunk_bytes
+        last_idx = end // chunk_bytes
+        if first_idx < 0 or last_idx >= len(chunks):
+            return JSONResponse({"error": {"code": "invalid_index"}}, status_code=500, headers=base_headers)
+        for idx in range(first_idx, last_idx + 1):
+            ch = chunks[idx]
+            ch_base = idx * chunk_bytes
+            ch_start = max(0, start - ch_base)
+            ch_end = min(int(ch["size"]) - 1, end - ch_base)
+            slices.append((str(ch["path"]), ch_start, ch_end))
+
+    usage: dict[str, int] = {}
+    rows = {path: hot_cache_row(fridge, config, owner_user_id, library_id, path) for path, _, _ in slices}
+    cold = [path for path, row in rows.items() if row is None]
+    if len(cold) < len(rows):
+        usage["hot_hits"] = len(rows) - len(cold)
+    if cold:
+        try:
+            fridge_routes.open_members(fridge, config, owner_user_id, library_id, cold, defer_metrics=usage)
+        except StoreRefusal as refusal:
+            return _refusal_response(refusal, base_headers)
+
+    def record(bytes_sent: int = 0) -> None:
+        counters = {**usage, **({"bytes_served": bytes_sent} if bytes_sent else {})}
+        if any(counters.values()):
+            fridge_routes.record_usage(
+                fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_map", library_label, **counters,
+            )
+
+    ready_rows: list[tuple[dict[str, Any], int, int]] = []
+    for member_path, s_start, s_end in slices:
+        row = rows[member_path]
+        if row is None:
+            item_id = fridge_cache.item_id(library_id, member_path)
+            try:
+                row = fridge_routes.wait_for_range(fridge, item_id, s_start, s_end)
+            except fridge_routes.FridgeError as error:
+                record()
+                return JSONResponse(
+                    {"error": {"code": error.code}},
+                    status_code=error.status,
+                    headers={**base_headers, **error.headers},
+                )
+            if not config.item_path(item_id).is_file():
+                record()
+                return JSONResponse(
+                    {"error": {"code": "thawing"}},
+                    status_code=503,
+                    headers={**base_headers, "Retry-After": "3"},
+                )
+            if row["state"] == "hot":
+                fridge_routes._hot_cache_put(
+                    fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
+                )
+        ready_rows.append((row, s_start, s_end))
+
+    def _stream_chunks() -> Iterator[bytes]:
+        sent = 0
+        try:
+            for row, s_start, s_end in ready_rows:
+                for block in fridge_routes.stream(fridge, config, row, s_start, s_end):
+                    sent += len(block)
+                    yield block
+        finally:
+            record(sent)
+
+    return StreamingResponse(_stream_chunks(), status_code=206 if wanted else 200, headers=headers)
+
+
+router.include_router(web_router)
+router.include_router(fridge_router)

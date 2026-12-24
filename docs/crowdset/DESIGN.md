@@ -2,11 +2,20 @@
 
 ## Jason's design preferences
 
-- Use concise, functional interface copy.
-- Avoid marketing slogans, emotional taglines, tutorial-like explanations, and
-  labels that merely narrate an obvious interface.
+- Delete all text the user can act without. Do not over-explain with sublabels,
+  tutorial copy, or walls of text; put helpful secondary explanations in
+  tooltips.
+- Use plain, literal, customer-facing language with one term per concept on
+  every surface. Never leak codebase details or technical jargon into the UI.
+- Avoid marketing slogans, emotional taglines, cute headings, "X, not Y"
+  phrasing, eyebrow labels, zero-padded numbering (`01`, `02`), and separator
+  characters (`word · word`, `a | b`).
+- Show each fact once per page. HTML inputs only need 1 label; add a sublabel
+  only when displaying an error.
+- Buttons name the exact action (`Create set`, not `Submit`), with one filled
+  primary button per view.
 - Let layout, controls, content, and interaction communicate how the UI works.
-- Remove unnecessary copy rather than replacing it with another slogan.
+  Remove unnecessary copy rather than replacing it with another slogan.
 - Keep text that conveys necessary information: event metadata, actions,
   permissions, processing states, errors, and contextual missing-footage states.
 - Preserve accessible names for controls even when visible explanatory copy is

@@ -11,14 +11,15 @@ COPY projects/commons/web/src/design/commons-theme.css projects/commons/web/src/
 COPY packages/design-system/cozy-wabi/tokens.css /repo/packages/design-system/cozy-wabi/
 RUN npm run build:chat
 
-FROM node:24-bookworm-slim
+FROM node:24-alpine
 WORKDIR /app
 COPY --chmod=644 projects/chat/package.json projects/chat/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+    && rm -rf /root/.npm
 COPY --chmod=644 projects/chat/auth.mjs projects/chat/server.mjs ./
 COPY --from=web /repo/projects/commons/web/dist-chat /app/web
 RUN mkdir /data && chown node:node /data
-ENV NODE_ENV=production PORT=4100 CHAT_DATA_DIR=/data CHAT_WEB_DIR=/app/web
+ENV NODE_ENV=production NODE_OPTIONS="--max-old-space-size=96" PORT=4100 CHAT_DATA_DIR=/data CHAT_WEB_DIR=/app/web
 USER 1000:1000
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

@@ -1,0 +1,143 @@
+from contextlib import redirect_stderr, redirect_stdout
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("cozy_env", Path(__file__).with_name("cozy-env.py"))
+cozy_env = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cozy_env)
+
+SECRET = "synthetic-secret=$value"
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+class CozyEnvTests(unittest.TestCase):
+    def setUp(self):
+        test = self
+        self.writes = []
+        self.rows = [
+            {"key": "OLD", "is_preview": False, "value": None},
+            {"key": "PREVIEW_ONLY", "is_preview": True, "value": None},
+        ]
+        self.apps = [{"uuid": "a1", "name": "backend"}, {"uuid": "b2", "name": "frontend"}]
+        self.write_status = 201
+
+        class Handler(BaseHTTPRequestHandler):
+            def reply(self, status, body):
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                if self.headers["Authorization"] != "Bearer good":
+                    self.reply(401, {})
+                else:
+                    self.reply(200, test.rows if self.path.endswith("/envs") else test.apps)
+
+            def write(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.writes.append((self.command, self.path, body))
+                self.reply(test.write_status, {"message": body["value"]})
+
+            do_POST = do_PATCH = write
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.token = Path(folder.name) / "cozy-env" / "token"
+        self.log = []
+        for name, value in (
+            ("API", f"http://127.0.0.1:{server.server_port}"),
+            ("TOKEN_PATH", self.token),
+            ("record", self.log.append),
+        ):
+            patcher = patch.object(cozy_env, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_cli(self, *argv, stdin="", terminal=False, typed=None):
+        if argv[0] != "login" and not self.token.exists():
+            cozy_env.save_token("good")
+        out = io.StringIO()
+        source = (Terminal if terminal else io.StringIO)(stdin)
+        with patch("sys.stdin", source), patch.object(cozy_env.getpass, "getpass", return_value=typed), \
+                redirect_stdout(out), redirect_stderr(out):
+            code = cozy_env.main(argv)
+        self.assertNotIn(SECRET, out.getvalue() + "".join(self.log))
+        return code, out.getvalue()
+
+    def test_adds_a_runtime_only_setting(self):
+        code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET + "\n")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.writes, [("POST", "/applications/a1/envs", {
+            "key": "NEW", "value": SECRET, "is_preview": False, "is_literal": True,
+            "is_runtime": True, "is_buildtime": False,
+        })])
+        self.assertEqual(self.log, ["action=added app=a1 key=NEW"])
+
+    def test_preview_copy_does_not_count_as_existing(self):
+        self.assertEqual(self.run_cli("set", "backend", "PREVIEW_ONLY", stdin=SECRET)[0], 0)
+        self.assertEqual(self.writes[0][0], "POST")
+
+    def test_replacing_needs_the_flag_and_keeps_other_options(self):
+        self.assertEqual(self.run_cli("set", "backend", "OLD", stdin=SECRET)[0], 1)
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.run_cli("set", "backend", "OLD", "--replace", stdin=SECRET)[0], 0)
+        self.assertEqual(self.writes, [("PATCH", "/applications/a1/envs", {"key": "OLD", "value": SECRET})])
+
+    def test_replacing_in_a_terminal_asks_first(self):
+        self.assertEqual(self.run_cli("set", "backend", "OLD", stdin="\n", terminal=True, typed=SECRET)[0], 1)
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.run_cli("set", "backend", "OLD", stdin="y\n", terminal=True, typed=SECRET)[0], 0)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_bad_input_changes_nothing(self):
+        self.apps.append({"uuid": "c3", "name": "frontend"})
+        for app, key, value in (
+            ("missing", "NEW", SECRET), ("frontend", "NEW", SECRET), ("backend", "BAD-KEY", SECRET),
+            ("backend", "NEW", ""), ("backend", "NEW", " \n"), ("backend", "NEW", "one\ntwo"),
+        ):
+            with self.subTest(app=app, key=key, value=value):
+                self.assertEqual(self.run_cli("set", app, key, stdin=value)[0], 1)
+        self.assertEqual(self.writes, [])
+
+    def test_refused_write_is_reported_and_not_logged(self):
+        self.write_status = 422
+        code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET)
+        self.assertEqual((code, self.log), (1, []))
+        self.assertIn("422", out)
+
+    def test_list_shows_live_names_only(self):
+        self.assertEqual(self.run_cli("list", "backend"), (0, "OLD\n"))
+
+    def test_login_saves_only_a_working_token_that_cannot_read_values(self):
+        self.assertEqual(self.run_cli("login", stdin="bad")[0], 1)
+        self.rows[0]["value"] = SECRET
+        self.assertEqual(self.run_cli("login", stdin="good")[0], 1)
+        self.assertFalse(self.token.exists())
+        self.rows[0]["value"] = None
+        self.assertEqual(self.run_cli("login", stdin="good\n")[0], 0)
+        self.assertEqual(self.token.read_text(), "good\n")
+        if os.name == "posix":
+            self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ChartColumn } from 'lucide-react';
 import { Button, registerPageAgent } from '@/components/ui';
 import { getClient } from '../supabase.js';
+import { startGoogleSignIn } from '../auth/googleSignIn.js';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
@@ -76,9 +77,7 @@ export default function Admin() {
 
   async function signIn() {
     try {
-      const { error: authError } = await getClient().auth.signInWithOAuth({
-        provider: 'google', options: { redirectTo: window.location.href },
-      });
+      const { error: authError } = await startGoogleSignIn(getClient());
       if (authError) throw authError;
     } catch (err) { setError(err.message); }
   }
@@ -92,7 +91,7 @@ export default function Admin() {
   }
 
   return <div className="commons-theme admin-workspace">
-    <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} onSignIn={null} />
+    <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
       <header className="admin-intro">
         <h1>Admin</h1>

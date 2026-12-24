@@ -1,0 +1,539 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Checkbox } from '@/components/ui/checkbox';
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
+import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeSession } from './useArcadeSession.js';
+import { rememberGame } from './recentGames';
+import { SignInGate } from './ArcadeSignIn.jsx';
+import LobbyBar from './LobbyBar.jsx';
+import ModeArt from './ModeArt.jsx';
+import { useArcadeCovers } from './guestCatalog';
+import {
+  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
+  usePageTitle,
+} from './codLobby.jsx';
+import MouseSetting from './MouseSetting.jsx';
+import { withMouse } from './mouse.js';
+import './halo-lobby.css';
+import './cod-lobby.css';
+
+const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
+const CONQUEST_KEY = 'cozy.openbf.conquestSide';
+const CONQUEST_SIDES = [
+  { id: 'all', label: 'Rebel Alliance' },
+  { id: 'imp', label: 'Galactic Empire' },
+  { id: 'rep', label: 'Republic' },
+  { id: 'cis', label: 'Separatists' },
+];
+const DEFAULT_NAVIGATE = (url) => {
+  rememberGame('openbf');
+  window.location.assign(url);
+};
+const BOT_COUNTS = [0, 4, 8, 12, 16, 24, 32];
+const DEFAULT_META = {
+  games: [{ id: 'bf2', label: 'Battlefront II' }, { id: 'bf1', label: 'Battlefront I' }],
+  maps: [{ id: 'tat2', label: 'Tatooine: Mos Eisley', game: 'bf2', eras: ['cw', 'gcw'], modes: ['con'], mode_eras: { con: ['gcw', 'cw'] } }],
+  eras: [{ id: 'cw', label: 'Clone Wars' }, { id: 'gcw', label: 'Galactic Civil War' }],
+  modes: [{ id: 'con', label: 'Conquest' }],
+  difficulties: ['easy', 'normal', 'hard', 'elite'],
+};
+const DEFAULT_DRAFT = { map: 'tat2', era: 'gcw', mode: 'con', bots: 16, difficulty: 'normal', cheats: false, awards: true };
+
+function loadSavedDraft() {
+  const saved = loadMatch(DRAFT_KEY) || {};
+  const kept = Object.entries(saved).filter(([key, value]) => typeof value === typeof DEFAULT_DRAFT[key] && value !== '');
+  const draft = { ...DEFAULT_DRAFT, ...Object.fromEntries(kept) };
+  return { ...draft, bots: BOT_COUNTS.includes(draft.bots) ? draft.bots : DEFAULT_DRAFT.bots };
+}
+
+function loadSavedSide() {
+  const saved = loadMatch(CONQUEST_KEY)?.side;
+  return CONQUEST_SIDES.some((s) => s.id === saved) ? saved : 'all';
+}
+
+const gameOf = (meta, mapId) => meta.maps.find((m) => m.id === mapId)?.game || 'bf2';
+const mapsOf = (meta, game) => meta.maps.filter((m) => (m.game || 'bf2') === game).sort((a, b) => a.label.localeCompare(b.label));
+const labelled = (list, ids) => ids.map((id) => ({ id, label: list.find((item) => item.id === id)?.label || id }));
+
+function modesFor(meta, mapId) {
+  const map = meta.maps.find((m) => m.id === mapId);
+  return map?.modes || meta.modes.map((m) => m.id);
+}
+
+function erasFor(meta, mapId, mode) {
+  const map = meta.maps.find((m) => m.id === mapId);
+  return map?.mode_eras?.[mode] || map?.eras || meta.eras.map((e) => e.id);
+}
+
+function snapSettings(meta, settings, patch) {
+  const next = { ...settings, ...patch };
+  const modes = modesFor(meta, next.map);
+  const mode = modes.includes(next.mode) ? next.mode : modes[0];
+  const eras = erasFor(meta, next.map, mode);
+  const era = eras.includes(next.era) ? next.era : eras[0];
+  return { map: next.map, mode, era };
+}
+
+function capitalized(word) {
+  return word[0].toUpperCase() + word.slice(1);
+}
+
+function Check({ label, checked, disabled, onChange }) {
+  return (
+    <label className="cod-check">
+      <Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      {label}
+    </label>
+  );
+}
+
+function BattleSettings({ meta, settings, disabled, onChange }) {
+  const change = (patch) => onChange(snapSettings(meta, settings, patch));
+  const game = gameOf(meta, settings.map);
+  return (
+    <>
+      <div className="cod-picks">
+        <Pick label="Game" value={game} options={meta.games} disabled={disabled} onChange={(next) => change({ map: mapsOf(meta, next)[0].id })} />
+        <Pick label="Map" value={settings.map} options={mapsOf(meta, game)} disabled={disabled} onChange={(map) => change({ map })} />
+        <Pick label="Mode" value={settings.mode} options={labelled(meta.modes, modesFor(meta, settings.map))} disabled={disabled} onChange={(mode) => change({ mode })} />
+        <Pick label="Era" value={settings.era} options={labelled(meta.eras, erasFor(meta, settings.map, settings.mode))} disabled={disabled} onChange={(era) => change({ era })} />
+        <Pick
+          label="Bots"
+          value={settings.bots}
+          options={BOT_COUNTS.map((n) => ({ id: n, label: n === 0 ? 'No bots' : `${n} bots` }))}
+          disabled={disabled}
+          onChange={(bots) => onChange({ bots: Number(bots) })}
+        />
+        <DifficultyPick meta={meta} value={settings.difficulty} disabled={disabled} onChange={onChange} />
+      </div>
+    </>
+  );
+}
+
+function DifficultyPick({ meta, value, disabled, onChange }) {
+  return (
+    <Pick
+      label="Difficulty"
+      value={value}
+      options={meta.difficulties.map((id) => ({ id, label: capitalized(id) }))}
+      disabled={disabled}
+      onChange={(difficulty) => onChange({ difficulty })}
+    />
+  );
+}
+
+const roomPath = (code, suffix = '') => `openbf/rooms/${encodeURIComponent(code)}${suffix}`;
+const hostOf = (room) => room.members.find((m) => m.is_host);
+
+// The engine takes names of up to 10 printable ASCII characters.
+const NAME_LIMIT = 10;
+function engineName(name) {
+  const plain = name.normalize('NFKD').replace(/[^\s!-~]/g, '').replace(/\s+/g, ' ').trim();
+  if (plain.length <= NAME_LIMIT) return plain;
+  const wordEnd = plain.lastIndexOf(' ', NAME_LIMIT);
+  return plain.slice(0, wordEnd >= 3 ? wordEnd : NAME_LIMIT);
+}
+
+function roomNote(room) {
+  const host = hostOf(room)?.name || 'the host';
+  if (room.status !== 'in_progress') return `Waiting for ${host} to press Play. You go in with everyone else.`;
+  if (room.compatible === false) return `This battle runs on a different version of the game, so you can’t join it. You go in when ${host} starts the next one, or you can start your own.`;
+  if (!hostOf(room)?.connected) return `Waiting for ${host} to load the battle. You go in when they are ready, or press Play to start loading now.`;
+  return guestNote(room);
+}
+
+function fitDraft(meta, draft) {
+  const map = meta.maps.some((m) => m.id === draft.map) ? draft.map : meta.maps[0].id;
+  return { ...draft, ...snapSettings(meta, draft, { map }) };
+}
+
+export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
+  const { code = '' } = useParams();
+  const navigate = useNavigate();
+  const route = useLocation();
+  const { supabase } = useSupabase();
+  const session = useArcadeSession(supabase);
+  const coverOf = useArcadeCovers();
+  const request = useArcadeRequest(supabase, 'Battlefront');
+  const mouse = useMouse(request, session, 'openbf');
+  const [meta, setMeta] = useState(null);
+  const [rooms, setRooms] = useState([]);
+  const [room, setRoom] = useState(null);
+  const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
+  const [draft, setDraft] = useState(loadSavedDraft);
+  const [heroes, setHeroes] = useState(true);
+  const [conquest, setConquest] = useState(false);
+  const [side, setSide] = useState(loadSavedSide);
+  const [busy, setBusy] = useState(false);
+  const [quickPlaying, setQuickPlaying] = useState(false);
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  usePageTitle('Star Wars: Battlefront');
+
+  const rules = meta || DEFAULT_META;
+  const settings = room ? room.settings : fitDraft(rules, draft);
+
+  const userId = session?.user?.id;
+  const enteredRef = useRef({ code: '', seq: 0 });
+  const launchingRef = useRef(false);
+  const playOnArrivalRef = useRef(false);
+  const handledPlayLinkRef = useRef(null);
+  const stopPollingRef = useRef(() => null);
+
+  const gameUrl = useCallback(async (query, seat = {}) => {
+    const launch = await request('sessions', 'POST', { game: 'openbf' });
+    if (!launch?.launch_url) throw new Error('Battlefront is not available right now. Try again in a minute.');
+    const url = new URL(launch.launch_url);
+    Object.entries(query).forEach(([key, value]) => { if (value != null) url.searchParams.set(key, String(value)); });
+    url.hash = new URLSearchParams({ ...(launch.profile_token ? { profile: launch.profile_token } : {}), ...seat }).toString();
+    return withMouse(url.toString(), 'openbf');
+  }, [request]);
+
+  const openGame = useCallback(async (query) => navigateTo(await gameUrl(query)), [gameUrl, navigateTo]);
+
+  const launchRoomInBrowser = useCallback(async (target, stopped = () => false) => {
+    if (launchingRef.current) return;
+    if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
+    launchingRef.current = true;
+    try {
+      const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
+      const url = await gameUrl({
+        play: 1, room: target.code, map, mode, era, difficulty, bots,
+        awards: awards == null ? null : Number(awards),
+        cheats: cheats == null ? null : cheats ? 'all' : 'none',
+        players: target.is_host ? 1 : null,
+        name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
+      }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
+      if (stopped()) return;
+      if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
+      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });
+      if (stopped()) return;
+      if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
+      enteredRef.current = { code: target.code, seq: target.match_seq };
+      navigateTo(url);
+    } finally {
+      launchingRef.current = false;
+    }
+  }, [gameUrl, navigateTo, request, userId]);
+
+  const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
+    play: 1, kind: 'instant', map, mode, era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
+  }), [draft, heroes, openGame]);
+
+  const quickPlay = useCallback(async () => {
+    setBusy(true); setQuickPlaying(true); setError('');
+    try {
+      const { rooms: open = [] } = await request('openbf/rooms');
+      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false && (r.is_host || hostOf(r)?.connected));
+      for (const { code: id } of live) {
+        try {
+          await request(roomPath(id));
+        } catch (err) {
+          if (ROOM_LOST.has(err.status)) continue;
+          throw err;
+        }
+        playOnArrivalRef.current = true;
+        navigate(`/arcade/openbf/${id}`, { replace: true });
+        return;
+      }
+      await launchSoloDirect(draft);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false); setQuickPlaying(false);
+    }
+  }, [request, navigate, launchSoloDirect, draft]);
+
+  useEffect(() => {
+    if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
+    handledPlayLinkRef.current = route.key;
+    navigate(route.pathname, { replace: true });
+    if (code) playOnArrivalRef.current = true;
+    else quickPlay();
+  }, [session, code, route.key, route.pathname, route.search, navigate, quickPlay]);
+
+  useEffect(() => {
+    if (!session) return undefined;
+    let cancelled = false;
+    let id = null;
+    const refresh = async () => {
+      try {
+        const [m, list] = await Promise.all([request('openbf/meta'), request('openbf/rooms')]);
+        if (cancelled) return;
+        setMeta(m);
+        setRooms(list.rooms || []);
+        if (code) clearInterval(id);
+      } catch (err) {
+        if (!cancelled) setError(err.message);
+      }
+    };
+    id = setInterval(refresh, 4000);
+    refresh();
+    return () => { cancelled = true; clearInterval(id); };
+  }, [session, code, request]);
+
+  useEffect(() => {
+    setRoom(null);
+    setRoomProblem(null);
+    if (!session || !code) {
+      enteredRef.current = { code: '', seq: 0 };
+      playOnArrivalRef.current = false;
+      return undefined;
+    }
+    let cancelled = false;
+    let id = null;
+    let pending = null;
+    const poll = async () => {
+      let state;
+      try {
+        state = await request(roomPath(code));
+      } catch (err) {
+        if (cancelled) return;
+        if (ROOM_LOST.has(err.status)) {
+          clearInterval(id);
+          setRoom(null);
+          setRoomProblem(err);
+          setError('');
+          setToast('');
+        } else {
+          setError(err.message);
+        }
+        return;
+      }
+      if (cancelled) return;
+      setRoom(state);
+      // A launch from before the session was refreshed gives up by itself.
+      if (launchingRef.current) return;
+      const arriving = playOnArrivalRef.current;
+      const hostIn = hostOf(state)?.connected;
+      if (arriving || enteredRef.current.code !== code) {
+        enteredRef.current = { code, seq: arriving || !hostIn ? state.match_seq - 1 : state.match_seq };
+      }
+      const canEnter = state.is_host ? arriving : hostIn && state.compatible !== false;
+      if (state.status === 'in_progress' && canEnter && state.match_seq > enteredRef.current.seq) {
+        setToast(arriving ? 'Dropping you into the battle…' : 'The battle is starting…');
+        try {
+          await launchRoomInBrowser(state, () => cancelled);
+        } catch (err) {
+          if (cancelled) return;
+          setToast('');
+          setError(err.message);
+          return;
+        }
+        if (cancelled) return;
+      }
+      playOnArrivalRef.current = false;
+      setError('');
+    };
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPollingRef.current = stop;
+    id = setInterval(tick, 2000);
+    tick();
+    return stop;
+  }, [session, code, request, launchRoomInBrowser, rejoins]);
+
+  const run = async (action) => {
+    setBusy(true); setError(''); setToast('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  function change(patch) {
+    if (room) {
+      run(async () => {
+        const next = await request(roomPath(room.code), 'PATCH', patch);
+        setRoom((prev) => ({ ...prev, ...next }));
+      });
+      return;
+    }
+    const next = { ...settings, ...patch };
+    saveMatch(DRAFT_KEY, next);
+    setDraft(next);
+  }
+
+  const running = room?.status === 'in_progress';
+  const waitingForHost = Boolean(room) && !room.is_host && (!running || room.compatible === false);
+  function play() {
+    if (room) run(() => launchRoomInBrowser(room));
+    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }));
+    else run(() => launchSoloDirect(settings));
+  }
+
+  const invite = () => run(async () => {
+    const id = room ? room.code : (await request('openbf/rooms', 'POST', settings)).code;
+    const link = `${window.location.origin}/arcade/openbf/${id}?play=1`;
+    if (!room) navigate(`/arcade/openbf/${id}`);
+    setToast(await copyText(link) ? 'Invite link copied.' : link);
+  });
+
+  const kick = (userId, ban) => run(async () => {
+    const next = await request(roomPath(room.code, '/kick'), 'POST', { user_id: userId, ban });
+    setRoom((prev) => ({ ...prev, ...next }));
+  });
+
+  const rejoin = () => run(async () => {
+    await request(roomPath(code, '/join'), 'POST');
+    setRejoins((n) => n + 1);
+  });
+
+  const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
+    await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
+    navigate('/arcade/openbf');
+  });
+
+  const copyTicket = () => run(async () => {
+    const ticket = JSON.stringify(room.relay);
+    setToast(await copyText(ticket) ? 'Room ticket copied.' : ticket);
+  });
+
+  return (
+    <main className="halo-lobby-page cod-lobby-page openbf-lobby-page">
+      <LobbyBar title="Star Wars: Battlefront" />
+
+      <div className="halo-lobby-wrap">
+        <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
+          <div>
+            <p className="cod-hero-game">Star Wars</p>
+            <h1>Battlefront</h1>
+            <p className="cod-hero-lede">
+              Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both.
+            </p>
+          </div>
+          <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>
+        </header>
+
+        {error && <div className="halo-error" role="alert">{error}</div>}
+        {toast && <p className="halo-toast" role="status">{toast}</p>}
+
+        {session === undefined ? (
+          <section className="halo-card"><p>Opening Battlefront…</p></section>
+        ) : !session ? (
+          <SignInGate title="Sign in to play Star Wars: Battlefront" />
+        ) : quickPlaying ? (
+          <section className="halo-card halo-card-live" role="status">
+            <h2>Getting you into a battle…</h2>
+            <p>If friends are playing you join them. Otherwise you start your last battle.</p>
+          </section>
+        ) : roomProblem ? (
+          <section className="halo-card">
+            <h2>{roomProblem.status === 404 ? 'This room closed' : 'You can’t join this room'}</h2>
+            <p>
+              {roomProblem.status === 404
+                ? 'Rooms close when the host leaves or the server restarts. You can still start your own battle.'
+                : roomProblem.message}
+            </p>
+            <div className="halo-lobby-actions">
+              <Link to="/arcade/openbf" className="halo-btn halo-btn-primary">Start your own battle</Link>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
+            </div>
+          </section>
+        ) : code && !room ? (
+          <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>
+        ) : (
+          <div className="halo-grid cod-columns">
+            <section className="halo-card halo-card-live" aria-label="Battle">
+              {!room && (
+                <SegmentedControl
+                  className="cod-modes"
+                  aria-label="Kind of battle"
+                  value={conquest ? 'galactic' : 'battle'}
+                  disabled={busy}
+                  onValueChange={(kind) => { if (kind) setConquest(kind === 'galactic'); }}
+                >
+                  <SegmentedControlItem value="battle">One battle</SegmentedControlItem>
+                  <SegmentedControlItem value="galactic">Galactic Conquest</SegmentedControlItem>
+                </SegmentedControl>
+              )}
+              {room && !room.is_host ? (
+                <>
+                  <h2>{settings.map_label}</h2>
+                  <p>{settings.mode_label} · {settings.era_label} · {capitalized(settings.difficulty)}</p>
+                  <p>{roomNote(room)}</p>
+                  {room.compatible === false && <Link to="/arcade/openbf" className="halo-btn">Start your own battle</Link>}
+                </>
+              ) : !room && conquest ? (
+                <>
+                  <p>Take the galaxy planet by planet, on your own against the computer. Your campaign saves after every battle, and Play goes on from there.</p>
+                  <div className="cod-picks">
+                    <Pick
+                      label="Side"
+                      value={side}
+                      options={CONQUEST_SIDES}
+                      disabled={busy}
+                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); }}
+                    />
+                    <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <BattleSettings meta={rules} settings={settings} disabled={busy || !meta} onChange={change} />
+                  <div className="cod-checks">
+                    {!room && <Check label="Heroes" checked={heroes} disabled={busy} onChange={setHeroes} />}
+                    <Check label="Awards" checked={settings.awards} disabled={busy} onChange={(awards) => change({ awards })} />
+                    <Check label="Cheats" checked={settings.cheats} disabled={busy} onChange={(cheats) => change({ cheats })} />
+                  </div>
+                </>
+              )}
+              {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
+              <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
+                {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : 'Play'}
+              </button>
+              {running && room.is_host && (
+                <div className="halo-lobby-actions">
+                  <button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</button>
+                </div>
+              )}
+              {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
+            </section>
+            <div className="cod-lobby-stack">
+              {(room || !conquest) && (
+                <PartyPanel room={room} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                  {!room && (
+                    <OpenRooms
+                      base="/arcade/openbf"
+                      rooms={rooms}
+                      describe={(r) => `${r.settings.map_label} · ${r.settings.mode_label}${r.compatible === false ? ' · different version' : ''}`}
+                      linkSuffix={(r) => (r.status === 'in_progress' ? '?play=1' : '')}
+                      onJoinCode={(id) => navigate(`/arcade/openbf/${encodeURIComponent(id)}`)}
+                    />
+                  )}
+                  {room?.relay && (
+                    <details>
+                      <summary>Playing in the desktop app?</summary>
+                      <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>
+                    </details>
+                  )}
+                </PartyPanel>
+              )}
+              {mouse && (
+                <section className="halo-card" aria-label="Mouse">
+                  <h2>Mouse</h2>
+                  <MouseSetting {...mouse} />
+                </section>
+              )}
+              {!room && (
+                <section className="halo-card" aria-label="Campaign and maps">
+                  <h2>Campaign and your maps</h2>
+                  <p>The game’s start page has the campaign missions, your saves, and the maps you have downloaded.</p>
+                  <div className="halo-lobby-actions">
+                    <button type="button" className="halo-btn" onClick={() => run(() => openGame({}))} disabled={busy}>Open the start page</button>
+                  </div>
+                </section>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

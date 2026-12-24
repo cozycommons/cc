@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tape · CS:GO review</title>
+<link rel="stylesheet" href="/csgo-lab.css">
+</head>
+<body class="csgo-lab gotv">
+<dialog id="opening" aria-labelledby="opening-title">
+  <div class="opening-row"><b></b><time>0 s</time></div>
+  <h2 id="opening-title" aria-live="polite"></h2>
+  <progress max="5" aria-label="Opening recording"></progress>
+  <p></p>
+  <button hidden>Retry</button>
+</dialog>
+
+<header id="lab-topbar">
+  <div class="lab-brand">
+    <span class="lab-badge">CS:GO LAB</span>
+    <label class="lab-select-wrap">
+      <span class="sr-only">Batch or demo</span>
+      <select id="lab-batch" aria-label="Batch or demo"></select>
+    </label>
+    <div class="lab-pair-nav">
+      <button type="button" id="lab-prev" class="lab-icon-btn" title="Previous window or round ([)">&lsaquo;</button>
+      <select id="lab-item" aria-label="Window or round"></select>
+      <button type="button" id="lab-next" class="lab-icon-btn" title="Next window or round (])">&rsaquo;</button>
+    </div>
+  </div>
+
+  <div class="lab-ab-group" id="lab-ab-group" hidden>
+    <div class="lab-seg" role="group" aria-label="Compare arms">
+      <button type="button" id="lab-arm-a" class="lab-seg-btn" aria-pressed="true"></button>
+      <button type="button" id="lab-arm-b" class="lab-seg-btn" aria-pressed="false"></button>
+    </div>
+    <kbd class="lab-key-hint" title="Press Tab to flip arms at the same timestamp">Tab</kbd>
+    <button type="button" id="lab-blind" class="lab-pill" aria-pressed="false" title="Hide baseline and candidate labels while reviewing (B)">Blind</button>
+  </div>
+
+</header>
+<div id="msg" role="status"></div>
+<iframe title="Tape match viewer" id="lab-frame"></iframe>
+  <div id="lab-verdict-row" hidden>
+    <div id="lab-metrics" class="lab-metrics"></div>
+    <div class="lab-rate-box">
+      <span id="lab-rate-status" class="lab-rate-status"></span>
+      <input type="text" id="lab-note" placeholder="Optional note (e.g. crouch timing, recoil)" maxlength="500" aria-label="Review note">
+      <div class="lab-rate-btns" role="group" aria-label="Compare candidate against baseline">
+        <button type="button" class="lab-verdict better" data-verdict="better">Better</button>
+        <button type="button" class="lab-verdict same" data-verdict="same">Same</button>
+        <button type="button" class="lab-verdict worse" data-verdict="worse">Worse</button>
+      </div>
+    </div>
+  </div>
+<script type="module" src="/csgo-lab.js"></script>
+</body>
+</html>

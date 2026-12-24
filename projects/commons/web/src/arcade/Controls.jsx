@@ -6,6 +6,45 @@ export const PRESETS = {
   hhkb: {label: 'HHKB · J / K / L', keys: {left: 'KeyJ', right: 'KeyL', soft: 'KeyK'}},
   wasd: {label: 'WASD', keys: {left: 'KeyA', right: 'KeyD', soft: 'KeyS', hard: 'KeyW'}},
 };
+export const BOXHEAD_PRESETS = {
+  solo: {
+    label: 'Solo · WASD + Space',
+    keys: {up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', fire: 'Space', prev_weapon: 'KeyQ', next_weapon: 'KeyE'},
+  },
+  classic: {label: 'Classic 2P (Arrows)', keys: {}},
+  ijkl: {
+    label: 'IJKL + Space',
+    keys: {up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL', fire: 'Space', prev_weapon: 'KeyU', next_weapon: 'KeyO'},
+  },
+};
+export const BOXHEAD_ZW_PRESETS = {
+  solo: {
+    label: 'WASD + Q / E',
+    keys: {up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', prev_weapon: 'KeyQ', next_weapon: 'KeyE'},
+  },
+  classic: {label: 'Classic (Arrows + Z/X)', keys: {}},
+  ijkl: {
+    label: 'IJKL + U / O',
+    keys: {up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL', prev_weapon: 'KeyU', next_weapon: 'KeyO'},
+  },
+};
+export const BOXHEAD_CLASSIC_PRESETS = {
+  solo: {
+    label: 'WASD + Space',
+    keys: {up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD'},
+  },
+  classic: {label: 'Classic (Arrows)', keys: {}},
+  ijkl: {
+    label: 'IJKL + Space',
+    keys: {up: 'KeyI', down: 'KeyK', left: 'KeyJ', right: 'KeyL'},
+  },
+};
+export function presetsFor(game) {
+  if (game === 'boxhead-2play') return BOXHEAD_PRESETS;
+  if (game === 'boxhead-zombie-wars') return BOXHEAD_ZW_PRESETS;
+  if (game?.startsWith('boxhead-')) return BOXHEAD_CLASSIC_PRESETS;
+  return PRESETS;
+}
 const ARROWS = {ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓'};
 const PUNCTUATION = {Semicolon: ';', Equal: '=', Comma: ',', Minus: '-', Period: '.', Slash: '/', Backquote: '`',
   BracketLeft: '[', Backslash: '\\', BracketRight: ']', Quote: "'"};
@@ -29,13 +68,14 @@ const keyboardRows = [
   ['ShiftLeft', 'Space', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'],
 ];
 
-function presetOf(keys) {
+function presetOf(keys, presets) {
   const same = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => b[k] === v);
-  return Object.keys(PRESETS).find(name => same(PRESETS[name].keys, keys)) ?? 'custom';
+  return Object.keys(presets).find(name => same(presets[name].keys, keys)) ?? 'custom';
 }
 
 /** Click-to-bind table for one game's extra keys and gamepad buttons. */
-export default function Controls({actions, binding, onChange}) {
+export default function Controls({game, actions, binding, onChange}) {
+  const presets = presetsFor(game);
   const [listening, setListening] = useState(null); // {action, kind: 'keys' | 'pad'}
   const [note, setNote] = useState('');
   const latest = useRef(binding);
@@ -102,10 +142,10 @@ export default function Controls({actions, binding, onChange}) {
     setNote('');
     setListening(listening?.action === action && listening.kind === kind ? null : {action, kind});
   };
-  const preset = presetOf(binding.keys);
+  const preset = presetOf(binding.keys, presets);
   return <section className="arcade-controls" aria-label="Controls">
     <div className="arcade-presets" role="group" aria-label="Keyboard presets">
-      {Object.entries(PRESETS).map(([name, value]) => <button type="button" key={name} aria-pressed={name === preset} onClick={() => {
+      {Object.entries(presets).map(([name, value]) => <button type="button" key={name} aria-pressed={name === preset} onClick={() => {
         const collision = Object.keys(value.keys).find(action => gameKeys[value.keys[action]] && gameKeys[value.keys[action]].id !== action);
         if (collision) return setNote(keyLabel(value.keys[collision]) + " is already one of the game's controls.");
         setListening(null); setNote('');

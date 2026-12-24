@@ -8,9 +8,7 @@ from threading import BoundedSemaphore, Timer
 from uuid import UUID
 from urllib.parse import urlparse
 
-import psycopg
 from fastapi import HTTPException
-from pglast import parser
 
 VIEWS = {'events', 'legacy_events', 'users', 'route_inventory', 'route_usage', 'route_users'}
 FUNCTIONS = set('count sum avg min max date_trunc generate_series now lower upper length round abs floor ceil extract date_part row_number rank dense_rank lag lead first_value last_value concat nullif'.split())
@@ -35,6 +33,7 @@ def strings(value):
 
 
 def validate_query(source):
+    from pglast import parser
     try:
         statements = json.loads(parser.parse_sql_json(source))['stmts']
     except Exception:
@@ -114,6 +113,7 @@ def encode(value):
 
 
 def execute_query(source, start_at, end_at, project, policy=None):
+    import psycopg
     validate_query(source)
     url = reader_url(policy)
     if not SLOTS.acquire(blocking=False):

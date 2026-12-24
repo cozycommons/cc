@@ -1,0 +1,32 @@
+import {getUrl} from '../api';
+
+function trimmed(value) {
+  return (value || '').trim().replace(/\/+$/, '');
+}
+
+export function playerBase({playerOrigin = import.meta.env.VITE_ARCADE_PLAYER_ORIGIN, apiUrl} = {}) {
+  return trimmed(playerOrigin) || trimmed(apiUrl ?? getUrl());
+}
+
+export function playerAssetUrl(path, origins) {
+  if (!path || typeof path !== 'string' || !path.startsWith('/')) return null;
+  return playerBase(origins) + path;
+}
+
+const DIRECT_LAUNCH = {mw2: {play: '1', bots: '4'}};
+
+export function webBundleQuery({game}, room) {
+  const params = new URLSearchParams(DIRECT_LAUNCH[game]);
+  if (/^[A-Za-z0-9_-]{8,128}$/.test(room || '')) params.set('room', room);
+  const query = params.toString();
+  return query && `?${query}`;
+}
+
+export function webBundleHash({launch_url: launchUrl, game, profile_token: profileToken}) {
+  const params = new URLSearchParams();
+  if (profileToken) params.set('profile', profileToken);
+  if (game && /^[a-z0-9-]+$/.test(game)) {
+    params.set('fridge_api', `${new URL(launchUrl).pathname.replace(/\/?$/, '/')}arcade/${game}/fridge`);
+  }
+  return params.toString();
+}

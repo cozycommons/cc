@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live
 from tests.test_coach import FakeSupabase
 
 
@@ -111,6 +111,7 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
+    app.dependency_overrides[current_user_live] = lambda: user
     monkeypatch.setattr(routes, "user_role", lambda _client, _uid: "admin")
 
     client = TestClient(app)
@@ -143,6 +144,72 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
     assert body["pop"][1] < 400.0
     assert body["blinded_spots"] > 0
     assert len(body["verdicts"]) == 1 and body["verdicts"][0]["blinded"] is True
+    assert body["verdicts"][0]["reason"] is None
+    assert isinstance(body["verdicts"][0]["angle_deg"], float)
+
+    # Recorded-vs-trial comparison & hold LOS check against the wall at x=400 cm
+    cmp_res = client.post(
+        "/coach/flash/simulate",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "origin_cm": [0, 0, 160],
+            "yaw_deg": 0.0,
+            "pitch_deg": 5.0,
+            "kind": "overhand",
+            "enemies": [
+                {"id": "e1", "label": "Raze", "eye_cm": [-300, 0, 160], "yaw_deg": 0.0},
+                {"id": "e-behind-wall", "label": "Omen", "eye_cm": [600, 0, 160], "yaw_deg": 180.0},
+            ],
+            "recorded_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "recorded_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert cmp_res.status_code == 200, cmp_res.text
+    cmp_body = cmp_res.json()
+    assert len(cmp_body["recorded_verdicts"]) == 2
+    assert cmp_body["recorded_verdicts"][0]["blinded"] is True
+    assert cmp_body["recorded_verdicts"][1]["blinded"] is False
+    assert cmp_body["recorded_verdicts"][1]["reason"] == "Blocked by wall"
+
+    launch = {
+        "map_id": "bind",
+        "origin_cm": [0, 0, 160],
+        "yaw_deg": 180,
+        "pitch_deg": 0,
+        "kind": "overhand",
+        "recorded_aim": {"kind": "overhand", "yaw_deg": 180, "pitch_deg": 0},
+        "recorded_path": [[0, 0, 0, 160], [.1, -160, 0, 216.25], [.2, -320, 0, 265], [.3, 0, 0, 100]],
+        "recorded_pop": [1.6, -500, 0, 200],
+    }
+    for route in ("/coach/flash/simulate", "/coach/public/flash/simulate"):
+        original = client.post(route, json=launch).json()
+        assert original["calibrated"]
+        assert original["pop"] == [1.6, -2560, 0, 160]
+        adjusted = client.post(route, json=dict(launch, yaw_deg=170)).json()
+        assert adjusted["pop"][2] > 500
+        assert not client.post(route, json=dict(launch, kind="underhand")).json()["calibrated"]
+        assert not client.post(route, json=dict(launch, recorded_path=launch["recorded_path"][:2])).json()["calibrated"]
+        assert client.post(route, json=dict(launch, recorded_path=[[0, 0]])).status_code == 422
+
+    hold_res = client.post(
+        "/coach/public/flash/hold",
+        json={
+            "game_id": "valorant",
+            "map_id": "bind",
+            "observer_cm": [250, 0, 84],
+            "player_cm": [600, 0, 84],
+            "player_samples": [[1.0, 600, 0, 84], [1.1, 600, 10, 84]],
+            "flash_path": [[0.0, 0.0, 0.0, 160.0], [1.0, 200.0, 0.0, 160.0]],
+            "flash_pop": [1.0, 200.0, 0.0, 160.0],
+        },
+    )
+    assert hold_res.status_code == 200, hold_res.text
+    hold_body = hold_res.json()
+    assert len(hold_body["pose_cm"]) == 3
+    assert len(hold_body["views"]) == 2
+    assert hold_body["views"][0][1] is False  # wall at x=400 blocks LOS to player at x=600
+    assert hold_body["direct"] is not None
 
     # Replay download endpoint returns gzipped match JSON for the signed-in user only
     replay_doc = {"match_id": "m-study-1", "map": "bind", "rounds": [{"round": 1}]}
@@ -314,3 +381,16 @@ def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: P
                 headers={"Content-Type": "application/json"},
             )
             assert response.status_code == 422, response.text
+
+
+def test_collision_mesh_nan_and_dodge_window_span_clamped() -> None:
+    wall = [400, -500, 0, 400, 500, 0, 400, 500, 500]
+    mesh = flash_sim.CollisionMesh.from_raw_cm(wall)
+    assert mesh.raycast((float("nan"), 0.0, 1.0), (1.0, 0.0, 0.0)) is None
+    assert mesh.raycast((0.0, 0.0, 1.0), (float("inf"), 0.0, 0.0)) is None
+    assert mesh.has_los((0.0, 0.0, 1.0), (float("nan"), 0.0, 1.0)) is False
+
+    # Extreme malformed timestamp span is clamped instead of spinning
+    huge_path = [[0.0, 0.0, 0.0, 160.0], [1e7, 100.0, 0.0, 160.0]]
+    res = flash_sim.dodge_window_ms(None, huge_path, [1e7, 100.0, 0.0, 160.0], (-200.0, 0.0, 160.0))
+    assert res is not None

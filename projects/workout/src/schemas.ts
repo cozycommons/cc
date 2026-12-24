@@ -104,7 +104,10 @@ export const settings = profile.omit({ disabled_exercise_ids: true }).extend({
     }
   }).default(targets),
 });
-export const active = z.object({ session_id: z.string(), session: dictionary, progress: dictionary.default({}) });
+export const active = z.object({
+  session_id: z.string(), session: dictionary, progress: dictionary.default({}),
+  writer_id: z.uuid().optional(), revision: z.number().int().positive().optional(),
+});
 const completedSet = z.object({
   exercise_id: z.string(), set_number: integer(1), weight: decimal(0).nullable().default(null),
   weight_unit: z.string().default('lb'), reps: integer(0).default(0), target_weight: decimal(0).nullable().default(null),

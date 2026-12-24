@@ -78,7 +78,7 @@ function JoinTrip({ joinId, invitation, request, displayName, onJoined, onCancel
 }
 
 function TripList({ groups, userId }) {
-  if (!groups.length) return <div className="trips-empty"><Suitcase size={64} className="trips-empty-doodle" /><p>No trips yet. Pack one, or bring yours over from Splitwise.</p></div>;
+  if (!groups.length) return <div className="trips-empty"><Suitcase size={64} className="trips-empty-doodle" /><p>No trips yet. Create one, or import from Splitwise.</p></div>;
   return <ul className="trips-trip-list">{groups.map((g) => {
     const myId = g.members.find((m) => m.user_id === userId)?.id;
     const balance = g.balances[myId] || 0;
@@ -144,7 +144,7 @@ function Workspace({ auth, tripId, joinId, invitation, onEditProfile }) {
   }
   return <>
     {deletedNotice && <p role="status" className="trips-notice">{deletedNotice}</p>}
-    <section className="trips-heading trips-heading--home"><div><p className="trips-greeting">Hi {displayName.split(/\s+/)[0]}, where to next?</p><h1 tabIndex={-1}>Your trips</h1>
+    <section className="trips-heading trips-heading--home"><div><h1 tabIndex={-1}>Your trips</h1>
       {overall(groups, auth.user.id)?.map(({ amount, text }) => <p key={text} className={`trips-overall ${amount > 0 ? 'trips-positive' : amount < 0 ? 'trips-owe' : ''}`}>{text}</p>)}</div><div className="trips-home-actions">
       <Button onClick={() => setImporting(true)}><Download size={15} aria-hidden="true" />Import from Splitwise</Button>
       <Button variant="primary" onClick={() => setCreating(true)}><Plus size={17} aria-hidden="true" />New trip</Button></div></section>
@@ -162,7 +162,7 @@ export default function TripsApp() {
   const workspaceKey = `${auth.user?.id}:${joinId ? `join:${joinId}` : tripId || 'home'}`;
   const headerProfile = auth.profile || { user_id: auth.user?.id,
     display_name: auth.user?.user_metadata?.full_name || auth.user?.user_metadata?.name || auth.user?.email || 'Me',
-    avatar_url: auth.user?.user_metadata?.avatar_url || auth.user?.user_metadata?.picture };
+    avatar_url: null };
   const [error, setError] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -181,8 +181,7 @@ export default function TripsApp() {
   const signIn = async (name) => { setError(''); setSigningIn(true); try { if (name) await auth.signInLocal(name); else await auth.signIn(); } catch (e) { setError(e.message); } finally { setSigningIn(false); } };
   const signOut = async () => { try { setProfileOpen(false); await auth.signOut(); } catch (e) { setError(e.message); } };
   return <div className="cc-page trips"><a href="#trips-main" className="trips-skip">Skip to trip</a>
-    {/* Sign-in lives on the Trips welcome, which also offers the local test accounts. */}
-    <SiteHeader product="Cozy Trips" to="/trips" icon={<Suitcase size={26} />} onSignIn={null}
+    <SiteHeader product="Cozy Trips" to="/trips" icon={<Suitcase size={26} />} onSignIn={localDemo ? () => signIn('Matt') : undefined}
       accountItems={auth.user ? [{ label: 'Venmo for trips', onSelect: () => setProfileOpen(true) }] : []}>
       {localDemo && <span className="trips-demo-badge">LOCAL</span>}
     </SiteHeader>

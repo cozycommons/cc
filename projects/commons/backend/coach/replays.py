@@ -23,13 +23,15 @@ import hashlib
 import io
 import json
 import logging
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 import zlib
 
-from . import study
+from . import mechanics, study
 from .flash_service import replay_prep_slot
-from .store import CoachStore
+from .store import CoachStore, is_match_public
 from .constants import (
     MAX_PENDING_UPLOADS,
     MAX_PINNED_REPLAYS,
@@ -74,14 +76,19 @@ def _normalize_played_at(value: Any) -> str | None:
     """Normalize ISO strings or epoch timestamps (seconds or ms) into UTC ISO-8601, or None."""
     if value is None or isinstance(value, bool):
         return None
+    min_dt = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    max_dt = datetime.now(timezone.utc) + timedelta(hours=24)
     if isinstance(value, str):
         parsed = _parse_iso(value)
-        return parsed.isoformat() if parsed is not None else None
+        if parsed is None:
+            return None
+        parsed_utc = parsed.astimezone(timezone.utc)
+        return parsed_utc.isoformat() if min_dt <= parsed_utc <= max_dt else None
     if isinstance(value, (int, float)):
         ts = float(value)
         if ts > 1e11:
             ts /= 1000.0
-        if 946684800 <= ts <= 4102444800:  # 2000-01-01 .. 2100-01-01
+        if min_dt.timestamp() <= ts <= max_dt.timestamp():
             return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
     return None
 
@@ -115,14 +122,23 @@ def validate_replay_payload(raw_gz: bytes, *, expected_sha256: str) -> dict[str,
     if not isinstance(doc, dict):
         raise ValueError("Replay JSON root must be an object")
 
+    rounds_val = doc.get("rounds")
+    rounds_count: int | None
+    if isinstance(rounds_val, list):
+        rounds_count = len(rounds_val)
+    elif isinstance(doc.get("round"), int) and not isinstance(doc.get("round"), bool):
+        rounds_count = 1
+    else:
+        rounds_count = None
+
     return {
         "sha256": actual_sha,
         "bytes": len(raw_gz),
         "map_id": str(doc.get("map_id") or doc.get("map") or "").strip().lower()[:64],
         "mode": str(doc.get("mode") or "").strip()[:64],
         "agent": str(doc.get("agent") or "").strip()[:64],
-        "played_at": _normalize_played_at(doc.get("played_at") or doc.get("started_at")),
-        "rounds_count": len(doc.get("rounds") or []) if isinstance(doc.get("rounds"), list) else None,
+        "played_at": _normalize_played_at(doc.get("played_at") or doc.get("started_at") or doc.get("date")),
+        "rounds_count": rounds_count,
     }
 
 
@@ -273,7 +289,13 @@ class CoachReplayStore:
         }
 
     @replay_prep_slot()
-    def analyze_match(self, uid: str, game_id: str, match_id: str) -> dict[str, Any]:
+    def analyze_match(
+        self,
+        uid: str,
+        game_id: str,
+        match_id: str,
+        collision_for: Callable[[str], Path | None] | None = None,
+    ) -> dict[str, Any]:
         raw_gz = self.download_replay(uid, game_id, match_id)
         doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
         store = CoachStore(self.supabase)
@@ -284,6 +306,14 @@ class CoachReplayStore:
             focus_handle=str(profile.get("handle") or ""),
             focus_handles=handles,
         )
+        summary = result["summary"]
+        focus = str(summary.get("focus_puuid") or "")
+        collision = collision_for(str(summary.get("map_id") or "")) if collision_for and focus else None
+        if collision is not None:
+            duels = mechanics.run_isolated(doc, collision, focus)
+            if duels is not None:
+                mechanics.tag_off_head_height(result["fights"], duels.pop("sightings"))
+                summary["mechanics"] = duels
         return store.save_match_analysis(
             uid,
             game_id,
@@ -365,10 +395,10 @@ class CoachReplayStore:
         # Per-upload key ensures a late retention sweep can never delete newer bytes.
         final_key = f"replays/{user_id}/{game_id}/{match_id}/{upload_id}.json.gz"
 
-        # Preserve existing pin flag & note any superseded replay object key before upsert.
+        # Preserve existing pin flag, visibility & note any superseded replay object key before upsert.
         existing_rows = (
             self.supabase.table("coach_matches")
-            .select("replay_object_key,played_at")
+            .select("replay_object_key,played_at,stats_json")
             .eq("user_id", user_id)
             .eq("game_id", game_id)
             .eq("match_id", match_id)
@@ -418,6 +448,7 @@ class CoachReplayStore:
                 "match_id": match_id,
                 "replay_pinned": False,
                 "study_summary_json": {},
+                "stats_json": {"visibility": "private"},
                 **replay_patch,
             }
             (
@@ -450,6 +481,7 @@ class CoachReplayStore:
             "replay_sha256": parsed["sha256"],
             "replay_bytes": parsed["bytes"],
             "analysis_status": "queued",
+            "is_public": is_match_public(existing) if existing is not None else False,
             "evicted_match_ids": evicted,
         }
 

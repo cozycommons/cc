@@ -136,36 +136,61 @@ fifth day held out:
 
 ## The /bikes page
 
-Linked from the home shelf. Mobile first and map first: the Map tab is the whole
-screen. Search (address, place or station) and the **Find a bike** / **Find a
-dock** keys (with E-bikes only) float on the map; a sheet at the bottom gives the
-call and lifts to show more. Plan and Explore sit in the header. The mode is
-remembered on the device, and `?need=bike|ebike|dock` sets it in a link; the page
-takes the mode's accent, moss for bikes and clay for docks.
+Linked from the home shelf. Mobile first and map first: the Map tab fills the
+viewport and unifies dock browsing, station inspection, and door-to-door trip
+planning on one live map. A compact search bar (with a one-tap **Trip** toggle
+and overlay autocomplete that deduplicates OSM station entries and remembers
+recent places) and a single-row **Bikes / E-bikes / Docks** mode strip float at
+the top; zoom and locate controls sit in the bottom-right thumb zone above a
+3-state draggable bottom sheet (collapsed peek, half, and full). Explore sits in
+the header. The mode is remembered on the device, and `?need=bike|ebike|dock`
+sets it in a link; the page takes the mode's accent, moss for bikes/e-bikes and
+clay for docks.
 
-- **Map**: start from your location, a searched place, a station, or a pin dropped
-  by tapping an empty spot ("Check from here"). Lines run from there to the five
-  nearest stations, each with its minutes until you have a bike (or dock), the
-  best one bold; the sheet lists them, each with a verdict and one line of data:
+- **Map & nearby docks**: starts collapsed on mobile so most of the screen is
+  live map immediately. Start from your location, a searched place, a station,
+  or a pin dropped by tapping an empty spot ("Check from here" or "Plan to
+  here"). Lines run from there to the five nearest stations with collision-free
+  time pills, the best one bold; the sheet lists them with a verdict and one
+  line of data:
 
       Probably gone by the time you arrive
       2 min walk · 1 classic, 0 e-bikes, 97 docks · about 4 in 10 it lasts
 
-  Tap a station, on the map or in the list, to stand there: lines go from it to
-  its options (walking for a bike, riding on with the walk back for a dock), with
-  station names, and the sheet compares waiting with moving on ("Ride to McGuinness
-  Blvd & Eagle St. About 4 min in all, vs about 39 min waiting here."). The map
-  fits the lines into the part the sheet and controls leave uncovered. Start from
-  here, Plan from here and Plan to here act on that station. Verdicts come from
-  the API (`verdict`), and odds are said as "about N in 10", never percents.
+  Tap a station on the map or in the list to open an action-first station card:
+  live classic/e-bike/dock counts and **Plan to**, **Plan from**, **Maps**
+  directions, and **Nearby** actions sit above the fold. When a station is
+  empty, full, closed, or risky, the sheet leads with the wait-vs-move
+  comparison and tappable nearby alternatives; when it is available, nearby
+  alternatives tuck into a collapsible disclosure. Verdicts come from the API
+  (`verdict`), and odds are said as "about N in 10", never percents.
   `?lat=&lng=` sets the starting point and `&station=` selects a station.
-- **Plan**: from your location (or any address, place or station) to any
-  address, place or station, leaving now or in 15, 30 or 60 minutes, optionally
-  on an e-bike, with live odds at each end against walking the whole way.
+- **Trip planning on the map**: tap **Trip**, **Plan from**, **Plan to**, or
+  open `?tab=plan` (optionally with `&from=lat,lng,name&to=lat,lng,name&ebike=1`)
+  to switch the top card into a compact From/To bar with a swap button,
+  departure offset (`Now`, `15m`, `30m`, `1h`), and `E-bike` toggle right over
+  the map. The map draws the full walk → pickup dock → ride → dropoff dock →
+  walk route with live counts and arrival odds, lets you switch between
+  alternative dock pairs in the sheet or on the map, shows concise NYC
+  one-way/corridor/bridge riding tips for the ride leg, offers a header Share
+  action, inline pickup Maps directions, and an inline **Nearby docks** handoff
+  on the dropoff leg that switches the live map to Docks mode centered on your
+  destination with live GPS tracking (`watchPosition`).
+- **Commute shortcuts & auto-locate**: revisiting `/bikes` silently locates you
+  when geolocation permission is already granted; you can pin **Home** and
+  **Work** on the device for one-tap access from search and trip fields.
+- **Import from Google Maps & Apple Maps**: paste any Google Maps or Apple Maps
+  route/place link directly into the search bar or Trip `From`/`To` fields, open
+  `/bikes?import=<url>` (via Android's installed PWA Share Sheet from
+  `bikes.webmanifest`, or an iOS Share Sheet Shortcut using *Expand URL → Open
+  URL*). Direct URLs parse client-side; short `maps.app.goo.gl` / `goo.gl/maps`
+  links expand via `GET /bikes/resolve-map-link` using strict allowlisted HTTPS
+  `Location` headers only (`maps.app.goo.gl` and `goo.gl` in
+  `infra/api-egress/hosts.txt`).
 - **Explore**: every dock by hour and trips per month (below).
 
-On a wide screen the search, keys and sheet form a 400 px column on the left.
-`?tab=plan` or `?tab=explore` opens a tab.
+On a wide screen the search/trip bar and sheet form a 400 px column on the left.
+`?tab=plan` opens the map directly in Trip mode; `?tab=explore` opens Explore.
 
 ### Live dock status and freshness
 

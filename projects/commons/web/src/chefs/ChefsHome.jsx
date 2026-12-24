@@ -13,10 +13,10 @@ export const TECHNIQUES = [
 export default function ChefsHome() {
   return (
     <div className="sv-page ch-page">
-      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" onSignIn={null} />
+      <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main">
         <header className="sv-screen__head"><h1 className="cc-h1 sv-title">Cozy Chefs</h1></header>
-        <p className="cc-help">Planners that solve the heat through your meat, from what you measure.</p>
+        <p className="cc-help">Heat-conduction timers for steaks and roasts.</p>
         <ul className="ch-techniques">
           {TECHNIQUES.map((t) => (
             <li key={t.to}><Link className="ch-technique" to={t.to}>

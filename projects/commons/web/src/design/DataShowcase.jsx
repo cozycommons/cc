@@ -47,10 +47,10 @@ export default function DataShowcase() {
             Data &amp; interaction
           </p>
           <h2 id="data-patterns-title" className="text-3xl font-semibold tracking-tight">
-            Numbers, with context.
+            Data and status patterns
           </h2>
         </div>
-        <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">Sample data · interactive specimens</p>
+        <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">Interactive examples with sample data</p>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-2">
@@ -99,7 +99,7 @@ export default function DataShowcase() {
             <Badge variant="muted">Open a row</Badge>
           </CardHeader>
           <CardContent className="space-y-3">
-            <CardTitle className="text-lg">Weekend ledger</CardTitle>
+            <CardTitle className="text-lg">Sample expenses</CardTitle>
             <div className="space-y-2">
               <DataRow title="Groceries" subtitle="3 purchases" value="$84.20">
                 <dl className="grid gap-1 text-xs">
@@ -150,7 +150,7 @@ export default function DataShowcase() {
           </CardHeader>
           <CardContent className="grid gap-6 md:grid-cols-2 md:items-center">
             <div className="space-y-3">
-              <CardTitle className="text-lg">Keep your place.</CardTitle>
+              <CardTitle className="text-lg">Preserve content during refresh</CardTitle>
               <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
                 Keep the last result during a refresh. Use a skeleton for the first load.
               </p>

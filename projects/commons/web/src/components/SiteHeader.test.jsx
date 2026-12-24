@@ -101,8 +101,11 @@ describe('SiteHeader account', () => {
     fireEvent.click(trigger);
     const menu = screen.getByRole('navigation', { name: 'Account' });
     expect(menu).toHaveTextContent('sam@example.test');
-    expect(screen.getByRole('link', { name: 'Your profile' })).toHaveAttribute('href', '/account');
+    expect(screen.getByRole('link', { name: 'Your account' })).toHaveAttribute('href', '/account');
     expect(screen.getByRole('link', { name: 'Connected agents' })).toHaveAttribute('href', '/account#agents');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    expect(identity.signIn).toHaveBeenCalled();
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(identity.signOut).toHaveBeenCalled();
   });
@@ -121,7 +124,7 @@ describe('SiteHeader account', () => {
     expect(screen.queryByRole('navigation', { name: 'Account' })).not.toBeInTheDocument();
   });
 
-  it('offers Google sign-in when signed out, a product sign-in instead, or none', () => {
+  it('signs in with Google, or with a local harness instead', () => {
     const { unmount } = render(<MemoryRouter><SiteHeader /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(identity.signIn).toHaveBeenCalled();
@@ -131,7 +134,16 @@ describe('SiteHeader account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(harness).toHaveBeenCalled();
     second.unmount();
-    render(<MemoryRouter><SiteHeader onSignIn={null} /></MemoryRouter>);
-    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();
+    identity.current = sam;
+    render(<MemoryRouter><SiteHeader onSignIn={harness} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Account: Sam' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch account' }));
+    expect(harness).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns to the page a product names', () => {
+    render(<MemoryRouter><SiteHeader returnTo="/arcade?game=mw2" /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(identity.signIn).toHaveBeenCalledWith('/arcade?game=mw2');
   });
 });

@@ -1,0 +1,382 @@
+.km {
+  --place: min(23.5vw, 40vh);
+  --car: min(20vh, 17vw);
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(#8FD3F0, #D9F1F4 52%);
+  touch-action: none;
+}
+
+.km button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.km button:focus-visible {
+  outline: 4px solid #FFFDF7;
+  outline-offset: 3px;
+  border-radius: 18px;
+}
+
+.km-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.km-svg [class^='km-'],
+.km-bubbles circle,
+.km-smoke circle,
+.km-zzz text {
+  transform-box: fill-box;
+}
+
+.km-toy {
+  position: absolute;
+  touch-action: none;
+}
+
+/* SKY */
+.km-sky-night {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#23285A, #5B5C97 55%);
+  opacity: 0;
+  transition: opacity 0.9s ease;
+  pointer-events: none;
+}
+
+.km-sky-night i {
+  position: absolute;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #FFF6D2;
+  animation: km-twinkle 3.4s ease-in-out infinite;
+}
+
+.is-night .km-sky-night { opacity: 1; }
+
+.km-sun {
+  top: max(9vh, 62px);
+  left: 45%;
+  width: min(15vh, 15vw);
+}
+
+.km-rise {
+  display: block;
+  animation: km-rise 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+
+.km-rays {
+  transform-origin: center;
+  animation: km-spin 30s linear infinite;
+}
+
+.km-cloud { width: min(21vh, 21vw); }
+.km-cloud-a { top: 11%; left: 25%; animation: km-drift 26s ease-in-out infinite alternate; }
+.km-cloud-b { top: 15%; right: 22%; animation: km-drift 32s ease-in-out -11s infinite alternate-reverse; }
+.has-note .km-cloud-a { top: max(11%, 118px); }
+.is-rain .km-cloud { filter: brightness(0.82); }
+
+.km-rainbow {
+  position: absolute;
+  left: 50%;
+  bottom: 52%;
+  width: min(86vw, 82vh);
+  opacity: 0;
+  transform: translateX(-50%) scale(0.9);
+  transform-origin: bottom;
+  transition: opacity 0.9s ease, transform 0.9s ease;
+  pointer-events: none;
+}
+
+.is-rainbow .km-rainbow { opacity: 0.8; transform: translateX(-50%); }
+
+.km-rain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.km-rain i {
+  position: absolute;
+  top: -8%;
+  width: 6px;
+  height: 26px;
+  border-radius: 6px;
+  background: #5AAEE0;
+  opacity: 0.75;
+  animation: km-rain 0.75s linear infinite;
+}
+
+/* LAND */
+.km-hills {
+  position: absolute;
+  inset: 36% 0 0;
+  width: 100%;
+  height: 64%;
+  pointer-events: none;
+}
+
+.km-hills path { transition: fill 0.9s ease; }
+.km-hill-1 { fill: #B9DC93; }
+.km-hill-2 { fill: #9CCB78; }
+.km-hill-3 { fill: #82B963; }
+.is-night .km-hill-1 { fill: #55749A; }
+.is-night .km-hill-2 { fill: #456A82; }
+.is-night .km-hill-3 { fill: #38596C; }
+
+/* PLACES */
+.km-place {
+  position: absolute;
+  display: block;
+  width: var(--place);
+  touch-action: none;
+  animation: km-arrive 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+
+.km-spot-barn { left: 2.5%; top: 25%; width: calc(var(--place) * 1.12); }
+.km-spot-tub { left: 27%; top: 37%; animation-delay: 0.08s; }
+.km-spot-picnic { right: 26%; top: 36%; animation-delay: 0.16s; }
+.km-spot-house { right: 2.5%; top: 25%; width: calc(var(--place) * 1.12); animation-delay: 0.24s; }
+
+.km-place > .km-svg { transition: transform 0.16s ease; }
+.km-place:active > .km-svg { transform: scale(0.95); }
+
+.km-sign {
+  position: relative;
+  display: block;
+  width: max-content;
+  max-width: 96%;
+  margin: -0.4em auto 0;
+  padding: 0.28em 0.8em 0.32em;
+  border-radius: 999px;
+  background: #FFFDF7;
+  color: #3B322B;
+  font-size: clamp(11px, 2vmin, 16px);
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 2px 0 rgba(59, 50, 43, 0.18);
+  pointer-events: none;
+}
+
+.is-opening { z-index: 6; }
+.is-opening > .km-svg { animation: km-open 0.5s ease-in-out infinite; }
+
+.km-peek { animation: km-peek 7s ease-in-out infinite; }
+.km-door-l { --slide: -100%; animation: km-door 7s ease-in-out infinite; }
+.km-door-r { --slide: 100%; animation: km-door 7s ease-in-out infinite; }
+.km-bob { animation: km-bob 3.2s ease-in-out infinite; }
+.km-rubber { transform-box: view-box; }
+.km-bubbles circle { animation: km-float 4s ease-in infinite; }
+.km-bubbles circle:nth-child(2) { animation-delay: -1.1s; }
+.km-bubbles circle:nth-child(3) { animation-delay: -2.2s; }
+.km-bubbles circle:nth-child(4) { animation-delay: -3.1s; }
+.km-munch { transform-origin: 50% 100%; animation: km-munch 5s ease-in-out infinite; }
+.km-apple { transform-origin: 50% 100%; animation: km-hop 5s ease-in-out infinite; }
+.km-breathe { transform-origin: 50% 100%; animation: km-breathe 3.6s ease-in-out infinite; }
+.km-zzz text { animation: km-zzz 3.6s ease-in-out infinite; }
+.km-zzz text:nth-child(2) { animation-delay: 0.45s; }
+.km-zzz text:nth-child(3) { animation-delay: 0.9s; }
+.km-window { fill: #C9DDF6; transition: fill 0.9s ease; }
+.is-night .km-window { fill: #FBD98A; }
+
+.km-eyes-shut { display: none; }
+.km-eyes-open { transform-origin: center; animation: km-blink 4.6s infinite; }
+.is-night .km-eyes-open { display: none; }
+.is-night .km-eyes-shut { display: inline; }
+
+/* LITTLE TOYS */
+.km-garden {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  bottom: calc(var(--car) + 4vh);
+  display: flex;
+  gap: min(0.8vw, 8px);
+  pointer-events: none;
+}
+
+.km-flower {
+  position: relative;
+  width: min(6.4vh, 8vw);
+  pointer-events: auto;
+  transform-origin: bottom;
+  transition: transform 0.8s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+
+.km-flower:nth-child(4) { margin-left: auto; }
+.km-flower .km-svg { transform-origin: 50% 100%; }
+.is-rain .km-flower, .is-rainbow .km-flower { transform: scale(1.28); }
+.km-petals { transform-origin: center; animation: km-sway 4s ease-in-out calc(var(--i, 0) * -0.7s) infinite; }
+
+.km-duck-walk {
+  position: absolute;
+  left: 24%;
+  bottom: calc(var(--car) + 1vh);
+  width: min(10vh, 13vw);
+  animation: km-walk 22s linear infinite;
+}
+
+.km-duck { position: relative; display: block; width: 100%; }
+.km-duck .km-svg { transform-origin: 50% 100%; animation: km-waddle 0.7s ease-in-out infinite; }
+.is-night .km-duck-walk, .is-night .km-duck .km-svg { animation-play-state: paused; }
+
+.km-frog {
+  bottom: calc(var(--car) + 1vh);
+  width: min(10vh, 13vw);
+  left: 0;
+  transition: transform 0.6s ease-in-out;
+}
+
+.km-frog-0 { transform: translateX(69vw); }
+.km-frog-1 { transform: translateX(55vw); }
+.km-frog-2 { transform: translateX(62vw); }
+
+/* TRAIN */
+.km-rails {
+  position: absolute;
+  inset: auto 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: linear-gradient(#C9A877, #C9A877) bottom / 100% env(safe-area-inset-bottom) no-repeat;
+}
+
+.km-track {
+  background: linear-gradient(#C9A877, #C9A877) bottom / 100% calc(var(--car) * 0.24) no-repeat;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+.km-track::-webkit-scrollbar { display: none; }
+
+.km-train {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+  padding: 26px 12px 9px;
+  list-style: none;
+  animation: km-train-in 1.6s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+
+.km-train::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 3px;
+  height: 7px;
+  background: linear-gradient(#8E7A6B, #6D5C50);
+  z-index: 0;
+}
+
+.km-train li { position: relative; z-index: 1; flex: none; width: calc(var(--car) * 1.1); }
+.km-train .km-engine { width: calc(var(--car) * 1.21); }
+.km-train .km-caboose { width: calc(var(--car) * 0.935); }
+.km-car { position: relative; display: block; width: 100%; touch-action: pan-x; }
+.km-car > .km-svg { transition: transform 0.16s ease; }
+.km-car:active > .km-svg { transform: translateY(4px); }
+
+.km-car .km-sign {
+  position: absolute;
+  left: 50%;
+  bottom: 21%;
+  max-width: 100%;
+  margin: 0;
+  padding-inline: 0.6em;
+  transform: translateX(-50%);
+  font-size: clamp(9px, 1.75vmin, 15px);
+}
+
+.km-roll { transform-origin: center; transform: rotate(var(--roll, 0deg)); }
+.km-cargo { transform-origin: 50% 100%; animation: km-jiggle 2.4s ease-in-out infinite; }
+.km-train li:nth-child(odd) .km-cargo { animation-delay: -1.2s; }
+.km-smoke circle { animation: km-smoke 3s ease-out infinite; }
+.km-smoke circle:nth-child(2) { animation-delay: -1s; }
+.km-smoke circle:nth-child(3) { animation-delay: -2s; }
+
+.no-places { --car: min(25vh, 25vw); }
+.no-places .km-hills { top: 24%; height: 76%; }
+.two-trains .km-garden, .two-trains .km-duck-walk, .two-trains .km-frog { bottom: calc(var(--car) * 1.95 + 6vh); }
+
+/* TAPS */
+.km-sprinkles { position: absolute; inset: 0; pointer-events: none; }
+.km-sprinkle { position: absolute; width: min(8vh, 11vw); }
+.km-sprinkle svg { display: block; width: 100%; }
+.km-flower-pop { margin: calc(min(8vh, 11vw) * -1.3) 0 0 calc(min(8vh, 11vw) * -0.5); transform-origin: 50% 100%; animation: km-grow 3.4s ease-out both; }
+.km-bubble-pop, .km-star-pop { margin: calc(min(8vh, 11vw) * -0.5) 0 0 calc(min(8vh, 11vw) * -0.5); animation: km-floatup 2.4s ease-out both; }
+
+@media (orientation: portrait) {
+  .km { --place: min(43vw, 25vh); --car: min(15vh, 25vw); }
+  .km-hills { inset: 26% 0 0; height: 74%; }
+  .km-rainbow { bottom: 66%; width: 88vw; }
+  .km-sun { top: 9%; left: 41%; width: 18vw; }
+  .km-cloud { width: 23vw; }
+  .km-cloud-a { top: 11%; left: 8%; }
+  .km-cloud-b { top: 13%; right: 8%; }
+  .has-note .km-sun, .has-note .km-cloud { top: max(11%, 116px); }
+  .km-spot-barn { left: 3%; top: 23%; }
+  .km-spot-house { right: 3%; top: 23%; }
+  .km-spot-tub { left: 5%; top: 49%; }
+  .km-spot-picnic { right: 5%; top: 49%; }
+  .km-flower { width: 7vw; }
+  .km-frog-0 { transform: translateX(58vw); }
+  .km-frog-1 { transform: translateX(46vw); }
+  .km-frog-2 { transform: translateX(52vw); }
+  .no-places { --car: min(21vh, 36vw); }
+}
+
+@media (max-height: 480px) and (orientation: landscape) {
+  .km { --car: min(25vh, 17vw); }
+  .km-spot-barn, .km-spot-house { top: 19%; }
+  .km-spot-tub, .km-spot-picnic { top: 27%; }
+  .km-garden { display: none; }
+  .has-note .km-cloud-a { top: 62px; left: 30%; }
+  .km-duck-walk, .km-frog { bottom: calc(var(--car) - 2vh); }
+}
+
+@keyframes km-twinkle { 50% { opacity: 0.25; } }
+@keyframes km-rise { from { transform: translateY(80%) scale(0.6); opacity: 0; } }
+@keyframes km-spin { to { transform: rotate(1turn); } }
+@keyframes km-drift { from { transform: translateX(-18%); } to { transform: translateX(26%); } }
+@keyframes km-rain { to { transform: translateY(116vh); } }
+@keyframes km-arrive { from { transform: translateY(30%) scale(0.4); opacity: 0; } }
+@keyframes km-open { 50% { transform: scale(1.12) rotate(-2deg); } }
+@keyframes km-peek { 0%, 26%, 92%, 100% { transform: translateY(86%); } 42%, 78% { transform: none; } }
+@keyframes km-door { 0%, 24%, 96%, 100% { transform: none; } 36%, 84% { transform: translateX(var(--slide)); } }
+@keyframes km-bob { 50% { transform: translateY(6%) rotate(3deg); } }
+@keyframes km-float { 0% { transform: translateY(30px) scale(0.4); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateY(-74px) scale(1.1); opacity: 0; } }
+@keyframes km-munch { 0%, 50%, 100% { transform: none; } 62%, 78% { transform: rotate(-7deg) translateY(3%); } 70%, 86% { transform: rotate(-5deg); } }
+@keyframes km-hop { 0%, 56%, 100% { transform: none; } 64% { transform: translateY(-22%) rotate(8deg); } 74% { transform: scale(1.08, 0.92); } }
+@keyframes km-breathe { 50% { transform: scale(1.03, 1.06); } }
+@keyframes km-zzz { 0%, 100% { opacity: 0; transform: translateY(10px); } 35%, 70% { opacity: 1; transform: none; } }
+@keyframes km-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(0.1); } }
+@keyframes km-sway { 50% { transform: rotate(14deg); } }
+@keyframes km-walk { 0% { transform: scaleX(-1); } 46% { transform: translateX(22vw) scaleX(-1); } 50% { transform: translateX(22vw); } 96% { transform: none; } 100% { transform: scaleX(-1); } }
+@keyframes km-waddle { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes km-train-in { from { transform: translateX(100vw); } }
+@keyframes km-jiggle { 50% { transform: translateY(-2.5%) rotate(1.2deg); } }
+@keyframes km-smoke { 0% { transform: scale(0.4); opacity: 0; } 20% { opacity: 0.9; } 100% { transform: translate(44px, -40px) scale(1.7); opacity: 0; } }
+@keyframes km-grow { 0% { transform: scale(0); } 12% { transform: scale(1.15); } 18%, 82% { transform: none; opacity: 1; } 100% { transform: scale(0.7); opacity: 0; } }
+@keyframes km-floatup { 0% { transform: scale(0.2); } 14% { transform: none; opacity: 1; } 100% { transform: translateY(-16vh); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .km *, .km { animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition: none !important; }
+  .km-sprinkle { animation-duration: 2.4s !important; }
+  .km-zzz text { opacity: 1; }
+}

@@ -6,15 +6,15 @@
     "node": ">=24"
   },
   "scripts": {
-    "deploy:check": "npm run typecheck && npx vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run build:frontend",
+    "deploy:check": "npm run typecheck && npx vitest run && node --test frontend/src/workout/sessionModel.test.js frontend/src/workout/queryCache.test.js frontend/tests/dialogWrapperGuard.test.js && npm run test:interactions && npm run build:frontend",
     "build:frontend": "cd frontend && vite build",
     "build": "npm run build:frontend && wrangler deploy --dry-run",
     "dev": "npm run build:frontend && wrangler dev",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run && node --test frontend/src/workout/sessionModel.test.js && npm run test:interactions && npm run test:search",
+    "test": "vitest run && node --test frontend/src/workout/sessionModel.test.js frontend/src/workout/queryCache.test.js frontend/tests/dialogWrapperGuard.test.js && npm run test:interactions && npm run test:search",
     "migrate:sqlite": "node scripts/migrate-sqlite.mjs",
     "test:interactions": "cd frontend && node tests/run-interactions.mjs",
-    "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js webmcp.spec.js",
+    "test:search": "cd frontend && vite build --config vite.pilot.config.js && playwright test sessionSearch.spec.js webmcp.spec.js queryCaching.spec.js dialogLayout.spec.js",
     "test:browser": "cd frontend && vite build --config vite.pilot.config.js && playwright test"
   },
   "cozy": { "api": "http" },

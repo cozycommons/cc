@@ -418,5 +418,20 @@ SELECT public.coach_readiness();
 -- 0109: Unique mutable Cozy Commons profile username slug.
 SELECT public.commons_profile_username_readiness();
 
--- 0111: Route usage telemetry is service-role-written and reader-visible only through analytics views.
+-- 0112: Arcade head-to-head records between signed-in players, and the leaderboard and rivals reads.
+-- arcade_readiness() above now attests the head-to-head table, its grants and the function grants.
+
+-- 0114: Arcade match results per player, with their totals and best match per map.
+-- arcade_readiness() above now attests the results table, its grants and the function grants.
+
+-- 0115: Emulator save vault: device tokens, games and every kept save.
+-- arcade_readiness() above now attests the three vault tables, their grants and the function grants.
+
+-- 0116: One arcade nickname per player, and the real name beside it in the leaderboard and rivals reads.
+-- arcade_readiness() above now attests the columns, the unique index and the function grants.
+
+-- 0117: Game files added from the Saves page, on arcade_vault_games.
+-- arcade_readiness() above now attests the file columns and the two function grants.
+
+-- 0118: Route usage telemetry is service-role-written and reader-visible only through analytics views.
 SELECT public.analytics_route_usage_readiness();

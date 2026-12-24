@@ -1,5 +1,8 @@
 import { getUrl } from '../../api';
 import {
+  checkFlashHold,
+  checkPublicFlashHold,
+  checkSharedFlashHold,
   getCoachMatch,
   getCoachMatchReplay,
   getPublicCoachMatch,
@@ -71,6 +74,7 @@ const bridgeState = {
   gameId: 'valorant',
   localNodeUrl: '',
   mapsByKey: new Map(),
+  cloudMatchIds: new Set(),
   replayShaByMatch: new Map(),
   replayCache: new Map(),
   matchCache: new Map(),
@@ -117,21 +121,29 @@ export function configureCoachBridge({
   maps = [],
   mapMeta = null,
   matches = [],
+  preserveMatches = false,
+  preserveLocalNode = false,
 }) {
   const prevShare = bridgeState.shareToken;
   const prevNode = bridgeState.localNodeUrl;
+  const prevGame = bridgeState.gameId;
   bridgeState.getToken = getToken;
   bridgeState.shareToken = shareToken || null;
   bridgeState.sharedMatch = sharedMatch || null;
   bridgeState.gameId = gameId;
-  bridgeState.localNodeUrl =
-    localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
-  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl) {
+  if (!preserveLocalNode) {
+    bridgeState.localNodeUrl =
+      localNodeUrl != null ? normalizeLocalNodeUrl(localNodeUrl) : getSavedLocalNodeUrl();
+  }
+  if (prevShare !== bridgeState.shareToken || prevNode !== bridgeState.localNodeUrl || prevGame !== bridgeState.gameId) {
     bridgeState.replayCache.clear();
     bridgeState.matchCache.clear();
     for (const fn of bridgeState.cacheClearers) fn(null);
   }
-  bridgeState.mapsByKey.clear();
+  if (!preserveMatches) {
+    bridgeState.mapsByKey.clear();
+    bridgeState.cloudMatchIds.clear();
+  }
   for (const m of maps || []) {
     if (m?.map_id) bridgeState.mapsByKey.set(String(m.map_id).toLowerCase(), m);
     if (m?.display_name) bridgeState.mapsByKey.set(String(m.display_name).toLowerCase(), m);
@@ -140,7 +152,11 @@ export function configureCoachBridge({
     bridgeState.mapsByKey.set(String(mapMeta.map_id).toLowerCase(), mapMeta);
     if (mapMeta.display_name) bridgeState.mapsByKey.set(String(mapMeta.display_name).toLowerCase(), mapMeta);
   }
+  if (sharedMatch?.match_id) bridgeState.cloudMatchIds.add(String(sharedMatch.match_id));
+  if (sharedMatch?.public_id) bridgeState.cloudMatchIds.add(String(sharedMatch.public_id));
   for (const match of matches || []) {
+    if (match?.match_id) bridgeState.cloudMatchIds.add(String(match.match_id));
+    if (match?.public_id) bridgeState.cloudMatchIds.add(String(match.public_id));
     if (match?.match_id && match?.replay_sha256) {
       bridgeState.replayShaByMatch.set(match.match_id, match.replay_sha256);
     }
@@ -156,6 +172,7 @@ export function clearCoachBridgeCache(matchId = null) {
   }
   bridgeState.replayCache.clear();
   bridgeState.matchCache.clear();
+  bridgeState.cloudMatchIds.clear();
   bridgeState.replayShaByMatch.clear();
   for (const fn of bridgeState.cacheClearers) fn(null);
 }
@@ -212,7 +229,27 @@ function safeMapAssetUrl(meta, suffix) {
   if ((!isAuthedRoot && !isPublicRoot && !isSharedRoot) || root.includes('..') || !displayName || displayName.includes('/')) {
     return null;
   }
-  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}`;
+  const variant = displayName === 'Bind' && suffix === 'json' ? '?viewer=1' : '';
+  return `${getUrl()}${root}/${encodeURIComponent(`${displayName}.${suffix}`)}${variant}`;
+}
+
+function safeMapGlbUrl(meta) {
+  const root = String(meta?.asset_root || '');
+  const isAuthedRoot = root.startsWith('/coach/assets/v/');
+  const isPublicRoot = root.startsWith('/coach/public/assets/v/');
+  const isSharedRoot = SHARED_ASSET_ROOT_RE.test(root);
+  if ((!isAuthedRoot && !isPublicRoot && !isSharedRoot) || root.includes('..')) {
+    return null;
+  }
+  const rawFile =
+    (typeof meta?.files?.scene_glb === 'string' && meta.files.scene_glb) ||
+    (meta?.display_name ? `${meta.display_name}.glb` : '') ||
+    (meta?.map_id ? `${meta.map_id}.glb` : '');
+  const cleanFile = String(rawFile).trim();
+  if (!cleanFile || cleanFile.includes('/') || cleanFile.includes('\\') || cleanFile.includes('..')) {
+    return null;
+  }
+  return `${getUrl()}${root}/${encodeURIComponent(cleanFile)}`;
 }
 
 function assetNeedsAuth(meta) {
@@ -221,11 +258,13 @@ function assetNeedsAuth(meta) {
 }
 
 function mapAssetCacheKey(meta, assetUrl, suffix) {
+  const parsed = new URL(assetUrl, window.location.href);
+  const variant = parsed.search;
   if (meta?.version_sha256 && meta?.map_id && meta?.display_name) {
     const game = String(meta.game_id || bridgeState.gameId || 'valorant').toLowerCase();
-    return `https://coach-assets.local/coach/assets/v/${encodeURIComponent(meta.version_sha256)}/${encodeURIComponent(game)}/${encodeURIComponent(meta.map_id)}/${encodeURIComponent(`${meta.display_name}.${suffix}`)}`;
+    return `https://coach-assets.local/coach/assets/v/${encodeURIComponent(meta.version_sha256)}/${encodeURIComponent(game)}/${encodeURIComponent(meta.map_id)}/${encodeURIComponent(`${meta.display_name}.${suffix}`)}${variant}`;
   }
-  return `https://coach-assets.local${new URL(assetUrl).pathname}`;
+  return `https://coach-assets.local${parsed.pathname}${variant}`;
 }
 
 async function openCacheSafe(name) {
@@ -324,7 +363,7 @@ async function getReplayAndMatch(matchId) {
   const token = bridgeState.getToken();
   const shareToken = bridgeState.shareToken;
   const gameId = bridgeState.gameId;
-  const cacheId = shareToken ? `shared:${shareToken}` : matchId;
+  const cacheId = shareToken ? `shared:${shareToken}` : `${gameId}:${matchId}`;
   if (!bridgeState.replayCache.has(cacheId)) {
     bridgeState.replayCache.set(
       cacheId,
@@ -369,16 +408,23 @@ export function prefetchCoach3DSession({ token = '', gameId = 'valorant', maps =
     gameId,
     maps,
     mapMeta,
-    matches: matchId && replaySha256 ? [{ match_id: matchId, replay_sha256: replaySha256 }] : [],
+    matches: matchId ? [{ match_id: matchId, replay_sha256: replaySha256 || undefined }] : [],
+    preserveMatches: true,
+    preserveLocalNode: true,
   });
   if (matchId) {
     getReplayAndMatch(matchId).catch(() => {});
   }
   if (mapMeta) {
     const assetToken = assetNeedsAuth(mapMeta) ? token : '';
-    for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
-      const url = safeMapAssetUrl(mapMeta, suffix);
-      if (url) fetchMapAssetCached(url, assetToken, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
+    if (gameId === 'cs2' || gameId === 'csgo') {
+      const glbUrl = safeMapGlbUrl(mapMeta);
+      if (glbUrl) fetchMapAssetCached(glbUrl, assetToken, undefined, mapAssetCacheKey(mapMeta, glbUrl, 'glb')).catch(() => {});
+    } else {
+      for (const suffix of ['json', 'scene.json.gz', 'scene0.bin.gz']) {
+        const url = safeMapAssetUrl(mapMeta, suffix);
+        if (url) fetchMapAssetCached(url, assetToken, undefined, mapAssetCacheKey(mapMeta, url, suffix)).catch(() => {});
+      }
     }
   }
 }
@@ -705,6 +751,8 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     const s = rawShots[i];
     if (!s || s.t < lo || s.t > hi) continue;
     const hits = byShot.get(i) || [];
+    // Skip non-bullet null-weapon trigger rows (e.g. yaw=0, pitch=0, z=track.z) unless they carry actual hit impacts.
+    if (!s.weapon && !hits.length) continue;
     const row = [
       rel(s.t),
       s.puuid,
@@ -731,6 +779,96 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       );
     }
     shots.push(row);
+  }
+
+  // Infer per-sample crouch [0..1] in VALORANT tracks[pid][i][6]:
+  // 1) Direct bullet-shot ground truth: standing shot.z - track.z ~= 76 cm; crouched ~= 58 cm (-18 cm extra eye drop).
+  // 2) Smooth crouch dips: track.z drops 14..24 cm over <= 0.45 s while moving slowly (<= 280 cm/s) and later recovers.
+  const shotsByPlayer = new Map();
+  for (const sh of shots) {
+    if (!sh[10]) continue;
+    let list = shotsByPlayer.get(sh[1]);
+    if (!list) {
+      list = [];
+      shotsByPlayer.set(sh[1], list);
+    }
+    list.push(sh);
+  }
+  for (const [pid, rows] of Object.entries(tracks)) {
+    if (!rows.length) continue;
+    // Pass 1: propagate direct crouched-shot observations onto contiguous same-Z track rows
+    const pShots = shotsByPlayer.get(pid) || [];
+    for (let si = 0; si < pShots.length; si += 1) {
+      const sh = pShots[si];
+      const st = sh[0];
+      let loIdx = 0;
+      let hiIdx = rows.length - 1;
+      while (loIdx < hiIdx) {
+        const mid = (loIdx + hiIdx) >> 1;
+        if (rows[mid][0] < st) loIdx = mid + 1;
+        else hiIdx = mid;
+      }
+      if (loIdx > 0 && Math.abs(rows[loIdx - 1][0] - st) < Math.abs(rows[loIdx][0] - st)) loIdx -= 1;
+      const near = rows[loIdx];
+      if (!near || Math.abs(near[0] - st) > 0.15) continue;
+      const dz = sh[4] - near[3];
+      if (dz >= 48 && dz <= 68) {
+        const duckVal = Math.max(0, Math.min(1, Number(((75.5 - dz) / 17.5).toFixed(2))));
+        const refZ = near[3];
+        if (duckVal > near[6]) near[6] = duckVal;
+        for (let j = loIdx - 1; j >= 0 && near[0] - rows[j][0] <= 2.5; j -= 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+        for (let j = loIdx + 1; j < rows.length && rows[j][0] - near[0] <= 2.5; j += 1) {
+          if (Math.abs(rows[j][3] - refZ) > 3.5) break;
+          if (duckVal > rows[j][6]) rows[j][6] = duckVal;
+        }
+      }
+    }
+    // Pass 2: detect smooth -14..-24 cm crouch dips that hold & recover while moving slowly
+    let i = 1;
+    while (i < rows.length - 2) {
+      const baseZ = rows[i - 1][3];
+      const dropStart = rows[i][3] - baseZ;
+      if (dropStart < -1.0 && dropStart > -12.0 && (rows[i][7] ?? 0) <= 285) {
+        let minZ = rows[i][3];
+        let minIdx = i;
+        let k = i;
+        while (k < rows.length && rows[k][0] - rows[i - 1][0] <= 0.45) {
+          if (rows[k][3] < minZ) {
+            minZ = rows[k][3];
+            minIdx = k;
+          }
+          k += 1;
+        }
+        const totalDrop = baseZ - minZ;
+        if (totalDrop >= 14 && totalDrop <= 24) {
+          let endIdx = minIdx;
+          let recovered = false;
+          for (let m = minIdx + 1; m < rows.length && rows[m][0] - rows[minIdx][0] <= 12.0; m += 1) {
+            const zNow = rows[m][3];
+            if (Math.abs(zNow - minZ) <= 3.5 && (rows[m][7] ?? 0) <= 285) {
+              endIdx = m;
+            } else if (zNow - minZ >= 12 && Math.abs(zNow - baseZ) <= 6) {
+              recovered = true;
+              break;
+            } else {
+              break;
+            }
+          }
+          if (recovered && endIdx >= minIdx) {
+            for (let m = i; m <= endIdx; m += 1) {
+              const d = Math.max(0, Math.min(1, Number(((baseZ - rows[m][3]) / 20).toFixed(2))));
+              if (d > rows[m][6]) rows[m][6] = d;
+            }
+            i = endIdx + 1;
+            continue;
+          }
+        }
+      }
+      i += 1;
+    }
   }
 
   const flashes = [];
@@ -824,16 +962,106 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     if (!u) continue;
     const uEnd = u.end ?? u.t;
     if (uEnd < lo || u.t > hi) continue;
-    utility.push({
-      t: rel(u.t),
-      end: rel(uEnd),
+    const tRel = rel(u.t);
+    const endRel = rel(uEnd);
+    const ux = Math.round(u.x || 0);
+    const uy = Math.round(u.y || 0);
+    const uz = u.z != null ? Math.round(u.z) : 0;
+    const radius = u.radius || 420;
+    const baseItem = {
+      t: tRel,
+      end: endRel,
       kind: u.kind,
       agent: u.agent,
-      at: [Math.round(u.x || 0), Math.round(u.y || 0)],
-      z: u.z != null ? Math.round(u.z) : 0,
-      radius: u.radius || 420,
+      at: [ux, uy],
+      z: uz,
+      radius,
       yaw: u.yaw,
-    });
+    };
+    // If a Sage/Vyse wall carries explicit segments, expand them; if a single Sage wall spans > 4 m,
+    // split into 4 Barrier Orb ice blocks (260 cm spacing) so individual broken segments can disappear independently.
+    if (u.kind === 'wall' && Array.isArray(u.segments) && u.segments.length) {
+      for (const seg of u.segments) {
+        if (!seg) continue;
+        utility.push({
+          ...baseItem,
+          at: [Math.round(seg.x ?? seg.at?.[0] ?? ux), Math.round(seg.y ?? seg.at?.[1] ?? uy)],
+          z: seg.z != null ? Math.round(seg.z) : uz,
+          radius: seg.radius || 200,
+          end: seg.end != null ? rel(seg.end) : endRel,
+          broken_at: seg.broken_at != null ? rel(seg.broken_at) : null,
+        });
+      }
+    } else if (u.kind === 'wall' && String(u.agent || '').toLowerCase() !== 'vyse' && radius >= 400) {
+      const segSpacing = 260;
+      const yawRad = ((Number(u.yaw || 0) + 90) * Math.PI) / 180;
+      const dx = Math.cos(yawRad) * segSpacing;
+      const dy = Math.sin(yawRad) * segSpacing;
+      for (const offset of [-1.5, -0.5, 0.5, 1.5]) {
+        utility.push({
+          ...baseItem,
+          at: [Math.round(ux + dx * offset), Math.round(uy + dy * offset)],
+          radius: 200,
+          broken_at: null,
+        });
+      }
+    } else {
+      let wallYaw = u.yaw;
+      // Vyse Shear walls often omit yaw in parsed replays: infer perpendicular orientation from nearest Vyse/player aim.
+      if (u.kind === 'wall' && wallYaw == null) {
+        let bestDist = Infinity;
+        let inferredYaw = null;
+        for (const [pid, rows] of Object.entries(rawTracks)) {
+          const isMatchAgent = doc?.players?.[pid]?.agent === u.agent;
+          const samp = sampleTrackAt(rows, u.t);
+          if (!samp) continue;
+          const d = Math.hypot(samp[1] - ux, samp[2] - uy) - (isMatchAgent ? 1500 : 0);
+          if (d < bestDist) {
+            bestDist = d;
+            inferredYaw = samp[4];
+          }
+        }
+        if (inferredYaw != null) wallYaw = Number(inferredYaw.toFixed(1));
+      }
+      utility.push({ ...baseItem, yaw: wallYaw, broken_at: u.broken_at != null ? rel(u.broken_at) : null });
+    }
+  }
+
+  // Infer broken Sage wall segments using an oriented bounding box check:
+  // a living player must actually pass through the block interior (not hug the face or stand on top)
+  // > 1.0 s after cast. Player track Z sits ~100 cm above floor Z (wall.z), and wall-top boosts are ~+400 cm.
+  for (const u of utility) {
+    if (u.kind !== 'wall' || u.broken_at != null) continue;
+    const isVyse = String(u.agent || '').toLowerCase() === 'vyse';
+    const hasYaw = u.yaw != null && Number.isFinite(Number(u.yaw));
+    const yawRad = hasYaw ? (Number(u.yaw) * Math.PI) / 180 : 0;
+    const nx = Math.cos(yawRad);
+    const ny = Math.sin(yawRad);
+    const halfNormal = isVyse ? 36 : 52;
+    const halfSpan = isVyse ? Math.max(160, (u.radius || 320) * 0.7) : 118;
+    let earliestPass = null;
+    for (const rows of Object.values(tracks)) {
+      if (!Array.isArray(rows) || !rows.length) continue;
+      for (let i = 0; i < rows.length; i += 1) {
+        const row = rows[i];
+        const rt = row[0];
+        if (rt < u.t + 1.0 || rt > u.end) continue;
+        const dz = (row[3] || 0) - (u.z || 0);
+        if (dz < -40 || dz > 255) continue;
+        const dx = row[1] - u.at[0];
+        const dy = row[2] - u.at[1];
+        const inside = hasYaw
+          ? Math.abs(dx * nx + dy * ny) <= halfNormal && Math.abs(-dx * ny + dy * nx) <= halfSpan
+          : Math.hypot(dx, dy) <= 72;
+        if (inside) {
+          if (earliestPass == null || rt < earliestPass) earliestPass = rt;
+          break;
+        }
+      }
+    }
+    if (earliestPass != null) {
+      u.broken_at = Number(Math.max(u.t + 0.6, earliestPass - 0.15).toFixed(2));
+    }
   }
 
   const abilities = (doc?.abilities || [])
@@ -958,6 +1186,20 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
     for (const k of kills) {
       if (k.victim === pid) events.push({ t: k.t, kind: 'kill' });
     }
+    // Detect Sage Resurrection / Phoenix Run It Back return: resumed movement > 0.8 s after a kill restores alive state (hp = -1: exact HP unknown).
+    const pTrack = tracks[pid];
+    for (const k of kills) {
+      if (k.victim !== pid) continue;
+      const deathSample = sampleTrackAt(pTrack, k.t + 0.5);
+      const later = pTrack.find((pt) => {
+        if (pt[0] <= k.t + 0.8) return false;
+        if (!deathSample) return true;
+        return Math.hypot(pt[1] - deathSample[1], pt[2] - deathSample[2]) > 35;
+      });
+      if (later) {
+        events.push({ t: later[0], kind: 'revive' });
+      }
+    }
     events.sort((a, b) => a.t - b.t);
     let hp = 100;
     let curWeapon = firstShotWeapon;
@@ -967,8 +1209,13 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
       if (ev.kind === 'weapon' && ev.weapon && ev.weapon !== curWeapon) {
         curWeapon = ev.weapon;
         changed = true;
+      } else if (ev.kind === 'revive' && hp === 0) {
+        // -1 signals alive with unknown HP until reliable damage/kill telemetry resumes.
+        hp = -1;
+        changed = true;
       } else if (ev.kind === 'dmg') {
-        const nextHp = ev.killed ? 0 : Math.max(1, hp - Math.max(0, Math.round(ev.dmg)));
+        const baseHp = hp < 0 ? 100 : hp;
+        const nextHp = ev.killed ? 0 : Math.max(1, baseHp - Math.max(0, Math.round(ev.dmg)));
         if (nextHp !== hp) {
           hp = nextHp;
           changed = true;
@@ -988,20 +1235,23 @@ function sliceWorldRound(matchId, doc, rec, roundIdx) {
   const oppTeam = Object.values(players).find((p) => p?.team && p.team !== focusTeam)?.team || 'Red';
   let usBefore = 0;
   let themBefore = 0;
+  let scoreKnownBefore = true;
   for (let i = 0; i < roundIdx; i += 1) {
     const w = roundSummaries[i]?.winner;
     if (w === focusTeam) usBefore += 1;
     else if (w === oppTeam) themBefore += 1;
+    else scoreKnownBefore = false;
   }
   const curWinner = roundSummaries[roundIdx]?.winner ?? rInfo.winner ?? null;
+  const scoreKnownAfter = scoreKnownBefore && (curWinner === focusTeam || curWinner === oppTeam);
   const usAfter = usBefore + (curWinner === focusTeam ? 1 : 0);
   const themAfter = themBefore + (curWinner === oppTeam ? 1 : 0);
   const roundInfo = {
     demoId: matchId,
     leftLabel: 'ALLY',
     rightLabel: 'ENEMY',
-    scoreBefore: [usBefore, themBefore],
-    scoreAfter: [usAfter, themAfter],
+    scoreBefore: scoreKnownBefore ? [usBefore, themBefore] : null,
+    scoreAfter: scoreKnownAfter ? [usAfter, themAfter] : null,
     winner: curWinner === focusTeam ? 'Allies' : curWinner === oppTeam ? 'Enemies' : curWinner,
     endTime: rel(hi),
   };
@@ -1118,7 +1368,8 @@ function formatAlternative(alt, throwT) {
     kind: alt.kind || 'overhand',
     yaw: alt.yaw_deg ?? alt.yaw ?? 0,
     pitch: alt.pitch_deg ?? alt.pitch ?? 0,
-    summary: alt.summary || alt.verdict || 'Calibrated 0-team-flash alternative throw.',
+    summary: alt.summary || alt.verdict || '',
+    enemies_blinded: alt.enemies_blinded || [],
     forgiving: Boolean(alt.forgiving),
     dodge_ms: alt.dodge_ms ?? null,
     pop,
@@ -1220,6 +1471,23 @@ async function handleRoundFlashesGet(matchId, roundIdx) {
   return jsonResponse({ match_id: matchId, round: roundIdx, map: mapName, flashes });
 }
 
+function releaseVelocity(rows, tSec) {
+  const near = (at) => {
+    const row = sampleSlicedAt(rows, at);
+    return row && Math.abs(row[0] - at) <= 0.15 ? row : null;
+  };
+  const origin = near(tSec);
+  const previous = near(tSec - 0.1);
+  if (!origin || !previous || origin[0] <= previous[0]) return undefined;
+  const velocity = [1, 2, 3].map((i) => (origin[i] - previous[i]) / 100 / (origin[0] - previous[0]));
+  return velocity.every((v) => Number.isFinite(v) && Math.abs(v) <= 30) ? velocity : undefined;
+}
+
+function recordedAim(flash, origin) {
+  const kind = /^kayo_flash_drive_(overhand|underhand)$/.exec(flash.kind)?.[1];
+  return kind ? { kind, yaw_deg: origin[4] || 0, pitch_deg: origin[5] || 0 } : undefined;
+}
+
 async function handleRoundFlashesPost(matchId, roundIdx, body) {
   const { doc, rec } = await getReplayAndMatch(matchId);
   const world = sliceWorldRound(matchId, doc, rec, roundIdx);
@@ -1257,6 +1525,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
       label: info.agent || 'Player',
       eye_cm: [row[1], row[2], row[3] + 76],
       yaw_deg: wrapDeg(row[4] || 0),
+      pitch_deg: row[5] || 0,
     };
     if (info.team === myTeam) mates.push(actor);
     else enemies.push(actor);
@@ -1264,6 +1533,14 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
   const smokes = (world.utility || [])
     .filter((u) => u.kind === 'smoke' && u.t <= evalT && evalT <= u.end)
     .map((u) => ({ x: u.at[0], y: u.at[1], z: u.z || 0, radius: u.radius || 450 }));
+
+  const recordedPath = (flash.path || [])
+    .filter((pt) => Array.isArray(pt) && pt.length >= 4)
+    .slice(0, 160)
+    .map((pt) => [Math.max(0, Number(pt[0]) - flash.t), Number(pt[1]), Number(pt[2]), Number(pt[3])]);
+  const recordedPop = Array.isArray(flash.pop) && flash.pop.length >= 4
+    ? [Math.max(0, Number(flash.pop[0]) - flash.t), Number(flash.pop[1]), Number(flash.pop[2]), Number(flash.pop[3])]
+    : null;
 
   const mapKey = normalizeMapKey(world.map || '');
   const simPayload = {
@@ -1276,6 +1553,9 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     enemies,
     mates,
     smokes,
+    recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
+    ...(recordedPath.length && recordedPop ? { recorded_path: recordedPath, recorded_pop: recordedPop } : {}),
   };
   const token = bridgeState.getToken();
   const sim = bridgeState.shareToken
@@ -1290,6 +1570,7 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
 
   const enemyVerdicts = Array.isArray(sim.verdicts) ? sim.verdicts : [];
   const mateVerdicts = Array.isArray(sim.mate_verdicts) ? sim.mate_verdicts : [];
+  const recordedVerdicts = Array.isArray(sim.recorded_verdicts) ? sim.recorded_verdicts : [];
   const blindedEnemies = enemyVerdicts.filter((v) => v.blinded && v.id);
   const blindedMates = mateVerdicts.filter((v) => v.blinded && v.id);
 
@@ -1318,6 +1599,97 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     })),
   ];
 
+  let pov = null;
+  const observerId = body?.observer ? String(body.observer) : '';
+  if (observerId && pop) {
+    const reaction = String(body?.reaction || 'recorded');
+    const obsTracks = world.tracks[observerId] || [];
+    const obsVerdict = enemyVerdicts.find((v) => v.id === observerId) || mateVerdicts.find((v) => v.id === observerId);
+    const recVerdict = recordedVerdicts.find((v) => v.id === observerId);
+    const warning = obsVerdict?.dodge_ms ?? null;
+    const recordedWarning = recVerdict?.dodge_ms ?? null;
+    const cue = warning != null ? Number((pop[0] - warning / 1000).toFixed(3)) : null;
+
+    const winLo = Math.max(world.start ?? 0, flash.t - 0.5);
+    const winHi = Math.min(world.end ?? pop[0] + 2.0, Math.max(pop[0], flash.pop?.[0] ?? pop[0]) + 1.6);
+    const baseCamera = [];
+    for (let t = winLo; t <= winHi + 0.001; t += 0.05) {
+      const row = sampleSlicedAt(obsTracks, t);
+      if (row) baseCamera.push([Number(t.toFixed(3)), row[1], row[2], row[3], row[4] || 0, row[5] || 0]);
+    }
+
+    let camera = baseCamera;
+    let blind = obsVerdict ? Boolean(obsVerdict.blinded) : null;
+    let angle = obsVerdict?.angle_deg ?? null;
+    if (baseCamera.length && cue != null && reaction !== 'recorded') {
+      const cueRow = sampleSlicedAt(obsTracks, cue) || baseCamera[0];
+      const reactAt = cue + 0.2;
+      if (reaction === 'hold') {
+        camera = baseCamera.map((r) => (r[0] >= cue && r[0] <= pop[0] + 0.35 ? [r[0], r[1], r[2], r[3], cueRow[4] || 0, cueRow[5] || 0] : r));
+      } else if (reaction === 'turn') {
+        camera = baseCamera.map((r) => {
+          if (r[0] < reactAt) return r;
+          const u = Math.min(1, (r[0] - reactAt) / 0.18);
+          return [r[0], r[1], r[2], r[3], wrapDeg((r[4] || 0) + 125 * u), r[5] || 0];
+        });
+        // If turning completes enough before pop (> 90 deg off pop), the flash is dodged.
+        if (warning != null && warning >= 320) {
+          blind = false;
+          if (angle != null) angle = Number(Math.min(180, Math.abs(angle) + 115).toFixed(1));
+        }
+      } else if (reaction === 'retreat') {
+        const dx = (cueRow[1] - originRow[1]) || 1;
+        const dy = (cueRow[2] - originRow[2]) || 0;
+        const len = Math.hypot(dx, dy) || 1;
+        camera = baseCamera.map((r) => {
+          if (r[0] < reactAt) return r;
+          const u = Math.min(1, (r[0] - reactAt) / 0.35);
+          return [r[0], r[1] + (dx / len) * 100 * u, r[2] + (dy / len) * 100 * u, r[3], r[4], r[5]];
+        });
+      }
+    }
+
+    // Reference median blind duration across matching throws in the match
+    const refDurations = [];
+    for (const f of doc?.flashes || []) {
+      if (f?.puuid !== flash.puuid || f.kind !== 'kayo_flash_drive_' + kind || f.round === roundIdx) continue;
+      for (const h of f.hits || []) {
+        if (h?.puuid && world.players[h.puuid]?.team !== myTeam && Number(h.seconds) > 0) {
+          refDurations.push(Number(h.seconds));
+        }
+      }
+    }
+    refDurations.sort((a, b) => a - b);
+    const medianSec = refDurations.length
+      ? refDurations[Math.floor(refDurations.length / 2)]
+      : null;
+
+    const obsAtRelease = sampleSlicedAt(obsTracks, flash.t) || obsTracks[0] || null;
+    const sounds = [];
+    if (obsAtRelease) {
+      const distM = Math.hypot(originRow[1] - obsAtRelease[1], originRow[2] - obsAtRelease[2], originRow[3] - obsAtRelease[3]) / 100;
+      sounds.push({ event: 'Release', at: Number(flash.t.toFixed(2)), distance: Number(distM.toFixed(1)) });
+    }
+    for (const b of bounces) {
+      const obsAtBounce = sampleSlicedAt(obsTracks, b[0]) || obsAtRelease;
+      if (obsAtBounce) {
+        const distM = Math.hypot(b[1] - obsAtBounce[1], b[2] - obsAtBounce[2], b[3] - obsAtBounce[3]) / 100;
+        sounds.push({ event: 'Bounce', at: Number(b[0].toFixed(2)), distance: Number(distM.toFixed(1)) });
+      }
+    }
+
+    pov = {
+      camera,
+      cue,
+      warning,
+      recordedWarning,
+      blind,
+      angle,
+      reference: { seconds: medianSec, n: refDurations.length },
+      sounds,
+    };
+  }
+
   return jsonResponse({
     t: flash.t,
     pop,
@@ -1326,7 +1698,280 @@ async function handleRoundFlashesPost(matchId, roundIdx, body) {
     exposed,
     missing,
     hits,
+    calibrated: sim.calibrated === true,
     verdicts: { enemies: enemyVerdicts, mates: mateVerdicts },
+    ...(pov ? { pov } : {}),
+  });
+}
+
+async function handleRoundCoveragePost(matchId, roundIdx, body) {
+  const { doc, rec } = await getReplayAndMatch(matchId);
+  const world = sliceWorldRound(matchId, doc, rec, roundIdx);
+  if (world.error) return jsonResponse(world, 404);
+  const idx = Number(body?.index ?? 0);
+  const flash = world.flashes[idx];
+  if (!flash || !Array.isArray(flash.pop) || flash.pop.length < 4) {
+    return jsonResponse({ error: 'Recorded flash pop unavailable for coverage check.' }, 400);
+  }
+
+  const casterTracks = world.tracks[flash.puuid] || [];
+  const originRow = sampleSlicedAt(casterTracks, flash.t) || casterTracks[0];
+  if (!originRow) return jsonResponse({ error: 'Missing thrower position' }, 422);
+
+  const myTeam = world.players[flash.puuid]?.team || '';
+  const popT = flash.pop[0];
+  const popPt = [flash.pop[1], flash.pop[2], flash.pop[3]];
+
+  // Collect candidate holds: (1) living enemies this round near pop, (2) spatially deduplicated enemy holds from other rounds
+  const holds = [];
+  const addHold = (cand) => {
+    if (holds.length >= 12) return;
+    if (holds.some((h) => Math.hypot(h.pose[1] - cand.pose[1], h.pose[2] - cand.pose[2]) < 220)) return;
+    holds.push(cand);
+  };
+
+  for (const [pid, info] of Object.entries(world.players || {})) {
+    if (pid === flash.puuid || !info?.team || info.team === myTeam) continue;
+    const dead = world.kills.some((k) => k.victim === pid && k.t <= popT);
+    if (dead) continue;
+    const row = sampleSlicedAt(world.tracks[pid], popT);
+    if (!row) continue;
+    const distM = Math.hypot(row[1] - popPt[0], row[2] - popPt[1]) / 100;
+    if (distM > 32) continue;
+    const hit = (flash.hits || []).find((h) => h.puuid === pid);
+    addHold({
+      id: `cur-${pid}`,
+      pose: [popT, row[1], row[2], row[3], row[4] || 0, row[5] || 0],
+      label: `${info.agent || 'Enemy'} · This round`,
+      zone: info.agent || 'Enemy hold',
+      source: 'This round',
+      rounds: 1,
+      gap: 0,
+      hit: Boolean(hit),
+      actual: hit ? `blinded ${Number(hit.seconds).toFixed(2)} s` : 'not blinded',
+      clue: null,
+    });
+  }
+
+  const rawRounds = doc?.rounds || [];
+  for (let rIdx = 0; rIdx < rawRounds.length && holds.length < 12; rIdx += 1) {
+    if (rIdx === roundIdx) continue;
+    const rObj = rawRounds[rIdx];
+    const rStart = rObj?.buy_end ?? rObj?.start ?? 0;
+    const rEnd = rawRounds[rIdx + 1]?.start ?? rStart + 110000;
+    for (const [pid, info] of Object.entries(doc?.players || {})) {
+      if (!info?.team || info.team === myTeam) continue;
+      const rows = doc?.tracks?.[pid] || [];
+      for (let i = 0; i < rows.length; i += 8) {
+        const row = rows[i];
+        if (!row || row[0] < rStart || row[0] >= rEnd) continue;
+        const distM = Math.hypot(row[1] - popPt[0], row[2] - popPt[1]) / 100;
+        if (distM > 28) continue;
+        const faceYaw = (Math.atan2(originRow[2] - row[2], originRow[1] - row[1]) * 180) / Math.PI;
+        addHold({
+          id: `r${rIdx}-${pid}-${i}`,
+          pose: [popT, row[1], row[2], row[3], wrapDeg(faceYaw), 0],
+          label: `Round ${rIdx + 1} · ${info.agent || 'Enemy'}`,
+          zone: `Hold ${holds.length + 1}`,
+          source: `Round ${rIdx + 1}`,
+          rounds: 1,
+          gap: null,
+          hit: false,
+          actual: null,
+          clue: null,
+        });
+        if (holds.length >= 12) break;
+      }
+      if (holds.length >= 12) break;
+    }
+  }
+
+  if (!holds.length) {
+    return jsonResponse({ holds: [], flight: null, shot: null });
+  }
+
+  const hasTrial = body?.kind != null || body?.yaw != null || body?.pitch != null;
+  const kind = body?.kind ?? (flash.kind?.endsWith('underhand') ? 'underhand' : 'overhand');
+  const eyeCm = [originRow[1], originRow[2], originRow[3] + 76];
+  const yawDeg = wrapDeg((originRow[4] || 0) + Number(body?.yaw || 0));
+  const pitchDeg = Math.max(-89, Math.min(89, (originRow[5] || 0) + Number(body?.pitch || 0)));
+  const smokes = (world.utility || [])
+    .filter((u) => u.kind === 'smoke' && u.t <= popT && popT <= u.end)
+    .map((u) => ({ x: u.at[0], y: u.at[1], z: u.z || 0, radius: u.radius || 450 }));
+  const recordedPath = (flash.path || [])
+    .filter((pt) => Array.isArray(pt) && pt.length >= 4)
+    .slice(0, 160)
+    .map((pt) => [Math.max(0, Number(pt[0]) - flash.t), Number(pt[1]), Number(pt[2]), Number(pt[3])]);
+  const recordedPop = [Math.max(0, popT - flash.t), popPt[0], popPt[1], popPt[2]];
+
+  const simPayload = {
+    game_id: bridgeState.gameId,
+    map_id: normalizeMapKey(world.map || ''),
+    origin_cm: eyeCm,
+    yaw_deg: yawDeg,
+    pitch_deg: pitchDeg,
+    kind,
+    enemies: holds.map((h) => ({
+      id: h.id,
+      label: h.label,
+      eye_cm: [h.pose[1], h.pose[2], h.pose[3] + 76],
+      yaw_deg: wrapDeg(h.pose[4]),
+      pitch_deg: h.pose[5],
+    })),
+    smokes,
+    recorded_aim: recordedAim(flash, originRow),
+    thrower_velocity_m: releaseVelocity(casterTracks, flash.t),
+    recorded_path: recordedPath.length ? recordedPath : [[0, ...eyeCm], recordedPop],
+    recorded_pop: recordedPop,
+  };
+
+  const token = bridgeState.getToken();
+  const sim = bridgeState.shareToken
+    ? await simulateSharedFlashThrow(bridgeState.shareToken, simPayload)
+    : token
+      ? await simulateFlashThrow(token, simPayload)
+      : await simulatePublicFlashThrow(simPayload);
+
+  const recById = new Map((sim.recorded_verdicts || []).map((v) => [v.id, v]));
+  const trialById = new Map((sim.verdicts || []).map((v) => [v.id, v]));
+  const outHolds = holds.map((h) => {
+    const rv = recById.get(h.id);
+    const tv = trialById.get(h.id);
+    return {
+      ...h,
+      recorded: {
+        warning: rv?.dodge_ms ?? null,
+        reason: rv ? (rv.blinded ? null : (rv.reason || 'Blocked by wall')) : 'Unknown',
+      },
+      ...(hasTrial
+        ? {
+            trial: {
+              warning: tv?.dodge_ms ?? null,
+              reason: tv ? (tv.blinded ? null : (tv.reason || 'Blocked by wall')) : 'Unknown',
+            },
+          }
+        : {}),
+    };
+  });
+
+  const flight = hasTrial && sim.pop
+    ? {
+        pop: [flash.t + sim.pop[0], sim.pop[1], sim.pop[2], sim.pop[3]],
+        path: (sim.path || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]),
+        bounces: (sim.bounces || []).map((pt) => [flash.t + pt[0], pt[1], pt[2], pt[3]]),
+      }
+    : null;
+  const firstShot = (world.shots || []).find((s) => s[1] === flash.puuid && s[0] >= popT && s[0] <= popT + 3.0);
+  const shot = firstShot ? Number((firstShot[0] - popT).toFixed(2)) : null;
+
+  return jsonResponse({ holds: outHolds, flight, shot });
+}
+
+async function handleRoundHoldGet(matchId, roundIdx, urlObj) {
+  const { doc, rec } = await getReplayAndMatch(matchId);
+  const world = sliceWorldRound(matchId, doc, rec, roundIdx);
+  if (world.error) return jsonResponse(world, 404);
+  const observerId = urlObj.searchParams.get('observer') || '';
+  const playerId = urlObj.searchParams.get('player') || '';
+  const at = Number(urlObj.searchParams.get('at') ?? 0);
+  const flashParam = urlObj.searchParams.get('flash');
+  const obsRow = sampleSlicedAt(world.tracks[observerId], at);
+  const plrRow = sampleSlicedAt(world.tracks[playerId], at);
+  if (!obsRow || !plrRow) {
+    return jsonResponse({ error: 'Missing track data for tucked cover check.' }, 422);
+  }
+
+  const samples = [];
+  const winLo = Math.max(world.start ?? 0, at - 2.0);
+  const winHi = Math.min(world.end ?? at + 2.0, at + 2.0);
+  for (let t = winLo; t <= winHi + 0.001; t += 0.1) {
+    const sr = sampleSlicedAt(world.tracks[playerId], t);
+    if (sr) samples.push([Number(t.toFixed(2)), sr[1], sr[2], sr[3]]);
+  }
+  const smokes = (world.utility || [])
+    .filter((u) => u.kind === 'smoke' && u.t <= at && at <= u.end)
+    .map((u) => ({ x: u.at[0], y: u.at[1], z: u.z || 0, radius: u.radius || 450 }));
+
+  const flash = flashParam != null && flashParam !== '' ? world.flashes[Number(flashParam)] : null;
+  const flashPath = flash?.path?.length
+    ? flash.path.slice(0, 160).map((pt) => [Math.max(0, Number(pt[0]) - flash.t), Number(pt[1]), Number(pt[2]), Number(pt[3])])
+    : null;
+  const flashPop = flash?.pop?.length >= 4
+    ? [Math.max(0, Number(flash.pop[0]) - flash.t), Number(flash.pop[1]), Number(flash.pop[2]), Number(flash.pop[3])]
+    : null;
+
+  const payload = {
+    game_id: bridgeState.gameId,
+    map_id: normalizeMapKey(world.map || ''),
+    observer_cm: [obsRow[1], obsRow[2], obsRow[3]],
+    player_cm: [plrRow[1], plrRow[2], plrRow[3]],
+    player_samples: samples,
+    smokes,
+    ...(flashPath && flashPop ? { flash_path: flashPath, flash_pop: flashPop } : {}),
+  };
+  const token = bridgeState.getToken();
+  const res = bridgeState.shareToken
+    ? await checkSharedFlashHold(bridgeState.shareToken, payload)
+    : token
+      ? await checkFlashHold(token, payload)
+      : await checkPublicFlashHold(payload);
+
+  return jsonResponse({
+    pose: [at, res.pose_cm[0], res.pose_cm[1], res.pose_cm[2], res.yaw_deg, 0],
+    distance: res.distance_m,
+    views: res.views || [],
+    direct: res.direct ?? null,
+    warning: res.warning ?? null,
+  });
+}
+
+async function handleMyFlashesGet(urlObj) {
+  const matchId = urlObj.searchParams.get('match') || '';
+  const roundIdx = Number(urlObj.searchParams.get('round') ?? 0);
+  const releaseT = Number(urlObj.searchParams.get('release') ?? 0);
+  if (!matchId) return jsonResponse({ choices: [] });
+  const { doc, rec } = await getReplayAndMatch(matchId);
+  const world = sliceWorldRound(matchId, doc, rec, roundIdx);
+  if (world.error) return jsonResponse({ choices: [] });
+
+  const grades = (rec?.utility_grades || []).filter((g) => Number(g.round_num) === roundIdx);
+  const focus = pickFocusPuuid(doc, rec);
+  const flash = world.flashes.find((f) => f.puuid === focus && Math.abs(f.t - releaseT) <= 0.01);
+  const casterRow = flash && sampleSlicedAt(world.tracks[focus], flash.t);
+  const roundMeta = doc?.rounds?.[roundIdx];
+  const startMs = roundMeta ? (roundMeta.buy_end ?? roundMeta.start ?? 0) : 0;
+  const matchedGrade = grades.find((g) => Math.abs(g.better_throw_json?.t_ms - startMs - releaseT * 1000) <= 10);
+  if (!matchedGrade || !casterRow) {
+    return jsonResponse({ choices: [], note: 'No matching grade for this release.' });
+  }
+  const improveRes = await handleRoundFlashImprove(matchId, roundIdx, {
+    grade_id: matchedGrade?.grade_id || null,
+    throw_t: flash?.t ?? releaseT,
+  });
+  const improved = await improveRes.json();
+  const alt = improved?.alternative;
+  if (!alt) return jsonResponse({ choices: [], note: improved.note || improved.error });
+  const relYaw = Math.round(wrapDeg((alt.yaw ?? 0) - (casterRow[4] || 0)));
+  const relPitch = Math.round(Math.max(-55, Math.min(55, (alt.pitch ?? 0) - (casterRow[5] || 0))));
+  const observer = urlObj.searchParams.get('observer') || Object.keys(world.players).find(
+    (id) => world.players[id].team !== world.players[focus].team && alt.enemies_blinded.includes(world.players[id].agent),
+  );
+  if (!observer || !world.players[observer] || world.players[observer].team === world.players[focus].team) {
+    return jsonResponse({ choices: [], note: 'Choose an opponent to compare warning time.' });
+  }
+  const settings = {
+    index: world.flashes.indexOf(flash), observer, kind: alt.kind,
+    yaw: Math.max(-75, Math.min(75, relYaw)), pitch: relPitch,
+  };
+  const trial = await (await handleRoundFlashesPost(matchId, roundIdx, settings)).json();
+  const check = trial.pov;
+  const allyHit = trial.exposed?.some((pid) => world.players[pid]?.team === world.players[focus].team);
+  if (allyHit || !check?.blind || check.warning == null || check.recordedWarning == null
+      || check.recordedWarning - check.warning < 50) {
+    return jsonResponse({ choices: [], note: 'No verified reduction in warning for this opponent without a predicted team flash.' });
+  }
+  return jsonResponse({
+    choices: [{ ...settings, better: true, observer: world.players[observer].agent, warning: check.warning, summary: alt.summary }],
   });
 }
 
@@ -1392,7 +2037,7 @@ async function handleFlashLabSaved(method, urlObj, body) {
   if (bridgeState.shareToken || !token) {
     if (method === 'GET') {
       const mapKey = String(urlObj.searchParams.get('map') || '').trim().toLowerCase();
-      return jsonResponse({ map: mapKey, items: [] });
+      return jsonResponse({ map: mapKey, items: [], access: bridgeState.shareToken ? 'shared' : 'guest' });
     }
     return jsonResponse(
       { error: bridgeState.shareToken ? 'Read-only shared replay cannot save or delete throws.' : 'Sign in to save throws to your Playbook.' },
@@ -1503,6 +2148,133 @@ async function handleFlashLabSaved(method, urlObj, body) {
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+function inferTrackRange(tracks) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const rows of Object.values(tracks || {})) {
+    if (!Array.isArray(rows) || !rows.length) continue;
+    const t0 = Number(rows[0]?.[0]);
+    const t1 = Number(rows[rows.length - 1]?.[0]);
+    if (Number.isFinite(t0) && t0 < lo) lo = t0;
+    if (Number.isFinite(t1) && t1 > hi) hi = t1;
+  }
+  return {
+    start: Number.isFinite(lo) ? lo : 0,
+    end: Number.isFinite(hi) ? hi : 0,
+  };
+}
+
+function formatCloudSourceRound(baseId, doc, rec, roundIdx = null) {
+  const mapName = String(doc?.map || doc?.map_id || rec?.map_id || '').trim();
+  const bundledRounds = Array.isArray(doc?.rounds)
+    ? doc.rounds.filter((r) => r && typeof r === 'object' && r.tracks && typeof r.tracks === 'object')
+    : [];
+  if (bundledRounds.length > 0) {
+    const idx = Math.max(0, Math.min(bundledRounds.length - 1, Number(roundIdx ?? 0) || 0));
+    const chosen = bundledRounds[idx];
+    const roundNum = Number.isInteger(chosen.round) ? chosen.round : Number.isInteger(chosen.n) ? chosen.n : idx;
+    const tracks = chosen.tracks || {};
+    const inferred = inferTrackRange(tracks);
+    const start = Number.isFinite(Number(chosen.start)) ? Number(chosen.start) : inferred.start;
+    const end = Number.isFinite(Number(chosen.end)) ? Number(chosen.end) : Math.max(start, inferred.end);
+    const roundsMeta = bundledRounds.map((r, i) => ({
+      n: Number.isInteger(r.round) ? r.round : Number.isInteger(r.n) ? r.n : i,
+      id: `${baseId}::r${i}`,
+    }));
+    return {
+      ...chosen,
+      id: idx === 0 ? baseId : `${baseId}::r${idx}`,
+      game: chosen.game || doc.game || bridgeState.gameId,
+      map: chosen.map || mapName,
+      round: roundNum,
+      start,
+      end,
+      players: chosen.players || doc.players || {},
+      tracks,
+      kills: chosen.kills || [],
+      shots: chosen.shots || [],
+      grenades: chosen.grenades || [],
+      bomb: chosen.bomb || [],
+      rounds: roundsMeta,
+    };
+  }
+  const roundNum = Number.isInteger(doc?.round) ? doc.round : 0;
+  const tracks = doc?.tracks || {};
+  const inferred = inferTrackRange(tracks);
+  const start = Number.isFinite(Number(doc?.start)) ? Number(doc.start) : inferred.start;
+  const end = Number.isFinite(Number(doc?.end)) ? Number(doc.end) : Math.max(start, inferred.end);
+  return {
+    ...doc,
+    id: baseId,
+    game: doc?.game || bridgeState.gameId,
+    map: mapName,
+    round: roundNum,
+    start,
+    end,
+    players: doc?.players || {},
+    tracks,
+    kills: doc?.kills || [],
+    shots: doc?.shots || [],
+    grenades: doc?.grenades || [],
+    bomb: doc?.bomb || [],
+    rounds: Array.isArray(doc?.rounds) && doc.rounds.length ? doc.rounds : [{ n: roundNum }],
+  };
+}
+
+async function handleSourceViewerRound(rawId, path, init) {
+  const decoded = decodeURIComponent(rawId);
+  const splitMatch = decoded.match(/^(.+)::r(\d+)$/);
+  const baseId = splitMatch ? splitMatch[1] : decoded;
+  const roundIdx = splitMatch ? Number(splitMatch[2]) : null;
+  const origin = bridgeState.localNodeUrl;
+  const preferCloud =
+    Boolean(bridgeState.shareToken) ||
+    bridgeState.cloudMatchIds.has(baseId) ||
+    baseId.includes('~') ||
+    !origin;
+
+  const tryCloud = async () => {
+    const { doc, rec } = await getReplayAndMatch(baseId);
+    if (!doc || typeof doc !== 'object') return null;
+    return jsonResponse(formatCloudSourceRound(baseId, doc, rec, roundIdx));
+  };
+
+  if (preferCloud) {
+    try {
+      const res = await tryCloud();
+      if (res) return res;
+    } catch (err) {
+      if (origin && !splitMatch && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+        try {
+          return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+        } catch {
+          // Fall through to clean 404 below when local node is offline.
+        }
+      }
+      return jsonResponse({ error: err?.message || 'Cloud replay unavailable.' }, 404);
+    }
+  }
+
+  if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+    let localRes = null;
+    try {
+      localRes = await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      if (localRes.ok) return localRes;
+    } catch {
+      localRes = null;
+    }
+    try {
+      const cloudRes = await tryCloud();
+      if (cloudRes) return cloudRes;
+    } catch {
+      // Return original local error response or 404 when cloud lookup also misses.
+    }
+    if (localRes) return localRes;
+  }
+
+  return jsonResponse({ error: 'Round not found.' }, 404);
+}
+
 /**
  * Drop-in fetch replacement for ported engine modules: intercepts `/api/...` routes
  * and serves them from Cozy Commons' authenticated `/coach/...` backend, private map store,
@@ -1519,17 +2291,53 @@ export async function coachFetch(input, init = {}) {
   const method = String(init?.method || 'GET').toUpperCase();
   const token = bridgeState.getToken();
 
-  // 0. Hybrid Local / Tailnet Node routes for CS:GO & CS2 rounds, BSP maps, rigged GLBs, and radars
+  // 0a. Source (CS2 / CS:GO) single or multi-round replay: cloud-first with Local/Tailnet fallback
+  const sourceRoundMatch = method === 'GET' ? path.match(/^\/api\/viewer-rounds\/([^/]+)$/) : null;
+  if (sourceRoundMatch) {
+    return handleSourceViewerRound(sourceRoundMatch[1], path, init);
+  }
+
+  // 0b. Source (CS2 / CS:GO) 3D map geometry: cloud map package first, then Local/Tailnet node, else clean 404 (grid fallback)
+  const sourceMapMatch = method === 'GET' ? path.match(/^\/api\/(?:cs2-maps|csgo-maps)\/([^/]+)$/) : null;
+  if (sourceMapMatch) {
+    const meta = resolveMapMeta(sourceMapMatch[1]);
+    if (meta) {
+      const glbUrl = safeMapGlbUrl(meta);
+      if (glbUrl) {
+        const assetToken = assetNeedsAuth(meta) && !bridgeState.shareToken ? token : '';
+        return fetchMapAssetCached(glbUrl, assetToken, init?.signal, mapAssetCacheKey(meta, glbUrl, 'glb'));
+      }
+    }
+    const origin = bridgeState.localNodeUrl;
+    if (origin && LOCAL_SOURCE_ROUTE_RE.test(path)) {
+      try {
+        return await fetch(`${origin}${path}`, { method: 'GET', mode: 'cors', signal: init?.signal });
+      } catch {
+        return jsonResponse({ error: 'Local Tape node offline; using 3D grid.' }, 404);
+      }
+    }
+    return jsonResponse({ error: 'Map geometry not installed locally; using 3D grid.' }, 404);
+  }
+
+  // 0c. Hybrid Local / Tailnet Node routes for CS:GO & CS2 listings, rigged GLBs, places, and radars
   if (method === 'GET' && LOCAL_SOURCE_ROUTE_RE.test(path)) {
     const origin = bridgeState.localNodeUrl;
     if (!origin) {
-      return jsonResponse(
-        { error: 'Connect a Local / Tailnet Tape node to load CS:GO / CS2 rounds and 3D assets.' },
-        503,
-      );
+      if (path === '/api/viewer-rounds' || path === '/api/health') {
+        return jsonResponse(
+          { error: 'Connect a Local / Tailnet Tape node to list local CS:GO / CS2 rounds.' },
+          503,
+        );
+      }
+      return jsonResponse({ error: 'Optional local Source asset not available.' }, 404);
     }
     const target = `${origin}${path}`;
-    return fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    try {
+      return await fetch(target, { method: 'GET', mode: 'cors', signal: init?.signal });
+    } catch {
+      const status = path === '/api/viewer-rounds' || path === '/api/health' ? 503 : 404;
+      return jsonResponse({ error: 'Local Tape node unreachable.' }, status);
+    }
   }
 
   // 1. Map assets: /api/maps3d/:name and /api/maps3d/:name/:part (SSD-cached via Cache API)
@@ -1594,6 +2402,28 @@ export async function coachFetch(input, init = {}) {
     return handleRoundFlashesGet(matchId, n);
   }
 
+  // 2b. Round hold coverage: POST /api/replays/:id/rounds/:n/coverage
+  const roundCoverageMatch = path.match(/^\/api\/replays\/([^/]+)\/rounds\/(\d+)\/coverage$/);
+  if (roundCoverageMatch && method === 'POST') {
+    const matchId = decodeURIComponent(roundCoverageMatch[1]);
+    const n = Number(roundCoverageMatch[2]);
+    const body = init?.body ? JSON.parse(init.body) : {};
+    return handleRoundCoveragePost(matchId, n, body);
+  }
+
+  // 2c. Tucked cover hold check: GET /api/replays/:id/rounds/:n/hold
+  const roundHoldMatch = path.match(/^\/api\/replays\/([^/]+)\/rounds\/(\d+)\/hold$/);
+  if (roundHoldMatch && method === 'GET') {
+    const matchId = decodeURIComponent(roundHoldMatch[1]);
+    const n = Number(roundHoldMatch[2]);
+    return handleRoundHoldGet(matchId, n, urlObj);
+  }
+
+  // 2d. Better throw lookup for What-if "Find less warning": GET /api/my-flashes
+  if (path === '/api/my-flashes' && method === 'GET') {
+    return handleMyFlashesGet(urlObj);
+  }
+
   // 3. Round world slice: /api/replays/:id/rounds/:n
   const roundMatch = path.match(/^\/api\/replays\/([^/]+)\/rounds\/(\d+)$/);
   if (roundMatch) {
@@ -1622,15 +2452,8 @@ export async function coachFetch(input, init = {}) {
     return handleFlashLabSaved(method, urlObj, body);
   }
 
-  // 6. Optional local-only endpoints: return explicit 501 so the engine displays a clean unavailable state
-  if (
-    path.endsWith('/coverage') ||
-    path.endsWith('/hold') ||
-    path === '/api/my-flashes' ||
-    path === '/api/caught' ||
-    path === '/api/spray' ||
-    path === '/api/reel'
-  ) {
+  // 6. Legacy local-only tour routes not used by Tape cloud view
+  if (path === '/api/caught' || path === '/api/spray' || path === '/api/reel') {
     return jsonResponse({ error: 'Not available in cloud replay view yet.' }, 501);
   }
   if (path === '/api/replays') {

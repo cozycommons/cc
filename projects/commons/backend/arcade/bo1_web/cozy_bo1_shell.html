@@ -1,0 +1,1537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cozy BO1 · WebGPU</title>
+<script type="module" src="/arcade/cozy-perf-auto.mjs?game=bo1"></script>
+<style>
+  :root { color-scheme: dark; --bg: #0b0c0f; --panel: rgba(20, 22, 28, 0.95); --line: #2a2e38; --text: #e6e8ee; --dim: #9aa1b2; --ok: #3ccf7a; --warn: #f2b84b; --bad: #f2555a; --accent: #2f5fd0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+  #canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; background: #000; outline: none; }
+  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(ellipse 70% 60% at 50% 12%, #4a1a0c 0%, #140c09 48%, #060505 100%); pointer-events: none; transition: opacity 0.2s ease-out; }
+  #boot-splash[hidden] { display: none; }
+  #match-note { position: fixed; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, 88vw); padding: 8px 16px; border-radius: 999px; background: rgba(6, 5, 5, 0.82); color: #f7f1e6; font-size: 14px; text-align: center; pointer-events: none; }
+  #match-note[hidden] { display: none; }
+  .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
+  .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
+  .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
+  .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 0; color: #c9bda9; font-size: 13px; }
+  .splash-keys b { color: #f7f1e6; font-weight: 600; }
+  .splash-sub { font: 13px ui-monospace, monospace; color: #c9bda9; }
+  .splash-track { height: 5px; background: #2b1d15; overflow: hidden; }
+  .splash-fill { height: 100%; width: 32%; background: #f08a24; transform: translateX(0%); }
+  #after { position: fixed; inset: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 16px; align-content: center; justify-content: center; overflow: auto; padding: 24px; background: radial-gradient(ellipse 70% 60% at 85% 0%, rgba(214, 62, 22, 0.4), transparent 70%), rgba(8, 7, 6, 0.94); color: #f1e9dc; font-size: 15px; }
+  #after[hidden] { display: none; }
+  #after p, #after h2, #after dl, #after dd { margin: 0; }
+  .after-box { display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid rgba(233, 130, 42, 0.36); background: rgba(13, 11, 9, 0.9); }
+  .after-next { max-width: 320px; text-align: center; }
+  .after-dim, #after dt, .after-rank span { color: #c9bda9; }
+  #after h2, .after-count, .after-rank strong, .after-play { font: 400 48px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; text-transform: uppercase; }
+  #after h2 { color: #f7f1e6; }
+  #after dl { display: grid; gap: 8px; }
+  #after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid rgba(233, 130, 42, 0.2); }
+  #after dd { font-weight: 600; text-align: right; }
+  .after-rank { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
+  .after-rank strong { display: grid; place-items: center; min-width: 64px; height: 64px; border: 2px solid #f08a24; color: #f08a24; font-size: 36px; }
+  .after-rank div { display: grid; gap: 6px; }
+  .after-rank progress { accent-color: #f08a24; }
+  .after-count:not(:empty) { font-size: 36px; color: #f7f1e6; }
+  #after button { min-height: 44px; justify-content: center; border-radius: 2px; border-color: rgba(233, 130, 42, 0.36); background: #211d19; color: #f1e9dc; font-size: 14px; }
+  #after button:hover:not(:disabled) { border-color: #f08a24; }
+  #after button:focus-visible { outline: 3px solid #f7f1e6; outline-offset: 2px; }
+  #after button[hidden] { display: none; }
+  #after .after-play { background: #f08a24; color: #14100d; font-size: 24px; }
+  #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
+  #banner[hidden] { display: none; }
+  #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
+  #corner.top { top: 12px; bottom: auto; }
+  #corner kbd { font: 11px ui-monospace, monospace; color: var(--dim); }
+  #hud { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; max-width: 100vw; background: var(--panel); border-left: 1px solid var(--line); z-index: 2; backdrop-filter: blur(6px); display: flex; flex-direction: column; transition: transform 0.15s ease-out; }
+  #hud.collapsed { transform: translateX(100%); }
+  #hud header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  #hud header strong { flex: 1; font-size: 14px; }
+  #hud-body { padding: 10px 12px 16px; display: grid; gap: 12px; overflow-y: auto; }
+  section { display: grid; gap: 6px; }
+  section h2 { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--dim); }
+  label { display: grid; gap: 3px; color: var(--dim); font-size: 12px; }
+  label.inline { display: flex; align-items: center; gap: 8px; }
+  input, select { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: #11131a; color: var(--text); font: 12px ui-monospace, monospace; }
+  input[type="range"] { padding: 0; }
+  input[type="checkbox"] { width: auto; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
+  .grid dt { color: var(--dim); }
+  .grid dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+  button, a.btn { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: #1c2030; color: var(--text); font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  button:hover:not(:disabled), a.btn:hover { background: #262b40; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); }
+  button.small { padding: 2px 7px; font-size: 11px; }
+  button.danger { background: rgba(242, 85, 90, 0.18); border-color: var(--bad); color: var(--bad); }
+  .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #2a2e38; color: var(--dim); white-space: nowrap; }
+  .pill[data-state="loading"], .pill[data-state="warn"] { background: rgba(242, 184, 75, 0.18); color: var(--warn); }
+  .pill[data-state="running"], .pill[data-state="ok"] { background: rgba(60, 207, 122, 0.18); color: var(--ok); }
+  .pill[data-state="error"] { background: rgba(242, 85, 90, 0.18); color: var(--bad); }
+  .hint { margin: 0; color: var(--dim); font-size: 12px; }
+  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center; color: var(--dim); }
+  #drop.over { border-color: var(--accent); color: var(--text); background: rgba(47, 95, 208, 0.12); }
+  #progress-wrap[hidden] { display: none; }
+  progress { width: 100%; height: 8px; }
+  #files { max-height: 170px; overflow: auto; margin: 0; padding: 0; list-style: none; font: 11px/1.5 ui-monospace, monospace; }
+  #files li { display: flex; gap: 6px; align-items: center; }
+  #files li span.name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #files li span.meta { color: var(--ok); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #files li span.size { color: var(--dim); white-space: nowrap; }
+  details summary { cursor: pointer; color: var(--dim); font-size: 12px; }
+  #log { margin: 6px 0 0; max-height: 180px; overflow: auto; font: 11px/1.35 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
+  <div id="match-note" role="status" hidden></div>
+  <div id="boot-splash" hidden aria-live="polite">
+    <div class="splash-card">
+      <div class="splash-over">Call of Duty</div>
+      <div class="splash-title">Black Ops</div>
+      <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
+      <div class="splash-sub" id="splash-status">Getting the game ready…</div>
+      <p class="splash-keys"><span><b>WASD</b> move</span><span><b>Shift</b> sprint</span><span><b>C</b> crouch</span><span><b>Space</b> jump</span><span><b>R/F</b> reload/use</span><span><b>V/E</b> melee</span><span><b>G/Q</b> grenades</span><span><b>1/2/Wheel</b> swap</span><span><b>Mouse</b> fire/ADS</span><span><b>Tab</b> scores</span><span><b>P/Esc</b> pause</span></p>
+    </div>
+  </div>
+  <section id="after" aria-label="After the match" hidden></section>
+</div>
+<div id="banner" role="alert" hidden></div>
+<button type="button" id="corner" aria-controls="hud" title="Toggle the BO1 drawer (F9)"><span id="corner-text">BO1</span><kbd>F9</kbd></button>
+<aside id="hud" aria-label="BO1 drawer">
+  <header>
+    <strong>Cozy BO1</strong>
+    <span id="status" class="pill" data-state="idle">idle</span>
+    <button type="button" id="hud-toggle" aria-expanded="true" aria-controls="hud-body">Hide</button>
+  </header>
+  <form id="hud-body" autocomplete="off">
+    <section aria-labelledby="h-play">
+      <h2 id="h-play">Play</h2>
+      <label>Mode
+        <select name="mode" id="mode">
+          <option value="zm">Zombies (bo1zm.wasm)</option>
+          <option value="mp">Multiplayer (bo1mp.wasm)</option>
+        </select>
+      </label>
+      <label>Game URL (Cozy Fridge) <input name="web_game_url" type="url" placeholder="/arcade/bo1/fridge/game/ (or drop ISO below)"></label>
+      <label>Update URL (TU11) <input name="web_update_url" type="url" placeholder="/arcade/bo1/fridge/update/ (optional)"></label>
+      <label>Cozy Relay URL <input name="net_cozy_relay_url" type="url" placeholder="wss://host/arcade/bo1/relay/room (optional)"></label>
+      <div class="row">
+        <button type="submit" id="start" class="primary">Start</button>
+        <button type="button" id="mute" aria-pressed="false">Mute</button>
+        <button type="button" id="audio-unlock">Unlock audio</button>
+        <button type="button" id="fullscreen">Fullscreen</button>
+      </div>
+      <div class="row">
+        <span id="fridge-pill" class="pill" data-state="idle">Fridge token: none</span>
+        <span id="bin-pill" class="pill" data-state="idle">Binary: bo1zm</span>
+      </div>
+      <p class="hint" id="game-source">Game files: checking Cozy Fridge &amp; browser storage…</p>
+    </section>
+
+    <section aria-labelledby="h-perf">
+      <h2 id="h-perf">Performance</h2>
+      <div class="row"><span id="adapter" class="pill" data-state="idle">WebGPU: checking</span><span id="fps" class="pill">– fps</span><span id="frametime" class="pill">– ms</span></div>
+      <div class="row"><span id="fps-1pct" class="pill">1% low: –</span><span id="fps-01pct" class="pill">0.1% low: –</span><span id="frame-max" class="pill">max: – ms</span></div>
+      <label class="inline"><input type="checkbox" id="uncap-fps"> Uncap FPS (disable VSync for 300 FPS profiling)</label>
+      <dl class="grid">
+        <dt>Shader cache</dt><dd id="cache-stats">not running</dd>
+        <dt>Compile time</dt><dd id="cache-ms">–</dd>
+      </dl>
+      <div class="row"><button type="button" id="cache-clear">Clear shader cache</button></div>
+    </section>
+
+    <section aria-labelledby="h-input">
+      <h2 id="h-input">Input</h2>
+      <div class="row" id="pads"><span class="pill">Pad 1 –</span><span class="pill">Pad 2 –</span><span class="pill">Pad 3 –</span><span class="pill">Pad 4 –</span></div>
+      <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard (click the game to lock the pointer, Esc releases)</label>
+      <label class="inline"><input type="checkbox" id="ads-toggle"> Toggle ADS (right-click toggles aim down sights)</label>
+      <label>Mouse sensitivity (same as Counter-Strike) <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
+      <p class="hint">Controls: <b>WASD</b> move · <b>Shift</b> sprint · <b>C</b> crouch/prone · <b>Space</b> jump · <b>R/F</b> reload/use · <b>V/E</b> melee · <b>G</b>/MMB lethal · <b>Q</b> tactical · <b>1/2</b>/Wheel swap · <b>Tab</b> scores · <b>P/Esc</b> pause</p>
+    </section>
+
+    <section aria-labelledby="h-net">
+      <h2 id="h-net">System Link</h2>
+      <dl class="grid">
+        <dt>Room</dt><dd id="room">–</dd>
+        <dt>This console</dt><dd id="peer"><span class="pill">offline</span></dd>
+      </dl>
+      <div class="row"><input id="room-input" placeholder="room code" style="flex:1"><button type="button" id="room-copy">Copy invite</button></div>
+    </section>
+
+    <section aria-labelledby="h-files">
+      <h2 id="h-files">OPFS Fallback (Browser Storage)</h2>
+      <div class="row" id="stage-badges">
+        <span id="badge-xex" class="pill" data-state="idle">default.xex: missing</span>
+        <span id="badge-xexp" class="pill" data-state="idle">TU11: none</span>
+        <span id="badge-mp" class="pill" data-state="idle">default_mp.xex: missing</span>
+        <span id="badge-dlc" class="pill" data-state="idle">DLC: 0</span>
+      </div>
+      <label>Import mode
+        <select id="target">
+          <option value="auto" selected>Auto-detect (.iso / TU11 / DLC / files)</option>
+          <option value="game">Game files (bo1-game/)</option>
+          <option value="dlc">DLC packages (bo1-content/dlc/)</option>
+        </select>
+      </label>
+      <div id="drop">Drop Xbox 360 .iso, TU11 update, DLC packages, or game folder here<br><span class="row" style="justify-content:center;margin-top:6px"><button type="button" id="pick-files">Choose files</button><button type="button" id="pick-folder">Choose folder</button></span></div>
+      <input type="file" id="file-input" multiple hidden>
+      <input type="file" id="folder-input" webkitdirectory multiple hidden>
+      <div id="progress-wrap" class="row" hidden>
+        <progress id="progress" max="1" value="0" style="flex:1" hidden></progress>
+        <span id="import-rate" class="pill">0.0 MB/s</span>
+        <button type="button" id="import-cancel" class="small danger">Cancel</button>
+      </div>
+      <p class="hint" id="import-status"></p>
+      <p class="hint" id="usage">Storage: –</p>
+      <ul id="files"></ul>
+      <div class="row">
+        <button type="button" id="save-export">Export saves</button>
+        <button type="button" id="save-import">Import saves</button>
+        <input type="file" id="save-input" accept=".bo1save" hidden>
+      </div>
+    </section>
+
+    <details><summary>Log</summary><pre id="log"></pre></details>
+  </form>
+</aside>
+<script>
+  (function() {
+    var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
+    var storageKey = 'cozy-bo1-shell';
+    var gameDir = 'bo1-game';
+    var contentDir = 'bo1-content';
+    var dlcDir = 'dlc';
+    var saveDirs = ['bo1', 'bo1-content'];
+    var shaderCacheDir = 'bo1-shader-cache';
+    var chunkBytes = 4 * 1024 * 1024;
+    var $ = function(id) { return document.getElementById(id); };
+    var canvas = $('canvas');
+    var banner = $('banner');
+    var hud = $('hud');
+    var form = $('hud-body');
+    var status = $('status');
+    var startButton = $('start');
+    var muteButton = $('mute');
+    var toggle = $('hud-toggle');
+    var modeSelect = $('mode');
+    var logElement = $('log');
+    var params = new URLSearchParams(window.location.search);
+    var hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    var paramOf = function(key) { return hashParams.get(key) || params.get(key) || ''; };
+    var fridgeToken = hashParams.get('fridge_token') || '';
+    var profileToken = hashParams.get('profile_token') || '';
+    var launchHash = window.location.hash;
+    if (fridgeToken) {
+      try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
+    }
+
+    // The Fridge token leaves the address on load, so a refresh has none. The lobby can issue another.
+    function lobbyUrl() {
+      var room = params.get('room') || '';
+      if (window.location.hostname.indexOf('api.') !== 0 || !/^[a-z0-9-]+$/i.test(room)) return '';
+      var alone = params.get('mode') === 'zm' && params.get('match') === 'host' && params.get('players') === '1' && params.get('friends') !== '1';
+      return 'https://' + window.location.hostname.slice(4) + '/arcade/bo1' + (alone ? '' : '/' + room);
+    }
+    if (!fridgeToken && params.get('autostart') === '1' && lobbyUrl()) {
+      window.location.replace(lobbyUrl());
+      return;
+    }
+
+    var initialMode = (paramOf('mode') || 'zm').toLowerCase() === 'mp' ? 'mp' : 'zm';
+    modeSelect.value = initialMode;
+    // Zombies draws its round count in the bottom left corner. Dead Ops Arcade draws the score in the top left one.
+    $('corner').classList.toggle('top', initialMode === 'zm' && paramOf('map') !== 'zombietron');
+
+    function targetBinName() {
+      return modeSelect.value === 'mp' ? 'bo1mp' : 'bo1zm';
+    }
+
+    function isSameOriginFridgeUrl(rawUrl) {
+      try {
+        var resolved = new URL(rawUrl, window.location.origin);
+        return resolved.origin === window.location.origin && resolved.pathname.indexOf('/arcade/bo1/fridge/') === 0;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function deriveFridgeBinBase() {
+      var explicit = (paramOf('web_bin_url') || '').trim();
+      if (explicit && (!fridgeToken || isSameOriginFridgeUrl(explicit))) {
+        return new URL(explicit.replace(/\/+$/, '') + '/', window.location.origin).toString();
+      }
+      var gameUrl = (form.elements.web_game_url.value || paramOf('web_game_url') || '').trim();
+      if (gameUrl && (!fridgeToken || isSameOriginFridgeUrl(gameUrl))) {
+        try {
+          var parsed = new URL(gameUrl, window.location.origin);
+          if (/\/game\/?$/.test(parsed.pathname)) {
+            parsed.pathname = parsed.pathname.replace(/\/game\/?$/, '/bin/web/');
+            parsed.search = '';
+            parsed.hash = '';
+            return parsed.toString();
+          }
+        } catch (e) {}
+      }
+      return new URL('/arcade/bo1/fridge/bin/web/', window.location.origin).toString();
+    }
+
+    var nativeFetch = window.fetch.bind(window);
+    if (fridgeToken) {
+      window.fetch = function(input, init) {
+        try {
+          var rawUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          // Security (C8): pin X-Cozy-Fridge-Token strictly to same-origin /arcade/bo1/fridge/ requests.
+          if (rawUrl && isSameOriginFridgeUrl(rawUrl)) {
+            var nextInit = init ? Object.assign({}, init) : {};
+            var hdrs = new Headers(nextInit.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined));
+            if (!hdrs.has('X-Cozy-Fridge-Token')) hdrs.set('X-Cozy-Fridge-Token', fridgeToken);
+            nextInit.headers = hdrs;
+            return nativeFetch(input, nextInit);
+          }
+        } catch (e) {}
+        return nativeFetch(input, init);
+      };
+    }
+
+    globalThis.rexWebIoStatus = function(kind, url, attempt) {
+      if (kind === 'thawing') {
+        var leaf = String(url || '').split('/').pop() || 'file';
+        setStatus('thawing ' + leaf + ' (' + attempt + ')', 'loading');
+      }
+    };
+
+    var blockers = [];
+    var started = false;
+    var busy = false;
+    var importController = null;
+    var logLines = [];
+    var opfsGame = { xex: false, zmXex: false, mpXex: false, xexp: false, zmXexp: false, mpXexp: false, files: 0, bytes: 0 };
+    var opfsDlc = 0;
+    var extractorsPromise = null;
+
+    function loadExtractors() {
+      if (!extractorsPromise) {
+        extractorsPromise = Promise.all([
+          import('./xiso_browser.mjs'),
+          import('./stfs_browser.mjs'),
+        ]).then(function(mods) {
+          return { xiso: mods[0], stfs: mods[1] };
+        });
+      }
+      return extractorsPromise;
+    }
+
+    function setStatus(text, state) {
+      status.textContent = text;
+      status.dataset.state = state;
+      document.title = 'Cozy BO1 - ' + text;
+      var splashStatus = $('splash-status');
+      if (splashStatus) splashStatus.textContent = text;
+    }
+    var splashRaf = 0;
+    var splashStartedAt = 0;
+    var splashLastDraw = 0;
+    var bootFirstFrameMs = null;
+    var wasmFetchMs = null;
+    var wasmCompileMs = null;
+    function stopBootSplash() {
+      if (splashRaf) {
+        cancelAnimationFrame(splashRaf);
+        splashRaf = 0;
+      }
+      var el = $('boot-splash');
+      if (el) el.hidden = true;
+    }
+    function startBootSplash(initialText) {
+      var el = $('boot-splash');
+      var fill = $('splash-fill');
+      var label = $('splash-status');
+      if (!el || !fill) return;
+      stopBootSplash();
+      splashStartedAt = performance.now();
+      splashLastDraw = 0;
+      if (label && initialText) label.textContent = initialText;
+      el.hidden = false;
+      function frame(now) {
+        if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
+          bootFirstFrameMs = Math.round(now - splashStartedAt);
+          stopBootSplash();
+          return;
+        }
+        // Throttle splash animation to 24 fps (~42 ms) so WASM/shader compilation keeps CPU/GPU headroom.
+        if (now - splashLastDraw >= 42) {
+          splashLastDraw = now;
+          var elapsed = (now - splashStartedAt) / 1000;
+          var phase = ((elapsed * 0.85) % 1.6) - 0.3;
+          fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
+          if (label) label.textContent = (status.textContent || 'loading') + ' · ' + elapsed.toFixed(1) + 's';
+        }
+        splashRaf = requestAnimationFrame(frame);
+      }
+      splashRaf = requestAnimationFrame(frame);
+    }
+    function showBanner() {
+      banner.textContent = blockers.join(' ');
+      banner.hidden = blockers.length === 0;
+      startButton.disabled = started || busy || blockers.length > 0;
+    }
+    function block(message) {
+      blockers.push(message);
+      showBanner();
+      setStatus('blocked', 'error');
+    }
+    function setDrawer(open) {
+      hud.classList.toggle('collapsed', !open);
+      toggle.textContent = open ? 'Hide' : 'Show';
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open && document.pointerLockElement) document.exitPointerLock();
+      if (!open && started) canvas.focus();
+    }
+    function formatBytes(bytes) {
+      var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      var i = 0;
+      while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; ++i; }
+      return (i ? bytes.toFixed(1) : String(bytes)) + ' ' + units[i];
+    }
+    function formatRate(mbPerSec) {
+      if (!Number.isFinite(mbPerSec) || mbPerSec < 0) return '0.0 MB/s';
+      return mbPerSec.toFixed(1) + ' MB/s';
+    }
+    function formatTitleTag(header) {
+      if (!header || !header.titleId || !header.titleIdHex) return '';
+      return header.isBlackOps ? header.titleIdHex + ' Black Ops' : header.titleIdHex;
+    }
+    function relayForRoom(room) {
+      return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/arcade/bo1/relay/' + encodeURIComponent(room);
+    }
+
+    function updateBinaryPills() {
+      var fridgePill = $('fridge-pill');
+      var binPill = $('bin-pill');
+      fridgePill.textContent = fridgeToken ? 'Fridge token: ready' : 'Fridge token: missing';
+      fridgePill.dataset.state = fridgeToken ? 'ok' : 'warn';
+      binPill.textContent = 'Binary: ' + targetBinName() + '.wasm';
+      binPill.dataset.state = fridgeToken ? 'ok' : 'idle';
+    }
+    modeSelect.addEventListener('change', updateBinaryPills);
+
+    var cozyPattern = /\[cozy\] (\S+) assigned (10\.36\.0\.\d+)/;
+    function appendLog(text) {
+      logLines.push(text);
+      if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
+      logElement.textContent = logLines.join('\n');
+      logElement.scrollTop = logElement.scrollHeight;
+      var cozy = cozyPattern.exec(text);
+      if (cozy) {
+        var octet = Number(cozy[2].split('.')[3]);
+        var peer = $('peer');
+        peer.replaceChildren();
+        var pill = document.createElement('span');
+        pill.className = 'pill';
+        pill.dataset.state = 'ok';
+        pill.textContent = cozy[2] + (octet === 1 ? ' (first in room)' : ' (joined)');
+        peer.appendChild(pill);
+      }
+    }
+
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}'); } catch (e) { saved = {}; }
+    var linked = !!paramOf('web_game_url');
+    fields.forEach(function(name) {
+      var val = paramOf(name) || (linked ? '' : saved[name]) || '';
+      // Security (N4/C8): never pass a cross-origin game/update URL from query or localStorage when fridgeToken is active.
+      if (fridgeToken && (name === 'web_game_url' || name === 'web_update_url') && val && !isSameOriginFridgeUrl(val)) {
+        val = '';
+      }
+      form.elements[name].value = val;
+    });
+    if (!form.elements.net_cozy_relay_url.value && paramOf('ws')) {
+      form.elements.net_cozy_relay_url.value = paramOf('ws');
+    }
+    var room = paramOf('room') || '';
+    if (room && !form.elements.net_cozy_relay_url.value) form.elements.net_cozy_relay_url.value = relayForRoom(room);
+    $('room').textContent = room || (form.elements.net_cozy_relay_url.value ? form.elements.net_cozy_relay_url.value.replace(/^.*\/relay\//, '').split('?')[0] : '–');
+    $('room-input').value = room;
+    updateBinaryPills();
+
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(1280 * dpr);
+    canvas.height = Math.round(720 * dpr);
+
+    if (!window.crossOriginIsolated) {
+      block('Not cross-origin isolated: serve this page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.');
+    }
+    var gpuCheck = !navigator.gpu
+        ? Promise.resolve(block('WebGPU is unavailable in this browser.'))
+        : navigator.gpu.requestAdapter().then(function(adapter) {
+            var badge = $('adapter');
+            if (!adapter) {
+              badge.textContent = 'WebGPU: no adapter';
+              badge.dataset.state = 'error';
+              block('WebGPU found no adapter.');
+              return;
+            }
+            var info = adapter.info || {};
+            var name = [info.vendor, info.architecture].filter(Boolean).join(' ') || info.description || 'adapter';
+            badge.textContent = 'WebGPU: ' + name;
+            badge.dataset.state = 'ok';
+          }, function(e) { block('WebGPU adapter request failed: ' + e); });
+
+    toggle.addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
+    $('corner').addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
+    window.addEventListener('keydown', function(event) {
+      if (event.code !== 'F9') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) setDrawer(hud.classList.contains('collapsed'));
+    }, true);
+    // The game takes keys on window too, so a panel between matches only gets the ones this listener keeps from it.
+    // A key held since the match still releases into the game.
+    var panelKeys = new Set();
+    window.addEventListener('keydown', function(event) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden])')) {
+        panelKeys.delete(event.code);
+        return;
+      }
+      if (!event.repeat) panelKeys.add(event.code);
+      event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener('keyup', function(event) {
+      if (panelKeys.delete(event.code)) event.stopImmediatePropagation();
+    }, true);
+    $('fullscreen').addEventListener('click', function() {
+      var stage = $('stage');
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (stage.requestFullscreen) stage.requestFullscreen().catch(function() {});
+    });
+    muteButton.addEventListener('click', function() {
+      var muted = muteButton.getAttribute('aria-pressed') !== 'true';
+      muteButton.setAttribute('aria-pressed', String(muted));
+      muteButton.textContent = muted ? 'Unmute' : 'Mute';
+      if (window.Module) Module.rexAudioMuted = muted;
+      var audio = window.Module && Module.rexAudio;
+      if (!audio) return;
+      audio.muted = muted;
+      (muted ? audio.context.suspend() : audio.context.resume()).catch(function() {});
+    });
+    $('audio-unlock').addEventListener('click', function() {
+      var audio = window.Module && Module.rexAudio;
+      if (audio && !audio.muted) audio.context.resume().catch(function() {});
+      updateAudioButton();
+    });
+    function updateAudioButton() {
+      var audio = window.Module && Module.rexAudio;
+      var button = $('audio-unlock');
+      var state = audio ? audio.context.state : 'not started';
+      button.textContent = state === 'running' ? 'Audio on' : 'Unlock audio';
+      button.disabled = state === 'running';
+    }
+
+    var kbm = $('kbm');
+    var adsToggle = $('ads-toggle');
+    var sensitivity = $('sensitivity');
+    kbm.checked = saved.kbm !== false;
+    adsToggle.checked = saved.adsToggle === true;
+    // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0.
+    var CS_PER_ENGINE = 5;
+    var mouse = { get: function() { return 1; }, set: function() {} };
+    import('/arcade/cozy-cs-sens.mjs').then(function(shared) {
+      mouse = shared.createCsSens({ game: 'bo1', sent: paramOf('cs_sens'), before: { value: saved.sensitivity, usual: 1, scale: CS_PER_ENGINE } });
+      sensitivity.value = String(mouse.get());
+      applyInputPrefs();
+    }).catch(function(err) { appendLog('[cozy] mouse sensitivity stays at 1.0: ' + err); });
+    function savePrefs() {
+      saved.kbm = kbm.checked;
+      saved.adsToggle = adsToggle.checked;
+      try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (e) {}
+    }
+    function applyInputPrefs() {
+      $('sens-value').textContent = mouse.get().toFixed(2);
+      if (!window.Module) return;
+      Module.rexPointerLockEnabled = kbm.checked;
+      if (!kbm.checked && document.pointerLockElement) document.exitPointerLock();
+      if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
+      if (Module._rex_input_set_ads_toggle) Module._rex_input_set_ads_toggle(adsToggle.checked ? 1 : 0);
+    }
+    kbm.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
+    adsToggle.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
+    sensitivity.addEventListener('input', function() { mouse.set(sensitivity.value); applyInputPrefs(); });
+    applyInputPrefs();
+
+    var roomPattern = /^[\w-]+$/;
+    $('room-input').addEventListener('input', function() { $('room-input').setCustomValidity(''); });
+    $('room-copy').addEventListener('click', function() {
+      var name = $('room-input').value.trim() || room || 'lan';
+      if (!roomPattern.test(name)) {
+        $('room-input').setCustomValidity('Room names use letters, digits, _ and - only.');
+        $('room-input').reportValidity();
+        return;
+      }
+      var invite = new URL('/arcade/bo1/' + encodeURIComponent(name), location.origin);
+      $('room').textContent = name;
+      if (navigator.clipboard) navigator.clipboard.writeText(invite.toString()).catch(function() {});
+      $('room-copy').textContent = 'Copied';
+      setTimeout(function() { $('room-copy').textContent = 'Copy invite'; }, 1500);
+    });
+
+    function opfsRoot() { return navigator.storage && navigator.storage.getDirectory ? navigator.storage.getDirectory() : Promise.reject(new Error('OPFS unavailable')); }
+    async function directory(path, create) {
+      var dir = await opfsRoot();
+      for (var part of path.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, { create: !!create });
+      return dir;
+    }
+    async function walk(dir, prefix, out) {
+      for await (var entry of dir.entries()) {
+        var name = entry[0], handle = entry[1];
+        if (handle.kind === 'directory') await walk(handle, prefix + name + '/', out);
+        else out.push({ path: prefix + name, handle: handle, size: (await handle.getFile()).size });
+      }
+      return out;
+    }
+    async function listDir(path) {
+      try { return await walk(await directory(path, false), '', []); } catch (e) { return []; }
+    }
+
+    function updateStageBadges() {
+      var xexBadge = $('badge-xex');
+      var xexpBadge = $('badge-xexp');
+      var mpBadge = $('badge-mp');
+      var dlcBadge = $('badge-dlc');
+      xexBadge.textContent = opfsGame.zmXex ? 'default.xex: ready' : 'default.xex: missing';
+      xexBadge.dataset.state = opfsGame.zmXex ? 'ok' : 'idle';
+      var xexpList = [];
+      if (opfsGame.zmXexp) xexpList.push('default.xexp');
+      if (opfsGame.mpXexp) xexpList.push('default_mp.xexp');
+      xexpBadge.textContent = xexpList.length ? 'TU11: ' + xexpList.join(' + ') : 'TU11: none';
+      xexpBadge.dataset.state = xexpList.length ? 'ok' : 'idle';
+      mpBadge.textContent = opfsGame.mpXex ? 'default_mp.xex: ready' : 'default_mp.xex: missing';
+      mpBadge.dataset.state = opfsGame.mpXex ? 'ok' : 'idle';
+      dlcBadge.textContent = 'DLC: ' + opfsDlc;
+      dlcBadge.dataset.state = opfsDlc ? 'ok' : 'idle';
+    }
+
+    async function inspectDlcLabel(fileHandle) {
+      try {
+        var mods = await loadExtractors();
+        var blob = await fileHandle.getFile();
+        if (!(await mods.stfs.isStfsBlob(blob))) return '';
+        var header = await mods.stfs.parseStfsHeader(blob);
+        var parts = [];
+        if (header.displayName) parts.push(header.displayName);
+        else if (header.titleName) parts.push(header.titleName);
+        if (header.titleId) parts.push(formatTitleTag(header));
+        return parts.join(' · ');
+      } catch (e) {
+        return '';
+      }
+    }
+
+    async function refreshStorage() {
+      var game = await listDir(gameDir);
+      var dlc = await listDir(contentDir + '/' + dlcDir);
+      var zmXex = game.some(function(f) { return /^default\.xex$/i.test(f.path); });
+      var mpXex = game.some(function(f) { return /^default_mp\.xex$/i.test(f.path); });
+      var zmXexp = game.some(function(f) { return /^default\.xexp$/i.test(f.path); });
+      var mpXexp = game.some(function(f) { return /^default_mp\.xexp$/i.test(f.path); });
+      opfsGame = {
+        xex: zmXex || mpXex,
+        zmXex: zmXex,
+        mpXex: mpXex,
+        xexp: zmXexp || mpXexp,
+        zmXexp: zmXexp,
+        mpXexp: mpXexp,
+        files: game.length,
+        bytes: game.reduce(function(n, f) { return n + f.size; }, 0),
+      };
+      opfsDlc = dlc.length;
+      updateStageBadges();
+
+      var dlcLabels = await Promise.all(dlc.map(function(f) { return inspectDlcLabel(f.handle); }));
+      var list = $('files');
+      list.replaceChildren();
+      [[gameDir, game, null], [contentDir + '/' + dlcDir, dlc, dlcLabels]].forEach(function(group) {
+        group[1].forEach(function(file, idx) {
+          var li = document.createElement('li');
+          var name = document.createElement('span');
+          name.className = 'name';
+          name.textContent = group[0] + '/' + file.path;
+          var metaText = group[2] ? group[2][idx] : '';
+          var size = document.createElement('span');
+          size.className = 'size';
+          size.textContent = formatBytes(file.size);
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'small';
+          remove.textContent = 'Delete';
+          remove.disabled = started;
+          remove.addEventListener('click', async function() {
+            var parts = (group[0] + '/' + file.path).split('/');
+            var leaf = parts.pop();
+            try { await (await directory(parts.join('/'), false)).removeEntry(leaf); } catch (e) { appendLog('delete failed: ' + e); }
+            refreshStorage();
+          });
+          if (metaText) {
+            var meta = document.createElement('span');
+            meta.className = 'meta';
+            meta.textContent = metaText;
+            meta.title = metaText;
+            li.append(name, meta, size, remove);
+          } else {
+            li.append(name, size, remove);
+          }
+          list.appendChild(li);
+        });
+      });
+      if (navigator.storage && navigator.storage.estimate) {
+        var estimate = await navigator.storage.estimate();
+        $('usage').textContent = 'Storage: ' + formatBytes(estimate.usage || 0) + ' used of ' + formatBytes(estimate.quota || 0);
+      }
+      var url = form.elements.web_game_url.value.trim();
+      $('game-source').textContent = url ? 'Game files: Cozy Fridge chunked streaming (' + url + ')'
+          : opfsGame.xex ? 'Game files: ' + opfsGame.files + ' files (' + formatBytes(opfsGame.bytes) + ') in browser OPFS' + (opfsGame.xexp ? ' (TU11 ready)' : '') + (opfsDlc ? ', ' + opfsDlc + ' DLC package(s)' : '')
+          : 'Game files: launch from Cozy BO1 Lobby (Fridge) or drop an Xbox 360 .iso / game folder below.';
+      return opfsGame;
+    }
+
+    async function collectDropped(dataTransfer) {
+      var out = [];
+      async function readEntry(entry, path) {
+        if (entry.isFile) {
+          out.push({ file: await new Promise(function(resolve, reject) { entry.file(resolve, reject); }), path: path + entry.name });
+          return;
+        }
+        var reader = entry.createReader();
+        for (;;) {
+          var batch = await new Promise(function(resolve, reject) { reader.readEntries(resolve, reject); });
+          if (!batch.length) break;
+          for (var child of batch) await readEntry(child, path + entry.name + '/');
+        }
+      }
+      var items = dataTransfer && dataTransfer.items ? dataTransfer.items : [];
+      var entries = Array.prototype.map.call(items, function(item) { return item.webkitGetAsEntry && item.webkitGetAsEntry(); }).filter(Boolean);
+      if (entries.length) {
+        for (var entry of entries) await readEntry(entry, '');
+        return out;
+      }
+      var fileList = dataTransfer && dataTransfer.files ? dataTransfer.files : [];
+      return Array.prototype.map.call(fileList, function(file) { return { file: file, path: file.webkitRelativePath || file.name }; });
+    }
+    function stripTopFolder(files) {
+      var tops = new Set(files.map(function(f) { return f.path.split('/')[0]; }));
+      if (tops.size !== 1 || files.every(function(f) { return f.path.indexOf('/') < 0; })) return files;
+      return files.map(function(f) { return { file: f.file, path: f.path.slice(f.path.indexOf('/') + 1) }; });
+    }
+
+    $('import-cancel').addEventListener('click', function() {
+      if (importController) {
+        importController.abort();
+        $('import-cancel').disabled = true;
+        $('import-status').textContent = 'Cancelling import…';
+      }
+    });
+
+    function setProgressUi(visible, value, max, rateText) {
+      var wrap = $('progress-wrap');
+      var bar = $('progress');
+      wrap.hidden = !visible;
+      bar.hidden = !visible;
+      if (visible) {
+        bar.max = Math.max(max || 1, 1);
+        bar.value = Math.min(value || 0, bar.max);
+        $('import-rate').textContent = rateText || '0.0 MB/s';
+      }
+    }
+
+    async function importFiles(files) {
+      if (!files.length || busy) return;
+      if (started) { $('import-status').textContent = 'Import before pressing Start; the running game holds these files open.'; return; }
+      busy = true;
+      importController = new AbortController();
+      var signal = importController.signal;
+      $('import-cancel').disabled = false;
+      showBanner();
+      setProgressUi(true, 0, 1, '0.0 MB/s');
+
+      var target = $('target').value;
+      var startedAt = performance.now();
+      var writable = null;
+      var totalFilesWritten = 0;
+      var totalBytesWritten = 0;
+      var notes = [];
+      var destNote = '';
+      var finalStatus = '';
+
+      try {
+        if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
+        var mods = await loadExtractors();
+        var xiso = mods.xiso;
+        var stfs = mods.stfs;
+
+        var isoItems = [];
+        var stfsItems = [];
+        var looseItems = [];
+
+        for (var item of files) {
+          if (signal.aborted) {
+            var abortErr = new Error('Import cancelled');
+            abortErr.name = 'AbortError';
+            throw abortErr;
+          }
+          var leafName = item.path.split(/[\\/]/).pop() || item.file.name;
+          if (target !== 'dlc' && ((await xiso.isXisoBlob(item.file, { signal: signal })) || /\.iso$/i.test(leafName))) {
+            isoItems.push(item);
+          } else if (await stfs.isStfsBlob(item.file, { signal: signal })) {
+            stfsItems.push(item);
+          } else {
+            looseItems.push(item);
+          }
+        }
+
+        for (var isoItem of isoItems) {
+          var gameHandle = await directory(gameDir, true);
+          var isoResult = await xiso.extractXisoToOpfs(isoItem.file, gameHandle, {
+            signal: signal,
+            chunkBytes: chunkBytes,
+            onProgress: function(p) {
+              setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
+              $('import-status').textContent = 'Extracting XISO (' + p.filesDone + '/' + p.filesTotal + '): '
+                + (p.currentFile || 'scanning…') + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
+            },
+          });
+          totalFilesWritten += isoResult.filesExtracted;
+          totalBytesWritten += isoResult.bytesExtracted;
+          notes.push('XISO [' + isoResult.partition.label + ', ' + isoResult.filesExtracted + ' files]');
+          destNote = gameDir + '/';
+          appendLog('[xiso] extracted ' + isoResult.filesExtracted + ' files (' + formatBytes(isoResult.bytesExtracted) + ') from ' + isoItem.file.name);
+        }
+
+        for (var stfsItem of stfsItems) {
+          var info = await stfs.inspectStfsPackage(stfsItem.file, { signal: signal });
+          var isTuRoute = info.hasXexp || (target !== 'dlc' && info.isTitleUpdate && !info.isDlc);
+          var tag = formatTitleTag(info.header);
+          if (isTuRoute) {
+            var tuGameHandle = await directory(gameDir, true);
+            var onlyXexp = info.header.contentType !== stfs.STFS_CONTENT_TYPE.TITLE_UPDATE;
+            var tuResult = await stfs.extractStfsToOpfs(stfsItem.file, tuGameHandle, {
+              signal: signal,
+              chunkBytes: chunkBytes,
+              onlyXexp: onlyXexp,
+              flattenXexp: true,
+              onProgress: function(p) {
+                setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
+                $('import-status').textContent = 'Extracting STFS update (' + p.filesDone + '/' + p.filesTotal + '): '
+                  + (p.currentFile || 'reading…') + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
+              },
+            });
+            totalFilesWritten += tuResult.filesExtracted;
+            totalBytesWritten += tuResult.bytesExtracted;
+            var xexpNames = tuResult.files.filter(function(f) { return /\.xexp$/i.test(f); });
+            notes.push('TU (' + (xexpNames.length ? xexpNames.join(', ') : tuResult.filesExtracted + ' files') + (tag ? ', ' + tag : '') + ')');
+            destNote = gameDir + '/';
+          } else {
+            var dlcHandle = await directory(contentDir + '/' + dlcDir, true);
+            var dlcResult = await stfs.stageStfsDlcToOpfs(stfsItem.file, dlcHandle, {
+              signal: signal,
+              chunkBytes: chunkBytes,
+              filename: stfsItem.path.split(/[\\/]/).pop(),
+              onProgress: function(p) {
+                setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
+                $('import-status').textContent = 'Staging DLC ' + (info.header.displayName || p.currentFile)
+                  + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
+              },
+            });
+            totalFilesWritten += 1;
+            totalBytesWritten += dlcResult.bytesWritten;
+            notes.push('DLC "' + (dlcResult.header.displayName || dlcResult.filename) + '"');
+            destNote = contentDir + '/' + dlcDir + '/';
+          }
+        }
+
+        if (looseItems.length) {
+          var looseBase = target === 'dlc' ? contentDir + '/' + dlcDir : gameDir;
+          var plan = target === 'dlc'
+            ? looseItems.map(function(f) { return { file: f.file, path: f.path.split(/[\\/]/).pop() }; })
+            : stripTopFolder(looseItems);
+          var looseTotal = plan.reduce(function(n, f) { return n + f.file.size; }, 0);
+          var looseDone = 0;
+          var looseStart = performance.now();
+          for (var loose of plan) {
+            if (signal.aborted) {
+              var looseAbort = new Error('Import cancelled');
+              looseAbort.name = 'AbortError';
+              throw looseAbort;
+            }
+            var parts = xiso.sanitizeRelativePath(loose.path.replace(/\\/g, '/'), 'import path');
+            var leaf = parts.pop();
+            var dir = await directory(looseBase + (parts.length ? '/' + parts.join('/') : ''), true);
+            writable = await (await dir.getFileHandle(leaf, { create: true })).createWritable();
+            for (var offset = 0; offset < loose.file.size; offset += chunkBytes) {
+              if (signal.aborted) {
+                var chunkAbort = new Error('Import cancelled');
+                chunkAbort.name = 'AbortError';
+                throw chunkAbort;
+              }
+              var end = Math.min(offset + chunkBytes, loose.file.size);
+              await writable.write(loose.file.slice(offset, end));
+              looseDone += (end - offset);
+              var rate = (looseDone / (1024 * 1024)) / Math.max((performance.now() - looseStart) / 1000, 0.001);
+              setProgressUi(true, looseDone, looseTotal, formatRate(rate));
+              $('import-status').textContent = 'Writing ' + loose.path + ' (' + formatBytes(looseDone) + ' of ' + formatBytes(looseTotal) + ')';
+            }
+            await writable.close();
+            writable = null;
+          }
+          totalFilesWritten += plan.length;
+          totalBytesWritten += looseTotal;
+          destNote = looseBase + '/';
+        }
+
+        var seconds = (performance.now() - startedAt) / 1000;
+        var summary = 'Imported ' + totalFilesWritten + ' file(s), ' + formatBytes(totalBytesWritten) + ' in ' + seconds.toFixed(1) + ' s';
+        if (notes.length) summary += ' [' + notes.join(' + ') + ']';
+        else if (destNote) summary += ' into ' + destNote;
+        finalStatus = summary;
+      } catch (e) {
+        if (writable) await writable.abort().catch(function() {});
+        if (e && e.name === 'AbortError') finalStatus = 'Import cancelled.';
+        else finalStatus = 'Import stopped: ' + (e && e.message ? e.message : String(e));
+      } finally {
+        setProgressUi(false, 0, 1, '0.0 MB/s');
+        importController = null;
+        $('import-cancel').disabled = false;
+        busy = false;
+        showBanner();
+        try { await refreshStorage(); } catch (e) {}
+        if (finalStatus) $('import-status').textContent = finalStatus;
+      }
+    }
+
+    var drop = $('drop');
+    drop.addEventListener('dragover', function(event) { event.preventDefault(); drop.classList.add('over'); });
+    drop.addEventListener('dragleave', function() { drop.classList.remove('over'); });
+    drop.addEventListener('drop', function(event) {
+      event.preventDefault();
+      drop.classList.remove('over');
+      collectDropped(event.dataTransfer).then(importFiles);
+    });
+    $('pick-files').addEventListener('click', function() { $('file-input').click(); });
+    $('pick-folder').addEventListener('click', function() { $('folder-input').click(); });
+    function pickedFiles(input) {
+      return Array.prototype.map.call(input.files, function(file) { return { file: file, path: file.webkitRelativePath || file.name }; });
+    }
+    $('file-input').addEventListener('change', function(event) { importFiles(pickedFiles(event.target)); event.target.value = ''; });
+    $('folder-input').addEventListener('change', function(event) { importFiles(pickedFiles(event.target)); event.target.value = ''; });
+
+    var saveMagic = 'BO1SAVE1\n';
+    $('save-export').addEventListener('click', async function() {
+      var files = [];
+      for (var dir of saveDirs) {
+        (await listDir(dir)).forEach(function(f) {
+          if (dir === contentDir && f.path.split('/')[0] === dlcDir) return;
+          files.push({ path: dir + '/' + f.path, handle: f.handle, size: f.size });
+        });
+      }
+      var blobs = [];
+      var skipped = 0;
+      for (var f of files) {
+        try { blobs.push({ path: f.path, blob: await f.handle.getFile() }); } catch (e) { ++skipped; }
+      }
+      var header = JSON.stringify({ exported: new Date().toISOString(), files: blobs.map(function(b) { return { path: b.path, size: b.blob.size }; }) });
+      var parts = [saveMagic, header + '\n'].concat(blobs.map(function(b) { return b.blob; }));
+      var link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob(parts, { type: 'application/octet-stream' }));
+      link.download = 'cozy-bo1-' + new Date().toISOString().slice(0, 10) + '.bo1save';
+      link.click();
+      setTimeout(function() { URL.revokeObjectURL(link.href); }, 10000);
+      $('import-status').textContent = 'Exported ' + blobs.length + ' save file(s)' + (skipped ? ', ' + skipped + ' in use were skipped' : '') + '.';
+    });
+    $('save-import').addEventListener('click', function() { $('save-input').click(); });
+    $('save-input').addEventListener('change', async function(event) {
+      var file = event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      if (started) { $('import-status').textContent = 'Import saves before pressing Start.'; return; }
+      if (busy) { $('import-status').textContent = 'Wait for the current import to finish.'; return; }
+      busy = true;
+      showBanner();
+      var writable = null;
+      try {
+        var magic = new TextEncoder().encode(saveMagic);
+        var head = new Uint8Array(await file.slice(0, Math.min(file.size, 4 * 1024 * 1024)).arrayBuffer());
+        if (head.length < magic.length || magic.some(function(b, i) { return head[i] !== b; })) throw new Error('not a .bo1save file');
+        var newline = head.indexOf(0x0A, magic.length);
+        if (newline < 0) throw new Error('header is missing or larger than 4 MB');
+        var header = JSON.parse(new TextDecoder().decode(head.subarray(magic.length, newline)));
+        if (!header || !Array.isArray(header.files)) throw new Error('header has no file list');
+        var offset = newline + 1;
+        var plan = header.files.map(function(entry) {
+          var path = entry && typeof entry.path === 'string' ? entry.path : '';
+          var parts = path.split('/');
+          if (parts.length < 2 || saveDirs.indexOf(parts[0]) < 0 ||
+              parts.some(function(p) { return !p || p === '.' || p === '..'; }) ||
+              (parts[0] === contentDir && parts[1] === dlcDir)) {
+            throw new Error('unexpected path ' + path);
+          }
+          if (!Number.isInteger(entry.size) || entry.size < 0 || offset + entry.size > file.size) {
+            throw new Error('bad size for ' + path);
+          }
+          var item = { parts: parts, start: offset, end: offset + entry.size };
+          offset += entry.size;
+          return item;
+        });
+        for (var item of plan) {
+          var leaf = item.parts.pop();
+          writable = await (await (await directory(item.parts.join('/'), true)).getFileHandle(leaf, { create: true })).createWritable();
+          await writable.write(file.slice(item.start, item.end));
+          await writable.close();
+          writable = null;
+        }
+        $('import-status').textContent = 'Imported ' + plan.length + ' save file(s) from ' + header.exported + '.';
+      } catch (e) {
+        if (writable) await writable.abort().catch(function() {});
+        $('import-status').textContent = 'Save import failed: ' + e.message;
+      } finally {
+        busy = false;
+        showBanner();
+        refreshStorage();
+      }
+    });
+
+    var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
+    var shaderPackVersion = 'v7';
+    function shaderStat(i) { return window.Module && Module._rex_webgpu_shader_cache_stat ? Module._rex_webgpu_shader_cache_stat(i) : null; }
+    window.__bo1ClearShaderCache = async function() {
+      try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
+      if (window.Module && Module._rex_webgpu_shader_cache_clear) {
+        Module._rex_webgpu_shader_cache_clear();
+        return 'cleared by the GPU worker on its next frame';
+      }
+      try { await (await opfsRoot()).removeEntry(shaderCacheDir, { recursive: true }); } catch (e) {}
+      return 'removed ' + shaderCacheDir + '/';
+    };
+    $('cache-clear').addEventListener('click', function() {
+      window.__bo1ClearShaderCache().then(function(what) { $('cache-stats').textContent = what; });
+    });
+    function flushShaderCache() {
+      if (window.Module && Module._rex_webgpu_shader_cache_flush) {
+        try { Module._rex_webgpu_shader_cache_flush(); } catch (e) {}
+      }
+    }
+    window.addEventListener('pagehide', flushShaderCache);
+    document.addEventListener('visibilitychange', function() { if (document.hidden) flushShaderCache(); });
+
+    var lastPresents = null;
+    var lastTick = performance.now();
+    function tick() {
+      var now = performance.now();
+      var pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      var pills = $('pads').children;
+      for (var i = 0; i < 4; ++i) {
+        var pad = pads[i];
+        pills[i].textContent = 'Pad ' + (i + 1) + ' ' + (pad && pad.connected ? pad.id.replace(/\s*\(.*$/, '').slice(0, 18) : '–');
+        pills[i].dataset.state = pad && pad.connected ? 'ok' : 'idle';
+      }
+      if (window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0) {
+        var avgFps = Module._rex_webgpu_perf_stat(0);
+        var low1 = Module._rex_webgpu_perf_stat(1);
+        var low01 = Module._rex_webgpu_perf_stat(2);
+        var maxMs = Module._rex_webgpu_perf_stat(3);
+        var avgMs = Module._rex_webgpu_perf_stat(4);
+        $('fps').textContent = avgFps.toFixed(0) + ' fps';
+        $('frametime').textContent = avgMs.toFixed(1) + ' ms';
+        $('fps-1pct').textContent = '1% low: ' + low1.toFixed(0) + ' fps';
+        $('fps-1pct').dataset.state = low1 >= 120 ? 'ok' : (low1 >= 60 ? 'warn' : 'error');
+        $('fps-01pct').textContent = '0.1% low: ' + low01.toFixed(0) + ' fps';
+        $('frame-max').textContent = 'max: ' + maxMs.toFixed(1) + ' ms';
+        $('corner-text').textContent = 'BO1 · ' + avgFps.toFixed(0) + ' fps (1% ' + low1.toFixed(0) + ')';
+      } else if (window.Module && Module._rex_webgpu_presented_frames) {
+        var presents = Module._rex_webgpu_presented_frames();
+        if (lastPresents !== null && now > lastTick) {
+          var fps = (presents - lastPresents) * 1000 / (now - lastTick);
+          $('fps').textContent = fps.toFixed(0) + ' fps';
+          $('frametime').textContent = fps > 0 ? (1000 / fps).toFixed(1) + ' ms' : '– ms';
+          $('corner-text').textContent = 'BO1 · ' + fps.toFixed(0) + ' fps';
+        }
+        lastPresents = presents;
+      }
+      lastTick = now;
+      if (shaderStat(0) !== null) {
+        $('cache-stats').textContent = shaderStat(0) ? shaderStat(1) + ' hits, ' + shaderStat(2) + ' misses, ' + shaderStat(3) + ' Tint compiles, ' + shaderStat(4) + ' stored' : 'off (no OPFS)';
+        $('cache-ms').textContent = shaderStat(5).toFixed(1) + ' ms total';
+      }
+      updateAudioButton();
+    }
+    setInterval(tick, 1000);
+
+    function buildArguments() {
+      var args = [];
+      params.forEach(function(value, key) {
+        if (!reserved[key] && fields.indexOf(key) < 0 && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+          args.push('--' + key + '=' + value);
+        }
+      });
+      if (params.get('match') && paramOf('name')) args.push('--offline_user_name=' + paramOf('name'));
+      var gameUrl = form.elements.web_game_url.value.trim();
+      var updateUrl = form.elements.web_update_url.value.trim();
+      var allUrlsSameOriginFridge = (!gameUrl || isSameOriginFridgeUrl(gameUrl)) && (!updateUrl || isSameOriginFridgeUrl(updateUrl));
+      fields.forEach(function(name) {
+        var value = form.elements[name].value.trim();
+        if (fridgeToken && (name === 'web_game_url' || name === 'web_update_url') && value && !isSameOriginFridgeUrl(value)) {
+          throw new Error('Refused to pass cross-origin ' + name + ' while Fridge token is active.');
+        }
+        if (value) args.push('--' + name + '=' + value);
+      });
+      if (fridgeToken && allUrlsSameOriginFridge) {
+        globalThis.rexWebIoAuth = { header: 'X-Cozy-Fridge-Token', value: fridgeToken };
+        args.push('--web_fridge_token=' + fridgeToken);
+      } else {
+        delete globalThis.rexWebIoAuth;
+      }
+      if (!form.elements.web_game_url.value.trim() && opfsGame.xex && !params.get('web_game_opfs')) args.push('--web_game_opfs=' + gameDir);
+      if (opfsDlc && !params.has('web_dlc_opfs')) args.push('--web_dlc_opfs=' + contentDir + '/' + dlcDir);
+      if ($('uncap-fps') && $('uncap-fps').checked) {
+        if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
+        if (!params.has('vsync')) args.push('--vsync=false');
+      }
+      args.push('--gpu_plugin=webgpu', '--input_backend=web');
+      return args;
+    }
+
+    function haveGame() {
+      return !!(form.elements.web_game_url.value.trim() || opfsGame.xex || params.get('web_game_opfs'));
+    }
+
+    async function fetchFridgeAsset(url, label, deadlineMs) {
+      if (fridgeToken && !isSameOriginFridgeUrl(url)) {
+        throw new Error('Refused to send Fridge token to cross-origin URL: ' + url);
+      }
+      var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+      var deadline = deadlineMs || (performance.now() + 90000);
+      var attempt = 0;
+      for (;;) {
+        ++attempt;
+        var resp;
+        try {
+          resp = await nativeFetch(url, { headers: headers, credentials: 'omit' });
+        } catch (netErr) {
+          if (performance.now() >= deadline) throw netErr;
+          var netDelay = Math.min(6, Math.pow(2, Math.min(attempt - 1, 3)));
+          setStatus('retrying ' + label + ' (' + attempt + ')', 'loading');
+          appendLog('[fridge] network error fetching ' + label + ', retrying in ' + netDelay + 's');
+          await new Promise(function(resolve) { setTimeout(resolve, netDelay * 1000); });
+          continue;
+        }
+        if (resp.status === 502 || resp.status === 503 || resp.status === 504 || resp.status === 429) {
+          if (performance.now() >= deadline) {
+            throw new Error('Timed out waiting for ' + label + ' (last HTTP ' + resp.status + ').');
+          }
+          var retryAfter = Math.max(1, Math.min(8, Number(resp.headers.get('Retry-After')) || Math.min(6, Math.pow(2, Math.min(attempt - 1, 3)))));
+          setStatus((resp.status === 503 ? 'thawing ' : 'retrying ') + label + ' (' + attempt + ')', 'loading');
+          appendLog('[fridge] HTTP ' + resp.status + ' for ' + label + ', retrying in ' + retryAfter + 's');
+          await new Promise(function(resolve) { setTimeout(resolve, retryAfter * 1000); });
+          continue;
+        }
+        if (!resp.ok) {
+          throw new Error(label + ' returned HTTP ' + resp.status);
+        }
+        return resp;
+      }
+    }
+
+    var pageStartMs = performance.now();
+    var perfErrors = [];
+    function recordPerfError(msg) {
+      var text = String(msg || 'unknown error');
+      if (perfErrors.length >= 50) perfErrors.shift();
+      perfErrors.push(text);
+    }
+    window.addEventListener('error', function(e) { recordPerfError(e && (e.message || (e.error && e.error.message)) || 'window error'); });
+    window.addEventListener('unhandledrejection', function(e) { recordPerfError(e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandled rejection'); });
+
+    function buildBo1PerfSnapshot() {
+      var hasStatFn = !!(window.Module && Module._rex_webgpu_perf_stat);
+      var samples = hasStatFn ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0;
+      var hasStats = samples > 0;
+      var perfVer = (window.Module && Module._rex_webgpu_perf_version) ? Module._rex_webgpu_perf_version() : 1;
+      var frames = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
+      var avgFps = hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0;
+      var onePct = (hasStats && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : null;
+      var low01 = (hasStats && samples >= 1000) ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : null;
+      var maxMs = hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : null;
+      var avgMs = hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : null;
+      var p50Ms = (hasStats && perfVer >= 2) ? Number(Module._rex_webgpu_perf_stat(6).toFixed(2)) : null;
+      var p95Ms = (hasStats && perfVer >= 2 && samples >= 20) ? Number(Module._rex_webgpu_perf_stat(7).toFixed(2)) : null;
+      var p99Ms = (hasStats && perfVer >= 2 && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(8).toFixed(2)) : null;
+      var hitches16 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(9)) : null;
+      var hitches33 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(10)) : null;
+      var hitches50 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(11)) : null;
+      var freezes100 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(12)) : null;
+      var windowMs = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(13)) : null;
+      return {
+        game: 'bo1',
+        engine: 'bo1-webgpu',
+        source: 'engine',
+        ready: frames > 0,
+        bootMs: bootFirstFrameMs != null ? bootFirstFrameMs : Math.round(performance.now() - pageStartMs),
+        opfsMountMs: null,
+        wasmFetchMs: wasmFetchMs,
+        wasmCompileMs: wasmCompileMs,
+        playableMs: bootFirstFrameMs,
+        coldBytes: null,
+        fetchedPaks: null,
+        frames: frames,
+        samples: samples,
+        windowFrames: samples,
+        windowMs: windowMs,
+        avgFps: avgFps,
+        p50Ms: p50Ms,
+        p95Ms: p95Ms,
+        p99Ms: p99Ms,
+        onePctLowFps: onePct,
+        pointOnePctLowFps: low01,
+        maxMs: maxMs,
+        hitchesOver16: hitches16,
+        hitchesOver33: hitches33,
+        hitchesOver50: hitches50,
+        freezesOver100: freezes100,
+        errors: perfErrors.slice(-20),
+        fps: avgFps,
+        p1_fps: onePct,
+        p01_fps: low01,
+        max_ms: maxMs,
+        avg_ms: avgMs,
+        shader_cache: shaderStat(0) !== null ? { enabled: shaderStat(0), hits: shaderStat(1), misses: shaderStat(2), tint_compiles: shaderStat(3), stored: shaderStat(4), compile_ms: Number(shaderStat(5).toFixed(1)), file_bytes: shaderStat(6), flushes: shaderStat(10), seeded: shaderStat(12), flush_ms: Number((shaderStat(13) || 0).toFixed(1)) } : null,
+        pipelines: window.Module && Module._rex_webgpu_pipeline_prewarm_stat ? { saved: Module._rex_webgpu_pipeline_prewarm_stat(0), queued: Module._rex_webgpu_pipeline_prewarm_stat(1), ready: Module._rex_webgpu_pipeline_prewarm_stat(3), used: Module._rex_webgpu_pipeline_prewarm_stat(4) } : null,
+      };
+    }
+    function resetBo1PerfWindow() {
+      if (window.Module && Module._rex_webgpu_perf_reset) {
+        Module._rex_webgpu_perf_reset();
+        return true;
+      }
+      return false;
+    }
+    window.__cozyPerf = {
+      game: 'bo1',
+      get ready() { return buildBo1PerfSnapshot().ready; },
+      get bootMs() { return buildBo1PerfSnapshot().bootMs; },
+      opfsMountMs: null,
+      get wasmFetchMs() { return wasmFetchMs; },
+      get wasmCompileMs() { return wasmCompileMs; },
+      get playableMs() { return bootFirstFrameMs; },
+      coldBytes: null,
+      fetchedPaks: null,
+      get frames() { return buildBo1PerfSnapshot().frames; },
+      get avgFps() { return buildBo1PerfSnapshot().avgFps; },
+      get p50Ms() { return buildBo1PerfSnapshot().p50Ms; },
+      get p99Ms() { return buildBo1PerfSnapshot().p99Ms; },
+      get onePctLowFps() { return buildBo1PerfSnapshot().onePctLowFps; },
+      get maxMs() { return buildBo1PerfSnapshot().maxMs; },
+      get hitchesOver16() { return buildBo1PerfSnapshot().hitchesOver16; },
+      get errors() { return perfErrors.slice(-20); },
+      resetWindow: resetBo1PerfWindow,
+      reset: resetBo1PerfWindow,
+      snapshot: buildBo1PerfSnapshot,
+    };
+
+    var precompiledWasmUrl = null;
+    var precompiledWasmPromise = null;
+    function startWasmPrecompile(wasmUrl, label, deadlineMs) {
+      if (precompiledWasmPromise && precompiledWasmUrl === wasmUrl) return precompiledWasmPromise;
+      precompiledWasmUrl = wasmUrl;
+      var fetchStart = performance.now();
+      precompiledWasmPromise = fetchFridgeAsset(wasmUrl, label, deadlineMs)
+        .then(function(resp) {
+          wasmFetchMs = Math.round(performance.now() - fetchStart);
+          var compileStart = performance.now();
+          var compilePromise;
+          if (typeof WebAssembly.compileStreaming === 'function') {
+            compilePromise = WebAssembly.compileStreaming(resp).catch(function() {
+              return fetchFridgeAsset(wasmUrl, label, deadlineMs)
+                .then(function(r2) { return r2.arrayBuffer(); })
+                .then(function(buf) {
+                  compileStart = performance.now();
+                  return WebAssembly.compile(buf);
+                });
+            });
+          } else {
+            compilePromise = resp.arrayBuffer().then(function(buf) {
+              compileStart = performance.now();
+              return WebAssembly.compile(buf);
+            });
+          }
+          return compilePromise.then(function(mod) {
+            wasmCompileMs = Math.round(performance.now() - compileStart);
+            appendLog('[cozy] fetched ' + label + ' in ' + wasmFetchMs + ' ms, compiled in ' + wasmCompileMs + ' ms');
+            return mod;
+          });
+        })
+        .catch(function(err) {
+          if (precompiledWasmUrl === wasmUrl) {
+            precompiledWasmPromise = null;
+            precompiledWasmUrl = null;
+          }
+          throw err;
+        });
+      return precompiledWasmPromise;
+    }
+
+    // A crashed game cannot go on. The page starts it again by itself, but not twice within five minutes.
+    var crashed = false;
+    function afterCrash() {
+      if (crashed) return;
+      crashed = true;
+      var again = false;
+      try {
+        again = Boolean(fridgeToken) && params.get('autostart') === '1' && !(Date.now() - Number(sessionStorage.getItem('cozy-bo1-crash')) < 300000);
+        sessionStorage.setItem('cozy-bo1-crash', String(Date.now()));
+      } catch (e) { again = false; }
+      $('match-note').textContent = again ? 'The game crashed. Starting it again' : 'The game crashed. Reload the page to go back to the lobby';
+      $('match-note').hidden = false;
+      if (again) setTimeout(function() {
+        history.replaceState(null, '', window.location.pathname + window.location.search + launchHash);
+        window.location.reload();
+      }, 2000);
+    }
+
+    function resetStartState() {
+      stopBootSplash();
+      started = false;
+      modeSelect.disabled = false;
+      Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = false; });
+      showBanner();
+      setDrawer(true);
+    }
+
+    async function startMatch() {
+      var matches = await import('./match.mjs');
+      var match = matches.matchFromParams(params);
+      if (!match) return;
+      while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
+        await new Promise(function(done) { setTimeout(done, 250); });
+      }
+      var note = $('match-note');
+      var noteTimer = 0;
+      var running = function() { return !crashed; };
+      var say = function(text) {
+        if (crashed) return;
+        appendLog('[cozy] ' + text);
+        setStatus(text, 'running');
+        note.textContent = text;
+        note.hidden = /^in the (game|match)$/.test(text);
+        clearTimeout(noteTimer);
+        if (/^(starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
+      };
+      if (!matches.supportsMatches(Module, match)) {
+        say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
+        return;
+      }
+      var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
+      if (params.get('mode') === 'zm') {
+        var score;
+        try {
+          var modules = await Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
+          score = modules[0].openScore(Module, match, {
+            matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
+            createPanel: modules[2].createAfterMatch,
+            room: params.get('room') || '',
+            onLobby: toLobby,
+          });
+          window.addEventListener('pagehide', score.keep);
+        } catch (err) {
+          appendLog('[cozy] results will not be saved: ' + err);
+        }
+        await matches.runMatch(Module, match, { score: score, say: say, running: running });
+        return;
+      }
+      var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
+      window.addEventListener('pagehide', function() { progress.upload(true); });
+      var after;
+      var results;
+      if (match.kind !== 'classes') {
+        try {
+          var saver = (await import('/arcade/cozy-match.mjs')).createMatches({ game: 'bo1', token: profileToken });
+          saver.flush();
+          results = { start: function() { return saver.start({ mode: match.gametype, map: match.map, room: params.get('room') || '' }); } };
+        } catch (err) {
+          appendLog('[cozy] results will not be saved: ' + err);
+        }
+        var panel = await import('./after.mjs');
+        after = panel.createAfterPanel($('after'), {
+          onLobby: async function() {
+            await progress.upload();
+            toLobby();
+          },
+        });
+      }
+      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
+    }
+
+    async function start() {
+      if (started || busy || blockers.length) return;
+      if (!haveGame()) {
+        setDrawer(true);
+        $('game-source').textContent = 'Game files: set a Cozy Fridge Game URL or drop an Xbox 360 .iso / game folder (with default.xex) first.';
+        form.elements.web_game_url.focus();
+        return;
+      }
+      if (!fridgeToken) {
+        setDrawer(true);
+        setStatus('sign in required', 'error');
+        $('game-source').textContent = 'Launch from the Cozy BO1 Lobby to attach your owner-scoped #fridge_token for private bin/web/' + targetBinName() + '.wasm.';
+        return;
+      }
+      if (!form.reportValidity()) return;
+
+      started = true;
+      modeSelect.disabled = true;
+      showBanner();
+      fields.forEach(function(name) { saved[name] = form.elements[name].value.trim(); });
+      try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (e) {}
+
+      var binName = targetBinName();
+      var fridgeBinBase = deriveFridgeBinBase();
+      var jsUrl = fridgeBinBase + binName + '.js';
+      var wasmUrl = fridgeBinBase + binName + '.wasm';
+      var sharedDeadline = performance.now() + 90000;
+
+      startBootSplash('fetching & compiling ' + binName + '.{js,wasm}');
+      setStatus('fetching ' + binName + '.js + compiling wasm', 'loading');
+      appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm} (parallel streaming compile)');
+
+      try {
+        if (navigator.storage && navigator.storage.persist) {
+          navigator.storage.persist().catch(function() {});
+        }
+        // Optional pre-warmed WGSL shader pack fetched strictly from the Fridge bin/web path as
+        // .bin.gz, decompressed via DecompressionStream('gzip'), and staged to seed-pack.bin so
+        // WebGpuShaderCache::Open() verifies checksums and merges/dedupes into shaders.bin via
+        // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). The game cannot start
+        // before its wasm is ready, so the pack may take that long, plus a few seconds.
+        var after = function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); };
+        var packStop = new AbortController();
+        var seedPromise = (async function() {
+          if (typeof DecompressionStream !== 'function') return;
+          var d2 = null;
+          try {
+            var root = await opfsRoot();
+            var d1 = await root.getDirectoryHandle(shaderCacheDir, { create: true });
+            d2 = await d1.getDirectoryHandle('v1', { create: true });
+            var existingSize = 0;
+            try { existingSize = (await (await d2.getFileHandle('shaders.bin')).getFile()).size; } catch (e) {}
+            var savedPacks = {};
+            try { savedPacks = JSON.parse(localStorage.getItem(shaderPackMarkerKey) || '{}') || {}; } catch (e) {}
+            if (existingSize === 0) {
+              savedPacks = {};
+              try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
+            }
+            if (savedPacks[binName] === shaderPackVersion) return;
+            var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+            var stage = async function(pack, name, magic) {
+              var url = fridgeBinBase + pack + '-pack-' + binName + '.bin.gz';
+              if (fridgeToken && !isSameOriginFridgeUrl(url)) return false;
+              try {
+                var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
+                if (!resp.ok || !resp.body) return false;
+                var file = await d2.getFileHandle(name, { create: true });
+                await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
+                var staged = await file.getFile();
+                var head = new DataView(await staged.slice(0, 8).arrayBuffer());
+                if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
+                appendLog('[cozy] staged ' + binName + ' ' + pack + ' pack (' + formatBytes(staged.size) + ')');
+                return true;
+              } catch (e) {
+                await d2.removeEntry(name).catch(function() {});
+                return false;
+              }
+            };
+            // The engine checks every entry in both files and skips the ones it cannot use.
+            var ready = await Promise.all([stage('shader', 'seed-pack.bin', 0x31435352), stage('pipeline', 'seed-pipelines.bin', 0x31505352)]);
+            if (!ready[0]) return;
+            savedPacks[binName] = shaderPackVersion;
+            try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
+          } catch (e) {}
+        })();
+        // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
+        var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
+        var packTime = Promise.all([after(10000), wasmModPromise.catch(function() {}).then(function() { return after(5000); })])
+          .then(function() { packStop.abort(); return after(2000); });
+        var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js', sharedDeadline);
+        var jsText = await jsResp.text();
+        var jsBlob = new Blob([jsText], { type: 'text/javascript' });
+        var jsBlobUrl = URL.createObjectURL(jsBlob);
+
+        window.Module = {
+          canvas: canvas,
+          arguments: buildArguments(),
+          mainScriptUrlOrBlob: jsBlob,
+          locateFile: function(path) { return fridgeBinBase + path; },
+          instantiateWasm: function(imports, receiveInstance) {
+            wasmModPromise
+              .then(function(mod) { return WebAssembly.instantiate(mod, imports).then(function(instance) { receiveInstance(instance, mod); }); })
+              .catch(function(err) {
+                recordPerfError('wasm load failed: ' + err);
+                setStatus('wasm error', 'error');
+                appendLog('[cozy] wasm load failed: ' + err);
+                resetStartState();
+              });
+            return {};
+          },
+          rexAudioMuted: muteButton.getAttribute('aria-pressed') === 'true',
+          rexPointerLockEnabled: kbm.checked,
+          print: function(text) { appendLog(text); console.log(text); },
+          printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
+          setStatus: function(text) { if (text) setStatus(text, 'loading'); },
+          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
+          onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
+          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
+        };
+
+        setStatus('starting ' + binName, 'loading');
+        var script = document.createElement('script');
+        script.src = jsBlobUrl;
+        script.async = true;
+        script.onload = function() { URL.revokeObjectURL(jsBlobUrl); };
+        script.onerror = function() {
+          URL.revokeObjectURL(jsBlobUrl);
+          recordPerfError('failed to execute ' + binName + '.js');
+          setStatus('script error', 'error');
+          resetStartState();
+        };
+        await Promise.race([seedPromise, packTime]);
+        document.body.appendChild(script);
+        setDrawer(false);
+        Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });
+      } catch (err) {
+        recordPerfError('failed to load ' + binName + ': ' + (err && err.message ? err.message : String(err)));
+        resetStartState();
+        setStatus('binary missing', 'error');
+        appendLog('[cozy] failed to load ' + binName + ': ' + (err && err.message ? err.message : String(err)));
+        $('game-source').textContent = 'Could not load private ' + binName + '.js from Cozy Fridge (' + (err && err.message ? err.message : String(err)) + '). Ensure your Fridge library contains bin/web/' + binName + '.js + .wasm.';
+      }
+    }
+
+    form.addEventListener('submit', function(event) { event.preventDefault(); start(); });
+    if (fridgeToken && params.get('autostart') === '1') {
+      startWasmPrecompile(deriveFridgeBinBase() + targetBinName() + '.wasm', targetBinName() + '.wasm').catch(function() {});
+    }
+    var storageCheck = refreshStorage().catch(function() { return opfsGame; });
+    Promise.all([gpuCheck, storageCheck]).then(function() {
+      if (!blockers.length) setStatus('ready', 'idle');
+      if (params.get('autostart') === '1' && haveGame() && fridgeToken) start();
+      else setDrawer(true);
+    });
+  })();
+</script>
+</body>
+</html>

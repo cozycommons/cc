@@ -108,7 +108,7 @@ try {
       await page.waitForURL(`${origin}/`);
       await page.getByRole('button', { name: 'Account: Synthetic CSP' }).click();
       const navigation = page.waitForResponse(r => r.request().isNavigationRequest() && new URL(r.url()).pathname === '/account');
-      await page.getByRole('link', { name: 'Your profile' }).click();
+      await page.getByRole('link', { name: 'Your account' }).click();
       const accountResponse = await navigation;
       assert.doesNotMatch(accountResponse.headers()['content-security-policy'], /img-src[^;]*https: /);
       await page.getByRole('heading', { name: 'Your account' }).waitFor();

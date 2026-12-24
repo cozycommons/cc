@@ -1,10 +1,12 @@
 import { ChevronDown, Plus, SlidersHorizontal, Star } from 'lucide-react';
 import { sameSupersetStation } from './sessionModel';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   createExercise,
   getExerciseLibrary,
   listExercisePreferences,
+  peekExerciseLibrary,
+  peekExercisePreferences,
   updateExerciseMetadata,
   updateExercisePreference,
 } from './api';
@@ -12,14 +14,14 @@ import {
   getEquipmentLabel,
   getMovementPatternLabel,
   getMuscleLabel,
-  normalizeBackendExercise,
   normalizeBackendExercises,
 } from './libraryAdapter';
 import {
   getExerciseOverrides,
-  replaceExerciseOverrides,
   setExerciseOverride,
 } from './store';
+import { getWorkoutAccount } from "./account";
+import { useWorkoutQuery } from "./useWorkoutQuery";
 import { Badge } from '../components/ui/badge.jsx';
 import { Button, IconButton } from '../components/ui/button.jsx';
 import { Card } from '../components/ui/card.jsx';
@@ -41,19 +43,6 @@ export function ExerciseLibrarySearch({ value, onValueChange }) {
       onValueChange={onValueChange}
     />
   );
-}
-
-function mergePreferenceOverrides(baseOverrides, preferences) {
-  const merged = { ...baseOverrides };
-  for (const pref of preferences || []) {
-    const exerciseId = pref?.exercise_id;
-    if (!exerciseId) continue;
-    merged[exerciseId] = {
-      ...merged[exerciseId],
-      isEnabled: pref.is_enabled !== false,
-    };
-  }
-  return merged;
 }
 
 function toMetadataUpdatePayload(patch) {
@@ -95,7 +84,8 @@ function validateDefaults(values) {
 function ExerciseCard({
   exercise,
   exerciseMap,
-  override,
+  isEnabled,
+  favorite,
   onSaveDefaults,
   onToggleEnabled,
   savingPreference,
@@ -107,17 +97,13 @@ function ExerciseCard({
   const [justSaved, setJustSaved] = useState(false);
   const [saveError, setSaveError] = useState(null);
   const [savingDefaults, setSavingDefaults] = useState(false);
-  const current = override || {};
-  const repRange = current.repRange ?? exercise.repRange;
-  const note = current.notes ?? exercise.notes;
-  const isEnabled = current.isEnabled !== false;
-  const savedWeight = current.seedWeight === undefined ? exercise.seedWeight : current.seedWeight;
+  const { repRange, notes: note, seedWeight, defaultSets, restSeconds } = exercise;
   const saved = {
-    sets: String(current.defaultSets ?? exercise.defaultSets ?? ''),
+    sets: String(defaultSets ?? ''),
     repMin: String(repRange?.[0] ?? ''),
     repMax: String(repRange?.[1] ?? ''),
-    weight: String(savedWeight ?? ''),
-    rest: String(current.restSeconds ?? exercise.restSeconds ?? ''),
+    weight: String(seedWeight ?? ''),
+    rest: String(restSeconds ?? ''),
   };
   const draftValues = { ...saved, ...draft };
   const isDirty = Object.keys(draft).some((key) => draft[key] !== saved[key]);
@@ -174,11 +160,11 @@ function ExerciseCard({
             className="border-transparent! bg-transparent px-0 data-pressed:bg-transparent [@media(hover:hover)]:data-pressed:hover:bg-secondary!"
             aria-label={`Favorite ${exercise.name}`}
             title="Favorite"
-            pressed={exercise.favorite}
+            pressed={favorite}
             disabled={savingFavorite}
             onPressedChange={(favorite) => onToggleFavorite(exercise.id, favorite)}
           >
-            <Star size={16} fill={exercise.favorite ? 'currentColor' : 'none'} className={exercise.favorite ? 'text-[color:var(--warning-text)]' : undefined} aria-hidden="true" />
+            <Star size={16} fill={favorite ? 'currentColor' : 'none'} className={favorite ? 'text-[color:var(--warning-text)]' : undefined} aria-hidden="true" />
           </Toggle>
           <Switch
             checked={isEnabled}
@@ -189,7 +175,7 @@ function ExerciseCard({
           />
           <IconButton
             aria-expanded={expanded}
-            aria-controls={detailsId}
+            aria-controls={expanded ? detailsId : undefined}
             aria-label={`Edit defaults for ${exercise.name}`}
             title="Edit defaults"
             onClick={() => setExpanded(!expanded)}
@@ -203,7 +189,7 @@ function ExerciseCard({
         </div>
       </div>
 
-      <form id={detailsId} hidden={!expanded} className="border-t border-border pt-3" onSubmit={saveDefaults} noValidate>
+      {expanded && <form id={detailsId} className="border-t border-border pt-3" onSubmit={saveDefaults} noValidate>
         <div className="grid gap-2 text-sm text-muted-foreground">
           {exercise.formCue && <p><strong className="text-foreground">Form cue</strong> · {exercise.formCue}</p>}
           {exercise.rationale && <p>{exercise.rationale}</p>}
@@ -244,7 +230,7 @@ function ExerciseCard({
         <Button type="submit" variant="secondary" className="mt-3" disabled={!isDirty || savingDefaults}>
           {savingDefaults ? 'Saving…' : justSaved ? 'Saved' : 'Save defaults'}
         </Button>
-      </form>
+      </form>}
     </Card>
   );
 }
@@ -312,68 +298,24 @@ export default function ExerciseLibrary() {
   const [patternFilter, setPatternFilter] = useState(null);
   const [equipmentFilter, setEquipmentFilter] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [exerciseLibrary, setExerciseLibrary] = useState([]);
-  const [libraryLoading, setLibraryLoading] = useState(true);
-  const [libraryError, setLibraryError] = useState(null);
-  const [retry, setRetry] = useState(0);
-  const [overrides, setOverrides] = useState(() => getExerciseOverrides());
+  const library = useWorkoutQuery(peekExerciseLibrary, getExerciseLibrary);
+  const preferences = useWorkoutQuery(peekExercisePreferences, listExercisePreferences);
+  const exerciseLibrary = useMemo(() => normalizeBackendExercises(library.data), [library.data]);
+  const enabledById = useMemo(() => new Map(
+    (Array.isArray(preferences.data) ? preferences.data : []).map(row => [row.exercise_id, row.is_enabled]),
+  ), [preferences.data]);
+  const [localOverrides, setLocalOverrides] = useState(getExerciseOverrides);
   const [syncError, setSyncError] = useState(null);
-  const [savingPreferenceByExercise, setSavingPreferenceByExercise] = useState({});
-  const [savingFavoriteByExercise, setSavingFavoriteByExercise] = useState({});
+  const [pendingPreferences, setPendingPreferences] = useState({});
+  const [pendingFavorites, setPendingFavorites] = useState({});
+  const pendingRequests = useRef(new Set());
   const [showAddForm, setShowAddForm] = useState(false);
   const [addForm, setAddForm] = useState(EMPTY_ADD_FORM);
   const [addSaving, setAddSaving] = useState(false);
   const [addError, setAddError] = useState(null);
   const filterTriggerRef = useRef(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadExerciseLibrary() {
-      setLibraryLoading(true);
-      setLibraryError(null);
-      try {
-        const response = await getExerciseLibrary({ forceRefresh: retry > 0 });
-        if (cancelled) return;
-        setExerciseLibrary(normalizeBackendExercises(response));
-        setLibraryError(null);
-      } catch (error) {
-        if (cancelled) return;
-        setExerciseLibrary([]);
-        setLibraryError(error?.message || 'Failed to load exercise library.');
-      } finally {
-        if (!cancelled) setLibraryLoading(false);
-      }
-    }
-
-    loadExerciseLibrary();
-    return () => {
-      cancelled = true;
-    };
-  }, [retry]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function syncPreferencesFromBackend() {
-      try {
-        const preferences = await listExercisePreferences();
-        if (cancelled) return;
-        const merged = mergePreferenceOverrides(getExerciseOverrides(), preferences);
-        replaceExerciseOverrides(merged);
-        setOverrides(merged);
-        setSyncError(null);
-      } catch (error) {
-        if (cancelled) return;
-        setSyncError(error?.message || 'Failed to sync exercise preferences.');
-      }
-    }
-
-    syncPreferencesFromBackend();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const libraryLoading = library.loading;
+  const libraryError = library.data === undefined ? library.error?.message : null;
 
   const movementPatterns = useMemo(
     () => [...new Set(exerciseLibrary.map((exercise) => exercise.movementPattern))],
@@ -416,9 +358,7 @@ export default function ExerciseLibrary() {
         notes: addForm.notes.trim(),
         cue: addForm.cue.trim(),
       };
-      const created = await createExercise(payload);
-      const normalized = normalizeBackendExercise(created);
-      setExerciseLibrary((prev) => [normalized, ...prev]);
+      await createExercise(payload);
       setAddForm(EMPTY_ADD_FORM);
       setShowAddForm(false);
     } catch (error) {
@@ -429,64 +369,71 @@ export default function ExerciseLibrary() {
   }, [addForm, addSaving]);
 
   const saveDefaults = useCallback(async (exerciseId, patch) => {
+    const account = getWorkoutAccount();
     await updateExerciseMetadata(exerciseId, toMetadataUpdatePayload(patch));
-    setOverrides(setExerciseOverride(exerciseId, patch));
+    if (getWorkoutAccount() === account) setExerciseOverride(exerciseId, patch);
   }, []);
 
   const toggleFavorite = useCallback(async (exerciseId, favorite) => {
-    setSavingFavoriteByExercise((prev) => ({ ...prev, [exerciseId]: true }));
+    const key = `favorite:${exerciseId}`;
+    if (pendingRequests.current.has(key)) return;
+    pendingRequests.current.add(key);
+    setPendingFavorites(previous => ({ ...previous, [exerciseId]: favorite }));
     setSyncError(null);
     try {
-      const saved = await updateExerciseMetadata(exerciseId, { favorite });
-      setExerciseLibrary((prev) => prev.map((exercise) => exercise.id === exerciseId
-        ? { ...exercise, favorite: saved.favorite } : exercise));
+      await updateExerciseMetadata(exerciseId, { favorite });
     } catch (error) {
       setSyncError(error?.message || 'Failed to save weekly favorite.');
     } finally {
-      setSavingFavoriteByExercise((prev) => ({ ...prev, [exerciseId]: false }));
-    }
-  }, []);
-
-  const toggleEnabled = useCallback(async (exerciseId, nextEnabled) => {
-    const previousEnabled = getExerciseOverrides()[exerciseId]?.isEnabled;
-    const optimistic = setExerciseOverride(exerciseId, { isEnabled: nextEnabled });
-    setOverrides({ ...optimistic });
-    setSyncError(null);
-    setSavingPreferenceByExercise((prev) => ({ ...prev, [exerciseId]: true }));
-
-    try {
-      await updateExercisePreference(exerciseId, nextEnabled);
-    } catch (error) {
-      setOverrides(setExerciseOverride(exerciseId, { isEnabled: previousEnabled }));
-      setSyncError(error?.message || 'Failed to update exercise preference.');
-    } finally {
-      setSavingPreferenceByExercise((prev) => {
-        const next = { ...prev };
+      pendingRequests.current.delete(key);
+      setPendingFavorites(previous => {
+        const next = { ...previous };
         delete next[exerciseId];
         return next;
       });
     }
   }, []);
 
+  const toggleEnabled = useCallback(async (exerciseId, enabled) => {
+    const key = `enabled:${exerciseId}`;
+    if (pendingRequests.current.has(key)) return;
+    pendingRequests.current.add(key);
+    setPendingPreferences(previous => ({ ...previous, [exerciseId]: enabled }));
+    setSyncError(null);
+    const account = getWorkoutAccount();
+    try {
+      await updateExercisePreference(exerciseId, enabled);
+      if (getWorkoutAccount() === account) setLocalOverrides(setExerciseOverride(exerciseId, { isEnabled: enabled }));
+    } catch (error) {
+      setSyncError(error?.message || 'Failed to update exercise preference.');
+    } finally {
+      pendingRequests.current.delete(key);
+      setPendingPreferences(previous => {
+        const next = { ...previous };
+        delete next[exerciseId];
+        return next;
+      });
+    }
+  }, []);
+
+  const searchableExercises = useMemo(() => exerciseLibrary.map(exercise => ({
+    exercise,
+    text: [
+      exercise.name,
+      ...exercise.primaryMuscles.map(getMuscleLabel),
+      getMovementPatternLabel(exercise.movementPattern),
+      exercise.equipmentLabel,
+    ].join(' ').toLowerCase(),
+  })), [exerciseLibrary]);
+
   const filtered = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return exerciseLibrary.filter((exercise) => {
-      if (patternFilter && exercise.movementPattern !== patternFilter) return false;
-      if (equipmentFilter && exercise.equipment !== equipmentFilter) return false;
-      if (query) {
-        const searchableText = [
-          exercise.name,
-          ...exercise.primaryMuscles.map(getMuscleLabel),
-          getMovementPatternLabel(exercise.movementPattern),
-          exercise.equipmentLabel,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!searchableText.includes(query)) return false;
-      }
-      return true;
-    });
-  }, [patternFilter, equipmentFilter, searchQuery, exerciseLibrary]);
+    return searchableExercises.flatMap(({ exercise, text }) => (
+      (!patternFilter || exercise.movementPattern === patternFilter)
+      && (!equipmentFilter || exercise.equipment === equipmentFilter)
+      && (!query || text.includes(query)) ? [exercise] : []
+    ));
+  }, [patternFilter, equipmentFilter, searchQuery, searchableExercises]);
 
   const activeFilterCount = Number(Boolean(patternFilter)) + Number(Boolean(equipmentFilter));
   const clearFilters = () => {
@@ -520,8 +467,8 @@ export default function ExerciseLibrary() {
           </DialogTrigger>
         </header>
         <DialogBackdrop />
-        <DialogContent className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
-          <DialogTitle>New exercise</DialogTitle>
+        <DialogContent className="overflow-hidden">
+          <DialogTitle className="shrink-0">New exercise</DialogTitle>
           <AddExerciseForm
             value={addForm}
             onChange={setAddForm}
@@ -584,10 +531,12 @@ export default function ExerciseLibrary() {
       {libraryError && (
         <div className="grid justify-items-start gap-2">
           <StatusMessage tone="danger">Could not load the exercise library. {libraryError}</StatusMessage>
-          <Button variant="secondary" onClick={() => setRetry((previous) => previous + 1)}>Retry</Button>
+          <Button variant="secondary" onClick={library.retry}>Retry</Button>
         </div>
       )}
-      {syncError && <StatusMessage tone="danger">{syncError}</StatusMessage>}
+      {(syncError || (preferences.data === undefined && preferences.error)) && (
+        <StatusMessage tone="danger">{syncError || preferences.error.message}</StatusMessage>
+      )}
 
       {!libraryLoading && !libraryError && exerciseLibrary.length === 0 && (
         <StatusMessage>Your library is empty. Select New exercise to add one.</StatusMessage>
@@ -610,12 +559,13 @@ export default function ExerciseLibrary() {
               key={exercise.id}
               exercise={exercise}
               exerciseMap={exerciseMap}
-              override={overrides[exercise.id]}
+              isEnabled={(pendingPreferences[exercise.id] ?? enabledById.get(exercise.id) ?? localOverrides[exercise.id]?.isEnabled) !== false}
+              favorite={pendingFavorites[exercise.id] ?? exercise.favorite}
               onSaveDefaults={saveDefaults}
               onToggleFavorite={toggleFavorite}
-              savingFavorite={Boolean(savingFavoriteByExercise[exercise.id])}
+              savingFavorite={Object.hasOwn(pendingFavorites, exercise.id)}
               onToggleEnabled={toggleEnabled}
-              savingPreference={Boolean(savingPreferenceByExercise[exercise.id])}
+              savingPreference={Object.hasOwn(pendingPreferences, exercise.id)}
             />
           ))}
         </div>

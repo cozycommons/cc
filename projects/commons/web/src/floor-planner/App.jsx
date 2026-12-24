@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Armchair, BedDouble, BrickWall, Circle, Cloud, CloudOff, DoorOpen, Hand, Link2, LoaderCircle, Minus, Monitor, MousePointer2, PanelTop, Pencil, Redo2, RotateCcw, Scan, Square, Trash2, Undo2, UserPlus, Users, X } from 'lucide-react';
+import AccountMenu from '../components/AccountMenu.jsx';
+import SiteHeader from '../components/SiteHeader.jsx';
+import { FloorPlannerIcon } from '../projects/ProjectIcons.jsx';
 import EditorCanvas from './EditorCanvas';
 import ScanPanel from './ScanPanel';
 import { formatInches, roundInch } from './geometry';
@@ -14,15 +17,19 @@ const APARTMENT_SCENE_LABEL = 'Measured apartment';
 function planHref(id) { return `/floor-planner/plans/${encodeURIComponent(id)}`; }
 
 export default function FloorPlannerApp() {
-  const { supabase, user, loading: authLoading, signIn } = usePlannerAuth();
+  const { supabase, user, signIn } = usePlannerAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const planId = location.pathname.match(/^\/floor-planner\/plans\/([^/]+)/)?.[1];
-  if (!planId) return <FloorPlanLibrary key={user?.id ?? 'anonymous'} supabase={supabase} user={user} authLoading={authLoading} signIn={signIn} navigate={navigate} />;
+  if (!planId) return <FloorPlanLibrary key={user?.id ?? 'anonymous'} supabase={supabase} user={user} signIn={signIn} navigate={navigate} />;
   return <FloorPlanEditor key={`${planId}:${user?.id ?? 'anonymous'}`} planId={planId} supabase={supabase} user={user} signIn={signIn} navigate={navigate} />;
 }
 
-function FloorPlanLibrary({ supabase, user, authLoading, signIn, navigate }) {
+function PlannerHeader() {
+  return <SiteHeader product="Floor Planner" to="/floor-planner" icon={<FloorPlannerIcon />} />;
+}
+
+function FloorPlanLibrary({ supabase, user, signIn, navigate }) {
   const [plans, setPlans] = useState({ mine: [], shared: [], public: [] });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -71,7 +78,7 @@ function FloorPlanLibrary({ supabase, user, authLoading, signIn, navigate }) {
   };
 
   return <main className="fp-library">
-    <header className="fp-library-head"><a href="/" className="fp-brand">COZY COMMONS <span>/</span> PROJECTS</a><div>{user ? <span className="fp-account">{user.email}</span> : !authLoading && <button className="fp-button" onClick={signIn}>Sign in</button>}</div></header>
+    <div className="fp-library-head"><PlannerHeader /></div>
     <div className="fp-content">
       <div className="fp-title-row"><div><p className="fp-eyebrow">COZY COMMONS · FLOOR PLANNER</p><h1>Floor plans</h1></div><div className="fp-create-actions"><button disabled={busy} onClick={() => create('blank')}>New blank plan</button><button className="fp-button-primary" disabled={busy} onClick={() => create('apartment')}>Start from apartment</button></div></div>
       {error && <p className="fp-alert" role="alert">{error}</p>}{notice && <p className="fp-notice" role="status">{notice}</p>}
@@ -164,7 +171,7 @@ function FloorPlanEditor({ planId, supabase, user, signIn, navigate }) {
   if (status === 'load-error' || status === 'access-error') return <AuthGate message={message} onHome={navigateHome} onSignIn={!user ? signIn : null} recoveryScene={draftAvailable ? scene : null} />;
 
   return <main className="floor-editor">
-    <header className="editor-header"><div className="editor-heading"><button className="fp-back" onClick={navigateHome}>← Plans</button><div><p className="editor-kicker">{document?.visibility === 'public' ? 'Public plan' : 'Private plan'} · inches</p><h1>{document?.title || 'FLOOR PLAN EDITOR'}</h1></div></div><div className="editor-header-actions"><span className={`save-status status-${status}`}><Cloud size={14} />{message}</span>{status === 'conflict' && <button className="text-button" onClick={() => window.location.reload()}>Reload latest</button>}{draftAvailable && status === 'saved' && <button className="text-button" onClick={restoreDraft}>Recover local draft</button>}{!user && <button type="button" className="text-button" onClick={signIn}>Sign in</button>}{isOwner && <button type="button" className="icon-text-button" onClick={() => setShareOpen(true)}><Users size={15} /> Share</button>}<button type="button" className="history-button" aria-label="Undo" title="Undo (⌘Z)" disabled={!canEdit || view === 'scan' || !history.past.length} onClick={undo}><Undo2 size={16} /></button><button type="button" className="history-button" aria-label="Redo" title="Redo (⌘⇧Z)" disabled={!canEdit || view === 'scan' || !history.future.length} onClick={redo}><Redo2 size={16} /></button><button type="button" className="icon-text-button" disabled={view === 'scan'} onClick={() => setFitSignal((value) => value + 1)}><Scan size={16} /> Fit</button><button type="button" className="icon-text-button" disabled={!canEdit || view === 'scan'} onClick={reset}><RotateCcw size={16} /> Reset</button></div></header>
+    <header className="editor-header"><div className="editor-heading"><button className="fp-back" onClick={navigateHome}>← Plans</button><div><p className="editor-kicker">{document?.visibility === 'public' ? 'Public plan' : 'Private plan'} · inches</p><h1>{document?.title || 'FLOOR PLAN EDITOR'}</h1></div></div><div className="editor-header-actions"><span className={`save-status status-${status}`}><Cloud size={14} />{message}</span>{status === 'conflict' && <button className="text-button" onClick={() => window.location.reload()}>Reload latest</button>}{draftAvailable && status === 'saved' && <button className="text-button" onClick={restoreDraft}>Recover local draft</button>}{isOwner && <button type="button" className="icon-text-button" aria-label="Share" onClick={() => setShareOpen(true)}><Users size={15} /><span>Share</span></button>}<button type="button" className="history-button" aria-label="Undo" title="Undo (⌘Z)" disabled={!canEdit || view === 'scan' || !history.past.length} onClick={undo}><Undo2 size={16} /></button><button type="button" className="history-button" aria-label="Redo" title="Redo (⌘⇧Z)" disabled={!canEdit || view === 'scan' || !history.future.length} onClick={redo}><Redo2 size={16} /></button><button type="button" className="icon-text-button" aria-label="Fit" disabled={view === 'scan'} onClick={() => setFitSignal((value) => value + 1)}><Scan size={16} /><span>Fit</span></button><button type="button" className="icon-text-button editor-reset" disabled={!canEdit || view === 'scan'} onClick={reset}><RotateCcw size={16} /> Reset</button><AccountMenu /></div></header>
     {['error','conflict','revoked'].includes(status) && <div className="fp-save-warning" role="status"><CloudOff size={15} /><span>{message}</span>{draftAvailable && canEdit && <button onClick={restoreDraft}>Recover local draft</button>}{draftAvailable && <button onClick={discardDraft}>Discard draft</button>}</div>}
     {canEdit && <div className="fp-view-tabs" role="tablist" aria-label="Plan view"><button type="button" role="tab" aria-selected={view === 'plan'} onClick={() => setView('plan')}>2D plan</button><button type="button" role="tab" aria-selected={view === 'scan'} onClick={() => setView('scan')}>3D scan</button></div>}
     {view === 'scan' && canEdit ? <ScanPanel supabase={supabase} userId={user?.id} planId={planId} /> : <div className="editor-body"><nav className="tool-rail" aria-label="Floor plan tools">{TOOLS.map(([id,label,Icon]) => { const disabled = !canEdit && !['select', 'hand'].includes(id); return <button key={id} type="button" className={tool === id ? 'active' : ''} aria-label={label} title={disabled ? `${label} (write access required)` : label} disabled={disabled} onClick={() => setTool(id)}><Icon size={19} /><span>{label}</span></button>; })}</nav><section className="canvas-shell"><EditorCanvas scene={scene} setScene={setScene} tool={tool} setTool={setTool} selectedId={selectedId} setSelectedId={setSelectedId} fitSignal={fitSignal} onTransactionStart={beginTransaction} onTransactionEnd={endTransaction} onDeleteSelected={removeSelected} readOnly={!canEdit} /><div className="canvas-hint">{canEdit ? 'Drag to pan · scroll or pinch to zoom · 2″ snap · ⌘/Ctrl+Z undo' : 'Read-only · drag to pan · scroll or pinch to zoom'}</div></section><aside className="property-panel" aria-label="Element properties"><p className="editor-kicker">Properties</p>{!selected && <div className="empty-inspector"><MousePointer2 size={22} /><p>Select an item to inspect its real-world measurements.</p></div>}{selected && <Inspector element={selected} onChange={updateSelected} onRemove={removeSelected} readOnly={!canEdit} />}</aside></div>}
@@ -178,7 +185,7 @@ function AuthGate({ message, onSignIn, onHome, recoveryScene }) {
     link.href = URL.createObjectURL(new Blob([JSON.stringify(recoveryScene, null, 2)], { type: 'application/json' }));
     link.download = 'floor-plan-recovery.json'; link.click(); URL.revokeObjectURL(link.href);
   };
-  return <main className="floor-editor floor-editor-gate"><div className="gate-card"><p className="editor-kicker">Cozy Commons · Floor Planner</p><h1>FLOOR PLANNER</h1><p className="gate-message">{message}</p>{onSignIn && <button type="button" className="icon-text-button" onClick={onSignIn}>Sign in to view plan</button>}{onHome && <button type="button" className="icon-text-button" onClick={onHome}>Back to plans</button>}{recoveryScene && <button type="button" className="icon-text-button" onClick={download}>Download local draft</button>}</div></main>;
+  return <main className="floor-editor floor-editor-gate"><div className="fp-library-head"><PlannerHeader /></div><div className="gate-card"><p className="editor-kicker">Cozy Commons · Floor Planner</p><h1>FLOOR PLANNER</h1><p className="gate-message">{message}</p>{onSignIn && <button type="button" className="icon-text-button" onClick={onSignIn}>Sign in to view plan</button>}{onHome && <button type="button" className="icon-text-button" onClick={onHome}>Back to plans</button>}{recoveryScene && <button type="button" className="icon-text-button" onClick={download}>Download local draft</button>}</div></main>;
 }
 
 function Inspector({ element, onChange, onRemove, readOnly = false }) {

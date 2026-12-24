@@ -1,7 +1,7 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ auth: null }));
 
@@ -9,11 +9,11 @@ vi.mock('./useDiceAuth.js', () => ({ useDiceAuth: () => mocks.auth }));
 vi.mock('./DiceHeader.jsx', () => ({ default: () => null }));
 vi.mock('./pages/Home.jsx', () => ({ default: () => <p>Dice home</p> }));
 vi.mock('./pages/LiveLobby.jsx', () => ({ default: ({ auth }) => <p>Live lobby for {auth.profile.user_id}</p> }));
-vi.mock('./pages/LiveGame.jsx', () => ({ default: () => <p>Live game</p> }));
 vi.mock('./pages/VirtualDice.jsx', () => ({ default: () => <p>Virtual Dice</p> }));
 vi.mock('./pages/EloLeaderboard.jsx', () => ({ default: () => <p>ELO players</p> }));
 vi.mock('./pages/Tournaments.jsx', () => ({ default: () => <p>Tournament directory</p> }));
 
+import { diceV2Api } from './v2/client.js';
 import DiceApp from './App.jsx';
 import { peekDiceResource, writeDiceResource } from './resourceCache.js';
 
@@ -22,6 +22,42 @@ const renderDice = (path = '/dice/live') => render(
     <Routes><Route path="/dice/*" element={<DiceApp />} /></Routes>
   </MemoryRouter>,
 );
+
+describe('Dice game links', () => {
+  afterEach(() => {
+    localStorage.removeItem('dice.ui.v2');
+    vi.restoreAllMocks();
+  });
+
+  it.each(['/dice/demo', '/dice/demo?v2=1'])('returns from %s to the original homepage', (path) => {
+    mocks.auth = { user: null, loading: false };
+    renderDice(path);
+    expect(screen.getByRole('region', { name: 'Scoring' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Play' }));
+    expect(screen.getByText('Dice home')).toBeInTheDocument();
+    expect(localStorage.getItem('dice.ui.v2')).toBeNull();
+  });
+
+  it.each(['/dice', '/dice?v2=1', '/dice?v2=0'])('always shows the original homepage on %s and clears stale v2 storage', (path) => {
+    mocks.auth = { user: null, loading: false };
+    localStorage.setItem('dice.ui.v2', '1');
+    renderDice(path);
+    expect(screen.getByText('Dice home')).toBeInTheDocument();
+    expect(localStorage.getItem('dice.ui.v2')).toBeNull();
+  });
+
+  it.each(['', '?v2=1', '?v2=0'])('opens live scoring without opting into a new homepage (%s)', async (query) => {
+    mocks.auth = { user: { id: 'u1' }, profile: { user_id: 'u1' }, token: 'token', loading: false };
+    localStorage.setItem('dice.ui.v2', '1');
+    vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(null);
+    vi.spyOn(diceV2Api, 'getLiveGame').mockRejectedValue(new Error('Game unavailable'));
+    renderDice('/dice/live/m1' + query);
+    expect(await screen.findByText('Game unavailable')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Play' }));
+    expect(screen.getByText('Dice home')).toBeInTheDocument();
+    expect(localStorage.getItem('dice.ui.v2')).toBeNull();
+  });
+});
 
 describe('Dice private route auth hydration', () => {
   it('waits for profile registration before mounting a direct live route', () => {

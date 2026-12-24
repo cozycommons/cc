@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Search, Music2, Download } from 'lucide-react';
+import { returnHere } from '../auth/googleSignIn.js';
 import { endpoint, request, getLimits } from './api';
 import { uploadRecording } from './uploads';
 import MixTimeline, { recordingColor } from './MixTimeline';
@@ -223,7 +224,7 @@ export default function Crowdset() {
     <SiteHeader product="Crowdset" to="/crowdset" productDisabled={busy} onProductClick={(event) => { event.preventDefault(); choose(null); setQuery(''); }} />
     {(error || statusError) && <div role="alert" className="cs-error">{error || statusError}</div>}
     {loading ? <p className="cs-loading" role="status">Loading…</p> : !available ? <section className="cs-sign-in"><h1>{needsSignIn ? 'Sign in' : 'Crowdset'}</h1>
-      {needsSignIn ? <button className="cs-primary" disabled={busy} onClick={() => action(async () => { const { auth } = await import('../supabase'); await auth.signInWithGoogle(`${window.location.origin}${window.location.pathname}`); })}>{busy ? 'Connecting…' : 'Continue with Google'}</button> : <button className="cs-primary" onClick={reload}>Reconnect</button>}
+      {needsSignIn ? <button className="cs-primary" disabled={busy} onClick={() => action(async () => { const { auth } = await import('../supabase'); await auth.signInWithGoogle(returnHere()); })}>{busy ? 'Connecting…' : 'Continue with Google'}</button> : <button className="cs-primary" onClick={reload}>Reconnect</button>}
     </section> : slug && !selected ? <section className="cs-sign-in"><h1>Set unavailable</h1><p>This link may be out of date, or you may not have access to this set.</p><Link to="/crowdset">Browse sets</Link></section> : creating ? <CreateSet sets={sets} structured={limits.event_metadata === true} busy={busy} onCreate={createSet} onChoose={choose} onBack={() => setCreating(false)} /> : !selected ? <>
       <div className="cs-title cs-catalog-title"><h1>Sets</h1><button className="cs-primary cs-new-button" onClick={() => { setCreating(true); setError(''); }}><Plus size={17} /> New set</button></div>
       <label className="cs-search"><Search size={18} aria-hidden="true" /><input type="search" aria-label="Find a set" placeholder="Artist, venue, or date" value={query} onChange={(event) => setQuery(event.target.value)} /></label>

@@ -24,18 +24,26 @@ def wait_idle(cache):
 
 
 def test_concurrent_first_requests_share_one_computation(tmp_path):
-    cache, calls, gate = Snapshots(tmp_path), [], threading.Event()
+    cache, calls = Snapshots(tmp_path), []
+    started, gate = threading.Event(), threading.Event()
+    ready = threading.Barrier(5)
 
     def build():
         calls.append(1)
+        started.set()
         gate.wait(2)
         return b'{"n":1}'
 
     results = []
-    threads = [threading.Thread(target=lambda: results.append(cache.get('/api/plan', build))) for _ in range(5)]
+
+    def worker():
+        ready.wait(2)
+        results.append(cache.get('/api/plan', build))
+
+    threads = [threading.Thread(target=worker) for _ in range(5)]
     for t in threads:
         t.start()
-    time.sleep(0.1)
+    assert started.wait(2)
     gate.set()
     for t in threads:
         t.join(2)

@@ -179,5 +179,14 @@ export function formatMapTitle(mapId) {
   const vis = getMapVisual(mapId);
   if (vis) return vis.name;
   const raw = String(mapId || '').trim();
-  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Map';
+  if (!raw) return 'Map';
+  const sourceMatch = raw.match(/^(?:de|cs|ar|dz)_([a-z0-9_-]+)$/i);
+  if (sourceMatch) {
+    return sourceMatch[1]
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
 }

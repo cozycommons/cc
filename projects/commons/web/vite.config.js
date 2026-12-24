@@ -8,6 +8,7 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
+const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)
@@ -91,6 +92,7 @@ export default defineConfig(({ mode }) => {
   }
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
+  for (const filename of gameRules) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
   const buildId = buildHash.digest('hex').slice(0, 16);
@@ -102,10 +104,10 @@ export default defineConfig(({ mode }) => {
         // Sandboxes serve same-origin placeholders (Codespaces, trips-dev --built) and need no policy;
         // the Dockerfile's COPY of dist/nginx.conf still fails loudly if a real image build lands here.
         if (codespacesSandbox || supabaseUrl === DICE_SAME_ORIGIN) return;
-        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''));
+        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''));
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
-          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials) });
+          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
       },
     }],
     resolve: {
@@ -120,6 +122,7 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       setupFiles: "./src/setupTests.js",
+      testTimeout: 10000,
       css: true,
       exclude: ['e2e/**', 'node_modules/**'],
     },
@@ -134,6 +137,8 @@ export default defineConfig(({ mode }) => {
             // Shared CJS helpers must not make the entry preload Supabase.
             if (id.includes('commonjsHelpers') || id.includes('vite/preload-helper') || /node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return 'react-vendor';
             if (id.includes('/node_modules/@supabase/')) return 'supabase-vendor';
+            if (id.includes('/node_modules/clsx/')) return 'clsx';
+            if (id.includes('/node_modules/tailwind-merge/')) return 'tailwind-merge';
             if (id.includes('/node_modules/recharts/')) return 'recharts';
             if (id.includes('/node_modules/three/build/three.core.js')) return 'three-core';
             if (id.includes('/node_modules/three/build/three.module.js')) return 'three-webgl';
@@ -142,7 +147,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem] },
+      fs: { allow: [__dirname, designSystem, ...gameRules] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox

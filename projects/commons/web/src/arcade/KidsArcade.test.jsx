@@ -1,0 +1,200 @@
+import React from 'react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {MemoryRouter} from 'react-router-dom';
+import KidsArcade from './KidsArcade.jsx';
+
+const shared = vi.hoisted(() => ({
+  session: {user: {id: 'alice'}, access_token: 'test-token'},
+  bundle: {
+    installed: true,
+    games: [
+      {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', group: 'Classic Games'},
+      {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', group: 'Xbox Games'},
+      {id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids', description: 'Aim and match bubbles.'},
+      {id: 'feed-toy', title: 'Silly Head', kind: 'flash', group: 'Kids', description: 'Tap and discover.'},
+      {id: 'bath-time', title: 'Bath Time', kind: 'web_bundle', group: 'Kids', age_band: 'toddler'},
+    ],
+  },
+  profile: {
+    das_ms: 200,
+    kids: {hidden_ids: [], hold_to_exit: false, muted: false, preset: 'all'},
+  },
+}));
+
+const mockSupabase = vi.hoisted(() => ({
+  auth: {
+    getSession: async () => ({data: {session: shared.session}}),
+    onAuthStateChange: () => ({data: {subscription: {unsubscribe() {}}}}),
+  },
+}));
+
+vi.mock('../contexts/SupabaseContext', () => ({useSupabase: () => ({supabase: mockSupabase})}));
+vi.mock('../api', () => ({getUrl: () => 'http://localhost:8000'}));
+
+beforeEach(() => {
+  localStorage.clear();
+  shared.session = {user: {id: 'alice'}, access_token: 'test-token'};
+  shared.profile = {
+    das_ms: 200,
+    kids: {hidden_ids: [], hold_to_exit: false, muted: false, preset: 'all'},
+  };
+  vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => ({
+    ok: true,
+    json: async () => {
+      if (url.endsWith('/arcade/package')) return shared.bundle;
+      if (url.endsWith('/arcade/profile')) return shared.profile;
+      if (url.endsWith('/arcade/profile/kids') && options.method === 'PUT') return JSON.parse(options.body);
+      if (url.endsWith('/fridge/library')) return {items: []};
+      if (url.endsWith('/arcade/sessions') && options.method === 'POST') {
+        const body = JSON.parse(options.body);
+        if (['bubble-meadow', 'bath-time'].includes(body.game)) {
+          return {id: 'sess-1', game: body.game, kind: 'web_bundle', launch_url: 'http://localhost:8000/arcade/w/wl.abc.def/'};
+        }
+        return {id: 'sess-2', game: body.game, kind: 'flash'};
+      }
+      return {};
+    },
+  })));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe('KidsArcade', () => {
+  it('injects the dedicated /arcade-kids.webmanifest and filters strictly to group: Kids', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+
+    expect(await screen.findByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
+    expect(screen.queryByText(/Boxhead/)).toBeNull();
+    expect(screen.queryByText(/Halo/)).toBeNull();
+    expect(screen.queryByRole('link', {name: /Open Full Cozy Arcade/i})).toBeNull();
+
+    const manifest = document.head.querySelector('link[rel="manifest"]');
+    expect(manifest?.getAttribute('href')).toBe('/arcade-kids.webmanifest');
+  });
+
+  it('respects profile-level kids.hidden_ids and launches web_bundle inside the stage iframe', async () => {
+    shared.profile.kids.hidden_ids = ['feed-toy'];
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+
+    const playBtn = await screen.findByRole('button', {name: 'Play Bubble Meadow'});
+    expect(screen.queryByRole('button', {name: 'Play Silly Head'})).toBeNull();
+
+    fireEvent.click(playBtn);
+    const frame = await screen.findByTitle('Bubble Meadow game');
+    expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.abc.def/');
+
+    // Exit returns cleanly to the shelf
+    fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+    await waitFor(() => expect(screen.queryByTitle('Bubble Meadow game')).toBeNull());
+    expect(screen.getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+  });
+
+  it('gives toddler games a place in the meadow and puts the others on the train', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const train = await screen.findByRole('list', {name: 'Game train'});
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    expect(within(train).queryByRole('button', {name: 'Play Bath Time'})).toBeNull();
+    expect(within(train).getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
+  });
+
+  it('shows games without waiting for Cozy Fridge', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+  });
+
+  it('shows the last known games before the server answers', async () => {
+    const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    unmount();
+    fetch.mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(screen.getByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    expect(screen.queryByText(/Halo/)).toBeNull();
+  });
+
+  it('gives signed-out visitors a playable meadow, a way in, and no remembered games', async () => {
+    localStorage.setItem('arcade.kids.catalog.v1', JSON.stringify([shared.bundle.games[4]]));
+    shared.session = null;
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Barn'})).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole('list', {name: 'Game train'}));
+    expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
+    fireEvent.pointerDown(screen.getByRole('button', {name: 'Toot the train'}));
+    expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
+    expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
+    expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+  });
+
+  it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {audioSession: {type: 'auto'}}));
+    const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await screen.findByRole('button', {name: 'Play Bath Time'});
+    expect(navigator.audioSession.type).toBe('playback');
+    fireEvent.click(screen.getByRole('button', {name: 'Mute sound'}));
+    expect(navigator.audioSession.type).toBe('auto');
+    fireEvent.click(screen.getByRole('button', {name: 'Unmute calm sound'}));
+    expect(navigator.audioSession.type).toBe('playback');
+    unmount();
+    expect(navigator.audioSession.type).toBe('auto');
+  });
+
+  it('launches Flash Kids games in the isolated /arcade/frame player', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Silly Head'}));
+    const frame = await screen.findByTitle('Silly Head game');
+    expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
+  });
+
+  it.each([true, false])('tells a web bundle game whether the shelf is muted (%s)', async (muted) => {
+    shared.profile.kids.muted = muted;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+    fireEvent.load(frame);
+    expect(post).toHaveBeenCalledWith({type: 'cozy-mute', muted}, 'http://localhost:8000');
+  });
+
+  it.each([
+    ['toddler', ['Play Bath Time']],
+    ['older', ['Play Bubble Meadow', 'Play Silly Head']],
+    ['all', ['Play Bath Time', 'Play Bubble Meadow', 'Play Silly Head']],
+  ])('shows only the games that fit the %s age setting', async (preset, names) => {
+    shared.profile.kids.preset = preset;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryAllByRole('button', {name: /^Play /}).map((el) => el.getAttribute('aria-label'))).toEqual(names));
+  });
+
+  it('gives iOS a PNG icon in the first icon tag and restores the page tags on leaving', () => {
+    const icon = document.createElement('link');
+    icon.rel = 'apple-touch-icon';
+    icon.setAttribute('href', '/apple-touch-icon.png');
+    const title = document.createElement('meta');
+    title.name = 'apple-mobile-web-app-title';
+    title.content = 'Cozy Commons';
+    document.head.append(icon, title);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(document.head.querySelectorAll('link[rel="apple-touch-icon"]')).toHaveLength(1);
+      expect(icon.getAttribute('href')).toBe('/arcade-kids-icon-180.png');
+      expect(title.getAttribute('content')).toBe('Cozy Kids');
+      view.unmount();
+      expect(icon.getAttribute('href')).toBe('/apple-touch-icon.png');
+      expect(title.getAttribute('content')).toBe('Cozy Commons');
+    } finally {
+      icon.remove();
+      title.remove();
+    }
+  });
+});

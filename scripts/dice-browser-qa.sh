@@ -4,11 +4,13 @@ set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo_key="$(printf '%s' "$repo_dir" | cksum | awk '{print $1}')"
 state_dir="${XDG_RUNTIME_DIR:-/tmp}/cozy-commons-dice-browser-qa-${UID}-${repo_key}"
-backend_url="http://127.0.0.1:8000"
-frontend_url="http://127.0.0.1:8080"
-browser_url="http://localhost:8080/dice/live"
+backend_port="${DICE_QA_BACKEND_PORT:-${DICE_BACKEND_PORT:-8000}}"
+frontend_port="${DICE_QA_FRONTEND_PORT:-${DICE_FRONTEND_PORT:-8080}}"
+backend_url="http://127.0.0.1:${backend_port}"
+frontend_url="http://127.0.0.1:${frontend_port}"
+browser_url="http://localhost:${frontend_port}/dice/live"
 
-usage() { printf 'Usage: scripts/dice-browser-qa.sh <start|status|stop>\n'; }
+usage() { printf 'Usage: scripts/dice-browser-qa.sh <start|status|stop|scenario>\n'; }
 record_pid() {
   printf '%s\n' "$2" >"$state_dir/$1.pid"
 }
@@ -101,9 +103,11 @@ start_stack() {
   stop_one frontend
   stop_one backend
   if curl -fsS "$backend_url/health" >/dev/null 2>&1 || curl -fsS "$frontend_url/dice/live" >/dev/null 2>&1; then
-    printf 'Ports 8000 or 8080 are occupied by a process this lifecycle does not own; leaving it untouched.\n' >&2
+    printf 'Ports %s or %s are occupied by a process this lifecycle does not own; leaving it untouched.\n' "$backend_port" "$frontend_port" >&2
     exit 1
   fi
+  export DICE_BACKEND_PORT="$backend_port"
+  export DICE_FRONTEND_PORT="$frontend_port"
   record_pid backend "$(launch_detached "$state_dir/backend.log" "$repo_dir/scripts/start-local-dice-backend.sh")"
   record_pid frontend "$(launch_detached "$state_dir/frontend.log" "$repo_dir/scripts/start-local-dice-frontend.sh")"
   local attempt
@@ -123,10 +127,15 @@ start_stack() {
   stop_owned >&2
   return 1
 }
+run_scenario() {
+  command -v python3 >/dev/null || { printf 'Missing required command: python3\n' >&2; exit 1; }
+  python3 "$repo_dir/scripts/dice-live-scenario.py" --api-url "$backend_url" "$@"
+}
 case "${1:-}" in
   start) start_stack ;;
   status) show_status ;;
   stop) stop_owned ;;
+  scenario) shift; run_scenario "$@" ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

@@ -14,6 +14,7 @@ import PlayerAvatar from '../components/PlayerAvatar.jsx';
 import SinkLeadersChart from '../components/SinkLeadersChart.jsx';
 import { leaderboardPreview, rankLeaderboard } from '../leaderboard.js';
 import LoadingRows from '../components/LoadingRows.jsx';
+import { pipPositions } from '../playerIdentity.js';
 
 function SectionHeader({ label, viewAllTo }) {
   return (
@@ -241,6 +242,26 @@ function SinkLeadersSection({ sinks, selfSinks, currentUserId }) {
   );
 }
 
+function StreakDice({ count }) {
+  const shown = Math.min(count, 6);
+  const overflow = count - shown;
+  return (
+    <span className="jk-home-streak-dice" aria-hidden="true">
+      {Array.from({ length: shown }, (_, index) => {
+        const face = index + 1;
+        return (
+          <svg key={face} className="jk-home-streak-die" viewBox="0 0 24 24" width="16" height="16">
+            {(pipPositions[face] || pipPositions[1]).map(([cx, cy]) => (
+              <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="2.2" />
+            ))}
+          </svg>
+        );
+      })}
+      {overflow > 0 && <span className="jk-home-streak-more">+{overflow}</span>}
+    </span>
+  );
+}
+
 function CurrentStreaksSection({ games, limit = 3, viewAllTo = '/dice/stats?view=streaks' }) {
   const streaks = calculateStreaks(games);
   const current = streaks.filter((record) => record.current > 1).slice(0, limit);
@@ -249,19 +270,21 @@ function CurrentStreaksSection({ games, limit = 3, viewAllTo = '/dice/stats?view
 
   return (
     <section className="mb-10">
-      <SectionHeader label="// CURRENT WIN STREAKS" viewAllTo={viewAllTo} />
+      <SectionHeader label="// RANKED STREAKS" viewAllTo={viewAllTo} />
       <div className="jk-home-streaks">
         {current.map((record) => (
-          <Link key={record.user_id} to={`/dice/stats/streaks/${encodeURIComponent(record.user_id)}`} className="jk-home-streak">
-            <PlayerAvatar profile={record} size={44} linkToProfile={false} />
+          <Link
+            key={record.user_id}
+            to={`/dice/stats/streaks/${encodeURIComponent(record.user_id)}`}
+            className="jk-home-streak"
+            aria-label={`${record.display_name}, ${record.current} ranked wins in a row`}
+          >
+            <PlayerAvatar profile={record} size={40} linkToProfile={false} />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-semibold">{record.display_name}</span>
-              <span className="jk-label block mt-0.5">CURRENT STREAK</span>
+              <StreakDice count={record.current} />
             </span>
-            <span className="text-right shrink-0">
-              <strong className="jk-display tabular-nums">{record.current}</strong>
-              <span className="jk-label block">STRAIGHT</span>
-            </span>
+            <strong className="jk-display tabular-nums shrink-0">{record.current}</strong>
             <span className="jk-home-streak-track" aria-hidden="true">
               <span style={{ width: `${(record.current / longest) * 100}%` }} />
             </span>

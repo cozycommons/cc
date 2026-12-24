@@ -20,7 +20,7 @@ export default function SelfSinkLeaderboard({ auth }) {
       <div className="jk-card overflow-hidden">
         {entries === null && <LoadingRows />}
         {entries?.length === 0 && (
-          <p className="p-4 text-sm" style={{ color: 'var(--text-tertiary)' }}>Nobody's self-sunk yet. 🎉</p>
+          <p className="p-4 text-sm" style={{ color: 'var(--text-tertiary)' }}>Nobody's self-sunk yet.</p>
         )}
         {ranked.map((p) => (
           <LeaderboardRow key={p.user_id} rank={p.rank} profile={p} value={p.self_sinks} valueLabel="self-sinks" tied={p.tied} barMode="count" barTone="clay" maxValue={maxValue} isCurrentUser={p.user_id === currentUserId} />

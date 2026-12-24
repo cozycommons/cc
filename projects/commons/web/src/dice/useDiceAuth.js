@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { diceApi } from './api.js';
 import { refreshCommonsIdentity } from '../components/commonsIdentity.js';
+import { startGoogleSignIn } from '../auth/googleSignIn.js';
 import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
 
 function isLocalHarnessOrigin(origin) {
@@ -190,10 +191,8 @@ export function useDiceAuth() {
       if (localSignIn.error) throw localSignIn.error;
       return;
     }
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}${window.location.pathname}` },
-    });
+    const { error } = await startGoogleSignIn(supabase);
+    if (error) throw error;
   };
 
   const signOut = async () => {

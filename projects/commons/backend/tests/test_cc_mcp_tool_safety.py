@@ -188,6 +188,22 @@ FIXTURES = {
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
     ),
+    'sprout': Fixture(
+        args=lambda db: {
+            'sprout_overview': {},
+            'sprout_phrase_packs': {},
+            'sprout_search_corpus': {},
+            'sprout_tutor_brief': {},
+            'sprout_ingest_corpus': {'items': [{'language': 'cantonese', 'text': '唔該借借'}]},
+            'sprout_review_card': {'card_id': 'card-1', 'rating': 3},
+            'sprout_sql': {'sql': 'SELECT 1'},
+        },
+        no_resource={
+            name: 'The signed-in bearer determines the sole Durable Object, including for supplied card IDs and SQL.'
+            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus',
+                         'sprout_tutor_brief', 'sprout_ingest_corpus', 'sprout_review_card', 'sprout_sql')
+        },
+    ),
     'workout': Fixture(
         args=lambda db: {
             'workout_overview': {},
@@ -239,17 +255,28 @@ FIXTURES = {
             'render_view': 'renders only the data supplied in the call',
         }),
     'arcade': Fixture(
-        args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
+        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
                          'arcade_activate': {'digest': 'd' * 64},
                          'arcade_prune': {},
-                         'arcade_publish_github': {'tag': 'v1', 'sha256': 'd' * 64}},
+                         'arcade_publish_github': {'tag': 'v1', 'sha256': 'd' * 64},
+                         'arcade_create_web_share': {'game': 'halo-ce'},
+                         'arcade_list_web_shares': {},
+                         'arcade_revoke_web_share': {'share_id': 'a' * 12},
+                         'arcade_ephemeral_cache_status': {},
+                         'arcade_ephemeral_cache_sweep': {'dry_run': True}},
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
+                     'arcade_performance': 'summarizes shared performance reports; only verified admins may read them',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
                      'arcade_activate': 'versions are shared; only verified admins may switch them',
                      'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them',
-                     'arcade_publish_github': 'fetches allowlisted GitHub releases; only verified admins may publish them'}),
+                     'arcade_publish_github': 'fetches allowlisted GitHub releases; only verified admins may publish them',
+                     'arcade_create_web_share': 'mints shared short links for admin-installed web bundles; only verified admins may mint them',
+                     'arcade_list_web_shares': 'lists shared web-bundle share metadata; only verified admins may read them',
+                     'arcade_revoke_web_share': 'revokes shared web-bundle links; only verified admins may revoke them',
+                     'arcade_ephemeral_cache_status': 'inspects shared VPS ephemeral asset cache; only verified admins may read it',
+                     'arcade_ephemeral_cache_sweep': 'sweeps shared VPS ephemeral asset cache; only verified admins may run it'}),
     'coach': Fixture(
         args=lambda db: {
             'coach_list_maps': {},
@@ -285,6 +312,22 @@ FIXTURES = {
             'coach_set_profile': 'writes only the signed-in user’s own profile',
             'coach_get_playbook': 'reads only the signed-in user’s own playbooks',
             'coach_update_cues': 'writes only the signed-in user’s own cues',
+        },
+    ),
+    'fridge': Fixture(
+        args=lambda db: {
+            'fridge_list_library': {},
+            'fridge_cache_status': {},
+            'fridge_nodes_status': {},
+            'fridge_settings': {},
+            'fridge_usage_metrics': {'days': 30},
+        },
+        no_resource={
+            'fridge_list_library': 'reads only the signed-in user’s own published Fridge libraries',
+            'fridge_cache_status': 'reads only the signed-in user’s own VPS hot-cache items and usage',
+            'fridge_nodes_status': 'reads only the signed-in user’s own enrolled Fridge nodes',
+            'fridge_settings': 'reads only the signed-in user’s own Fridge settings',
+            'fridge_usage_metrics': 'reads only the signed-in user’s own aggregated usage and cost-savings metrics',
         },
     ),
     'trips': Fixture(

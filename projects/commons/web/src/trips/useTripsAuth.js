@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSupabase } from '../contexts/SupabaseContext.jsx';
+import { returnHere } from '../auth/googleSignIn.js';
 import { tripRequest } from './api.js';
 
 export const localDemo = import.meta.env.DEV && import.meta.env.VITE_TRIPS_LOCAL_DEMO === 'true';
@@ -38,7 +39,7 @@ export function useTripsAuth() {
   const profile = identity.userId === userId ? identity.profile : null;
   return { ...state, supabase, profile,
     error: state.error || (identity.userId === userId ? identity.error : ''),
-    signIn: () => auth.signInWithGoogle(`${window.location.origin}${window.location.pathname}${window.location.search}`),
+    signIn: () => auth.signInWithGoogle(returnHere()),
     signOut: () => auth.signOut(),
     // Writes only the caller's own account. A response for an account that has since signed out is dropped.
     saveVenmo: async (username, ownerConfirmed = false) => {

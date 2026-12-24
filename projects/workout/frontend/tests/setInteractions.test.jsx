@@ -250,6 +250,158 @@ test('restoring an untouched workout seeds both clocks from its original start',
   assert.equal(firstProgress.liftStartedAt['curl:1'], startedAt);
 });
 
+test('moving an exercise ahead of the active one clears abandoned timers so returning later starts fresh', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const base = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [
+      { id: 'g1', kind: 'single', exercises: [{ ...base, id: 'bench', name: 'Bench', targetSets: 1, restSeconds: 90 }] },
+      { id: 'g2', kind: 'single', exercises: [{ ...base, id: 'row', name: 'Row', targetSets: 1, restSeconds: 60 }] },
+      { id: 'g3', kind: 'single', exercises: [{ ...base, id: 'curl', name: 'Curl', targetSets: 1, restSeconds: 60 }] },
+    ],
+  });
+  assert.equal(workout.current.liftStartedAt['bench:1'], new Date(start).toISOString());
+
+  // Move Row ahead of Bench after 2 minutes without completing Bench.
+  t.mock.timers.setTime(start + 120_000);
+  await act(() => workout.current.moveGroup(1, -1));
+  assert.equal(workout.current.activeExerciseId, 'row');
+  assert.equal(workout.current.groupIndex, 0);
+  assert.equal(workout.current.exerciseStartedAt.bench, undefined);
+  assert.equal(workout.current.liftStartedAt['bench:1'], undefined);
+  assert.equal(workout.current.exerciseStartedAt.row, new Date(start + 120_000).toISOString());
+  assert.equal(workout.current.liftStartedAt['row:1'], new Date(start + 120_000).toISOString());
+
+  // Complete Row 5 minutes later and finish its 60s rest -> Bench should start at rest deadline, not 10:00.
+  t.mock.timers.setTime(start + 420_000);
+  await act(() => workout.current.markSetDone('row'));
+  await act(() => t.mock.timers.tick(60_000));
+  const benchStart = new Date(start + 480_000).toISOString();
+  assert.equal(workout.current.activeExerciseId, 'bench');
+  assert.equal(workout.current.groupIndex, 1);
+  assert.equal(workout.current.exerciseStartedAt.bench, benchStart);
+  assert.equal(workout.current.liftStartedAt['bench:1'], benchStart);
+
+  // Mid-workout (groupIndex = 1): move Curl ahead of Bench after 1 minute -> switches focus to Curl and clears Bench.
+  t.mock.timers.setTime(start + 540_000);
+  await act(() => workout.current.moveGroup(2, -1));
+  const curlStart = new Date(start + 540_000).toISOString();
+  assert.equal(workout.current.activeExerciseId, 'curl');
+  assert.equal(workout.current.groupIndex, 1);
+  assert.equal(workout.current.exerciseStartedAt.bench, undefined);
+  assert.equal(workout.current.liftStartedAt['bench:1'], undefined);
+  assert.equal(workout.current.exerciseStartedAt.curl, curlStart);
+  assert.equal(workout.current.liftStartedAt['curl:1'], curlStart);
+});
+
+test('reordering exercises during rest preserves the running rest timer and rest duration', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const base = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [
+      { id: 'g1', kind: 'single', exercises: [{ ...base, id: 'bench', name: 'Bench', targetSets: 2, restSeconds: 120 }] },
+      { id: 'g2', kind: 'single', exercises: [{ ...base, id: 'row', name: 'Row', targetSets: 2, restSeconds: 60 }] },
+      { id: 'g3', kind: 'single', exercises: [{ ...base, id: 'curl', name: 'Curl', targetSets: 2, restSeconds: 60 }] },
+    ],
+  });
+
+  await act(() => workout.current.markSetDone('bench'));
+  const restStart = workout.current.restStartedAt;
+  assert.equal(workout.current.state, WORKOUT_STATE.BETWEEN_ROUND_REST);
+  assert.equal(workout.current.restDuration, 120);
+
+  // Swap slot 0 and slot 1 while resting on Bench -> rest timer, duration, and resting group stay intact.
+  t.mock.timers.setTime(start + 30_000);
+  await act(() => workout.current.moveGroup(1, -1));
+  assert.equal(workout.current.state, WORKOUT_STATE.BETWEEN_ROUND_REST);
+  assert.equal(workout.current.restStartedAt, restStart);
+  assert.equal(workout.current.restDuration, 120);
+  assert.equal(workout.current.groupIndex, 1);
+  assert.equal(workout.current.activeExerciseId, 'bench');
+
+  // Remaining 90s elapse -> Bench set 2 starts at exact 120s deadline.
+  await act(() => t.mock.timers.tick(90_000));
+  const expected = new Date(start + 120_000).toISOString();
+  assert.equal(workout.current.state, WORKOUT_STATE.DOING_A1);
+  assert.equal(workout.current.activeExerciseId, 'bench');
+  assert.equal(workout.current.round, 2);
+  assert.equal(workout.current.liftStartedAt['bench:2'], expected);
+});
+
+test('reordering unrelated groups or moving the active group up preserves active focus and timer', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const base = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [
+      { id: 'g1', kind: 'single', exercises: [{ ...base, id: 'bench', name: 'Bench', targetSets: 2 }] },
+      { id: 'g2', kind: 'single', exercises: [{ ...base, id: 'row', name: 'Row', targetSets: 2 }] },
+      { id: 'g3', kind: 'single', exercises: [{ ...base, id: 'curl', name: 'Curl', targetSets: 2 }] },
+    ],
+    resumeProgress: {
+      groupIndex: 2,
+      round: 1,
+      state: WORKOUT_STATE.DOING_A1,
+      startedAt: new Date(start).toISOString(),
+      exerciseStartedAt: { curl: new Date(start).toISOString() },
+      liftStartedAt: { 'curl:1': new Date(start).toISOString() },
+    },
+  });
+
+  // Swapping groups 0 and 1 does not hijack active group 2 (Curl) or reset its timer.
+  t.mock.timers.setTime(start + 45_000);
+  await act(() => workout.current.moveGroup(1, -1));
+  assert.equal(workout.current.groupIndex, 2);
+  assert.equal(workout.current.activeExerciseId, 'curl');
+  assert.equal(workout.current.liftStartedAt['curl:1'], new Date(start).toISOString());
+
+  // Moving active group 2 (Curl) up to index 1 keeps Curl active and preserves its timer.
+  t.mock.timers.setTime(start + 60_000);
+  await act(() => workout.current.moveGroup(2, -1));
+  assert.equal(workout.current.groupIndex, 1);
+  assert.equal(workout.current.activeExerciseId, 'curl');
+  assert.equal(workout.current.liftStartedAt['curl:1'], new Date(start).toISOString());
+});
+
+test('skipping ahead via Done or deleting and re-adding an exercise clears stale start timestamps', async (t) => {
+  const start = Date.parse('2026-01-01T10:00:00Z');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const base = session.groups[0].exercises[0];
+  const workout = await mountTimedWorkout(t, {
+    ...session,
+    groups: [
+      { id: 'g1', kind: 'single', exercises: [{ ...base, id: 'bench', name: 'Bench', targetSets: 1, restSeconds: 60 }] },
+      { id: 'g2', kind: 'single', exercises: [{ ...base, id: 'row', name: 'Row', targetSets: 1, restSeconds: 60 }] },
+    ],
+  });
+  assert.equal(workout.current.liftStartedAt['bench:1'], new Date(start).toISOString());
+
+  // Skip Bench and mark Row done 3 minutes later -> Bench's abandoned timestamps are cleared.
+  t.mock.timers.setTime(start + 180_000);
+  await act(() => workout.current.markSetDone('row'));
+  assert.equal(workout.current.exerciseStartedAt.bench, undefined);
+  assert.equal(workout.current.liftStartedAt['bench:1'], undefined);
+
+  // Rest ends -> Bench starts fresh at 10:04, not 10:00.
+  await act(() => t.mock.timers.tick(60_000));
+  assert.equal(workout.current.activeExerciseId, 'bench');
+  assert.equal(workout.current.liftStartedAt['bench:1'], new Date(start + 240_000).toISOString());
+
+  // Delete Bench and re-add it 5 minutes later -> starts fresh, not from 10:04.
+  t.mock.timers.setTime(start + 300_000);
+  await act(() => workout.current.deleteGroup(0));
+  assert.equal(workout.current.exerciseStartedAt.bench, undefined);
+  assert.equal(workout.current.liftStartedAt['bench:1'], undefined);
+  t.mock.timers.setTime(start + 540_000);
+  await act(() => workout.current.addExercise({ ...base, id: 'bench', name: 'Bench', targetSets: 1 }));
+  assert.equal(workout.current.liftStartedAt['bench:1'], undefined);
+});
+
 test('countdowns round up while elapsed clocks round down', () => {
   assert.equal(formatCountdownClock(90), '1:30');
   assert.equal(formatCountdownClock(89.1), '1:30');
@@ -405,12 +557,20 @@ function withBrowserStorage(run) {
 }
 
 test('completed workout cannot be restored or rewritten by stale progress', () => withBrowserStorage(values => {
-  const snapshot = sessionPersistence.saveCurrentSessionSnapshot(LIFECYCLE_SESSION);
-  assert.ok(snapshot);
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
   sessionPersistence.saveCompletedSessionSnapshot(snapshot.id, { session_id: snapshot.id });
   sessionPersistence.clearCurrentSessionSnapshot();
-  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), null);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), false);
   values.set(workoutStorageKey('currentSession'), JSON.stringify(snapshot));
+  assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
+  assert.equal(values.has(workoutStorageKey('currentSession')), false);
+}));
+
+test('durable workout history prevents restoring a completed snapshot without its completion marker', () => withBrowserStorage(values => {
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
+  assert.equal(workoutStore.saveSession({ id: snapshot.id }), true);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
   assert.equal(values.has(workoutStorageKey('currentSession')), false);
 }));
@@ -440,9 +600,9 @@ test('active and completed workout snapshots are scoped to the signed-in account
   values.set('currentSession', JSON.stringify(LIFECYCLE_SESSION));
   setWorkoutAccount(first);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
-  const snapshot = sessionPersistence.saveCurrentSessionSnapshot(LIFECYCLE_SESSION);
-  assert.ok(snapshot);
-  workoutStore.saveSession({ id: snapshot.id });
+  const snapshot = sessionPersistence.toCurrentSessionSnapshot(LIFECYCLE_SESSION);
+  assert.equal(sessionPersistence.saveCurrentSessionSnapshot(snapshot), true);
+  workoutStore.saveSession({ id: 'separate-completed-session' });
   setWorkoutAccount(second);
   assert.equal(sessionPersistence.loadCurrentSessionSnapshot(), null);
   assert.deepEqual(workoutStore.getSessions(), []);

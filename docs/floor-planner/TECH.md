@@ -4,8 +4,8 @@
 
 The React editor lives in `projects/commons/web/src/floor-planner/` and reuses the copied
 editor geometry, apartment scene, canvas, and styling. `projects/commons/web/src/App.jsx`
-mounts it under the existing Supabase auth provider. `CozyWabiLanding.jsx`
-links to `/floor-planner`. The Vite proxy only forwards the feature's
+mounts it under the existing Supabase auth provider. The home page and projects menu
+link to `/floor-planner` from `projects/commons/web/src/projects/projectCatalog.js`. The Vite proxy only forwards the feature's
 `/api/floor-planner` requests through the local API proxy; sandbox host and
 port guards remain in place. This copies source code and assets only: it does
 not import dummi plan records or change the dummi project.
