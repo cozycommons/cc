@@ -26,7 +26,7 @@ function makeFakeDoc() {
       listeners.get(name)?.delete(fn);
     },
     emit(name, event) {
-      for (const fn of [...(listeners.get(name) || [])]) fn(event);
+      for (const fn of Array.from(listeners.get(name) || [])) fn(event);
     },
     exitPointerLock: vi.fn(() => {
       doc.pointerLockElement = null;
