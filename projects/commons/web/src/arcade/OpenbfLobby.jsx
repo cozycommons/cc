@@ -13,7 +13,7 @@ import {
   KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
   useOnReturn, usePageTitle,
 } from './codLobby.jsx';
-import { FIRST_MISSION, MISSIONS, TRAINING, finishedMissions, nextMission } from './openbfStory.js';
+import { FIRST_MISSION, MISSIONS, TRAINING, nextMission, storyProgress } from './openbfStory.js';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -139,12 +139,12 @@ function storyNote(progress, next) {
   if (!progress) return 'Loading your progress…';
   if (progress.failed) return 'Your progress did not load, so no mission is marked. Play still goes on where you left off.';
   if (!next) return 'You finished the story. Every mission is here to play again.';
-  if (!progress.done.size) return 'Start with the training, or go straight to any mission.';
+  if (next === TRAINING) return 'Start with the training, or go straight to any mission.';
   return `${progress.done.size} of ${MISSIONS.length} done. Next: ${next.label} (${next.place}).`;
 }
 
 function StoryMissions({ progress, value, disabled, onChange }) {
-  const next = progress && !progress.failed && nextMission(progress.done);
+  const next = progress && !progress.failed && nextMission(progress);
   const tag = (mission) => {
     if (progress?.done.has(mission.id)) return <span className="halo-tag ready">Done</span>;
     return mission === next && <span className="halo-tag host">Next</span>;
@@ -217,14 +217,14 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const rules = meta || DEFAULT_META;
   const settings = room ? room.settings : fitDraft(rules, draft);
   const story = !code && kind === 'story';
-  const mission = picked || (progress && !progress.failed ? (nextMission(progress.done) || FIRST_MISSION).id : null);
+  const mission = picked || (progress && !progress.failed ? (nextMission(progress) || FIRST_MISSION).id : null);
   const missionIndex = MISSIONS.findIndex((m) => m.id === mission);
 
   const loadProgress = useCallback(async () => {
     try {
-      setProgress({ done: finishedMissions(await request('matches?game=openbf')) });
+      setProgress(storyProgress(await request('matches?game=openbf')));
     } catch {
-      setProgress((prev) => prev || { done: new Set(), failed: true });
+      setProgress((prev) => prev || { played: new Set(), done: new Set(), failed: true });
     }
   }, [request]);
   useOnReturn(story ? session : null, loadProgress);
@@ -245,7 +245,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     return withMouse(url.toString(), 'openbf');
   }, [request]);
 
-  const openGame = useCallback(async (query) => navigateTo(await gameUrl(query)), [gameUrl, navigateTo]);
+  const openGame = useCallback(async (query) => {
+    const url = await gameUrl(query);
+    saveMatch(KIND_KEY, { kind });
+    navigateTo(url);
+  }, [gameUrl, navigateTo, kind]);
 
   const launchRoomInBrowser = useCallback(async (target, stopped = () => false) => {
     if (launchingRef.current) return;
@@ -266,6 +270,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
       if (stopped()) return;
       if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
       enteredRef.current = { code: target.code, seq: target.match_seq };
+      saveMatch(KIND_KEY, { kind: 'battle' });
       navigateTo(url);
     } finally {
       launchingRef.current = false;
@@ -276,9 +281,9 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     play: 1, kind: 'instant', map, mode, era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
   }), [draft, heroes, openGame]);
 
-  // Without a mission the game goes on after the last one it has as done.
-  const launchCampaign = useCallback((number = null) => openGame(story
-    ? { play: 1, kind: 'campaign', mission: number, difficulty: settings.difficulty }
+  // The game starts the picked mission. Without a pick it goes on by its own saves, which can be ahead of `next`.
+  const launchCampaign = useCallback((pick) => openGame(story
+    ? { play: 1, kind: 'campaign', ...pick, difficulty: settings.difficulty }
     : { play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }), [story, side, settings.difficulty, openGame]);
 
   const quickPlay = useCallback(async () => {
@@ -427,7 +432,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const playLabel = !story || !mission ? 'Play' : mission === TRAINING.id ? 'Play training' : `Play mission ${missionIndex}`;
   function play() {
     if (room) run(() => launchRoomInBrowser(room));
-    else if (kind !== 'battle') run(() => launchCampaign(mission && missionIndex));
+    else if (kind !== 'battle') run(() => launchCampaign(mission && { [picked ? 'mission' : 'next']: missionIndex }));
     else run(() => launchSoloDirect(settings));
   }
 
@@ -522,7 +527,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                   aria-label="Kind of battle"
                   value={kind}
                   disabled={busy}
-                  onValueChange={(next) => { if (next) { saveMatch(KIND_KEY, { kind: next }); setKind(next); } }}
+                  onValueChange={(next) => { if (next) setKind(next); }}
                 >
                   {KINDS.map(({ id, label }) => <SegmentedControlItem key={id} value={id}>{label}</SegmentedControlItem>)}
                 </SegmentedControl>

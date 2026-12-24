@@ -21,13 +21,15 @@ export const MISSIONS = [
 ];
 export const [TRAINING, FIRST_MISSION] = MISSIONS;
 
-export function finishedMissions({ recent = [], best_by_map: best = [] }) {
-  const won = new Set([...recent, ...best].filter((m) => m.mode === 'campaign' && m.result === 'won').map((m) => m.map));
-  return new Set(MISSIONS.map((m) => m.id).filter((id) => won.has(id)));
+export function storyProgress({ recent = [], best_by_map: best = [] }) {
+  const played = [...recent, ...best].filter((m) => m.mode === 'campaign');
+  const maps = (matches) => new Set(MISSIONS.map((m) => m.id).filter((id) => matches.some((m) => m.map === id)));
+  return { played: maps(played), done: maps(played.filter((m) => m.result === 'won')) };
 }
 
-// Goes on after the furthest finished mission, so a player who skipped the training is not sent back to it.
-export function nextMission(done) {
+// Goes on after the furthest finished mission. A player who skipped the training is not sent back to it, won or not.
+export function nextMission({ played, done }) {
   const furthest = MISSIONS.map((m) => done.has(m.id)).lastIndexOf(true);
+  if (furthest < 0) return [...played].some((id) => id !== TRAINING.id) ? FIRST_MISSION : TRAINING;
   return MISSIONS[furthest + 1] || MISSIONS.find((m) => m !== TRAINING && !done.has(m.id)) || null;
 }

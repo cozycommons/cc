@@ -807,7 +807,8 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
 - **Battlefront's story** opens with `?play=1&kind=campaign&mission=<0-17>&difficulty=<id>`. The number is the mission's
   place in `web/src/arcade/openbfStory.js`, which has the engine's order; 0 is the training. Nothing is locked. The page
   marks a mission as done when the player's [match results](#match-results-and-the-player-profile) hold a win on its map
-  (every mission has its own), and picks the one after the furthest win.
+  (every mission has its own), and offers the one after the furthest win. If the player picks none, Play sends that one
+  as `next` in place of `mission`, and the game may start a later one when its own saves are ahead.
 
 ## Black Ops matches
 

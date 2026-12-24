@@ -407,14 +407,24 @@ describe('OpenbfLobby story', () => {
     expect(screen.getAllByText('Next')).toHaveLength(1);
     expect(mission(/A Desperate Rescue.*Next/).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByRole('region', { name: 'Party' })).toBeNull();
-    expect(await launchedBy(navigateTo, 'Play mission 2')).toEqual({ play: '1', kind: 'campaign', mission: '2', difficulty: 'normal' });
+    expect(await launchedBy(navigateTo, 'Play mission 2')).toEqual({ play: '1', kind: 'campaign', next: '2', difficulty: 'normal' });
   });
 
-  it('starts a new player on the training, and passes mission 0', async () => {
+  it('starts a new player on the training', async () => {
     const navigateTo = await openStory();
     await status('Start with the training, or go straight to any mission.');
     fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: 'hard' } });
-    expect(await launchedBy(navigateTo, 'Play training')).toEqual({ play: '1', kind: 'campaign', mission: '0', difficulty: 'hard' });
+    expect(await launchedBy(navigateTo, 'Play training')).toEqual({ play: '1', kind: 'campaign', next: '0', difficulty: 'hard' });
+    fireEvent.click(mission(/Knightfall/));
+    fireEvent.click(mission(/Attack of the Clones/));
+    expect((await launchedBy(navigateTo, 'Play training')).mission).toBe('0');
+  });
+
+  it('does not send a player who skipped the training back to it after a lost mission', async () => {
+    matches = () => Response.json({ recent: [match('bf2_myg1', 'lost')] });
+    const navigateTo = await openStory();
+    await status('0 of 18 done. Next: Amongst the Ruins (Mygeeto).');
+    expect((await launchedBy(navigateTo, 'Play mission 1')).next).toBe('1');
   });
 
   it('plays any mission the player picks, and keeps it picked while the game opens', async () => {
@@ -431,7 +441,7 @@ describe('OpenbfLobby story', () => {
     const navigateTo = await openStory();
     await status('You finished the story. Every mission is here to play again.');
     expect(screen.queryByText('Next')).toBeNull();
-    expect((await launchedBy(navigateTo, 'Play mission 1')).mission).toBe('1');
+    expect((await launchedBy(navigateTo, 'Play mission 1')).next).toBe('1');
   });
 
   it('still plays when the progress does not load', async () => {
@@ -475,13 +485,15 @@ describe('OpenbfLobby story', () => {
     expect((await screen.findByRole('radio', { name: 'One battle' })).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('opens on the story again, and asks for progress only there', async () => {
+  it('opens on the kind played last, not on one only looked at, and asks for progress only on the story', async () => {
     const asked = () => fetch.mock.calls.filter(([url]) => url.includes('/matches')).length;
-    renderAt('/arcade/openbf');
+    const navigateTo = renderAt('/arcade/openbf');
     expect(await screen.findByRole('radio', { name: 'Story' })).toBeTruthy();
     expect(asked()).toBe(0);
     fireEvent.click(screen.getByRole('radio', { name: 'Story' }));
     await waitFor(() => expect(asked()).toBe(1));
+    expect(localStorage.getItem('cozy.openbf.kind')).toBeNull();
+    await launchedBy(navigateTo, 'Play training');
     cleanup();
     renderAt('/arcade/openbf');
     expect((await screen.findByRole('radio', { name: 'Story' })).getAttribute('aria-checked')).toBe('true');
