@@ -129,13 +129,13 @@ BEGIN
                            'head_at', game.head_at, 'dropped_blobs', dropped);
 END $$;
 
-ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0115_readiness;
+ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0116_readiness;
 CREATE FUNCTION public.arcade_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 DECLARE vault_function text;
 BEGIN
- PERFORM public.arcade_0115_readiness();
- IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=116)
+ PERFORM public.arcade_0116_readiness();
+ IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=117)
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid='public.arcade_vault_games'::regclass
      AND attname='rom_blob' AND NOT attisdropped) THEN
   RAISE EXCEPTION 'Arcade vault game file schema contract changed';

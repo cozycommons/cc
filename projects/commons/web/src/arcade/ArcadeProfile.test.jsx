@@ -9,7 +9,7 @@ vi.mock('../contexts/SupabaseContext', () => ({useSupabase: () => ({supabase})})
 vi.mock('./useArcadeSession.js', () => ({useArcadeSession: () => session}));
 vi.mock('../api', () => ({getUrl: () => 'https://api.example.test'}));
 vi.mock('../components/commonsIdentity.js', () => ({
-  useCommonsIdentity: () => ({status: 'signed-in', user: {id: 'u-1'}, profile: {user_id: 'u-1', display_name: 'Ann'}}),
+  useCommonsIdentity: () => ({status: 'signed-in', user: {id: 'u-1'}, profile: {user_id: 'u-1', display_name: 'Ann', username: 'ann'}}),
   signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
 }));
 
@@ -30,9 +30,14 @@ let player;
 let saves;
 let status;
 function open() {
-  vi.stubGlobal('fetch', vi.fn(async url => {
+  vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     const path = String(url).replace('https://api.example.test/arcade/', '');
     if (path === 'player') return status === 200 ? Response.json(player) : Response.json({detail: 'Arcade is restarting.'}, {status});
+    if (path === 'profile/name') {
+      const {nickname} = JSON.parse(options.body);
+      return nickname === 'Taken' ? Response.json({detail: 'Someone else already goes by that name. Try another one.'}, {status: 409})
+        : Response.json({nickname, name: nickname || 'Ann'});
+    }
     if (path.startsWith('web-profiles/')) return Response.json({rev: 1, files: saves[path.slice(13)] || {}});
     return Response.json({covers: {}});
   }));
@@ -60,6 +65,34 @@ describe('Arcade profile', () => {
     expect(stats('Halo: Combat Evolved')).toEqual({Matches: '2', Won: '1', Lost: '1', 'Best score': '25'});
     const rest = within(screen.getByText(/^Not played yet/));
     expect(rest.getAllByRole('link').map(link => link.textContent)).toEqual(['Black Ops Multiplayer', 'Modern Warfare 3', 'Star Wars: Battlefront', 'Tetris Friends']);
+  });
+
+  it('changes the arcade name, keeps the real name beside it, and says when a name is taken', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Pick an arcade name'}));
+    const input = screen.getByLabelText('Arcade name');
+    const save = screen.getByRole('button', {name: 'Save name'});
+    expect(save).toBeDisabled();
+    fireEvent.change(input, {target: {value: 'Taken'}});
+    fireEvent.click(save);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Someone else already goes by that name');
+    expect(screen.getByRole('heading', {name: 'Ann'})).toBeTruthy();
+    fireEvent.change(input, {target: {value: 'Soggy Noodle'}});
+    fireEvent.click(save);
+    expect(await screen.findByRole('heading', {name: 'Soggy Noodle'})).toBeTruthy();
+    expect(screen.getByText('Ann · @ann')).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'Change arcade name'})).toBeTruthy();
+  });
+
+  it('shows their game character, or their photo when they have not dressed one', async () => {
+    player = {...NOTHING, character_url: 'https://city.example.test/avatar/abc.png'};
+    const {container} = open();
+    await screen.findByRole('heading', {name: 'Ann'});
+    const picture = container.querySelector('.player-character');
+    expect(picture.getAttribute('src')).toBe(player.character_url);
+    fireEvent.error(picture);
+    expect(container.querySelector('.player-character')).toBeNull();
+    expect(container.querySelector('.profile-who svg')).toBeTruthy();
   });
 
   it("reads Modern Warfare 3's level from its own save, with no saved matches", async () => {

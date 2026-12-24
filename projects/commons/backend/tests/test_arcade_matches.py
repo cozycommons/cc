@@ -59,7 +59,7 @@ class Results:
         return "Ada"
 
     def profile(self, user_id):
-        return {"avatar": None}
+        return {"avatar": None, "settings": {"nickname": "Soggy Noodle"}}
 
 
 @pytest.fixture

@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from arcade import guest, practice, wire
 from arcade.routes import router, store, current_user, load_package, package, pinned
 from arcade.package import Package
-from arcade.store import DEFAULTS, DEFAULT_XML
+from arcade.store import DEFAULTS, DEFAULT_XML, NameTaken
 
 
 class Profiles:
@@ -862,40 +862,41 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     assert bad.status_code == 400
 
 
-def test_custom_in_game_nickname_overrides_commons_display_name():
-    from arcade.store import Store
+def test_arcade_name_is_cleaned_and_refused_when_taken():
+    class Names(Profiles):
+        def set_nickname(self, user_id, nickname):
+            if nickname == "Taken":
+                raise NameTaken
+            self.profile(user_id)["settings"]["nickname"] = nickname
+            return nickname
 
-    class FakeTable:
-        def __init__(self, rows):
-            self._rows = rows
-        def select(self, *_a, **_k): return self
-        def eq(self, *_a, **_k): return self
-        def limit(self, *_a, **_k): return self
-        def execute(self): return SimpleNamespace(data=self._rows)
+        def display_name(self, user_id):
+            return self.profile(user_id)["settings"]["nickname"] or "Real Name"
 
-    class FakeClient:
-        def __init__(self, nick, commons_name):
-            self._nick = nick
-            self._commons_name = commons_name
-        def table(self, name):
-            if name == "arcade_profiles":
-                return FakeTable([{"settings": {"nickname": self._nick}}])
-            return FakeTable([{"display_name": self._commons_name}])
+    state = Names()
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides.update({store: lambda: state})
+    client = TestClient(app)
 
-    assert Store(FakeClient("  BlockKing  ", "Real Name")).display_name("u1") == "BlockKing"
-    assert Store(FakeClient("", "Real Name")).display_name("u1") == "Real Name"
+    def rename(nickname):
+        return client.put("/arcade/profile/name", json={"nickname": nickname})
 
-    from arcade.routes import Settings
-    assert Settings(nickname="  T-Spin  Pro  ", avatar="19.gif").nickname == "T-Spin Pro"
-    assert Settings(avatar="99.gif").avatar == "99.gif"
-    with pytest.raises(Exception):
-        Settings(nickname="Bad\x00Name")
-    with pytest.raises(Exception):
-        Settings(nickname="x" * 20)
-    with pytest.raises(Exception):
-        Settings(avatar="0.gif")
-    with pytest.raises(Exception):
-        Settings(avatar="../19.gif")
+    assert rename("Anyone").status_code == 401
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
+    assert rename("  T-Spin   Pro ").json() == {"nickname": "T-Spin Pro", "name": "T-Spin Pro"}
+    assert rename("Матвей 2").status_code == rename("Zoë").status_code == rename("T-Spin Pro").status_code == 200
+    refused = rename("Taken")
+    assert refused.status_code == 409 and "already" in refused.json()["detail"]
+    for bad in ("x", "x" * 17, "!!!", "Bad\x00Name", "Zero\u200bWidth", "Right\u202eLeft", "Matt\u3164", "\u3164\u3164",
+                "Matt\ufe0f", "M\u0430tt"):
+        assert rename(bad).status_code == 400, bad
+    # Settings saved by a tab that still holds an old name leave the name alone.
+    saved = client.put("/arcade/profile", json={"nickname": "Old Name", "das_ms": 133, "avatar": "19.gif"}).json()
+    assert (saved["nickname"], saved["das_ms"], saved["avatar"]) == ("T-Spin Pro", 133, "19.gif")
+    assert client.get("/arcade/profile").json()["nickname"] == "T-Spin Pro"
+    assert client.put("/arcade/profile", json={"avatar": "../19.gif"}).status_code == 422
+    assert rename("").json() == {"nickname": "", "name": "Real Name"}
 
 
 def test_leaderboards_and_head_to_head_are_per_signed_in_player():
@@ -904,7 +905,8 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
     class Boards(Profiles):
         def leaderboard(self, game, user_id, friends, limit):
             calls.append((game, user_id, friends, limit))
-            return [{"place": 1, "me": True, "name": "Ada", "avatar": None, "best_time_ms": 61230}]
+            return [{"place": 1, "me": True, "name": "Ada", "avatar": None, "best_time_ms": 61230,
+                     "user_id": "ada", "real_name": "Ada Example", "username": "ada-example"}]
 
         def rivals(self, user_id, limit):
             return [{"name": "Grace", "avatar": "12.gif", "wins": 2, "losses": 1, "draws": 0,
@@ -918,7 +920,9 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
     boards = client.get("/arcade/leaderboards?scope=friends").json()
     assert boards["scope"] == "friends" and set(boards["boards"]) == {"sprint", "marathon", "battle"}
-    assert boards["boards"]["sprint"][0]["avatar"] == wire.DEFAULT_AVATAR
+    row = boards["boards"]["sprint"][0]
+    assert row["avatar"] == wire.DEFAULT_AVATAR and "user_id" not in row
+    assert (row["real_name"], row["username"], row["character_url"]) == ("Ada Example", "ada-example", None)
     assert calls == [(game, "ada", True, boards["size"]) for game in ("sprint", "marathon", "battle")]
     assert client.get("/arcade/leaderboards?scope=world").status_code == 422
     assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"

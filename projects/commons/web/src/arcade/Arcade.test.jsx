@@ -45,6 +45,25 @@ it('loads server settings and saves the selected handling values',async()=>{
  expect(JSON.parse(save[1].body).das_ms).toBe(150);
  expect(save[1].headers.Authorization).toBe('Bearer test-access');
 });
+it('saves a typed arcade name with the other settings',async()=>{
+ const answer=fetch.getMockImplementation();
+ let taken=true;
+ fetch.mockImplementation((url,options)=>String(url).endsWith('/profile/name')
+  ?Promise.resolve(taken?{ok:false,status:409,json:async()=>({detail:'Someone else already goes by that name.'})}
+   :{ok:true,status:200,json:async()=>({nickname:'Soggy Noodle',name:'Soggy Noodle'})})
+  :answer(url,options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Settings'}));
+ fireEvent.change(await screen.findByLabelText('Arcade name'),{target:{value:'Soggy Noodle'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
+ await screen.findByText('Someone else already goes by that name.');
+ expect(screen.queryByText('Saved')).not.toBeInTheDocument();
+ taken=false;
+ fireEvent.click(screen.getByRole('button',{name:'Save settings'}));
+ await screen.findByText('Saved');
+ expect(screen.getByLabelText('Arcade name')).toHaveValue('Soggy Noodle');
+ expect(screen.getByRole('button',{name:'Save name'})).toBeDisabled();
+});
 it('points shell players to in-game handling without removing the other drawer controls', async () => {
  shared.bundle = {
   installed:true, can_install:true,
@@ -58,14 +77,12 @@ it('points shell players to in-game handling without removing the other drawer c
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
- expect(screen.getByLabelText('In-game name')).toBeInTheDocument();
  expect(screen.getByLabelText('Install game package')).toBeInTheDocument();
- fireEvent.change(screen.getByLabelText('In-game name'), {target: {value: 'Soggy Noodle'}});
  fireEvent.click(screen.getByRole('button', {name: 'Avatar 19'}));
  fireEvent.click(screen.getByRole('button', {name: 'Save settings'}));
  await screen.findByText('Saved');
  const putCall = fetch.mock.calls.find(([, opts]) => opts.method === 'PUT');
- expect(JSON.parse(putCall[1].body)).toMatchObject({nickname: 'Soggy Noodle', avatar: '19.gif'});
+ expect(JSON.parse(putCall[1].body)).toMatchObject({avatar: '19.gif'});
 });
 it('saves a WASD preset for this game with the profile',async()=>{
  renderArcade();

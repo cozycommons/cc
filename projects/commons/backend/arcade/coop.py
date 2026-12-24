@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from commons_account.routes import current_user
 from .controls import GAME_ID
+from .store import Store
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
 MAX_ROOMS = 200
@@ -177,10 +178,7 @@ def create_coop_room(payload: CreateCoopRoomRequest, request: Request,
     client = getattr(request.app.state, "mcp_supabase", None)
     if client is not None:
         try:
-            rows = (client.table("commons_profiles").select("display_name")
-                    .eq("user_id", str(user.id)).limit(1).execute().data or [])
-            if rows:
-                display = rows[0].get("display_name")
+            display = Store(client).display_name(str(user.id))
         except Exception:
             display = None
     try:

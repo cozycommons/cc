@@ -462,6 +462,24 @@ Keys reach the game only while its frame has keyboard focus. When the page
 itself takes focus during a run (a click on the side panel, say), a **Click to
 keep playing** notice covers the board until a click returns focus to the game.
 
+### Names
+
+A player has an arcade name and a real name.
+
+- **Arcade name:** `arcade_profiles.nickname`, 2 to 16 characters, changed on
+  `/arcade/profile` or in a game's Settings through `PUT /arcade/profile/name`.
+  One player can have each name. Case, spaces and punctuation do not make a
+  different one (`arcade_name_key`), and a name another member goes by on
+  Commons is refused with 409. Invisible letters and mixed Latin, Cyrillic and
+  Greek are refused with 400.
+- **Real name:** the Commons display name. It can repeat, so it is shown beside
+  the arcade name and never identifies a player.
+- Without an arcade name, `arcade_own_name` gives the real name, or the Commons
+  username when someone else has the same real name or uses it as their arcade
+  name. A username that is also someone's arcade name gets the first four
+  characters of the user id added. Game rooms, boards and profiles read names
+  through it. The Minecraft roster shows Minecraft names.
+
 ### Leaderboards
 
 `GET /arcade/leaderboards?scope=everyone|friends` (Commons bearer) ranks one row
@@ -469,8 +487,8 @@ per player from `arcade_standings`: Sprint's best 40-line time, Marathon's best
 score (with its level) and Battle's current rank and stars. Each board has the
 top 10 plus the caller's own row when it falls outside them; ties share a
 place. `friends` limits the board to the caller and everyone they have played
-in a room (`arcade_head_to_head`). Names are the Arcade nickname, else the
-Commons display name. `arcade_leaderboard` and `arcade_rivals` are
+in a room (`arcade_head_to_head`). Each row has the player's arcade name with
+their real name and `@username` beside it. `arcade_leaderboard` and `arcade_rivals` are
 service-role-only SQL functions. The Tetris Friends lobby shows a board per mode
 and the head-to-head list to signed-in players.
 
@@ -904,6 +922,32 @@ with `Cross-Origin-Resource-Policy: same-origin`):
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
 
+## Self-hosted games
+
+`ARCADE_EXTERNAL_GAMES_JSON` lists games that run on their own server. Opening
+one sends a signed ticket to its `sso_path` (`external_services.py`):
+
+- Key accounts on `sub`, the Commons user id. Nothing else in the ticket is
+  permanent.
+- `handle` is unique at the time of the ticket. `displayName` is the real name.
+- `username` is the account name the player's launches used before migration
+  0116, or `cozy_` and part of the user id for later players. It never changes,
+  so a server that keys accounts on it works until it is updated.
+- `legacyUsername` is the same value for a server that moves each account to its
+  `sub`, or empty when another player may have used that name. Before releasing
+  such a server, decide those by hand: list `arcade_profiles` rows with
+  `legacy_launch_shared`, and set it to false for the person whose account it is.
+
+`POST /arcade/external/{service_id}/members` returns the same four fields for
+everyone with a Commons profile, so a game can cast members as characters. The
+body is a `ticket` signed like the [Fridge request](cozy-fridge/TECH.md#hosted-game-servers)
+with the purpose `members`.
+
+With `avatar_path` set, a game shares its characters: the arcade profile, home
+card and leaderboards show `<url><avatar_path>/<key>.png`, where the key is the
+first 32 hex digits of HMAC-SHA256(secret, `avatar:<sub>`). A 404 falls back to
+the player's photo or tile.
+
 ## Match results and the player profile
 
 Any shooter can save its matches to the player's account. `backend/arcade/matches.py` holds the format, the routes and
@@ -1005,7 +1049,7 @@ Keep game names and game art out of the shared file.
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
 routes, `gen3_save.py` the save reader, and migrations `0115_dice_arcade_save_vault.sql` and
-`0116_dice_arcade_vault_roms.sql` the tables.
+`0117_dice_arcade_vault_roms.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
