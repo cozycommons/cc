@@ -6,6 +6,10 @@ a gzip-compressed JSON blob in the private `arcade-packages` Storage bucket at:
 
     web-profiles/{user_id}/{game_id}.json.gz
 
+The first save of a day (UTC) keeps the profile it replaces as an earlier copy, one per day played for 14 days:
+
+    web-profiles/{user_id}/{game_id}/earlier/{day % 14}.json.gz
+
 A short-lived, game-scoped HMAC token (`wp.<jwt>`) allows the credential-free player
 page (`/arcade/s/{code}/`) to sync that user's own profile without ever holding a
 Commons bearer token or cookies.
@@ -32,6 +36,8 @@ from .controls import GAME_ID
 from .package_store import BUCKET, _is_missing_blob_error
 
 PROFILE_PREFIX = "web-profiles"
+EARLIER_DAYS = 14
+DAY_SECONDS = 24 * 3600
 TOKEN_PREFIX = "wp."
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_PREFIX = "wl."
@@ -299,17 +305,44 @@ class WebProfileStore:
         return {**doc, "rev": stored_rev(doc), "user_key": user_key(user_id)}
 
     def _load(self, user_id: str, game: str) -> dict[str, Any] | None:
-        key = self._key(user_id, game)
+        return self._decode(self._download(self._key(user_id, game)))
+
+    def _download(self, key: str) -> bytes | None:
         with self.lock:
             if self.client is None:
-                raw = self._mem.get(key)
-            else:
-                try:
-                    raw = self.client.storage.from_(BUCKET).download(key)
-                except Exception as exc:
-                    if _is_missing_blob_error(exc):
-                        return None
-                    raise
+                return self._mem.get(key)
+            try:
+                return self.client.storage.from_(BUCKET).download(key)
+            except Exception as exc:
+                if _is_missing_blob_error(exc):
+                    return None
+                raise
+
+    def _upload(self, key: str, blob: bytes) -> None:
+        if self.client is None:
+            self._mem[key] = blob
+            return
+        self.client.storage.from_(BUCKET).upload(
+            key,
+            blob,
+            file_options={"content-type": "application/gzip", "upsert": "true"},
+        )
+
+    def _keep_earlier(self, key: str, raw: bytes, doc: dict[str, Any] | None, now: int) -> None:
+        if doc is None:
+            slot = "unreadable"
+        else:
+            saved_day = int(doc.get("updated_at") or 0) // DAY_SECONDS
+            if saved_day == now // DAY_SECONDS:
+                return
+            slot = str(saved_day % EARLIER_DAYS)
+        try:
+            self._upload(f"{key.removesuffix('.json.gz')}/earlier/{slot}.json.gz", raw)
+        except Exception:
+            logger.warning("Could not keep an earlier web profile", exc_info=True)
+
+    @staticmethod
+    def _decode(raw: bytes | None) -> dict[str, Any] | None:
         if not raw:
             return None
         try:
@@ -345,7 +378,8 @@ class WebProfileStore:
 
         key = self._key(user_id, game)
         with self.lock:
-            existing = self._load(user_id, game)
+            replaced = self._download(key)
+            existing = self._decode(replaced)
             current_rev = stored_rev(existing)
             if base_rev is not None and base_rev != current_rev:
                 raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
@@ -354,14 +388,9 @@ class WebProfileStore:
             compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
             if len(compressed) > MAX_COMPRESSED_BYTES:
                 raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
-            if self.client is None:
-                self._mem[key] = compressed
-            else:
-                self.client.storage.from_(BUCKET).upload(
-                    key,
-                    compressed,
-                    file_options={"content-type": "application/gzip", "upsert": "true"},
-                )
+            if replaced:
+                self._keep_earlier(key, replaced, existing, now)
+            self._upload(key, compressed)
         return {
             "ok": True,
             "game": game,
