@@ -12,12 +12,11 @@ import {useArcadeCovers} from './guestCatalog';
 import {playerBase} from './playerOrigin';
 import {SAVED_RANKS} from './savedRanks';
 import {useArcadeSession} from './useArcadeSession.js';
-import {buildGameCards, buildMatchLines, computeCareer, pickSpotlight} from './profile/profileData.js';
+import {buildFormPips, buildGameCards, buildMatchLines, computeCareer, pickSpotlight} from './profile/profileData.js';
 import {PlayersStrip, VsMeBanner} from './profile/PlayersStrip.jsx';
 import {PassportHero} from './profile/PassportHero.jsx';
-import {TrophyShelf} from './profile/TrophyShelf.jsx';
 import {GameDossiers} from './profile/GameDossiers.jsx';
-import {HandheldsAndWorlds} from './profile/HandheldsAndWorlds.jsx';
+import {HandheldsSection, WorldsSection} from './profile/HandheldsAndWorlds.jsx';
 import {RecentActivity} from './profile/RecentActivity.jsx';
 import './arcade.css';
 import './arcade-profile.css';
@@ -42,14 +41,28 @@ function ProfileView({
   const spotlight = pickSpotlight(played, showcaseId);
   const career = computeCareer(player, played, isMe ? ranks : {});
   const lines = buildMatchLines(player);
+  const formPips = buildFormPips(lines, 10);
+
+  const hasHandhelds = (player?.handhelds?.games?.length || 0) > 0;
+  const hasWorlds = Boolean(
+    player?.worlds?.minecraft?.linked
+    || (isMe && (player?.worlds?.has_character_service || player?.has_character_service)),
+  );
+  const hasSideUtility = hasHandhelds || hasWorlds;
+  const hasBottom = lines.length > 0 || hasSideUtility;
 
   return <>
-    <PlayersStrip players={roster} currentHandle={handle} isMe={isMe} avatarBase={avatarBase} />
-    <VsMeBanner player={player} />
+    <div className="profile-top-bar">
+      <PlayersStrip players={roster} currentHandle={handle} isMe={isMe} avatarBase={avatarBase} />
+      <VsMeBanner player={player} />
+    </div>
     <PassportHero
       player={player}
       career={career}
       spotlight={spotlight}
+      played={played}
+      medals={player.medals || []}
+      formPips={formPips}
       profile={profile}
       request={request}
       avatarBase={avatarBase}
@@ -57,15 +70,19 @@ function ProfileView({
       isMe={isMe}
       onUpdated={onUpdated}
     />
-    <TrophyShelf medals={player.medals} />
     {played.length > 0
       ? <GameDossiers played={played} spotlight={spotlight} covers={covers} unplayed={unplayed} />
       : <section className="profile-empty">
         <p>{isMe ? 'Finish a match in any game and it shows up here.' : `${player.name} has not logged any arcade matches yet.`}</p>
         <Link className="home-play" to="/arcade">{isMe ? 'Choose a game' : 'Browse games'}</Link>
       </section>}
-    <HandheldsAndWorlds player={player} isMe={isMe} />
-    <RecentActivity lines={lines} />
+    {hasBottom && <div className="profile-bento-bottom" data-split={lines.length > 0 && hasSideUtility ? 'true' : 'false'}>
+      {lines.length > 0 && <RecentActivity lines={lines} />}
+      {hasSideUtility && <div className="profile-utility-col">
+        <HandheldsSection handhelds={player?.handhelds} isMe={isMe} />
+        <WorldsSection player={player} isMe={isMe} />
+      </div>}
+    </div>}
   </>;
 }
 
@@ -136,7 +153,7 @@ export default function ArcadeProfile() {
       </button>
       <ArcadeAccount />
     </header>
-    <div className="arcade-portal">
+    <div className="arcade-portal arcade-portal--profile">
       <ArcadeSubNav active="profile" />
       <div className="arcade-profile">
         {session === null

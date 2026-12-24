@@ -58,13 +58,13 @@ function open(path = '/arcade/profile') {
   </MemoryRouter>);
 }
 
-const card = name => within(screen.getByRole('heading', {name}).closest('li'));
-const stats = name => Object.fromEntries(card(name).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling.textContent]));
+const stage = () => within(screen.getByRole('tabpanel'));
+const stats = () => Object.fromEntries(stage().getAllByRole('term').map(term => [term.textContent, term.nextElementSibling.textContent]));
 
 describe('Arcade profile', () => {
   beforeEach(() => {localStorage.clear(); player = NOTHING; peer = null; roster = []; saves = {}; status = 200;});
 
-  it('shows a level and bests for each game that was played, and lists the rest', async () => {
+  it('shows a level and bests for each game in the interactive deck, and lists the rest', async () => {
     player = {...NOTHING, games: [
       game('bo1-zm', 'Black Ops Zombies', {matches: 3, kills: 1204, deaths: 4, best_kills: 611, bests: {round: 14, points: 90000}, rank: {xp: 600, level: 2, fraction: 0.1, left: 900}}),
       ...GAMES.slice(1, 3),
@@ -73,10 +73,11 @@ describe('Arcade profile', () => {
     ]};
     open();
     expect(await screen.findByRole('heading', {name: 'Ann'})).toBeTruthy();
-    expect(stats('Black Ops Zombies')).toEqual({Matches: '3', 'Best round': '14', Kills: '1,204', Deaths: '4', 'Most kills': '611'});
-    expect(card('Black Ops Zombies').getByText('Level 2')).toBeTruthy();
-    expect(card('Black Ops Zombies').getByText('900 XP to level 3')).toBeTruthy();
-    expect(stats('Halo: Combat Evolved')).toEqual({Matches: '2', Won: '1', Lost: '1', 'Best score': '25'});
+    expect(stats()).toEqual({Matches: '3', 'Best round': '14', Kills: '1,204', Deaths: '4', 'Most kills': '611'});
+    expect(stage().getByText('Level 2')).toBeTruthy();
+    expect(stage().getByText('900 XP to level 3')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', {name: /Halo: Combat Evolved/i}));
+    expect(stats()).toEqual({Matches: '2', Won: '1', Lost: '1', 'Best score': '25'});
     const rest = within(screen.getByText(/^Not played yet/));
     expect(rest.getAllByRole('link').map(link => link.textContent)).toEqual(['Black Ops Multiplayer', 'Modern Warfare 3', 'Star Wars: Battlefront', 'Tetris Friends']);
   });
@@ -113,8 +114,8 @@ describe('Arcade profile', () => {
     saves = {mw2: {'save/profile.json': btoa(JSON.stringify({version: 1, xp: 600, primary: null}))}};
     open();
     expect(await screen.findByRole('heading', {name: 'Modern Warfare 3'})).toBeTruthy();
-    expect(card('Modern Warfare 3').getByText('Level 2')).toBeTruthy();
-    expect(card('Modern Warfare 3').getByText('900 XP to level 3')).toBeTruthy();
+    expect(stage().getByText('Level 2')).toBeTruthy();
+    expect(stage().getByText('900 XP to level 3')).toBeTruthy();
     expect(screen.queryByRole('heading', {name: 'Recent matches'})).toBeNull();
   });
 
@@ -134,7 +135,7 @@ describe('Arcade profile', () => {
       ['Won', 'Star Wars: BattlefrontHoth, Conquest', '1,200 points'],
     ]);
     expect(region.getByText(/not verified/)).toBeTruthy();
-    expect(stats('Tetris Friends')).toEqual({Marathon: '5,000'});
+    expect(stats()).toEqual({Marathon: '5,000'});
   });
 
   it('shows eight matches until asked for more', async () => {

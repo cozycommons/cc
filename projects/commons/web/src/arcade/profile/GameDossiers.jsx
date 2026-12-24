@@ -1,7 +1,6 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ChevronDown, ChevronUp, Play} from 'lucide-react';
-import {Badge} from '@/components/ui/badge';
+import {Play} from 'lucide-react';
 import GameCover from '../GameCover';
 import {STREAKS as MW3_STREAKS, WEAPONS as MW3_WEAPONS} from '../mw3Progress.js';
 import {clock} from '../RunHistory';
@@ -35,23 +34,6 @@ function WltBar({won, lost, drawn, winRate}) {
   </div>;
 }
 
-function MapBestsList({maps, label = 'Best by map', valueOf}) {
-  if (!Array.isArray(maps) || maps.length === 0) return null;
-  return <div className="profile-showcase-block">
-    <span className="profile-showcase-label">{label}</span>
-    <div className="profile-map-bests">
-      {maps.slice(0, 6).map((entry, index) => {
-        const name = entry.map_label || entry.map || 'Map';
-        const metric = valueOf ? valueOf(entry) : formatMapMetric(entry);
-        return <div key={entry.map || `${name}-${index}`} className="profile-map-best">
-          <span>{name}</span>
-          {metric && <strong>{metric}</strong>}
-        </div>;
-      })}
-    </div>
-  </div>;
-}
-
 function formatMapMetric(entry) {
   const round = entry.round ?? entry.best_round ?? entry.extras?.round;
   if (round != null) return `Round ${round}`;
@@ -63,7 +45,24 @@ function formatMapMetric(entry) {
   return null;
 }
 
-function Bo1Showcase({card, showExtra}) {
+function MapBestsList({maps, label = 'Best by map'}) {
+  if (!Array.isArray(maps) || maps.length === 0) return null;
+  return <div className="profile-showcase-block">
+    <span className="profile-showcase-label">{label}</span>
+    <div className="profile-map-bests">
+      {maps.slice(0, 6).map((entry, index) => {
+        const name = entry.map_label || entry.map || 'Map';
+        const metric = formatMapMetric(entry);
+        return <div key={entry.map || `${name}-${index}`} className="profile-map-best">
+          <span>{name}</span>
+          {metric && <strong>{metric}</strong>}
+        </div>;
+      })}
+    </div>
+  </div>;
+}
+
+function Bo1Showcase({card}) {
   const cr = card.combatRecord || {};
   const codPoints = cr.points ?? card.rank?.points ?? null;
   const loadout = cr.loadout || cr.active_class || cr.class || null;
@@ -86,15 +85,15 @@ function Bo1Showcase({card, showExtra}) {
   if (!hasSummary && !hasDetails) return null;
 
   return <div className="profile-showcase" data-game="bo1">
-    <div className="profile-showcase-summary">
+    {hasSummary && <div className="profile-showcase-summary">
       {codPoints != null && <span className="profile-metric-chip">
         <span>COD Points</span>
         <strong>{codPoints.toLocaleString('en-US')}</strong>
       </span>}
       <WltBar won={card.won} lost={card.lost} drawn={card.drawn} winRate={card.winRate} />
-    </div>
+    </div>}
 
-    {showExtra && loadout && <div className="profile-loadout">
+    {loadout && <div className="profile-loadout">
       <span className="profile-showcase-label">{loadout.name || 'Active loadout'}</span>
       <div className="profile-loadout-grid">
         {primaryLabel && <div className="profile-loadout-slot">
@@ -118,21 +117,21 @@ function Bo1Showcase({card, showExtra}) {
       </div>
     </div>}
 
-    {showExtra && !loadout && streaks.length > 0 && <div className="profile-showcase-block">
+    {!loadout && streaks.length > 0 && <div className="profile-showcase-block">
       <span className="profile-showcase-label">Killstreaks</span>
       <div className="profile-chip-row">
         {streaks.map(item => {
           const text = typeof item === 'string' ? item : item.label;
-          return <Badge key={text} variant="muted">{text}</Badge>;
+          return <span key={text} className="profile-metric-chip"><strong>{text}</strong></span>;
         })}
       </div>
     </div>}
 
-    {showExtra && <MapBestsList maps={card.mapBests} />}
+    <MapBestsList maps={card.mapBests} />
   </div>;
 }
 
-function ZombiesShowcase({card, showExtra}) {
+function ZombiesShowcase({card}) {
   const bests = card.bests || {};
   const cr = card.combatRecord || {};
   const headshots = bests.headshots ?? cr.headshots ?? null;
@@ -146,7 +145,7 @@ function ZombiesShowcase({card, showExtra}) {
     {maps.length > 0 && <div className="profile-showcase-block">
       <span className="profile-showcase-label">Map best rounds</span>
       <div className="profile-chalk-list">
-        {(showExtra ? maps : maps.slice(0, 4)).map((entry, index) => {
+        {maps.map((entry, index) => {
           const round = entry.round ?? entry.best_round ?? entry.extras?.round;
           const label = entry.map_label || entry.map || 'Map';
           return <div key={entry.map || `${label}-${index}`} className="profile-chalk-item">
@@ -174,7 +173,7 @@ function ZombiesShowcase({card, showExtra}) {
   </div>;
 }
 
-function Mw3Showcase({card, showExtra}) {
+function Mw3Showcase({card}) {
   const cr = card.combatRecord || {};
   const level = card.rank?.level ?? cr.level ?? null;
   const primary = cr.held?.label || cr.primary_label || cr.primary || card.rank?.held?.label || null;
@@ -195,7 +194,7 @@ function Mw3Showcase({card, showExtra}) {
       </span>
     </div>}
 
-    {showExtra && (weapons.length > 0 || streaks.length > 0) && <div className="profile-arsenal">
+    {(weapons.length > 0 || streaks.length > 0) && <div className="profile-arsenal">
       {weapons.length > 0 && <div className="profile-showcase-block">
         <span className="profile-showcase-label">Arsenal</span>
         <div className="profile-chip-row">
@@ -222,11 +221,11 @@ function Mw3Showcase({card, showExtra}) {
       </div>}
     </div>}
 
-    {showExtra && <MapBestsList maps={card.mapBests} />}
+    <MapBestsList maps={card.mapBests} />
   </div>;
 }
 
-function TetrisShowcase({card, showExtra}) {
+function TetrisShowcase({card}) {
   const standings = card.standings || {};
   const ranks = card.tetrisRanks || {};
   const rivals = card.tetrisRivals || [];
@@ -239,7 +238,7 @@ function TetrisShowcase({card, showExtra}) {
       mode: 'sprint',
       label: 'Sprint',
       value: clock(sprint.best_time_ms),
-      sub: null,
+      sub: sprint.runs_recorded ? `${sprint.runs_recorded} runs` : null,
       place: ranks.sprint ?? sprint.place ?? sprint.rank_place ?? null,
     },
     marathon?.best_score != null && {
@@ -270,7 +269,7 @@ function TetrisShowcase({card, showExtra}) {
       </div>)}
     </dl>}
 
-    {showExtra && rivals.length > 0 && <div className="profile-showcase-block">
+    {rivals.length > 0 && <div className="profile-showcase-block">
       <span className="profile-showcase-label">Head-to-head rivals</span>
       <div className="profile-rivals-list">
         {rivals.slice(0, 4).map((rival, index) => {
@@ -288,7 +287,7 @@ function TetrisShowcase({card, showExtra}) {
   </div>;
 }
 
-function HaloShowcase({card, showExtra}) {
+function HaloShowcase({card}) {
   const completed = new Set(card.haloMissions || []);
   const mpMaps = (card.mapBests || []).filter(entry => entry.mode !== 'campaign');
   if (completed.size === 0 && mpMaps.length === 0) return null;
@@ -300,7 +299,7 @@ function HaloShowcase({card, showExtra}) {
         <strong>{completed.size} of {HALO_MISSION_ORDER.length}</strong>
       </div>
       <div className="profile-mission-track" aria-label="Halo campaign missions">
-        {HALO_MISSION_ORDER.map(mission => {
+        {HALO_MISSION_ORDER.map((mission, index) => {
           const done = completed.has(mission.id);
           return <span
             key={mission.id}
@@ -308,17 +307,18 @@ function HaloShowcase({card, showExtra}) {
             data-completed={done ? 'true' : 'false'}
             title={mission.label}
           >
-            {mission.short}
+            <em>{index + 1}</em>
+            <span>{mission.short}</span>
           </span>;
         })}
       </div>
     </div>}
 
-    {showExtra && <MapBestsList maps={mpMaps} label="Multiplayer map bests" />}
+    <MapBestsList maps={mpMaps} label="Multiplayer map bests" />
   </div>;
 }
 
-function BattlefrontShowcase({card, showExtra}) {
+function BattlefrontShowcase({card}) {
   const captures = card.bests?.captures ?? card.combatRecord?.captures ?? null;
   const hasModes = card.modes.length > 0;
   const hasMaps = card.mapBests.length > 0;
@@ -332,7 +332,7 @@ function BattlefrontShowcase({card, showExtra}) {
       </span>
     </div>}
 
-    {showExtra && hasModes && <div className="profile-showcase-block">
+    {hasModes && <div className="profile-showcase-block">
       <span className="profile-showcase-label">Modes</span>
       <div className="profile-chip-row">
         {card.modes.map((mode, index) => {
@@ -346,93 +346,104 @@ function BattlefrontShowcase({card, showExtra}) {
       </div>
     </div>}
 
-    {showExtra && <MapBestsList maps={card.mapBests} label="Planet bests" />}
+    <MapBestsList maps={card.mapBests} label="Planet bests" />
   </div>;
 }
 
-function hasExpandableDetails(card) {
-  if (card.id === 'bo1') {
-    const cr = card.combatRecord || {};
-    return Boolean(cr.loadout || cr.active_class || cr.class || cr.killstreaks?.length || cr.streaks?.length || card.mapBests.length > 0);
-  }
-  if (card.id === 'bo1-zm') return card.mapBests.length > 4;
-  if (card.id === 'mw2') return Boolean(card.rank?.level != null || card.combatRecord?.weapons?.length || card.mapBests.length > 0);
-  if (card.id === 'rstris') return card.tetrisRivals.length > 0;
-  if (card.id === 'halo-ce') return card.mapBests.some(entry => entry.mode !== 'campaign');
-  if (card.id === 'openbf') return card.modes.length > 0 || card.mapBests.length > 0;
-  return card.mapBests.length > 0;
-}
-
-function GameShowcase({card, showExtra}) {
-  if (card.id === 'bo1') return <Bo1Showcase card={card} showExtra={showExtra} />;
-  if (card.id === 'bo1-zm') return <ZombiesShowcase card={card} showExtra={showExtra} />;
-  if (card.id === 'mw2') return <Mw3Showcase card={card} showExtra={showExtra} />;
-  if (card.id === 'rstris') return <TetrisShowcase card={card} showExtra={showExtra} />;
-  if (card.id === 'halo-ce') return <HaloShowcase card={card} showExtra={showExtra} />;
-  if (card.id === 'openbf') return <BattlefrontShowcase card={card} showExtra={showExtra} />;
+function GameShowcase({card}) {
+  if (card.id === 'bo1') return <Bo1Showcase card={card} />;
+  if (card.id === 'bo1-zm') return <ZombiesShowcase card={card} />;
+  if (card.id === 'mw2') return <Mw3Showcase card={card} />;
+  if (card.id === 'rstris') return <TetrisShowcase card={card} />;
+  if (card.id === 'halo-ce') return <HaloShowcase card={card} />;
+  if (card.id === 'openbf') return <BattlefrontShowcase card={card} />;
   return null;
 }
 
-function DossierCard({card, cover, isSpotlight}) {
-  const [expanded, setExpanded] = useState(false);
-  const expandable = !isSpotlight && hasExpandableDetails(card);
-  const showExtra = isSpotlight || expanded;
-
-  return <li
-    className="profile-game"
-    data-game={card.id}
-    data-spotlight={isSpotlight ? 'true' : undefined}
-  >
-    <GameCover game={{id: card.art, thumb_url: cover}} />
-    <div className="profile-game-head">
-      <div className="profile-game-title-row">
-        <h3><Link to={card.to}>{card.name}</Link></h3>
-        {card.headline && <Badge className="profile-headline-badge" variant="secondary">{card.headline.value}</Badge>}
-        <Link className="profile-play-link" to={card.to} aria-label={`Play ${card.name}`}>
-          <Play size={13} aria-hidden="true" />
-          <span>Play</span>
-        </Link>
-      </div>
-      {card.rank && <RankBar rank={card.rank} />}
-    </div>
-
-    {card.stats.length > 0 && card.id !== 'rstris' && <dl className="profile-game-stats">
-      {card.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-    </dl>}
-
-    <GameShowcase card={card} showExtra={showExtra} />
-
-    {expandable && <button
-      type="button"
-      className="profile-details-toggle"
-      aria-expanded={expanded}
-      onClick={() => setExpanded(open => !open)}
-    >
-      {expanded
-        ? <><ChevronUp size={15} aria-hidden="true" />Hide details</>
-        : <><ChevronDown size={15} aria-hidden="true" />Show details</>}
-    </button>}
-  </li>;
+function shelfSubtitle(card) {
+  if (card.rank) return card.rank.prestige > 0 ? `P${card.rank.prestige} · Lv ${card.rank.level}` : `Level ${card.rank.level}`;
+  if (card.matches > 0) return `${card.matches} ${card.matches === 1 ? 'match' : 'matches'}`;
+  if (card.playtime) return card.playtime;
+  return 'Played';
 }
 
 export function GameDossiers({played, spotlight, covers, unplayed}) {
-  if (!Array.isArray(played) || played.length === 0) return null;
-
   const ordered = spotlight
-    ? [spotlight, ...played.filter(card => card.id !== spotlight.id)]
-    : played;
+    ? [spotlight, ...(played || []).filter(card => card.id !== spotlight.id)]
+    : (played || []);
+  const defaultId = ordered[0]?.id || '';
+  const [selectedId, setSelectedId] = useState(defaultId);
 
-  return <section className="profile-games-section" aria-labelledby="profile-games">
-    <h2 id="profile-games">Games</h2>
-    <ul className="profile-games">
-      {ordered.map(card => <DossierCard
-        key={card.id}
-        card={card}
-        cover={covers?.(card.art === 'rstris' ? 'sprint' : card.art)}
-        isSpotlight={Boolean(spotlight && card.id === spotlight.id)}
-      />)}
-    </ul>
-    {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
+  useEffect(() => {
+    setSelectedId(defaultId);
+  }, [defaultId]);
+
+  if (ordered.length === 0) return null;
+
+  const active = ordered.find(card => card.id === selectedId) || ordered[0];
+  const activeCover = covers?.(active.art === 'rstris' ? 'sprint' : active.art);
+
+  return <section className="profile-deck-section" aria-labelledby="profile-games">
+    <div className="profile-section-head">
+      <h2 id="profile-games">Game dossiers</h2>
+      <span className="profile-deck-count">{ordered.length} active</span>
+    </div>
+
+    <div className="profile-deck" data-single={ordered.length === 1 && !unplayed?.length ? 'true' : undefined}>
+      <div className="profile-deck-rail">
+        <div className="profile-shelf" role="tablist" aria-label="Played games">
+          {ordered.map(card => {
+            const isSelected = card.id === active.id;
+            const thumb = covers?.(card.art === 'rstris' ? 'sprint' : card.art);
+            return <button
+              key={card.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className="profile-shelf-item"
+              data-game={card.id}
+              onClick={() => setSelectedId(card.id)}
+            >
+              <GameCover game={{id: card.art, thumb_url: thumb}} />
+              <span className="profile-shelf-copy">
+                <strong>{card.name}</strong>
+                <span>{shelfSubtitle(card)}</span>
+              </span>
+              {card.headline && <span className="profile-shelf-stat">{card.headline.value}</span>}
+            </button>;
+          })}
+        </div>
+        {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
+      </div>
+
+      <article className="profile-stage" data-game={active.id} role="tabpanel" aria-label={active.name}>
+        <div className="profile-stage-banner">
+          <GameCover game={{id: active.art, thumb_url: activeCover}} />
+          <div className="profile-stage-head">
+            <div className="profile-stage-title-row">
+              <h3><Link to={active.to}>{active.name}</Link></h3>
+              <Link className="profile-play-link" to={active.to} aria-label={`Play ${active.name}`}>
+                <Play size={13} aria-hidden="true" />
+                <span>Play</span>
+              </Link>
+            </div>
+            {active.rank && <RankBar rank={active.rank} />}
+          </div>
+          {active.headline && <div className="profile-stage-hero-stat">
+            <span>{active.headline.label}</span>
+            <strong>{active.headline.value}</strong>
+          </div>}
+        </div>
+
+        <div className="profile-stage-body">
+          {active.stats.length > 0 && active.id !== 'rstris' && <dl className="profile-game-stats">
+            {active.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>}
+
+          <GameShowcase card={active} />
+        </div>
+      </article>
+    </div>
   </section>;
 }
 

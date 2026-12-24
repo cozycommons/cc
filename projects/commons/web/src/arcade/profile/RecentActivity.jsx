@@ -1,7 +1,7 @@
 import {useMemo, useState} from 'react';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
 import {ago} from '../RunHistory';
-import {GAME_META, buildFormPips} from './profileData.js';
+import {GAME_META} from './profileData.js';
 
 const SHOWN = 8;
 
@@ -27,41 +27,29 @@ export function RecentActivity({lines, now = Date.now()}) {
     ? lines
     : lines.filter(line => (line.titleId || line.gameId) === activeFilter);
   const visible = showAll ? filtered : filtered.slice(0, SHOWN);
-  const formPips = buildFormPips(filtered, 12);
 
   return <section className="profile-recent" aria-labelledby="profile-recent">
     <div className="profile-recent-head">
       <h2 id="profile-recent">Recent matches</h2>
-      {formPips.length > 0 && <div className="profile-form-strip" aria-label="Recent form">
-        {formPips.map(pip => <span
-          key={pip.id}
-          className="profile-form-pip"
-          data-tone={pip.tone}
-          title={pip.title}
+      {gamesPresent.length > 1 && <div className="profile-recent-filter">
+        <SegmentedControl
+          className="profile-match-filter"
+          aria-label="Filter matches by game"
+          value={activeFilter}
+          onValueChange={next => {
+            if (next) {
+              setFilter(next);
+              setShowAll(false);
+            }
+          }}
         >
-          {pip.label}
-        </span>)}
+          <SegmentedControlItem value="all">All</SegmentedControlItem>
+          {gamesPresent.map(game => <SegmentedControlItem key={game.id} value={game.id}>
+            {game.label}
+          </SegmentedControlItem>)}
+        </SegmentedControl>
       </div>}
     </div>
-
-    {gamesPresent.length > 1 && <div className="profile-recent-filter">
-      <SegmentedControl
-        className="profile-match-filter"
-        aria-label="Filter matches by game"
-        value={activeFilter}
-        onValueChange={next => {
-          if (next) {
-            setFilter(next);
-            setShowAll(false);
-          }
-        }}
-      >
-        <SegmentedControlItem value="all">All</SegmentedControlItem>
-        {gamesPresent.map(game => <SegmentedControlItem key={game.id} value={game.id}>
-          {game.label}
-        </SegmentedControlItem>)}
-      </SegmentedControl>
-    </div>}
 
     <ol className="profile-matches">
       {visible.map(line => <li
