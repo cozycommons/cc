@@ -106,6 +106,8 @@ describe('Mw3Lobby', () => {
     open('/arcade/mw2');
     expect(await screen.findByRole('radio', { name: 'Rust' })).toBeChecked();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Modern Warfare 2');
+    expect(screen.getByText('Call of Duty · Experimental')).toBeInTheDocument();
+    expect(screen.getByText(/doesn’t feel like the original game yet/)).toBeInTheDocument();
     expect(screen.getAllByRole('radio').map((tile) => tile.textContent)).toEqual(['Afghan', 'Rust']);
     expect(screen.getByText(/no map sounds, smoke or breakable glass yet/)).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Join' }).map((link) => link.getAttribute('href'))).toEqual(['/arcade/mw2/mw3-rust-a1b2c3']);

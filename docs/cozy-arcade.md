@@ -815,6 +815,9 @@ menus:
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
   With no bots chosen, there are none. The game ends a ranked team match when one team is empty, so someone alone in a team
   mode plays a private match without XP until a friend has joined.
+- In team modes without bots, the host stays in the countdown until every friend from the room is in, because a first load can take
+  minutes. The match then restarts with the usual 15 seconds. The host can press Enter to start without them, and after
+  5 minutes (90 seconds for later matches) it starts by itself with whoever is there, or as a private match when nobody came.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
@@ -1193,7 +1196,8 @@ keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 `/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
 its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
 `mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3. Modern Warfare 3 has no home card, and the home page
-lists only rooms on Modern Warfare 2 maps. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
+lists only rooms on Modern Warfare 2 maps. The card and the page say Experimental until the original game replaces the
+stand-in engine. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.

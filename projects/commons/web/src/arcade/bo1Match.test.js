@@ -5,6 +5,10 @@ import {
 import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
 
+vi.mock('../../../backend/arcade/bo1_web/board.mjs', async (original) => ({
+  ...await original(), readBoard: (game) => game.board?.() ?? null,
+}));
+
 const params = (text) => matchFromParams(new URLSearchParams(text));
 
 function memoryStorage() {
@@ -428,6 +432,73 @@ describe('Black Ops match start', () => {
     expect(starts(again)).toBe(2);
   });
 
+  describe('without bots', () => {
+    const WAITING = 'Waiting for your friend to load. Press Enter to start without them.';
+    const counts = (game, start) => game.ran.filter((line) => line.startsWith(start)).length;
+
+    async function wait(query, { people, loading = 0, states = [6, 10], checks, enterAt = 0 }) {
+      const game = fakeGame({ size: 1, states: [...states] });
+      let check = 0;
+      let entered = false;
+      const here = () => (Array.isArray(people) ? people[Math.min(check, people.length) - 1] : people);
+      game.board = () => ({ seats: [...Array.from({ length: here() }, () => ({ team: 1 })), ...Array.from({ length: loading }, () => ({ team: 0 }))], scores: {} });
+      const said = [];
+      const results = { start: vi.fn(() => ({ end: async () => {} })) };
+      const after = { ...fakePanel(), skipped: () => true };
+      await runMatch(game, params(`mode=mp&match=host&map=mp_nuked&${query}`), {
+        progress: await openProgress({ storage: memoryStorage() }), results, after, sleep: async () => {},
+        startKey: { clear: () => { entered = false; }, pressed: () => entered },
+        say: (text) => said.push(text),
+        running: () => { check += 1; if (check === enterAt) entered = true; return check <= checks; },
+      });
+      return { game, said, results };
+    }
+
+    it('keeps the host in the countdown until the friend is in, then restarts it for both', async () => {
+      const { game, said, results } = await wait('gametype=tdm&bots=0&players=2', { people: [...stretch(40, 1), 2], checks: 45 });
+      expect(game.ran.indexOf('set scr_tdm_game_prematchperiod 420')).toBeLessThan(game.ran.indexOf('map mp_nuked'));
+      expect(game.ran.slice(-2)).toEqual(['set scr_tdm_game_prematchperiod 15', 'fast_restart']);
+      expect(said).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, 'in the match']);
+      expect(results.start).toHaveBeenCalledTimes(1);
+      expect(counts(game, 'map ')).toBe(1);
+    });
+
+    it('starts a match without XP for someone whose friend never comes, by Enter or after 5 minutes', async () => {
+      for (const options of [{ checks: 110 }, { checks: 9, enterAt: 6 }]) {
+        const { game, said } = await wait('gametype=tdm&bots=0&players=2', { people: 1, ...options });
+        expect(said.slice(0, 3)).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, "Nuketown, Team Deathmatch, no bots. You won't earn XP playing alone without bots."]);
+        expect(counts(game, 'map mp_nuked')).toBe(2);
+        expect(game.ran.lastIndexOf('set xblive_privatematch 1')).toBeGreaterThan(game.ran.indexOf('map mp_nuked'));
+        expect(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 15')).toBeGreaterThan(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 420'));
+        expect(game.ran).not.toContain('fast_restart');
+      }
+      const early = await wait('gametype=tdm&bots=0&players=2', { people: 1, loading: 1, checks: 99 });
+      expect(counts(early.game, 'map ')).toBe(1);
+    });
+
+    it('starts with the friends who are there when one is missing', async () => {
+      const three = await wait('gametype=tdm&bots=0&players=3', { people: [1, 1, 1, 2], checks: 12, enterAt: 9 });
+      expect(three.said).toContain('Waiting for 2 friends to load. Press Enter to start without them.');
+      expect(three.said.slice(-2)).toEqual([WAITING, 'in the match']);
+      expect(counts(three.game, 'fast_restart')).toBe(1);
+    });
+
+    it('never waits with bots, alone or in Free-for-All, where nobody forfeits', async () => {
+      for (const query of ['gametype=tdm&bots=4&players=2', 'gametype=tdm&bots=0&players=1', 'gametype=dm&bots=0&players=2']) {
+        const { game, said } = await wait(query, { people: 1, checks: 6 });
+        expect(game.ran.some((line) => /prematchperiod|fast_restart/.test(line))).toBe(false);
+        expect(said.at(-1)).toBe('in the match');
+      }
+    });
+
+    it('waits again for everyone who played, and keeps the last match out of a wait that is cut short', async () => {
+      const { game, results } = await wait('gametype=tdm&bots=0&players=2', { people: 3, states: [10, 10, 10, 0, 10, 0], checks: 7 });
+      expect(counts(game, 'set scr_tdm_game_prematchperiod 420')).toBeGreaterThan(1);
+      expect(game.ran).toContain('set party_playerCount 3');
+      expect(results.start.mock.calls.length).toBeGreaterThan(1);
+    });
+  });
+
   function fakePanel() {
     const panel = { seen: [], skip: false };
     return Object.assign(panel, {
@@ -480,30 +551,16 @@ describe('Black Ops match start', () => {
   });
 
   it('says a match alone without bots earns nothing, and plays ranked again once a friend is there', async () => {
-    const [base, client, snapshot] = [0x82900000, 0x82970000, 0x82980000];
-    const heap = new Uint8Array(1 << 20);
-    const view = new DataView(heap.buffer);
-    vi.stubGlobal('HEAPU8', heap);
-    const people = (names) => {
-      view.setUint32(0x82964ea0 - base, client);
-      view.setUint32(client + 40 - base, snapshot);
-      view.setInt32(snapshot + 9980 - base, names.length);
-      names.forEach((name, i) => {
-        view.setInt32(snapshot + 124672 + 216 * i - base, i);
-        heap.set([...name].map((letter) => letter.charCodeAt(0)), snapshot + 124672 + 216 * i + 64 - base);
-      });
-    };
-    people(['Matt']);
-    const game = Object.assign(fakeGame({ states: [10, 0, 0, 10, 0] }), { _rex_bo1_guest_ptr: (address) => address - base });
+    const game = fakeGame({ states: [10, 0, 0, 10, 0] });
+    game.board = () => ({ seats: [{ me: true, team: 1 }, { team: 2 }], scores: {} });
     const [shown, said] = [[], []];
     const end = vi.fn(async () => {});
     const after = { ...fakePanel(), show: (from, to, extra) => shown.push(extra), skipped: () => true };
     const running = forChecks(5);
     await runMatch(game, params('mode=mp&match=host&gametype=tdm'), {
       progress: await openProgress({ storage: memoryStorage() }), after, results: { start: () => ({ end }) }, say: (text) => said.push(text),
-      sleep: async () => { game.block[0] += 1; game.version += 1; }, running: () => { people(['Matt', 'Woods']); return running(); },
+      sleep: async () => { game.block[0] += 1; game.version += 1; }, running,
     });
-    vi.unstubAllGlobals();
     expect(said[0]).toMatch(/^Nuketown, Team Deathmatch, no bots. You won't earn XP/);
     expect(shown[0]).toMatchObject({ saved: false, note: expect.stringMatching(/^No XP/) });
     expect(shown[0].seen.seats).toHaveLength(2);

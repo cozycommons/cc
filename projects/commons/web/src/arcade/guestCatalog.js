@@ -1,12 +1,13 @@
 import {useEffect, useState} from 'react';
 import {getUrl} from '../api';
+import {fetchThroughRestart} from './fetchThroughRestart';
 import {playerAssetUrl} from './playerOrigin';
 
 const FRESH_MS = 30_000;
 let prefetched = null;
 
 async function fetchGuestCatalog() {
-  const response = await fetch(getUrl().replace(/\/$/, '') + '/arcade/guest/catalog', {method: 'GET', headers: {}});
+  const response = await fetchThroughRestart(getUrl().replace(/\/$/, '') + '/arcade/guest/catalog', {method: 'GET', headers: {}});
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(typeof data.detail === 'string' ? data.detail : 'Arcade could not complete the request.');

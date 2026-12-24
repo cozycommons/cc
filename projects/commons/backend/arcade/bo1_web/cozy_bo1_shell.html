@@ -1315,7 +1315,7 @@
         note.textContent = text;
         note.hidden = /^in the (game|match)$/.test(text);
         clearTimeout(noteTimer);
-        if (/^(starting|this copy)| bots?(\.|$)/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
+        if (/^this copy/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
       };
       if (!matches.supportsMatches(Module, match)) {
         say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
@@ -1364,7 +1364,10 @@
           },
         });
       }
-      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
+      var enterPressed = false;
+      window.addEventListener('keydown', function(event) { if (event.code === 'Enter' && !event.repeat) enterPressed = true; }, true);
+      var startKey = { clear: function() { enterPressed = false; }, pressed: function() { return enterPressed; } };
+      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, startKey: startKey, say: say, running: running });
     }
 
     async function start() {

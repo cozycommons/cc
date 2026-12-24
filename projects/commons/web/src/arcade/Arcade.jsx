@@ -22,6 +22,7 @@ import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
+import {fetchThroughRestart} from './fetchThroughRestart';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
@@ -357,7 +358,7 @@ export default function Arcade() {
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
     const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
-    const response = await fetch(api + endpoint, {
+    const response = await fetchThroughRestart(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
     if (!response.ok) {

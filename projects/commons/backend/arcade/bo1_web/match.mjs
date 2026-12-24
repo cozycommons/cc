@@ -24,6 +24,10 @@ const NOTICE_CHECKS = 6;
 const STEADY_CHECKS = 20;
 const STEADY_FRAMES = 2;
 const STEADY_MATCH_CHECKS = 10;
+const COUNTDOWN_SECONDS = 15;
+const HELD_COUNTDOWN_SECONDS = 420;
+const FIRST_HOLD_CHECKS = 100;
+const NEXT_HOLD_CHECKS = 30;
 const MAX_PLAYERS = 18;
 const MAX_ZOMBIES_PLAYERS = 4;
 const NAME = /^[a-z0-9_]{1,32}$/;
@@ -128,6 +132,14 @@ function botWords(match) {
 
 export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
+const isWaiting = ({ bots, players, gametype }) => !bots && players > 1 && gametype !== 'dm';
+const countdown = ({ gametype }, seconds) => `set scr_${gametype}_game_prematchperiod ${seconds}`;
+
+function waitingLine(missing) {
+  return `Waiting for ${missing > 1 ? `${missing} friends` : 'your friend'} to load. Press Enter to start without them.`;
+}
+
+// Nobody can move or forfeit during the countdown, so a match without bots stays in a long one until friends are in.
 export function hostCommands(match) {
   const { friends, enemies, people } = botTeams(match);
   return [
@@ -139,6 +151,7 @@ export function hostCommands(match) {
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
     `set bot_difficulty ${match.difficulty}`,
+    ...(isWaiting(match) ? [countdown(match, HELD_COUNTDOWN_SECONDS)] : []),
     `map ${match.map}`,
   ];
 }
@@ -219,6 +232,7 @@ export function supportsMatches(game, match) {
 const NO_PANEL = { open() {}, show() {}, close() {}, skipped: () => false };
 const NO_RESULTS = { start: () => null };
 const nothing = () => false;
+const NO_KEY = { clear() {}, pressed: nothing };
 const NO_SCORE = { check: nothing, leave: nothing, next: nothing, wait: nothing, close: nothing, showing: nothing, pressed: nothing, waitingToSpawn: nothing, hold: nothing };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
@@ -405,7 +419,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running }) {
   }
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, startKey = NO_KEY, say = () => {}, sleep = pause, running = () => true }) {
   const run = commandRunner(game);
   if (match.solo) {
     await runZombiesAlone(game, match, { score, say, sleep, running });
@@ -433,13 +447,18 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   for (let waited = 0; waited < LOAD_WAIT_MS && !game._rex_bo1_progress_version(); waited += STEP_MS) await sleep(STEP_MS);
   if (!game._rex_bo1_progress_version()) say('your rank did not load, so this match will not count');
 
-  let people = match.players;
+  let hold = null;
+  let holds = 0;
+  let crew = match.players;
   let unranked = false;
-  const host = () => {
-    const next = { ...match, players: people };
+  const host = (players = crew) => {
+    const next = { ...match, players };
     unranked = isAlone(next);
     hostCommands(next).forEach(run);
     say(matchLine(next));
+    startKey.clear();
+    hold = isWaiting(next) ? { players, missing: 0, left: holds ? NEXT_HOLD_CHECKS : FIRST_HOLD_CHECKS } : null;
+    if (hold) holds += 1;
   };
   const join = (text) => {
     [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);
@@ -458,6 +477,32 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let before = null;
   let result = null;
   let seen = null;
+  const begin = () => {
+    before = latest;
+    result = results.start();
+    seen = null;
+    say('in the match');
+  };
+  const waitForFriends = () => {
+    // Someone who is still loading is on the scoreboard already, but has no team.
+    const here = readBoard(game)?.seats.filter((seat) => seat.team).length || 0;
+    const missing = hold.players - Math.max(1, here);
+    hold.left -= 1;
+    if (missing <= 0 || startKey.pressed() || hold.left <= 0) {
+      hold = null;
+      run(countdown(match, COUNTDOWN_SECONDS));
+      if (here <= 1) {
+        playing = false;
+        host(1);
+        return;
+      }
+      run('fast_restart');
+      begin();
+    } else if (missing !== hold.missing) {
+      hold.missing = missing;
+      say(waitingLine(missing));
+    }
+  };
   const report = () => {
     if (unranked) {
       after.show(before, before, { seen, saved: false, note: NO_XP });
@@ -486,20 +531,21 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       after.close();
       if (state >= IN_MATCH && !playing) {
         playing = true;
-        before = latest;
-        result = results.start();
-        seen = null;
         steady = 0;
         run('set cl_timeout 60');
-        say('in the match');
+        before = result = seen = null;
+        if (!hold) begin();
       } else if (playing) {
         const now = frames();
         steady = now - drawn >= STEADY_FRAMES ? steady + 1 : 0;
         if (steady === STEADY_MATCH_CHECKS) run('set cl_timeout 10');
       }
       drawn = frames();
-      if (state >= IN_MATCH) seen = readBoard(game) || seen;
-      if (seen && !match.bots) people = seen.seats.length;
+      if (state >= IN_MATCH && hold) waitForFriends();
+      else if (state >= IN_MATCH) {
+        seen = readBoard(game) || seen;
+        if (seen && !match.bots && (unranked || seen.seats.length > 1)) crew = seen.seats.length;
+      }
       continue;
     }
     if (playing && !resting) {
