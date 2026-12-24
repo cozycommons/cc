@@ -263,7 +263,7 @@ describe('Black Ops Zombies results', () => {
     expect(last(panel)).toMatchObject({
       title: 'Round 3', news: 'Game over', note: 'Your best round on this map.', saved: { match: {}, rank: { level: 2 } },
       highlights: [
-        { label: 'Points earned', value: '1,010' }, { label: 'Kills', value: '6' }, { label: 'Headshots', value: '2' }, { label: 'Downs', value: '1' },
+        { label: 'Points', value: '1,010' }, { label: 'Kills', value: '6' }, { label: 'Headshots', value: '2' }, { label: 'Downs', value: '1' },
       ],
     });
     expect(panel.seen).toContainEqual(['open', { waitingFor: '' }]);
@@ -460,7 +460,7 @@ describe('Black Ops Zombies results', () => {
     play({ time: 1000, round: 1, seats: [{ points: 500 }] });
     play({ time: 2000, over: 1, totals: true, seats: [{ points: 700, kills: 2 }] });
     await vi.waitFor(() => expect(shown().textContent).toContain('Saved to your profile'));
-    expect(shown().textContent).toMatch(/Round 1Game overPoints earned700Kills2Headshots0Downs0.*Level 3.*Your best on this map is round 9\./);
+    expect(shown().textContent).toMatch(/Round 1Game overPoints700Kills2Headshots0Downs0.*Level 3.*Your best on this map is round 9\./);
     expect(JSON.parse(request.mock.calls.at(-1)[1].body)).toMatchObject({ game: 'bo1', mode: 'zclassic', room: 'zm-abc123', kills: 2, extras: { round: 1, points: 700 } });
     button('Change map').click();
     expect(onLobby).toHaveBeenCalled();

@@ -127,7 +127,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
   const highlights = () => {
     const { points, kills, headshots, downs } = mine();
     return [
-      { label: 'Points earned', value: number(points) },
+      { label: 'Points', value: number(points) },
       { label: 'Kills', value: number(kills) },
       ...(run.map === DEAD_OPS ? [] : [{ label: 'Headshots', value: number(headshots) }, { label: 'Downs', value: number(downs) }]),
     ];
