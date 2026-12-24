@@ -10,8 +10,11 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import {
-  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, usePageTitle,
+  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
+  usePageTitle,
 } from './codLobby.jsx';
+import MouseSetting from './MouseSetting.jsx';
+import { withMouse } from './mouse.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
@@ -153,6 +156,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Battlefront');
+  const mouse = useMouse(request, session, 'openbf');
   const [meta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
@@ -184,7 +188,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => { if (value != null) url.searchParams.set(key, String(value)); });
     url.hash = new URLSearchParams({ ...(launch.profile_token ? { profile: launch.profile_token } : {}), ...seat }).toString();
-    return url.toString();
+    return withMouse(url.toString(), 'openbf');
   }, [request]);
 
   const openGame = useCallback(async (query) => navigateTo(await gameUrl(query)), [gameUrl, navigateTo]);
@@ -505,6 +509,12 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                     </details>
                   )}
                 </PartyPanel>
+              )}
+              {mouse && (
+                <section className="halo-card" aria-label="Mouse">
+                  <h2>Mouse</h2>
+                  <MouseSetting {...mouse} />
+                </section>
               )}
               {!room && (
                 <section className="halo-card" aria-label="Campaign and maps">
