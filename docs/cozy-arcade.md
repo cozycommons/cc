@@ -1145,19 +1145,26 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
   Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
   Only games downloaded from this server sync.
-- **Nothing is replaced:** every battery save is its own file. The game's *current* save is the one devices load.
+- **History:** every battery save is its own file, apart from browser autosaves (below) and what a full vault drops. The game's *current* save is the one devices load.
   `GET .../api/saves` returns only that one.
 - **On hold:** a push does not become current when it is blank, or when the current save has a
-  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It is kept, and the page
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It goes into the history, and the page
   asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
   vault already has changes nothing. Other games have no counter, so their newest push is current.
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
-- **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops the newest one that is not current from the
-  fullest day of one game. A flood from a stolen password then drops its own saves before older ones, even from the same day.
-  A long day in a full vault keeps its first saves, the current one and the one before it. A flood spread over many games can
-  still reach a real day that is fuller than each of its own, newest save first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+- **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day. Before
+  compression there is 512 MiB for saves from phones and the Saves page (about 4,000 Game Boy Advance saves), 256 MiB for
+  saves from the browser player, and 512 MiB for states.
+- **A full space:** a new save drops the newest one that is not current from the fullest day of one game, in its own space
+  only. So the browser never drops or blocks a phone's save, nor a phone the browser's. Saves on hold can be dropped too. A
+  long day in a full space keeps its first saves, the current one and the one before it. A browser save that a phone or the
+  Saves page also sends moves to the phone's space, if it fits.
+- **A stolen device password:** a flood drops its own saves before older ones, even from the same day. It can still fill the
+  phone's space with junk that is current in many games. Then it can push out saves that are not current, and new phone saves
+  get 507. Remove the device, then choose a real save in those games. Spread over many games, a flood can also reach a real
+  day that is fuller than each of its own.
+- **Storage:** Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 
@@ -1191,9 +1198,9 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 - **Tickets** last 24 hours. A page left open longer calls `/renew` before that, for up to 7 days after the launch. A
   new ticket never outlasts the profile token. After that the save waits on the device until the player opens the game from Arcade again.
 - **Removed members:** `/renew` first checks that the account exists and is not banned. If it cannot check, it answers 503.
-  Deleting an account deletes its games and saves from the database at once, so an open page finds nothing, but the files
-  stay in Storage. A banned member's open page can still read and save until its ticket ends, at most 24 hours. Signing out
-  does not end a launch, which can renew for its 7 days. Phones are separate: a device password works until the device is
+  Deleting an account deletes its games and saves from the database at once, so an open page finds nothing. Nothing deletes
+  the files, which stay in Storage. A banned member's open page can still read and save until its ticket ends, at most 24 hours. Signing out
+  of Cozy Commons does not close an open player page, which can read and save for up to 7 days after its launch. Phones are separate: a device password works until the device is
   removed or the account is deleted, also after a ban. Files already on a device stay there.
 - **Rollback:** once a player has a Nintendo DS game, an API from before 0119 fails on their whole list, so fix problems by
   rolling forward.

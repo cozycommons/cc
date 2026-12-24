@@ -25,10 +25,13 @@ ALTER TABLE public.arcade_vault_saves
 -- already has current again. `chosen` means the player picked this save, so it is not held for being blank or older, but
 -- `based_on` must still match.
 -- A browser autosave replaces the one it was played on from, if the same page made that in the last 10 minutes, so an
--- autosaving game adds a few saves an hour. Saves with a Generation 3 counter are all kept, because the player made each one. The browser can use two
--- thirds of the daily limit, so a phone can always push.
--- A full vault makes room from its fullest day of one game, newest save first, so junk pushed after real saves goes before
--- them. The current save and the one being added never go.
+-- autosaving game adds a few saves an hour. Saves with a Generation 3 counter are never replaced, because the player made
+-- each one. The browser can use two thirds of the daily limit, so a phone can always push.
+-- Browser saves (`source` 'play') have their own space. `p_total_bytes` is the limit of the space this push goes to, and a
+-- push only makes room there, so neither can drop or block the other's saves. A save the browser made and a phone or the
+-- Saves page then sends too moves to their space, if it fits.
+-- A full space makes room from its fullest day of one game, newest save first, so junk pushed after real saves goes before
+-- them. A current save and the one being added never go.
 CREATE OR REPLACE FUNCTION public.arcade_vault_push(p_user_id uuid, p_game_id bigint, p_save jsonb, p_daily_limit integer,
  p_total_bytes bigint, p_max_states integer) RETURNS jsonb
  LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
@@ -45,6 +48,8 @@ DECLARE
  based_on bigint := (p_save ->> 'based_on')::bigint;
  chosen boolean := coalesce((p_save ->> 'chosen')::boolean, false);
  autosave public.arcade_vault_saves;
+ known boolean;
+ moves boolean;
 BEGIN
  PERFORM pg_advisory_xact_lock(hashtextextended('arcade_vault:' || p_user_id::text, 0));
  SELECT * INTO game FROM public.arcade_vault_games g WHERE g.id = p_game_id AND g.user_id = p_user_id FOR UPDATE;
@@ -61,7 +66,40 @@ BEGIN
   SELECT * INTO kept FROM public.arcade_vault_saves s
    WHERE s.game_id = game.id AND s.kind = 'state' AND s.file_name = sent.file_name;
  END IF;
- IF kept.id IS NOT NULL AND kept.content_sha256 = sent.content_sha256 THEN
+ known := kept.id IS NOT NULL AND kept.content_sha256 = sent.content_sha256;
+ moves := known AND kept.source = 'play' AND sent.source <> 'play';
+
+ IF sent.kind = 'save' AND sent.source = 'play' AND sent.save_count IS NULL AND NOT blank AND NOT chosen THEN
+  SELECT * INTO autosave FROM public.arcade_vault_saves s
+   WHERE s.id = based_on AND s.game_id = game.id AND s.kind = 'save' AND s.source = 'play' AND s.save_count IS NULL
+    AND s.launched_at = sent.launched_at AND s.autosave_since > now() - interval '10 minutes';
+ END IF;
+
+ SELECT coalesce(sum(s.bytes), 0) + CASE WHEN moves THEN kept.bytes
+   ELSE sent.bytes - coalesce(kept.bytes, 0) - coalesce(autosave.bytes, 0) END INTO used
+ FROM public.arcade_vault_saves s
+ WHERE s.user_id = p_user_id AND s.kind = sent.kind AND (s.source = 'play') = (sent.source = 'play');
+ IF used > p_total_bytes AND sent.kind = 'save' AND (moves OR NOT known) THEN
+  WITH ranked AS (
+   SELECT s.id, s.bytes, sum(s.bytes) OVER (PARTITION BY s.game_id, (s.created_at AT TIME ZONE 'UTC')::date) AS crowd
+   FROM public.arcade_vault_saves s JOIN public.arcade_vault_games g ON g.id = s.game_id
+   WHERE s.user_id = p_user_id AND s.kind = 'save' AND (s.source = 'play') = (sent.source = 'play')
+    AND s.id IS DISTINCT FROM g.head_save_id
+    AND s.id IS DISTINCT FROM autosave.id
+  ), running AS (
+   SELECT r.id, r.bytes, sum(r.bytes) OVER (ORDER BY r.crowd DESC, r.id DESC) AS freed FROM ranked r
+  ), gone AS (
+   DELETE FROM public.arcade_vault_saves s USING running r
+   WHERE s.id = r.id AND r.freed - r.bytes < used - p_total_bytes
+    AND (SELECT max(e.freed) FROM running e) >= used - p_total_bytes RETURNING s.blob, s.bytes
+  ) SELECT coalesce(array_agg(gone.blob), '{}'), used - coalesce(sum(gone.bytes), 0) INTO dropped, used FROM gone;
+ END IF;
+
+ IF moves AND used <= p_total_bytes THEN
+  UPDATE public.arcade_vault_saves s SET source = sent.source, autosave_since = NULL, launched_at = NULL
+  WHERE s.id = kept.id RETURNING * INTO kept;
+ END IF;
+ IF known THEN
   IF based_on IS NOT NULL AND NOT hold AND kept.id IS DISTINCT FROM game.head_save_id THEN
    UPDATE public.arcade_vault_saves s SET held = false WHERE s.id = kept.id RETURNING * INTO kept;
    UPDATE public.arcade_vault_games g SET head_save_id = kept.id,
@@ -72,34 +110,14 @@ BEGIN
                             'head_at', game.head_at, 'dropped_blobs', dropped);
  END IF;
 
- IF sent.kind = 'save' AND sent.source = 'play' AND sent.save_count IS NULL AND NOT blank AND NOT chosen THEN
-  SELECT * INTO autosave FROM public.arcade_vault_saves s
-   WHERE s.id = based_on AND s.game_id = game.id AND s.kind = 'save' AND s.source = 'play' AND s.save_count IS NULL
-    AND s.launched_at = sent.launched_at AND s.autosave_since > now() - interval '10 minutes';
- END IF;
-
- SELECT coalesce(sum(s.bytes), 0) - coalesce(kept.bytes, 0) - coalesce(autosave.bytes, 0) + sent.bytes INTO used
- FROM public.arcade_vault_saves s WHERE s.user_id = p_user_id AND s.kind = sent.kind;
- IF used > p_total_bytes AND sent.kind = 'save' THEN
-  WITH ranked AS (
-   SELECT s.id, s.bytes, sum(s.bytes) OVER (PARTITION BY s.game_id, (s.created_at AT TIME ZONE 'UTC')::date) AS crowd
-   FROM public.arcade_vault_saves s JOIN public.arcade_vault_games g ON g.id = s.game_id
-   WHERE s.user_id = p_user_id AND s.kind = 'save' AND s.id IS DISTINCT FROM g.head_save_id
-    AND s.id IS DISTINCT FROM autosave.id
-  ), running AS (
-   SELECT r.id, r.bytes, sum(r.bytes) OVER (ORDER BY r.crowd DESC, r.id DESC) AS freed FROM ranked r
-  ), gone AS (
-   DELETE FROM public.arcade_vault_saves s USING running r
-   WHERE s.id = r.id AND r.freed - r.bytes < used - p_total_bytes RETURNING s.blob, s.bytes
-  ) SELECT coalesce(array_agg(gone.blob), '{}'), used - coalesce(sum(gone.bytes), 0) INTO dropped, used FROM gone;
- END IF;
  IF used > p_total_bytes THEN RAISE EXCEPTION 'Vault storage limit reached'; END IF;
 
  IF sent.kind = 'state' THEN
   IF kept.id IS NOT NULL THEN
    old_blob := kept.blob;
    UPDATE public.arcade_vault_saves s SET blob = sent.blob, content_sha256 = sent.content_sha256,
-    file_sha256 = sent.file_sha256, bytes = sent.bytes, source = sent.source, created_at = clock_timestamp() WHERE s.id = kept.id RETURNING * INTO kept;
+    file_sha256 = sent.file_sha256, bytes = sent.bytes, source = sent.source, created_at = clock_timestamp()
+   WHERE s.id = kept.id RETURNING * INTO kept;
    RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', true, 'current', false, 'head_at', game.head_at,
                              'dropped_blobs', array[old_blob]);
   END IF;

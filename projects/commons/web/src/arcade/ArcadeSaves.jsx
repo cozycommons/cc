@@ -147,11 +147,11 @@ function History({game, canPlay, request, reload}) {
       if (file.size > (game.platform === DS ? MAX_DS_SAVE_BYTES : MAX_SAVE_BYTES)) throw new Error('That file is too large to be a game save.');
       const {current} = await (await request(`/games/${game.id}/saves`, {method: 'POST', body: file})).json();
       await changed();
-      setNotice(current ? 'Uploaded. Your devices load it next.' : 'That save is kept, but it is not newer than your current one. Choose Use this save to switch to it.');
+      setNotice(current ? 'Uploaded. Your devices load it next.' : 'That save is in your history, but it is not newer than your current one. Choose Use this save to switch to it.');
     });
   };
   return <div className="saves-history">
-    {game.held > 0 && <p className="saves-notice">A save on hold is empty, or was not played on from your current one. Your devices keep loading the current save until you choose.</p>}
+    {game.held > 0 && <p className="saves-notice">A save on hold is empty, or was not played on from your current one. Your devices keep loading the current save until you choose. If your vault fills up, saves that are not current can be dropped, also ones on hold.</p>}
     {saves?.length > 0 && <ol>{saves.map(save => <SaveRow key={save.id} {...{game, save, request}} onChange={changed} />)}</ol>}
     {more && <Button size="sm" variant="outline" disabled={busy} onClick={older}>Show older saves</Button>}
     {saves?.length === 0 && <p>No saves yet. {canPlay ? 'Play it here, push' : 'Push'} from Manic EMU, or upload a .sav file.</p>}
@@ -372,7 +372,7 @@ export default function ArcadeSaves() {
     <div className="arcade-portal">
       <ArcadeSubNav active="saves" />
       <div className="arcade-profile arcade-saves">
-        {session === null ? <SignInGate title="Sign in to see your saves">Every save from your phone is kept in your Cozy Commons account.</SignInGate>
+        {session === null ? <SignInGate title="Sign in to see your saves">Saves from your phone and browser are stored in your Cozy Commons account.</SignInGate>
           : vault ? <Saves {...{vault, request, reload}} play={installed ? play : null} />
             : error ? <div className="profile-empty"><p role="alert">{error}</p><Button variant="outline" onClick={() => run(reload)}>Try again</Button></div>
               : <p className="profile-loading" role="status">Loading your saves…</p>}

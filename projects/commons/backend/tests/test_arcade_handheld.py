@@ -269,7 +269,7 @@ def test_an_unanswered_conflict_keeps_one_row_for_the_page(world, page, monkeypa
         assert current is False
     assert [save["id"] for save in history(world)][0] == mine and world.phone.pull(rom) == b"phone"
     assert len(history(world)) == len(world.files) == 2
-    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 12)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 7)
     assert page.push(rom, b"too long", mine).status_code == 507
     assert [save["id"] for save in history(world)][0] == mine and len(world.files) == 2
 
@@ -291,7 +291,7 @@ def test_a_browser_flood_is_slowed_and_never_pushes_out_real_history(world, page
     for count in (1, 2, 3):
         save = world.phone.push(rom, gen3(count)).json()["id"]
         world.sql(f"UPDATE public.arcade_vault_saves SET created_at = now() - interval '{10 - count} days' WHERE id = {save}")
-    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 6 * 131072)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 3 * 131072)
     head = save
     for count in range(12):
         head, _ = page.saved(rom, gen3(100 + count, trainer_id=666), head)
@@ -307,8 +307,8 @@ def test_a_browser_flood_is_slowed_and_never_pushes_out_real_history(world, page
 def test_a_flood_on_the_day_of_real_saves_leaves_them(world, page, monkeypatch, chosen):
     rom = world.rom
     first = world.phone.push(rom, b"real 1").json()["id"]
-    second = world.phone.push(rom, b"real 2").json()["id"]
-    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 60)
+    second, _ = page.saved(rom, b"real 2", first)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 54)
     head, _ = page.saved(rom, b"junk 0", second, chosen=True)
     for count in range(15):
         junk, current = page.saved(rom, b"junk %d" % (10 + count), head if chosen else 0, chosen=chosen)
@@ -320,12 +320,79 @@ def test_a_flood_on_the_day_of_real_saves_leaves_them(world, page, monkeypatch, 
     assert [save["id"] for save in history(world)][-2:] == [second, first]
 
 
+def more_games(world, count):
+    return world.sql("INSERT INTO public.arcade_vault_games(user_id, rom_sha256, file_name, platform) SELECT "
+                     f"'{world.alice}', lpad(n::text, 64, '0'), n || '.gba', 'gba' FROM generate_series(1, {count}) n RETURNING id").split()
+
+
+@real_database
+def test_current_junk_in_other_games_cannot_drop_or_block_a_phone(world, page, monkeypatch):
+    phone, rom = world.phone, world.rom
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 18)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 12)
+    real = [phone.push(rom, b"real %d" % count).json()["id"] for count in (1, 2)]
+    games = more_games(world, 4)
+    assert [page.push(game, b"junk %d" % n, 0).status_code for n, game in enumerate(games)] == [200, 200, 507, 507]
+    assert page.push(rom, b"junk 9", real[1], chosen=True).status_code == 507
+    assert [save["id"] for save in history(world)] == real[::-1]
+    for count in range(3, 8):
+        assert phone.push(rom, b"real %d" % count).status_code == 200 and phone.pull(rom) == b"real %d" % count
+    assert len(history(world)) == 3 and history(world)[-1]["id"] == real[0]
+    assert phone.push(games[0], b"mine").status_code == 200 and phone.pull(games[0]) == b"mine"
+    assert page.saved(games[2], b"junk 2", 0)[1] is True
+
+
+@real_database
+def test_a_full_phone_space_never_blocks_the_browser(world, page, monkeypatch):
+    phone, rom = world.phone, world.rom
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 12)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 12)
+    games = more_games(world, 3)
+    assert [phone.push(game, b"phone%d" % n).status_code for n, game in enumerate(games)] == [200, 200, 507]
+    assert phone.push(rom, b"state of any size", "state").status_code == 507
+    head = 0
+    for count in range(4):
+        head, current = page.saved(rom, b"play%d" % count, head, chosen=True)
+        assert current is True
+    assert len(history(world)) == 2 and [phone.pull(game) for game in games[:2]] == [b"phone0", b"phone1"]
+
+
+@real_database
+def test_a_browser_save_the_phone_also_sends_leaves_the_browsers_space(world, page, monkeypatch):
+    phone, rom = world.phone, world.rom
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 12)
+    shared, _ = page.saved(rom, b"shared", 0)
+    assert phone.push(rom, b"shared").json()["id"] == shared
+    assert [(save["id"], save["source"]) for save in history(world)] == [(shared, "device")]
+    head = shared
+    for count in range(5):
+        head, _ = page.saved(rom, b"later%d" % count, head, chosen=count % 2 == 0)
+    assert history(world)[-1]["id"] == shared
+    assert page.saved(rom, b"shared", head) == (shared, True)
+    assert history(world)[-1]["source"] == "device" and len(history(world)) == len(world.files)
+
+
+@real_database
+def test_a_browser_save_stays_where_it_is_when_the_phone_has_no_room(world, page, monkeypatch):
+    phone, rom = world.phone, world.rom
+    old, _ = page.saved(rom, b"shared", 0)
+    [game] = more_games(world, 1)
+    phone.push(game, b"older")
+    phone.push(game, b"newer")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 10)
+    assert phone.push(rom, b"shared").json()["id"] == old and phone.pull(rom) == b"shared"
+    assert [save["source"] for save in history(world)] == ["play"] and len(history(world, game)) == 2
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 11)
+    assert phone.push(rom, b"shared").json()["id"] == old
+    assert [save["source"] for save in history(world)] == ["device"] and len(history(world, game)) == 1 and len(world.files) == 2
+
+
 @real_database
 def test_a_full_vault_replaces_an_autosave_without_dropping_another_save(world, page, monkeypatch):
     rom = world.rom
     world.phone.push(rom, b"ab" * 500)
     head = page.games()[0]["save"]["id"]
-    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 2000)
+    monkeypatch.setattr(save_vault, "MAX_PLAY_BYTES", 1000)
     for count in range(4):
         head, _ = page.saved(rom, b"%dc" % count * 500, head)
     assert len(history(world)) == len(world.files) == 2

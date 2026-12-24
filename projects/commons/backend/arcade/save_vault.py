@@ -46,6 +46,7 @@ ROM_LINK_SECONDS = 60
 MAX_STATES_PER_GAME = 20
 DAILY_SAVES = 300
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_PLAY_BYTES = 256 * 1024 * 1024
 HISTORY_SHOWN = 100
 USED_EVERY = timedelta(minutes=5)
 NOT_NULL_VIOLATION = "23502"
@@ -234,7 +235,8 @@ class SaveVault:
         def record(blob: str | None) -> dict:
             return self._call("arcade_vault_push", {
                 "p_user_id": user_id, "p_game_id": game_id, "p_save": {**sent, "blob": blob},
-                "p_daily_limit": DAILY_SAVES, "p_total_bytes": MAX_TOTAL_BYTES, "p_max_states": MAX_STATES_PER_GAME,
+                "p_daily_limit": DAILY_SAVES, "p_total_bytes": MAX_PLAY_BYTES if source == "play" else MAX_TOTAL_BYTES,
+                "p_max_states": MAX_STATES_PER_GAME,
             })
 
         result = None
