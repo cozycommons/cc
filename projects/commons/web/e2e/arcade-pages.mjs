@@ -34,7 +34,7 @@ async function api(req, res) {
   const url = new URL(req.url, 'http://api');
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  const send = (status, type, body) => res.writeHead(status, {'Content-Type': type, 'Access-Control-Allow-Origin': req.headers.origin || '*', 'Access-Control-Allow-Headers': '*, Authorization', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Credentials': 'true'}).end(body);
+  const send = (status, type, body) => res.writeHead(status, {'Content-Type': type, 'Access-Control-Allow-Origin': base, 'Access-Control-Allow-Headers': '*, Authorization', 'Access-Control-Allow-Methods': '*'}).end(body);
   const json = value => send(200, 'application/json', JSON.stringify(value));
   if (req.method === 'OPTIONS') return send(204, 'text/plain');
   if (url.pathname === '/favicon.ico') return send(204, 'image/x-icon');
@@ -85,11 +85,16 @@ async function openChrome() {
   const listeners = new Map();
   socket.onmessage = ({data}) => {
     const message = JSON.parse(data);
-    if (!message.id) return listeners.get(message.sessionId)?.(message);
+    if (!message.id) {
+      const listener = listeners.get(message.sessionId);
+      if (typeof listener === 'function') listener(message);
+      return;
+    }
     const call = waiting.get(message.id);
-    return message.error ? call?.reject(new Error(message.error.message)) : call?.resolve(message.result);
+    if (message.error) call?.reject(new Error(message.error.message));
+    else call?.resolve(message.result);
   };
-  const failAll = reason => {for (const {reject} of [...waiting.values()]) reject(new Error(reason));};
+  const failAll = reason => {for (const {reject} of waiting.values()) reject(new Error(reason));};
   socket.onclose = () => failAll('Chrome closed');
   const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     if (socket.readyState !== WebSocket.OPEN) {reject(new Error('Chrome closed')); return;}
