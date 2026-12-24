@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Radio, RadioGroup } from '@/components/ui/radio';
 import { getUrl } from '../api';
+import MouseSetting from './MouseSetting.jsx';
+import { ACCOUNT_PATH, MOUSE_GAMES, accountMouse, loadMouse, saveMouse, withAccountMouse } from './mouse.js';
 
 export const MAP_SETTLE_MS = 1000;
 export const ROOM_LOST = new Set([403, 404, 409]);
@@ -69,6 +71,28 @@ export function useSavedGame(request, path, session) {
   }, [request, path, saved, load]);
 
   return [saved, update];
+}
+
+// The browser copy is what the launch uses. The account copy brings it to the player's other PCs.
+export function useMouse(request, session, game) {
+  const on = MOUSE_GAMES.has(game);
+  const [account, updateAccount] = useSavedGame(request, ACCOUNT_PATH, on ? session : null);
+  const [mouse, setMouse] = useState(loadMouse);
+
+  const change = useCallback((next) => {
+    saveMouse(next);
+    setMouse(next);
+  }, []);
+  useEffect(() => {
+    const saved = accountMouse(account?.files);
+    if (saved) change(saved);
+  }, [account, change]);
+
+  const keep = () => {
+    if (JSON.stringify(accountMouse(account?.files)) === JSON.stringify(mouse)) return Promise.resolve();
+    return updateAccount((files) => withAccountMouse(files, mouse));
+  };
+  return on ? { mouse, change, keep } : null;
 }
 
 export function usePageTitle(title) {
@@ -144,10 +168,11 @@ export function RankBar({ level, title = `Level ${level}`, fraction, left, note 
   );
 }
 
-export function ControlsPanel({ keys, children }) {
+export function ControlsPanel({ mouse, keys, children }) {
   return (
     <section className="halo-card" aria-label="Controls">
       <h2>Keyboard and mouse</h2>
+      {mouse && <MouseSetting {...mouse} />}
       <dl className="cod-keys">
         {keys.map(([action, key]) => <div key={action}><dt>{action}</dt><dd><kbd>{key}</kbd></dd></div>)}
       </dl>
