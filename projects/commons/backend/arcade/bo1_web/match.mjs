@@ -106,22 +106,23 @@ export function matchFromParams(params) {
 }
 
 // The game subtracts party_playerCount from these to decide how many bots to add, and seats each person who joins
-// on the host's team until bot_friends is reached.
+// on the host's team until bot_friends is reached. It plays 6 for any team set to 0, and adds no bots once
+// party_playerCount covers both teams, so a match without bots asks for one a side with both places taken.
 export function botTeams({ bots, players, gametype }) {
-  if (!bots) return { friends: 0, enemies: 0 };
-  if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1 };
+  if (!bots) return { friends: 1, enemies: 1, people: Math.max(2, players) };
+  if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1, people: players };
   const friends = Math.max(players, Math.ceil((bots + players) / 2));
-  return { friends, enemies: bots + players - friends };
+  return { friends, enemies: bots + players - friends, people: players };
 }
 
 export function hostCommands(match) {
-  const { friends, enemies } = botTeams(match);
+  const { friends, enemies, people } = botTeams(match);
   return [
     ...SYSTEM_LINK,
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
     ...COMBAT_TRAINING,
-    `set party_playerCount ${match.players}`,
+    `set party_playerCount ${people}`,
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
     `set bot_difficulty ${match.difficulty}`,

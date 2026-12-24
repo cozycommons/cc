@@ -333,11 +333,16 @@ describe('Black Ops match start', () => {
   });
 
   it('keeps people together and splits the bots to even the teams', () => {
-    expect(botTeams({ bots: 9, players: 1, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 5 });
-    expect(botTeams({ bots: 7, players: 2, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 4 });
-    expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2 });
-    expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5 });
-    expect(botTeams({ bots: 0, players: 3, gametype: 'tdm' })).toEqual({ friends: 0, enemies: 0 });
+    expect(botTeams({ bots: 9, players: 1, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 5, people: 1 });
+    expect(botTeams({ bots: 7, players: 2, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 4, people: 2 });
+    expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2, people: 4 });
+    expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5, people: 1 });
+    // The game turns a team of 0 into 6, and adds bots whenever the teams add up to more than the people.
+    for (const players of [1, 2, 3, 4]) for (const gametype of ['tdm', 'dm']) {
+      const { friends, enemies, people } = botTeams({ bots: 0, players, gametype });
+      expect(Math.min(friends, enemies)).toBeGreaterThan(0);
+      expect(people).toBeGreaterThanOrEqual(friends + enemies);
+    }
   });
 
   it('loads the map last, after ranked play is on', () => {
