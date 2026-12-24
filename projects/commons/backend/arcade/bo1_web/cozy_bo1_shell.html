@@ -205,7 +205,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -253,6 +253,11 @@
 
     function targetBinName() {
       return modeSelect.value === 'mp' ? 'bo1mp' : 'bo1zm';
+    }
+    // The map this visit starts on. The engine keeps one list of draw setups for each name.
+    function packMap() {
+      var asked = paramOf('map') || '';
+      return /^[a-z0-9_]{1,32}$/.test(asked) ? asked : targetBinName();
     }
 
     function isSameOriginFridgeUrl(rawUrl) {
@@ -1007,7 +1012,7 @@
     });
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
-    var shaderPackVersion = 'v7';
+    var shaderPackVersion = 'v8';
     function shaderStat(i) { return window.Module && Module._rex_webgpu_shader_cache_stat ? Module._rex_webgpu_shader_cache_stat(i) : null; }
     window.__bo1ClearShaderCache = async function() {
       try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
@@ -1102,6 +1107,7 @@
         if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
         if (!params.has('vsync')) args.push('--vsync=false');
       }
+      args.push('--webgpu_pipeline_map=' + packMap());
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
       return args;
     }
@@ -1413,7 +1419,7 @@
           navigator.storage.persist().catch(function() {});
         }
         // Optional pre-warmed WGSL shader pack fetched strictly from the Fridge bin/web path as
-        // .bin.gz, decompressed via DecompressionStream('gzip'), and staged to seed-pack.bin so
+        // .bin.gz, decompressed via DecompressionStream('gzip'), and staged so
         // WebGpuShaderCache::Open() verifies checksums and merges/dedupes into shaders.bin via
         // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). The game cannot start
         // before its wasm is ready, so the pack may take that long, plus a few seconds.
@@ -1434,31 +1440,33 @@
               savedPacks = {};
               try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
             }
-            if (savedPacks[binName] === shaderPackVersion) return;
             var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
             var stage = async function(pack, name, magic) {
-              var url = fridgeBinBase + pack + '-pack-' + binName + '.bin.gz';
-              if (fridgeToken && !isSameOriginFridgeUrl(url)) return false;
+              var url = fridgeBinBase + pack + '.bin.gz';
+              if (savedPacks[pack] === shaderPackVersion || (fridgeToken && !isSameOriginFridgeUrl(url))) return;
               try {
                 var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
-                if (!resp.ok || !resp.body) return false;
+                if (!resp.ok || !resp.body) return;
                 var file = await d2.getFileHandle(name, { create: true });
                 await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
                 var staged = await file.getFile();
                 var head = new DataView(await staged.slice(0, 8).arrayBuffer());
                 if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
-                appendLog('[cozy] staged ' + binName + ' ' + pack + ' pack (' + formatBytes(staged.size) + ')');
-                return true;
+                savedPacks[pack] = shaderPackVersion;
+                try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
+                appendLog('[cozy] staged ' + pack + ' (' + formatBytes(staged.size) + ')');
               } catch (e) {
                 await d2.removeEntry(name).catch(function() {});
-                return false;
               }
             };
-            // The engine checks every entry in both files and skips the ones it cannot use.
-            var ready = await Promise.all([stage('shader', 'seed-pack.bin', 0x31435352), stage('pipeline', 'seed-pipelines.bin', 0x31505352)]);
-            if (!ready[0]) return;
-            savedPacks[binName] = shaderPackVersion;
-            try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
+            // The engine checks every entry in these files and skips the ones it cannot use. A map without files
+            // of its own builds its lists as it is played.
+            var map = packMap();
+            await Promise.all([
+              stage('shader-pack-' + binName + '-common', 'seed-pack-common.bin', 0x31435352),
+              stage('shader-pack-' + map, 'seed-pack-map.bin', 0x31435352),
+              stage('pipeline-pack-' + map, 'seed-pipelines-' + map + '.bin', 0x31505352),
+            ]);
           } catch (e) {}
         })();
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.

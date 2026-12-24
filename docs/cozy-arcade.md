@@ -865,14 +865,16 @@ This needs a `bo1mp` build with the exports that `supportsMatches` checks. With 
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
-`bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
-translate while you play. The page fetches the pack once per `shaderPackVersion` and gives up five seconds after the
-game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
-game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+`bin/web/` can also hold packs that spare the game work while you play. The page fetches three for the map it starts on:
 
-`pipeline-pack-bo1mp.bin.gz` and `pipeline-pack-bo1zm.bin.gz` sit beside them and list the draw setups a match uses. The
-engine prepares those while the match loads, so the first fight does not stop to build them. Publish both kinds together:
-a list only helps with the shaders it was recorded with.
+- `shader-pack-bo1mp-common.bin.gz` or `shader-pack-bo1zm-common.bin.gz`: shaders most maps share, already translated.
+- `shader-pack-<map>.bin.gz`: the rest of that map's shaders.
+- `pipeline-pack-<map>.bin.gz`: the draw setups that map uses. The engine prepares them while the match loads.
+
+Each pack is fetched once per `shaderPackVersion`, and the page gives up five seconds after the game's own code is ready.
+The engine checks every entry and skips the ones it cannot use. A map without packs builds its own list as it is played.
+Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
+only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
