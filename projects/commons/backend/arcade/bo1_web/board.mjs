@@ -8,6 +8,10 @@ const SEAT = { size: 216, team: 4, name: 64, score: 176, kills: 180, assists: 18
 const MAX_SEATS = 18;
 const TEAMS = [1, 2];
 const DEATHS = 2;
+const NOT_PICKED = 3;
+const SERVER = { at: 0x829bd450, id: 4564, offsets: 4596, text: 15612, menus: 2042, menuCount: 32 };
+const TEAM_MENU = 'team_marinesopfor';
+const KEEP_TEAMS = { setting: 0x829f6bc8, name: 'party_autoteams', value: 24 };
 
 // The two last columns of the game's own scoreboard, which each mode chooses.
 const MODES = {
@@ -49,6 +53,24 @@ export function readBoard(game, heap = heapOf) {
   }).filter(({ name }) => name);
   if (!seats.some((seat) => seat.me)) return null;
   return { seats, scores: Object.fromEntries(TEAMS.map((team) => [team, from.whole(snapshot + SNAPSHOT.scores[team])])) };
+}
+
+// The game's own reply to its "Choose a team" menu, or nothing when this player is not being asked. The server ignores
+// a reply that carries the number of an earlier start.
+export function autoAssign(game, heap = heapOf) {
+  const from = memory(game, heap);
+  if (!from || readBoard(game, heap)?.seats.find((seat) => seat.me)?.team !== NOT_PICKED) return '';
+  const name = (index) => from.text(SERVER.at + SERVER.text + from.whole(SERVER.at + SERVER.offsets + 4 * (SERVER.menus + index)), 32);
+  const menu = Array.from({ length: SERVER.menuCount }, (_, index) => index).find((index) => name(index) === TEAM_MENU);
+  return menu === undefined ? '' : `cmd mr ${from.whole(SERVER.at + SERVER.id)} ${menu} autoassign`;
+}
+
+// With this on, the game gives the host the side it remembers, even when a friend already took it. The game quits when
+// the setting is changed by command.
+export function keepTeams(game, on, heap = heapOf) {
+  const from = memory(game, heap);
+  const setting = from?.pointer(KEEP_TEAMS.setting);
+  if (setting && from.text(from.pointer(setting), 32) === KEEP_TEAMS.name) from.write(setting + KEEP_TEAMS.value, on ? 0x1000000 : 0);
 }
 
 const ratio = ({ kills, deaths }) => (kills / Math.max(1, deaths)).toFixed(2);

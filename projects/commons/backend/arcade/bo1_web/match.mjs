@@ -1,4 +1,4 @@
-import { mapName, modeName, readBoard } from './board.mjs';
+import { autoAssign, keepTeams, mapName, modeName, readBoard } from './board.mjs';
 import { matchResult } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
@@ -21,6 +21,8 @@ const SEARCH_CHECKS = 20;
 const NEXT_GAME_CHECKS = 15;
 const GUESTS_BACK_CHECKS = 8;
 const NOTICE_CHECKS = 6;
+const TEAM_REPLIES = 6;
+const TEAM_REPLY_STEPS = 2;
 const STEADY_CHECKS = 20;
 const STEADY_FRAMES = 2;
 const STEADY_MATCH_CHECKS = 10;
@@ -70,7 +72,10 @@ const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
 const LET_FRIENDS_IN = ['set party_joinInProgressAllowed 1', 'set sv_timeout 60'];
 const DEAD_OPS = 'zombietron';
 
-const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_basictraining 1'];
+const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_privatematch 0', 'set xblive_basictraining 1'];
+// The game saves a loss when a ranked match loads and takes it back at the end, so a wait that ends in a restart is unranked.
+// The map start decides that. Combat Training has to be back on before the host's record is read a moment later.
+const UNRANKED = ['set onlinegame 1', 'set xblive_basictraining 0', 'set xblive_privatematch 1'];
 
 const CLASSES = [
   'disableallclients',
@@ -145,13 +150,14 @@ export function hostCommands(match) {
     ...SYSTEM_LINK,
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
-    ...COMBAT_TRAINING,
+    ...(isWaiting(match) ? UNRANKED : COMBAT_TRAINING),
     `set party_playerCount ${people}`,
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
     `set bot_difficulty ${match.difficulty}`,
-    ...(isWaiting(match) ? [countdown(match, HELD_COUNTDOWN_SECONDS)] : []),
-    `map ${match.map}`,
+    ...(isWaiting(match)
+      ? [countdown(match, HELD_COUNTDOWN_SECONDS), `map ${match.map}`, ...COMBAT_TRAINING]
+      : [`map ${match.map}`]),
   ];
 }
 
@@ -452,6 +458,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let withBots = Boolean(match.bots);
   const host = (players = crew) => {
     const next = { ...match, players };
+    keepTeams(game, true);
     hostCommands(next).forEach(run);
     say(matchLine(next));
     startKey.clear();
@@ -486,6 +493,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     // Someone who is still loading is on the scoreboard already, but has no team.
     const here = readBoard(game)?.seats.filter((seat) => seat.team).length || 0;
     const missing = hold.players - Math.max(1, here);
+    keepTeams(game, false);
     hold.left -= 1;
     if (missing <= 0 || startKey.pressed() || hold.left <= 0) {
       hold = null;
@@ -511,10 +519,20 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       if (resting && ended === result && to === latest) after.show(from, to, { seen, saved });
     });
   };
+  // An unranked match asks each player to choose a team. Nobody needs to, so the page answers.
+  let asked = 0;
+  const answerTeamMenu = () => {
+    const reply = autoAssign(game);
+    if (reply && asked % TEAM_REPLY_STEPS === 0 && asked < TEAM_REPLIES * TEAM_REPLY_STEPS) run(reply);
+    asked = reply ? asked + 1 : 0;
+  };
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) {
+      await sleep(STEP_MS);
+      answerTeamMenu();
+    }
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();

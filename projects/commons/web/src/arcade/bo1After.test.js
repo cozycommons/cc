@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { afterMatch, createAfterPanel } from '../../../backend/arcade/bo1_web/after.mjs';
-import { readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
+import { autoAssign, keepTeams, readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
 import { matchReport, readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
@@ -97,6 +97,47 @@ describe('Black Ops after the match', () => {
       { me: false, name: 'Woods', team: 1, score: 700, kills: 7, assists: 1, deaths: 3, extra: [2, 1] },
       { me: true, name: 'Matt', team: 2, score: 400, kills: 4, assists: 2, deaths: 5, extra: [0, 9] },
     ] });
+  });
+
+  it('answers the team menu only while this player is asked to choose', () => {
+    const base = 0x82900000;
+    const bytes = new Uint8Array(1 << 20);
+    const view = new DataView(bytes.buffer);
+    const whole = (address, value) => view.setUint32(address - base, value);
+    const text = (address, value) => bytes.set([...value].map((letter) => letter.charCodeAt(0)), address - base);
+    const [client, snapshot, state] = [0x82970000, 0x82980000, 0x829bd450];
+    const game = { _rex_bo1_guest_ptr: (address) => address - base };
+    whole(0x82964ea0, client);
+    whole(client + 40, snapshot);
+    whole(snapshot + 9980, 1);
+    text(snapshot + 124672 + 64, 'Matt');
+    whole(state + 4564, 17);
+    whole(state + 4596 + 4 * 2045, 500);
+    text(state + 15612 + 500, 'team_marinesopfor');
+    const answer = (team) => { whole(snapshot + 124672 + 4, team); return autoAssign(game, () => bytes); };
+    expect([0, 1, 2].map(answer)).toEqual(['', '', '']);
+    expect(answer(3)).toBe('cmd mr 17 3 autoassign');
+    text(state + 15612 + 500, 'scoreboard');
+    expect(answer(3)).toBe('');
+  });
+
+  it('changes the team setting only where the game keeps it', () => {
+    const base = 0x829f0000;
+    const bytes = new Uint8Array(1 << 16);
+    const view = new DataView(bytes.buffer);
+    const game = { _rex_bo1_guest_ptr: (address) => address - base };
+    const [setting, name] = [0x100, 0x200];
+    view.setUint32(0x6bc8, base + setting);
+    view.setUint32(setting, base + name);
+    bytes[setting + 24] = 1;
+    keepTeams(game, false, () => bytes);
+    expect(bytes[setting + 24]).toBe(1);
+    bytes.set([...'party_autoteams'].map((letter) => letter.charCodeAt(0)), name);
+    keepTeams(game, false, () => bytes);
+    expect(bytes[setting + 24]).toBe(0);
+    keepTeams(game, true, () => bytes);
+    expect([...bytes.subarray(setting + 24, setting + 28)]).toEqual([1, 0, 0, 0]);
+    expect(() => keepTeams({}, true, () => undefined)).not.toThrow();
   });
 
   it('fills the shared panel, counts down, and starts early on Play now', () => {

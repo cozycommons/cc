@@ -7,6 +7,7 @@ import { savedGame } from './bo1SavedGame.fixture.js';
 
 vi.mock('../../../backend/arcade/bo1_web/board.mjs', async (original) => ({
   ...await original(), readBoard: (game) => game.board?.() ?? null,
+  autoAssign: (game) => game.teamMenu?.() ?? '', keepTeams: (game, on) => { game.keepsTeams = on; },
 }));
 
 const params = (text) => matchFromParams(new URLSearchParams(text));
@@ -367,6 +368,18 @@ describe('Black Ops match start', () => {
     expect(lines).toContain('set bot_difficulty hard');
   });
 
+  it('answers the team menu a few times, half a second apart, and again the next time it opens', async () => {
+    const game = fakeGame({ states: [10] });
+    let step = 0;
+    game.teamMenu = () => { step += 1; return step === 20 ? '' : 'cmd mr 5 9 autoassign'; };
+    const at = [];
+    const { ran } = game;
+    const push = ran.push.bind(ran);
+    ran.push = (line) => { if (line.startsWith('cmd mr')) at.push(step); return push(line); };
+    await runMatch(game, params('mode=mp&match=join'), { progress: await openProgress({ storage: memoryStorage() }), sleep: async () => {}, running: forChecks(3) });
+    expect(at).toEqual([1, 3, 5, 7, 9, 11, 21, 23, 25, 27, 29, 31]);
+  });
+
   it('restores saved progress, then saves it again when the game changes it', async () => {
     const storage = memoryStorage();
     writeProgress(storage, Uint8Array.from([1, 2, 200, 4]));
@@ -451,7 +464,8 @@ describe('Black Ops match start', () => {
     it('keeps the host in the countdown until the friend is in, then restarts it for both', async () => {
       const { game, said, results } = await wait('gametype=tdm&bots=0&players=2', { people: [...stretch(40, 1), 2], checks: 45 });
       expect(game.ran.indexOf('set scr_tdm_game_prematchperiod 420')).toBeLessThan(game.ran.indexOf('map mp_nuked'));
-      expect(game.ran.slice(-2)).toEqual(['set scr_tdm_game_prematchperiod 15', 'fast_restart']);
+      expect(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 15')).toBeGreaterThan(game.ran.indexOf('map mp_nuked'));
+      expect(game.ran.at(-1)).toBe('fast_restart');
       expect(said).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, 'in the match']);
       expect(results.start).toHaveBeenCalledTimes(1);
       expect(counts(game, 'map ')).toBe(1);
@@ -468,6 +482,30 @@ describe('Black Ops match start', () => {
       }
       const early = await wait('gametype=tdm&bots=0&players=2', { people: 1, loading: 1, checks: 99 });
       expect(counts(early.game, 'map ')).toBe(1);
+    });
+
+    it('keeps the wait out of everyone\'s record, and the match that follows in it', async () => {
+      const rankedAt = (ran, line) => {
+        const before = ran.slice(0, ran.lastIndexOf(line));
+        const last = (name) => before.findLast((text) => text.startsWith(`set ${name} `))?.at(-1);
+        return last('xblive_basictraining') === '1' && last('xblive_privatematch') === '0';
+      };
+      const met = await wait('gametype=tdm&bots=0&players=2', { people: [1, 1, 2], checks: 6 });
+      expect(rankedAt(met.game.ran, 'map mp_nuked')).toBe(false);
+      const afterMap = met.game.ran.slice(met.game.ran.indexOf('map mp_nuked') + 1);
+      expect(afterMap.slice(0, 3)).toEqual(['set onlinegame 1', 'set xblive_privatematch 0', 'set xblive_basictraining 1']);
+      expect(rankedAt(met.game.ran, 'fast_restart')).toBe(true);
+      const alone = await wait('gametype=tdm&bots=0&players=2', { people: 1, checks: 9, enterAt: 6 });
+      expect(counts(alone.game, 'map mp_nuked')).toBe(2);
+      expect(rankedAt(alone.game.ran, 'map mp_nuked')).toBe(true);
+    });
+
+    it('lets the game balance friends, and leaves teams with bots to the usual rules', async () => {
+      const kept = async (query, options) => (await wait(query, { people: 1, checks: 6, ...options })).game.keepsTeams;
+      expect(await kept('gametype=tdm&bots=0&players=2')).toBe(false);
+      expect(await kept('gametype=tdm&bots=0&players=2', { checks: 9, enterAt: 6 })).toBe(true);
+      expect(await kept('gametype=tdm&bots=4&players=2')).toBe(true);
+      expect(await kept('gametype=dm&bots=0&players=2')).toBe(true);
     });
 
     it('starts with the friends who are there when one is missing', async () => {

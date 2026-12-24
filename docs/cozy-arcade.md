@@ -818,6 +818,8 @@ menus:
 - In team modes without bots, the host stays in the countdown until every friend from the room is in, because a first load can take
   minutes. The match then restarts with the usual 15 seconds. The host can press Enter to start without them, and after
   5 minutes (90 seconds for later matches) it starts by itself with whoever is there, or with bots when nobody came.
+  Friends are split evenly between the two teams, because the game ends a ranked match when one team is empty. The wait itself
+  is unranked: the game saves a loss when a ranked match loads and takes it back at the end, and a restart would leave one behind.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
