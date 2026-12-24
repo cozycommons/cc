@@ -46,7 +46,7 @@ export default function MouseSetting({ mouse, change, keep }) {
       </div>
       <p id="cod-mouse-note" aria-live="polite">
         {problem ? PROBLEMS[problem] : (
-          `${onlyHere ? 'Your account could not be reached, so this is saved in this browser only.' : 'Used in every shooter here and saved to your account.'}${turn ? ` A full turn takes ${turn} cm.` : ''}`
+          `${onlyHere ? 'Your account could not be reached, so this is saved in this browser only.' : 'Saved to your account, for every game that shows this setting.'}${turn ? ` A full turn takes ${turn} cm.` : ''}`
         )}
       </p>
     </div>
