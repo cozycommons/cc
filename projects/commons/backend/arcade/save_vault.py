@@ -48,6 +48,7 @@ DAILY_SAVES = 300
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
 HISTORY_SHOWN = 100
 USED_EVERY = timedelta(minutes=5)
+NOT_NULL_VIOLATION = "23502"
 
 
 class VaultMissing(Exception):
@@ -214,6 +215,9 @@ class SaveVault:
             raise VaultMissing
         return rows[0]
 
+    def account_live(self, user_id: str) -> bool:
+        return self._call("arcade_account_live", {"p_user_id": user_id})
+
     def heads(self, user_id: str, games: list[dict]) -> dict[int, dict]:
         """Each game's current save, by game id."""
         ids = [game["head_save_id"] for game in games if game["head_save_id"]]
@@ -224,26 +228,34 @@ class SaveVault:
     def push(self, user_id: str, game_id: int, kind: str, file_name: str, data: bytes, source: str, **play) -> dict:
         """`play` is what a browser says about its save: `based_on`, `chosen` and `launched_at`."""
         about = describe(data) if kind == "save" else {"content_sha256": hashlib.sha256(data).hexdigest()}
-        blob = str(uuid4())
-        key = self._key(user_id, blob)
-        uploaded = not (kind == "save" and self._has_save(user_id, game_id, about["content_sha256"]))
-        if uploaded:
-            self._upload(key, data)
-        try:
-            result = self._call("arcade_vault_push", {
-                "p_user_id": user_id, "p_game_id": game_id,
-                "p_save": {"kind": kind, "file_name": file_name, "blob": blob, "bytes": len(data), "source": source,
-                           "file_sha256": hashlib.sha256(data).hexdigest(), **about, **play},
+        sent = {"kind": kind, "file_name": file_name, "bytes": len(data), "source": source,
+                "file_sha256": hashlib.sha256(data).hexdigest(), **about, **play}
+
+        def record(blob: str | None) -> dict:
+            return self._call("arcade_vault_push", {
+                "p_user_id": user_id, "p_game_id": game_id, "p_save": {**sent, "blob": blob},
                 "p_daily_limit": DAILY_SAVES, "p_total_bytes": MAX_TOTAL_BYTES, "p_max_states": MAX_STATES_PER_GAME,
             })
-        except (VaultMissing, VaultFull):
-            if uploaded:
-                self._drop(key)
-            raise
-        if uploaded and not result["stored"]:
-            self._drop(key)
-        if result["stored"] and not uploaded:
+
+        result = None
+        if kind == "save" and self._has_save(user_id, game_id, about["content_sha256"]):
+            try:
+                # Without a file the database refuses a new row, so one never exists before its file does.
+                result = record(None)
+            except APIError as error:
+                if error.code != NOT_NULL_VIOLATION:
+                    raise
+        if result is None:
+            blob = str(uuid4())
+            key = self._key(user_id, blob)
             self._upload(key, data)
+            try:
+                result = record(blob)
+            except (VaultMissing, VaultFull):
+                self._drop(key)
+                raise
+            if not result["stored"]:
+                self._drop(key)
         if result["dropped_blobs"]:
             self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
         return result

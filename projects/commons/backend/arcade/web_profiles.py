@@ -123,9 +123,9 @@ def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
             "started_at": exp - LAUNCH_TICKET_TTL_SECONDS if started_at is None else started_at}
 
 
-def renew_launch_ticket(claims: dict[str, Any]) -> dict[str, Any] | None:
-    """A fresh ticket for the same launch, until a week after the launch itself."""
-    left = claims["started_at"] + LAUNCH_RENEWABLE_SECONDS - int(time.time())
+def renew_launch_ticket(claims: dict[str, Any], until: int) -> dict[str, Any] | None:
+    """A fresh ticket for the same launch, until a week after the launch itself and never past ``until``."""
+    left = min(claims["started_at"] + LAUNCH_RENEWABLE_SECONDS, until) - int(time.time())
     if left < 60:
         return None
     return issue_launch_ticket(claims["user_id"], claims["game"], claims["digest"],

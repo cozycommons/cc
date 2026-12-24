@@ -1,4 +1,5 @@
--- Playing vault games in the browser: Nintendo DS games, and saves that say which save they were played on from.
+-- Playing vault games in the browser: Nintendo DS games, saves that say which save they were played on from, and a check
+-- that the account is still there.
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
 
@@ -25,6 +26,8 @@ ALTER TABLE public.arcade_vault_saves
 -- A browser autosave replaces the one it was played on from, if the same page made that in the last 10 minutes, so an
 -- autosaving game adds a few saves an hour. Saves with a Generation 3 counter are all kept, because the player made each one. The browser can use two
 -- thirds of the daily limit, so a phone can always push.
+-- A full vault makes room from its fullest day of one game, newest save first, so junk pushed after real saves goes before
+-- them. The current save and the one being added never go.
 CREATE OR REPLACE FUNCTION public.arcade_vault_push(p_user_id uuid, p_game_id bigint, p_save jsonb, p_daily_limit integer,
  p_total_bytes bigint, p_max_states integer) RETURNS jsonb
  LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
@@ -83,7 +86,7 @@ BEGIN
    WHERE s.user_id = p_user_id AND s.kind = 'save' AND s.id IS DISTINCT FROM g.head_save_id
     AND s.id IS DISTINCT FROM autosave.id
   ), running AS (
-   SELECT r.id, r.bytes, sum(r.bytes) OVER (ORDER BY r.crowd DESC, r.id) AS freed FROM ranked r
+   SELECT r.id, r.bytes, sum(r.bytes) OVER (ORDER BY r.crowd DESC, r.id DESC) AS freed FROM ranked r
   ), gone AS (
    DELETE FROM public.arcade_vault_saves s USING running r
    WHERE s.id = r.id AND r.freed - r.bytes < used - p_total_bytes RETURNING s.blob, s.bytes
@@ -94,8 +97,8 @@ BEGIN
  IF sent.kind = 'state' THEN
   IF kept.id IS NOT NULL THEN
    old_blob := kept.blob;
-   UPDATE public.arcade_vault_saves s SET blob = sent.blob, content_sha256 = sent.content_sha256, bytes = sent.bytes,
-    source = sent.source, created_at = clock_timestamp() WHERE s.id = kept.id RETURNING * INTO kept;
+   UPDATE public.arcade_vault_saves s SET blob = sent.blob, content_sha256 = sent.content_sha256,
+    file_sha256 = sent.file_sha256, bytes = sent.bytes, source = sent.source, created_at = clock_timestamp() WHERE s.id = kept.id RETURNING * INTO kept;
    RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', true, 'current', false, 'head_at', game.head_at,
                              'dropped_blobs', array[old_blob]);
   END IF;
@@ -130,6 +133,16 @@ BEGIN
                            'head_at', game.head_at, 'dropped_blobs', dropped);
 END $$;
 
+-- The browser player has no Commons session to check, and the Auth API client drops `banned_until`.
+CREATE FUNCTION public.arcade_account_live(p_user_id uuid) RETURNS boolean
+ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+ RETURN EXISTS (SELECT FROM auth.users u WHERE u.id = p_user_id AND u.is_anonymous IS NOT TRUE AND u.deleted_at IS NULL
+  AND (u.banned_until IS NULL OR u.banned_until <= now()));
+END $$;
+REVOKE ALL ON FUNCTION public.arcade_account_live(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.arcade_account_live(uuid) TO service_role;
+
 ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0117_readiness;
 CREATE FUNCTION public.arcade_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
@@ -141,7 +154,10 @@ BEGIN
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid='public.arcade_vault_games'::regclass
       AND conname='arcade_vault_games_platform_check' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%nds%')
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid='public.arcade_vault_saves'::regclass
-      AND conname='arcade_vault_saves_source_check' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%play%') THEN
+      AND conname='arcade_vault_saves_source_check' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%play%')
+  OR NOT pg_catalog.has_function_privilege('service_role','public.arcade_account_live(uuid)','EXECUTE')
+  OR pg_catalog.has_function_privilege('anon','public.arcade_account_live(uuid)','EXECUTE')
+  OR pg_catalog.has_function_privilege('authenticated','public.arcade_account_live(uuid)','EXECUTE') THEN
   RAISE EXCEPTION 'Arcade browser play schema contract changed';
  END IF;
  RETURN true;

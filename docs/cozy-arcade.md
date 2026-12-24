@@ -1150,8 +1150,10 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops one that is not current: the oldest from the fullest
-  day, so a flood from a stolen password pushes out its own saves first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops the newest one that is not current from the
+  fullest day of one game. A flood from a stolen password then drops its own saves before older ones, even from the same day.
+  A long day in a full vault keeps its first saves, the current one and the one before it. A flood spread over many games can
+  still reach a real day that is fuller than each of its own, newest save first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 
@@ -1159,9 +1161,10 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
 
 The `handheld` web bundle plays Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS games. The Saves page shows Play
 only while the installed package has it. It opens like every web bundle, with two more values:
-`#fridge_api=...&vault_api=/arcade/w/{ticket}/arcade/handheld/vault&game=<vault game id>`. The launch ticket is the only
-credential, because the player host strips `Authorization`. Another game's ticket, a share code, a guest token or an expired
-ticket gets 401.
+`#fridge_api=...&vault_api=/arcade/w/{ticket}/arcade/handheld/vault&game=<vault game id>`. Every request needs the launch
+ticket in the path and the launch's `#profile=` token in an `X-Profile-Token` header, both for `handheld` and the same
+player. Anything else gets 401, so a logged or copied `vault_api` address opens nothing by itself. The player host strips
+`Authorization` but not this header. `fridge_api` still needs only the ticket, as for every web bundle.
 
 | Request under `vault_api` | Answer |
 | --- | --- |
@@ -1181,8 +1184,15 @@ ticket gets 401.
   minutes, so steady play adds at most 6 saves an hour. Saves with a Generation 3 counter are all kept, and a save from
   a phone, the Saves page or another launch is never replaced. The browser can use 200 of the 300 daily saves, so a phone can
   always push. More than 20 pushes a minute get 429.
-- **Tickets** last 24 hours. A page left open longer calls `/renew` before that, for up to 7 days after the launch, which is as
-  long as its profile token lasts. After that the save waits on the device until the player opens the game from Arcade again.
+- **Tickets** last 24 hours. A page left open longer calls `/renew` before that, for up to 7 days after the launch. A
+  new ticket never outlasts the profile token. After that the save waits on the device until the player opens the game from Arcade again.
+- **Removed members:** `/renew` first checks that the account exists and is not banned. If it cannot check, it answers 503.
+  Deleting an account deletes its games and saves from the database at once, so an open page finds nothing, but the files
+  stay in Storage. A banned member's open page can still read and save until its ticket ends, at most 24 hours. Signing out
+  does not end a launch, which can renew for its 7 days. Phones are separate: a device password works until the device is
+  removed or the account is deleted, also after a ban. Files already on a device stay there.
+- **Rollback:** once a player has a Nintendo DS game, an API from before 0118 fails on their whole list, so fix problems by
+  rolling forward.
 
 Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
 download and upload `.sav` files on the page.

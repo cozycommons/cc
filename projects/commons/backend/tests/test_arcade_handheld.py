@@ -3,6 +3,7 @@ import hashlib
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from arcade import guest, handheld, save_vault, vault_routes, web_profiles
 from arcade.routes import router
-from arcade.web_profiles import issue_launch_ticket, verify_launch_ticket
+from arcade.web_profiles import issue_launch_ticket, issue_profile_token, verify_launch_ticket
 from tests.test_arcade_db import players
 from tests.test_arcade_gen3_save import gen3
 from tests.test_arcade_vault import API, CARTRIDGE, ROM, real_database, send, storage_links, world
@@ -27,9 +28,13 @@ def base(ticket):
     return f"/arcade/w/{ticket}/arcade/handheld/vault"
 
 
+def profile(user_id, game="handheld"):
+    return {"X-Profile-Token": issue_profile_token(user_id, game)["token"]}
+
+
 class Page:
     def __init__(self, app, user_id, **launch):
-        self.http = TestClient(app, base_url=PLAYER)
+        self.http = TestClient(app, base_url=PLAYER, headers=profile(user_id))
         self.api = base(issue_launch_ticket(user_id, "handheld", DIGEST, **launch)["ticket"])
 
     def get(self, path, **values):
@@ -70,7 +75,7 @@ def age(world, minutes):
 REQUESTS = [("GET", "/games"), ("GET", "/games/1/rom"), ("GET", "/games/1/save"), ("PUT", "/games/1/save?based_on=0"), ("POST", "/renew")]
 
 
-def test_only_a_live_handheld_ticket_works():
+def test_only_a_live_handheld_launch_works():
     app = FastAPI()
     app.state.mcp_supabase = None
     app.include_router(router, prefix="/arcade")
@@ -78,19 +83,28 @@ def test_only_a_live_handheld_ticket_works():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(web_profiles.time, "time", lambda: time.time_ns() / 1e9 - 90000)
         expired = issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"]
+        patch.setattr(web_profiles.time, "time", lambda: time.time_ns() / 1e9 - 8 * 86400)
+        old_profile = profile("u-1")
     bad = [expired, issue_launch_ticket("u-1", "halo-ce", DIGEST)["ticket"], guest.launch("handheld", DIGEST)["token"],
            web_profiles.issue_profile_token("u-1", "handheld")["token"], good[:-1] + ("A" if good[-1] != "A" else "B"), "abcdEFGH1234_-xy"]
     http = TestClient(app)
     for ticket in bad:
         for method, path in REQUESTS:
-            reply = http.request(method, base(ticket) + path, content=b"x" if method == "PUT" else None)
+            reply = http.request(method, base(ticket) + path, content=b"x" if method == "PUT" else None, headers=profile("u-1"))
             assert reply.status_code == 401, (ticket[:4], path)
             assert ticket not in reply.text
+    signed = profile("u-1")["X-Profile-Token"]
+    for headers in ({}, {"X-Profile-Token": ""}, {"X-Profile-Token": good}, {"X-Profile-Token": signed[:-2]}, {"Authorization": f"Bearer {signed}"},
+                    old_profile, profile("u-2"), profile("u-1", "halo-ce")):
+        for method, path in REQUESTS:
+            reply = http.request(method, base(good) + path, content=b"x" if method == "PUT" else None, headers=headers)
+            assert reply.status_code == 401, (headers, path)
+            assert good not in reply.text and signed not in reply.text
     for method, path in REQUESTS:
         assert http.request(method, f"/arcade/s/abcdEFGH1234_-xy/arcade/handheld/vault{path}").status_code in (404, 405)
 
 
-def test_every_route_checks_the_ticket():
+def test_every_route_checks_the_launch():
     assert len(handheld.router.routes) == len(REQUESTS)
     for route in handheld.router.routes:
         assert handheld.launch in [needed.call for needed in route.dependant.dependencies], route.path
@@ -268,11 +282,29 @@ def test_a_browser_flood_is_slowed_and_never_pushes_out_real_history(world, page
     head = save
     for count in range(12):
         head, _ = page.saved(rom, gen3(100 + count, trainer_id=666), head)
-    assert [save["save_count"] for save in history(world)] == [111, 110, 109, 3, 2, 1] and len(world.files) == 6
+    assert [save["save_count"] for save in history(world)] == [111, 110, 100, 3, 2, 1] and len(world.files) == 6
     monkeypatch.setattr(handheld, "pushes", handheld.PushRate())
     monkeypatch.setattr(handheld, "PUSHES_PER_MINUTE", 2)
     replies = [page.push(rom, gen3(111, trainer_id=666), head) for _ in range(3)]
     assert [reply.status_code for reply in replies] == [200, 200, 429] and 0 < int(replies[2].headers["retry-after"]) <= 61
+
+
+@real_database
+@pytest.mark.parametrize("chosen", [False, True])
+def test_a_flood_on_the_day_of_real_saves_leaves_them(world, page, monkeypatch, chosen):
+    rom = world.rom
+    first = world.phone.push(rom, b"real 1").json()["id"]
+    second = world.phone.push(rom, b"real 2").json()["id"]
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 60)
+    head, _ = page.saved(rom, b"junk 0", second, chosen=True)
+    for count in range(15):
+        junk, current = page.saved(rom, b"junk %d" % (10 + count), head if chosen else 0, chosen=chosen)
+        assert current is chosen
+        head = junk if chosen else head
+    kept = [save["id"] for save in history(world)]
+    assert kept[-2:] == [second, first] and head in kept and len(kept) == len(world.files) == 9
+    assert page.saved(rom, b"real 3", head, chosen=True)[1] is True and world.phone.pull(rom) == b"real 3"
+    assert [save["id"] for save in history(world)][-2:] == [second, first]
 
 
 @real_database
@@ -395,12 +427,59 @@ def test_an_old_counted_save_has_no_file_hash_when_it_is_unknown(world, page):
     assert page.games()[0]["save"]["sha256"] == hashlib.sha256(gen3(6)).hexdigest()
 
 
-def test_a_ticket_renews_for_a_week_after_the_launch(monkeypatch):
+@real_database
+@pytest.mark.parametrize("change", ["DELETE FROM auth.users", "UPDATE auth.users SET banned_until = now() + interval '1 day'",
+                                    "UPDATE auth.users SET deleted_at = now()", "UPDATE auth.users SET is_anonymous = true"])
+def test_a_removed_member_cannot_renew(world, page, change):
+    page.saved(world.rom, b"mine", 0)
+    renewed = page.http.post(f"{page.api}/renew")
+    assert renewed.status_code == 200 and page.http.get(renewed.json()["vault_api"] + "/games").status_code == 200
+    world.sql(f"{change} WHERE id = '{world.alice}'")
+    assert page.http.post(f"{page.api}/renew").status_code == 401
+    if change.startswith("DELETE"):
+        assert page.get(f"/games/{world.rom}/save").status_code == 404
+    elif "banned_until" in change:
+        world.sql(f"UPDATE auth.users SET banned_until = now() - interval '1 day' WHERE id = '{world.alice}'")
+        assert page.http.post(f"{page.api}/renew").status_code == 200
+
+
+def test_an_account_check_that_fails_can_be_tried_again(monkeypatch):
+    def down(*_):
+        raise httpx.ConnectError("down")
     app = FastAPI()
+    app.state.mcp_supabase = None
     app.include_router(router, prefix="/arcade")
-    http = TestClient(app, base_url=API)
+    monkeypatch.setattr(save_vault.SaveVault, "account_live", down)
+    reply = Page(app, "u-1").http.post(base(issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"]) + "/renew")
+    assert reply.status_code == 503 and reply.headers["retry-after"] == "5"
+
+
+@real_database
+def test_the_profile_token_is_not_logged(world, page, storage_links, caplog):
+    token = page.http.headers["x-profile-token"]
+    with caplog.at_level(logging.DEBUG):
+        page.saved(world.rom, b"mine", 0)
+        assert page.games() and page.get(f"/games/{world.rom}/rom").status_code == page.http.post(f"{page.api}/renew").status_code == 200
+        assert page.http.get(page.api + "/games", headers={"X-Profile-Token": token + "x"}).status_code == 401
+    assert caplog.text and token not in caplog.text
+
+
+def test_a_ticket_renews_for_a_week_after_the_launch_and_never_outlives_its_profile_token(monkeypatch):
+    app = FastAPI()
+    app.state.mcp_supabase = None
+    app.include_router(router, prefix="/arcade")
+    monkeypatch.setattr(save_vault.SaveVault, "account_live", lambda *_: True)
     now = [time.time()]
     monkeypatch.setattr(web_profiles.time, "time", lambda: now[0])
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(now[0], tz)
+    monkeypatch.setattr(web_profiles.jwt.api_jwt, "datetime", Clock)
+    http = TestClient(app, base_url=API, headers=profile("u-1"))
+    sooner = verify_launch_ticket(issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"])
+    assert web_profiles.renew_launch_ticket(sooner, int(now[0]) + 600)["expires_at"] == int(now[0]) + 600
     first = issue_launch_ticket("u-1", "handheld", DIGEST)
     started, api, expires_at = now[0], base(first["ticket"]), first["expires_at"]
     for _ in range(7):
@@ -413,5 +492,6 @@ def test_a_ticket_renews_for_a_week_after_the_launch(monkeypatch):
         api, expires_at = renewed["vault_api"], renewed["expires_at"]
     now[0] = started + 7 * 86400 - 30
     assert http.post(f"{api}/renew").status_code == 401
+    assert web_profiles.verify_profile_token(http.headers["x-profile-token"], expected_game="handheld")
     now[0] = started + 7 * 86400 + 1
     assert http.post(f"{api}/renew").status_code == 401

@@ -1,4 +1,5 @@
-"""The save vault for the browser emulator. Its page has no Commons sign-in, so the launch ticket in the address names the player."""
+"""The save vault for the browser emulator. Its page has no Commons sign-in, so each request carries both parts of its launch:
+the ticket in the address, and the profile token in a header, where it stays out of logs and copied links."""
 from __future__ import annotations
 
 import threading
@@ -7,6 +8,7 @@ from collections import deque
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 from storage3.utils import StorageException
 
@@ -27,7 +29,7 @@ from .vault_routes import (
     vault,
 )
 from .vault_routes import HEADERS as VAULT_HEADERS
-from .web_profiles import renew_launch_ticket, verify_launch_ticket
+from .web_profiles import renew_launch_ticket, verify_launch_ticket, verify_profile_token
 
 GAME = "handheld"
 HEADERS = {**VAULT_HEADERS, "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
@@ -39,11 +41,16 @@ READ_TRIES = 3
 router = APIRouter(prefix=f"/w/{{ticket}}/arcade/{GAME}/vault")
 
 
-def launch(ticket: str) -> dict:
+def signed_out() -> HTTPException:
+    return HTTPException(401, "Open the game again from Cozy Arcade", headers=HEADERS)
+
+
+def launch(ticket: str, request: Request) -> dict:
     claims = verify_launch_ticket(ticket)
-    if claims is None or claims["game"] != GAME:
-        raise HTTPException(401, "Open the game again from Cozy Arcade", headers=HEADERS)
-    return claims
+    profile = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=GAME)
+    if claims is None or claims["game"] != GAME or profile is None or profile["user_id"] != claims["user_id"]:
+        raise signed_out()
+    return {**claims, "profile_expires_at": profile["expires_at"]}
 
 
 class PushRate:
@@ -139,10 +146,14 @@ async def handheld_push(game_id: int, request: Request, based_on: int = Query(ge
 
 
 @router.post("/renew")
-def handheld_renew(claims: dict = Depends(launch)):
+def handheld_renew(request: Request, claims: dict = Depends(launch)):
     """A page left open for days asks for a new address before this one stops working."""
-    renewed = renew_launch_ticket(claims)
+    try:
+        live = vault(request).account_live(claims["user_id"])
+    except (APIError, httpx.HTTPError):
+        raise HTTPException(503, "Your account could not be checked right now", headers=BUSY) from None
+    renewed = renew_launch_ticket(claims, claims["profile_expires_at"]) if live else None
     if renewed is None:
-        raise HTTPException(401, "Open the game again from Cozy Arcade", headers=HEADERS)
+        raise signed_out()
     base = f"/arcade/w/{renewed['ticket']}/arcade/{GAME}"
     return reply({"vault_api": f"{base}/vault", "fridge_api": f"{base}/fridge", "expires_at": renewed["expires_at"]})
