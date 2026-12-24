@@ -21,6 +21,7 @@ function sharedImport(importer) {
 const loadDiceApp = sharedImport(() => import('./dice/App.jsx'));
 const loadTripsApp = sharedImport(() => import('./trips/TripsApp.jsx'));
 const loadFloorPlannerApp = sharedImport(() => import('./floor-planner/App.jsx'));
+const loadSmartHomeApp = sharedImport(() => import('./smart-home/SmartHomeApp.jsx'));
 const loadCoachApp = sharedImport(() => import('./coach/CoachApp.jsx'));
 const loadArcade = sharedImport(() => import('./arcade/Arcade.jsx'));
 const loadHaloLobby = sharedImport(() => import('./arcade/HaloLobby.jsx'));
@@ -44,6 +45,7 @@ const Crowdset = lazyWithRecovery(() => import('./crowdset/Crowdset.jsx'));
 const TripsApp = lazyWithRecovery(loadTripsApp);
 const Fantasy = lazyWithRecovery(() => import('./fantasy/Fantasy.jsx'));
 const FloorPlannerApp = lazyWithRecovery(loadFloorPlannerApp);
+const SmartHomeApp = lazyWithRecovery(loadSmartHomeApp);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
@@ -130,6 +132,7 @@ export default function App() {
           <Route path="/" element={<React.Suspense fallback={null}><CozyWabiLanding /></React.Suspense>} />
           <Route path="/trips/*" element={<React.Suspense fallback={<TripsSplash />}><PreloadedSupabaseRoute load={loadTripsApp}><TripsApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/floor-planner/*" element={<React.Suspense fallback={<p>Opening Floor Planner…</p>}><PreloadedSupabaseRoute load={loadFloorPlannerApp}><FloorPlannerApp /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/smart-home/*" element={<React.Suspense fallback={<p>Opening Smart Home…</p>}><PreloadedSupabaseRoute load={loadSmartHomeApp}><SmartHomeApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/connect" element={<React.Suspense fallback={<p>Loading…</p>}><Connect /></React.Suspense>} />
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
           <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />

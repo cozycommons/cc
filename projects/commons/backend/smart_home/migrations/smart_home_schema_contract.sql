@@ -1,0 +1,50 @@
+-- Cozy Home schema contract attestation.
+do $$
+declare
+  object_name text;
+  column_spec text;
+begin
+  foreach object_name in array array['smart_home_profiles', 'smart_home_snapshots'] loop
+    if to_regclass('public.' || object_name) is null then
+      raise exception 'Home schema contract: missing table public.%', object_name;
+    end if;
+    if not exists (
+      select 1 from pg_catalog.pg_class
+      where oid = to_regclass('public.' || object_name) and relrowsecurity
+    ) then
+      raise exception 'Home schema contract: RLS disabled on public.%', object_name;
+    end if;
+    if pg_catalog.has_any_column_privilege('anon', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
+        or pg_catalog.has_any_column_privilege('authenticated', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES') then
+      raise exception 'Home schema contract: unsafe browser access to public.%', object_name;
+    end if;
+  end loop;
+
+  foreach column_spec in array array[
+    'smart_home_profiles.id',
+    'smart_home_profiles.owner_user_id',
+    'smart_home_profiles.name',
+    'smart_home_profiles.layout',
+    'smart_home_profiles.device_pins',
+    'smart_home_profiles.ingest_token_hash',
+    'smart_home_profiles.ingest_token_prefix',
+    'smart_home_snapshots.id',
+    'smart_home_snapshots.home_id',
+    'smart_home_snapshots.source_mode',
+    'smart_home_snapshots.captured_at',
+    'smart_home_snapshots.summary',
+    'smart_home_snapshots.devices',
+    'smart_home_snapshots.history',
+    'smart_home_snapshots.events',
+    'smart_home_snapshots.received_at'
+  ] loop
+    perform from information_schema.columns
+      where table_schema = 'public'
+        and table_name = split_part(column_spec, '.', 1)
+        and column_name = split_part(column_spec, '.', 2);
+    if not found then
+      raise exception 'Home schema contract: missing column %', column_spec;
+    end if;
+  end loop;
+end
+$$;
