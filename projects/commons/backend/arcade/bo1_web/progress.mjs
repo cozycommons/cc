@@ -245,6 +245,8 @@ export function rankOf(bytes) {
 
 const TOTALS = { won: WINS, lost: LOSSES, drawn: TIES, finished: COMPLETED, xp: XP, prestige: PRESTIGE };
 
+export const finishedAnother = (before, after) => Boolean(before && after) && gain(before, after, COMPLETED) > 0;
+
 export const saveTotals = (bytes) => (!bytes ? 'unreadable' : Object.entries(TOTALS).map(([name, bit]) => `${name} ${get(bytes, bit, 32)}`).join(' '));
 
 const gain = (kept, next, bit) => get(next, bit, 32) - get(kept, bit, 32);

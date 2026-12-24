@@ -1,5 +1,5 @@
-import { mapName, modeName, readBoard } from './board.mjs';
-import { asSave, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
+import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
+import { asSave, finishedAnother, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const PROGRESS_FILE = 'save/progress.bin';
@@ -8,6 +8,8 @@ const NOT_SAVED = 'This session is not being saved. Your last good save is safe,
 const STEP_MS = 250;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
+// The host sends about 20 updates a second, also while the final scores are up.
+const HOST_GONE_STEPS = 8;
 const RETRY_CHECKS = 3;
 const NEXT_MATCH_CHECKS = 10;
 const UPLOAD_CHECKS = 10;
@@ -501,10 +503,24 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       if (resting && ended === result && to === latest) after.show(from, to, { seen, saved });
     });
   };
+  let ending = null;
+  // Without this the game waits for a host who has left a finished match, and then says the connection was lost.
+  const leftFinished = () => {
+    if (!ending) return false;
+    if (ending.left) return game._rex_bo1_client_state() < CONNECTING;
+    const heard = lastUpdate(game);
+    ending.quiet = heard && heard === ending.heard ? ending.quiet + 1 : 0;
+    ending.heard = heard;
+    if (ending.quiet >= HOST_GONE_STEPS) {
+      ending.left = true;
+      run('disconnect');
+    }
+    return false;
+  };
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) await sleep(STEP_MS);
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
@@ -529,8 +545,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       }
       drawn = frames();
       if (state >= IN_MATCH) seen = readBoard(game) || seen;
+      if (match.kind === 'join' && finishedAnother(before, latest)) ending ??= { heard: 0, quiet: 0 };
       continue;
     }
+    ending = null;
     if (playing && !resting) {
       resting = true;
       report();

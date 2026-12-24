@@ -2,7 +2,7 @@ import { heapOf, memory } from './guest.mjs';
 
 // Addresses in Black Ops 1 multiplayer, title update 11 (default_mp.xex).
 const CLIENT_GAME = 0x82964ea0;
-const CLIENT = { current: 40, newest: 44 };
+const CLIENT = { heardAt: 36, current: 40, newest: 44 };
 const SNAPSHOT = { count: 9980, seats: 124672, scores: { 1: 128660, 2: 128656 } };
 const SEAT = { size: 216, team: 4, name: 64, score: 176, kills: 180, assists: 184, deaths: 188, extra: 204 };
 const MAX_SEATS = 18;
@@ -30,6 +30,13 @@ const MAPS = {
 };
 
 export const mapName = (map) => MAPS[map] || '';
+
+// The host's clock in the newest update from it. It stands still once the host is gone. 0 outside a match.
+export function lastUpdate(game, heap = heapOf) {
+  const from = memory(game, heap);
+  const client = from?.pointer(CLIENT_GAME);
+  return client ? from.whole(client + CLIENT.heardAt) : 0;
+}
 
 // Everyone in the match and both team scores as the scoreboard has them, or null outside a match.
 export function readBoard(game, heap = heapOf) {

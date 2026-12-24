@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { afterMatch, createAfterPanel } from '../../../backend/arcade/bo1_web/after.mjs';
-import { readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
+import { lastUpdate, readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
 import { matchReport, readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
@@ -80,9 +80,12 @@ describe('Black Ops after the match', () => {
     const [client, snapshot] = [0x82970000, 0x82980000];
     const game = { _rex_bo1_guest_ptr: (address) => address - base };
     expect(readBoard(game, () => bytes)).toBeNull();
+    expect(lastUpdate(game, () => bytes)).toBe(0);
     whole(0x82964ea0, client);
     view.setUint32(0x82964ea0 - base, client);
     whole(client, 1);
+    whole(client + 36, 91500);
+    expect(lastUpdate(game, () => bytes)).toBe(91500);
     view.setUint32(client + 40 - base, snapshot);
     whole(snapshot + 9980, 2);
     [['Woods', [0, 1], [700, 7, 1, 3, 0, 7, 3, 2, 1]], ['Matt', [1, 2], [400, 4, 2, 5, 0, 4, 5, 0, 9]]].forEach(([name, head, numbers], i) => {
