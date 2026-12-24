@@ -803,6 +803,24 @@ def test_mw2_lists_and_streams_fridge_files_by_library_path(monkeypatch, tmp_pat
     assert ctx.player.get(f"{base}/file/zone/other.ff").status_code == 404
 
 
+def test_handheld_game_lists_only_the_owners_own_game_files(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    ticket = issue_launch_ticket(ctx.owner_id, "pokemon-gen1", ctx.env.digest)["ticket"]
+    names = ["red.gb", "yellow.gbc", "firered.gba", "explore-3d.pack"]
+    ctx.fridge.add_library(
+        ctx.owner_id, "pokemon-gen1", "arcade",
+        [(name, name.encode(), "application/octet-stream") for name in [*names, "notes.txt", "setup.exe"]],
+        hot=True,
+    )
+    ctx.fridge.add_library(str(uuid4()), "pokemon-gen1", "arcade", [("blue.gb", b"nope", "application/octet-stream")])
+    base = f"/arcade/w/{ticket}/arcade/pokemon-gen1/fridge"
+
+    assert {item["path"] for item in ctx.player.get(f"{base}/files").json()["files"]} == set(names)
+    assert ctx.player.get(f"{base}/file/firered.gba").content == b"firered.gba"
+    assert ctx.player.get(f"{base}/file/setup.exe").status_code == 404
+    assert ctx.player.get(f"{base}/file/blue.gb").status_code == 404
+
+
 def test_fridge_files_refuse_a_ticket_for_another_game_and_the_api_host(monkeypatch, tmp_path):
     ctx = _setup_fridge_env(monkeypatch, tmp_path)
     ctx.fridge.add_library(ctx.owner_id, "mw2", "arcade", [("zone/common_mp.ff", b"FF", "application/octet-stream")])

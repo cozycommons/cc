@@ -24,7 +24,7 @@ export function isClassic(game) {
 }
 
 export function isXbox(game) {
-  return game?.kind === 'web_bundle' && !isKids(game) && game?.group !== 'Classic Games';
+  return game?.kind === 'web_bundle' && !isKids(game) && !['Classic Games', 'Handheld Games'].includes(game?.group);
 }
 
 export const GAME_INFO = {
@@ -107,6 +107,12 @@ export const GAME_INFO = {
     summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
   },
+  'pokemon-gen1': {
+    genre: 'Handheld · Adventure', by: 'Your own game files', site: 'Gen 1 Recompilation Project', year: 2026,
+    input: 'Touch or keyboard',
+    summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
+    controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
+  },
 };
 
 export function rendererOf(game) {
@@ -165,6 +171,7 @@ const KIDS_ART = ['bath-time', 'peekaboo-meadow', 'snack-time', 'bedtime'];
 
 function inputOf(game) {
   if (game.id === 'rstris' || MODES[game.id]) return 'Touch';
+  if (GAME_INFO[game.id]?.input) return GAME_INFO[game.id].input;
   if (game.coop) return '2 player co-op';
   if (game.id.startsWith('boxhead-')) return 'Keyboard or gamepad';
   return Object.values(GAME_INFO[game.id]?.controls || {}).every(keys => /^(Click|Hover)/.test(keys)) ? 'Mouse or touch' : 'Keyboard & mouse';
@@ -174,7 +181,7 @@ function playCard(game, line) {
   const info = GAME_INFO[game.id];
   return {
     id: game.id, title: game.title, game, to: gameLink(game.id), about: gameLink(game.id), autoplay: true, action: 'Play',
-    tag: inputOf(game), line: line || (info ? `${info.genre} · ${info.year}` : MODES[game.id]?.[0] || game.group || 'Puzzle'),
+    tag: inputOf(game), line: line || (info ? info.input ? info.genre : `${info.genre} · ${info.year}` : MODES[game.id]?.[0] || game.group || 'Puzzle'),
   };
 }
 
