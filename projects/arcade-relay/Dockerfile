@@ -1,8 +1,7 @@
 # Multi-stage static Go build for Cozy Arcade WebTransport + WebSocket relay.
-# Follows docs/vps-resource-defaults.md: stripped binary in FROM scratch (~12 MB image, 0 MiB idle scale-to-zero).
-FROM golang:1.23-alpine AS builder
+# Follows docs/vps-resource-defaults.md: stripped binary in FROM scratch (~8 MB image, 0 MiB idle scale-to-zero).
+FROM golang:1.26-alpine AS builder
 WORKDIR /src
-RUN apk add --no-cache ca-certificates
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./

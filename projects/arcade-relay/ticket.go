@@ -11,13 +11,15 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
 	TicketPrefix        = "wt2."
 	TicketKeyDomain     = "cozy-arcade-wt-relay-v2"
 	MaxTicketFutureTTL  = 24 * time.Hour
-	MaxTicketLength     = 640
+	MaxTicketLength     = 700
+	MaxNameBytes        = 64
 	ProfilePeer16       = "peer16"
 	ProfileIPv412       = "ipv4_12"
 	IPv4SubnetPrefixU32 = uint32(10<<24 | 36<<16 | 0<<8)
@@ -27,7 +29,7 @@ const (
 
 var (
 	roomCodeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{3,31}$`)
-	ticketRE   = regexp.MustCompile(`^wt2\.[A-Za-z0-9_-]{16,560}\.[A-Za-z0-9_-]{22}$`)
+	ticketRE   = regexp.MustCompile(`^wt2\.[A-Za-z0-9_-]{16,620}\.[A-Za-z0-9_-]{22}$`)
 
 	ErrInvalidTicket = errors.New("invalid relay ticket")
 )
@@ -35,6 +37,7 @@ var (
 type TicketClaims struct {
 	Room       string `json:"r"`
 	UserID     string `json:"u"`
+	IssuedAt   int64  `json:"i"`
 	ExpiresAt  int64  `json:"e"`
 	Profile    string `json:"p"`
 	SeatID     uint16 `json:"id"`
@@ -81,7 +84,11 @@ func (v *TicketVerifier) sign(payload string) string {
 }
 
 func (v *TicketVerifier) Issue(claims TicketClaims) (string, error) {
-	if err := validateClaims(claims, v.now()); err != nil {
+	now := v.now()
+	if claims.IssuedAt == 0 {
+		claims.IssuedAt = now.Unix()
+	}
+	if err := validateClaims(claims, now); err != nil {
 		return "", err
 	}
 	raw, err := json.Marshal(claims)
@@ -131,11 +138,14 @@ func validateClaims(c TicketClaims, now time.Time) error {
 	if c.UserID == "" || len(c.UserID) > 64 {
 		return ErrInvalidTicket
 	}
-	if len(c.Name) > 64 {
+	if len(c.Name) > MaxNameBytes || !utf8.ValidString(c.Name) {
 		return ErrInvalidTicket
 	}
 	nowUnix := now.Unix()
-	if c.ExpiresAt < nowUnix || c.ExpiresAt > nowUnix+int64(MaxTicketFutureTTL.Seconds()) {
+	if c.IssuedAt <= 0 || c.IssuedAt > nowUnix+60 {
+		return ErrInvalidTicket
+	}
+	if c.ExpiresAt < nowUnix || c.ExpiresAt > nowUnix+int64(MaxTicketFutureTTL.Seconds()) || c.ExpiresAt < c.IssuedAt {
 		return ErrInvalidTicket
 	}
 	if c.MaxPlayers < 1 || c.MaxPlayers > MaxPeersPerRoom {

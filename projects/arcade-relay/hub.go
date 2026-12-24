@@ -4,47 +4,61 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	MaxRooms                = 64
-	MaxPeersPerRoom         = 18
-	Peer16HeaderBytes       = 2
-	Peer16MaxPayloadBytes   = 1200
-	IPv412HeaderBytes       = 12
-	IPv412MaxPayloadBytes   = 4096
-	MaxControlFrameBytes    = 4096
-	DefaultQueueCap         = 128
-	DefaultRatePerSec       = 500.0
-	DefaultRateBurst        = 1000.0
-	DefaultMaxRateDrops     = 2000
-	DefaultHelloTimeout     = 5 * time.Second
-	DefaultIdleTimeout      = 60 * time.Second
-	HostPeerID              = uint16(0)
+	MaxRooms                   = 64
+	MaxPeersPerRoom            = 18
+	Peer16HeaderBytes          = 2
+	Peer16MaxPayloadBytes      = 1200
+	IPv412HeaderBytes          = 12
+	IPv412MaxPayloadBytes      = 4096
+	MaxControlFrameBytes       = 4096
+	DefaultQueueCap            = 128
+	DefaultControlQueueCap     = 64
+	DefaultRatePerSec          = 500.0
+	DefaultRateBurst           = 1000.0
+	DefaultMaxRateDrops        = 2000
+	DefaultControlRatePerSec   = 20.0
+	DefaultControlRateBurst    = 40.0
+	DefaultMaxControlRateDrops = 100
+	DefaultHelloTimeout        = 5 * time.Second
+	DefaultIdleTimeout         = 60 * time.Second
+	RevocationRetention        = MaxTicketFutureTTL + 5*time.Minute
+	HostPeerID                 = uint16(0)
 )
 
 type RelayLimits struct {
-	MaxRooms         int
-	MaxPeersPerRoom  int
-	QueueCap         int
-	RatePerSec       float64
-	RateBurst        float64
-	MaxRateDrops     int
-	HelloTimeout     time.Duration
-	IdleTimeout      time.Duration
+	MaxRooms            int
+	MaxPeersPerRoom     int
+	QueueCap            int
+	ControlQueueCap     int
+	RatePerSec          float64
+	RateBurst           float64
+	MaxRateDrops        int
+	ControlRatePerSec   float64
+	ControlRateBurst    float64
+	MaxControlRateDrops int
+	HelloTimeout        time.Duration
+	IdleTimeout         time.Duration
 }
 
 func DefaultLimits() RelayLimits {
 	return RelayLimits{
-		MaxRooms:        MaxRooms,
-		MaxPeersPerRoom: MaxPeersPerRoom,
-		QueueCap:        DefaultQueueCap,
-		RatePerSec:      DefaultRatePerSec,
-		RateBurst:       DefaultRateBurst,
-		MaxRateDrops:    DefaultMaxRateDrops,
-		HelloTimeout:    DefaultHelloTimeout,
-		IdleTimeout:     DefaultIdleTimeout,
+		MaxRooms:            MaxRooms,
+		MaxPeersPerRoom:     MaxPeersPerRoom,
+		QueueCap:            DefaultQueueCap,
+		ControlQueueCap:     DefaultControlQueueCap,
+		RatePerSec:          DefaultRatePerSec,
+		RateBurst:           DefaultRateBurst,
+		MaxRateDrops:        DefaultMaxRateDrops,
+		ControlRatePerSec:   DefaultControlRatePerSec,
+		ControlRateBurst:    DefaultControlRateBurst,
+		MaxControlRateDrops: DefaultMaxControlRateDrops,
+		HelloTimeout:        DefaultHelloTimeout,
+		IdleTimeout:         DefaultIdleTimeout,
 	}
 }
 
@@ -60,24 +74,32 @@ type Peer struct {
 	IPBytes   [4]byte
 	IPText    string
 
-	mu            sync.Mutex
-	closed        bool
-	closeSig      CloseSignal
-	warnedPeer    bool
-	tokens        float64
-	lastRefill    time.Time
-	rateDrops     int
-	dropped       int
-	controlQueue  [][]byte
-	datagramQueue [][]byte
-	notifyCh      chan struct{}
-	closeCh       chan struct{}
-	limits        RelayLimits
+	lastActivity atomic.Int64
+
+	mu             sync.Mutex
+	closed         bool
+	closeSig       CloseSignal
+	warnedPeer     bool
+	tokens         float64
+	lastRefill     time.Time
+	rateDrops      int
+	ctrlTokens     float64
+	lastCtrlRefill time.Time
+	ctrlRateDrops  int
+	dropped        int
+	controlQueue   [][]byte
+	datagramQueue  [][]byte
+	notifyCh       chan struct{}
+	closeCh        chan struct{}
+	limits         RelayLimits
 }
 
 func NewPeer(claims TicketClaims, transport string, limits RelayLimits) *Peer {
 	if limits.QueueCap <= 0 {
 		limits.QueueCap = DefaultQueueCap
+	}
+	if limits.ControlQueueCap <= 0 {
+		limits.ControlQueueCap = DefaultControlQueueCap
 	}
 	if limits.RatePerSec <= 0 {
 		limits.RatePerSec = DefaultRatePerSec
@@ -88,21 +110,42 @@ func NewPeer(claims TicketClaims, transport string, limits RelayLimits) *Peer {
 	if limits.MaxRateDrops <= 0 {
 		limits.MaxRateDrops = DefaultMaxRateDrops
 	}
-	p := &Peer{
-		Claims:     claims,
-		Transport:  transport,
-		tokens:     limits.RateBurst,
-		lastRefill: time.Now(),
-		notifyCh:   make(chan struct{}, 1),
-		closeCh:    make(chan struct{}),
-		limits:     limits,
+	if limits.ControlRatePerSec <= 0 {
+		limits.ControlRatePerSec = DefaultControlRatePerSec
 	}
+	if limits.ControlRateBurst <= 0 {
+		limits.ControlRateBurst = DefaultControlRateBurst
+	}
+	if limits.MaxControlRateDrops <= 0 {
+		limits.MaxControlRateDrops = DefaultMaxControlRateDrops
+	}
+	now := time.Now()
+	p := &Peer{
+		Claims:         claims,
+		Transport:      transport,
+		tokens:         limits.RateBurst,
+		lastRefill:     now,
+		ctrlTokens:     limits.ControlRateBurst,
+		lastCtrlRefill: now,
+		notifyCh:       make(chan struct{}, 1),
+		closeCh:        make(chan struct{}),
+		limits:         limits,
+	}
+	p.lastActivity.Store(now.UnixNano())
 	if claims.Profile == ProfileIPv412 {
 		p.IP = claims.IPv4()
 		p.IPBytes = claims.IPv4Bytes()
 		p.IPText = claims.IPv4Text()
 	}
 	return p
+}
+
+func (p *Peer) Touch() {
+	p.lastActivity.Store(time.Now().UnixNano())
+}
+
+func (p *Peer) LastActivity() time.Time {
+	return time.Unix(0, p.lastActivity.Load())
 }
 
 func (p *Peer) AllowDatagram(now time.Time) (allowed bool, kick bool) {
@@ -125,6 +168,26 @@ func (p *Peer) AllowDatagram(now time.Time) (allowed bool, kick bool) {
 	return false, p.rateDrops > p.limits.MaxRateDrops
 }
 
+func (p *Peer) AllowControl(now time.Time) (allowed bool, kick bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	elapsed := now.Sub(p.lastCtrlRefill).Seconds()
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	p.lastCtrlRefill = now
+	p.ctrlTokens += elapsed * p.limits.ControlRatePerSec
+	if p.ctrlTokens > p.limits.ControlRateBurst {
+		p.ctrlTokens = p.limits.ControlRateBurst
+	}
+	if p.ctrlTokens >= 1.0 {
+		p.ctrlTokens -= 1.0
+		return true, false
+	}
+	p.ctrlRateDrops++
+	return false, p.ctrlRateDrops > p.limits.MaxControlRateDrops
+}
+
 func (p *Peer) EnqueueControl(msg any) {
 	raw, err := json.Marshal(msg)
 	if err != nil {
@@ -133,6 +196,15 @@ func (p *Peer) EnqueueControl(msg any) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
+		return
+	}
+	if len(p.controlQueue) >= p.limits.ControlQueueCap {
+		p.closed = true
+		p.closeSig = CloseSignal{Code: 4429, Reason: "control queue overflow"}
+		p.datagramQueue = nil
+		close(p.closeCh)
+		p.mu.Unlock()
+		p.signal()
 		return
 	}
 	p.controlQueue = append(p.controlQueue, raw)
@@ -212,12 +284,21 @@ type roomState struct {
 	byIP       map[uint32]*Peer
 }
 
+type kickRecord struct {
+	atUnix  int64
+	expires time.Time
+}
+
 type Hub struct {
-	mu        sync.RWMutex
-	limits    RelayLimits
-	rooms     map[string]*roomState
-	total     int
-	lastEmpty time.Time
+	mu          sync.RWMutex
+	limits      RelayLimits
+	rooms       map[string]*roomState
+	closedRooms map[string]time.Time
+	bannedUsers map[string]map[string]time.Time
+	kickedUsers map[string]map[string]kickRecord
+	total       int
+	lastEmpty   time.Time
+	now         func() time.Time
 }
 
 func NewHub(limits RelayLimits) *Hub {
@@ -227,10 +308,46 @@ func NewHub(limits RelayLimits) *Hub {
 	if limits.MaxPeersPerRoom <= 0 {
 		limits.MaxPeersPerRoom = MaxPeersPerRoom
 	}
+	if limits.ControlQueueCap <= 0 {
+		limits.ControlQueueCap = DefaultControlQueueCap
+	}
+	now := time.Now
 	return &Hub{
-		limits:    limits,
-		rooms:     make(map[string]*roomState),
-		lastEmpty: time.Now(),
+		limits:      limits,
+		rooms:       make(map[string]*roomState),
+		closedRooms: make(map[string]time.Time),
+		bannedUsers: make(map[string]map[string]time.Time),
+		kickedUsers: make(map[string]map[string]kickRecord),
+		lastEmpty:   now(),
+		now:         now,
+	}
+}
+
+func (h *Hub) pruneRevocationsLocked(now time.Time) {
+	for code, exp := range h.closedRooms {
+		if now.After(exp) {
+			delete(h.closedRooms, code)
+		}
+	}
+	for code, users := range h.bannedUsers {
+		for uid, exp := range users {
+			if now.After(exp) {
+				delete(users, uid)
+			}
+		}
+		if len(users) == 0 {
+			delete(h.bannedUsers, code)
+		}
+	}
+	for code, users := range h.kickedUsers {
+		for uid, rec := range users {
+			if now.After(rec.expires) {
+				delete(users, uid)
+			}
+		}
+		if len(users) == 0 {
+			delete(h.kickedUsers, code)
+		}
 	}
 }
 
@@ -240,9 +357,45 @@ func (h *Hub) Stats() (rooms int, peers int, idleSince time.Time) {
 	return len(h.rooms), h.total, h.lastEmpty
 }
 
+func (h *Hub) RoomPeerUserIDs(code string) []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	room := h.rooms[code]
+	if room == nil {
+		return []string{}
+	}
+	ids := make([]string, 0, len(room.byUser))
+	for uid := range room.byUser {
+		ids = append(ids, uid)
+	}
+	return ids
+}
+
 func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string) {
 	c := peer.Claims
+	now := h.now()
 	h.mu.Lock()
+	h.pruneRevocationsLocked(now)
+
+	// Sticky closed-room tombstones prevent old tickets from reopening a closed room.
+	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
+		h.mu.Unlock()
+		return false, 4410, "room is closed"
+	}
+	// Sticky bans block all tickets for this user in this room.
+	if bans := h.bannedUsers[c.Room]; bans != nil {
+		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
+			h.mu.Unlock()
+			return false, 4403, "banned from room"
+		}
+	}
+	// Sticky kicks reject any ticket issued at or before the kick timestamp.
+	if kicks := h.kickedUsers[c.Room]; kicks != nil {
+		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.expires) && c.IssuedAt <= rec.atUnix {
+			h.mu.Unlock()
+			return false, 4403, "removed from room"
+		}
+	}
 
 	room := h.rooms[c.Room]
 	if room == nil {
@@ -262,6 +415,18 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 	} else if room.profile != c.Profile {
 		h.mu.Unlock()
 		return false, 4409, "room profile mismatch"
+	}
+
+	// Refuse seat/IP collisions with a different user so an active player can never be silently shadowed.
+	if holder := room.bySeat[c.SeatID]; holder != nil && holder.Claims.UserID != c.UserID {
+		h.mu.Unlock()
+		return false, 4409, "seat already in use"
+	}
+	if room.profile == ProfileIPv412 {
+		if holder := room.byIP[peer.IP]; holder != nil && holder.Claims.UserID != c.UserID {
+			h.mu.Unlock()
+			return false, 4409, "seat already in use"
+		}
 	}
 
 	var replaced *Peer
@@ -297,7 +462,6 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 	}
 	h.total++
 
-	// Snapshot peer list for hello + broadcast notifications outside the lock.
 	otherPeers := make([]*Peer, 0, len(room.byUser))
 	peerInfos := make([]map[string]any, 0, len(room.byUser))
 	for _, other := range room.byUser {
@@ -343,7 +507,6 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 			other.EnqueueControl(joined)
 		}
 	} else {
-		// Exact handshake format expected by BO1 rex::system::cozy::Endpoint::OnText / ParseHelloIp.
 		peer.EnqueueControl(map[string]any{
 			"type":      "hello",
 			"ip":        peer.IPText,
@@ -382,7 +545,7 @@ func (h *Hub) Unregister(peer *Peer) {
 	h.total--
 	if h.total <= 0 {
 		h.total = 0
-		h.lastEmpty = time.Now()
+		h.lastEmpty = h.now()
 	}
 	var remaining []*Peer
 	if len(room.byUser) == 0 {
@@ -404,7 +567,8 @@ func (h *Hub) Unregister(peer *Peer) {
 }
 
 func (h *Hub) RouteDatagram(sender *Peer, data []byte) {
-	allowed, kick := sender.AllowDatagram(time.Now())
+	sender.Touch()
+	allowed, kick := sender.AllowDatagram(h.now())
 	if !allowed {
 		if kick {
 			sender.Close(4429, "rate limit exceeded")
@@ -510,8 +674,16 @@ func (h *Hub) routeIPv412(sender *Peer, data []byte) {
 }
 
 func (h *Hub) HandleControl(sender *Peer, raw []byte) {
+	sender.Touch()
 	if len(raw) > MaxControlFrameBytes {
 		sender.Close(4400, "control frame too large")
+		return
+	}
+	allowed, kick := sender.AllowControl(h.now())
+	if !allowed {
+		if kick {
+			sender.Close(4429, "control rate limit exceeded")
+		}
 		return
 	}
 	var msg map[string]any
@@ -530,11 +702,6 @@ func (h *Hub) HandleControl(sender *Peer, raw []byte) {
 	switch kind {
 	case "ping":
 		sender.EnqueueControl(map[string]any{"t": "pong"})
-	case "start":
-		if !sender.Claims.Host {
-			return
-		}
-		h.broadcastControl(sender.Claims.Room, map[string]any{"t": "start"}, nil)
 	default:
 		if len(kind) > 32 {
 			kind = kind[:32]
@@ -543,29 +710,31 @@ func (h *Hub) HandleControl(sender *Peer, raw []byte) {
 	}
 }
 
-func (h *Hub) broadcastControl(code string, msg any, skip *Peer) {
+func (h *Hub) BroadcastStart(code string, payload map[string]any) int {
 	h.mu.RLock()
 	room := h.rooms[code]
 	var peers []*Peer
 	if room != nil {
 		peers = make([]*Peer, 0, len(room.byUser))
 		for _, p := range room.byUser {
-			if p != skip {
-				peers = append(peers, p)
-			}
+			peers = append(peers, p)
 		}
 	}
 	h.mu.RUnlock()
 	for _, p := range peers {
-		p.EnqueueControl(msg)
+		p.EnqueueControl(payload)
 	}
+	return len(peers)
 }
 
 func (h *Hub) CloseRoom(code, reason string) int {
 	if reason == "" {
 		reason = "closed_by_host"
 	}
+	now := h.now()
 	h.mu.Lock()
+	h.pruneRevocationsLocked(now)
+	h.closedRooms[code] = now.Add(RevocationRetention)
 	room := h.rooms[code]
 	if room == nil {
 		h.mu.Unlock()
@@ -579,7 +748,7 @@ func (h *Hub) CloseRoom(code, reason string) int {
 	h.total -= len(peers)
 	if h.total <= 0 {
 		h.total = 0
-		h.lastEmpty = time.Now()
+		h.lastEmpty = now
 	}
 	profile := room.profile
 	h.mu.Unlock()
@@ -599,7 +768,23 @@ func (h *Hub) KickUser(code, userID, reason string) bool {
 	if reason == "" {
 		reason = "kicked"
 	}
+	now := h.now()
 	h.mu.Lock()
+	h.pruneRevocationsLocked(now)
+
+	// Always record revocation even if the user is currently disconnected so old tickets cannot rejoin.
+	if reason == "banned" {
+		if h.bannedUsers[code] == nil {
+			h.bannedUsers[code] = make(map[string]time.Time)
+		}
+		h.bannedUsers[code][userID] = now.Add(RevocationRetention)
+	} else {
+		if h.kickedUsers[code] == nil {
+			h.kickedUsers[code] = make(map[string]kickRecord)
+		}
+		h.kickedUsers[code][userID] = kickRecord{atUnix: now.Unix(), expires: now.Add(RevocationRetention)}
+	}
+
 	room := h.rooms[code]
 	if room == nil {
 		h.mu.Unlock()
@@ -620,7 +805,7 @@ func (h *Hub) KickUser(code, userID, reason string) bool {
 	h.total--
 	if h.total <= 0 {
 		h.total = 0
-		h.lastEmpty = time.Now()
+		h.lastEmpty = now
 	}
 	profile := room.profile
 	var remaining []*Peer

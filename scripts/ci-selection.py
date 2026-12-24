@@ -18,7 +18,7 @@ BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SINGLE_SHARD_LIMIT = 20
 FRONTEND_JOBS = ("frontend-tests", "arcade-pages")
-JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge")
+JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge", "arcade-relay")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 SHARED_BACKEND_INPUTS = {
@@ -83,6 +83,7 @@ def select(paths, test_files):
     clients = trips = mcp_providers = False
     chat = False
     fridge = False
+    arcade_relay = False
 
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
@@ -128,6 +129,8 @@ def select(paths, test_files):
                 courtside_backend = True
         elif path.startswith("projects/fridge/"):
             fridge = True
+        elif path.startswith("projects/arcade-relay/"):
+            arcade_relay = True
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):
@@ -233,13 +236,13 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
-                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
+                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
-            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = True
+            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
             cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
@@ -282,6 +285,7 @@ def select(paths, test_files):
         "clients": clients,
         "chat": chat,
         "fridge": fridge,
+        "arcade-relay": arcade_relay,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,

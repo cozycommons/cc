@@ -26,6 +26,7 @@ from .room_base import (
     env_int,
     room_store,
     wt_relay_descriptor,
+    wt_relay_notify_start,
 )
 from .store import Store
 
@@ -338,8 +339,10 @@ class OpenbfRoomHub(BaseRoomHub):
         room.status = "in_progress"
         room.match_seq += 1
         payload = self.serialize(room, viewer_user_id=user_id)
+        start_msg = {"t": "start", "match_seq": room.match_seq, "settings": payload["settings"]}
         if self.relay is not None:
-            self.relay.match_started(code, {"t": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
+            self.relay.match_started(code, start_msg)
+        wt_relay_notify_start(code, start_msg)
         return payload
 
     def relay_attach(self, code: str, user_id: str) -> RelaySeat | None:

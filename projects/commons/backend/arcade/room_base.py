@@ -8,9 +8,11 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
+from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import HTTPException
 from fastapi.requests import HTTPConnection
@@ -29,6 +31,15 @@ WT_RELAY_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 WT_TICKET_PREFIX = "wt2."
 WT_TICKET_KEY_DOMAIN = "cozy-arcade-wt-relay-v2"
 WT_PROFILES = frozenset({"peer16", "ipv4_12"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def truncate_utf8(text: str, max_bytes: int = 64) -> str:
+    """Truncate text to at most max_bytes valid UTF-8 bytes (matching Go len(name) <= 64)."""
+    raw = str(text).encode("utf-8")
+    if len(raw) <= max_bytes:
+        return str(text)
+    return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
 def wt_relay_base_url() -> str | None:
@@ -40,6 +51,78 @@ def wt_relay_base_url() -> str | None:
     if parts.scheme != "https" or not parts.netloc or not WT_RELAY_HOST_RE.fullmatch(parts.netloc):
         return None
     return raw
+
+
+def wt_relay_admin_config() -> tuple[str, str] | None:
+    """Return (loopback_url, bearer_secret) when the loopback Go relay admin bridge is configured."""
+    raw = os.environ.get("ARCADE_RELAY_ADMIN_URL", "").strip().rstrip("/")
+    secret = os.environ.get("ARCADE_RELAY_ADMIN_SECRET", "").strip()
+    if not raw or len(secret) < 16:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme != "http" or parts.hostname not in _LOOPBACK_HOSTS:
+        return None
+    return raw, secret
+
+
+def _wt_admin_post_async(path: str, payload: dict[str, Any]) -> None:
+    cfg = wt_relay_admin_config()
+    if cfg is None:
+        return
+    base, secret = cfg
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+    def _send() -> None:
+        req = UrlRequest(
+            f"{base}{path}",
+            data=body,
+            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=1.5):
+                pass
+        except Exception:
+            pass
+
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def wt_relay_notify_close(code: str, reason: str) -> None:
+    if ROOM_CODE_RE.fullmatch(code):
+        _wt_admin_post_async(f"/internal/rooms/{code}/close", {"reason": reason})
+
+
+def wt_relay_notify_kick(code: str, user_id: str, reason: str) -> None:
+    if ROOM_CODE_RE.fullmatch(code) and user_id:
+        _wt_admin_post_async(f"/internal/rooms/{code}/kick", {"user_id": user_id, "reason": reason})
+
+
+def wt_relay_notify_start(code: str, payload: dict[str, Any]) -> None:
+    if ROOM_CODE_RE.fullmatch(code):
+        _wt_admin_post_async(f"/internal/rooms/{code}/start", payload)
+
+
+def wt_relay_active_peers(code: str) -> set[str] | None:
+    """Query active user_ids on the loopback Go relay for a room (None when unconfigured or unreachable)."""
+    cfg = wt_relay_admin_config()
+    if cfg is None or not ROOM_CODE_RE.fullmatch(code):
+        return None
+    base, secret = cfg
+    req = UrlRequest(
+        f"{base}/internal/rooms/{code}/peers",
+        headers={"Authorization": f"Bearer {secret}"},
+        method="GET",
+    )
+    try:
+        with urlopen(req, timeout=0.5) as resp:
+            data = json.loads(resp.read(16384).decode("utf-8"))
+        user_ids = data.get("user_ids")
+        if isinstance(user_ids, list):
+            return {str(uid) for uid in user_ids if isinstance(uid, str)}
+    except Exception:
+        return None
+    return None
 
 
 def wt_relay_csp_origins() -> list[str]:
@@ -69,15 +152,17 @@ def issue_wt_relay_ticket(
     secret = os.environ.get("ARCADE_RELAY_TICKET_SECRET", "").strip()
     if len(secret) < 16 or profile not in WT_PROFILES or not ROOM_CODE_RE.fullmatch(code):
         return None
-    exp = int(time.time()) + max(60, min(24 * 3600, int(ttl_seconds)))
+    now_unix = int(time.time())
+    exp = now_unix + max(60, min(24 * 3600, int(ttl_seconds)))
     claims = {
         "r": code,
         "u": str(user_id)[:64],
+        "i": now_unix,
         "e": exp,
         "p": profile,
         "id": int(seat_id),
         "h": bool(is_host),
-        "n": str(name)[:64],
+        "n": truncate_utf8(name, 64),
         "m": max(1, min(18, int(max_players))),
     }
     raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
@@ -253,6 +338,30 @@ class BaseRoomHub:
         for code in list(self.rooms):
             room = self.rooms[code]
             host = room.members.get(room.host_user_id)
+            needs_wt_check = (
+                host is not None
+                and (
+                    not self._present(host, now, self.host_grace_s)
+                    or any(
+                        m.user_id != room.host_user_id and not self._present(m, now, self.member_stale_s)
+                        for m in room.members.values()
+                    )
+                    or (
+                        self.room_idle_ttl_s is not None
+                        and hasattr(room, "touched_at")
+                        and not any(m.relay_connected for m in room.members.values())
+                        and room.touched_at < now - self.room_idle_ttl_s
+                    )
+                )
+            )
+            if needs_wt_check:
+                live_wt = wt_relay_active_peers(code)
+                if live_wt:
+                    for uid in live_wt:
+                        m = room.members.get(uid)
+                        if m is not None:
+                            m.last_seen_at = now
+                    self._touch(room, now)
             if host is None or not self._present(host, now, self.host_grace_s):
                 self._close(room, "host_left")
                 continue
@@ -350,8 +459,10 @@ class BaseRoomHub:
         room.members.pop(member.user_id, None)
         if self.relay is not None:
             self.relay.member_removed(room.code, self._relay_member_key(member), reason)
+        wt_relay_notify_kick(room.code, member.user_id, reason)
 
     def _close(self, room: Any, reason: str) -> None:
         self.rooms.pop(room.code, None)
         if self.relay is not None:
             self.relay.room_closed(room.code, reason)
+        wt_relay_notify_close(room.code, reason)

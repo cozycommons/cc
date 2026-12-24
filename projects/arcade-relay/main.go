@@ -36,6 +36,17 @@ func envInt(key string, fallback int) int {
 	return n
 }
 
+func parseAllowedOrigins(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
 func main() {
 	addr := envOr("ARCADE_RELAY_ADDR", ":443")
 	certFile := envOr("ARCADE_RELAY_TLS_CERT", "")
@@ -44,11 +55,14 @@ func main() {
 	adminAddr := envOr("ARCADE_RELAY_ADMIN_ADDR", "")
 	adminSecret := envOr("ARCADE_RELAY_ADMIN_SECRET", "")
 	idleExitSec := envInt("ARCADE_RELAY_IDLE_EXIT_SECONDS", 0)
-	originsRaw := envOr("ARCADE_RELAY_ALLOWED_ORIGINS", "")
+	origins := parseAllowedOrigins(envOr("ARCADE_RELAY_ALLOWED_ORIGINS", ""))
 
 	verifier, err := NewTicketVerifier(ticketSecret)
 	if err != nil {
 		log.Fatalf("arcade-relay: %v", err)
+	}
+	if len(origins) == 0 {
+		log.Fatalf("arcade-relay: ARCADE_RELAY_ALLOWED_ORIGINS is required")
 	}
 	if certFile == "" || keyFile == "" {
 		log.Fatalf("arcade-relay: ARCADE_RELAY_TLS_CERT and ARCADE_RELAY_TLS_KEY are required")
@@ -58,10 +72,6 @@ func main() {
 		log.Fatalf("arcade-relay: load TLS cert: %v", err)
 	}
 
-	var origins []string
-	if originsRaw != "" {
-		origins = strings.Split(originsRaw, ",")
-	}
 	hub := NewHub(DefaultLimits())
 	relay := NewRelayServer(hub, verifier, origins, adminSecret)
 	handler := relay.Handler()
@@ -72,18 +82,21 @@ func main() {
 		NextProtos:   []string{http3.NextProtoH3, "http/1.1"},
 	}
 
-	wtServer := &webtransport.Server{
-		H3: http3.Server{
-			Addr:            addr,
-			Handler:         handler,
-			TLSConfig:       tlsCfg,
-			EnableDatagrams: true,
-			QUICConfig: &quic.Config{
-				EnableDatagrams: true,
-				MaxIdleTimeout:  DefaultIdleTimeout,
-				KeepAlivePeriod: 15 * time.Second,
-			},
+	h3Server := &http3.Server{
+		Addr:            addr,
+		Handler:         handler,
+		TLSConfig:       tlsCfg,
+		EnableDatagrams: true,
+		QUICConfig: &quic.Config{
+			EnableDatagrams:                  true,
+			EnableStreamResetPartialDelivery: true,
+			MaxIdleTimeout:                   DefaultIdleTimeout,
+			KeepAlivePeriod:                  15 * time.Second,
 		},
+	}
+	webtransport.ConfigureHTTP3Server(h3Server)
+	wtServer := &webtransport.Server{
+		H3:          h3Server,
 		CheckOrigin: relay.checkOrigin,
 	}
 	relay.wt = wtServer

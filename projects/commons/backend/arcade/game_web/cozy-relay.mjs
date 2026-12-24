@@ -6,6 +6,7 @@
 // fire-and-forget unidirectional WebTransport stream ([u16 BE len][frame]) without blocking datagrams.
 
 const DEFAULT_WT_TIMEOUT_MS = 1500;
+const DEFAULT_PING_INTERVAL_MS = 25000;
 const DEFAULT_MAX_DATAGRAM_BYTES = 1200;
 const MAX_SPILL_FRAME_BYTES = 12 + 4096;
 
@@ -26,10 +27,10 @@ function appendTicket(url, ticket) {
 export function createArcadeRelay({
   wtUrl = null,
   wsUrl = null,
-  fallbackWsUrl = null,
   ticket = '',
   profile = 'peer16',
   timeoutMs = DEFAULT_WT_TIMEOUT_MS,
+  pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
   onControl = () => {},
   onDatagram = () => {},
   onState = () => {},
@@ -43,6 +44,7 @@ export function createArcadeRelay({
   let wtCtrlWriter = null;
   let wtDgramWriter = null;
   let ws = null;
+  let pingTimer = null;
   let maxDatagramSize = DEFAULT_MAX_DATAGRAM_BYTES;
   let closed = false;
 
@@ -84,9 +86,27 @@ export function createArcadeRelay({
     }
   }
 
+  function stopPing() {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
+
+  function startPing() {
+    stopPing();
+    const ms = Number(pingIntervalMs);
+    if (!Number.isFinite(ms) || ms <= 0) return;
+    pingTimer = setInterval(() => {
+      if (closed || state !== 'open') return;
+      sendControl(profile === 'ipv4_12' ? { type: 'ping' } : { t: 'ping' });
+    }, ms);
+  }
+
   function safeClose(code, reason) {
     if (closed) return;
     closed = true;
+    stopPing();
     activeTransport = null;
     setState('closed', { code, reason });
     try {
@@ -348,13 +368,16 @@ export function createArcadeRelay({
   async function connect() {
     if (closed) return null;
     setState('connecting');
-    if (await tryWebTransport()) return 'wt';
-    if (closed) return null;
-    for (const candidate of [wsUrl, fallbackWsUrl]) {
-      if (!candidate) continue;
-      if (await tryWebSocketUrl(candidate)) return 'ws';
-      if (closed) return null;
+    if (await tryWebTransport()) {
+      startPing();
+      return 'wt';
     }
+    if (closed) return null;
+    if (wsUrl && (await tryWebSocketUrl(wsUrl))) {
+      startPing();
+      return 'ws';
+    }
+    if (closed) return null;
     safeClose(1006, 'all_transports_failed');
     return null;
   }

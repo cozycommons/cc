@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/binary"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -20,7 +22,10 @@ import (
 const (
 	// Max size of an oversized datagram spilled onto a unidirectional WebTransport stream.
 	maxUniSpillFrameBytes = IPv412HeaderBytes + IPv412MaxPayloadBytes
+	controlWriteTimeout   = 5 * time.Second
 )
+
+var errControlFrameTooLarge = errors.New("control line exceeds limit")
 
 type RelayServer struct {
 	hub            *Hub
@@ -46,13 +51,14 @@ func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string,
 	}
 }
 
+// checkOrigin fails closed for browser requests: non-empty Origin headers must match an explicit allowlist entry.
 func (s *RelayServer) checkOrigin(r *http.Request) bool {
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin == "" {
 		return true
 	}
 	if len(s.allowedOrigins) == 0 {
-		return true
+		return false
 	}
 	_, ok := s.allowedOrigins[origin]
 	return ok
@@ -101,35 +107,55 @@ func (s *RelayServer) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *RelayServer) handleAdminRooms(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
 	rest := strings.TrimPrefix(r.URL.Path, "/internal/rooms/")
 	code, action, ok := strings.Cut(rest, "/")
 	if !ok || !roomCodeRE.MatchString(code) {
 		http.NotFound(w, r)
 		return
 	}
-	var body struct {
-		UserID string `json:"user_id"`
-		Reason string `json:"reason"`
-	}
-	if r.Body != nil {
-		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
-	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+
+	if action == "peers" && r.Method == http.MethodGet {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "user_ids": s.hub.RoomPeerUserIDs(code)})
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	switch action {
 	case "close":
+		var body struct {
+			Reason string `json:"reason"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+		}
 		closed := s.hub.CloseRoom(code, body.Reason)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "closed_peers": closed})
 	case "kick":
+		var body struct {
+			UserID string `json:"user_id"`
+			Reason string `json:"reason"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+		}
 		if body.UserID == "" {
 			http.Error(w, "user_id required", http.StatusBadRequest)
 			return
 		}
 		kicked := s.hub.KickUser(code, body.UserID, body.Reason)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "kicked": kicked})
+	case "start":
+		var payload map[string]any
+		if r.Body == nil || json.NewDecoder(io.LimitReader(r.Body, MaxControlFrameBytes)).Decode(&payload) != nil || payload == nil {
+			http.Error(w, "start payload required", http.StatusBadRequest)
+			return
+		}
+		notified := s.hub.BroadcastStart(code, payload)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "notified": notified})
 	default:
 		http.NotFound(w, r)
 	}
@@ -156,9 +182,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var originPatterns []string
-	if len(s.allowedOrigins) == 0 {
-		originPatterns = []string{"*"}
-	} else {
+	if len(s.allowedOrigins) > 0 {
 		originPatterns = make([]string, 0, len(s.allowedOrigins))
 		for o := range s.allowedOrigins {
 			o = strings.TrimPrefix(o, "https://")
@@ -254,7 +278,7 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
-			wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			wctx, cancel := context.WithTimeout(ctx, controlWriteTimeout)
 			err := conn.Write(wctx, websocket.MessageText, msg)
 			cancel()
 			if err != nil {
@@ -263,7 +287,7 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 		}
 		if !closed {
 			for _, frame := range datagrams {
-				wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				wctx, cancel := context.WithTimeout(ctx, controlWriteTimeout)
 				err := conn.Write(wctx, websocket.MessageBinary, frame)
 				cancel()
 				if err != nil {
@@ -315,8 +339,8 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
-		// Never log r.URL.RawQuery (contains ticket if supplied in query).
-		log.Printf("arcade-relay: wt upgrade failed on %s: %v", r.URL.Path, err)
+		// Log only the validated static profile enum (never raw path/query/user input).
+		log.Printf("arcade-relay: wt upgrade failed (profile=%s): %v", profile, err)
 		return
 	}
 	go s.serveWTSession(sess, profile, code, preVerified)
@@ -326,7 +350,6 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	ctx, cancel := context.WithCancel(sess.Context())
 	defer cancel()
 
-	// Accept the client's control bidirectional stream within hello timeout.
 	helloCtx, helloCancel := context.WithTimeout(ctx, s.hub.limits.HelloTimeout)
 	ctrlStream, err := sess.AcceptStream(helloCtx)
 	helloCancel()
@@ -345,7 +368,11 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		line, err := readLineBounded(reader, MaxControlFrameBytes)
 		_ = ctrlStream.SetReadDeadline(time.Time{})
 		if err != nil {
-			_ = sess.CloseWithError(4401, "relay ticket required")
+			if errors.Is(err, errControlFrameTooLarge) {
+				_ = sess.CloseWithError(4413, "control frame too large")
+			} else {
+				_ = sess.CloseWithError(4401, "relay ticket required")
+			}
 			return
 		}
 		claims, err = s.verifyHelloPayload(line, profile, code)
@@ -377,25 +404,47 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	<-doneWrite
 }
 
+// readLineBounded stops reading immediately once limit+1 bytes have been read without a newline,
+// preventing unauthenticated peers from growing heap memory via newline-free streams.
 func readLineBounded(r *bufio.Reader, limit int) ([]byte, error) {
-	line, err := r.ReadBytes('\n')
-	if len(line) > limit {
-		return nil, errors.New("control line exceeds limit")
-	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
-	}
-	trimmed := strings.TrimSpace(string(line))
-	if trimmed == "" {
-		if errors.Is(err, io.EOF) {
-			return nil, io.EOF
+	var out []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(out)+len(chunk) > limit+1 {
+			return nil, errControlFrameTooLarge
 		}
-		return nil, errors.New("empty control line")
+		out = append(out, chunk...)
+		if errors.Is(err, bufio.ErrBufferFull) {
+			if len(out) > limit {
+				return nil, errControlFrameTooLarge
+			}
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		trimmed := bytes.TrimSpace(out)
+		if len(trimmed) > limit {
+			return nil, errControlFrameTooLarge
+		}
+		if len(trimmed) == 0 {
+			if errors.Is(err, io.EOF) {
+				return nil, io.EOF
+			}
+			return nil, errors.New("empty control line")
+		}
+		return trimmed, nil
 	}
-	return []byte(trimmed), nil
 }
 
 func (s *RelayServer) wtControlReadLoop(ctx context.Context, stream *webtransport.Stream, reader *bufio.Reader, peer *Peer) {
+	pollStep := s.hub.limits.IdleTimeout / 2
+	if pollStep <= 0 || pollStep > 2*time.Second {
+		pollStep = 2 * time.Second
+	}
+	if pollStep < 100*time.Millisecond {
+		pollStep = 100 * time.Millisecond
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -404,9 +453,20 @@ func (s *RelayServer) wtControlReadLoop(ctx context.Context, stream *webtranspor
 			return
 		default:
 		}
-		_ = stream.SetReadDeadline(time.Now().Add(s.hub.limits.IdleTimeout))
+		_ = stream.SetReadDeadline(time.Now().Add(pollStep))
 		line, err := readLineBounded(reader, MaxControlFrameBytes)
 		if err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				if time.Since(peer.LastActivity()) >= s.hub.limits.IdleTimeout {
+					peer.Close(4408, "idle")
+					return
+				}
+				continue
+			}
+			if errors.Is(err, errControlFrameTooLarge) {
+				peer.Close(4413, "control frame too large")
+			}
 			return
 		}
 		s.hub.HandleControl(peer, line)
@@ -432,6 +492,7 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 			return
 		}
 		go func(st *webtransport.ReceiveStream) {
+			_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 			var hdr [2]byte
 			if _, err := io.ReadFull(st, hdr[:]); err != nil {
 				return
@@ -455,6 +516,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
 			line := append(msg, '\n')
+			_ = ctrl.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 			if _, err := ctrl.Write(line); err != nil {
 				return
 			}
@@ -462,8 +524,6 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 		if !closed {
 			for _, frame := range datagrams {
 				if err := sess.SendDatagram(frame); err != nil {
-					// If frame exceeds QUIC path MTU (common for >1200 B BO1 frames),
-					// spill onto a fire-and-forget unidirectional stream with 2-byte BE length prefix.
 					if len(frame) <= maxUniSpillFrameBytes {
 						s.sendWTUniSpill(ctx, sess, frame)
 					}
@@ -494,6 +554,7 @@ func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Ses
 	if err != nil {
 		return
 	}
+	_ = st.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	var hdr [2]byte
 	binary.BigEndian.PutUint16(hdr[:], uint16(len(frame)))
 	_, _ = st.Write(hdr[:])
