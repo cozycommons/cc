@@ -54,7 +54,7 @@ export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
   return {
     skipped: () => skip,
     show(before, after, { seen = null, saved = false } = {}) {
-      const report = before && after ? matchReport(before, after) : null;
+      const report = before && after ? matchReport(before, after, gametype) : null;
       const { medals, ...view } = afterMatch(report, seen, gametype);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';
       panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });

@@ -493,7 +493,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       after.show(null, null, { seen, saved: NOT_SAVED });
       return;
     }
-    const facts = before && latest ? matchResult(before, latest) : null;
+    const facts = before && latest ? matchResult(before, latest, match.gametype) : null;
     const sending = facts && result?.end(facts);
     const [ended, from, to] = [result, before, latest];
     after.show(from, to, { seen, saved: sending ? undefined : false });

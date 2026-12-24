@@ -35,7 +35,7 @@ describe('Black Ops after the match', () => {
   });
 
   it('shows the full report in Free-for-All, which has no win or loss', () => {
-    const report = matchReport(before, load({ ...played, wins: 2 }));
+    const report = matchReport(before, load({ ...played, wins: 2 }), 'dm');
     expect(report).toMatchObject({ result: null, finished: true, streak: 6, weapon: { label: 'MP5K' } });
     expect(afterMatch(report, null, 'dm').highlights.map(({ label }) => label)).toEqual(['Score', 'Kills / deaths', 'Best streak', 'Headshots']);
   });

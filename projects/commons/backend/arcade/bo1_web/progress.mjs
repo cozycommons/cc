@@ -279,12 +279,14 @@ function nextUnlock(level) {
   return unlocks.length ? { level: at, labels: unlocks.filter((item) => item.level === at).map((item) => item.label) } : null;
 }
 
-export function matchReport(before, after) {
+export function matchReport(before, after, gametype = '') {
   const gained = (bit) => Math.max(0, get(after, bit, 32) - get(before, bit, 32));
   const [from, to] = [rankOf(before), rankOf(after)];
-  const result = (gained(WINS) && 'won') || (gained(TIES) && 'tied') || (gained(LOSSES) && 'lost') || null;
-  // Free-for-All has no win or loss, but counts as a completed match.
-  const finished = Boolean(result) || gained(COMPLETED) > 0;
+  const completed = gained(COMPLETED) > 0;
+  // The loss counts from the start of a match, so the save from before it can hold it already. Free-for-All has no result.
+  const result = gametype === 'dm' ? null
+    : (gained(WINS) && 'won') || (gained(TIES) && 'tied') || ((gained(LOSSES) || completed) && 'lost') || null;
+  const finished = Boolean(result) || completed;
   // The report only names a top weapon in wager matches, but the save counts kills for each one.
   const weapon = REPORT_WEAPONS.map(({ id, label }) => ({ label, kills: gained(itemBit(id) + ITEM_KILLS) })).reduce((a, b) => (b.kills > a.kills ? b : a));
   const nemesis = {
@@ -313,8 +315,8 @@ export function matchReport(before, after) {
 }
 
 // The arcade profile's format. Nothing for a match that ended before anyone scored.
-export function matchResult(before, after) {
-  const { result, finished, kills, deaths, streak, xp } = matchReport(before, after);
+export function matchResult(before, after, gametype) {
+  const { result, finished, kills, deaths, streak, xp } = matchReport(before, after, gametype);
   if (!finished && !kills && !deaths && !xp) return null;
   return { ...(result && { result: result === 'tied' ? 'draw' : result }), kills, deaths, extras: { streak, xp } };
 }
