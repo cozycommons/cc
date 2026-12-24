@@ -462,6 +462,24 @@ Keys reach the game only while its frame has keyboard focus. When the page
 itself takes focus during a run (a click on the side panel, say), a **Click to
 keep playing** notice covers the board until a click returns focus to the game.
 
+### Names
+
+A player has an arcade name and a real name.
+
+- **Arcade name:** `arcade_profiles.nickname`, 2 to 16 characters, changed on
+  `/arcade/profile` or in a game's Settings through `PUT /arcade/profile/name`.
+  One player can have each name. Case, spaces and punctuation do not make a
+  different one (`arcade_name_key`), and a name another member goes by on
+  Commons is refused with 409. Invisible letters and mixed Latin, Cyrillic and
+  Greek are refused with 400.
+- **Real name:** the Commons display name. It can repeat, so it is shown beside
+  the arcade name and never identifies a player.
+- Without an arcade name, `arcade_own_name` gives the real name, or the Commons
+  username when someone else has the same real name or uses it as their arcade
+  name. A username that is also someone's arcade name gets the first four
+  characters of the user id added. Game rooms, boards and profiles read names
+  through it. The Minecraft roster shows Minecraft names.
+
 ### Leaderboards
 
 `GET /arcade/leaderboards?scope=everyone|friends` (Commons bearer) ranks one row
@@ -469,8 +487,8 @@ per player from `arcade_standings`: Sprint's best 40-line time, Marathon's best
 score (with its level) and Battle's current rank and stars. Each board has the
 top 10 plus the caller's own row when it falls outside them; ties share a
 place. `friends` limits the board to the caller and everyone they have played
-in a room (`arcade_head_to_head`). Names are the Arcade nickname, else the
-Commons display name. `arcade_leaderboard` and `arcade_rivals` are
+in a room (`arcade_head_to_head`). Each row has the player's arcade name with
+their real name and `@username` beside it. `arcade_leaderboard` and `arcade_rivals` are
 service-role-only SQL functions. The Tetris Friends lobby shows a board per mode
 and the head-to-head list to signed-in players.
 
@@ -852,6 +870,10 @@ translate while you play. The page fetches the pack once per `shaderPackVersion`
 game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
 game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
 
+`pipeline-pack-bo1mp.bin.gz` and `pipeline-pack-bo1zm.bin.gz` sit beside them and list the draw setups a match uses. The
+engine prepares those while the match loads, so the first fight does not stop to build them. Publish both kinds together:
+a list only helps with the shaders it was recorded with.
+
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
 
@@ -895,23 +917,55 @@ can go once players have moved. `createCarry` is only for an engine that takes w
 
 ## Shared browser-game helpers (`game_web/`)
 
-Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
-zero-dependency helpers to every shooter:
+Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves shared
+zero-dependency runtime helpers to every shooter (all served on `/arcade/`, `/arcade/w/{ticket}/`, and `/arcade/s/{code}/`
+with `Cross-Origin-Resource-Policy: same-origin`):
 
 - `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
   `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
-  masked Safari `"Apple GPU"` / mid-range GPUs, and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end
-  discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
-  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (hitch-immune,
-  VSync-safe discrete-step DRS with exponential backoff), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port,
-  BSD-3-Clause; verify on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game),
-  `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
-- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with Safari-safe cached
-  fallback, tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock mouse
-  spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by default),
-  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
-- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
-  engine/worker-pushed frame deltas without fabricating missing metrics.
+  masked Safari `"Apple GPU"` / mid-range GPUs (and never downgrades unknown desktop NVIDIA/AMD/Radeon GPUs to
+  `performance` just because `dpr >= 2`), and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end discrete
+  GPUs and desktop architectures (`lovelace`, `ada`, `blackwell`, `hopper`, `ampere`, `turing`, `rdna`, `navi`) even when
+  WebGPU `adapter.info.description` is blank. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
+  `detectWebGlRenderer` (preferring `UNMASKED_RENDERER_WEBGL`), `observePhysicalSize` (`devicePixelContentBoxSize` with
+  Safari fallback), `createDrsController` (hitch-immune, VSync-safe discrete-step DRS with exponential backoff and a
+  two-failure ceiling cap cleared on `reset()`), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port, BSD-3-Clause; verify
+  on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game), `CAS_WGSL`, and
+  `createUpscaleBlit` / `createCasBlit`.
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` deduplicates concurrent `request()` calls, requests
+  `{ unadjustedMovement: true }` with Safari-safe cached fallback **only** on `NotSupportedError` (never retrying on
+  user/browser refusal), tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock
+  mouse spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by
+  default), patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
+- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
+  `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
+  to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+
+## Self-hosted games
+
+`ARCADE_EXTERNAL_GAMES_JSON` lists games that run on their own server. Opening
+one sends a signed ticket to its `sso_path` (`external_services.py`):
+
+- Key accounts on `sub`, the Commons user id. Nothing else in the ticket is
+  permanent.
+- `handle` is unique at the time of the ticket. `displayName` is the real name.
+- `username` is the account name the player's launches used before migration
+  0116, or `cozy_` and part of the user id for later players. It never changes,
+  so a server that keys accounts on it works until it is updated.
+- `legacyUsername` is the same value for a server that moves each account to its
+  `sub`, or empty when another player may have used that name. Before releasing
+  such a server, decide those by hand: list `arcade_profiles` rows with
+  `legacy_launch_shared`, and set it to false for the person whose account it is.
+
+`POST /arcade/external/{service_id}/members` returns the same four fields for
+everyone with a Commons profile, so a game can cast members as characters. The
+body is a `ticket` signed like the [Fridge request](cozy-fridge/TECH.md#hosted-game-servers)
+with the purpose `members`.
+
+With `avatar_path` set, a game shares its characters: the arcade profile, home
+card and leaderboards show `<url><avatar_path>/<key>.png`, where the key is the
+first 32 hex digits of HMAC-SHA256(secret, `avatar:<sub>`). A 404 falls back to
+the player's photo or tile.
 
 ## Match results and the player profile
 
@@ -1013,9 +1067,16 @@ Keep game names and game art out of the shared file.
 
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
-routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vault.sql` the tables.
+routes, `gen3_save.py` the save reader, and migrations `0115_dice_arcade_save_vault.sql` and
+`0117_dice_arcade_vault_roms.sql` the tables.
 
-- **Games:** the ROMs come from the player's own Cozy Fridge, never from a library shared with them. Publish `.gba`, `.gbc` or
+- **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
+  the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
+  because the proxy ends any request after 60 seconds, then `POST /arcade/vault/games` checks the sha256 and the cartridge
+  header. Limits are 32 MB a game, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
+  upload. Game files are in Storage for now, with Matthew's approval, because Fridge cannot take a browser upload yet. They
+  are not end-to-end encrypted, only the player can download them, and nothing shares them.
+- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc` or
   `.gb` files with `--app arcade --label roms` (or `roms-...`). A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
@@ -1030,8 +1091,8 @@ routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vau
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops the oldest one that is not current, from the game
-  with the most. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops one that is not current: the oldest from the fullest
+  day, so a flood from a stolen password pushes out its own saves first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 

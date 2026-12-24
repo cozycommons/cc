@@ -1,11 +1,14 @@
 """The save vault through its page API and Manic EMU's requests, with real PostgREST behind it."""
 import base64
+import hashlib
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from types import SimpleNamespace
+from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -41,7 +44,11 @@ class Files:
 
     def upload(self, key, data, file_options):
         assert key not in self.held and file_options == {"content-type": "application/gzip"}
-        self.held[key] = data
+        self.held[key] = data if isinstance(data, bytes) else data.read()
+
+    def create_signed_url(self, key, seconds):
+        assert seconds == 60
+        return {"signedURL": f"https://files.example.test/{key}"}
 
     def download(self, key):
         return self.held[key]
@@ -310,7 +317,7 @@ def test_saves_outlive_the_rom_and_a_fridge_outage(world, monkeypatch):
     monkeypatch.setattr(vault_routes, "own_fridge_files", lambda *_: [])
     assert phone.pull(rom) == gen3(5)
     assert phone.get("/roms").json()["items"] == []
-    assert world.http.get("/arcade/vault").json()["games"][0]["in_fridge"] is False
+    assert world.http.get("/arcade/vault").json()["games"][0]["available"] is False
 
     def down(*_):
         raise vault_routes.STORE_ERRORS[0]("down")
@@ -327,6 +334,128 @@ def test_a_save_uploaded_from_the_page_reaches_the_phone(world):
     assert reply.json()["current"] is True
     assert world.phone.pull(world.rom) == gen3(4)
     assert world.phone.get(f"/saves?rom_id={world.rom}").json()[0]["file_name"] == "Radical Red (v4.1).sav"
+
+
+CARTRIDGE = bytes(0xB2) + b"\x96" + os.urandom(3 * 1024 * 1024)
+
+
+def send(http, data, name="Added.gba", *, part=2 * 1024 * 1024, sha=None):
+    upload = str(uuid4())
+    for offset in range(0, len(data), part):
+        reply = http.put(f"/arcade/vault/uploads/{upload}?offset={offset}", content=data[offset:offset + part])
+        if reply.status_code != 200:
+            return reply
+    return http.post("/arcade/vault/games", json={"upload_id": upload, "name": name, "sha256": sha or hashlib.sha256(data).hexdigest()})
+
+
+@pytest.fixture
+def storage_links(world, monkeypatch):
+    def serve(request):
+        assert "authorization" not in request.headers
+        data = world.files.get(request.url.path[1:])
+        return httpx.Response(404) if data is None else httpx.Response(200, stream=httpx.ByteStream(data))
+    real = httpx.Client
+    monkeypatch.setattr(save_vault.httpx, "Client", lambda **options: real(transport=httpx.MockTransport(serve), **options))
+
+
+@real_database
+def test_a_game_added_on_the_page_reaches_the_phone_without_fridge(world, storage_links, monkeypatch):
+    http, phone = world.http, world.phone
+    game = send(http, CARTRIDGE).json()["id"]
+    assert send(http, CARTRIDGE, "Again.gba").json()["id"] == game and len(world.files) == 1
+    assert next(iter(world.files)).startswith(f"save-vault/{world.alice}/roms/")
+
+    def down(*_):
+        raise vault_routes.STORE_ERRORS[0]("down")
+    monkeypatch.setattr(vault_routes, "own_fridge_files", down)
+    assert [(rom["fs_name"], rom["fs_size_bytes"]) for rom in phone.get("/roms").json()["items"]] == [("Added.gba", len(CARTRIDGE))]
+    got = phone.get(f"/roms/{game}/content/Added.gba")
+    assert got.content == CARTRIDGE and got.headers["content-length"] == str(len(CARTRIDGE))
+    phone.push(game, gen3(5))
+    assert http.delete(f"/arcade/vault/games/{game}/rom").status_code == 200
+    assert http.delete(f"/arcade/vault/games/{game}/rom").status_code == 404
+    assert len(world.files) == 1 and phone.pull(game) == gen3(5)
+    entry = next(entry for entry in http.get("/arcade/vault").json()["games"] if entry["id"] == game)
+    assert entry["available"] is False and entry["uploaded"] is False
+    assert send(http, CARTRIDGE).json()["id"] == game
+
+
+@real_database
+def test_a_missing_game_file_is_an_error_without_its_link(world, storage_links):
+    game = send(world.http, CARTRIDGE).json()["id"]
+    world.files.clear()
+    reply = world.phone.get(f"/roms/{game}/content/Added.gba")
+    assert reply.status_code == 503 and "example.test" not in reply.text
+
+
+@real_database
+def test_a_flood_from_a_stolen_password_pushes_out_only_itself(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    for count in (1, 2, 3):
+        save = phone.push(rom, gen3(count)).json()["id"]
+        world.sql(f"UPDATE public.arcade_vault_saves SET created_at = now() - interval '{10 - count} days' WHERE id = {save}")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 6 * 131072)
+    for count in range(12):
+        assert phone.push(rom, gen3(100 + count, trainer_id=666)).status_code == 200
+    kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
+    assert kept == [111, 110, 109, 3, 2, 1]
+
+
+@real_database
+def test_only_whole_undamaged_games_are_kept(world, monkeypatch):
+    http = world.http
+    assert send(http, b"x" * 1000).status_code == 422
+    assert send(http, CARTRIDGE, "notes.txt").status_code == 422
+    assert send(http, CARTRIDGE, "Wrong.gb").status_code == 422
+    assert send(http, CARTRIDGE, sha="0" * 64).status_code == 422
+    assert send(http, CARTRIDGE, part=3 * 1024 * 1024).status_code == 413
+    monkeypatch.setattr(vault_routes, "MAX_ADDED_ROM_BYTES", 2 * 1024 * 1024)
+    assert send(http, CARTRIDGE).status_code == 413
+    assert world.files == {}
+    monkeypatch.undo()
+    monkeypatch.setattr(save_vault, "MAX_ROMS", 1)
+    assert send(http, CARTRIDGE).status_code == 201
+    assert send(http, CARTRIDGE + b"2").status_code == 507
+    assert len(world.files) == 1
+
+
+@real_database
+def test_another_player_cannot_touch_an_upload_or_a_game(world, storage_links):
+    http, upload = world.http, str(uuid4())
+    game = send(http, CARTRIDGE).json()["id"]
+    http.put(f"/arcade/vault/uploads/{upload}?offset=0", content=CARTRIDGE[:1000])
+    world.who.id = world.bob
+    bob = Phone(http, http.post("/arcade/vault/devices", json={"label": "Bob"}).json()["token"])
+    assert http.put(f"/arcade/vault/uploads/{upload}?offset=1000", content=b"x").status_code == 409
+    assert http.post("/arcade/vault/games", json={"upload_id": upload, "name": "a.gba", "sha256": "0" * 64}).status_code == 409
+    assert http.delete(f"/arcade/vault/games/{game}/rom").status_code == 404
+    assert bob.get(f"/roms/{game}/content/Added.gba").status_code == 404
+    assert send(http, CARTRIDGE).json()["id"] != game
+    world.who.id = world.alice
+    assert http.put(f"/arcade/vault/uploads/{upload}?offset=1000", content=b"x").json() == {"received": 1001}
+
+
+def test_a_part_can_be_sent_twice_but_never_skipped(monkeypatch):
+    uploads = vault_routes.Uploads()
+    assert uploads.add("a", "1", 0, b"abc") == 3
+    assert uploads.add("a", "1", 3, b"def") == 6
+    assert uploads.add("a", "1", 3, b"def") == 6
+    for offset in (2, 7):
+        with pytest.raises(vault_routes.HTTPException, match="409"):
+            uploads.add("a", "1", offset, b"x")
+    monkeypatch.setattr(vault_routes, "MAX_ROM_UPLOADS", 1)
+    with pytest.raises(vault_routes.HTTPException, match="503"):
+        uploads.add("b", "2", 0, b"x")
+    with uploads.finish("a", "1") as file:
+        assert file.read() == b"abcdef"
+        for blocked in (lambda: uploads.finish("a", "1").__enter__(), lambda: uploads.add("a", "9", 0, b"x")):
+            with pytest.raises(vault_routes.HTTPException, match="409|503"):
+                blocked()
+    with pytest.raises(vault_routes.HTTPException, match="409"):
+        uploads.finish("a", "1").__enter__()
+    assert uploads.add("b", "2", 0, b"x") == 1
+    monkeypatch.setattr(vault_routes, "UPLOAD_IDLE_SECONDS", -1)
+    assert uploads.add("c", "3", 0, b"x") == 1
 
 
 @real_database

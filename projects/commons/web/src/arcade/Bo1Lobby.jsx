@@ -23,6 +23,7 @@ import './cod-lobby.css';
 const MATCH_KEY = 'arcade.bo1.match';
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const WARM_WAIT_MS = 1500;
+const LEAVE_MS = 5000;
 
 const KEYS = [
   ['Move', 'W A S D'],
@@ -301,6 +302,7 @@ export default function Bo1Lobby({
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   usePageTitle('Black Ops');
@@ -350,6 +352,15 @@ export default function Bo1Lobby({
     }, MAP_SETTLE_MS);
     return () => clearTimeout(id);
   }, [fridgeReady, wantedMode, wantedMap, request]);
+
+  useEffect(() => {
+    if (!leaving) return undefined;
+    const id = setTimeout(() => {
+      setLeaving(false);
+      setLaunching(false);
+    }, LEAVE_MS);
+    return () => clearTimeout(id);
+  }, [leaving]);
 
   const loseRoom = useCallback((err) => {
     setRoom(null);
@@ -497,7 +508,7 @@ export default function Bo1Lobby({
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
       rememberGame('bo1');
       navigateTo(withMouse(target, 'bo1'));
-      setTimeout(() => setLaunching(false), 5000);
+      setLeaving(true);
     } catch (err) {
       setLaunching(false);
       if (room && ROOM_LOST.has(err.status)) loseRoom(err);

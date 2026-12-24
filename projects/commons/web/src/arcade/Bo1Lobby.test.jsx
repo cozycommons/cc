@@ -454,6 +454,22 @@ describe('Bo1Lobby', () => {
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('ws')).toContain('ticket=fresh');
   });
 
+  it('leaves no timer running when the page closes after Play', async () => {
+    signIn('u-host');
+    stubRooms(() => ({ ok: true, json: async () => makeRoom() }));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+    await screen.findByText('Mason');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+      cleanup();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers a new room with the same settings instead of launching into a closed one', async () => {
     signIn('u-host');
     let open = true;

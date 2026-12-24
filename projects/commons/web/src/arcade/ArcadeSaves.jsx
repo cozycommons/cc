@@ -12,6 +12,7 @@ import PortalLogo from './PortalLogo';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
 import {usePageTitle} from './codLobby.jsx';
+import {applyPatch} from './romPatch.js';
 import {ago} from './RunHistory';
 import {useArcadeSession} from './useArcadeSession.js';
 import './arcade.css';
@@ -19,6 +20,10 @@ import './arcade-profile.css';
 import './arcade-saves.css';
 
 const MAX_SAVE_BYTES = 1024 * 1024;
+const MAX_GAME_BYTES = 32 * 1024 * 1024;
+const MAX_GAMES = 10;
+const PART_BYTES = 2 * 1024 * 1024;
+const PART_TRIES = 4;
 const when = iso => ago(Date.parse(iso) / 1000, Date.now());
 const exact = iso => new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 
@@ -43,8 +48,30 @@ function useVaultRequest(supabase) {
     });
     if (response.ok) return response;
     const {detail} = await response.json().catch(() => ({}));
-    throw new Error(typeof detail === 'string' ? detail : 'That did not work. Try again.');
+    throw Object.assign(new Error(typeof detail === 'string' ? detail : 'That did not work. Try again.'), {refused: response.status < 500});
   }, [api, supabase]);
+}
+
+const stem = name => name.replace(/\.[^.]*$/, '');
+
+async function sendGame(request, name, game, onProgress) {
+  const upload = crypto.randomUUID();
+  for (let offset = 0; offset < game.length; offset += PART_BYTES) {
+    const body = game.subarray(offset, offset + PART_BYTES);
+    for (let tries = 1; ; tries += 1) {
+      try {
+        await request(`/uploads/${upload}?offset=${offset}`, {method: 'PUT', body});
+        break;
+      } catch (error) {
+        if (error.refused || tries === PART_TRIES) throw error;
+        await new Promise(resolve => {setTimeout(resolve, tries * 1000);});
+      }
+    }
+    onProgress(Math.min(1, (offset + body.length) / game.length));
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', game));
+  const sha256 = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
+  await request('/games', {method: 'POST', json: {upload_id: upload, name, sha256}});
 }
 
 function useAction() {
@@ -126,10 +153,73 @@ function History({game, request, reload}) {
     {error && <p role="alert">{error}</p>}
     <Field className="saves-upload">
       <FieldLabel>Upload a .sav file</FieldLabel>
-      <Input type="file" accept=".sav,.srm" disabled={busy} onChange={upload} />
+      <Input type="file" disabled={busy} onChange={upload} />
     </Field>
     <p role="status" aria-live="polite">{notice}</p>
+    {game.uploaded && <RemoveGame {...{game, request, reload}} />}
   </div>;
+}
+
+function RemoveGame({game, request, reload}) {
+  const [asking, setAsking] = useState(false);
+  const {busy, error, run} = useAction();
+  const remove = () => run(async () => {await request(`/games/${game.id}/rom`, {method: 'DELETE'}); await reload();});
+  return <div className="saves-actions" data-agent-confirm={asking || undefined}>
+    {asking ? <>
+      <span>Remove the game file from Cozy Commons? Your saves stay.</span>
+      <Button size="sm" variant="outline" disabled={busy} onClick={remove}>Remove game file</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
+    </> : <Button size="sm" variant="outline" aria-label={`Remove the game file for ${game.name}`} onClick={() => setAsking(true)}>Remove game file</Button>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function AddGame({count, request, reload}) {
+  const [files, setFiles] = useState({});
+  const [round, setRound] = useState(0);
+  const [progress, setProgress] = useState(null);
+  const [notice, setNotice] = useState('');
+  const {busy, error, run} = useAction();
+  const choose = key => event => {setNotice(''); setFiles({...files, [key]: event.target.files[0]});};
+  const add = event => {
+    event.preventDefault();
+    setNotice('');
+    run(async () => {
+      try {
+        const extension = files.game.name.match(/\.(gba|gbc|gb)$/i)?.[0].toLowerCase();
+        if (!extension) throw new Error('Choose a .gba, .gbc or .gb file. Unzip it first if it is in a zip file.');
+        if (files.game.size > MAX_GAME_BYTES || files.patch?.size > MAX_GAME_BYTES) throw new Error('Games can be up to 32 MB.');
+        let game = new Uint8Array(await files.game.arrayBuffer());
+        let checked = true;
+        if (files.patch) ({game, checked} = applyPatch(game, new Uint8Array(await files.patch.arrayBuffer())));
+        const name = stem((files.patch || files.game).name);
+        setProgress(0);
+        await sendGame(request, name + extension, game, setProgress);
+        await reload();
+        setNotice(`${name} is ready to download in Manic EMU.${checked ? '' : ' An .ips patch cannot be checked, so make sure the game starts.'}`);
+        setFiles({});
+        setRound(round + 1);
+      } finally {setProgress(null);}
+    });
+  };
+  return <section aria-labelledby="saves-add">
+    <h2 id="saves-add">Add a game</h2>
+    <p>Choose a game you dumped from your own cartridge. If it needs a patch, add that too and it is applied on this device. Only you can download it.</p>
+    {count >= MAX_GAMES ? <p>You have {MAX_GAMES} games here, which is the most. Remove a game file to add another.</p> : <form key={round} onSubmit={add}>
+      <Field>
+        <FieldLabel>Game file (.gba, .gbc or .gb)</FieldLabel>
+        <Input type="file" disabled={busy} onChange={choose('game')} />
+      </Field>
+      <Field>
+        <FieldLabel>Patch, if it needs one (.ups, .bps or .ips)</FieldLabel>
+        <Input type="file" disabled={busy} onChange={choose('patch')} />
+      </Field>
+      <Button type="submit" variant="outline" disabled={busy || !files.game}>{busy ? 'Adding…' : 'Add game'}</Button>
+    </form>}
+    {progress !== null && <label className="saves-progress">Uploading. Keep this page open.<progress max={1} value={progress} /></label>}
+    <p role="status" aria-live="polite">{notice}</p>
+    {error && <p role="alert">{error}</p>}
+  </section>;
 }
 
 function Game({game, request, reload}) {
@@ -138,7 +228,7 @@ function Game({game, request, reload}) {
     <div>
       <h3>{game.name}</h3>
       <p>{[game.platform, game.saved_at ? `Saved ${when(game.saved_at).toLowerCase()}` : 'No saves yet',
-        game.play_ms >= 60000 && `${played(game.play_ms)} on your devices`, !game.in_fridge && 'ROM not in your Fridge'].filter(Boolean).join(' · ')}</p>
+        game.play_ms >= 60000 && `${played(game.play_ms)} on your devices`, !game.available && 'Game file removed'].filter(Boolean).join(' · ')}</p>
     </div>
     {game.held > 0 && <Badge>{game.held} on hold</Badge>}
     <Button size="sm" variant="outline" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} saves for ${game.name}`} onClick={() => setOpen(!open)}>{open ? 'Hide saves' : 'Show saves'}</Button>
@@ -161,7 +251,7 @@ function Device({device, request, reload}) {
   const {busy, error, run} = useAction();
   const remove = () => run(async () => {await request(`/devices/${device.id}`, {method: 'DELETE'}); await reload();});
   return <li>
-    <span><b>{device.label}</b> {device.last_used_at ? `Last used ${when(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
+    <span><b>{device.label}</b> Added {exact(device.created_at)}. {device.last_used_at ? `Last used ${when(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
     {asking ? <span className="saves-actions" data-agent-confirm>
       <span>Stop {device.label} from syncing?</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={remove}>Remove {device.label}</Button>
@@ -213,10 +303,10 @@ function Saves({vault, request, reload}) {
       {!vault.fridge && <p role="alert">Cozy Fridge is not answering, so new games may be missing. Your saves are still here.</p>}
       {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, request, reload}} />)}</ul>
         : <div className="saves-empty">
-          <p>Put the games you dumped or patched in your own Cozy Fridge and they show up here. Use .gba, .gbc or .gb files in a library named roms:</p>
-          <pre><code>fridge freeze ./my-games --ns arcade --name roms --class irreplaceable --publish --app arcade --label roms</code></pre>
+          <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
         </div>}
     </section>
+    <AddGame count={vault.games.filter(game => game.uploaded).length} {...{request, reload}} />
     <Devices devices={vault.devices} {...{request, reload}} />
   </>;
 }

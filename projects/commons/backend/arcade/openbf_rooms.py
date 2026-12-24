@@ -1,13 +1,7 @@
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
 import math
-import os
 import re
-import secrets
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Protocol
@@ -15,10 +9,24 @@ from typing import Any, Callable, Protocol
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .origin import public_websocket_origin
+from .room_base import (
+    HOST_GRACE_SECONDS,
+    LOADING_GRACE_SECONDS,
+    MEMBER_STALE_SECONDS,
+    RELAY_TICKET_TTL_SECONDS,
+    ROOM_CODE_RE,
+    BaseRoomHub,
+    KickRequest,
+    ReadyRequest,
+    RelayTicketSigner,
+    checked_code,
+    display_name,
+    env_int,
+    room_store,
+)
 from .store import Store
 
 GAME_ID = "openbf"
@@ -27,17 +35,17 @@ MAX_DATAGRAM_BYTES = 1200
 HOST_PEER_ID = 0
 MAX_PEER_ID = 0xFFFF
 MAX_BOTS = 32
-HOST_GRACE_SECONDS = 180.0
-MEMBER_STALE_SECONDS = 180.0
-LOADING_GRACE_SECONDS = 900.0
 KICK_COOLDOWN_SECONDS = 60.0
 ENGINE_ASSET = "web/openbf/pkg/game_bg.wasm"
 RELAY_TICKET_PREFIX = "or."
-RELAY_TICKET_TTL_SECONDS = 6 * 3600
 
-ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
-RELAY_TICKET_RE = re.compile(r"^or\.[A-Za-z0-9_-]{16,400}\.[A-Za-z0-9_-]{22}$")
+_TICKET_SIGNER = RelayTicketSigner(
+    prefix=RELAY_TICKET_PREFIX,
+    key_domain="cozy-arcade-openbf-relay-v1",
+    ttl_seconds=RELAY_TICKET_TTL_SECONDS,
+)
+RELAY_TICKET_RE = _TICKET_SIGNER.pattern
 
 @dataclass(frozen=True)
 class OpenbfMap:
@@ -112,16 +120,6 @@ REFUSED_MODES = {
 DIFFICULTIES = ("easy", "normal", "hard", "elite")
 
 
-def env_int(name: str, default: int, low: int, high: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(low, min(high, int(raw)))
-    except ValueError:
-        return default
-
-
 def max_players_per_room() -> int:
     return env_int("OPENBF_MAX_PLAYERS", 8, 2, 16)
 
@@ -130,50 +128,12 @@ def max_active_rooms() -> int:
     return env_int("OPENBF_MAX_ROOMS", 4, 1, 64)
 
 
-def _ticket_key() -> bytes:
-    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
-    if material:
-        return hashlib.sha256(f"cozy-arcade-openbf-relay-v1:{material}".encode("utf-8")).digest()
-    return _FALLBACK_TICKET_KEY
-
-
-_FALLBACK_TICKET_KEY = secrets.token_bytes(32)
-
-
-def _sign(payload: str) -> str:
-    digest = hmac.new(_ticket_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
-
-
 def issue_relay_ticket(code: str, user_id: str, *, ttl_seconds: int = RELAY_TICKET_TTL_SECONDS) -> dict[str, Any]:
-    if not ROOM_CODE_RE.fullmatch(code):
-        raise ValueError("Invalid room code")
-    exp = int(time.time()) + max(60, int(ttl_seconds))
-    raw = json.dumps({"r": code, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
-    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    return {"ticket": f"{RELAY_TICKET_PREFIX}{payload}.{_sign(payload)}", "expires_at": exp}
+    return _TICKET_SIGNER.issue(code, user_id, ttl_seconds=ttl_seconds)
 
 
 def verify_relay_ticket(ticket: Any) -> dict[str, Any] | None:
-    if not isinstance(ticket, str) or not RELAY_TICKET_RE.fullmatch(ticket):
-        return None
-    payload, _, sig = ticket.removeprefix(RELAY_TICKET_PREFIX).partition(".")
-    if not hmac.compare_digest(sig, _sign(payload)):
-        return None
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if not isinstance(claims, dict):
-        return None
-    code, user_id, exp = claims.get("r"), claims.get("u"), claims.get("e")
-    if (
-        not isinstance(code, str) or not ROOM_CODE_RE.fullmatch(code)
-        or not isinstance(user_id, str) or not user_id
-        or not isinstance(exp, int) or exp < int(time.time())
-    ):
-        return None
-    return {"room": code, "user_id": user_id, "expires_at": exp}
+    return _TICKET_SIGNER.verify(ticket)
 
 
 class RelayListener(Protocol):
@@ -257,7 +217,7 @@ def validate_settings(settings: OpenbfSettings) -> None:
         raise HTTPException(400, "Invalid protocol version.")
 
 
-class OpenbfRoomHub:
+class OpenbfRoomHub(BaseRoomHub):
     game_id = GAME_ID
     label = "Battlefront"
 
@@ -270,14 +230,19 @@ class OpenbfRoomHub:
         member_stale_s: float = MEMBER_STALE_SECONDS,
         clock: Callable[[], float] = time.time,
     ):
-        self.max_rooms = max_rooms if max_rooms is not None else max_active_rooms()
+        super().__init__(
+            max_rooms=max_rooms if max_rooms is not None else max_active_rooms(),
+            host_grace_s=host_grace_s,
+            member_stale_s=member_stale_s,
+            clock=clock,
+        )
         self.max_players = max_players if max_players is not None else max_players_per_room()
-        self.host_grace_s = host_grace_s
-        self.member_stale_s = member_stale_s
-        self.clock = clock
         self.rooms: dict[str, OpenbfRoom] = {}
         self.relay: RelayListener | None = None
         self.active_engine: str | None = None
+
+    def _relay_member_key(self, member: OpenbfMember) -> int:
+        return member.peer_id
 
     def validate(self, settings: Any) -> None:
         validate_settings(settings)
@@ -304,35 +269,6 @@ class OpenbfRoomHub:
 
     def compatible(self, room: OpenbfRoom) -> bool:
         return room.settings.protocol == PROTOCOL and room.engine in (None, self.active_engine)
-
-    def sweep(self) -> None:
-        now = self.clock()
-        for code in list(self.rooms):
-            room = self.rooms[code]
-            host = room.members.get(room.host_user_id)
-            if host is None or not self._present(host, now, self.host_grace_s):
-                self._close(room, "host_left")
-                continue
-            for member in list(room.members.values()):
-                if member.user_id != room.host_user_id and not self._present(member, now, self.member_stale_s):
-                    self._remove(room, member, "timeout")
-
-    @staticmethod
-    def _present(member: OpenbfMember, now: float, grace: float) -> bool:
-        return member.relay_connected or member.loading_until > now or member.last_seen_at >= now - grace
-
-    def _room(self, code: str) -> OpenbfRoom:
-        self.sweep()
-        room = self.rooms.get(code)
-        if room is None:
-            raise HTTPException(404, f"{self.label} room not found or closed.")
-        return room
-
-    def _hosted_room(self, code: str, user_id: str) -> OpenbfRoom:
-        room = self._room(code)
-        if room.host_user_id != user_id:
-            raise HTTPException(403, "Only the room host can do that.")
-        return room
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
@@ -367,16 +303,9 @@ class OpenbfRoomHub:
 
     def create(self, *, user_id: str, name: str, settings: Any) -> dict[str, Any]:
         self.validate(settings)
-        self.sweep()
-        if any(room.host_user_id == user_id for room in self.rooms.values()):
-            raise HTTPException(409, f"You already host a {self.label} room. Close it first.")
-        if len(self.rooms) >= self.max_rooms:
-            raise HTTPException(429, f"All {self.label} rooms are busy right now. Try again soon.")
+        self._check_create_capacity(user_id)
         now = self.clock()
-        slug = self.code_prefix(settings)
-        code = f"{slug}-{secrets.token_hex(3)}"
-        while code in self.rooms:
-            code = f"{slug}-{secrets.token_hex(3)}"
+        code = self._allocate_code(self.code_prefix(settings))
         room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, created_at=now)
         room.members[user_id] = OpenbfMember(
             user_id=user_id, name=name, peer_id=HOST_PEER_ID, ready=True, joined_at=now, last_seen_at=now,
@@ -419,38 +348,18 @@ class OpenbfRoomHub:
         room.settings = merged
         return self.serialize(room, viewer_user_id=user_id)
 
-    def set_ready(self, code: str, *, user_id: str, ready: bool) -> dict[str, Any]:
-        room = self._room(code)
-        member = room.members.get(user_id)
-        if member is None:
-            raise HTTPException(403, "Join the room first.")
-        member.ready = ready
-        member.last_seen_at = self.clock()
-        return self.serialize(room, viewer_user_id=user_id)
-
     def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
         room = self._room(code)
-        member = room.members.get(user_id)
-        if member is None:
-            raise HTTPException(403, "Join the room first.")
-        member.loading_until = self.clock() + LOADING_GRACE_SECONDS
         if user_id == room.host_user_id:
             room.engine = self.active_engine
-        return self.serialize(room, viewer_user_id=user_id)
+        return super().launch(code, user_id=user_id)
 
     def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
-        if target_user_id == user_id:
-            raise HTTPException(400, "The host cannot remove themselves. Close the room instead.")
-        target = room.members.get(target_user_id)
-        if target is None:
-            raise HTTPException(404, "That player is not in this room.")
-        if ban:
-            room.banned.add(target_user_id)
-        else:
+        payload = super().kick(code, user_id=user_id, target_user_id=target_user_id, ban=ban)
+        if not ban:
             room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
-        self._remove(room, target, "banned" if ban else "kicked")
-        return self.serialize(room, viewer_user_id=user_id)
+        return payload
 
     def start(self, code: str, *, user_id: str) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
@@ -460,24 +369,6 @@ class OpenbfRoomHub:
         if self.relay is not None:
             self.relay.match_started(code, {"t": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
         return payload
-
-    def leave(self, code: str, *, user_id: str) -> dict[str, Any]:
-        self.sweep()
-        room = self.rooms.get(code)
-        if room is None:
-            return {"left": True, "closed": True}
-        if room.host_user_id == user_id:
-            self._close(room, "host_left")
-            return {"left": True, "closed": True}
-        member = room.members.get(user_id)
-        if member is not None:
-            self._remove(room, member, "left")
-        return {"left": True, "closed": False}
-
-    def close(self, code: str, *, user_id: str) -> dict[str, Any]:
-        room = self._hosted_room(code, user_id)
-        self._close(room, "closed_by_host")
-        return {"closed": True}
 
     def relay_attach(self, code: str, user_id: str) -> RelaySeat | None:
         self.sweep()
@@ -507,16 +398,6 @@ class OpenbfRoomHub:
             if m.relay_connected
         ]
 
-    def _remove(self, room: OpenbfRoom, member: OpenbfMember, reason: str) -> None:
-        room.members.pop(member.user_id, None)
-        if self.relay is not None:
-            self.relay.member_removed(room.code, member.peer_id, reason)
-
-    def _close(self, room: OpenbfRoom, reason: str) -> None:
-        self.rooms.pop(room.code, None)
-        if self.relay is not None:
-            self.relay.room_closed(room.code, reason)
-
 
 _SHARED_HUB = OpenbfRoomHub()
 
@@ -535,22 +416,8 @@ async def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(
         hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file")
 
 
-def room_store(conn: HTTPConnection) -> Store:
-    return Store(conn.app.state.mcp_supabase)
-
-
 def relay_url(conn: HTTPConnection, code: str) -> str:
     return f"{public_websocket_origin(conn)}/arcade/relay/{code}"
-
-
-async def display_name(state: Store, user_id: str, fallback: str = "Trooper") -> str:
-    return (await run_in_threadpool(state.display_name, user_id)) or fallback
-
-
-def checked_code(code: str, label: str = "Battlefront") -> str:
-    if not ROOM_CODE_RE.fullmatch(code):
-        raise HTTPException(404, f"{label} room not found or closed.")
-    return code
 
 
 class CreateOpenbfRoomRequest(BaseModel):
@@ -589,17 +456,6 @@ class UpdateOpenbfRoomRequest(BaseModel):
         if "map" in raw:
             raw["map_name"] = raw.pop("map")
         return raw
-
-
-class ReadyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    ready: bool
-
-
-class KickRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    user_id: str = Field(min_length=1, max_length=64)
-    ban: bool = False
 
 
 router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])

@@ -1,8 +1,17 @@
 .arcade-profile{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;min-height:60vh;align-content:start;padding:16px;color:#34495d}
-.arcade-profile :where(section:not(.arcade-sign-in),.profile-who)>h2{margin:0;color:#0b3a63;font:bold 18px/1.25 Arial,sans-serif;letter-spacing:0;text-transform:none}
+.arcade-profile :where(section:not(.arcade-sign-in),.profile-who>div)>h2{margin:0;color:#0b3a63;font:bold 18px/1.25 Arial,sans-serif;letter-spacing:0;text-transform:none}
 .arcade-profile :is(ul,ol,dl,dd){margin:0;padding:0;list-style:none}
 .arcade-profile .arcade-sign-in{margin:0}
-.profile-who{display:flex;align-items:center;gap:12px}
+.profile-who{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.profile-who>div{flex:1 1 200px;min-width:0}
+.profile-who p{margin:2px 0 0;color:#526574;font-size:14px;overflow-wrap:anywhere}
+.arcade .arcade-profile .profile-who>button{margin-top:0}
+.profile-who .arcade-name{flex-basis:100%;max-width:440px}
+.profile-who .arcade-name label{display:grid;gap:4px;color:#14314b;font-size:14px;font-weight:bold}
+.profile-who .arcade-name input{min-width:0;box-sizing:border-box;height:40px;padding:0 10px;border:1px solid #8ba6bd;border-radius:6px;background:#fff;color:#14314b;font:16px Arial,sans-serif}
+.profile-who .arcade-name [role=alert]{color:#a3322a}
+.arcade .arcade-profile .arcade-name button{min-height:40px;padding:0 16px;border:1px solid #8bb6d7;border-radius:6px;background:#fff;box-shadow:none;color:#075496;font:bold 14px/1.2 Arial,sans-serif;text-shadow:none}
+.arcade .arcade-profile .arcade-name button:disabled{border-color:#c5d2dd;color:#526574}
 .arcade-profile .profile-who h2{min-width:0;font-size:26px;overflow-wrap:anywhere}
 .profile-games{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
 .arcade-profile .profile-games{margin-top:9px}

@@ -16,9 +16,21 @@ from arcade import external_services, routes
 from fridge import cache
 
 
+MEMBER = {"sub": "user-1234", "handle": "ChefMat", "displayName": "Matthew Chef", "legacyUsername": "chef"}
+
+
 class FakeStore:
+    legacy_launch_name = "chef"
+
     def profile(self, user_id: str) -> dict:
-        return {"settings": {"nickname": "ChefMat"}, "legacy_settings": "", "avatar": "1.gif"}
+        return {"settings": {"nickname": "ChefMat"}, "legacy_settings": "", "avatar": "1.gif",
+                "legacy_launch_name": self.legacy_launch_name}
+
+    def member(self, user) -> dict:
+        return MEMBER
+
+    def members(self) -> list[dict]:
+        return [MEMBER, {"sub": "user-5678", "handle": "pat", "displayName": "Pat", "legacyUsername": ""}]
 
 
 def _app_with_user(monkeypatch, *, role: str = "member") -> TestClient:
@@ -122,11 +134,23 @@ def test_external_routes_list_and_mint_verified_sso_ticket(monkeypatch):
     pad = "=" * (-len(encoded_payload) % 4)
     claims = json.loads(base64.urlsafe_b64decode(encoded_payload + pad).decode("utf-8"))
     assert claims["sub"] == "user-1234"
-    assert claims["username"] == "ChefMat"
+    # Servers that still key accounts on `username` keep seeing the name this player always had.
+    assert claims["username"] == "chef"
+    assert (claims["handle"], claims["displayName"], claims["legacyUsername"]) == ("ChefMat", "Matthew Chef", "chef")
     assert claims["firstName"] == "Matthew"
     assert claims["lastName"] == "Chef"
     assert claims["isAdmin"] is True
     assert claims["exp"] > 0
+
+
+def test_a_new_players_launch_name_is_never_a_name_someone_else_could_take(monkeypatch):
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([{
+        "id": "alpha", "title": "Alpha", "url": "https://alpha.example.test", "sso_secret_env": "RC_COZY_SSO_SECRET"}]))
+    monkeypatch.setenv("RC_COZY_SSO_SECRET", "s" * 32)
+    monkeypatch.setattr(FakeStore, "legacy_launch_name", None)
+    launched = _app_with_user(monkeypatch).post("/arcade/external/alpha/launch").json()
+    ticket = parse_qs(urlsplit(launched["url"]).query)["ticket"][0].split(".")[0]
+    assert json.loads(base64.urlsafe_b64decode(ticket + "=" * (-len(ticket) % 4)))["username"] == "cozy_user-123"
 
 
 def test_external_launch_returns_404_and_503_cleanly(monkeypatch):
@@ -208,3 +232,34 @@ def test_fridge_ticket_refuses_requests_the_service_did_not_sign_for_it(monkeypa
     ]
     assert [client.post("/arcade/external/sample-farm/fridge-ticket", json=body).status_code for body in refused] == [403] * len(refused)
     assert client.post("/arcade/external/unknown/fridge-ticket", json=_service_request()).status_code == 403
+
+
+def test_member_list_is_only_for_servers_that_sign_for_it(monkeypatch, tmp_path):
+    client = _hosted_game_client(monkeypatch, tmp_path)
+    url = "/arcade/external/sample-farm/members"
+    answer = client.post(url, json=_service_request(purpose="members"))
+    assert answer.status_code == 200 and answer.headers["cache-control"] == "no-store"
+    assert [member["displayName"] for member in answer.json()["members"]] == ["Matthew Chef", "Pat"]
+    refused = [
+        _service_request(),
+        _service_request(purpose="members", secret="another-secret-0123456789"),
+        _service_request(purpose="members", exp=int(time.time()) + 3600),
+        {"ticket": "garbage"},
+    ]
+    assert [client.post(url, json=body).status_code for body in refused] == [403] * len(refused)
+    assert client.post("/arcade/external/unknown/members", json=_service_request(purpose="members")).status_code == 403
+
+
+def test_character_pictures_come_from_the_server_that_shares_them(monkeypatch):
+    service = {"id": "sample-city", "title": "City", "url": "https://city.example.test", "sso_secret_env": "RC_COZY_SSO_SECRET"}
+    monkeypatch.setenv("RC_COZY_SSO_SECRET", SERVICE_SECRET)
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([service]))
+    assert external_services.character_url("user-1234") is None
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([{**service, "avatar_path": "/avatar"}]))
+    key = hmac.new(SERVICE_SECRET.encode(), b"avatar:user-1234", hashlib.sha256).hexdigest()[:32]
+    assert external_services.character_url("user-1234") == f"https://city.example.test/avatar/{key}.png"
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([{**service, "avatar_path": "/../x"}]))
+    assert external_services.character_url("user-1234") is None
+    monkeypatch.delenv("RC_COZY_SSO_SECRET")
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([{**service, "avatar_path": "/avatar"}]))
+    assert external_services.character_url("user-1234") is None

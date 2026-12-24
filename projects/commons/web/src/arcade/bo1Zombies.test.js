@@ -191,6 +191,25 @@ describe('A crashed game', () => {
   });
 });
 
+describe('Messages over the game', () => {
+  it('shows what is happening until play starts, and only in the title after that', () => {
+    const note = { hidden: true, textContent: '' };
+    const titles = [];
+    const say = new Function('note', 'setStatus', `let crashed = false; let noteTimer = 0; const appendLog = () => {}; ${shellCode('var say = function(text)', 'if (!matches.supportsMatches')}; return say;`)(
+      note, (text) => titles.push(text),
+    );
+    say('starting, the map is loading');
+    expect(note).toEqual({ hidden: false, textContent: 'starting, the map is loading' });
+    say('in the game');
+    expect(note.hidden).toBe(true);
+    say('You are in. You spawn when this round ends');
+    expect(note.hidden).toBe(false);
+    say('in the match');
+    expect(note.hidden).toBe(true);
+    expect(titles).toHaveLength(4);
+  });
+});
+
 describe('Keys while a panel is open', () => {
   it('keeps new keys from the game and lets go of the ones it already holds', () => {
     const listeners = shellCode('var panelKeys', "$('fullscreen').addEventListener");

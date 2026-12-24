@@ -9,7 +9,7 @@ const row = (place, name, fields, me = false) => ({place, name, me, avatar: '1.g
   best_level: null, rank: null, half_stars: null, ...fields});
 
 const everyone = {scope: 'everyone', size: 2, boards: {
-  sprint: [row(1, 'Grace', {best_time_ms: 49870}), row(2, 'Katherine', {best_time_ms: 52000}),
+  sprint: [row(1, 'Grace', {best_time_ms: 49870}), row(2, 'kat the great', {best_time_ms: 52000, real_name: 'Katherine', username: 'katherine'}),
     row(5, 'Ada', {best_time_ms: 61230}, true)],
   marathon: [row(1, 'Ada', {best_score: 15366, best_level: 4}, true)],
   battle: [row(1, 'Linus', {rank: 3, half_stars: 5})],
@@ -27,7 +27,7 @@ it('shows a board per mode with the viewer highlighted, even below the top rows'
   render(<Leaderboards request={request} modes={['sprint', 'marathon', 'battle']} avatarBase="https://player.test/avatars/" />);
   const sprint = within(await screen.findByRole('region', {name: 'Sprint leaderboard'}));
   const rows = sprint.getAllByRole('listitem');
-  expect(rows.map(item => item.textContent)).toEqual(['1Grace0:49.87', '2Katherine0:52.00', '5You1:01.23']);
+  expect(rows.map(item => item.textContent)).toEqual(['1Grace0:49.87', '2kat the great Katherine0:52.00', '5You1:01.23']);
   expect(rows[2]).toHaveAttribute('aria-current', 'true');
   expect(rows[2]).toHaveAttribute('data-gap');
   expect(rows[0]).not.toHaveAttribute('aria-current');
@@ -35,6 +35,7 @@ it('shows a board per mode with the viewer highlighted, even below the top rows'
     .toHaveTextContent('15,366 Lv 4');
   expect(within(screen.getByRole('region', {name: 'Battle leaderboard'})).getByRole('listitem'))
     .toHaveTextContent('Rank 3 2.5★');
+  expect(within(rows[1]).getByTitle('Katherine @katherine')).toBeVisible();
   expect(rows[0].querySelector('img').getAttribute('src')).toBe('https://player.test/avatars/1.gif');
   const rivals = within(await screen.findByRole('region', {name: 'Head-to-head'}));
   expect(rivals.getByRole('listitem')).toHaveTextContent('Grace3–1–1Today');

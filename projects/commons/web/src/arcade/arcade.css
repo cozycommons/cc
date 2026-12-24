@@ -448,6 +448,11 @@
 .portal-board-place{color:#536c81;font-variant-numeric:tabular-nums;text-align:right}
 .portal-board-avatar{width:24px;height:24px;border:1px solid #9caebe;border-radius:3px;background:#dbe8f2;image-rendering:pixelated}
 .portal-board-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.portal-board-name small{display:block;overflow:hidden;text-overflow:ellipsis;color:#536c81;font-weight:normal}
+.player-character{flex:none;object-fit:cover;object-position:top}
+.arcade-name{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px 8px}
+.arcade-name p{grid-column:1/-1;margin:0;font-size:13px}
+.arcade-settings .arcade-name{grid-column:1/-1}
 .portal-board strong,.portal-rivals strong{color:#075496;font-variant-numeric:tabular-nums}
 .portal-board strong small{color:#536c81;font-weight:normal}
 .portal-rivals time{color:#536c81;font-size:12px}
@@ -920,6 +925,7 @@
 .home-profile{position:relative;display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #d9a03c;border-radius:8px;background:#fff8e6;color:#4a5b6b}
 .home-profile>div{flex:1;min-width:0;display:grid;gap:3px}
 .home-profile strong{color:#14314b;font-size:17px;overflow-wrap:anywhere}
+.home-profile small{margin-left:8px;color:#526574;font-size:14px;font-weight:normal}
 .home-profile ul{display:flex;flex-wrap:wrap;gap:2px 16px}
 .home-profile b{color:#14314b;font-variant-numeric:tabular-nums}
 .home-profile-link{display:inline-flex;align-items:center;gap:2px;min-height:40px;font-weight:bold;white-space:nowrap}
