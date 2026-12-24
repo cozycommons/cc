@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,7 +27,7 @@ const (
 	DefaultMaxControlRateDrops = 100
 	DefaultHelloTimeout        = 5 * time.Second
 	DefaultIdleTimeout         = 60 * time.Second
-	RevocationRetention        = MaxTicketFutureTTL + 5*time.Minute
+	RevocationRetention        = 6*time.Hour + 5*time.Minute
 	HostPeerID                 = uint16(0)
 )
 
@@ -285,9 +286,18 @@ type roomState struct {
 }
 
 type kickRecord struct {
-	atUnix  int64
-	expires time.Time
+	Seq     uint64    `json:"seq"`
+	AtUnix  int64     `json:"at"`
+	Expires time.Time `json:"exp"`
 }
+
+type persistedRevocations struct {
+	ClosedRooms map[string]time.Time             `json:"closed_rooms"`
+	BannedUsers map[string]map[string]time.Time  `json:"banned_users"`
+	KickedUsers map[string]map[string]kickRecord `json:"kicked_users"`
+}
+
+type JoinAuthorizer func(claims TicketClaims) (allow bool, rejectCode int, rejectReason string)
 
 type Hub struct {
 	mu          sync.RWMutex
@@ -296,6 +306,8 @@ type Hub struct {
 	closedRooms map[string]time.Time
 	bannedUsers map[string]map[string]time.Time
 	kickedUsers map[string]map[string]kickRecord
+	authorizer  JoinAuthorizer
+	stateFile   string
 	total       int
 	lastEmpty   time.Time
 	now         func() time.Time
@@ -323,6 +335,62 @@ func NewHub(limits RelayLimits) *Hub {
 	}
 }
 
+func (h *Hub) SetAuthorizer(fn JoinAuthorizer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.authorizer = fn
+}
+
+func (h *Hub) SetStateFile(path string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.stateFile = path
+	if path == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var snap persistedRevocations
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return err
+	}
+	if snap.ClosedRooms != nil {
+		h.closedRooms = snap.ClosedRooms
+	}
+	if snap.BannedUsers != nil {
+		h.bannedUsers = snap.BannedUsers
+	}
+	if snap.KickedUsers != nil {
+		h.kickedUsers = snap.KickedUsers
+	}
+	h.pruneRevocationsLocked(h.now())
+	return nil
+}
+
+func (h *Hub) persistRevocationsLocked() {
+	if h.stateFile == "" {
+		return
+	}
+	raw, err := json.Marshal(persistedRevocations{
+		ClosedRooms: h.closedRooms,
+		BannedUsers: h.bannedUsers,
+		KickedUsers: h.kickedUsers,
+	})
+	if err != nil {
+		return
+	}
+	tmp := h.stateFile + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, h.stateFile)
+}
+
 func (h *Hub) pruneRevocationsLocked(now time.Time) {
 	for code, exp := range h.closedRooms {
 		if now.After(exp) {
@@ -341,7 +409,7 @@ func (h *Hub) pruneRevocationsLocked(now time.Time) {
 	}
 	for code, users := range h.kickedUsers {
 		for uid, rec := range users {
-			if now.After(rec.expires) {
+			if now.After(rec.Expires) {
 				delete(users, uid)
 			}
 		}
@@ -373,27 +441,46 @@ func (h *Hub) RoomPeerUserIDs(code string) []string {
 
 func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string) {
 	c := peer.Claims
+	h.mu.RLock()
+	auth := h.authorizer
+	h.mu.RUnlock()
+	if auth != nil {
+		if allow, code, reason := auth(c); !allow {
+			if code == 0 {
+				code = 4403
+			}
+			if reason == "" {
+				reason = "not a member of this room"
+			}
+			return false, code, reason
+		}
+	}
+
 	now := h.now()
 	h.mu.Lock()
 	h.pruneRevocationsLocked(now)
 
-	// Sticky closed-room tombstones prevent old tickets from reopening a closed room.
 	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
 		h.mu.Unlock()
 		return false, 4410, "room is closed"
 	}
-	// Sticky bans block all tickets for this user in this room.
 	if bans := h.bannedUsers[c.Room]; bans != nil {
 		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
 			h.mu.Unlock()
 			return false, 4403, "banned from room"
 		}
 	}
-	// Sticky kicks reject any ticket issued at or before the kick timestamp.
 	if kicks := h.kickedUsers[c.Room]; kicks != nil {
-		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.expires) && c.IssuedAt <= rec.atUnix {
-			h.mu.Unlock()
-			return false, 4403, "removed from room"
+		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.Expires) {
+			if rec.Seq > 0 {
+				if c.MembershipSeq <= rec.Seq {
+					h.mu.Unlock()
+					return false, 4403, "removed from room"
+				}
+			} else if c.IssuedAt <= rec.AtUnix {
+				h.mu.Unlock()
+				return false, 4403, "removed from room"
+			}
 		}
 	}
 
@@ -415,6 +502,9 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 	} else if room.profile != c.Profile {
 		h.mu.Unlock()
 		return false, 4409, "room profile mismatch"
+	} else if c.MaxPlayers > room.maxPlayers {
+		// Allow host-raised player limits on newer tickets without restarting the room.
+		room.maxPlayers = c.MaxPlayers
 	}
 
 	// Refuse seat/IP collisions with a different user so an active player can never be silently shadowed.
@@ -431,6 +521,11 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 
 	var replaced *Peer
 	if prev := room.byUser[c.UserID]; prev != nil {
+		// Refuse an older membership ticket from displacing a newer active membership.
+		if prev.Claims.MembershipSeq > 0 && c.MembershipSeq > 0 && c.MembershipSeq < prev.Claims.MembershipSeq {
+			h.mu.Unlock()
+			return false, 4403, "stale membership ticket"
+		}
 		replaced = prev
 		delete(room.byUser, c.UserID)
 		delete(room.bySeat, prev.Claims.SeatID)
@@ -735,6 +830,7 @@ func (h *Hub) CloseRoom(code, reason string) int {
 	h.mu.Lock()
 	h.pruneRevocationsLocked(now)
 	h.closedRooms[code] = now.Add(RevocationRetention)
+	h.persistRevocationsLocked()
 	room := h.rooms[code]
 	if room == nil {
 		h.mu.Unlock()
@@ -765,6 +861,14 @@ func (h *Hub) CloseRoom(code, reason string) int {
 }
 
 func (h *Hub) KickUser(code, userID, reason string) bool {
+	return h.KickUserSeq(code, userID, reason, 0)
+}
+
+// KickUserSeq removes a user and records revocation according to reason:
+//   - "banned": permanent ban for the room lifetime (blocks all tickets).
+//   - "kicked": revokes membershipSeq (or tickets issued at/before now when seq==0).
+//   - "left" / "timeout": disconnects only the matching membershipSeq (never blocks a fast rejoin).
+func (h *Hub) KickUserSeq(code, userID, reason string, membershipSeq uint64) bool {
 	if reason == "" {
 		reason = "kicked"
 	}
@@ -772,17 +876,49 @@ func (h *Hub) KickUser(code, userID, reason string) bool {
 	h.mu.Lock()
 	h.pruneRevocationsLocked(now)
 
-	// Always record revocation even if the user is currently disconnected so old tickets cannot rejoin.
-	if reason == "banned" {
+	revokedChanged := false
+	switch reason {
+	case "banned":
 		if h.bannedUsers[code] == nil {
 			h.bannedUsers[code] = make(map[string]time.Time)
 		}
 		h.bannedUsers[code][userID] = now.Add(RevocationRetention)
-	} else {
+		revokedChanged = true
+	case "kicked":
 		if h.kickedUsers[code] == nil {
 			h.kickedUsers[code] = make(map[string]kickRecord)
 		}
-		h.kickedUsers[code][userID] = kickRecord{atUnix: now.Unix(), expires: now.Add(RevocationRetention)}
+		prev := h.kickedUsers[code][userID]
+		nextSeq := membershipSeq
+		if prev.Seq > nextSeq {
+			nextSeq = prev.Seq
+		}
+		h.kickedUsers[code][userID] = kickRecord{
+			Seq:     nextSeq,
+			AtUnix:  now.Unix(),
+			Expires: now.Add(RevocationRetention),
+		}
+		revokedChanged = true
+	case "left", "timeout":
+		// Voluntary leave / timeout revokes only the specific membership sequence if provided;
+		// never blocks a same-second rejoin on a fresh membership.
+		if membershipSeq > 0 {
+			if h.kickedUsers[code] == nil {
+				h.kickedUsers[code] = make(map[string]kickRecord)
+			}
+			prev := h.kickedUsers[code][userID]
+			if membershipSeq > prev.Seq {
+				h.kickedUsers[code][userID] = kickRecord{
+					Seq:     membershipSeq,
+					AtUnix:  0,
+					Expires: now.Add(RevocationRetention),
+				}
+				revokedChanged = true
+			}
+		}
+	}
+	if revokedChanged {
+		h.persistRevocationsLocked()
 	}
 
 	room := h.rooms[code]
@@ -792,6 +928,11 @@ func (h *Hub) KickUser(code, userID, reason string) bool {
 	}
 	peer := room.byUser[userID]
 	if peer == nil {
+		h.mu.Unlock()
+		return false
+	}
+	// An out-of-order late "left"/"timeout"/"kicked" notice for an older membership must not drop a rejoined player.
+	if reason != "banned" && membershipSeq > 0 && peer.Claims.MembershipSeq > membershipSeq {
 		h.mu.Unlock()
 		return false
 	}
@@ -824,7 +965,13 @@ func (h *Hub) KickUser(code, userID, reason string) bool {
 	} else {
 		peer.EnqueueControl(map[string]any{"type": "closed", "reason": reason})
 	}
-	peer.Close(4403, reason)
+	closeCode := 4403
+	if reason == "left" {
+		closeCode = 1000
+	} else if reason == "timeout" {
+		closeCode = 4408
+	}
+	peer.Close(closeCode, reason)
 
 	if len(remaining) > 0 {
 		left := map[string]any{"t": "left", "peer_id": peer.Claims.SeatID, "reason": reason}

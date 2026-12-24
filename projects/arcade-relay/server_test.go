@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -83,6 +84,12 @@ func startTestRelay(t *testing.T, secret, adminSecret string) (relay *RelayServe
 			EnableDatagrams:                  true,
 			EnableStreamResetPartialDelivery: true,
 			MaxIdleTimeout:                   30 * time.Second,
+			InitialStreamReceiveWindow:       16 * 1024,
+			MaxStreamReceiveWindow:           64 * 1024,
+			InitialConnectionReceiveWindow:   64 * 1024,
+			MaxConnectionReceiveWindow:       256 * 1024,
+			MaxIncomingStreams:               4,
+			MaxIncomingUniStreams:            64,
 		},
 	}
 	webtransport.ConfigureHTTP3Server(h3Srv)
@@ -110,7 +117,7 @@ func testClaim(user string, seat uint16) TicketClaims {
 		Room:       "zm-abc123",
 		UserID:     user,
 		IssuedAt:   now,
-		ExpiresAt:  now + 600,
+		ExpiresAt:  now + 90,
 		Profile:    ProfileIPv412,
 		SeatID:     seat,
 		Name:       user,
@@ -135,6 +142,28 @@ func dialWT(t *testing.T, ctx context.Context, url string) *webtransport.Session
 	return s
 }
 
+func reviewJoin(t *testing.T, ctx context.Context, r *RelayServer, addr, user string, seat uint16) (*webtransport.Session, *webtransport.Stream, *bufio.Reader) {
+	t.Helper()
+	tok, err := r.verifier.Issue(testClaim(user, seat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := dialWT(t, ctx, "https://"+addr+"/wt/ipv4_12/zm-abc123")
+	st, err := s.OpenStreamSync(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := json.Marshal(map[string]string{"type": "hello", "ticket": tok})
+	if _, err := st.Write(append(h, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(st)
+	if _, err := rd.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	return s, st, rd
+}
+
 func TestTicketVerifyEdgeCasesAndOriginFailClosed(t *testing.T) {
 	v, err := NewTicketVerifier("super-secret-relay-key-123456")
 	if err != nil {
@@ -145,7 +174,7 @@ func TestTicketVerifyEdgeCasesAndOriginFailClosed(t *testing.T) {
 		Room:       "mw3-alpha",
 		UserID:     "user-1",
 		IssuedAt:   now,
-		ExpiresAt:  now + 300,
+		ExpiresAt:  now + 90,
 		Profile:    ProfilePeer16,
 		SeatID:     0,
 		Host:       true,
@@ -166,7 +195,11 @@ func TestTicketVerifyEdgeCasesAndOriginFailClosed(t *testing.T) {
 	if _, err := v.Verify(tok, ProfilePeer16, "mw3-other"); err == nil {
 		t.Fatal("expected room mismatch rejection")
 	}
-	if _, err := v.Verify(tok[:len(tok)-1]+"A", ProfilePeer16, "mw3-alpha"); err == nil {
+	badChar := "A"
+	if strings.HasSuffix(tok, "A") {
+		badChar = "B"
+	}
+	if _, err := v.Verify(tok[:len(tok)-1]+badChar, ProfilePeer16, "mw3-alpha"); err == nil {
 		t.Fatal("expected tampered signature rejection")
 	}
 	other, _ := NewTicketVerifier("different-secret-relay-key-999")
@@ -178,17 +211,19 @@ func TestTicketVerifyEdgeCasesAndOriginFailClosed(t *testing.T) {
 	if _, err := v.Issue(expired); err == nil {
 		t.Fatal("expected expired ticket rejection")
 	}
-	// Seat 1 is valid for BO1 (10.36.0.1); broadcast octet 255 is rejected.
+	tooLong := valid
+	tooLong.ExpiresAt = now + 3600
+	if _, err := v.Issue(tooLong); err == nil {
+		t.Fatal("expected >5m ticket TTL rejection")
+	}
 	if _, err := v.Issue(testClaim("host", 1)); err != nil {
 		t.Fatalf("expected BO1 octet 1 to be valid: %v", err)
 	}
 	if _, err := v.Issue(testClaim("bad", 255)); err == nil {
 		t.Fatal("expected broadcast octet 255 rejection")
 	}
-	// Multi-byte UTF-8 name within 64 bytes is accepted; >64 bytes is rejected.
-	cjk := strings.Repeat("猫", 21) // 63 UTF-8 bytes
 	cjkClaim := valid
-	cjkClaim.Name = cjk
+	cjkClaim.Name = strings.Repeat("猫", 21) // 63 UTF-8 bytes
 	if _, err := v.Issue(cjkClaim); err != nil {
 		t.Fatalf("expected 63-byte UTF-8 name to pass: %v", err)
 	}
@@ -197,7 +232,6 @@ func TestTicketVerifyEdgeCasesAndOriginFailClosed(t *testing.T) {
 		t.Fatal("expected 66-byte UTF-8 name to be rejected")
 	}
 
-	// Empty allowlist must fail closed for any browser Origin header.
 	failClosed := NewRelayServer(NewHub(DefaultLimits()), v, nil, "")
 	reqWithOrigin := httptest.NewRequest(http.MethodGet, "/wt/peer16/mw3-alpha", nil)
 	reqWithOrigin.Header.Set("Origin", "https://evil.example")
@@ -234,7 +268,6 @@ func TestReviewNoTicketMemory(t *testing.T) {
 		}
 	}
 	if !stopped {
-		// Wait briefly for server close to propagate.
 		select {
 		case <-s.Context().Done():
 			stopped = true
@@ -277,6 +310,7 @@ func TestReviewKickBanAndCloseAreSticky(t *testing.T) {
 	v, _ := NewTicketVerifier(sec)
 
 	oldClaim := testClaim("bad", 2)
+	oldClaim.MembershipSeq = 1
 	oldClaim.IssuedAt = time.Now().Unix() - 5
 	oldTok, err := v.Issue(oldClaim)
 	if err != nil {
@@ -287,9 +321,8 @@ func TestReviewKickBanAndCloseAreSticky(t *testing.T) {
 	h.Register(host)
 	h.Register(bad)
 
-	// Kicked user cannot rejoin with the old ticket.
-	if !h.KickUser("zm-abc123", "bad", "kicked") {
-		t.Fatal("expected KickUser to report kicked=true")
+	if !h.KickUserSeq("zm-abc123", "bad", "kicked", 1) {
+		t.Fatal("expected KickUserSeq to report kicked=true")
 	}
 	verifiedOld, err := v.Verify(oldTok, ProfileIPv412, "zm-abc123")
 	if err != nil {
@@ -299,15 +332,13 @@ func TestReviewKickBanAndCloseAreSticky(t *testing.T) {
 		t.Fatal("kicked player rejoined with old ticket")
 	}
 
-	// Banned user cannot rejoin even with a brand-new ticket.
-	h.KickUser("zm-abc123", "bad", "banned")
+	h.KickUserSeq("zm-abc123", "bad", "banned", 1)
 	freshClaim := testClaim("bad", 2)
-	freshClaim.IssuedAt = time.Now().Unix() + 1
+	freshClaim.MembershipSeq = 2
 	if ok, _, _ := h.Register(NewPeer(freshClaim, "ws", DefaultLimits())); ok {
 		t.Fatal("banned player rejoined with fresh ticket")
 	}
 
-	// Closed room cannot be reopened by any ticket.
 	h.CloseRoom("zm-abc123", "closed_by_host")
 	if ok, _, _ := h.Register(NewPeer(testClaim("host", 1), "ws", DefaultLimits())); ok {
 		t.Fatal("closed room was reopened by an existing ticket")
@@ -349,25 +380,9 @@ func TestReviewPlayingButNoControlStaysAlive(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	tok, err := relay.verifier.Issue(testClaim("a", 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := dialWT(t, ctx, "https://"+addr+"/wt/ipv4_12/zm-abc123")
+	s, _, _ := reviewJoin(t, ctx, relay, addr, "a", 1)
 	defer s.CloseWithError(0, "")
-	st, err := s.OpenStreamSync(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hello, _ := json.Marshal(map[string]string{"type": "hello", "ticket": tok})
-	if _, err := st.Write(append(hello, '\n')); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bufio.NewReader(st).ReadBytes('\n'); err != nil {
-		t.Fatal(err)
-	}
 
-	// Send datagrams for 2.5s (> 2x idle limit) with ZERO control messages; session must stay open.
 	frame := make([]byte, 40)
 	end := time.Now().Add(2500 * time.Millisecond)
 	for time.Now().Before(end) {
@@ -381,11 +396,170 @@ func TestReviewPlayingButNoControlStaysAlive(t *testing.T) {
 		}
 	}
 
-	// Once datagrams stop, session must eventually close for idle within ~3s.
 	select {
 	case <-s.Context().Done():
 	case <-time.After(4 * time.Second):
 		t.Fatal("expected idle WT session to close after traffic stopped")
+	}
+}
+
+func TestSecondSpillStreamsKeepWorking(t *testing.T) {
+	for _, gap := range []time.Duration{0, 5 * time.Millisecond} {
+		t.Run(gap.String(), func(t *testing.T) {
+			relay, addr, _, _, stop := startTestRelay(t, "review-secret-0123456789", "")
+			defer stop()
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			s, _, _ := reviewJoin(t, ctx, relay, addr, "a", 1)
+			defer s.CloseWithError(0, "")
+			frame := make([]byte, 2+12+2000)
+			binary.BigEndian.PutUint16(frame, 12+2000)
+			for i := 0; i < 250; i++ {
+				c, cc := context.WithTimeout(ctx, 3*time.Second)
+				u, err := s.OpenUniStreamSync(c)
+				cc()
+				if err != nil {
+					t.Fatalf("large frame %d could not be sent: %v", i+1, err)
+				}
+				_, _ = u.Write(frame)
+				if gap > 0 {
+					time.Sleep(gap)
+				}
+				_ = u.Close()
+			}
+		})
+	}
+}
+
+func TestSecondHostRaisesPlayerLimit(t *testing.T) {
+	h := NewHub(DefaultLimits())
+	c := testClaim("host", 1)
+	c.MaxPlayers = 2
+	h.Register(NewPeer(c, "ws", DefaultLimits()))
+	for i, u := range []string{"b", "c", "d"} {
+		c := testClaim(u, uint16(i+2))
+		c.MaxPlayers = 4
+		if ok, code, why := h.Register(NewPeer(c, "ws", DefaultLimits())); !ok {
+			t.Fatalf("player %s refused after the limit went from 2 to 4: %d %s", u, code, why)
+		}
+	}
+}
+
+func TestSecondLeaveThenRejoinWithLateNotice(t *testing.T) {
+	h := NewHub(DefaultLimits())
+	h.Register(NewPeer(testClaim("host", 1), "ws", DefaultLimits()))
+
+	// Same-second leave and rejoin without seq must succeed.
+	h.Register(NewPeer(testClaim("b", 2), "ws", DefaultLimits()))
+	h.KickUser("zm-abc123", "b", "left")
+	if ok, _, why := h.Register(NewPeer(testClaim("b", 2), "ws", DefaultLimits())); !ok {
+		t.Fatalf("player who left and came back the same second was refused: %s", why)
+	}
+
+	// With membership sequences, a late "left" notice for seq=1 must NOT kick the rejoined peer at seq=2.
+	c2 := testClaim("c", 3)
+	c2.MembershipSeq = 2
+	p2 := NewPeer(c2, "ws", DefaultLimits())
+	if ok, _, why := h.Register(p2); !ok {
+		t.Fatalf("seq=2 join failed: %s", why)
+	}
+	if h.KickUserSeq("zm-abc123", "c", "left", 1) {
+		t.Fatal("late left notice for seq=1 dropped active seq=2 peer")
+	}
+	select {
+	case <-p2.Done():
+		t.Fatal("active seq=2 peer was closed by stale seq=1 notice")
+	default:
+	}
+}
+
+func TestSecondSplitControlLine(t *testing.T) {
+	relay, addr, _, _, stop := startTestRelay(t, "review-secret-0123456789", "")
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s, st, rd := reviewJoin(t, ctx, relay, addr, "a", 1)
+	defer s.CloseWithError(0, "")
+	if _, err := st.Write([]byte(`{"type":`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := st.Write([]byte("\"ping\"}\n")); err != nil {
+		t.Fatal(err)
+	}
+	line, err := rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("a split ping dropped the player: %v", err)
+	}
+	if !strings.Contains(string(line), `"pong"`) {
+		t.Fatalf("expected pong, got %q", string(line))
+	}
+}
+
+func TestSecondRestartRemembersBansViaStateFileAndAuthorizer(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "revocations.json")
+	c := testClaim("bad", 2)
+
+	h1 := NewHub(DefaultLimits())
+	if err := h1.SetStateFile(statePath); err != nil {
+		t.Fatal(err)
+	}
+	h1.KickUser(c.Room, "bad", "banned")
+
+	// Restarted hub loading persisted state file refuses the banned player.
+	h2 := NewHub(DefaultLimits())
+	if err := h2.SetStateFile(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, _ := h2.Register(NewPeer(c, "ws", DefaultLimits())); ok {
+		t.Fatal("banned player got in after relay restart with state file")
+	}
+
+	// Fresh hub with an API Authorizer also refuses a banned player without needing local state.
+	h3 := NewHub(DefaultLimits())
+	h3.SetAuthorizer(func(claims TicketClaims) (bool, int, string) {
+		if claims.UserID == "bad" {
+			return false, 4403, "banned"
+		}
+		return true, 0, ""
+	})
+	if ok, _, _ := h3.Register(NewPeer(c, "ws", DefaultLimits())); ok {
+		t.Fatal("banned player got in despite API authorizer rejection")
+	}
+}
+
+func TestSecondOpenConnectionsWithoutTicketAndUnauthCaps(t *testing.T) {
+	relay, addr, wsBase, _, stop := startTestRelay(t, "review-secret-0123456789", "")
+	defer stop()
+	relay.unauth = newUnauthLimiter(4, 2)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// Two unauthenticated WS connections hold both per-IP slots; the 3rd must get 429 immediately.
+	c1, _, err := websocket.Dial(ctx, wsBase+"/ws/peer16/mw3-test1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.CloseNow()
+	c2, _, err := websocket.Dial(ctx, wsBase+"/ws/peer16/mw3-test1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.CloseNow()
+	_, resp, err := websocket.Dial(ctx, wsBase+"/ws/peer16/mw3-test1", nil)
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("expected 429 on 3rd unauthenticated connection from same IP, got resp=%v err=%v", resp, err)
+	}
+	_ = c1.CloseNow()
+	_ = c2.CloseNow()
+
+	// Wait briefly for server goroutines to release unauth slots, then verify WT timeout without ticket.
+	time.Sleep(100 * time.Millisecond)
+	s := dialWT(t, ctx, "https://"+addr+"/wt/ipv4_12/zm-abc123")
+	select {
+	case <-s.Context().Done():
+	case <-time.After(8 * time.Second):
+		t.Fatal("session without a ticket stayed open past the hello limit")
 	}
 }
 
@@ -400,15 +574,15 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 
 	now := time.Now().Unix()
 	hostTicket, err := relay.verifier.Issue(TicketClaims{
-		Room: "mw3-test1", UserID: "host-u", IssuedAt: now, ExpiresAt: now + 600,
-		Profile: ProfilePeer16, SeatID: 0, Host: true, Name: "ChromeHost", MaxPlayers: 8,
+		Room: "mw3-test1", UserID: "host-u", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfilePeer16, SeatID: 0, Host: true, Name: "ChromeHost", MaxPlayers: 8, MembershipSeq: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	guestTicket, err := relay.verifier.Issue(TicketClaims{
-		Room: "mw3-test1", UserID: "guest-u", IssuedAt: now, ExpiresAt: now + 600,
-		Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "SafariGuest", MaxPlayers: 8,
+		Room: "mw3-test1", UserID: "guest-u", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "SafariGuest", MaxPlayers: 8, MembershipSeq: 2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -450,7 +624,6 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 		t.Fatalf("expected joined event on WT host, got %q err=%v", string(joinLine), err)
 	}
 
-	// Admin /peers lists both active users; /start broadcasts authoritative match_seq + settings.
 	peersReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, adminBase+"/internal/rooms/mw3-test1/peers", nil)
 	peersReq.Header.Set("Authorization", "Bearer "+adminSecret)
 	peersResp, err := http.DefaultClient.Do(peersReq)
@@ -483,7 +656,6 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 		t.Fatalf("expected authoritative start on WS guest, got %q err=%v", string(guestStart), err)
 	}
 
-	// Bidirectional datagrams across WT <-> WS.
 	g2h := append([]byte{0, 0}, []byte("ping-from-safari")...)
 	if err := guestConn.Write(ctx, websocket.MessageBinary, g2h); err != nil {
 		t.Fatal(err)
@@ -508,7 +680,6 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 		t.Fatalf("guest got wrong stamped datagram: peer=%d payload=%q", binary.BigEndian.Uint16(gotOnGuest[:2]), string(gotOnGuest[2:]))
 	}
 
-	// Guest-to-guest rejected.
 	if err := guestConn.Write(ctx, websocket.MessageBinary, []byte{0, 2, 0xaa}); err != nil {
 		t.Fatal(err)
 	}
@@ -517,7 +688,6 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 		t.Fatalf("expected guest_to_guest error, got type=%v body=%q err=%v", mt, string(errFrame), err)
 	}
 
-	// Admin kick rejects missing auth and disconnects guest with valid auth.
 	unauthReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, adminBase+"/internal/rooms/mw3-test1/kick", bytes.NewBufferString(`{"user_id":"guest-u"}`))
 	unauthResp, err := http.DefaultClient.Do(unauthReq)
 	if err != nil || unauthResp.StatusCode != http.StatusUnauthorized {
@@ -525,7 +695,7 @@ func TestMixedWebTransportAndWebSocketPeer16Room(t *testing.T) {
 	}
 	_ = unauthResp.Body.Close()
 
-	kickReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, adminBase+"/internal/rooms/mw3-test1/kick", bytes.NewBufferString(`{"user_id":"guest-u","reason":"kicked"}`))
+	kickReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, adminBase+"/internal/rooms/mw3-test1/kick", bytes.NewBufferString(`{"user_id":"guest-u","reason":"kicked","membership_seq":2}`))
 	kickReq.Header.Set("Authorization", "Bearer "+adminSecret)
 	kickResp, err := http.DefaultClient.Do(kickReq)
 	if err != nil || kickResp.StatusCode != http.StatusOK {
@@ -549,12 +719,12 @@ func TestMixedIPv412SpoofPreventionAndUniSpill(t *testing.T) {
 
 	now := time.Now().Unix()
 	tHost, _ := relay.verifier.Issue(TicketClaims{
-		Room: "bo1-zm01", UserID: "bo1-host", IssuedAt: now, ExpiresAt: now + 600,
-		Profile: ProfileIPv412, SeatID: 1, Host: true, Name: "Host", MaxPlayers: 4,
+		Room: "bo1-zm01", UserID: "bo1-host", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfileIPv412, SeatID: 1, Host: true, Name: "Host", MaxPlayers: 4, MembershipSeq: 1,
 	})
 	tGuest, _ := relay.verifier.Issue(TicketClaims{
-		Room: "bo1-zm01", UserID: "bo1-guest", IssuedAt: now, ExpiresAt: now + 600,
-		Profile: ProfileIPv412, SeatID: 2, Host: false, Name: "Guest", MaxPlayers: 4,
+		Room: "bo1-zm01", UserID: "bo1-guest", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfileIPv412, SeatID: 2, Host: false, Name: "Guest", MaxPlayers: 4, MembershipSeq: 2,
 	})
 
 	hostSess := dialWT(t, ctx, "https://"+wtAddr+"/wt/ipv4_12/bo1-zm01")
@@ -583,7 +753,6 @@ func TestMixedIPv412SpoofPreventionAndUniSpill(t *testing.T) {
 		t.Fatalf("unexpected BO1 WS hello: %q err=%v", string(guestHello), err)
 	}
 
-	// Guest spoofs src_ip = 10.36.0.99 on a 3000-byte frame to 10.36.0.1 -> server stamps 10.36.0.2 and spills over uni-stream.
 	bigFrame := make([]byte, 12+3000)
 	binary.BigEndian.PutUint32(bigFrame[0:4], IPv4SubnetPrefixU32|99)
 	binary.BigEndian.PutUint32(bigFrame[4:8], IPv4SubnetPrefixU32|1)
@@ -619,7 +788,6 @@ func TestMixedIPv412SpoofPreventionAndUniSpill(t *testing.T) {
 		t.Fatal("oversized spilled payload corrupted")
 	}
 
-	// Host sends 2500-byte broadcast via client uni-stream spill.
 	bcast := make([]byte, 12+2500)
 	binary.BigEndian.PutUint32(bcast[4:8], IPv4GlobalBroadcast)
 	binary.BigEndian.PutUint16(bcast[8:10], 3074)

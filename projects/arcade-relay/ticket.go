@@ -17,7 +17,7 @@ import (
 const (
 	TicketPrefix        = "wt2."
 	TicketKeyDomain     = "cozy-arcade-wt-relay-v2"
-	MaxTicketFutureTTL  = 24 * time.Hour
+	MaxTicketFutureTTL  = 5 * time.Minute
 	MaxTicketLength     = 700
 	MaxNameBytes        = 64
 	ProfilePeer16       = "peer16"
@@ -35,15 +35,16 @@ var (
 )
 
 type TicketClaims struct {
-	Room       string `json:"r"`
-	UserID     string `json:"u"`
-	IssuedAt   int64  `json:"i"`
-	ExpiresAt  int64  `json:"e"`
-	Profile    string `json:"p"`
-	SeatID     uint16 `json:"id"`
-	Host       bool   `json:"h"`
-	Name       string `json:"n"`
-	MaxPlayers int    `json:"m"`
+	Room          string `json:"r"`
+	UserID        string `json:"u"`
+	IssuedAt      int64  `json:"i"`
+	ExpiresAt     int64  `json:"e"`
+	Profile       string `json:"p"`
+	SeatID        uint16 `json:"id"`
+	Host          bool   `json:"h"`
+	Name          string `json:"n"`
+	MaxPlayers    int    `json:"m"`
+	MembershipSeq uint64 `json:"s,omitempty"`
 }
 
 func (c TicketClaims) IPv4() uint32 {

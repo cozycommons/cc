@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -23,15 +24,71 @@ const (
 	// Max size of an oversized datagram spilled onto a unidirectional WebTransport stream.
 	maxUniSpillFrameBytes = IPv412HeaderBytes + IPv412MaxPayloadBytes
 	controlWriteTimeout   = 5 * time.Second
+	DefaultMaxUnauthTotal = 64
+	DefaultMaxUnauthPerIP = 8
 )
 
 var errControlFrameTooLarge = errors.New("control line exceeds limit")
+
+type unauthLimiter struct {
+	mu       sync.Mutex
+	maxTotal int
+	maxPerIP int
+	total    int
+	byIP     map[string]int
+}
+
+func newUnauthLimiter(maxTotal, maxPerIP int) *unauthLimiter {
+	if maxTotal <= 0 {
+		maxTotal = DefaultMaxUnauthTotal
+	}
+	if maxPerIP <= 0 {
+		maxPerIP = DefaultMaxUnauthPerIP
+	}
+	return &unauthLimiter{
+		maxTotal: maxTotal,
+		maxPerIP: maxPerIP,
+		byIP:     make(map[string]int),
+	}
+}
+
+func (l *unauthLimiter) acquire(remoteAddr string) (release func(), ok bool) {
+	ip := remoteAddr
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		ip = host
+	}
+	l.mu.Lock()
+	if l.total >= l.maxTotal || l.byIP[ip] >= l.maxPerIP {
+		l.mu.Unlock()
+		return nil, false
+	}
+	l.total++
+	l.byIP[ip]++
+	l.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			l.total--
+			if l.total < 0 {
+				l.total = 0
+			}
+			l.byIP[ip]--
+			if l.byIP[ip] <= 0 {
+				delete(l.byIP, ip)
+			}
+			l.mu.Unlock()
+		})
+	}, true
+}
 
 type RelayServer struct {
 	hub            *Hub
 	verifier       *TicketVerifier
 	allowedOrigins map[string]struct{}
 	adminSecret    string
+	unauth         *unauthLimiter
 	wt             *webtransport.Server
 }
 
@@ -48,6 +105,7 @@ func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string,
 		verifier:       verifier,
 		allowedOrigins: origins,
 		adminSecret:    strings.TrimSpace(adminSecret),
+		unauth:         newUnauthLimiter(DefaultMaxUnauthTotal, DefaultMaxUnauthPerIP),
 	}
 }
 
@@ -136,8 +194,9 @@ func (s *RelayServer) handleAdminRooms(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "closed_peers": closed})
 	case "kick":
 		var body struct {
-			UserID string `json:"user_id"`
-			Reason string `json:"reason"`
+			UserID        string `json:"user_id"`
+			Reason        string `json:"reason"`
+			MembershipSeq uint64 `json:"membership_seq"`
 		}
 		if r.Body != nil {
 			_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
@@ -146,7 +205,7 @@ func (s *RelayServer) handleAdminRooms(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "user_id required", http.StatusBadRequest)
 			return
 		}
-		kicked := s.hub.KickUser(code, body.UserID, body.Reason)
+		kicked := s.hub.KickUserSeq(code, body.UserID, body.Reason, body.MembershipSeq)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "kicked": kicked})
 	case "start":
 		var payload map[string]any
@@ -181,6 +240,27 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var preVerified *TicketClaims
+	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
+		claims, err := s.verifier.Verify(qTicket, profile, code)
+		if err != nil {
+			http.Error(w, "relay ticket required", http.StatusUnauthorized)
+			return
+		}
+		preVerified = &claims
+	}
+
+	releaseUnauth := func() {}
+	if preVerified == nil {
+		var allowed bool
+		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
+		if !allowed {
+			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+			return
+		}
+		defer releaseUnauth()
+	}
+
 	var originPatterns []string
 	if len(s.allowedOrigins) > 0 {
 		originPatterns = make([]string, 0, len(s.allowedOrigins))
@@ -199,10 +279,16 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(int64(maxUniSpillFrameBytes + 64))
 
 	ctx := r.Context()
-	claims, err := s.authenticateWS(ctx, conn, r, profile, code)
-	if err != nil {
-		_ = conn.Close(websocket.StatusCode(4401), "relay ticket required")
-		return
+	var claims TicketClaims
+	if preVerified != nil {
+		claims = *preVerified
+	} else {
+		claims, err = s.authenticateWS(ctx, conn, profile, code)
+		if err != nil {
+			_ = conn.Close(websocket.StatusCode(4401), "relay ticket required")
+			return
+		}
+		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "ws", s.hub.limits)
@@ -227,10 +313,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	<-doneWrite
 }
 
-func (s *RelayServer) authenticateWS(ctx context.Context, conn *websocket.Conn, r *http.Request, profile, code string) (TicketClaims, error) {
-	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
-		return s.verifier.Verify(qTicket, profile, code)
-	}
+func (s *RelayServer) authenticateWS(ctx context.Context, conn *websocket.Conn, profile, code string) (TicketClaims, error) {
 	helloCtx, cancel := context.WithTimeout(ctx, s.hub.limits.HelloTimeout)
 	defer cancel()
 	msgType, raw, err := conn.Read(helloCtx)
@@ -337,16 +420,28 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		preVerified = &claims
 	}
 
+	releaseUnauth := func() {}
+	if preVerified == nil {
+		var allowed bool
+		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
+		if !allowed {
+			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+			return
+		}
+	}
+
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
+		releaseUnauth()
 		// Log only the validated static profile enum (never raw path/query/user input).
 		log.Printf("arcade-relay: wt upgrade failed (profile=%s): %v", profile, err)
 		return
 	}
-	go s.serveWTSession(sess, profile, code, preVerified)
+	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth)
 }
 
-func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims) {
+func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func()) {
+	defer releaseUnauth()
 	ctx, cancel := context.WithCancel(sess.Context())
 	defer cancel()
 
@@ -360,12 +455,13 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	defer ctrlStream.Close()
 
 	reader := bufio.NewReaderSize(ctrlStream, MaxControlFrameBytes+16)
+	var pending []byte
 	var claims TicketClaims
 	if preVerified != nil {
 		claims = *preVerified
 	} else {
 		_ = ctrlStream.SetReadDeadline(time.Now().Add(s.hub.limits.HelloTimeout))
-		line, err := readLineBounded(reader, MaxControlFrameBytes)
+		line, err := readLineBoundedInto(reader, &pending, MaxControlFrameBytes)
 		_ = ctrlStream.SetReadDeadline(time.Time{})
 		if err != nil {
 			if errors.Is(err, errControlFrameTooLarge) {
@@ -380,6 +476,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 			_ = sess.CloseWithError(4401, "relay ticket required")
 			return
 		}
+		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "wt", s.hub.limits)
@@ -398,46 +495,56 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 
 	go s.wtDatagramReadLoop(ctx, sess, peer)
 	go s.wtUniSpillReadLoop(ctx, sess, peer)
-	s.wtControlReadLoop(ctx, ctrlStream, reader, peer)
+	s.wtControlReadLoop(ctx, ctrlStream, reader, &pending, peer)
 
 	peer.Close(1000, "")
 	<-doneWrite
 }
 
-// readLineBounded stops reading immediately once limit+1 bytes have been read without a newline,
-// preventing unauthenticated peers from growing heap memory via newline-free streams.
-func readLineBounded(r *bufio.Reader, limit int) ([]byte, error) {
-	var out []byte
+// readLineBoundedInto appends bytes into *pending until '\n' or limit+1 bytes without discarding
+// partial lines on poll read timeouts.
+func readLineBoundedInto(r *bufio.Reader, pending *[]byte, limit int) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
-		if len(out)+len(chunk) > limit+1 {
+		if len(*pending)+len(chunk) > limit+1 {
+			*pending = (*pending)[:0]
 			return nil, errControlFrameTooLarge
 		}
-		out = append(out, chunk...)
+		if len(chunk) > 0 {
+			*pending = append(*pending, chunk...)
+		}
 		if errors.Is(err, bufio.ErrBufferFull) {
-			if len(out) > limit {
+			if len(*pending) > limit {
+				*pending = (*pending)[:0]
 				return nil, errControlFrameTooLarge
 			}
 			continue
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err != nil {
+			if errors.Is(err, io.EOF) && len(*pending) > 0 {
+				line := append([]byte(nil), bytes.TrimSpace(*pending)...)
+				*pending = (*pending)[:0]
+				if len(line) == 0 {
+					return nil, io.EOF
+				}
+				return line, nil
+			}
+			// Preserve *pending on temporary timeout so split lines finish cleanly on the next poll.
 			return nil, err
 		}
-		trimmed := bytes.TrimSpace(out)
-		if len(trimmed) > limit {
+		line := append([]byte(nil), bytes.TrimSpace(*pending)...)
+		*pending = (*pending)[:0]
+		if len(line) > limit {
 			return nil, errControlFrameTooLarge
 		}
-		if len(trimmed) == 0 {
-			if errors.Is(err, io.EOF) {
-				return nil, io.EOF
-			}
+		if len(line) == 0 {
 			return nil, errors.New("empty control line")
 		}
-		return trimmed, nil
+		return line, nil
 	}
 }
 
-func (s *RelayServer) wtControlReadLoop(ctx context.Context, stream *webtransport.Stream, reader *bufio.Reader, peer *Peer) {
+func (s *RelayServer) wtControlReadLoop(ctx context.Context, stream *webtransport.Stream, reader *bufio.Reader, pending *[]byte, peer *Peer) {
 	pollStep := s.hub.limits.IdleTimeout / 2
 	if pollStep <= 0 || pollStep > 2*time.Second {
 		pollStep = 2 * time.Second
@@ -454,7 +561,7 @@ func (s *RelayServer) wtControlReadLoop(ctx context.Context, stream *webtranspor
 		default:
 		}
 		_ = stream.SetReadDeadline(time.Now().Add(pollStep))
-		line, err := readLineBounded(reader, MaxControlFrameBytes)
+		line, err := readLineBoundedInto(reader, pending, MaxControlFrameBytes)
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
@@ -485,6 +592,7 @@ func (s *RelayServer) wtDatagramReadLoop(ctx context.Context, sess *webtransport
 
 // wtUniSpillReadLoop accepts fire-and-forget unidirectional streams used for rare oversized
 // ipv4_12 frames (> QUIC maxDatagramSize, <= 4096 B payload), framed as [u16 BE len][frame].
+// Reads to EOF (bounded) and calls CancelRead on every exit so QUIC stream slots never leak.
 func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport.Session, peer *Peer) {
 	for {
 		stream, err := sess.AcceptUniStream(ctx)
@@ -492,6 +600,7 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 			return
 		}
 		go func(st *webtransport.ReceiveStream) {
+			defer st.CancelRead(0)
 			_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 			var hdr [2]byte
 			if _, err := io.ReadFull(st, hdr[:]); err != nil {
@@ -507,6 +616,9 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 				return
 			}
 			s.hub.RouteDatagram(peer, buf)
+			// Consume trailing FIN when the client closes shortly after writing so QUIC releases the stream slot.
+			var extra [1]byte
+			_, _ = st.Read(extra[:])
 		}(stream)
 	}
 }

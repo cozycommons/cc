@@ -1,4 +1,4 @@
-"""Tests for opt-in WebTransport relay tickets (wt2.), CSP wiring, stable BO1 seats, and loopback admin bridge."""
+"""Tests for opt-in WebTransport relay tickets (wt2.), CSP wiring, stable BO1 seats, and non-blocking admin bridge."""
 from __future__ import annotations
 
 import base64
@@ -7,37 +7,45 @@ import hmac
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
+import time
 
 from starlette.requests import Request
 
 from arcade.bo1_rooms import Bo1RoomHub, Bo1Settings
 from arcade.room_base import (
     WT_TICKET_KEY_DOMAIN,
+    WT_TICKET_MAX_TTL_SECONDS,
     WT_TICKET_PREFIX,
+    _wt_peers_backoff_until,
+    _wt_peers_cache,
+    _wt_peers_lock,
     issue_wt_relay_ticket,
     truncate_utf8,
-    wt_relay_active_peers,
     wt_relay_admin_config,
     wt_relay_base_url,
+    wt_relay_cached_peers,
     wt_relay_csp_origins,
     wt_relay_descriptor,
 )
-from arcade.routes import web_bundle_csp
+from arcade.routes import RelayAuthorizeRequest, internal_relay_authorize, web_bundle_csp
 
 
-def _fake_request() -> Request:
-    return Request(
-        {
-            "type": "http",
-            "scheme": "https",
-            "method": "GET",
-            "path": "/arcade/s/test/",
-            "headers": [(b"host", b"api.cozycommons.dev")],
-            "query_string": b"",
-            "client": ("127.0.0.1", 12345),
-            "server": ("api.cozycommons.dev", 443),
-        }
-    )
+def _fake_request(headers: list[tuple[bytes, bytes]] | None = None, app_state: object | None = None) -> Request:
+    scope: dict = {
+        "type": "http",
+        "scheme": "https",
+        "method": "GET",
+        "path": "/arcade/s/test/",
+        "headers": headers if headers is not None else [(b"host", b"api.cozycommons.dev")],
+        "query_string": b"",
+        "client": ("127.0.0.1", 12345),
+        "server": ("api.cozycommons.dev", 443),
+    }
+    if app_state is not None:
+        class _App:
+            state = app_state
+        scope["app"] = _App()
+    return Request(scope)
 
 
 def _csp_directive_tokens(policy: str, directive: str) -> set[str]:
@@ -79,7 +87,7 @@ def test_wt_relay_is_disabled_by_default_and_never_uses_supabase_key(monkeypatch
     assert "wss://relay.cozycommons.dev" not in connect_src
 
 
-def test_wt_relay_ticket_format_utf8_name_and_csp_when_configured(monkeypatch):
+def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
     secret = "dedicated-wt-relay-secret-0123456789"
     monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.cozycommons.dev/")
     monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", secret)
@@ -93,6 +101,7 @@ def test_wt_relay_ticket_format_utf8_name_and_csp_when_configured(monkeypatch):
         is_host=True,
         name=long_cjk_name,
         max_players=4,
+        membership_seq=5,
     )
     assert desc is not None
     assert desc["profile"] == "ipv4_12"
@@ -112,10 +121,11 @@ def test_wt_relay_ticket_format_utf8_name_and_csp_when_configured(monkeypatch):
     assert claims["r"] == "bo1-zm01"
     assert claims["u"] == "user-42"
     assert isinstance(claims["i"], int) and claims["i"] > 0
-    assert claims["e"] > claims["i"]
+    assert 30 <= claims["e"] - claims["i"] <= WT_TICKET_MAX_TTL_SECONDS
     assert claims["p"] == "ipv4_12"
     assert claims["id"] == 1
     assert claims["h"] is True
+    assert claims["s"] == 5
     assert len(claims["n"].encode("utf-8")) <= 64
     assert claims["n"] == truncate_utf8(long_cjk_name, 64)
     assert claims["m"] == 4
@@ -133,7 +143,7 @@ def test_wt_relay_rejects_non_https_or_malformed_url(monkeypatch):
         assert wt_relay_csp_origins() == []
 
 
-def test_bo1_stable_seat_octets_do_not_collide_after_leave_and_rejoin():
+def test_bo1_stable_seat_octets_and_membership_seq_after_leave_and_rejoin():
     hub = Bo1RoomHub()
     created = hub.create(user_id="host", name="Host", settings=Bo1Settings())
     code = created["code"]
@@ -143,20 +153,29 @@ def test_bo1_stable_seat_octets_do_not_collide_after_leave_and_rejoin():
     assert room.members["host"].seat_octet == 1
     assert room.members["p2"].seat_octet == 2
     assert room.members["p3"].seat_octet == 3
+    first_seq = room.members["p2"].membership_seq
 
-    # p2 leaves and p4 joins: p3 MUST keep seat 3, and p4 takes the free seat 2 (never collides with p3).
+    # p2 leaves and rejoins; p3 keeps seat 3 and p2's rejoin gets a strictly higher membership_seq.
     hub.leave(code, user_id="p2")
-    hub.join(code, user_id="p4", name="P4")
-    assert room.members["host"].seat_octet == 1
+    hub.join(code, user_id="p2", name="P2")
     assert room.members["p3"].seat_octet == 3
-    assert room.members["p4"].seat_octet == 2
-    assert len({m.seat_octet for m in room.members.values()}) == 3
+    assert room.members["p2"].seat_octet == 2
+    assert room.members["p2"].membership_seq > first_seq
 
 
-def test_wt_admin_bridge_is_loopback_only_and_syncs_sweep_kick_close_start(monkeypatch):
+def test_wt_admin_config_allows_private_docker_hosts_and_refuses_public_hosts(monkeypatch):
     monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "admin-bridge-secret-0123456789")
-    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://example.com:9443")
-    assert wt_relay_admin_config() is None
+    for bad in ("http://example.com:9443", "http://8.8.8.8:9443", "ftp://127.0.0.1:9443"):
+        monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", bad)
+        assert wt_relay_admin_config() is None
+    for good in ("http://127.0.0.1:9443", "http://cozy-arcade-relay:9443", "http://172.18.0.5:9443", "http://10.0.0.2:9443"):
+        monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", good)
+        assert wt_relay_admin_config() == (good, "admin-bridge-secret-0123456789")
+
+
+def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
+    secret = "admin-bridge-secret-0123456789"
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
 
     events: list[tuple[str, str, dict]] = []
     event_cv = threading.Condition()
@@ -167,7 +186,7 @@ def test_wt_admin_bridge_is_loopback_only_and_syncs_sweep_kick_close_start(monke
             pass
 
         def do_GET(self):
-            if self.headers.get("Authorization") != "Bearer admin-bridge-secret-0123456789":
+            if self.headers.get("Authorization") != f"Bearer {secret}":
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -178,7 +197,7 @@ def test_wt_admin_bridge_is_loopback_only_and_syncs_sweep_kick_close_start(monke
             self.wfile.write(body)
 
         def do_POST(self):
-            if self.headers.get("Authorization") != "Bearer admin-bridge-secret-0123456789":
+            if self.headers.get("Authorization") != f"Bearer {secret}":
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -197,23 +216,54 @@ def test_wt_admin_bridge_is_loopback_only_and_syncs_sweep_kick_close_start(monke
     thread.start()
     try:
         monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{port}")
+        with _wt_peers_lock:
+            _wt_peers_cache.clear()
+            _wt_peers_backoff_until.clear()
+
         now = [1000.0]
         hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
         code = hub.create(user_id="host", name="Host", settings=Bo1Settings())["code"]
         hub.join(code, user_id="guest", name="Guest")
+        guest_seq = hub.rooms[code].members["guest"].membership_seq
 
-        assert wt_relay_active_peers(code) == {"host", "guest"}
+        # First non-blocking read triggers background refresh; wait briefly for cache population.
+        wt_relay_cached_peers(code)
+        deadline = time.monotonic() + 2.0
+        while wt_relay_cached_peers(code) != {"host", "guest"} and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert wt_relay_cached_peers(code) == {"host", "guest"}
 
-        # Advance past 180s grace: because both peers are live on the Go relay, sweep() keeps them!
+        # Advance past 180s grace: cached live peers keep both members in the room without blocking sweep().
         now[0] += 300.0
         hub.sweep()
         assert code in hub.rooms
         assert set(hub.rooms[code].members) == {"host", "guest"}
 
-        # Start, kick, and close all notify the Go relay over loopback.
+        # Authoritative /internal/relay/authorize checks active membership, ban, and closed rooms.
+        class _State:
+            arcade_bo1_rooms = hub
+
+        auth_req = _fake_request([(b"authorization", f"Bearer {secret}".encode("ascii"))], app_state=_State())
+        res_ok = internal_relay_authorize(
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            auth_req,
+        )
+        assert res_ok["allow"] is True
+
         hub.start(code, user_id="host")
         hub.kick(code, user_id="host", target_user_id="guest", ban=True)
+        res_banned = internal_relay_authorize(
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            auth_req,
+        )
+        assert res_banned["allow"] is False and res_banned["code"] == 4403
+
         hub.close(code, user_id="host")
+        res_closed = internal_relay_authorize(
+            RelayAuthorizeRequest(room=code, user_id="host", profile="ipv4_12", seat_id=1, membership_seq=1),
+            auth_req,
+        )
+        assert res_closed["allow"] is False and res_closed["code"] == 4410
 
         with event_cv:
             event_cv.wait_for(lambda: len(events) >= 3, timeout=3.0)
@@ -221,6 +271,8 @@ def test_wt_admin_bridge_is_loopback_only_and_syncs_sweep_kick_close_start(monke
         assert f"/internal/rooms/{code}/start" in paths
         assert f"/internal/rooms/{code}/kick" in paths
         assert f"/internal/rooms/{code}/close" in paths
+        kick_bodies = [d for _, p, d in events if p == f"/internal/rooms/{code}/kick"]
+        assert kick_bodies[0].get("membership_seq") == guest_seq
     finally:
         server.shutdown()
         server.server_close()

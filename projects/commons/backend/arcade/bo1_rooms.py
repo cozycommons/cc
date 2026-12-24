@@ -212,6 +212,7 @@ class Bo1Member:
     user_id: str
     name: str
     seat_octet: int = 1
+    membership_seq: int = 1
     ready: bool = False
     relay_connected: bool = False
     peer_ip: int | None = None
@@ -228,6 +229,7 @@ class Bo1Room:
     status: str = "waiting"
     alone: bool = False
     match_seq: int = 0
+    next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
     members: dict[str, Bo1Member] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -401,7 +403,16 @@ class Bo1RoomHub(BaseRoomHub):
             if len(room.members) >= room.settings.max_players:
                 raise HTTPException(409, "This Black Ops 1 room is full.")
             seat_octet = self._allocate_seat_octet(room)
-            member = Bo1Member(user_id=user_id, name=name, seat_octet=seat_octet, joined_at=now, last_seen_at=now)
+            seq = room.next_membership_seq
+            room.next_membership_seq += 1
+            member = Bo1Member(
+                user_id=user_id,
+                name=name,
+                seat_octet=seat_octet,
+                membership_seq=seq,
+                joined_at=now,
+                last_seen_at=now,
+            )
             room.members[user_id] = member
         member.name = name or member.name
         member.last_seen_at = now
@@ -669,6 +680,7 @@ async def get_bo1_room(
         is_host=bool(room_obj is not None and room_obj.host_user_id == uid),
         name=name,
         max_players=room["max_players"],
+        membership_seq=member_obj.membership_seq if member_obj is not None else 0,
     )
     relay_info: dict[str, Any] = {
         "url": ws_url,

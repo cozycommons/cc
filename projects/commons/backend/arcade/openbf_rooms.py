@@ -161,6 +161,7 @@ class OpenbfMember:
     user_id: str
     name: str
     peer_id: int
+    membership_seq: int = 1
     ready: bool = False
     relay_connected: bool = False
     joined_at: float = field(default_factory=time.time)
@@ -176,6 +177,7 @@ class OpenbfRoom:
     status: str = "waiting"
     match_seq: int = 0
     next_peer_id: int = HOST_PEER_ID + 1
+    next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
     members: dict[str, OpenbfMember] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -320,7 +322,11 @@ class OpenbfRoomHub(BaseRoomHub):
                 raise HTTPException(409, f"This {self.label} room is full.")
             if room.next_peer_id > MAX_PEER_ID:
                 raise HTTPException(409, f"This {self.label} room cannot take more players.")
-            member = OpenbfMember(user_id=user_id, name=name, peer_id=room.next_peer_id, joined_at=now)
+            seq = room.next_membership_seq
+            room.next_membership_seq += 1
+            member = OpenbfMember(
+                user_id=user_id, name=name, peer_id=room.next_peer_id, membership_seq=seq, joined_at=now,
+            )
             room.next_peer_id += 1
             room.members[user_id] = member
         member.name = name or member.name
@@ -499,6 +505,8 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             "expires_at": ticket["expires_at"],
             "peer_id": me["peer_id"],
         }
+        room_obj = hub.rooms.get(code)
+        member_obj = room_obj.members.get(str(user.id)) if room_obj is not None else None
         wt_info = wt_relay_descriptor(
             code=code,
             user_id=str(user.id),
@@ -507,6 +515,7 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             is_host=bool(me.get("host")),
             name=name,
             max_players=int(room.get("max_players") or 16),
+            membership_seq=member_obj.membership_seq if member_obj is not None else 0,
         )
         if wt_info is not None:
             relay_info["wt"] = wt_info
