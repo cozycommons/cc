@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
+import { MW3_MAPS } from './games';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -26,7 +27,6 @@ const DEFAULT_META = {
   max_players: 8,
 };
 const DEFAULT_SETTINGS = { mode: 'war', bots: 6, bot_skill: 'normal' };
-const MW3_MAPS = new Set(DEFAULT_META.maps.map((m) => m.id));
 
 // One engine, one kind of room and one saved level. Each game has its own page and maps.
 const GAMES = {
@@ -311,7 +311,6 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
                   <>
                     <h2>Add your maps first</h2>
                     <p>These maps come from your own PC copy of Modern Warfare 2. None of them are in your Cozy Fridge yet. Once they are, they show up here.</p>
-                    <p><Link to="/arcade/mw3">Play Modern Warfare 3 instead</Link></p>
                   </>
                 ) : canEdit ? (
                   <>
@@ -385,7 +384,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
             </TabsPanel>
           </Tabs>
         )}
-        {session && <p className="cod-foot">{game === 'mw2' && 'Your level and weapons are the same as in Modern Warfare 3. '}Everyone plays from their own copy, in Cozy Fridge or a folder on their PC. Cozy Commons does not host any Call of Duty files.</p>}
+        {session && <p className="cod-foot">Everyone plays from their own copy, in Cozy Fridge or a folder on their PC. Cozy Commons does not host any Call of Duty files.</p>}
       </div>
     </main>
   );

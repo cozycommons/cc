@@ -30,7 +30,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
-| `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
+| `/arcade/mw3/:code?` | Modern Warfare 3 (not on the home page; old links still open) | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
 | `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
@@ -48,14 +48,14 @@ Continue playing.
   starts from its card and leaves the player on its `?game=<id>` page. Tetris
   opens on its own mode menu.
 - Games in a `SERIES` (Boxhead, Bejeweled) share a card, which opens
-  `?game=<series>` to pick one. Black Ops, Modern Warfare 3, Halo and Battlefront
+  `?game=<series>` to pick one. Black Ops, Modern Warfare 2, Halo and Battlefront
   open their lobby, where one Play button uses the last settings. Continue playing
   goes straight back into the last Halo or Battlefront match.
 - The profile card shows up to two levels and the best Sprint time, and links to
   `/arcade/profile`. Guests see a sign-in prompt there.
 - Continue playing comes from `arcade.recent` in this browser
   (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
-  Ops and Modern Warfare 3 add the level from the account's save.
+  Ops and Modern Warfare 2 add the level from the account's save.
 - Open rooms are read every 20 seconds from the four room lists while the page is
   visible.
 
@@ -1149,7 +1149,8 @@ keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 
 `/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
 its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
-`mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3.
+`mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3. Modern Warfare 3 has no home card, and the home page
+lists only rooms on Modern Warfare 2 maps. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
