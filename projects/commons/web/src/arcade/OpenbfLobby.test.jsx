@@ -105,6 +105,7 @@ describe('OpenbfLobby', () => {
     mockOnAuthStateChange.mockReset();
     mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
     try { localStorage.removeItem('cozy.openbf.lobbyDraft'); } catch {}
+    localStorage.removeItem('cozy_arcade_mouse_v1');
     vi.restoreAllMocks();
   });
 
@@ -210,6 +211,7 @@ describe('OpenbfLobby', () => {
     await waitFor(() => expect(optionValues(mapSelect)).toHaveLength(3));
     fireEvent.change(screen.getByRole('combobox', { name: 'Game' }), { target: { value: 'bf1' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Awards' }));
+    fireEvent.change(screen.getByLabelText('Counter-Strike sensitivity'), { target: { value: '0.4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
@@ -220,6 +222,7 @@ describe('OpenbfLobby', () => {
     expect(url.searchParams.get('heroes')).toBe('1');
     expect(url.searchParams.get('dlc_heroes')).toBe('1');
     expect(url.searchParams.get('awards')).toBe('0');
+    expect(url.searchParams.get('cs_sens')).toBe('0.4');
     expect(url.searchParams.get('cheats')).toBe('none');
     expect(url.hash).toBe('#profile=wp.tok');
   });
