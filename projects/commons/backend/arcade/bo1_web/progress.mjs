@@ -11,6 +11,7 @@ const NO_STREAK = 192;
 const ITEMS = 70532;
 const ITEM_BITS = 671;
 const OWNED = 4;
+const ITEM_KILLS = 417;
 const POINTS = 288072;
 const SPENT = 288328;
 const PRESTIGE = 296360;
@@ -22,7 +23,7 @@ const LOSSES = 292264;
 const TIES = 296872;
 // The game's own after action report on the last match it finished.
 const REPORT = {
-  streak: 288, headshots: 416, matchBonus: 448, nemesisKilledYou: 480, nemesisKills: 496, nemesisName: 512, weapon: 881, weaponKills: 889,
+  streak: 288, headshots: 416, matchBonus: 448, nemesisKilledYou: 480, nemesisKills: 496, nemesisName: 512,
 };
 const NAME_SIZE = 32;
 const CLAN_TAG = /^\[[^\]]*\]/;
@@ -262,8 +263,8 @@ export function matchReport(before, after) {
   const result = (gained(WINS) && 'won') || (gained(TIES) && 'tied') || (gained(LOSSES) && 'lost') || null;
   // Free-for-All has no win or loss, but counts as a completed match.
   const finished = Boolean(result) || gained(COMPLETED) > 0;
-  const weapon = REPORT_WEAPONS.find((item) => item.id === get(after, REPORT.weapon, 8));
-  const weaponKills = get(after, REPORT.weaponKills, 16);
+  // The report only names a top weapon in wager matches, but the save counts kills for each one.
+  const weapon = REPORT_WEAPONS.map(({ id, label }) => ({ label, kills: gained(itemBit(id) + ITEM_KILLS) })).reduce((a, b) => (b.kills > a.kills ? b : a));
   const nemesis = {
     name: text(after, REPORT.nemesisName, NAME_SIZE).replace(CLAN_TAG, ''), killedYou: get(after, REPORT.nemesisKilledYou, 16), kills: get(after, REPORT.nemesisKills, 16),
   };
@@ -275,7 +276,7 @@ export function matchReport(before, after) {
     points: gained(POINTS),
     finished,
     streak: finished ? get(after, REPORT.streak, 16) : 0,
-    weapon: finished && weapon && weaponKills ? { label: weapon.label, kills: weaponKills } : null,
+    weapon: finished && weapon.kills ? weapon : null,
     // These come with the game's own report, which stays from an earlier match when this one did not finish.
     ...(finished && {
       score: gained(SCORE), headshots: get(after, REPORT.headshots, 16), bonus: get(after, REPORT.matchBonus, 16),

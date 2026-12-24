@@ -3,7 +3,7 @@ import { heapOf, memory } from './guest.mjs';
 // Addresses in Black Ops 1 multiplayer, title update 11 (default_mp.xex).
 const CLIENT_GAME = 0x82964ea0;
 const CLIENT = { current: 40, newest: 44 };
-const SNAPSHOT = { count: 9980, seats: 124672 };
+const SNAPSHOT = { count: 9980, seats: 124672, scores: { 1: 128660, 2: 128656 } };
 const SEAT = { size: 216, team: 4, name: 64, score: 176, kills: 180, assists: 184, deaths: 188, extra: 204 };
 const MAX_SEATS = 18;
 const TEAMS = [1, 2];
@@ -23,7 +23,7 @@ const MODES = {
 
 export const modeName = (gametype) => MODES[gametype]?.label || '';
 
-// Everyone in the match as the scoreboard has them, or null outside a match.
+// Everyone in the match and both team scores as the scoreboard has them, or null outside a match.
 export function readBoard(game, heap = heapOf) {
   const from = memory(game, heap);
   const client = from?.pointer(CLIENT_GAME);
@@ -39,7 +39,8 @@ export function readBoard(game, heap = heapOf) {
       extra: [from.whole(seat + SEAT.extra), from.whole(seat + SEAT.extra + 4)],
     };
   }).filter(({ name }) => name);
-  return seats.some((seat) => seat.me) ? seats : null;
+  if (!seats.some((seat) => seat.me)) return null;
+  return { seats, scores: Object.fromEntries(TEAMS.map((team) => [team, from.whole(snapshot + SNAPSHOT.scores[team])])) };
 }
 
 const ratio = ({ kills, deaths }) => (kills / Math.max(1, deaths)).toFixed(2);
@@ -47,7 +48,7 @@ const place = (n) => `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 100 > 10 && n % 10
 const byScore = (a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths;
 
 // The same players the way the shared results panel lists them, the player's own team first.
-export function scoreboard(seats, gametype) {
+export function scoreboard({ seats, scores }, gametype) {
   const extra = MODES[gametype]?.extra || ['Assists'];
   const cells = (seat) => {
     const last = { Ratio: ratio(seat), Assists: seat.assists };
@@ -69,9 +70,10 @@ export function scoreboard(seats, gametype) {
     return { columns, news: `You finished ${place(sorted.indexOf(mine) + 1)} of ${seats.length}`, teams: [{ name: 'Free-for-All', ours: true, players: sorted.map(row) }] };
   }
   const sides = [mine.team, ...TEAMS.filter((team) => team !== mine.team)];
+  const totals = sides.map((team) => scores[team].toLocaleString('en-US'));
   return {
-    columns,
-    teams: sides.map((team, i) => ({ name: i ? 'Enemy team' : 'Your team', ours: !i, players: seats.filter((seat) => seat.team === team).sort(byScore).map(row) }))
+    columns, news: totals.join(' to '),
+    teams: sides.map((team, i) => ({ name: i ? 'Enemy team' : 'Your team', note: totals[i], ours: !i, players: seats.filter((seat) => seat.team === team).sort(byScore).map(row) }))
       .filter(({ players }) => players.length),
   };
 }

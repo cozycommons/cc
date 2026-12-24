@@ -7,12 +7,13 @@ import { savedGame } from './bo1SavedGame.fixture.js';
 
 const load = (values) => readProgress(savedGame(values));
 const seat = (name, values = {}) => ({ me: false, name, team: 1, score: 0, kills: 0, assists: 0, deaths: 0, extra: [0, 0], ...values });
+const seen = (seats, scores = { 1: 0, 2: 0 }) => ({ seats, scores });
 const values = (row) => row.cells.map((cell) => cell.value);
 
 const before = load({ kills: 40, deaths: 30, wins: 2, xp: 100, points: 50, firstBloods: 3, headshotMedals: 9, sharedMedals: 1, sharedAmmo: 1 });
 const played = {
   kills: 57, deaths: 38, wins: 3, xp: 4310, points: 580, firstBloods: 4, headshotMedals: 14, sharedMedals: 2, sharedAmmo: 2,
-  score: 2180, completed: 1, matchHeadshots: 5, matchBonus: 900, matchStreak: 6, matchGun: 15, matchGunKills: 11, nemesis: '[3arc]Reznov', nemesisKilledYou: 4, nemesisKills: 6,
+  score: 2180, completed: 1, matchHeadshots: 5, matchBonus: 900, matchStreak: 6, mp5kKills: 11, fragKills: 2, nemesis: '[3arc]Reznov', nemesisKilledYou: 4, nemesisKills: 6,
 };
 
 describe('Black Ops after the match', () => {
@@ -29,7 +30,7 @@ describe('Black Ops after the match', () => {
     expect(view.rows).toEqual([
       ['Nemesis', 'Reznov · got you 4, you got them 6'], ['Top weapon', 'MP5K · 11 kills'], ['Match XP', '+4,210 · 900 match bonus'], ['CoD Points', '+530'],
     ]);
-    const quiet = afterMatch(matchReport(before, load({ ...played, matchBonus: 0, points: 50, nemesis: '', matchGunKills: 0 })), null, 'tdm');
+    const quiet = afterMatch(matchReport(before, load({ ...played, matchBonus: 0, points: 50, nemesis: '', mp5kKills: 0, fragKills: 0 })), null, 'tdm');
     expect(quiet.rows).toEqual([['Match XP', '+4,210']]);
   });
 
@@ -41,7 +42,7 @@ describe('Black Ops after the match', () => {
 
   it('does not repeat the last match when this one was left early, and shows the scoreboard instead', () => {
     const left = matchReport(load(played), load(played));
-    const view = afterMatch(left, [seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })], 'tdm');
+    const view = afterMatch(left, seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]), 'tdm');
     expect(view).toMatchObject({ title: 'Match over', rows: [], medals: [], highlights: [{ label: 'Score', value: '300' }, { label: 'Kills / deaths', value: '3 / 1' }] });
     expect(afterMatch(null, null)).toMatchObject({ title: 'Match over', highlights: [], rows: [], board: null });
   });
@@ -52,22 +53,23 @@ describe('Black Ops after the match', () => {
       seat('Matt', { me: true, team: 2, score: 1200, kills: 7, deaths: 2, assists: 3, extra: [3, 1] }),
       seat('Woods', { team: 2, score: 1500, kills: 5, deaths: 4, extra: [1, 1] }),
     ];
-    const dom = scoreboard(seats, 'dom');
+    const dom = scoreboard(seen(seats, { 1: 1450, 2: 90 }), 'dom');
+    expect([dom.news, dom.teams.map(({ note }) => note)]).toEqual(['90 to 1,450', ['90', '1,450']]);
     expect(dom.columns).toEqual(['Player', 'Score', 'Kills', 'Deaths', 'Captures', 'Defends']);
     expect(dom.teams.map(({ name, ours, players }) => [name, ours, players.map((player) => player.name)])).toEqual([['Your team', true, ['Woods', 'Matt']], ['Enemy team', false, ['Reznov']]]);
     expect(values(dom.teams[0].players[1])).toEqual(['1,200', '7', '2', '3', '1']);
     expect(dom.teams[0].players[1].cells.map((cell) => cell.best)).toEqual([false, false, false, true, false]);
-    expect(values(scoreboard(seats, 'tdm').teams[0].players[1])).toEqual(['1,200', '7', '2', '3.50', '3']);
+    expect(values(scoreboard(seen(seats), 'tdm').teams[0].players[1])).toEqual(['1,200', '7', '2', '3.50', '3']);
   });
 
   it('ranks everyone in one list in Free-for-All', () => {
     const everyone = [seat('Matt', { me: true, team: 0, score: 500, kills: 5 }), seat('Woods', { team: 0, score: 900, kills: 9 })];
-    const board = scoreboard(everyone, 'dm');
+    const board = scoreboard(seen(everyone), 'dm');
     expect(board.news).toBe('You finished 2nd of 2');
     expect(board.teams).toHaveLength(1);
     expect(board.teams[0].players.map(({ name }) => name)).toEqual(['Woods', 'Matt']);
     const crowd = Array.from({ length: 12 }, (_, i) => seat(`p${i}`, { me: i === 10, team: 0, score: 1000 - i }));
-    expect(scoreboard(crowd, 'dm').news).toBe('You finished 11th of 12');
+    expect(scoreboard(seen(crowd), 'dm').news).toBe('You finished 11th of 12');
   });
 
   it("reads everyone's row from the running game", () => {
@@ -89,10 +91,12 @@ describe('Black Ops after the match', () => {
       bytes.set([...name].map((letter) => letter.charCodeAt(0)), at + 64 - base);
       numbers.forEach((value, k) => whole(at + 176 + 4 * k, value));
     });
-    expect(readBoard(game, () => bytes)).toEqual([
+    whole(snapshot + 128656, 1200);
+    whole(snapshot + 128660, 1400);
+    expect(readBoard(game, () => bytes)).toEqual({ scores: { 1: 1400, 2: 1200 }, seats: [
       { me: false, name: 'Woods', team: 1, score: 700, kills: 7, assists: 1, deaths: 3, extra: [2, 1] },
       { me: true, name: 'Matt', team: 2, score: 400, kills: 4, assists: 2, deaths: 5, extra: [0, 9] },
-    ]);
+    ] });
   });
 
   it('fills the shared panel, counts down, and starts early on Play now', () => {
@@ -101,7 +105,7 @@ describe('Black Ops after the match', () => {
     const panel = createAfterPanel({ createPanel: createAfterMatch, gametype: 'tdm', signedIn: true, onLobby });
     const shown = document.querySelector('.cozy-after');
     const button = (name) => [...shown.querySelectorAll('button')].find((node) => node.textContent === name);
-    panel.show(before, load(played), { seats: [seat('Matt', { me: true })], saved: {} });
+    panel.show(before, load(played), { seen: seen([seat('Matt', { me: true })]), saved: {} });
     panel.open(30);
     expect(shown.dataset.result).toBe('won');
     expect(shown.textContent).toContain('Victory');

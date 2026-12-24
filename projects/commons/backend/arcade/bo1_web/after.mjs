@@ -13,10 +13,10 @@ function nemesisLine({ name, killedYou, kills }) {
   return `${name} · got you ${killedYou}, you got them ${kills}`;
 }
 
-// What the panel says about a match. `seats` is the last scoreboard seen, `report` comes from the player's save.
-export function afterMatch(report, seats, gametype = '') {
-  const board = seats ? scoreboard(seats, gametype) : null;
-  const mine = seats?.find((seat) => seat.me);
+// What the panel says about a match. `seen` is the last scoreboard read, `report` comes from the player's save.
+export function afterMatch(report, seen, gametype = '') {
+  const board = seen ? scoreboard(seen, gametype) : null;
+  const mine = seen?.seats.find((seat) => seat.me);
   const { result = null, finished = false, streak = 0, headshots = 0 } = report || {};
   const shown = finished || !mine ? report || {} : mine;
   const { xp = 0, bonus = 0, points = 0, nemesis = null, weapon = null, medals = [], unlocks = [], before, after } = report || {};
@@ -53,9 +53,9 @@ export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after, { seats = null, saved = false } = {}) {
+    show(before, after, { seen = null, saved = false } = {}) {
       const report = before && after ? matchReport(before, after) : null;
-      const { medals, ...view } = afterMatch(report, seats, gametype);
+      const { medals, ...view } = afterMatch(report, seen, gametype);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';
       panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });
     },

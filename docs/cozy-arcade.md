@@ -841,10 +841,10 @@ minutes, it stops and says to reload, which leads back to the lobby.
 Between Multiplayer matches the page covers the game's lobby with the shared `cozy-after-match.mjs` panel. `after.mjs`
 fills it from two places, and leaves a line out when the game did not report it:
 
-- `matchReport` in `progress.mjs` compares the save from before the match with the newest one: result, kills, deaths, XP,
-  CoD Points, unlocks and medals. Score, headshots, best streak, Nemesis, top weapon and match bonus come from the after
+- `matchReport` in `progress.mjs` compares the save from before the match with the newest one: result, score, kills,
+  deaths, top weapon, XP, CoD Points, unlocks and medals. Headshots, best streak, Nemesis and match bonus come from the after
   action report the game writes into that save. The panel redraws if the game saves late.
-- `board.mjs` reads the scoreboard from the running game every three seconds, with the two last columns that mode has in
+- `board.mjs` reads the scoreboard and team scores from the running game every three seconds, with the two last columns that mode has in
   the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
 
 **Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
