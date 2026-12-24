@@ -381,6 +381,27 @@ def test_a_game_added_on_the_page_reaches_the_phone_without_fridge(world, storag
 
 
 @real_database
+def test_a_missing_game_file_is_an_error_without_its_link(world, storage_links):
+    game = send(world.http, CARTRIDGE).json()["id"]
+    world.files.clear()
+    reply = world.phone.get(f"/roms/{game}/content/Added.gba")
+    assert reply.status_code == 503 and "example.test" not in reply.text
+
+
+@real_database
+def test_a_flood_from_a_stolen_password_pushes_out_only_itself(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    for count in (1, 2, 3):
+        save = phone.push(rom, gen3(count)).json()["id"]
+        world.sql(f"UPDATE public.arcade_vault_saves SET created_at = now() - interval '{10 - count} days' WHERE id = {save}")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 6 * 131072)
+    for count in range(12):
+        assert phone.push(rom, gen3(100 + count, trainer_id=666)).status_code == 200
+    kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
+    assert kept == [111, 110, 109, 3, 2, 1]
+
+
+@real_database
 def test_only_whole_undamaged_games_are_kept(world, monkeypatch):
     http = world.http
     assert send(http, b"x" * 1000).status_code == 422
@@ -427,6 +448,11 @@ def test_a_part_can_be_sent_twice_but_never_skipped(monkeypatch):
         uploads.add("b", "2", 0, b"x")
     with uploads.finish("a", "1") as file:
         assert file.read() == b"abcdef"
+        for blocked in (lambda: uploads.finish("a", "1").__enter__(), lambda: uploads.add("a", "9", 0, b"x")):
+            with pytest.raises(vault_routes.HTTPException, match="409|503"):
+                blocked()
+    with pytest.raises(vault_routes.HTTPException, match="409"):
+        uploads.finish("a", "1").__enter__()
     assert uploads.add("b", "2", 0, b"x") == 1
     monkeypatch.setattr(vault_routes, "UPLOAD_IDLE_SECONDS", -1)
     assert uploads.add("c", "3", 0, b"x") == 1

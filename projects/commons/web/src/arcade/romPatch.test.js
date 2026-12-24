@@ -53,6 +53,8 @@ describe('game patches', () => {
     expect(() => applyPatch(old, patch.map((value, index) => index === 7 ? value ^ 1 : value))).toThrow(/damaged/);
     expect(() => applyPatch(old, bytes('PK\x03\x04 a zip'))).toThrow(/Unzip/);
     expect(() => applyPatch(old, bytes('PATCH', [0, 0, 0, 0, 9], 'x'))).toThrow(/damaged/);
+    const flood = Array.from({length: 2100}, () => [0, 0, 0, 0, 0, 255, 255, 1]).flat();
+    expect(() => applyPatch(old, bytes('PATCH', flood, 'EOF'))).toThrow(/damaged/);
     expect(() => applyPatch(old, sealed(old, next, 'UPS1', number(11), number(2 ** 40)))).toThrow(/damaged/);
   });
 });

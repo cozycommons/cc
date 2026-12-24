@@ -251,7 +251,7 @@ function Device({device, request, reload}) {
   const {busy, error, run} = useAction();
   const remove = () => run(async () => {await request(`/devices/${device.id}`, {method: 'DELETE'}); await reload();});
   return <li>
-    <span><b>{device.label}</b> {device.last_used_at ? `Last used ${when(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
+    <span><b>{device.label}</b> Added {exact(device.created_at)}. {device.last_used_at ? `Last used ${when(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
     {asking ? <span className="saves-actions" data-agent-confirm>
       <span>Stop {device.label} from syncing?</span>
       <Button size="sm" variant="outline" disabled={busy} onClick={remove}>Remove {device.label}</Button>

@@ -1028,8 +1028,8 @@ routes, `gen3_save.py` the save reader, and migrations `0115_dice_arcade_save_va
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops the oldest one that is not current, from the game
-  with the most. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops one that is not current: the oldest from the fullest
+  day, so a flood from a stolen password pushes out its own saves first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 

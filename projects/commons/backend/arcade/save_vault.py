@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import httpx
 from postgrest.exceptions import APIError
+from storage3.utils import StorageException
 
 from connector_auth import hash_bearer_token, resolve_row_by_token
 
@@ -41,6 +42,10 @@ class VaultMissing(Exception):
 
 
 class VaultFull(Exception):
+    pass
+
+
+class VaultUnavailable(Exception):
     pass
 
 
@@ -134,7 +139,11 @@ class SaveVault:
         if not known and not result["stored"]:
             self._drop(key)
         if known and result["stored"]:
-            self._upload_file(key, packed)
+            try:
+                self._upload_file(key, packed)
+            except Exception:
+                self.remove_rom(user_id, result["id"])
+                raise
         return result["id"]
 
     def remove_rom(self, user_id: str, game_id: int) -> None:
@@ -142,14 +151,17 @@ class SaveVault:
 
     def open_rom(self, user_id: str, game: dict) -> Iterator[bytes]:
         """Unpacks the file as it arrives, so a download never holds a whole game in memory."""
-        link = self._bucket().create_signed_url(self._rom_key(user_id, game["rom_blob"]), ROM_LINK_SECONDS)["signedURL"]
+        try:
+            link = self._bucket().create_signed_url(self._rom_key(user_id, game["rom_blob"]), ROM_LINK_SECONDS)["signedURL"]
+        except (httpx.HTTPError, StorageException):
+            raise VaultUnavailable from None
         http = httpx.Client(timeout=30)
         try:
             response = http.send(http.build_request("GET", link, headers={"Accept-Encoding": "identity"}), stream=True)
             response.raise_for_status()
         except httpx.HTTPError:
             http.close()
-            raise
+            raise VaultUnavailable from None
 
         def unpacked():
             unpack = zlib.decompressobj(wbits=31)

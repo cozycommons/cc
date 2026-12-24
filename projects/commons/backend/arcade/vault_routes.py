@@ -26,7 +26,7 @@ from starlette.datastructures import UploadFile
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
-from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing
+from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ MAX_ADDED_ROM_BYTES = 32 * 1024 * 1024
 MAX_ROM_UPLOADS = 8
 MAX_PART_BYTES = 2 * 1024 * 1024
 UPLOAD_IDLE_SECONDS = 600
+UPLOAD_SECONDS = 3600
 UPLOAD_LOST = "The upload was interrupted. Start it again."
 PACK_BYTES = 1024 * 1024
 GAME_BOY_LOGO = bytes.fromhex("ceed6666cc0d000b")
@@ -162,6 +163,7 @@ class Staged:
     upload_id: str
     file: IO[bytes]
     size: int = 0
+    started: float = field(default_factory=time.monotonic)
     touched: float = field(default_factory=time.monotonic)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -188,20 +190,26 @@ class Uploads:
     @contextmanager
     def finish(self, user_id: str, upload_id: str):
         staged = self._find(user_id, upload_id)
-        with self.lock:
-            if self.by_user.get(user_id) is staged:
-                del self.by_user[user_id]
-        with staged.lock, staged.file:
+        if not staged.lock.acquire(blocking=False):
+            raise HTTPException(409, UPLOAD_LOST, headers=HEADERS)
+        try:
             if staged.file.closed:
                 raise HTTPException(409, UPLOAD_LOST, headers=HEADERS)
             staged.file.seek(0)
             yield staged.file
+        finally:
+            with self.lock:
+                staged.file.close()
+                if self.by_user.get(user_id) is staged:
+                    del self.by_user[user_id]
+            staged.lock.release()
 
     def _begin(self, user_id: str, upload_id: str) -> Staged:
         with self.lock:
             now = time.monotonic()
             for owner, old in list(self.by_user.items()):
-                if (owner == user_id or now - old.touched > UPLOAD_IDLE_SECONDS) and old.lock.acquire(blocking=False):
+                stale = now - old.touched > UPLOAD_IDLE_SECONDS or now - old.started > UPLOAD_SECONDS
+                if (owner == user_id or stale) and old.lock.acquire(blocking=False):
                     old.file.close()
                     old.lock.release()
                     del self.by_user[owner]
@@ -224,7 +232,7 @@ uploads = Uploads()
 
 def pack(source: IO[bytes], packed: IO[bytes]) -> str:
     digest = hashlib.sha256()
-    with gzip.GzipFile(fileobj=packed, mode="wb", mtime=0) as out:
+    with gzip.GzipFile(fileobj=packed, mode="wb", compresslevel=6, mtime=0) as out:
         while chunk := source.read(PACK_BYTES):
             digest.update(chunk)
             out.write(chunk)
@@ -459,7 +467,11 @@ def romm_one_rom(rom_id: int, request: Request, user_id: str = Depends(device_us
 def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = Depends(device_user)):
     game = answer(vault(request).game, user_id, checked(rom_id))
     if game["rom_blob"]:
-        return StreamingResponse(vault(request).open_rom(user_id, game), media_type="application/octet-stream",
+        try:
+            data = vault(request).open_rom(user_id, game)
+        except VaultUnavailable:
+            raise HTTPException(503, "That game file is not available right now", headers={**HEADERS, "Retry-After": "5"}) from None
+        return StreamingResponse(data, media_type="application/octet-stream",
                                  headers={**HEADERS, "Content-Length": str(game["rom_bytes"])})
     _, found = romm_library(request, user_id)
     rom = found.get(game["rom_sha256"])

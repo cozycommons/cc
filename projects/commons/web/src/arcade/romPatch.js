@@ -1,4 +1,5 @@
 const MAX_GAME_BYTES = 32 * 1024 * 1024;
+const MAX_WRITTEN_BYTES = 4 * MAX_GAME_BYTES;
 const BROKEN = 'That patch file is damaged. Download it again.';
 const WRONG_GAME = 'This patch is for a different game or version. Check which one the patch asks for.';
 
@@ -51,12 +52,15 @@ function ips(game, patch) {
   const read = new Reader(patch, 5, patch.length);
   const writes = [];
   let size = game.length;
+  let written = 0;
   for (;;) {
     const offset = read.big(3);
     if (offset === 0x454F46 && (read.left === 0 || read.left === 3)) break;
     const length = read.big(2);
     const run = length === 0 ? read.big(2) : 0;
     const data = length === 0 ? read.byte() : read.take(length);
+    written += length || run;
+    if (written > MAX_WRITTEN_BYTES) throw new Error(BROKEN);
     writes.push([offset, data, run]);
     size = Math.max(size, offset + (length || run));
   }
