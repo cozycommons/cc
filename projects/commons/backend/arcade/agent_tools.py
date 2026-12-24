@@ -9,7 +9,7 @@ upload control does, and `arcade_publish` without it stores and activates it.
 import hashlib
 import tarfile
 from typing import Annotated
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException
@@ -19,8 +19,9 @@ from starlette.concurrency import run_in_threadpool
 
 from cc_mcp.server import EDIT_SCOPE, READ_SCOPE, ToolProvider
 from commons_roles import user_role
-from . import controls, github_releases
+from . import controls, github_releases, performance_summary
 from .ephemeral_cache import shared_ephemeral_cache
+from .matches import ID_PATTERN
 from .origin import player_origin
 from .package_store import MAX_UPLOAD, MAX_UPLOAD_PARTS, SINGLE_OBJECT_LIMIT, UPLOAD_LIFETIME, shared_store
 from .shares import (
@@ -38,6 +39,7 @@ GitHubTag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._/@+-]{1,128}
 GitHubAsset = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,200}$")]
 GameId = Annotated[str, StringConstraints(pattern=controls.GAME_ID.pattern)]
 ShareId = Annotated[str, StringConstraints(pattern=SHARE_ID_RE.pattern)]
+MapId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
 ShareLabel = Annotated[str, StringConstraints(max_length=80)]
 ADMIN_ONLY = "Only a verified Commons admin can publish Arcade packages."
 
@@ -73,6 +75,18 @@ def versions(client, user):
     require_admin(client, user)
     store = store_for(client)
     return {"active": store.active_digest(), "versions": store.versions()}
+
+
+def performance(client, user, game: str | None = None, map_id: str | None = None, days: int = 7,
+                only_mine: bool = False, report_id: UUID | None = None):
+    require_admin(client, user)
+    if report_id is not None:
+        report = performance_summary.one_report(client, str(report_id))
+        if report is None:
+            raise ToolError("No performance report has that id. Reports are kept for 30 days.")
+        return report
+    return performance_summary.summarize(performance_summary.reports(
+        client, game=game, map_id=map_id, user_id=str(user.id) if only_mine else None, days=days))
 
 
 def begin_upload(client, user, parts: int = 1):
@@ -237,6 +251,19 @@ def register_tools(mcp, context):
         """List the 20 newest published Arcade package versions and which one new launches get."""
         return await invoke(READ_SCOPE, versions)
 
+    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
+    async def arcade_performance(game: GameId | None = None, map_id: MapId | None = None,
+                                 days: Annotated[int, Field(ge=1, le=performance_summary.MAX_DAYS)] = 7,
+                                 only_mine: Annotated[bool, Field(strict=True)] = False,
+                                 report_id: UUID | None = None) -> dict:
+        """Find why arcade games were slow, from reports that signed-in players' browsers send while they play.
+
+        Returns per game: frame rate, time lost to slow frames, its causes ranked, maps, graphics cards, and whether the newest
+        package is slower than the one before it. Pass a `report_id` from `newest` or `worst` for that visit's slowest
+        moments, frame by frame. Use `only_mine` when the caller says a game felt slow to them.
+        """
+        return await invoke(READ_SCOPE, performance, game, map_id, days, only_mine, report_id)
+
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
     async def arcade_begin_upload(parts: Annotated[int, Field(ge=1, le=MAX_UPLOAD_PARTS)] = 1) -> dict:
         """Get signed URL(s) for one PUT (or multi-part <=36 MB slices) of a package .tar.gz (up to 100 MB total)."""
@@ -319,7 +346,7 @@ def register_tools(mcp, context):
 
 provider = ToolProvider(
     "arcade", register_tools,
-    {"arcade_versions": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
+    {"arcade_versions": "read", "arcade_performance": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
      "arcade_activate": "edit", "arcade_prune": "edit", "arcade_publish_github": "edit",
      "arcade_create_web_share": "edit", "arcade_list_web_shares": "read", "arcade_revoke_web_share": "edit",
      "arcade_ephemeral_cache_status": "read", "arcade_ephemeral_cache_sweep": "edit"},

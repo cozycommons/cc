@@ -6,14 +6,14 @@ import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import HomeProfile from './HomeProfile';
 import RecipesShelf from './RecipesShelf';
-import {FILTERS, findCard, gameLink, homeShelves, matchesSearch} from './games';
+import {FILTERS, MW3_MAPS, findCard, gameLink, homeShelves, matchesSearch} from './games';
 import {playedWhen, recentGames} from './recentGames';
 import {SAVED_RANKS} from './savedRanks';
 
 const ROOM_REFRESH_MS = 20_000;
 const ROOM_GAMES = [
   {id: 'bo1', path: 'bo1', name: 'Black Ops'},
-  {id: 'mw2', path: 'mw3', name: 'Modern Warfare 3'},
+  {id: 'mw2-maps', path: 'mw3', page: 'mw2', name: 'Modern Warfare 2'},
   {id: 'halo-ce', path: 'halo', name: 'Halo'},
   {id: 'openbf', path: 'openbf', name: 'Battlefront'},
 ];
@@ -28,7 +28,7 @@ function useLiveRooms(request, signedIn) {
     const refresh = async () => {
       if (document.visibilityState !== 'visible') return;
       const lists = await Promise.all(ROOM_GAMES.map(game => request(`${game.path}/rooms`)
-        .then(reply => (reply?.rooms || []).map(room => ({...room, game}))).catch(() => [])));
+        .then(reply => (reply?.rooms || []).filter(room => !MW3_MAPS.has(room.settings?.map)).map(room => ({...room, game}))).catch(() => [])));
       if (live) setRooms(lists.flat());
     };
     refresh();
@@ -47,7 +47,7 @@ function roomLine(room) {
     key: `${room.game.id}-${room.code}`,
     title: mine ? `Your ${room.game.name} room is open.` : `${host} is in a ${room.game.name} room.`,
     note: [room.settings?.map_label, players].filter(Boolean).join(', '),
-    to: `/arcade/${room.game.path}/${encodeURIComponent(room.code)}`,
+    to: `/arcade/${room.game.page || room.game.path}/${encodeURIComponent(room.code)}`,
     action: mine ? 'Open' : 'Join',
   };
 }

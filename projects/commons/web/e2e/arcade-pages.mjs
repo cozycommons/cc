@@ -250,7 +250,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   await send('Emulation.setTouchEmulationEnabled', {enabled: size === 'phone'});
   await send('Emulation.setFocusEmulationEnabled', {enabled: true});
   await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
-  const seed = signedIn ? `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(session()))});localStorage.setItem('arcade.recent', ${JSON.stringify(JSON.stringify([{id: 'boxhead-rooms', at: Date.now()}, {id: 'mw2', at: Date.now()}]))});` : '';
+  const seed = signedIn ? `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(session()))});localStorage.setItem('arcade.recent', ${JSON.stringify(JSON.stringify([{id: 'boxhead-rooms', at: Date.now()}, {id: 'mw2-maps', at: Date.now()}]))});` : '';
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `if (location.origin === ${JSON.stringify(base)}) {localStorage.clear();sessionStorage.clear();${seed}}\n(${helpers})()`});
 
   async function settle() {

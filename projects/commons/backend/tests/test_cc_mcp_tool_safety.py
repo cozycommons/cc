@@ -255,7 +255,7 @@ FIXTURES = {
             'render_view': 'renders only the data supplied in the call',
         }),
     'arcade': Fixture(
-        args=lambda db: {'arcade_versions': {}, 'arcade_begin_upload': {},
+        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
                          'arcade_activate': {'digest': 'd' * 64},
                          'arcade_prune': {},
@@ -267,6 +267,7 @@ FIXTURES = {
                          'arcade_ephemeral_cache_sweep': {'dry_run': True}},
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
+                     'arcade_performance': 'summarizes shared performance reports; only verified admins may read them',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
                      'arcade_activate': 'versions are shared; only verified admins may switch them',
                      'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them',

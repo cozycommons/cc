@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -428,11 +428,20 @@ def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
     return {**payload, "player": player}
 
 
+def with_reports(payload: dict, user_id: str) -> dict:
+    """Signed-in launches of a trusted movie may report slow frames: the frame loads cozy-perf-auto.mjs from here."""
+    if not payload["trusted"]:
+        return payload
+    game = payload["game"]
+    return {**payload, "reports": {"root": f"/arcade/w/{issue_launch_ticket(user_id, game, payload['version'])['ticket']}/",
+                                   "token": issue_profile_token(user_id, game)["token"]}}
+
+
 def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
                choice: LaunchRequest) -> dict:
     """Signed-in launches learn the rooms address while the relay is on, and the
     cabinet a challenge link reopens. The frame turns these into flashvars."""
-    payload = with_player(payload, state, user_id, profile)
+    payload = with_reports(with_player(payload, state, user_id, profile), user_id)
     if request is None or not getattr(request.app.state, "arcade_rooms", None):
         return payload
     rooms = {**ROOMS_SOCKET, "game": choice.game}
@@ -1431,6 +1440,10 @@ def _serve_web_bundle_asset(
             request,
             frame_ancestors=frame_parents(request) if embeddable else None,
         )
+        if rel == "index.html":
+            # Last, so that it comes after a game's import map and never delays the game.
+            monitor = f'<script type="module" async src="cozy-perf-auto.mjs?game={game_id}"></script>'
+            return HTMLResponse(path.read_bytes() + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 

@@ -190,8 +190,6 @@ func withoutFlag(args []string, name string) ([]string, bool) {
 	return out, found
 }
 
-func libraryKey(objectID string) string { return "library:" + objectID }
-
 func nodeClient(p config.Paths) (*node.Client, error) {
 	state, err := node.LoadState(p)
 	if err != nil {
@@ -204,6 +202,9 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	o, err := f.Resolve(ref)
 	if err != nil {
 		return nil, err
+	}
+	if _, expiry := o.Retention(); expiry != "" {
+		return nil, freezer.ErrPublishTTL
 	}
 	if o.Kind != freezer.PayloadKind {
 		return nil, errNotPayload
@@ -235,7 +236,7 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Catalog.SetState(libraryKey(o.ID), id); err != nil {
+	if err := f.Catalog.SetState(catalog.LibraryKey(o.ID), id); err != nil {
 		return nil, err
 	}
 	out := map[string]any{"library_id": id, "object_sha256": entry.ObjectSHA256, "label": entry.Label, "kind": entry.Kind, "entry": entry.Entry, "members": len(entry.Members)}
@@ -250,7 +251,7 @@ func unpublishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, re
 	o, err := f.Resolve(ref)
 	switch {
 	case err == nil:
-		key = libraryKey(o.ID)
+		key = catalog.LibraryKey(o.ID)
 		if ok, err := f.Catalog.State(key, &id); err != nil {
 			return nil, err
 		} else if !ok || id == "" {
