@@ -144,6 +144,8 @@ describe('Bo1Lobby', () => {
       .toEqual(['host', 'mp_firingrange', 'dom', '7', 'fu', '3']);
     const guest = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp', isHost: false }));
     expect(guest.searchParams.get('match')).toBe('join');
+    const none = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'mp', settings: { ...settings, bots: 0 } }));
+    expect(none.searchParams.get('bots')).toBe('9');
     const zombies = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', { ...launch, mode: 'zm', settings: { map: 'zombie_moon', gametype: 'zclassic' } })).searchParams;
     expect(['match', 'map', 'players', 'gametype', 'bots'].map((k) => zombies.get(k))).toEqual(['host', 'zombie_moon', '3', null, null]);
   });
@@ -212,6 +214,27 @@ describe('Bo1Lobby', () => {
     const called = fetchMock.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([url]) => url);
     expect(called).toContain('https://api.example.test/arcade/bo1/rooms/mp-998877/start');
     expect(called).toContain('https://api.example.test/arcade/bo1/rooms/mp-998877/launch');
+  });
+
+  it('offers no match without bots, and plays an older room or choice of none with the usual number', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    room.settings = { ...room.settings, mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', gametype: 'tdm', bots: 0, bot_difficulty: 'hard' };
+    stubRooms(() => ({ ok: true, json: async () => room }));
+    const navigateTo = renderAt('/arcade/bo1/mp-a1b2c3');
+    const bots = await screen.findByRole('combobox', { name: 'Bots' });
+    expect(bots.value).toBe('9');
+    expect([bots.options[0].textContent, bots.options.length]).toEqual(['1 bot', 17]);
+    expect(screen.getByText('+ 9 bots')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Bot difficulty' }).value).toBe('hard');
+    fireEvent.click(screen.getByRole('button', { name: 'Play Multiplayer' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('bots')).toBe('9');
+
+    cleanup();
+    localStorage.setItem('arcade.bo1.match', JSON.stringify({ mode: 'mp', map: 'mp_nuked', gametype: 'dm', bots: 0 }));
+    renderAt('/arcade/bo1');
+    expect((await screen.findByRole('combobox', { name: 'Bots' })).value).toBe('9');
   });
 
   it('renders active players with System Link IPs and launches the BO1 browser client with room, ws, mode, and autostart=1', async () => {
