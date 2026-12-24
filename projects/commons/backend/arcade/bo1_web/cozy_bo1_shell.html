@@ -1107,6 +1107,7 @@
         if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
         if (!params.has('vsync')) args.push('--vsync=false');
       }
+      if (!params.has('webgpu_prewarm_in_flight')) args.push('--webgpu_prewarm_in_flight=5');
       args.push('--webgpu_pipeline_map=' + packMap());
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
       return args;
