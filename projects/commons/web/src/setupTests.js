@@ -5,7 +5,8 @@ import { afterEach, vi } from 'vitest';
 import { invalidateDiceResources } from './dice/resourceCache.js';
 
 // Lazy routes can exceed the 1000ms default when CI runs many projects together.
-configure({ asyncUtilTimeout: 5000 });
+// Keep this below Vitest's testTimeout (10000ms) so RTL reports DOM diagnostics first.
+configure({ asyncUtilTimeout: 4000 });
 
 // Dice pages share a module-level read cache; keep tests independent.
 afterEach(() => invalidateDiceResources());

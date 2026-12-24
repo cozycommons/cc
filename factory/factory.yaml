@@ -7,7 +7,7 @@ repositories:
   - owner: cozycommons
     name: cc
 workerDefaults:
-  model: auto
+  model: custom:gpt-6.2-sol
   environmentId: FYyyDxrj5icUfxSIxQTrP9
   secrets:
     - COZYCOMMONS_ADMIN_URL

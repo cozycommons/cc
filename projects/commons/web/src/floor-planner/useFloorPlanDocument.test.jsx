@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createInitialScene } from './initialScene';
 import { localDraftKey, useFloorPlanDocument } from './useFloorPlanDocument';
 
@@ -12,6 +12,7 @@ const response = (value, status = 200) => ({ ok: status < 400, status, json: asy
 
 describe('useFloorPlanDocument', () => {
   beforeEach(() => { window.localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
 
   it('switches plan IDs without carrying scene or recovery data across plans', async () => {
     const first = createInitialScene();
@@ -39,22 +40,24 @@ describe('useFloorPlanDocument', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { result } = renderHook(() => useFloorPlanDocument('plan-1', supabase, user));
     await waitFor(() => expect(result.current.status).toBe('saved'));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const firstScene = { ...result.current.scene, elements: [...result.current.scene.elements, { id: 'line-one', type: 'line', x1: 0, y1: 0, x2: 10, y2: 10 }] };
     act(() => result.current.setScene(firstScene));
     const savedDraft = JSON.parse(window.localStorage.getItem(localDraftKey(user.id, 'plan-1')));
     expect(savedDraft.scene.elements).toHaveLength(firstScene.elements.length);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
     expect(fetchMock.mock.calls.filter(([, call]) => call.method === 'PATCH')).toHaveLength(1);
     const secondScene = { ...firstScene, elements: [...firstScene.elements, { id: 'line-two', type: 'line', x1: 2, y1: 2, x2: 12, y2: 12 }] };
     act(() => result.current.setScene(secondScene));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
     expect(fetchMock.mock.calls.filter(([, call]) => call.method === 'PATCH')).toHaveLength(1);
     await act(async () => { finishFirst(); await Promise.resolve(); await Promise.resolve(); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
     const patches = fetchMock.mock.calls.filter(([, call]) => call.method === 'PATCH');
     expect(patches).toHaveLength(2);
     expect(JSON.parse(patches[1][1].body).expected_revision).toBe(2);
     expect(JSON.parse(patches[1][1].body).scene.elements).toHaveLength(secondScene.elements.length);
+    vi.useRealTimers();
     await waitFor(() => expect(result.current.status).toBe('saved'));
     expect(window.localStorage.getItem(localDraftKey(user.id, 'plan-1'))).toBeNull();
   });
