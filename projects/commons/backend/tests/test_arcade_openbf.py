@@ -402,3 +402,86 @@ def test_openbf_room_survives_a_background_tab_and_a_slow_first_launch():
     now["t"] += 120
     hub.sweep()
     assert code not in hub.rooms
+
+
+def test_a_kicked_player_comes_back_only_by_asking_after_a_cooldown(openbf):
+    now = {"t": 1000.0}
+    env = openbf(OpenbfRoomHub(clock=lambda: now["t"]))
+    code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    path = f"/arcade/openbf/rooms/{code}"
+    env.as_user("bob").get(path)
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+
+    opened = env.as_user("bob").get(path)
+    assert opened.status_code == 403 and opened.json()["detail"]["code"] == "arcade_room.kicked"
+    early = env.client.post(f"{path}/join")
+    assert early.status_code == 429 and early.json()["detail"].endswith("Try again in 60 s.")
+    assert set(env.hub.rooms[code].members) == {"alice"}
+
+    now["t"] += 61
+    assert env.client.get(path).status_code == 403
+    assert env.client.post(f"{path}/join").json()["member_count"] == 2
+    assert env.client.get(path).json()["relay"]["ticket"]
+
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob", "ban": True})
+    now["t"] += 61
+    for refused in (env.as_user("bob").get(path), env.client.post(f"{path}/join")):
+        assert refused.status_code == 403 and refused.json()["detail"] == "The host removed you from this room."
+
+
+def test_rooms_on_another_engine_are_marked_until_their_host_relaunches(openbf):
+    def activate(wasm, note=b"1"):
+        packages.publish(web_bundle_package_bytes(game_id="openbf", extra_assets={
+            "web/openbf/pkg/game_bg.wasm": (b"\x00asm" + wasm, "application/wasm"),
+            "web/openbf/notes.txt": (note, "text/plain"),
+        }), "admin")
+
+    def compatible(code):
+        room = env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").json()
+        listed = {r["code"]: r["compatible"] for r in env.client.get("/arcade/openbf/rooms").json()["rooms"]}
+        assert listed[code] == room["compatible"]
+        return room["compatible"]
+
+    env = openbf()
+    packages = env.client.app.state.arcade_packages = PackageStore(Client())
+    activate(b"old")
+    played = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    unplayed = env.as_user("cara").post("/arcade/openbf/rooms", json={}).json()["code"]
+    env.as_user("bob").get(f"/arcade/openbf/rooms/{played}")
+    env.as_user("alice").post(f"/arcade/openbf/rooms/{played}/start")
+    env.client.post(f"/arcade/openbf/rooms/{played}/launch")
+    assert compatible(played) and compatible(unplayed)
+
+    activate(b"old", note=b"2")
+    assert compatible(played)
+    activate(b"new")
+    env.as_user("bob").post(f"/arcade/openbf/rooms/{played}/launch")
+    assert not compatible(played)
+    assert compatible(unplayed)
+
+    env.as_user("alice").post(f"/arcade/openbf/rooms/{played}/launch")
+    assert compatible(played)
+
+
+def test_room_requests_never_wait_for_the_package_store(openbf, monkeypatch):
+    env = openbf()
+    packages = env.client.app.state.arcade_packages = PackageStore(Client())
+    packages.publish(web_bundle_package_bytes(game_id="openbf", extra_assets={
+        "web/openbf/pkg/game_bg.wasm": (b"\x00asm", "application/wasm"),
+    }), "admin")
+    code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    path = f"/arcade/openbf/rooms/{code}"
+    assert env.client.post(f"{path}/launch").json()["compatible"] is True
+    engine = env.hub.rooms[code].engine
+    assert engine
+
+    waits = []
+    for slow in ("active_digest", "version", "current"):
+        monkeypatch.setattr(packages, slow, lambda *_: waits.append(1))
+    packages.active = "f" * 64
+    assert env.as_user("bob").get(path).json()["compatible"] is True
+    assert env.client.post(f"{path}/ready", json={"ready": True}).status_code == 200
+    assert env.client.post(f"{path}/leave").json()["left"] is True
+    assert env.as_user("alice").post(f"{path}/launch").status_code == 200
+    assert env.hub.rooms[code].engine == engine
+    assert waits == []

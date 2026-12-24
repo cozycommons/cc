@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,6 +129,8 @@ type slowRemote struct {
 	remote.Remote
 	open, peak atomic.Int32
 	failOn     string
+	secondOnce sync.Once
+	second     chan struct{}
 }
 
 func (s *slowRemote) Open(ctx context.Context, rel string) (remote.Object, error) {
@@ -135,7 +138,18 @@ func (s *slowRemote) Open(ctx context.Context, rel string) (remote.Object, error
 	defer s.open.Add(-1)
 	for p := s.peak.Load(); n > p && !s.peak.CompareAndSwap(p, n); p = s.peak.Load() {
 	}
-	time.Sleep(5 * time.Millisecond)
+	if s.second != nil {
+		if n >= 2 {
+			s.secondOnce.Do(func() { close(s.second) })
+		} else {
+			select {
+			case <-s.second:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
 	if strings.HasSuffix(rel, s.failOn) && s.failOn != "" {
 		return nil, os.ErrDeadlineExceeded
 	}
@@ -157,7 +171,7 @@ func TestSyncFetchesSegmentsConcurrentlyAndResumesAfterAFailure(t *testing.T) {
 		last = s.Segment
 	}
 	b := machine(t, root, "box-b", &now)
-	slow := &slowRemote{Remote: b.Remote, failOn: last}
+	slow := &slowRemote{Remote: b.Remote, failOn: last, second: make(chan struct{})}
 	b.Remote = slow
 	if _, err := b.Sync(ctx); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("sync error = %v", err)

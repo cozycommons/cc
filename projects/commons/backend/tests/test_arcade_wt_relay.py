@@ -19,9 +19,9 @@ from arcade.room_base import (
     WT_TICKET_PREFIX,
     _wt_peers_backoff_until,
     _wt_peers_cache,
+    _wt_peers_failures,
     _wt_peers_inflight,
     _wt_peers_lock,
-    _wt_peers_pending_since,
     issue_wt_relay_ticket,
     truncate_utf8,
     wt_relay_admin_config,
@@ -86,8 +86,7 @@ def test_wt_relay_is_disabled_by_default_and_never_uses_supabase_key(monkeypatch
         max_players=8,
     ) is None
     connect_src = _csp_directive_tokens(web_bundle_csp(_fake_request()), "connect-src")
-    assert "https://relay.cozycommons.dev" not in connect_src
-    assert "wss://relay.cozycommons.dev" not in connect_src
+    assert {"https://relay.cozycommons.dev", "wss://relay.cozycommons.dev"}.isdisjoint(connect_src)
 
 
 def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
@@ -134,8 +133,7 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
     assert claims["m"] == 4
 
     connect_src = _csp_directive_tokens(web_bundle_csp(_fake_request()), "connect-src")
-    assert "https://relay.cozycommons.dev" in connect_src
-    assert "wss://relay.cozycommons.dev" in connect_src
+    assert {"https://relay.cozycommons.dev", "wss://relay.cozycommons.dev"} <= connect_src
 
 
 def test_wt_relay_rejects_non_https_or_malformed_url(monkeypatch):
@@ -223,7 +221,7 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
             _wt_peers_cache.clear()
             _wt_peers_backoff_until.clear()
             _wt_peers_inflight.clear()
-            _wt_peers_pending_since.clear()
+            _wt_peers_failures.clear()
 
         now = [1000.0]
         hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
@@ -323,7 +321,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
                 _wt_peers_cache.clear()
                 _wt_peers_inflight.clear()
                 _wt_peers_backoff_until.clear()
-                _wt_peers_pending_since.clear()
+                _wt_peers_failures.clear()
             calls.clear()
             live_peers[:] = ["host", "guest"]
             now = [1000.0]
@@ -367,12 +365,12 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
         server.shutdown()
         server.server_close()
 
-    # Case 4: relay is completely unreachable -> holds off within bound, then closes once bound elapses.
+    # Case 4: relay is completely unreachable -> holds off across continued failures, then closes once bound elapses.
     with _wt_peers_lock:
         _wt_peers_cache.clear()
         _wt_peers_inflight.clear()
         _wt_peers_backoff_until.clear()
-        _wt_peers_pending_since.clear()
+        _wt_peers_failures.clear()
     monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:1")
     now2 = [2000.0]
     mono2 = [5000.0]
@@ -382,12 +380,38 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
     now2[0] += 600.0
     mono2[0] += 600.0
     hub2.sweep()
-    assert code2 in hub2.rooms  # holds off while waiting
+    assert code2 in hub2.rooms  # check 1 holds off
+    for step in (50.0, 50.0):
+        now2[0] += step
+        mono2[0] += step
+        hub2.sweep()
+        assert code2 in hub2.rooms  # checks 2-3 still within 150s unreachable bound
     now2[0] += 60.0
     mono2[0] += 60.0
     hub2.sweep()
-    assert code2 in hub2.rooms  # still within 150s unreachable bound
-    now2[0] += 100.0
-    mono2[0] += 100.0
-    hub2.sweep()
-    assert code2 not in hub2.rooms  # closes cleanly past the 150s bound
+    assert code2 not in hub2.rooms  # check 4 (>=3 checks & >=150s continued failures) closes cleanly
+
+
+def test_one_failed_check_then_a_gap_does_not_close_match(monkeypatch):
+    with _wt_peers_lock:
+        _wt_peers_cache.clear()
+        _wt_peers_inflight.clear()
+        _wt_peers_backoff_until.clear()
+        _wt_peers_failures.clear()
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "x" * 20)
+    asked: list[str] = []
+    monkeypatch.setattr(room_base, "wt_relay_refresh_peers_async", asked.append)
+    now, mono = [1000.0], [5000.0]
+    monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
+    hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
+    code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    hub.join(code, user_id="b", name="B")
+    now[0] += 1000.0
+    mono[0] += 1000.0
+    hub.sweep()
+    now[0] += 200.0
+    mono[0] += 200.0
+    hub.sweep()
+    assert code in hub.rooms, "closed without a second answer after one failed check and a quiet gap"
+    assert asked.count(code) >= 2

@@ -40,13 +40,15 @@ _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WT_PEERS_CACHE_TTL_S = 30.0
 _WT_PEERS_BACKOFF_S = 10.0
 _WT_PEERS_UNREACHABLE_HOLD_S = 150.0
+_WT_PEERS_FAIL_GAP_RESET_S = 60.0
+_WT_PEERS_MIN_UNANSWERED_CHECKS = 3
 
 logger = logging.getLogger(__name__)
 _wt_peers_lock = threading.Lock()
 _wt_peers_cache: dict[str, tuple[float, set[str]]] = {}
 _wt_peers_inflight: set[str] = set()
 _wt_peers_backoff_until: dict[str, float] = {}
-_wt_peers_pending_since: dict[str, float] = {}
+_wt_peers_failures: dict[str, tuple[float, float, int]] = {}
 
 
 def _is_private_admin_host(hostname: str | None) -> bool:
@@ -126,7 +128,7 @@ def wt_relay_notify_close(code: str, reason: str) -> None:
         with _wt_peers_lock:
             _wt_peers_cache.pop(code, None)
             _wt_peers_backoff_until.pop(code, None)
-            _wt_peers_pending_since.pop(code, None)
+            _wt_peers_failures.pop(code, None)
         _wt_admin_post_async("close", f"/internal/rooms/{code}/close", {"reason": reason})
 
 
@@ -176,7 +178,7 @@ def wt_relay_refresh_peers_async(code: str) -> None:
                 with _wt_peers_lock:
                     _wt_peers_cache[code] = (time.monotonic(), peers)
                     _wt_peers_backoff_until.pop(code, None)
-                    _wt_peers_pending_since.pop(code, None)
+                    _wt_peers_failures.pop(code, None)
         except Exception as exc:
             logger.warning("arcade wt relay admin peers failed (%s)", type(exc).__name__)
             with _wt_peers_lock:
@@ -193,8 +195,9 @@ def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str
 
     When the admin bridge is configured and the peer snapshot is missing or stale, triggers an async
     refresh. When need_fresh is True (someone in the room would otherwise be closed/timed out),
-    returns hold_off=True so active matches are never closed before the relay answers; if the relay
-    remains unreachable past _WT_PEERS_UNREACHABLE_HOLD_S, hold_off flips to False.
+    returns hold_off=True until a fresh answer arrives or at least _WT_PEERS_MIN_UNANSWERED_CHECKS
+    continued unanswered checks span _WT_PEERS_UNREACHABLE_HOLD_S (resetting the failure clock after
+    any quiet gap longer than _WT_PEERS_FAIL_GAP_RESET_S).
     """
     if wt_relay_admin_config() is None or not ROOM_CODE_RE.fullmatch(code):
         return None, False
@@ -203,13 +206,19 @@ def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str
     with _wt_peers_lock:
         cached = _wt_peers_cache.get(code)
         if cached is not None and now - cached[0] < _WT_PEERS_CACHE_TTL_S:
-            _wt_peers_pending_since.pop(code, None)
+            _wt_peers_failures.pop(code, None)
             return set(cached[1]), False
         if need_fresh:
-            since = _wt_peers_pending_since.setdefault(code, now)
-            hold_off = (now - since) < _WT_PEERS_UNREACHABLE_HOLD_S
-            if not hold_off:
-                _wt_peers_pending_since.pop(code, None)
+            prev = _wt_peers_failures.get(code)
+            if prev is None or (now - prev[1]) > _WT_PEERS_FAIL_GAP_RESET_S:
+                first_mono, count = now, 1
+            else:
+                first_mono, count = prev[0], prev[2] + 1
+            hold_off = (count < _WT_PEERS_MIN_UNANSWERED_CHECKS) or ((now - first_mono) < _WT_PEERS_UNREACHABLE_HOLD_S)
+            if hold_off:
+                _wt_peers_failures[code] = (first_mono, now, count)
+            else:
+                _wt_peers_failures.pop(code, None)
     wt_relay_refresh_peers_async(code)
     return None, hold_off
 

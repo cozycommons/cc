@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import time
 from dataclasses import dataclass, field, replace
@@ -36,6 +37,8 @@ MAX_DATAGRAM_BYTES = 1200
 HOST_PEER_ID = 0
 MAX_PEER_ID = 0xFFFF
 MAX_BOTS = 32
+KICK_COOLDOWN_SECONDS = 60.0
+ENGINE_ASSET = "web/openbf/pkg/game_bg.wasm"
 RELAY_TICKET_PREFIX = "or."
 
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
@@ -179,6 +182,8 @@ class OpenbfRoom:
     next_peer_id: int = HOST_PEER_ID + 1
     next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
+    kicked: dict[str, float] = field(default_factory=dict)
+    engine: str | None = None
     members: dict[str, OpenbfMember] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
 
@@ -238,6 +243,7 @@ class OpenbfRoomHub(BaseRoomHub):
         self.max_players = max_players if max_players is not None else max_players_per_room()
         self.rooms: dict[str, OpenbfRoom] = {}
         self.relay: RelayListener | None = None
+        self.active_engine: str | None = None
 
     def _relay_member_key(self, member: OpenbfMember) -> int:
         return member.peer_id
@@ -265,8 +271,8 @@ class OpenbfRoomHub(BaseRoomHub):
             "protocol": s.protocol,
         }
 
-    def compatible(self, settings: Any) -> bool:
-        return settings.protocol == PROTOCOL
+    def compatible(self, room: OpenbfRoom) -> bool:
+        return room.settings.protocol == PROTOCOL and room.engine in (None, self.active_engine)
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
@@ -280,7 +286,7 @@ class OpenbfRoomHub(BaseRoomHub):
             "max_players": self.max_players,
             "member_count": len(members),
             "settings": self.describe(room.settings),
-            "compatible": self.compatible(room.settings),
+            "compatible": self.compatible(room),
             "members": [
                 {
                     "user_id": m.user_id,
@@ -311,11 +317,20 @@ class OpenbfRoomHub(BaseRoomHub):
         self.rooms[code] = room
         return self.serialize(room, viewer_user_id=user_id)
 
-    def join(self, code: str, *, user_id: str, name: str) -> dict[str, Any]:
+    def join(self, code: str, *, user_id: str, name: str, rejoin: bool = False) -> dict[str, Any]:
         room = self._room(code)
         now = self.clock()
         if user_id in room.banned:
             raise HTTPException(403, "The host removed you from this room.")
+        if user_id in room.kicked:
+            if not rejoin:
+                raise HTTPException(403, detail={
+                    "code": "arcade_room.kicked",
+                    "message": "The host removed you from this room. You can join again after a short wait.",
+                })
+            wait = math.ceil(room.kicked[user_id] - now)
+            if wait > 0:
+                raise HTTPException(429, f"The host removed you a moment ago. Try again in {wait} s.")
         member = room.members.get(user_id)
         if member is None:
             if len(room.members) >= self.max_players:
@@ -329,6 +344,7 @@ class OpenbfRoomHub(BaseRoomHub):
             )
             room.next_peer_id += 1
             room.members[user_id] = member
+            room.kicked.pop(user_id, None)
         member.name = name or member.name
         member.last_seen_at = now
         return self.serialize(room, viewer_user_id=user_id)
@@ -339,6 +355,19 @@ class OpenbfRoomHub(BaseRoomHub):
         self.validate(merged)
         room.settings = merged
         return self.serialize(room, viewer_user_id=user_id)
+
+    def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._room(code)
+        if user_id == room.host_user_id:
+            room.engine = self.active_engine
+        return super().launch(code, user_id=user_id)
+
+    def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
+        room = self._hosted_room(code, user_id)
+        payload = super().kick(code, user_id=user_id, target_user_id=target_user_id, ban=ban)
+        if not ban:
+            room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
+        return payload
 
     def start(self, code: str, *, user_id: str) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
@@ -388,6 +417,15 @@ def openbf_hub(conn: HTTPConnection) -> OpenbfRoomHub:
     return existing if existing is not None else _SHARED_HUB
 
 
+async def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(openbf_hub)) -> None:
+    # Only a package this process already holds: PackageStore.current() can lock, query or download, and rooms must
+    # not wait for that. POST /arcade/sessions loads the active one just before each /launch.
+    packages = getattr(conn.app.state, "arcade_packages", None)
+    bundle = packages.loaded.get(packages.active) if packages else None
+    if bundle:
+        hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file")
+
+
 def relay_url(conn: HTTPConnection, code: str) -> str:
     return f"{public_websocket_origin(conn)}/arcade/relay/{code}"
 
@@ -430,7 +468,7 @@ class UpdateOpenbfRoomRequest(BaseModel):
         return raw
 
 
-router = APIRouter(prefix="/openbf", tags=["arcade-openbf"])
+router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])
 
 
 @router.get("/meta")
@@ -523,6 +561,17 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             **room,
             "relay": relay_info,
         }
+
+    @router.post("/rooms/{code}/join")
+    async def rejoin_room(
+        code: str,
+        user=Depends(current_user),
+        state: Store = Depends(room_store),
+        hub: OpenbfRoomHub = Depends(hub_of),
+    ):
+        checked_code(code, hub.label)
+        name = await display_name(state, str(user.id), fallback_name)
+        return hub.join(code, user_id=str(user.id), name=name, rejoin=True)
 
     @router.post("/rooms/{code}/ready")
     async def ready_room(

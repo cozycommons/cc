@@ -129,3 +129,13 @@ def test_players_meet_on_the_shared_relay(env):
         assert a.receive_json()["name"] == "Bob"
         b.send_bytes(b"\x00\x00hi")
         assert a.receive_bytes() == b"\x00\x01hi"
+
+
+def test_a_kicked_player_is_not_put_back_by_opening_the_room(env):
+    code = env.as_user("alice").post("/arcade/mw3/rooms").json()["code"]
+    path = f"/arcade/mw3/rooms/{code}"
+    env.as_user("bob").get(path)
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+    assert env.as_user("bob").get(path).json()["detail"]["code"] == "arcade_room.kicked"
+    assert env.client.post(f"{path}/join").status_code == 429
+    assert env.as_user("alice").get(path).json()["member_count"] == 1

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
 from .fridge_maps import MAX_WARM_MAPS, FridgeMapAsset, list_fridge_maps, recent_fridge_names, warm_fridge_maps
-from .openbf_rooms import OpenbfRoomHub, add_member_routes, checked_code, display_name, env_int, room_store
+from .openbf_rooms import OpenbfRoom, OpenbfRoomHub, add_member_routes, checked_code, display_name, env_int, room_store
 from .store import Store
 
 CODE_PREFIX = "mw3-"
@@ -63,7 +63,7 @@ class Mw3RoomHub(OpenbfRoomHub):
             "bots": s.bots, "bot_skill": s.bot_skill, "bot_skill_label": BOT_SKILLS[s.bot_skill],
         }
 
-    def compatible(self, settings: Mw3Settings) -> bool:
+    def compatible(self, room: OpenbfRoom) -> bool:
         return True
 
 

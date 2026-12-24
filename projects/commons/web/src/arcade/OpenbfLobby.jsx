@@ -10,7 +10,8 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import {
-  OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle,
+  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
+  usePageTitle,
 } from './codLobby.jsx';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
@@ -18,6 +19,13 @@ import './halo-lobby.css';
 import './cod-lobby.css';
 
 const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
+const CONQUEST_KEY = 'cozy.openbf.conquestSide';
+const CONQUEST_SIDES = [
+  { id: 'all', label: 'Rebel Alliance' },
+  { id: 'imp', label: 'Galactic Empire' },
+  { id: 'rep', label: 'Republic' },
+  { id: 'cis', label: 'Separatists' },
+];
 const DEFAULT_NAVIGATE = (url) => {
   rememberGame('openbf');
   window.location.assign(url);
@@ -37,6 +45,11 @@ function loadSavedDraft() {
   const kept = Object.entries(saved).filter(([key, value]) => typeof value === typeof DEFAULT_DRAFT[key] && value !== '');
   const draft = { ...DEFAULT_DRAFT, ...Object.fromEntries(kept) };
   return { ...draft, bots: BOT_COUNTS.includes(draft.bots) ? draft.bots : DEFAULT_DRAFT.bots };
+}
+
+function loadSavedSide() {
+  const saved = loadMatch(CONQUEST_KEY)?.side;
+  return CONQUEST_SIDES.some((s) => s.id === saved) ? saved : 'all';
 }
 
 const gameOf = (meta, mapId) => meta.maps.find((m) => m.id === mapId)?.game || 'bf2';
@@ -111,6 +124,24 @@ function DifficultyPick({ meta, value, disabled, onChange }) {
 }
 
 const roomPath = (code, suffix = '') => `openbf/rooms/${encodeURIComponent(code)}${suffix}`;
+const hostOf = (room) => room.members.find((m) => m.is_host);
+
+// The engine takes names of up to 10 printable ASCII characters.
+const NAME_LIMIT = 10;
+function engineName(name) {
+  const plain = name.normalize('NFKD').replace(/[^\s!-~]/g, '').replace(/\s+/g, ' ').trim();
+  if (plain.length <= NAME_LIMIT) return plain;
+  const wordEnd = plain.lastIndexOf(' ', NAME_LIMIT);
+  return plain.slice(0, wordEnd >= 3 ? wordEnd : NAME_LIMIT);
+}
+
+function roomNote(room) {
+  const host = hostOf(room)?.name || 'the host';
+  if (room.status !== 'in_progress') return `Waiting for ${host} to press Play. You go in with everyone else.`;
+  if (room.compatible === false) return `This battle runs on a different version of the game, so you can’t join it. You go in when ${host} starts the next one, or you can start your own.`;
+  if (!hostOf(room)?.connected) return `Waiting for ${host} to load the battle. You go in when they are ready, or press Play to start loading now.`;
+  return guestNote(room);
+}
 
 function fitDraft(meta, draft) {
   const map = meta.maps.some((m) => m.id === draft.map) ? draft.map : meta.maps[0].id;
@@ -130,9 +161,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
   const [draft, setDraft] = useState(loadSavedDraft);
   const [heroes, setHeroes] = useState(true);
   const [conquest, setConquest] = useState(false);
+  const [side, setSide] = useState(loadSavedSide);
   const [busy, setBusy] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -142,30 +175,48 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const rules = meta || DEFAULT_META;
   const settings = room ? room.settings : fitDraft(rules, draft);
 
-  const launchedSeqRef = useRef(null);
-  const sawWaitingRef = useRef(false);
+  const userId = session?.user?.id;
+  const enteredRef = useRef({ code: '', seq: 0 });
+  const launchingRef = useRef(false);
   const playOnArrivalRef = useRef(false);
   const handledPlayLinkRef = useRef(null);
+  const stopPollingRef = useRef(() => null);
 
-  const openGame = useCallback(async (query, seat = {}) => {
+  const gameUrl = useCallback(async (query, seat = {}) => {
     const launch = await request('sessions', 'POST', { game: 'openbf' });
     if (!launch?.launch_url) throw new Error('Battlefront is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => { if (value != null) url.searchParams.set(key, String(value)); });
     url.hash = new URLSearchParams({ ...(launch.profile_token ? { profile: launch.profile_token } : {}), ...seat }).toString();
-    navigateTo(withMouse(url.toString(), 'openbf'));
-  }, [request, navigateTo]);
+    return withMouse(url.toString(), 'openbf');
+  }, [request]);
 
-  const launchRoomInBrowser = useCallback((target) => {
+  const openGame = useCallback(async (query) => navigateTo(await gameUrl(query)), [gameUrl, navigateTo]);
+
+  const launchRoomInBrowser = useCallback(async (target, stopped = () => false) => {
+    if (launchingRef.current) return;
     if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
-    const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
-    return openGame({
-      play: 1, room: target.code, map, mode, era, difficulty, bots,
-      awards: awards == null ? null : Number(awards),
-      cheats: cheats == null ? null : cheats ? 'all' : 'none',
-      players: target.is_host ? 1 : null,
-    }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
-  }, [openGame]);
+    launchingRef.current = true;
+    try {
+      const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
+      const url = await gameUrl({
+        play: 1, room: target.code, map, mode, era, difficulty, bots,
+        awards: awards == null ? null : Number(awards),
+        cheats: cheats == null ? null : cheats ? 'all' : 'none',
+        players: target.is_host ? 1 : null,
+        name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
+      }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
+      if (stopped()) return;
+      if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
+      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });
+      if (stopped()) return;
+      if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
+      enteredRef.current = { code: target.code, seq: target.match_seq };
+      navigateTo(url);
+    } finally {
+      launchingRef.current = false;
+    }
+  }, [gameUrl, navigateTo, request, userId]);
 
   const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
     play: 1, kind: 'instant', map, mode, era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
@@ -175,15 +226,17 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setBusy(true); setQuickPlaying(true); setError('');
     try {
       const { rooms: open = [] } = await request('openbf/rooms');
-      const live = open.find((r) => r.status === 'in_progress' && r.compatible !== false);
-      if (live) {
-        const joined = await request(roomPath(live.code));
-        if (joined?.relay?.url && joined?.relay?.ticket) {
-          launchedSeqRef.current = joined.match_seq;
-          navigate(`/arcade/openbf/${joined.code}`, { replace: true });
-          await launchRoomInBrowser(joined);
-          return;
+      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false && (r.is_host || hostOf(r)?.connected));
+      for (const { code: id } of live) {
+        try {
+          await request(roomPath(id));
+        } catch (err) {
+          if (ROOM_LOST.has(err.status)) continue;
+          throw err;
         }
+        playOnArrivalRef.current = true;
+        navigate(`/arcade/openbf/${id}`, { replace: true });
+        return;
       }
       await launchSoloDirect(draft);
     } catch (err) {
@@ -191,7 +244,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     } finally {
       setBusy(false); setQuickPlaying(false);
     }
-  }, [request, navigate, launchRoomInBrowser, launchSoloDirect, draft]);
+  }, [request, navigate, launchSoloDirect, draft]);
 
   useEffect(() => {
     if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
@@ -204,19 +257,20 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
       try {
         const [m, list] = await Promise.all([request('openbf/meta'), request('openbf/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        if (code) clearInterval(id);
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
     };
+    id = setInterval(refresh, 4000);
     refresh();
-    if (code) return () => { cancelled = true; };
-    const id = setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
 
@@ -224,48 +278,62 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setRoom(null);
     setRoomProblem(null);
     if (!session || !code) {
-      sawWaitingRef.current = false;
-      launchedSeqRef.current = null;
+      enteredRef.current = { code: '', seq: 0 };
+      playOnArrivalRef.current = false;
       return undefined;
     }
     let cancelled = false;
     let id = null;
+    let pending = null;
     const poll = async () => {
+      let state;
       try {
-        const state = await request(roomPath(code));
-        if (cancelled) return;
-        setRoom(state);
-        setError('');
-        if (state.status === 'waiting') {
-          sawWaitingRef.current = true;
-          playOnArrivalRef.current = false;
-        } else if (state.status === 'in_progress' && state.relay?.url && state.relay?.ticket) {
-          if (playOnArrivalRef.current) {
-            playOnArrivalRef.current = false;
-            launchedSeqRef.current = state.match_seq;
-            setToast('Dropping you into the battle…');
-            await launchRoomInBrowser(state);
-          } else if (sawWaitingRef.current && launchedSeqRef.current !== state.match_seq) {
-            launchedSeqRef.current = state.match_seq;
-            setToast('The battle is starting…');
-            await launchRoomInBrowser(state);
-          }
-        }
+        state = await request(roomPath(code));
       } catch (err) {
         if (cancelled) return;
         if (ROOM_LOST.has(err.status)) {
           clearInterval(id);
           setRoom(null);
           setRoomProblem(err);
+          setError('');
+          setToast('');
         } else {
           setError(err.message);
         }
+        return;
       }
+      if (cancelled) return;
+      setRoom(state);
+      // A launch from before the session was refreshed gives up by itself.
+      if (launchingRef.current) return;
+      const arriving = playOnArrivalRef.current;
+      const hostIn = hostOf(state)?.connected;
+      if (arriving || enteredRef.current.code !== code) {
+        enteredRef.current = { code, seq: arriving || !hostIn ? state.match_seq - 1 : state.match_seq };
+      }
+      const canEnter = state.is_host ? arriving : hostIn && state.compatible !== false;
+      if (state.status === 'in_progress' && canEnter && state.match_seq > enteredRef.current.seq) {
+        setToast(arriving ? 'Dropping you into the battle…' : 'The battle is starting…');
+        try {
+          await launchRoomInBrowser(state, () => cancelled);
+        } catch (err) {
+          if (cancelled) return;
+          setToast('');
+          setError(err.message);
+          return;
+        }
+        if (cancelled) return;
+      }
+      playOnArrivalRef.current = false;
+      setError('');
     };
-    poll();
-    id = setInterval(poll, 2000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request, launchRoomInBrowser]);
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPollingRef.current = stop;
+    id = setInterval(tick, 2000);
+    tick();
+    return stop;
+  }, [session, code, request, launchRoomInBrowser, rejoins]);
 
   const run = async (action) => {
     setBusy(true); setError(''); setToast('');
@@ -291,20 +359,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setDraft(next);
   }
 
-  const startMatch = () => run(async () => {
-    const next = await request(roomPath(room.code, '/start'), 'POST');
-    const started = { ...room, ...next, relay: next.relay || room.relay };
-    setRoom(started);
-    launchedSeqRef.current = started.match_seq;
-    await launchRoomInBrowser(started);
-  });
-
   const running = room?.status === 'in_progress';
-  const waitingForHost = Boolean(room) && !running && !room.is_host;
+  const waitingForHost = Boolean(room) && !room.is_host && (!running || room.compatible === false);
   function play() {
-    if (room && !running) startMatch();
-    else if (room) run(() => launchRoomInBrowser(room));
-    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', era: settings.era, difficulty: settings.difficulty }));
+    if (room) run(() => launchRoomInBrowser(room));
+    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }));
     else run(() => launchSoloDirect(settings));
   }
 
@@ -320,7 +379,13 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
+  const rejoin = () => run(async () => {
+    await request(roomPath(code, '/join'), 'POST');
+    setRejoins((n) => n + 1);
+  });
+
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/openbf');
   });
@@ -366,7 +431,10 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 ? 'Rooms close when the host leaves or the server restarts. You can still start your own battle.'
                 : roomProblem.message}
             </p>
-            <Link to="/arcade/openbf" className="halo-btn halo-btn-primary">Start your own battle</Link>
+            <div className="halo-lobby-actions">
+              <Link to="/arcade/openbf" className="halo-btn halo-btn-primary">Start your own battle</Link>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
+            </div>
           </section>
         ) : code && !room ? (
           <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>
@@ -389,13 +457,20 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 <>
                   <h2>{settings.map_label}</h2>
                   <p>{settings.mode_label} · {settings.era_label} · {capitalized(settings.difficulty)}</p>
-                  <p>{running ? guestNote(room) : `Waiting for ${room.members.find((m) => m.is_host)?.name || 'the host'} to press Play. You go in with everyone else.`}</p>
+                  <p>{roomNote(room)}</p>
+                  {room.compatible === false && <Link to="/arcade/openbf" className="halo-btn">Start your own battle</Link>}
                 </>
               ) : !room && conquest ? (
                 <>
-                  <p>Take the galaxy planet by planet, on your own against the computer.</p>
+                  <p>Take the galaxy planet by planet, on your own against the computer. Your campaign saves after every battle, and Play goes on from there.</p>
                   <div className="cod-picks">
-                    <Pick label="Era" value={settings.era} options={rules.eras} disabled={busy} onChange={(era) => change({ era })} />
+                    <Pick
+                      label="Side"
+                      value={side}
+                      options={CONQUEST_SIDES}
+                      disabled={busy}
+                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); }}
+                    />
                     <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
                   </div>
                 </>
@@ -409,13 +484,13 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                   </div>
                 </>
               )}
-              {room?.compatible === false && <p>This room was made with a different version of the game, so joining may not work.</p>}
+              {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
               <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
                 {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : 'Play'}
               </button>
               {running && room.is_host && (
                 <div className="halo-lobby-actions">
-                  <button type="button" className="halo-btn" onClick={startMatch} disabled={busy}>Restart with these settings</button>
+                  <button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</button>
                 </div>
               )}
               {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
