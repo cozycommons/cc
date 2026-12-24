@@ -47,7 +47,7 @@ def describe(data: bytes) -> dict:
     """What a battery save says about itself. The clock an emulator appends after a 128 KiB save is not progress."""
     save = gen3_save.read(data)
     if save is None:
-        blank = len(set(data)) == 1
+        blank = len(set(data[:len(data) // 512 * 512] or data)) == 1
         return {"content_sha256": hashlib.sha256(data).hexdigest(), "info": {"blank": True} if blank else {}}
     return {
         "content_sha256": hashlib.sha256(data[:gen3_save.SAVE_BYTES]).hexdigest(),
@@ -110,9 +110,12 @@ class SaveVault:
             raise VaultMissing
         return rows[0]
 
-    def saves(self, user_id: str, game_id: int, kind: str) -> list[dict]:
-        return (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id)
-                .eq("game_id", game_id).eq("kind", kind).order("id", desc=True).limit(HISTORY_SHOWN).execute().data)
+    def saves(self, user_id: str, game_id: int, kind: str, before: int | None = None) -> list[dict]:
+        query = (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id)
+                 .eq("game_id", game_id).eq("kind", kind))
+        if before is not None:
+            query = query.lt("id", before)
+        return query.order("id", desc=True).limit(HISTORY_SHOWN).execute().data
 
     def held(self, user_id: str) -> list[dict]:
         return (self.client.table("arcade_vault_saves").select("id,game_id").eq("user_id", user_id).eq("held", True)
@@ -131,7 +134,7 @@ class SaveVault:
         key = self._key(user_id, blob)
         uploaded = not (kind == "save" and self._has_save(user_id, game_id, about["content_sha256"]))
         if uploaded:
-            self._bucket().upload(key, gzip.compress(data, mtime=0), file_options={"content-type": "application/gzip"})
+            self._upload(key, data)
         try:
             result = self._call("arcade_vault_push", {
                 "p_user_id": user_id, "p_game_id": game_id,
@@ -144,8 +147,10 @@ class SaveVault:
             raise
         if uploaded and not result["stored"]:
             self._drop(key)
-        if result["replaced_blob"]:
-            self._drop(self._key(user_id, result["replaced_blob"]))
+        if result["stored"] and not uploaded:
+            self._upload(key, data)
+        if result["dropped_blobs"]:
+            self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
         return result
 
     def read(self, user_id: str, save: dict) -> bytes:
@@ -159,9 +164,8 @@ class SaveVault:
                 .eq("game_id", game_id).eq("id", save_id).execute().data):
             raise VaultMissing
 
-    def played(self, user_id: str, game_id: int, milliseconds: int) -> None:
-        if not self._call("arcade_vault_played", {"p_user_id": user_id, "p_game_id": game_id, "p_ms": milliseconds}):
-            raise VaultMissing
+    def played(self, user_id: str, game_id: int, milliseconds: int) -> bool:
+        return self._call("arcade_vault_played", {"p_user_id": user_id, "p_game_id": game_id, "p_ms": milliseconds})
 
     def _has_save(self, user_id: str, game_id: int, content_sha256: str) -> bool:
         return bool(self.client.table("arcade_vault_saves").select("id").eq("user_id", user_id).eq("game_id", game_id)
@@ -181,8 +185,11 @@ class SaveVault:
     def _key(self, user_id: str, blob: str) -> str:
         return f"save-vault/{user_id}/{blob}.gz"
 
-    def _drop(self, key: str) -> None:
+    def _upload(self, key: str, data: bytes) -> None:
+        self._bucket().upload(key, gzip.compress(data, mtime=0), file_options={"content-type": "application/gzip"})
+
+    def _drop(self, *keys: str) -> None:
         try:
-            self._bucket().remove([key])
+            self._bucket().remove(list(keys))
         except Exception:
             logger.warning("arcade save vault left an unused file in Storage", exc_info=True)

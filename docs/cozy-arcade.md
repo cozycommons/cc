@@ -24,6 +24,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
+| `/arcade/saves` | Emulator saves from the player's own phone: history, restore, download, device passwords | Sign-in prompt | Your own saves | Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
@@ -950,6 +951,35 @@ awards, with who won each. `mine` marks the player's own.
 Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
 
 Keep game names and game art out of the shared file.
+
+## Emulator save vault
+
+Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
+shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
+routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vault.sql` the tables.
+
+- **Games:** the ROMs come from the player's own Cozy Fridge, never from a library shared with them. Publish `.gba`, `.gbc` or
+  `.gb` files with `--app arcade --label roms` (or `roms-...`). A game is its ROM's sha256, so a new patch version is a new
+  game. Its saves stay after the ROM leaves Fridge.
+- **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
+  Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
+  Only games downloaded from this server sync.
+- **Nothing is replaced:** every battery save is its own file. The game's *current* save is the one devices load.
+  `GET .../api/saves` returns only that one.
+- **On hold:** a push does not become current when it is blank, or when the current save has a
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It is kept, and the page
+  asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
+  vault already has changes nothing. Other games have no counter, so their newest push is current.
+- **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
+- **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
+- **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops the oldest one that is not current, from the game
+  with the most. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+- **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
+  once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
+
+Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
+download and upload `.sav` files on the page.
 
 ## Modern Warfare 3 rooms
 

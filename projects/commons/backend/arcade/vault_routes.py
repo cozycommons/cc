@@ -5,9 +5,6 @@ import base64
 import binascii
 import logging
 import re
-import threading
-import time
-from collections import OrderedDict
 from datetime import datetime
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -20,10 +17,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
 from commons_account.routes import current_user, current_user_live, require_live_user
-from connector_auth import hash_bearer_token
-
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
-from .save_vault import SaveVault, UnknownDevice, VaultFull, VaultMissing
+from .save_vault import HISTORY_SHOWN, SaveVault, UnknownDevice, VaultFull, VaultMissing
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +33,6 @@ MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_SESSIONS = 100
 MAX_SESSION_MS = 24 * 3600 * 1000
 TOKEN = re.compile(r"cozysave_[A-Za-z0-9_-]{43}")
-FAILED_TOKENS_PER_MINUTE = 30
-MAX_ADDRESSES = 2000
 MAX_ID = 2**63 - 1
 
 router = APIRouter()
@@ -47,35 +40,6 @@ router = APIRouter()
 
 def vault(request: Request) -> SaveVault:
     return SaveVault(request.app.state.mcp_supabase)
-
-
-class TokenAttempts:
-    """Slows guessing per address. A token that has worked in this process is never slowed."""
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.failed: OrderedDict[str, list[float]] = OrderedDict()
-        self.good: OrderedDict[str, None] = OrderedDict()
-
-    def allowed(self, address: str, token_hash: str) -> bool:
-        with self.lock:
-            recent = [at for at in self.failed.get(address, []) if time.monotonic() - at < 60]
-            return token_hash in self.good or len(recent) < FAILED_TOKENS_PER_MINUTE
-
-    def record(self, address: str, token_hash: str, worked: bool) -> None:
-        with self.lock:
-            if worked:
-                self.good[token_hash] = None
-                self.good.move_to_end(token_hash)
-            else:
-                self.good.pop(token_hash, None)
-                self.failed[address] = [*self.failed.pop(address, []), time.monotonic()][-FAILED_TOKENS_PER_MINUTE:]
-            for known in (self.failed, self.good):
-                while len(known) > MAX_ADDRESSES:
-                    known.popitem(last=False)
-
-
-attempts = TokenAttempts()
 
 
 def sent_token(request: Request) -> str:
@@ -95,16 +59,10 @@ def device_user(request: Request) -> str:
     token = sent_token(request)
     if not TOKEN.fullmatch(token):
         raise refused
-    address, token_hash = request.client.host if request.client else "", hash_bearer_token(token)
-    if not attempts.allowed(address, token_hash):
-        raise HTTPException(429, "Too many attempts. Try again in a minute.", headers={**HEADERS, "Retry-After": "60"})
     try:
-        user_id = vault(request).device_user(token)
+        return vault(request).device_user(token)
     except UnknownDevice:
-        attempts.record(address, token_hash, False)
         raise refused from None
-    attempts.record(address, token_hash, True)
-    return user_id
 
 
 def platform_of(file_name: str) -> str | None:
@@ -204,10 +162,12 @@ def vault_overview(request: Request, user=Depends(current_user)):
 
 
 @router.get("/vault/games/{game_id}/saves")
-def vault_history(game_id: int, request: Request, user=Depends(current_user)):
+def vault_history(game_id: int, request: Request, user=Depends(current_user),
+                  before: int | None = Query(None, gt=0, le=MAX_ID)):
     state, user_id = vault(request), str(user.id)
     game = answer(state.game, user_id, checked(game_id))
-    return reply({"saves": [web_save(row, game["head_save_id"]) for row in state.saves(user_id, game["id"], "save")]})
+    rows = state.saves(user_id, game["id"], "save", before)
+    return reply({"saves": [web_save(row, game["head_save_id"]) for row in rows], "more": len(rows) == HISTORY_SHOWN})
 
 
 @router.post("/vault/games/{game_id}/saves")
@@ -290,7 +250,7 @@ def romm_time(value: str | None) -> str | None:
 def romm_rom(game: dict, rom: FridgeMapAsset | None) -> dict:
     number, name = PLATFORMS[game["platform"]]
     return {
-        "id": game["id"], "name": title(game), "fs_name": game["file_name"], "fs_size_bytes": rom.size if rom else 0,
+        "id": game["id"], "name": title(game), "fs_name": game["file_name"], **({"fs_size_bytes": rom.size} if rom else {}),
         "platform_id": number, "platform_display_name": name, "has_manual": False,
         "rom_user": {"last_played": romm_time(game["last_played_at"])},
     }
@@ -358,14 +318,15 @@ def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = 
 @romm.put("/roms/{rom_id}")
 async def romm_edit_rom(rom_id: int, request: Request, user_id: str = Depends(device_user)):
     """Manic sends a name and cover before each save and gives up if this fails. Neither is kept."""
-    await read_capped(request, MAX_UPLOAD_BYTES)
+    async for _ in request.stream():
+        pass
     return reply(romm_rom(await run_in_threadpool(answer, vault(request).game, user_id, checked(rom_id)), None))
 
 
 @romm.put("/roms/{rom_id}/props")
 async def romm_props(rom_id: int, request: Request, user_id: str = Depends(device_user)):
-    await read_capped(request, MAX_UPLOAD_BYTES)
-    await run_in_threadpool(answer, vault(request).played, user_id, checked(rom_id), 0)
+    if not await run_in_threadpool(vault(request).played, user_id, checked(rom_id), 0):
+        raise HTTPException(404, "Not found", headers=HEADERS)
     return reply({"rom_id": rom_id})
 
 
@@ -457,7 +418,7 @@ def romm_add_play_sessions(body: PlaySessions, request: Request, user_id: str = 
     for session in body.sessions:
         totals[session.rom_id] = totals.get(session.rom_id, 0) + session.duration_ms
     for rom_id, milliseconds in totals.items():
-        answer(vault(request).played, user_id, rom_id, milliseconds)
+        vault(request).played(user_id, rom_id, milliseconds)
     return reply({"created_count": len(body.sessions)}, 201)
 
 

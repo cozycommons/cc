@@ -75,9 +75,8 @@ class Phone:
 
 
 @pytest.fixture
-def world(players, tmp_path, monkeypatch):
+def world(players, tmp_path):
     client, (alice, bob), sql = players
-    monkeypatch.setattr(vault_routes, "attempts", vault_routes.TokenAttempts())
     fridge = FakeFridgeStore(tmp_path)
     fridge.add_library(alice, "roms", "arcade", [("gba/Radical Red (v4.1).gba", ROM, "application/octet-stream"),
                                                  ("notes.txt", b"hi", "text/plain")])
@@ -112,17 +111,6 @@ def test_bad_passwords_never_reach_the_database(header):
 def test_every_romm_route_needs_a_device_password():
     for route in vault_routes.romm.routes:
         assert vault_routes.device_user in [needed.call for needed in route.dependant.dependencies], route.path
-
-
-def test_guessing_is_slowed_without_locking_out_a_working_phone():
-    attempts = vault_routes.TokenAttempts()
-    attempts.record("1.2.3.4", "good", True)
-    for index in range(vault_routes.FAILED_TOKENS_PER_MINUTE):
-        assert attempts.allowed("1.2.3.4", f"bad{index}")
-        attempts.record("1.2.3.4", f"bad{index}", False)
-    assert not attempts.allowed("1.2.3.4", "another")
-    assert attempts.allowed("1.2.3.4", "good")
-    assert attempts.allowed("5.6.7.8", "another")
 
 
 @real_database
@@ -204,6 +192,8 @@ def test_the_rest_of_a_manic_push(world):
         assert http.post(f"{ROMM}/play-sessions", headers=phone.headers, json={"sessions": [
             {"rom_id": rom, "start_time": "2026-12-23T00:00:00Z", "end_time": "2026-12-23T00:01:00Z", "duration_ms": 60000},
         ]}).status_code == 201
+    assert http.post(f"{ROMM}/play-sessions", headers=phone.headers, json={"sessions": [
+        {"rom_id": rom + 10**9, "duration_ms": 5}]}).status_code == 201
     assert [entry["duration_ms"] for entry in phone.get(f"/play-sessions?rom_id={rom}").json()] == [120000]
 
 
@@ -250,13 +240,57 @@ def test_limits_leave_nothing_behind(world, monkeypatch):
     assert phone.push(rom, gen3(5)).status_code == 200
     monkeypatch.setattr(save_vault, "MAX_STATES_PER_GAME", 0)
     assert phone.push(rom, b"state", "state").status_code == 507
-    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 1)
-    monkeypatch.setattr(save_vault, "DAILY_SAVES", 100)
-    assert phone.push(rom, gen3(7)).status_code == 507
     assert phone.push(rom, b"x" * (vault_routes.MAX_SAVE_BYTES + 1)).status_code == 413
     assert phone.push(rom, b"x" * (vault_routes.MAX_UPLOAD_BYTES + 1)).status_code == 413
     assert phone.push(rom, b"").status_code == 422
     assert len(world.files) == 1
+
+
+@real_database
+def test_a_full_vault_drops_the_oldest_save_that_is_not_current(world, monkeypatch):
+    phone, rom, http = world.phone, world.rom, world.http
+    page = f"/arcade/vault/games/{rom}/saves"
+    first = phone.push(rom, gen3(1)).json()["id"]
+    for count in (2, 3):
+        phone.push(rom, gen3(count))
+    http.post(f"{page}/{first}/use")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 3 * 131072)
+    assert phone.push(rom, gen3(4)).status_code == 200
+    assert [save["save_count"] for save in http.get(page).json()["saves"]] == [4, 3, 1]
+    assert len(world.files) == 3 and phone.pull(rom) == gen3(4)
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 131072)
+    assert phone.push(rom, gen3(5)).status_code == 507
+    assert len(world.files) == 3 and phone.pull(rom) == gen3(4)
+
+
+@real_database
+def test_a_save_dropped_while_it_is_sent_again_is_still_stored(world, monkeypatch):
+    monkeypatch.setattr(save_vault.SaveVault, "_has_save", lambda *_: True)
+    world.phone.push(world.rom, gen3(1))
+    assert world.phone.pull(world.rom) == gen3(1)
+
+
+@real_database
+def test_a_blank_save_never_becomes_current(world):
+    phone, rom = world.phone, world.rom
+    for blank in (b"\xff" * 131072, b"\0" * 32768 + b"\x07" * 16):
+        assert phone.push(rom, blank).status_code == 200
+    assert phone.get(f"/saves?rom_id={rom}").json() == []
+    phone.push(rom, gen3(1))
+    assert phone.pull(rom) == gen3(1)
+
+
+@real_database
+def test_older_history_is_reachable(world, monkeypatch):
+    for module in (save_vault, vault_routes):
+        monkeypatch.setattr(module, "HISTORY_SHOWN", 2)
+    for count in (1, 2, 3):
+        world.phone.push(world.rom, gen3(count))
+    page = f"/arcade/vault/games/{world.rom}/saves"
+    newest = world.http.get(page).json()
+    oldest = world.http.get(f"{page}?before={newest['saves'][-1]['id']}").json()
+    assert [save["save_count"] for save in newest["saves"] + oldest["saves"]] == [3, 2, 1]
+    assert newest["more"] is True and oldest["more"] is False
 
 
 @real_database
@@ -305,7 +339,7 @@ def test_browsers_cannot_reach_the_tables_or_functions(world):
             with pytest.raises(subprocess.CalledProcessError):
                 world.sql(f"SET ROLE {role}; {statement};")
     with pytest.raises(subprocess.CalledProcessError):
-        world.sql("SET ROLE service_role; DELETE FROM public.arcade_vault_saves;")
+        world.sql("SET ROLE service_role; DELETE FROM public.arcade_vault_games;")
     assert world.sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
     world.sql(f"DELETE FROM auth.users WHERE id = '{world.alice}'")
     assert world.sql(f"SELECT count(*) FROM public.arcade_vault_saves WHERE user_id = '{world.alice}'") == "0"
