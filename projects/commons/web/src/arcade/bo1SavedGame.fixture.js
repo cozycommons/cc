@@ -5,7 +5,7 @@ const OFFSETS = {
   streak1: [7117, 8], streak2: [7125, 8], streak3: [7133, 8],
   'item29.owned': [89995, 1], 'weapon29.attachment4': [306168, 1], anyElbit: [297517, 1],
   kills: [290824, 32], deaths: [288360, 32], wins: [297384, 32], losses: [292264, 32], ties: [296872, 32],
-  matchScore: [865, 16], matchHeadshots: [416, 16], matchBonus: [448, 16], nemesisKilledYou: [480, 16], nemesisKills: [496, 16],
+  score: [296584, 32], completed: [292520, 32], matchHeadshots: [416, 16], matchBonus: [448, 16], nemesisKilledYou: [480, 16], nemesisKills: [496, 16],
   firstBloods: [293320, 32], headshotMedals: [293448, 32], sharedMedals: [293896, 32], sharedAmmo: [293960, 32],
   matchStreak: [288, 16], matchGun: [881, 8], matchGunKills: [889, 16],
 };

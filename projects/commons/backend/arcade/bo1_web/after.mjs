@@ -17,8 +17,8 @@ function nemesisLine({ name, killedYou, kills }) {
 export function afterMatch(report, seats, gametype = '') {
   const board = seats ? scoreboard(seats, gametype) : null;
   const mine = seats?.find((seat) => seat.me);
-  const { result = null, kills = mine?.kills, deaths = mine?.deaths, score = mine?.score, streak = 0, headshots = 0 } = report || {};
-  const shown = result || !mine ? { kills, deaths, score } : mine;
+  const { result = null, finished = false, streak = 0, headshots = 0 } = report || {};
+  const shown = finished || !mine ? report || {} : mine;
   const { xp = 0, bonus = 0, points = 0, nemesis = null, weapon = null, medals = [], unlocks = [], before, after } = report || {};
   const view = {
     title: TITLES[result] || 'Match over',
@@ -26,8 +26,8 @@ export function afterMatch(report, seats, gametype = '') {
     highlights: [
       typeof shown.score === 'number' && { label: 'Score', value: number(shown.score) },
       typeof shown.kills === 'number' && { label: 'Kills / deaths', value: `${number(shown.kills)} / ${number(shown.deaths)}` },
-      result && { label: 'Best streak', value: number(streak) },
-      result && { label: 'Headshots', value: number(headshots) },
+      finished && { label: 'Best streak', value: number(streak) },
+      finished && { label: 'Headshots', value: number(headshots) },
     ].filter(Boolean),
     medals,
     rows: [

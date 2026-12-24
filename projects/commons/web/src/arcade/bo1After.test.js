@@ -12,13 +12,13 @@ const values = (row) => row.cells.map((cell) => cell.value);
 const before = load({ kills: 40, deaths: 30, wins: 2, xp: 100, points: 50, firstBloods: 3, headshotMedals: 9, sharedMedals: 1, sharedAmmo: 1 });
 const played = {
   kills: 57, deaths: 38, wins: 3, xp: 4310, points: 580, firstBloods: 4, headshotMedals: 14, sharedMedals: 2, sharedAmmo: 2,
-  matchScore: 2180, matchHeadshots: 5, matchBonus: 900, matchStreak: 6, matchGun: 15, matchGunKills: 11, nemesis: '[3arc]Reznov', nemesisKilledYou: 4, nemesisKills: 6,
+  score: 2180, completed: 1, matchHeadshots: 5, matchBonus: 900, matchStreak: 6, matchGun: 15, matchGunKills: 11, nemesis: '[3arc]Reznov', nemesisKilledYou: 4, nemesisKills: 6,
 };
 
 describe('Black Ops after the match', () => {
   it('reads the report and the medals the game wrote', () => {
     const report = matchReport(before, load(played));
-    expect(report).toMatchObject({ result: 'won', score: 2180, headshots: 5, bonus: 900, nemesis: { name: '[3arc]Reznov', killedYou: 4, kills: 6 } });
+    expect(report).toMatchObject({ result: 'won', score: 2180, headshots: 5, bonus: 900, nemesis: { name: 'Reznov', killedYou: 4, kills: 6 } });
     expect(report.medals.map(({ label, count }) => [label, count])).toEqual([['First Blood', 1], ['Headshot', 5], ['Share Package', 1]]);
   });
 
@@ -27,10 +27,16 @@ describe('Black Ops after the match', () => {
     expect(view).toMatchObject({ title: 'Victory', news: 'Team Deathmatch', board: null });
     expect(view.highlights.map(({ label, value }) => [label, value])).toEqual([['Score', '2,180'], ['Kills / deaths', '17 / 8'], ['Best streak', '6'], ['Headshots', '5']]);
     expect(view.rows).toEqual([
-      ['Nemesis', '[3arc]Reznov · got you 4, you got them 6'], ['Top weapon', 'MP5K · 11 kills'], ['Match XP', '+4,210 · 900 match bonus'], ['CoD Points', '+530'],
+      ['Nemesis', 'Reznov · got you 4, you got them 6'], ['Top weapon', 'MP5K · 11 kills'], ['Match XP', '+4,210 · 900 match bonus'], ['CoD Points', '+530'],
     ]);
     const quiet = afterMatch(matchReport(before, load({ ...played, matchBonus: 0, points: 50, nemesis: '', matchGunKills: 0 })), null, 'tdm');
     expect(quiet.rows).toEqual([['Match XP', '+4,210']]);
+  });
+
+  it('shows the full report in Free-for-All, which has no win or loss', () => {
+    const report = matchReport(before, load({ ...played, wins: 2 }));
+    expect(report).toMatchObject({ result: null, finished: true, streak: 6, weapon: { label: 'MP5K' } });
+    expect(afterMatch(report, null, 'dm').highlights.map(({ label }) => label)).toEqual(['Score', 'Kills / deaths', 'Best streak', 'Headshots']);
   });
 
   it('does not repeat the last match when this one was left early, and shows the scoreboard instead', () => {
