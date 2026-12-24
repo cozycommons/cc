@@ -29,10 +29,9 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
     return { name, slot, Icon: icons[name], done: done.has(slot), bite };
   });
   const next = bites.find((entry) => !entry.done);
+  const remaining = bites.filter((entry) => !entry.done).length;
   const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
-  const nodes = stop?.stop[lane].nodes ?? [];
-  const related = bites.some(({ bite }) => bite?.patternTags.some((tag) => nodes.includes(`pattern:${tag}`)));
-  const focus = stop && (related || !next) ? stop : null;
+  const focus = !next ? stop : null;
 
   return (
     <section className="jn-today" aria-labelledby="jn-today">
@@ -45,12 +44,20 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
                 {focus.stop.title} <span lang={lang}>{focus.stop[lane].label}</span>
               </>
             ) : next ? (
-              "Three quick bites"
+              "Today's 3 bites"
             ) : (
               "You walked the whole road"
             )}
           </h2>
-          <p>{focus ? focus.stop.blurb : (next?.bite?.intro ?? "Pick any stop to say it again.")}</p>
+          <p>
+            {focus
+              ? focus.stop.blurb
+              : next
+                ? remaining === 3
+                  ? "Three quick everyday phrases — listen, learn, and say one aloud."
+                  : `${remaining} ${remaining === 1 ? "bite" : "bites"} left for today.`
+                : "Pick any stop to say it again."}
+          </p>
         </div>
         <Avatar id={companion} size={72} mood={next ? "idle" : "cheer"} />
       </div>

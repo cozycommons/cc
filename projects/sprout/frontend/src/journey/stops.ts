@@ -96,8 +96,8 @@ export const chapters: readonly Chapter[] = [
         blurb: "Say what happens right after.",
         why: "Two small words turn any two actions into a story.",
         minutes: 3,
-        cantonese: { label: "一…就…", mark: "一就", nodes: pattern("jat1-zau6") },
-        mandarin: { label: "一…就…", mark: "一就", nodes: pattern("yi1-jiu4") },
+        cantonese: { label: "一…就…", mark: "一…就", nodes: pattern("jat1-zau6") },
+        mandarin: { label: "一…就…", mark: "一…就", nodes: pattern("yi1-jiu4") },
       },
       {
         id: "close-enough",
@@ -203,7 +203,7 @@ export const chapters: readonly Chapter[] = [
         minutes: 3,
         cantonese: {
           label: "唔怪之得",
-          mark: "唔怪",
+          mark: "唔怪之得",
           nodes: pattern("m4-gwaai3-zi1-dak1"),
           lines: [["你煮嘢好好食。", "nei5 zyu2 je5 hou2 hou2 sik6", "Your cooking is delicious."]],
         },

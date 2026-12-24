@@ -51,7 +51,7 @@ export const familyWeek: Record<LaneType, Pool> = {
   cantonese: [
     [
       learn({
-        lane: yue, id: "no-sneaking-bites", title: "No sneaking bites", intro: "唔准 plus a verb means don't you dare.",
+        lane: yue, id: "no-sneaking-bites", title: "Don't touch · 唔准", intro: "唔准 plus a verb means don't you dare.",
         patterns: ["m4-zeon2"],
         lines: [
           ["唔准偷食！", "m4 zeon2 tau1 sik6", "No sneaking bites!"],
@@ -59,14 +59,14 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "my-treat", title: "My treat", intro: "埋單 closes every meal out.",
+        lane: yue, id: "my-treat", title: "The bill, please · 埋單", intro: "埋單 closes every meal out.",
         lines: [
           ["唔該，埋單", "m4 goi1 maai4 daan1", "The bill, please"],
           ["今餐我請，快啲埋單！", "gam1 caan1 ngo5 ceng2 faai3 di1 maai4 daan1", "This one's on me. Quick, get the bill!"],
         ],
       }),
       learn({
-        lane: yue, id: "big-as-a-pillow", title: "Big as a pillow", intro: "到好似…噉 is how you exaggerate.",
+        lane: yue, id: "big-as-a-pillow", title: "Just like… · 好似…噉", intro: "到好似…噉 is how you exaggerate.",
         patterns: ["dou3-hou2-ci5", "hou2-ci5-gam2"],
         lines: [
           ["好似枕頭噉", "hou2 ci5 zam2 tau4 gam2", "Like a pillow"],
@@ -74,14 +74,14 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "shoes-on", title: "Shoes on", intro: "快啲 hurries anyone along.",
+        lane: yue, id: "shoes-on", title: "Hurry up · 快啲", intro: "快啲 hurries anyone along.",
         lines: [
           ["快啲着鞋", "faai3 di1 zoek3 haai4", "Hurry and put your shoes on"],
           ["快啲着鞋，巴士就嚟到喇！", "faai3 di1 zoek3 haai4 baa1 si2 zau6 lei4 dou3 laa3", "Hurry and put your shoes on, the bus is almost here!"],
         ],
       }),
       learn({
-        lane: yue, id: "beach-tomorrow", title: "Beach tomorrow", intro: "算啦 lets a plan go without a fuss.",
+        lane: yue, id: "beach-tomorrow", title: "Never mind · 算啦", intro: "算啦 lets a plan go without a fuss.",
         patterns: ["syun3-laa1"],
         lines: [
           ["算啦，聽日先去", "syun3 laa1 ting1 jat6 sin1 heoi3", "Never mind, let's go tomorrow"],
@@ -89,14 +89,14 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "surprise-cake", title: "Surprise cake", intro: "唔好 plus a verb asks someone not to.",
+        lane: yue, id: "surprise-cake", title: "Don't tell · 唔好", intro: "唔好 plus a verb asks someone not to.",
         lines: [
           ["唔好講出嚟", "m4 hou2 gong2 ceot1 lei4", "Don't say it out loud"],
           ["嫲嫲個蛋糕係驚喜，唔好講出嚟啊！", "maa4 maa4 go3 daan6 gou1 hai6 ging1 hei2 m4 hou2 gong2 ceot1 lei4 aa3", "Grandma's cake is a surprise, so don't say a word!"],
         ],
       }),
       learn({
-        lane: yue, id: "your-dads-smile", title: "Your dad's smile", intro: "好似 spots a family resemblance.",
+        lane: yue, id: "your-dads-smile", title: "Looks like · 好似", intro: "好似 spots a family resemblance.",
         patterns: ["hou2-ci5"],
         lines: [
           ["好似你爸爸", "hou2 ci5 nei5 baa4 baa1", "Like your dad"],
@@ -106,14 +106,14 @@ export const familyWeek: Record<LaneType, Pool> = {
     ],
     [
       learn({
-        lane: yue, id: "call-grandpa", title: "Call Grandpa", intro: "叫 asks someone to do something.",
+        lane: yue, id: "call-grandpa", title: "Ask someone · 叫", intro: "叫 asks someone to do something.",
         lines: [
           ["叫爺爺食飯", "giu3 je4 je4 sik6 faan6", "Call Grandpa to dinner"],
           ["去叫爺爺食飯，啲餸凍喇。", "heoi3 giu3 je4 je4 sik6 faan6 di1 sung3 dung3 laa3", "Go call Grandpa to dinner, the food is getting cold."],
         ],
       }),
       learn({
-        lane: yue, id: "soup-almost-ready", title: "Soup, almost ready", intro: "差唔多 says it is nearly there.",
+        lane: yue, id: "soup-almost-ready", title: "Almost done · 差唔多", intro: "差唔多 says it is nearly there.",
         patterns: ["caa1-m4-do1", "bat1-gwo3"],
         lines: [
           ["差唔多煲好", "caa1 m4 do1 bou1 hou2", "Almost done simmering"],
@@ -121,7 +121,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "better-than-eating-out", title: "Better than eating out", intro: "講真 makes a compliment sound sincere.",
+        lane: yue, id: "better-than-eating-out", title: "Honestly · 講真", intro: "講真 makes a compliment sound sincere.",
         patterns: ["gong2-zan1"],
         lines: [
           ["好食過出面", "hou2 sik6 gwo3 ceot1 min6", "Tastier than eating out"],
@@ -129,7 +129,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "sleepy-but-playing", title: "Sleepy but playing", intro: "雖然 admits it, 但係 stays up anyway.",
+        lane: yue, id: "sleepy-but-playing", title: "Even though · 雖然…但係", intro: "雖然 admits it, 但係 stays up anyway.",
         patterns: ["seoi1-jin4-daan6-hai6"],
         lines: [
           ["仲想玩多陣", "zung6 soeng2 waan2 do1 zan6", "Want to play a bit longer"],
@@ -137,7 +137,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "buying-or-selling", title: "Buying or selling?", intro: "買 rises and 賣 stays low. Only the tone tells them apart.",
+        lane: yue, id: "buying-or-selling", title: "Buy vs. sell · 買 / 賣", intro: "買 rises and 賣 stays low. Only the tone tells them apart.",
         patterns: ["ding6-hai6"],
         lines: [
           ["買生果定係賣生果？", "maai5 saang1 gwo2 ding6 hai6 maai6 saang1 gwo2", "Buying fruit or selling fruit?"],
@@ -145,7 +145,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "cat-on-my-shoes", title: "Cat on my shoes", intro: "因為 gives the excuse, 所以 lands it.",
+        lane: yue, id: "cat-on-my-shoes", title: "Because / so · 因為…所以", intro: "因為 gives the excuse, 所以 lands it.",
         patterns: ["jan1-wai6-so2-ji5"],
         lines: [
           ["隻貓瞓咗", "zek3 maau1 fan3 zo2", "The cat fell asleep"],
@@ -153,7 +153,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: yue, id: "not-that-spicy", title: "Not that spicy", intro: "其實 with 㗎 coaxes someone gently.",
+        lane: yue, id: "not-that-spicy", title: "Actually · 其實", intro: "其實 with 㗎 coaxes someone gently.",
         patterns: ["kei4-sat6"],
         lines: [
           ["試吓先啦", "si3 haa5 sin1 laa1", "Just try it first"],
@@ -163,7 +163,7 @@ export const familyWeek: Record<LaneType, Pool> = {
     ],
     [
       reply({
-        lane: yue, id: "spilled-soup", title: "Spilled soup", intro: "算啦 lets someone off kindly.",
+        lane: yue, id: "spilled-soup", title: "Let it go · 算啦", intro: "算啦 lets someone off kindly.",
         patterns: ["syun3-laa1"],
         lines: [
           ["我唔小心倒瀉咗啲湯。", "ngo5 m4 siu2 sam1 dou2 se2 zo2 di1 tong1", "I spilled the soup by accident."],
@@ -171,7 +171,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: yue, id: "hot-or-iced-milk-tea", title: "Hot or iced?", intro: "定係 offers a choice. Answer in three words.",
+        lane: yue, id: "hot-or-iced-milk-tea", title: "Hot or iced? · 定係", intro: "定係 offers a choice. Answer in three words.",
         patterns: ["ding6-hai6"],
         lines: [
           ["奶茶要熱定係凍？", "naai5 caa4 jiu3 jit6 ding6 hai6 dung3", "Milk tea, hot or iced?"],
@@ -179,7 +179,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: yue, id: "taller-than-me", title: "Taller than me", intro: "好似 keeps a comparison friendly.",
+        lane: yue, id: "taller-than-me", title: "Seems like · 好似", intro: "好似 keeps a comparison friendly.",
         patterns: ["hou2-ci5"],
         lines: [
           ["佢高咗好多喎！", "keoi5 gou1 zo2 hou2 do1 wo3", "They've gotten so tall!"],
@@ -187,7 +187,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: yue, id: "the-clock-stopped", title: "The clock stopped", intro: "原來 marks the moment it clicks.",
+        lane: yue, id: "the-clock-stopped", title: "Oh, that's why · 原來", intro: "原來 marks the moment it clicks.",
         patterns: ["jyun4-loi4", "m4-gwaai3-zi1-dak1"],
         lines: [
           ["個鐘停咗，所以冇響。", "go3 zung1 ting4 zo2 so2 ji5 mou5 hoeng2", "The clock stopped, so it never rang."],
@@ -195,14 +195,14 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: yue, id: "just-got-here", title: "Just got here", intro: "Put a late friend at ease.",
+        lane: yue, id: "just-got-here", title: "No worries · 唔緊要", intro: "Put a late friend at ease.",
         lines: [
           ["唔好意思，我遲咗。", "m4 hou2 ji3 si1 ngo5 ci4 zo2", "Sorry, I'm late."],
           ["唔緊要，我都係啱啱到。", "m4 gan2 jiu3 ngo5 dou1 hai6 ngaam1 ngaam1 dou3", "No worries, I just got here too."],
         ],
       }),
       reply({
-        lane: yue, id: "off-the-bus", title: "Off the bus", intro: "一…就… promises what comes right after.",
+        lane: yue, id: "off-the-bus", title: "As soon as · 一…就…", intro: "一…就… promises what comes right after.",
         patterns: ["jat1-zau6"],
         lines: [
           ["你幾時返到屋企？", "nei5 gei2 si4 faan1 dou3 uk1 kei2", "When will you be home?"],
@@ -210,7 +210,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: yue, id: "four-hour-soup", title: "Four-hour soup", intro: "唔怪之得 turns a fact into a compliment.",
+        lane: yue, id: "four-hour-soup", title: "No wonder! · 唔怪之得", intro: "唔怪之得 turns a fact into a compliment.",
         patterns: ["m4-gwaai3-zi1-dak1"],
         lines: [
           ["呢煲湯煲咗四個鐘。", "ni1 bou1 tong1 bou1 zo2 sei3 go3 zung1", "This soup simmered for four hours."],
@@ -222,14 +222,14 @@ export const familyWeek: Record<LaneType, Pool> = {
   mandarin: [
     [
       learn({
-        lane: cmn, id: "scallion-pancake", title: "Scallion pancake", intro: "一 changes tone before the next word: yì bēi, yí fèn.",
+        lane: cmn, id: "scallion-pancake", title: "Ordering one · 一份 / 一杯", intro: "一 changes tone before the next word: yì bēi, yí fèn.",
         lines: [
           ["一份蔥抓餅", "yí fèn cōng zhuā bǐng", "One scallion pancake"],
           ["老闆，我要一份蔥抓餅跟一杯紅茶。", "lǎo bǎn wǒ yào yí fèn cōng zhuā bǐng gēn yì bēi hóng chá", "Hi, one scallion pancake and one black tea, please."],
         ],
       }),
       learn({
-        lane: cmn, id: "wash-hands-first", title: "Wash hands first", intro: "別 plus a verb means don't you dare.",
+        lane: cmn, id: "wash-hands-first", title: "Don't… · 別", intro: "別 plus a verb means don't you dare.",
         patterns: ["bie2"],
         lines: [
           ["別偷吃！", "bié tōu chī", "No sneaking bites!"],
@@ -237,14 +237,14 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: cmn, id: "fruit-stand", title: "Fruit stand", intro: "買 dips and 賣 falls. Only the tone tells them apart.",
+        lane: cmn, id: "fruit-stand", title: "Buy vs. sell · 買 / 賣", intro: "買 dips and 賣 falls. Only the tone tells them apart.",
         lines: [
           ["我去買水果", "wǒ qù mǎi shuǐ guǒ", "I'm going to buy fruit"],
           ["他在市場賣水果", "tā zài shì chǎng mài shuǐ guǒ", "They sell fruit at the market"],
         ],
       }),
       learn({
-        lane: cmn, id: "bread-like-a-pillow", title: "Bread like a pillow", intro: "好像 paints the picture.",
+        lane: cmn, id: "bread-like-a-pillow", title: "Just like… · 好像", intro: "好像 paints the picture.",
         patterns: ["hao3-xiang4"],
         lines: [
           ["好像枕頭", "hǎo xiàng zhěn tou", "Like a pillow"],
@@ -254,7 +254,7 @@ export const familyWeek: Record<LaneType, Pool> = {
     ],
     [
       learn({
-        lane: cmn, id: "no-garbage-truck", title: "No garbage truck", intro: "原來 marks what you just found out. In Taiwan, 垃圾 is lè sè.",
+        lane: cmn, id: "no-garbage-truck", title: "Oh, turns out · 原來", intro: "原來 marks what you just found out. In Taiwan, 垃圾 is lè sè.",
         patterns: ["yuan2-lai2"],
         lines: [
           ["垃圾車來了", "lè sè chē lái le", "The garbage truck is here"],
@@ -262,7 +262,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: cmn, id: "just-one-bite", title: "Just one bite", intro: "其實 coaxes someone gently.",
+        lane: cmn, id: "just-one-bite", title: "Actually · 其實", intro: "其實 coaxes someone gently.",
         patterns: ["qi2-shi2"],
         lines: [
           ["先吃一口", "xiān chī yì kǒu", "Have a bite first"],
@@ -270,7 +270,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: cmn, id: "still-time-for-tea", title: "Still time for tea", intro: "反正 shrugs off everything before it.",
+        lane: cmn, id: "still-time-for-tea", title: "Anyway · 反正", intro: "反正 shrugs off everything before it.",
         patterns: ["fan3-zheng4"],
         lines: [
           ["還有時間", "hái yǒu shí jiān", "There's still time"],
@@ -278,7 +278,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       learn({
-        lane: cmn, id: "cat-on-the-shoes", title: "Cat on the shoes", intro: "因為 gives the excuse, 所以 lands it.",
+        lane: cmn, id: "cat-on-the-shoes", title: "Because / so · 因為…所以", intro: "因為 gives the excuse, 所以 lands it.",
         patterns: ["yin1-wei4-suo3-yi3"],
         lines: [
           ["貓睡著了", "māo shuì zháo le", "The cat fell asleep"],
@@ -288,7 +288,7 @@ export const familyWeek: Record<LaneType, Pool> = {
     ],
     [
       reply({
-        lane: cmn, id: "iced-or-hot-tea", title: "Iced or hot?", intro: "Say the ice and the sweetness in one breath.",
+        lane: cmn, id: "iced-or-hot-tea", title: "Iced or hot? · 還是", intro: "Say the ice and the sweetness in one breath.",
         patterns: ["hai2-shi4"],
         lines: [
           ["你的紅茶要冰的還是熱的？", "nǐ de hóng chá yào bīng de hái shì rè de", "Do you want your black tea iced or hot?"],
@@ -296,7 +296,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: cmn, id: "four-hour-broth", title: "Four-hour broth", intro: "難怪 turns a fact into a compliment.",
+        lane: cmn, id: "four-hour-broth", title: "No wonder! · 難怪", intro: "難怪 turns a fact into a compliment.",
         patterns: ["nan2-guai4"],
         lines: [
           ["這鍋湯煮了四個小時。", "zhè guō tāng zhǔ le sì ge xiǎo shí", "This soup simmered for four hours."],
@@ -304,7 +304,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: cmn, id: "wipe-it-up", title: "Wipe it up", intro: "算了 lets someone off kindly.",
+        lane: cmn, id: "wipe-it-up", title: "Never mind · 算了", intro: "算了 lets someone off kindly.",
         patterns: ["suan4-le"],
         lines: [
           ["我不小心把湯打翻了。", "wǒ bù xiǎo xīn bǎ tāng dǎ fān le", "I knocked the soup over by accident."],
@@ -312,7 +312,7 @@ export const familyWeek: Record<LaneType, Pool> = {
         ],
       }),
       reply({
-        lane: cmn, id: "call-you-after", title: "Call you after", intro: "一…就… promises what comes right after.",
+        lane: cmn, id: "call-you-after", title: "As soon as · 一…就…", intro: "一…就… promises what comes right after.",
         patterns: ["yi1-jiu4"],
         lines: [
           ["你什麼時候到家？", "nǐ shén me shí hòu dào jiā", "When will you be home?"],
