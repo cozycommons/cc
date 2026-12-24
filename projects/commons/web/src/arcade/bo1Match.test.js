@@ -449,7 +449,7 @@ describe('Black Ops match start', () => {
     const game = fakeGame({ size: start.length, states: [10, 0, 0, 10, 0] });
     game.block.splice(0, start.length, ...start);
     const ends = [];
-    const results = { start: vi.fn(() => { const id = results.start.mock.calls.length; return { end: (facts) => ends.push([id, facts]) }; }) };
+    const results = { start: vi.fn(() => { const id = results.start.mock.calls.length; return { end: async (facts) => { ends.push([id, facts]); } }; }) };
     const after = fakePanel();
     let check = 0;
     const running = () => {
