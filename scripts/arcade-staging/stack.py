@@ -331,6 +331,7 @@ def reset() -> None:
     supabase_settings()
     psql("BEGIN; DELETE FROM public.arcade_runs; DELETE FROM public.arcade_standings; "
          "DELETE FROM public.arcade_sessions; DELETE FROM public.arcade_match_results; "
+         "DELETE FROM public.arcade_vault_tokens; DELETE FROM public.arcade_vault_games; "
          "DELETE FROM public.arcade_profiles; COMMIT;")
     seed_history(seed_accounts())
     print("Arcade data reset to the seed.")
