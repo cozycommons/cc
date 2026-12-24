@@ -370,13 +370,14 @@ async function visit(chrome, base, visitor) {
     const inside = at.startsWith(base);
     const landed = inside && at.slice(base.length).split('#')[0];
     const started = inside ? await tab.run('started') : /\/arcade\/(w|bo1\/web)\//.test(at) && 'a game';
+    const opensBundle = target.starts && !inside && started;
     const report = problem => found.problems.push(`${step}: ${problem}`);
-    if (target.card && started && !target.label.startsWith('Continue ') && (SAME_GAME[started] || started) !== target.label) report(`started ${started} before the player chose it`);
+    if (target.card && started && !opensBundle && !target.label.startsWith('Continue ') && (SAME_GAME[started] || started) !== target.label) report(`started ${started} before the player chose it`);
     if (target.starts && !started) report('says Play but did not start');
     if (landed === '/arcade/kids' && !via && target.label.startsWith('Play ') && started !== target.label.slice(5)) report('did not start');
     if (target.kind === 'link') {
       if (target.href.startsWith('/account')) {if (!at.includes('/auth/v1/authorize')) report(`did not open sign-in, went to ${at}`);}
-      else if (landed !== target.href && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
+      else if (landed !== target.href && !opensBundle && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
     }
     if (!inside) return;
     if (landed.startsWith('/arcade') && !/[?&]play=1/.test(landed) && !opened.has(landed)) {opened.add(landed); work.push({path: landed});}

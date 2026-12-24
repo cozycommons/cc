@@ -24,6 +24,8 @@
 .arcade-saves [data-slot=badge]{border-color:#bd770f;background:#ffe6a6;color:#452908}
 .arcade .arcade-saves button[data-slot=button]{height:auto;min-height:40px;margin:0;padding:0 14px;border:1px solid #8bb6d7;border-radius:6px;background:#fff;box-shadow:none;color:#075496;font:bold 14px/1.2 Arial,sans-serif;text-shadow:none}
 .arcade .arcade-saves button[data-slot=button]:hover:not(:disabled){border-color:#da8b15;background:#fff5d4}
+.arcade .arcade-saves button.saves-play[data-slot=button]{border-color:#4f9414;background:#6dbd22;color:#06210a}
+.arcade .arcade-saves button.saves-play[data-slot=button]:hover:not(:disabled){border-color:#4f9414;background:#82d334}
 .saves-added,.saves-empty{display:grid;justify-items:start;gap:12px;margin-top:9px;padding:14px;border:1px solid #a4bacd;border-radius:8px;background:#fff}
 .saves-added dl{display:grid;gap:10px;width:100%}
 .saves-copy dt{color:#526574;font-size:13px}

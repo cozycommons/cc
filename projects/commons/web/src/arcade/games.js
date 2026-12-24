@@ -113,6 +113,12 @@ export const GAME_INFO = {
     summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
     controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
   },
+  handheld: {
+    genre: 'Handheld · Your own games', by: 'mGBA and melonDS', site: 'Open source', year: 2026,
+    input: 'Touch, keyboard or gamepad',
+    summary: 'Play Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS games from your own files. Saves carry on between here and your phone.',
+    controls: {Move: 'Arrow keys', 'On a phone': 'On-screen buttons', 'DS touch screen': 'Tap / Click'},
+  },
 };
 
 export function rendererOf(game) {
