@@ -65,11 +65,14 @@ button on each page, plus the ones those reveal. Phone size presses a button
 once per route. It fails on a crash, an error message, a failed request, a link
 that lands elsewhere, sideways scrolling, text that is hard to read, a covered
 button, or a card that starts a game it does not name. CI runs it when arcade
-code changes. It does not press Fullscreen, change dropdowns or type.
+code changes, with a separate job for each kind of visitor. A run stops after 10
+minutes and says how many clicks were left. It does not press Fullscreen, change
+dropdowns or type.
 
 ```sh
 # From projects/commons/web, after a build with the three VITE_ values CI uses.
 npm run test:arcade-pages                                  # a few minutes
+npm run test:arcade-pages -- --visitor phone-signed-in      # one kind of visitor, as in one CI job
 npm run test:arcade-pages -- --shots /tmp/arcade           # keeps a picture of each page
 npm run test:arcade-pages -- --live https://cozycommons.dev  # signed out, links only
 ```

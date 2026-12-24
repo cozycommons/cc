@@ -1,5 +1,6 @@
 // Opens every arcade page in Chrome and clicks its links, cards and buttons.
 //   npm run build && node e2e/arcade-pages.mjs                 made-up data, signed out and signed in
+//   node e2e/arcade-pages.mjs --visitor phone-signed-in     one kind of visitor, as each CI job does
 //   node e2e/arcade-pages.mjs --live https://cozycommons.dev   the live site, signed out, links only
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
@@ -12,14 +13,18 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {USER, reply, session} from './arcade-pages-api.mjs';
 
-const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}}});
+const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}}});
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
 // The addresses CI builds with. The test server swaps them for its own.
 const BUILT_FOR = ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2'};
-const TABS = Math.min(4, Math.max(1, Math.floor(availableParallelism() / 4) + 1));
 const PATIENCE = 20_000;
+const TIME_LIMIT = 10 * 60_000;
 const SIZES = {desktop: [1280, 900], phone: [390, 844]};
+const EVERYONE = Object.keys(SIZES).flatMap(size => (flags.live ? [false] : [false, true]).map(signedIn => ({name: `${size}-${signedIn ? 'signed-in' : 'signed-out'}`, size, signedIn})));
+const VISITORS = EVERYONE.filter(({name}) => !flags.visitor || name === flags.visitor);
+if (!VISITORS.length) throw new Error(`--visitor must be one of ${EVERYONE.map(({name}) => name).join(', ')}.`);
+const TABS = Math.min(4, Math.max(1, Math.floor(availableParallelism() / VISITORS.length)));
 // Tetris Friends opens on its own mode menu, under the name its package gives it.
 const SAME_GAME = {'Blocks and Friends': 'Tetris Friends'};
 const CHROME = flags.chrome || process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
@@ -71,7 +76,7 @@ function pages(apiOrigin) {
 
 async function openChrome() {
   const profile = await mkdtemp(join(tmpdir(), 'arcade-pages-'));
-  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
+  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-features=BackForwardCache,SpareRendererForSitePerProcess', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
   const address = await new Promise((resolve, reject) => {
     let log = '';
     chrome.stderr.on('data', data => {log += data; const found = /ws:\/\/\S+/.exec(log); if (found) resolve(found[0]);});
@@ -146,6 +151,8 @@ function helpers() {
     return Math.max(0, ...behind.map(light).map(back => (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)));
   };
   const CONTROLS = 'button:not([disabled]),[role=tab]:not([data-disabled]),[role=radio]:not([data-disabled]),summary';
+  let changed = performance.now();
+  new MutationObserver(() => {changed = performance.now();}).observe(document, {childList: true, subtree: true});
   window.arcadeCheck = {
     links: () => [...document.querySelectorAll('a[href]')].map((a, n) => ({n, label: name(a), href: a.origin === location.origin && !a.target ? a.pathname + a.search : null, card: a.matches('.home-card-link, .home-play'), shown: seen(a),
       shared: Boolean(a.closest('header')), starts: a.matches('.home-card-link') && a.closest('.home-card').querySelector('.home-card-foot > span').textContent === 'Play'}))
@@ -153,13 +160,13 @@ function helpers() {
     controls: () => [...document.querySelectorAll(CONTROLS)].map((b, n) => ({n, label: name(b), shown: seen(b), shared: Boolean(b.closest('header'))}))
       // Full screen would take over the window every tab shares.
       .filter(b => b.shown && b.label !== 'Fullscreen'),
-    async point(kind, {n, label}) {
+    async point(kind, {n, label}, wait) {
       const same = () => {
         const all = [...document.querySelectorAll(kind === 'link' ? 'a[href]' : CONTROLS)];
         return all[n] && name(all[n]) === label && seen(all[n]) ? all[n] : all.find(element => name(element) === label && seen(element));
       };
       let element = same();
-      for (let tries = 0; !element && tries < 30; tries += 1) {await new Promise(resolve => setTimeout(resolve, 100)); element = same();}
+      for (let tries = 0; !element && tries < wait / 100; tries += 1) {await new Promise(resolve => setTimeout(resolve, 100)); element = same();}
       if (!element) return null;
       element.scrollIntoView({block: 'center', behavior: 'instant'});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -168,7 +175,13 @@ function helpers() {
       return spot || 'covered';
     },
     started: () => document.querySelector('.arcade-board iframe')?.title.replace(/ game$/, '') || null,
-    busy: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
+    unfinished: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
+    // A slow computer can leave gaps between updates, so this waits for a free moment first.
+    async busy() {
+      if (this.unfinished()) return true;
+      await new Promise(resolve => requestIdleCallback(resolve, {timeout: 2000}));
+      return performance.now() - changed < 250 || this.unfinished();
+    },
     problems() {
       const found = [];
       const text = document.querySelector('#root')?.innerText.trim() || '';
@@ -198,10 +211,15 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   let loaded = false;
   const pending = new Map();
   const send = await chrome.tab(({method, params}) => {
-    if (method.startsWith('Network.')) lastEvent = Date.now();
+    if (method.startsWith('Network.')) lastEvent = performance.now();
     if (method === 'Page.loadEventFired') loaded = true;
-    if (method === 'Network.requestWillBeSent' && ['Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, params.request.url.split('?')[0]);
-    if (method === 'Network.loadingFailed' && !params.canceled && params.errorText !== 'net::ERR_ABORTED') errors.push(`${params.errorText} from ${pending.get(params.requestId)}`);
+    if (method === 'Page.frameNavigated' && !params.frame.parentId) {
+      loaded = false;
+      // Chrome never says how the last page's unfinished requests ended.
+      for (const [id, {loaderId}] of pending) if (loaderId !== params.frame.loaderId) pending.delete(id);
+    }
+    if (method === 'Network.requestWillBeSent' && ['Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, {url: params.request.url.split('?')[0], loaderId: params.loaderId});
+    if (method === 'Network.loadingFailed' && !params.canceled && params.errorText !== 'net::ERR_ABORTED') errors.push(`${params.errorText} from ${pending.get(params.requestId)?.url}`);
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') pending.delete(params.requestId);
     if (method === 'Inspector.targetCrashed') errors.push('the tab crashed');
     if (method === 'Runtime.exceptionThrown') errors.push(`crashed: ${(params.exceptionDetails.exception?.description || params.exceptionDetails.text).split('\n')[0]}`);
@@ -225,14 +243,17 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `if (location.origin === ${JSON.stringify(base)}) {localStorage.clear();sessionStorage.clear();${seed}}\n(${helpers})()`});
 
   async function settle() {
-    const deadline = Date.now() + PATIENCE;
+    const deadline = performance.now() + PATIENCE;
     await sleep(60);
-    while (Date.now() < deadline) {
-      const quiet = Date.now() - lastEvent > (flags.live ? 400 : 200);
+    while (performance.now() < deadline) {
+      const quiet = performance.now() - lastEvent > (flags.live ? 400 : 200);
       if (quiet && loaded && (flags.live || !pending.size) && !(await run('busy').catch(() => true))) return true;
       await sleep(40);
     }
     return false;
+  }
+  async function until(ready) {
+    for (const deadline = performance.now() + PATIENCE; performance.now() < deadline; await sleep(50)) if (await ready().catch(() => false)) return;
   }
   async function open(path) {
     errors = [];
@@ -263,22 +284,23 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     return at;
   }
   async function click(kind, target, step, brief = false) {
-    let spot = await run('point', kind, target);
-    for (let tries = 0; tries < 20; tries += 1) {
+    const find = () => run('point', kind, target, brief ? 3000 : PATIENCE / 2);
+    let spot = await find();
+    for (const deadline = performance.now() + PATIENCE / 2; spot && performance.now() < deadline;) {
       const before = String(spot);
       await sleep(80);
-      spot = await run('point', kind, target);
-      if (String(spot) === before) break;
+      spot = await find();
+      if (Array.isArray(spot) && String(spot) === before) break;
     }
     if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
-    lastEvent = Date.now();
+    lastEvent = performance.now();
     const [x, y] = spot;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1});
     return true;
   }
 
-  return {run, where, open, settle, check, click};
+  return {run, where, open, settle, until, check, click};
 }
 
 async function visit(chrome, base, visitor) {
@@ -305,7 +327,10 @@ async function visit(chrome, base, visitor) {
   }
 
   async function look(tab, path) {
-    await tab.check(path, await tab.open(path));
+    await tab.open(path);
+    // Look again after a moment, so nothing that arrives late is missed.
+    await sleep(500);
+    await tab.check(path, await tab.settle());
     const here = new URL(await tab.where());
     if (here.origin === base) add(path, await targetsOn(tab), here);
   }
@@ -316,6 +341,8 @@ async function visit(chrome, base, visitor) {
     if (via && (!await tab.click(via.kind, via, step) || !await tab.settle())) return;
     // A button a click reveals may be there only briefly, such as “Copied”.
     if (!await tab.click(target.kind, target, step, Boolean(via))) return;
+    if (target.kind === 'link') await tab.until(async () => {const now = await tab.where(); return target.href.startsWith('/account') ? now.includes('/auth/v1/authorize') : /[?&]play=1/.test(target.href) || now.split('#')[0] === base + target.href;});
+    if (target.starts) await tab.until(async () => /\/arcade\/(w|bo1\/web)\//.test(await tab.where()) || await tab.run('started'));
     const at = await tab.check(step, await tab.settle());
     const inside = at.startsWith(base);
     const landed = inside && at.slice(base.length).split('#')[0];
@@ -334,7 +361,7 @@ async function visit(chrome, base, visitor) {
 
   await Promise.all(Array.from({length: TABS}, async () => {
     const tab = await openTab(chrome, base, visitor, found);
-    while (work.length || busy) {
+    while ((work.length || busy) && performance.now() - began < TIME_LIMIT) {
       const next = work.shift();
       if (!next) {await sleep(50); continue;}
       busy += 1;
@@ -343,10 +370,11 @@ async function visit(chrome, base, visitor) {
       busy -= 1;
     }
   }));
+  if (work.length) found.problems.push(`ran out of time after ${TIME_LIMIT / 60_000} minutes with ${work.length} clicks left`);
   return {name: visitor.name, problems: [...new Set(found.problems)].sort(), reached: [...found.reached].sort(), clicks: clicked.size};
 }
 
-const began = Date.now();
+const began = performance.now();
 if (flags.shots) await mkdir(flags.shots, {recursive: true});
 const servers = [];
 let base = flags.live?.replace(/\/$/, '');
@@ -359,15 +387,14 @@ if (!base) {
 const chrome = await openChrome();
 let failed = false;
 try {
-  const visitors = Object.keys(SIZES).flatMap(size => (flags.live ? [false] : [false, true]).map(signedIn => ({name: `${size}-${signedIn ? 'signed-in' : 'signed-out'}`, size, signedIn})));
-  for (const result of await Promise.all(visitors.map(visitor => visit(chrome, base, visitor)))) {
+  for (const result of await Promise.all(VISITORS.map(visitor => visit(chrome, base, visitor)))) {
     console.log(`\n${result.name}: ${result.reached.length} pages, ${result.clicks} clicks, ${result.problems.length} problems`);
     console.log(`  ${result.reached.join('\n  ')}`);
     for (const problem of result.problems) console.log(`  ✗ ${problem}`);
     failed ||= result.problems.length > 0;
   }
   if (unknown.size) {failed = true; console.log(`\nAdd a made-up reply in e2e/arcade-pages-api.mjs for:\n  ${[...unknown].sort().join('\n  ')}`);}
-  console.log(`\n${failed ? 'Failed' : 'Passed'} in ${Math.round((Date.now() - began) / 1000)} s`);
+  console.log(`\n${failed ? 'Failed' : 'Passed'} in ${Math.round((performance.now() - began) / 1000)} s`);
 } finally {
   await chrome.close();
   for (const {server} of servers) {server.closeAllConnections(); server.close();}
