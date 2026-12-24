@@ -1006,7 +1006,7 @@
     });
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
-    var shaderPackVersion = 'v6';
+    var shaderPackVersion = 'v7';
     function shaderStat(i) { return window.Module && Module._rex_webgpu_shader_cache_stat ? Module._rex_webgpu_shader_cache_stat(i) : null; }
     window.__bo1ClearShaderCache = async function() {
       try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
@@ -1209,6 +1209,7 @@
         max_ms: maxMs,
         avg_ms: avgMs,
         shader_cache: shaderStat(0) !== null ? { enabled: shaderStat(0), hits: shaderStat(1), misses: shaderStat(2), tint_compiles: shaderStat(3), stored: shaderStat(4), compile_ms: Number(shaderStat(5).toFixed(1)), file_bytes: shaderStat(6), flushes: shaderStat(10), seeded: shaderStat(12), flush_ms: Number((shaderStat(13) || 0).toFixed(1)) } : null,
+        pipelines: window.Module && Module._rex_webgpu_pipeline_prewarm_stat ? { saved: Module._rex_webgpu_pipeline_prewarm_stat(0), queued: Module._rex_webgpu_pipeline_prewarm_stat(1), ready: Module._rex_webgpu_pipeline_prewarm_stat(3), used: Module._rex_webgpu_pipeline_prewarm_stat(4) } : null,
       };
     }
     function resetBo1PerfWindow() {
@@ -1399,7 +1400,6 @@
         var packStop = new AbortController();
         var seedPromise = (async function() {
           if (typeof DecompressionStream !== 'function') return;
-          var wr = null;
           var d2 = null;
           try {
             var root = await opfsRoot();
@@ -1414,39 +1414,31 @@
               try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
             }
             if (savedPacks[binName] === shaderPackVersion) return;
-            var packUrl = fridgeBinBase + 'shader-pack-' + binName + '.bin.gz';
-            if (fridgeToken && !isSameOriginFridgeUrl(packUrl)) return;
             var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
-            var resp = await nativeFetch(packUrl, {
-              headers: headers,
-              credentials: 'omit',
-              signal: packStop.signal,
-            });
-            if (!resp.ok || !resp.body) return;
-            var fh = await d2.getFileHandle('seed-pack.bin', { create: true });
-            wr = await fh.createWritable();
-            var decompressed = resp.body.pipeThrough(new DecompressionStream('gzip'));
-            await decompressed.pipeTo(wr, { signal: packStop.signal });
-            wr = null;
-            var f = await fh.getFile();
-            if (f.size < 40) {
-              await d2.removeEntry('seed-pack.bin').catch(function() {});
-              return;
-            }
-            var hdr = new DataView(await f.slice(0, 8).arrayBuffer());
-            // Validate RSC1 record magic (0x31435352) before marking; C++ SeedFromBytes()
-            // checks format_version & per-record XXH3 checksums and safely skips mismatches.
-            if (hdr.getUint32(0, true) !== 0x31435352 || hdr.getUint32(4, true) === 0) {
-              await d2.removeEntry('seed-pack.bin').catch(function() {});
-              return;
-            }
+            var stage = async function(pack, name, magic) {
+              var url = fridgeBinBase + pack + '-pack-' + binName + '.bin.gz';
+              if (fridgeToken && !isSameOriginFridgeUrl(url)) return false;
+              try {
+                var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
+                if (!resp.ok || !resp.body) return false;
+                var file = await d2.getFileHandle(name, { create: true });
+                await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
+                var staged = await file.getFile();
+                var head = new DataView(await staged.slice(0, 8).arrayBuffer());
+                if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
+                appendLog('[cozy] staged ' + binName + ' ' + pack + ' pack (' + formatBytes(staged.size) + ')');
+                return true;
+              } catch (e) {
+                await d2.removeEntry(name).catch(function() {});
+                return false;
+              }
+            };
+            // The engine checks every entry in both files and skips the ones it cannot use.
+            var ready = await Promise.all([stage('shader', 'seed-pack.bin', 0x31435352), stage('pipeline', 'seed-pipelines.bin', 0x31505352)]);
+            if (!ready[0]) return;
             savedPacks[binName] = shaderPackVersion;
             try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
-            appendLog('[cozy] staged ' + binName + ' shader pack (' + formatBytes(f.size) + ' decompressed) from ' + packUrl);
-          } catch (e) {
-            if (wr) { try { await wr.abort(); } catch (e2) {} }
-            if (d2) { try { await d2.removeEntry('seed-pack.bin'); } catch (e2) {} }
-          }
+          } catch (e) {}
         })();
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
         var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
