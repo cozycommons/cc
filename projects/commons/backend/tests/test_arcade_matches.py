@@ -283,7 +283,7 @@ def test_the_profile_belongs_to_the_signed_in_player(arcade):
 
 def test_page_files_sit_beside_the_save_address(arcade):
     launch = issue_launch_ticket("alice", "mw2", DIGEST)["ticket"]
-    for name in ("cozy-match.mjs", "cozy-after-match.mjs"):
+    for name in ("cozy-match.mjs", "cozy-after-match.mjs", "cozy-cs-sens.mjs"):
         for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
             reply = client.get(path)
             assert reply.status_code == 200, path

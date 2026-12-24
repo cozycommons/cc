@@ -12,8 +12,9 @@ import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
   ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, useOnReturn, usePageTitle, useSavedGame,
+  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
+import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
@@ -287,6 +288,7 @@ export default function Bo1Lobby({
   const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Black Ops 1');
+  const mouse = useMouse(request, session, 'bo1');
   const [saved, updateSaved] = useSavedGame(request, 'web-profiles/bo1', session);
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
@@ -494,7 +496,7 @@ export default function Bo1Lobby({
       if (current.is_host && !classes) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
       rememberGame('bo1');
-      navigateTo(target);
+      navigateTo(withMouse(target, 'bo1'));
       setTimeout(() => setLaunching(false), 5000);
     } catch (err) {
       setLaunching(false);
@@ -659,7 +661,7 @@ export default function Bo1Lobby({
               ) : <section className="halo-card"><p>Loading your classes…</p></section>}
             </TabsPanel>
 
-            <TabsPanel value="controls"><ControlsPanel keys={KEYS} /></TabsPanel>
+            <TabsPanel value="controls"><ControlsPanel mouse={mouse} keys={KEYS} /></TabsPanel>
           </Tabs>
         )}
         {session && <p className="cod-foot">Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>}

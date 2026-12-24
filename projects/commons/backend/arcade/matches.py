@@ -38,7 +38,7 @@ BEST_EXTRAS = ("round", "streak", "headshots", "assists", "revives", "points", "
 EXTRA_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 ID_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
-PAGE_FILES = {name: Path(__file__).with_name("game_web") / name for name in ("cozy-match.mjs", "cozy-after-match.mjs")}
+PAGE_FILES = {name: Path(__file__).with_name("game_web") / name for name in ("cozy-match.mjs", "cozy-after-match.mjs", "cozy-cs-sens.mjs")}
 
 HALO_MISSIONS = {
     "a10": "The Pillar of Autumn", "a30": "Halo", "a50": "The Truth and Reconciliation",
