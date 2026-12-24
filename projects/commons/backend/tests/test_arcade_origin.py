@@ -157,6 +157,15 @@ def test_signed_launch_learns_the_rooms_address_only_while_rooms_are_on(monkeypa
     assert on["player"] == off["player"]
 
 
+def test_signed_launch_of_a_trusted_movie_can_report_slow_frames(monkeypatch):
+    from arcade.web_profiles import verify_launch_ticket, verify_profile_token
+    monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
+    payload = launch(None, SimpleNamespace(id="alice"), Profiles(), bundle(True), None)
+    claims = verify_launch_ticket(payload["reports"]["root"].split("/")[3])
+    assert (claims["user_id"], claims["game"], claims["digest"]) == ("alice", payload["game"], payload["version"])
+    assert verify_profile_token(payload["reports"]["token"], expected_game=payload["game"])["user_id"] == "alice"
+
+
 def test_rooms_launch_carries_a_join_code_and_the_chosen_avatar(monkeypatch):
     from pydantic import ValidationError
     from arcade.routes import LaunchRequest

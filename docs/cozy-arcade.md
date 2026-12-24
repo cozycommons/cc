@@ -979,9 +979,27 @@ the player's photo or tile.
 
 ## Performance reports
 
-A game page can say why its frames were slow, once per match and again when the page is hidden or closed. The report is
-signed like a match result, and `backend/arcade/performance.py` takes it at `performance/{uuid}` under the page's own
-`/arcade/w/{ticket}/` or `/arcade/s/{code}/`. The public `/track/events` route refuses the arcade.
+Every game reports why its frames were slow, for signed-in players, once per match and again when the page is hidden or
+closed. `backend/arcade/performance.py` takes the report, signed like a match result, at `performance/{uuid}` under the
+page's own `/arcade/w/{ticket}/` or `/arcade/s/{code}/`. The public `/track/events` route refuses the arcade.
+
+**A game needs no code for this.** `cozy-perf-auto.mjs` watches the page from outside:
+
+| Pages | How it gets there |
+| --- | --- |
+| Web games (kids, Modern Warfare, Battlefront, Pokémon and new ones) | The server adds it to the end of `index.html` |
+| Flash games and Tetris Friends | `frame.js` loads it after the movie, from the launch's `reports` |
+| Black Ops | A script tag in its own page, which reports to `/arcade/performance/{uuid}` and names no package |
+| Halo | It stops at once, because Halo measures more itself (`__cozyPerf.frameDrops`) and sends its own report |
+
+MWR and Minecraft run in their own clients, outside these pages, and are not covered.
+
+It names these causes: `script` and `layout` (Chrome's own account of a frame over 50 ms, with the file and function),
+`page_work` (the page was busy), `loading` (a download ended in that frame), `window_change` (resized or lost focus),
+`outside_page` (the page was idle, so the graphics card, the browser or the PC) and `unknown`. It costs about 0.03 ms of
+the page's time per frame on an M2 MacBook Air.
+
+A game that knows more about its own frames sends a richer report itself:
 
 ```js
 const { createPerfReports } = await import(new URL('cozy-perf-report.mjs', document.baseURI));
@@ -995,8 +1013,17 @@ reports.next();                                                   // the next ma
 - **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
   and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
 - **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
-- **Kept:** 30 days, as `arcade.performance` in `analytics_events`, read only on the admin analytics page. Old ones are deleted when a new one
-  arrives, at most once an hour.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour.
+- **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.
+
+### Find and fix a slow game
+
+1. Ask an agent, for example "Halo felt choppy last night". It calls `arcade_performance(game="halo-ce", days=1, only_mine=true)`.
+2. The answer ranks the causes by the time they cost, then the maps and graphics cards. `newest` and `worst` hold report ids.
+3. `arcade_performance(report_id=…)` gives that visit's slowest moments, frame by frame.
+4. A day or so after a package goes live, call `arcade_performance()`. `slower_since_last_package` names each game that lost at
+   least 1.5 times and 100 ms a minute more, or whose 1% low fell by over 15%. It compares only maps and graphics cards that both
+   packages were played on, and needs 3 reports from each. With fewer it says so instead of guessing.
 
 ## Match results and the player profile
 

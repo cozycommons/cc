@@ -14,6 +14,7 @@ import { createPointerLock } from '../../../backend/arcade/game_web/cozy-pointer
 import { createCozyPerf } from '../../../backend/arcade/game_web/cozy-perf.mjs';
 import { createFrameDrops } from '../../../backend/arcade/game_web/cozy-frame-drops.mjs';
 import { browserName, createPerfReports, graphicsCard } from '../../../backend/arcade/game_web/cozy-perf-report.mjs';
+import { createPageMonitor, scriptName, startMonitor } from '../../../backend/arcade/game_web/cozy-perf-auto.mjs';
 
 function storage() {
   const items = new Map();
@@ -546,4 +547,107 @@ it.each([
   ['curl/8', undefined],
 ])('names the browser and nothing else of %s', (agent, name) => {
   expect(browserName(agent)).toBe(name);
+});
+
+// A minute of a page at 60 Hz, then one frame of `ms` with what the page and the browser say about it.
+function pageWith(ms, { work = 3, late = 0.1, note } = {}) {
+  let clock = 0;
+  const monitor = createPageMonitor({ now: () => clock });
+  const run = (length, pageWork = 3, lateBy = 0.1) => { clock += length; monitor.frame(length, clock, pageWork, lateBy); };
+  for (let i = 0; i < 3600; i += 1) run(16.7);
+  const start = clock;
+  if (note?.before) note.before(monitor);
+  run(ms, work, late);
+  if (note?.after) { for (let i = 0; i < 5; i += 1) run(16.7); note.after(monitor, start); }
+  monitor.finish();
+  return monitor;
+}
+
+it.each([
+  ['page_work', { work: 95 }],
+  ['page_work', { late: 90 }],
+  ['outside_page', {}],
+  ['unknown', { work: NaN, late: NaN }],
+  ['window_change', { work: 95, note: { before: (monitor) => monitor.changed() } }],
+  ['loading', { note: { after: (monitor, start) => monitor.loaded(start + 50) } }],
+  ['layout', { note: { after: (monitor, start) => monitor.long({ startTime: start, duration: 100, styleAndLayoutStart: start + 10 }) } }],
+  ['script', { note: { after: (monitor, start) => monitor.long({ startTime: start, duration: 100, scripts: [{ duration: 80, sourceURL: 'https://play.test/arcade/w/wl.secret/app.js?v=1', sourceFunctionName: 'draw' }] }) } }],
+])('any page can say that a frame was slow because of %s', (cause, options) => {
+  const { drops, scripts } = pageWith(100, options);
+  expect(drops.causes()).toEqual([expect.objectContaining({ cause, frames: 1 })]);
+  if (cause === 'script') expect(scripts()).toEqual([{ name: 'app.js:draw', ms: 80, count: 1 }]);
+});
+
+it('never puts a page address, which holds the launch ticket, in a script name', () => {
+  expect(scriptName({ sourceURL: 'https://play.test/arcade/w/wl.secret/', invoker: 'https://play.test/arcade/w/wl.secret/#profile=wp.x' })).toBe('inline');
+  expect(scriptName({ sourceURL: '', invoker: 'BUTTON#start.onclick' })).toBe('BUTTON');
+});
+
+function monitored(perf) {
+  const frames = [];
+  const sent = [];
+  let id = 0;
+  const page = Object.assign(new EventTarget(), {
+    document: Object.assign(new EventTarget(), { hidden: false }), innerWidth: 800, innerHeight: 600, devicePixelRatio: 2,
+    requestAnimationFrame: (tick) => frames.push(tick), cancelAnimationFrame: () => { frames.length = 0; },
+    setInterval: () => 1, clearInterval: vi.fn(),
+  });
+  if (perf) globalThis.__cozyPerf = perf;
+  const reports = { send: async (report, ended) => { sent.push({ id, ended, ...report }); }, next: () => { id += 1; } };
+  const started = startMonitor({ game: 'kids', token: 'wp.x', page, reports });
+  let at = 1000;
+  const play = (seconds) => { for (let i = 0; i < seconds * 50; i += 1) { at += 20; frames.shift()?.(at); } };
+  return { page, sent, play, frames, ...started };
+}
+
+afterEach(() => { delete globalThis.__cozyPerf; });
+
+it('reports a page that knows nothing about it, once it is hidden and only when there is more to say', () => {
+  const { page, sent, play, check, stop } = monitored();
+  check();
+  play(5);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toEqual([]);
+  play(30);
+  page.dispatchEvent(new Event('pagehide'));
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toEqual([expect.objectContaining({ ended: 'closed', summary: expect.objectContaining({ avgFps: 50 }), screen: { width: 1600, height: 1200, refreshHz: 50 } })]);
+  stop();
+});
+
+it('starts another report when the game changes map, and waits for the game to be ready', () => {
+  const perf = { ready: false, map: 'mp_dome', source: 'page', snapshot: () => ({ bootMs: 210 }) };
+  const { page, sent, play, check, stop } = monitored(perf);
+  check();
+  play(30);
+  perf.ready = true;
+  check();
+  play(20);
+  perf.map = 'mp_nuked';
+  check();
+  play(20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent.map(({ id, map, ended, summary }) => [id, map, ended, summary.seconds])).toEqual([[0, 'mp_dome', 'match', 20], [1, 'mp_nuked', 'closed', 20]]);
+  expect(sent[0].load).toEqual({ bootMs: 210 });
+  stop();
+});
+
+it('adds what an engine counted itself, and finds its map where Battlefront keeps it', () => {
+  const perf = { ready: true, meta: { map: 'tat1' }, snapshot: () => ({ source: 'engine', avgFps: 30, onePctLowFps: 21, p99Ms: 47, maxMs: 80 }) };
+  const { page, sent, play, check, stop } = monitored(perf);
+  check();
+  play(20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent[0]).toMatchObject({ map: 'tat1', summary: { avgFps: 50, engineAvgFps: 30, engineOnePctLowFps: 21, engineP99Ms: 47, engineMaxMs: 80 } });
+  stop();
+});
+
+it('leaves a game that reports its own frames alone, and a player who is signed out', () => {
+  const { page, sent, play, check, frames } = monitored({ ready: true, frameDrops: () => ({}) });
+  check();
+  play(60);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toEqual([]);
+  expect(frames).toEqual([]);
+  expect(startMonitor({ game: 'kids', token: '' })).toBe(null);
 });
