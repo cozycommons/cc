@@ -429,3 +429,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0116: One arcade nickname per player, and the real name beside it in the leaderboard and rivals reads.
 -- arcade_readiness() above now attests the columns, the unique index and the function grants.
+
+-- 0117: Game files added from the Saves page, on arcade_vault_games.
+-- arcade_readiness() above now attests the file columns and the two function grants.

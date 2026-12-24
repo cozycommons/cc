@@ -15,6 +15,15 @@ vi.mock('../components/commonsIdentity.js', () => ({
 
 import ArcadeSaves from './ArcadeSaves.jsx';
 
+// jsdom has no Blob.arrayBuffer.
+File.prototype.arrayBuffer ??= function read() {
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.readAsArrayBuffer(this);
+  });
+};
+
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Red', play_seconds: 45296}, source: 'device', held: false,
   current: false, created_at: `2026-12-2${id}T18:00:00+00:00`, ...extra});
 
@@ -22,18 +31,20 @@ let vault;
 let saves;
 let refuse;
 let sent;
+let dropped;
 function open() {
   vi.stubGlobal('fetch', vi.fn(async (url, {method, body, headers}) => {
     const path = String(url).replace('https://api.example.test/arcade/vault', '');
     expect(headers.Authorization).toBe('Bearer jwt');
     if (method !== 'GET') sent.push([method, path, body]);
+    if (method === 'PUT' && dropped-- > 0) throw new TypeError('Load failed');
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
     if (path === '/devices') {
       vault = {...vault, devices: [{id: 'd-1', label: 'iPhone', created_at: '2026-12-23T00:00:00Z', last_used_at: null}]};
       return Response.json({...vault.devices[0], token: 'cozysave_secret'}, {status: 201});
     }
-    if (method === 'DELETE') vault = {...vault, devices: []};
+    if (method === 'DELETE' && path.startsWith('/devices')) vault = {...vault, devices: []};
     if (path.endsWith('/use')) {
       saves = saves.map(row => ({...row, held: false, current: path.includes(`/${row.id}/`)}));
       vault = {...vault, games: [{...vault.games[0], held: 0}]};
@@ -50,15 +61,50 @@ describe('Your saves', () => {
     localStorage.clear();
     refuse = '';
     sent = [];
+    dropped = 0;
     saves = [save(3, {held: true}), save(2, {current: true}), save(1)];
-    vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', in_fridge: true,
+    vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', available: true, uploaded: true,
       saved_at: '2026-12-22T18:00:00+00:00', play_ms: 7500000, held: 1}]};
   });
 
-  it('explains how to add games when there are none', async () => {
+  it('sends a game in parts, trying a part again when the connection drops', async () => {
     vault = {...vault, games: []};
     open();
-    expect(await screen.findByText(/--app arcade --label roms/)).toBeTruthy();
+    expect(await screen.findByText(/No games yet/)).toBeTruthy();
+    const file = new File([new Uint8Array(2 * 1024 * 1024 + 5).fill(7)], 'Red Hack.GBA');
+    fireEvent.change(screen.getByLabelText(/^Game file/), {target: {files: [file]}});
+    dropped = 1;
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Red Hack is ready to download in Manic EMU.', {}, {timeout: 4000})).toBeTruthy();
+    const parts = sent.filter(([method]) => method === 'PUT');
+    expect(parts.map(([, path, body]) => [path.split('=')[1], body.length])).toEqual([['0', 2097152], ['0', 2097152], ['2097152', 5]]);
+    const finish = JSON.parse(sent.at(-1)[2]);
+    expect(finish.name).toBe('Red Hack.gba');
+    expect(parts[0][1]).toContain(finish.upload_id);
+    expect(finish.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('names a patched game after its patch and never sends one that does not fit', async () => {
+    open();
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['hello'], 'clean.gba')]}});
+    fireEvent.change(screen.getByLabelText(/^Patch/), {target: {files: [new File(['not a patch'], 'radical.ups')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Choose a .ups/);
+    expect(sent).toEqual([]);
+    const patch = new Uint8Array([...'PATCH'].map(letter => letter.charCodeAt(0)).concat([0, 0, 0, 0, 1, 74], [69, 79, 70]));
+    fireEvent.change(screen.getByLabelText(/^Patch/), {target: {files: [new File([patch], 'radical.ips')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText(/^radical is ready.*cannot be checked/)).toBeTruthy();
+    expect(new TextDecoder().decode(sent[0][2])).toBe('Jello');
+  });
+
+  it('removes a game file only after asking', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Show saves for Radical Red'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Remove the game file for Radical Red'}));
+    expect(sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', {name: 'Remove game file'}));
+    await waitFor(() => expect(sent).toEqual([['DELETE', '/games/7/rom', undefined]]));
   });
 
   it('shows every save and lets the player choose the one their devices load', async () => {

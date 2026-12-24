@@ -5,10 +5,14 @@ import gzip
 import hashlib
 import logging
 import secrets
+import zlib
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+import httpx
 from postgrest.exceptions import APIError
+from storage3.utils import StorageException
 
 from connector_auth import hash_bearer_token, resolve_row_by_token
 
@@ -20,10 +24,12 @@ logger = logging.getLogger(__name__)
 TOKEN_PREFIX = "cozysave_"
 TOKEN_COLUMNS = "id,user_id,token_hash,last_used_at"
 DEVICE_COLUMNS = "id,label,created_at,last_used_at"
-GAME_COLUMNS = "id,rom_sha256,file_name,platform,head_save_id,head_at,play_ms,last_played_at"
+GAME_COLUMNS = "id,rom_sha256,file_name,platform,head_save_id,head_at,play_ms,last_played_at,rom_blob,rom_bytes"
 SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held,created_at"
 MAX_DEVICES = 10
 MAX_GAMES = 500
+MAX_ROMS = 10
+ROM_LINK_SECONDS = 60
 MAX_STATES_PER_GAME = 20
 DAILY_SAVES = 300
 MAX_TOTAL_BYTES = 512 * 1024 * 1024
@@ -36,6 +42,10 @@ class VaultMissing(Exception):
 
 
 class VaultFull(Exception):
+    pass
+
+
+class VaultUnavailable(Exception):
     pass
 
 
@@ -109,6 +119,62 @@ class SaveVault:
         if not rows:
             raise VaultMissing
         return rows[0]
+
+    def add_rom(self, user_id: str, rom_sha256: str, file_name: str, platform: str, size: int, packed: str) -> int:
+        """Keeps a game file. `packed` is the path of the gzipped ROM."""
+        blob = str(uuid4())
+        key = self._rom_key(user_id, blob)
+        known = any(game["rom_sha256"] == rom_sha256 and game["rom_blob"] for game in self.games(user_id))
+        if not known:
+            self._upload_file(key, packed)
+        try:
+            result = self._call("arcade_vault_keep_rom", {
+                "p_user_id": user_id, "p_rom_sha256": rom_sha256, "p_file_name": file_name, "p_platform": platform,
+                "p_blob": blob, "p_bytes": size, "p_max_roms": MAX_ROMS, "p_max_games": MAX_GAMES,
+            })
+        except (VaultMissing, VaultFull):
+            if not known:
+                self._drop(key)
+            raise
+        if not known and not result["stored"]:
+            self._drop(key)
+        if known and result["stored"]:
+            try:
+                self._upload_file(key, packed)
+            except Exception:
+                self.remove_rom(user_id, result["id"])
+                raise
+        return result["id"]
+
+    def remove_rom(self, user_id: str, game_id: int) -> None:
+        self._drop(self._rom_key(user_id, self._call("arcade_vault_drop_rom", {"p_user_id": user_id, "p_game_id": game_id})))
+
+    def open_rom(self, user_id: str, game: dict) -> Iterator[bytes]:
+        """Unpacks the file as it arrives, so a download never holds a whole game in memory."""
+        try:
+            link = self._bucket().create_signed_url(self._rom_key(user_id, game["rom_blob"]), ROM_LINK_SECONDS)["signedURL"]
+        except (httpx.HTTPError, StorageException):
+            raise VaultUnavailable from None
+        http = httpx.Client(timeout=30)
+        try:
+            response = http.send(http.build_request("GET", link, headers={"Accept-Encoding": "identity"}), stream=True)
+            response.raise_for_status()
+        except httpx.HTTPError:
+            http.close()
+            raise VaultUnavailable from None
+
+        def unpacked():
+            unpack = zlib.decompressobj(wbits=31)
+            try:
+                for chunk in response.iter_raw(1 << 16):
+                    while chunk:
+                        yield unpack.decompress(chunk, 1 << 20)
+                        chunk = unpack.unconsumed_tail
+                yield unpack.flush()
+            finally:
+                response.close()
+                http.close()
+        return unpacked()
 
     def saves(self, user_id: str, game_id: int, kind: str, before: int | None = None) -> list[dict]:
         query = (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id)
@@ -184,6 +250,13 @@ class SaveVault:
 
     def _key(self, user_id: str, blob: str) -> str:
         return f"save-vault/{user_id}/{blob}.gz"
+
+    def _rom_key(self, user_id: str, blob: str) -> str:
+        return f"save-vault/{user_id}/roms/{blob}.gz"
+
+    def _upload_file(self, key: str, packed: str) -> None:
+        with open(packed, "rb") as file:
+            self._bucket().upload(key, file, file_options={"content-type": "application/gzip"})
 
     def _upload(self, key: str, data: bytes) -> None:
         self._bucket().upload(key, gzip.compress(data, mtime=0), file_options={"content-type": "application/gzip"})

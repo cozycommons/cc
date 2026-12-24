@@ -1048,9 +1048,16 @@ Keep game names and game art out of the shared file.
 
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
-routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vault.sql` the tables.
+routes, `gen3_save.py` the save reader, and migrations `0115_dice_arcade_save_vault.sql` and
+`0117_dice_arcade_vault_roms.sql` the tables.
 
-- **Games:** the ROMs come from the player's own Cozy Fridge, never from a library shared with them. Publish `.gba`, `.gbc` or
+- **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
+  the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
+  because the proxy ends any request after 60 seconds, then `POST /arcade/vault/games` checks the sha256 and the cartridge
+  header. Limits are 32 MB a game, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
+  upload. Game files are in Storage for now, with Matthew's approval, because Fridge cannot take a browser upload yet. They
+  are not end-to-end encrypted, only the player can download them, and nothing shares them.
+- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc` or
   `.gb` files with `--app arcade --label roms` (or `roms-...`). A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
@@ -1065,8 +1072,8 @@ routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vau
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops the oldest one that is not current, from the game
-  with the most. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops one that is not current: the oldest from the fullest
+  day, so a flood from a stolen password pushes out its own saves first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 
