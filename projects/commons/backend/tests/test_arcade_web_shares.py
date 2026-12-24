@@ -492,8 +492,11 @@ def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     index = player.get(ticket_path)
     assert index.status_code == 200
     assert b"OpenCE" in index.content
+    assert index.text.endswith('<script type="module" async src="cozy-perf-auto.mjs?game=halo-ce"></script>')
+    assert player.get(f"{ticket_path}cozy-perf-auto.mjs?game=halo-ce").headers["content-type"].startswith("text/javascript")
     assert index.headers["cross-origin-opener-policy"] == "same-origin"
     assert index.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert index.headers["x-content-type-options"] == "nosniff"
     assert player.get(f"{ticket_path}halo.wasm").status_code == 200
 
     # Streams ephemeral VPS maps & serves profile sync with the returned profile_token.

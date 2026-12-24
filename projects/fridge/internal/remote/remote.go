@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrIntegrity   = errors.New("remote: stored size or sha256 mismatch")
 	ErrNotFound    = errors.New("remote: not found")
 	ErrUploadLimit = errors.New("remote: upload limit reached")
 	ErrBadPath     = errors.New("remote: path escapes the freezer")
@@ -39,4 +40,8 @@ type Remote interface {
 	Open(ctx context.Context, rel string) (Object, error)
 	Stat(ctx context.Context, rel string) (Info, error)
 	List(ctx context.Context, prefix string) ([]Info, error)
+}
+
+type Deleter interface {
+	DeleteVerified(ctx context.Context, rel string, size int64, sha256 string) (removed bool, err error)
 }

@@ -97,6 +97,34 @@ func (l Local) Stat(ctx context.Context, rel string) (Info, error) {
 	return Info{Path: rel, Size: o.Size(), SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+func (l Local) DeleteVerified(ctx context.Context, rel string, size int64, sha string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	info, err := l.Stat(ctx, rel)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.Size != size || info.SHA256 != sha {
+		return false, ErrIntegrity
+	}
+	p, err := l.resolve(rel)
+	if err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	err = os.Remove(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (l Local) List(ctx context.Context, prefix string) ([]Info, error) {
 	base, err := l.resolve(prefix)
 	if err != nil {

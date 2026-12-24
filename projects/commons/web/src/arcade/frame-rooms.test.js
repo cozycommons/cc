@@ -69,3 +69,9 @@ it('passes the player whether or not rooms are on, and leaves out what the launc
   const synced = await launchWith(null, {state_sync: true});
   expect(synced.parameters.stateUrl).toBe(new URL('/arcade/v/package/compat/state', location.href).href);
 });
+
+it('plays on when the shared frame monitor cannot load', async () => {
+  const {parameters} = await launchWith(null, {reports: {root: '/arcade/w/wl.gone/', token: 'wp.x'}});
+  expect(parameters.sessionId).toBe('s');
+  await new Promise(resolve => { setTimeout(resolve, 20); });
+});
