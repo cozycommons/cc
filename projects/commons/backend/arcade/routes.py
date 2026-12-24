@@ -6,6 +6,7 @@ import os
 import re
 import tarfile
 import time
+import unicodedata
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
@@ -20,7 +21,7 @@ from commons_account.routes import current_user, current_user_live, require_live
 from commons_roles import user_role
 from fridge import routes as fridge_routes
 from .package import Package, SHELL_MODES
-from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, Store
+from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import player_origin, public_origin, public_websocket_origin
 from .shares import (
@@ -181,17 +182,15 @@ class Settings(BaseModel):
     sound: bool = True
     frame_rate: Literal[0, 60, 100, 144, 240] = 60
     opponent_level: int = Field(default=0, ge=0, le=21)
+    # Ignored: names change through PUT /profile/name. Tabs opened before that still send it.
     nickname: str = Field(default="", max_length=16)
     avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
     kids: KidsSettings | None = None
 
-    @field_validator("nickname")
-    @classmethod
-    def clean_nickname(cls, value: str) -> str:
-        cleaned = " ".join(ch for ch in value.strip().split())
-        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
-            raise ValueError("In-game name must use printable characters")
-        return cleaned[:16]
+
+class ArcadeName(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nickname: str = Field(max_length=64)
 
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
@@ -211,11 +210,25 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
+    saved = state.profile(str(user.id))["settings"]
+    data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
-        existing_kids = state.profile(str(user.id))["settings"].get("kids")
+        existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
     state.save_profile(str(user.id), data, avatar=avatar)
     return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+
+@router.put("/profile/name")
+def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):
+    """One name per player; an empty one goes back to the Commons name."""
+    nickname = " ".join(unicodedata.normalize("NFKC", payload.nickname).split())
+    if nickname and not (2 <= len(nickname) <= 16 and nickname.isprintable() and any(map(str.isalnum, nickname))):
+        raise HTTPException(400, "Use 2 to 16 characters with at least one letter or number.")
+    try:
+        nickname = state.set_nickname(str(user.id), nickname)
+    except NameTaken:
+        raise HTTPException(409, "Someone else already goes by that name. Try another one.") from None
+    return {"nickname": nickname, "name": state.display_name(str(user.id))}
 
 @router.put("/profile/kids")
 def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
@@ -243,7 +256,9 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
     email = str(getattr(user, "email", "") or "").strip()
     meta = getattr(user, "user_metadata", None) or {}
     full_name = str(meta.get("full_name") or meta.get("name") or "").strip()
-    username = nickname or (email.split("@", 1)[0] if "@" in email else "") or f"cozy_{str(user.id)[:8]}"
+    # A server that still keys accounts on `username` must not see a renamed player as a new one.
+    username = (profile.get("legacy_launch_name") or nickname or (email.split("@", 1)[0] if "@" in email else "")
+                or f"cozy_{str(user.id)[:8]}")
     parts = (full_name or username).split(None, 1)
     first_name = parts[0] if parts else username
     last_name = parts[1] if len(parts) > 1 else "Cozy"
@@ -257,6 +272,7 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
             first_name=first_name,
             last_name=last_name,
             is_admin=is_admin,
+            member=state.member(user),
         )
     except KeyError:
         raise HTTPException(404, "External service not found")
@@ -265,13 +281,13 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
-class ServiceFridgeRequest(BaseModel):
+class ServiceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ticket: str = Field(min_length=1, max_length=2048)
 
 
 @router.post("/external/{service_id}/fridge-ticket")
-def external_service_fridge_ticket(service_id: str, body: ServiceFridgeRequest, request: Request):
+def external_service_fridge_ticket(service_id: str, body: ServiceRequest, request: Request):
     try:
         library_id = external_services.verify_fridge_request(service_id, body.ticket)
     except (KeyError, PermissionError, RuntimeError):
@@ -285,6 +301,16 @@ def external_service_fridge_ticket(service_id: str, body: ServiceFridgeRequest, 
         raise HTTPException(404, "No Cozy Fridge library is published for this game")
     ticket = fridge_routes.library_ticket(request, config, library["owner_user_id"], library_id)
     return JSONResponse(ticket, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/external/{service_id}/members")
+def external_service_members(service_id: str, body: ServiceRequest, state=Depends(store)):
+    """Everyone with a Commons profile, for a hosted game that casts members as characters."""
+    try:
+        external_services.verify_service_request(service_id, body.ticket, external_services.MEMBERS_REQUEST_PURPOSE)
+    except (KeyError, PermissionError, RuntimeError):
+        raise HTTPException(403, "Invalid service ticket") from None
+    return JSONResponse({"members": state.members()}, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/controls")
@@ -307,8 +333,10 @@ BOARD_SIZE = 10
 RIVALS_SHOWN = 20
 
 
-def with_avatar(row: dict) -> dict:
-    return {**row, "avatar": row.get("avatar") or wire.DEFAULT_AVATAR}
+def board_row(row: dict) -> dict:
+    user_id = row.pop("user_id", None)
+    return {**row, "avatar": row.get("avatar") or wire.DEFAULT_AVATAR,
+            "character_url": external_services.character_url(user_id) if user_id else None}
 
 
 @router.get("/leaderboards")
@@ -316,13 +344,13 @@ def get_leaderboards(scope: Literal["everyone", "friends"] = "everyone", user=De
                      state=Depends(store)):
     friends = scope == "friends"
     return {"scope": scope, "size": BOARD_SIZE, "boards": {
-        game: [with_avatar(row) for row in state.leaderboard(game, str(user.id), friends, BOARD_SIZE)]
+        game: [board_row(row) for row in state.leaderboard(game, str(user.id), friends, BOARD_SIZE)]
         for game in BOARD_GAMES}}
 
 
 @router.get("/head-to-head")
 def get_head_to_head(user=Depends(current_user), state=Depends(store)):
-    return {"rivals": [with_avatar(row) for row in state.rivals(str(user.id), RIVALS_SHOWN)]}
+    return {"rivals": [board_row(row) for row in state.rivals(str(user.id), RIVALS_SHOWN)]}
 
 def controls_for(xml: str) -> dict[str, int]:
     root = wire.parse_xml(xml)

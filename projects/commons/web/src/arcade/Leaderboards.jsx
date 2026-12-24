@@ -1,5 +1,7 @@
 import React, {useEffect, useState} from 'react';
 import {Swords, Trophy} from 'lucide-react';
+import {otherName} from './ArcadeName.jsx';
+import PlayerCharacter from './PlayerCharacter.jsx';
 import {clock} from './RunHistory';
 
 export const BOARD_MODES = ['sprint', 'marathon', 'battle'];
@@ -20,9 +22,18 @@ function score(game, row) {
   return <>Rank {row.rank} <small>{stars(row.half_stars)}</small></>;
 }
 
-function Avatar({base, tile}) {
-  return base ? <img className="portal-board-avatar" src={base + tile} alt="" width="24" height="24" loading="lazy" />
-    : <span className="portal-board-avatar" aria-hidden="true" />;
+function Avatar({base, player}) {
+  return <PlayerCharacter url={player.character_url} size={24}>
+    {base ? <img className="portal-board-avatar" src={base + player.avatar} alt="" width="24" height="24" loading="lazy" />
+      : <span className="portal-board-avatar" aria-hidden="true" />}
+  </PlayerCharacter>;
+}
+
+function Name({player}) {
+  const realName = otherName(player.real_name, player.name);
+  return <span className="portal-board-name" title={player.username ? '@' + player.username : undefined}>
+    {player.name}{realName && <small>{realName}</small>}
+  </span>;
 }
 
 function Board({game, rows, size, scope, avatarBase}) {
@@ -34,8 +45,8 @@ function Board({game, rows, size, scope, avatarBase}) {
       {rows.map((row, index) => <li key={index} data-me={row.me || undefined} data-gap={outside && index === rows.length - 1 || undefined}
         aria-current={row.me ? 'true' : undefined}>
         <span className="portal-board-place">{row.place}</span>
-        <Avatar base={avatarBase} tile={row.avatar} />
-        <span className="portal-board-name">{row.me ? 'You' : row.name}</span>
+        <Avatar base={avatarBase} player={row} />
+        {row.me ? <span className="portal-board-name">You</span> : <Name player={row} />}
         <strong>{score(game, row)}</strong>
       </li>)}
     </ol> : <p>{scope === 'friends' ? 'Play a friend in a 2P room to compare.' : empty}</p>}
@@ -54,8 +65,8 @@ export function HeadToHead({rivals, avatarBase, now = Date.now()}) {
     <h2 id="portal-rivals"><Swords />Head-to-head</h2>
     {rivals.length ? <ol className="portal-rivals">
       {rivals.map((rival, index) => <li key={index}>
-        <Avatar base={avatarBase} tile={rival.avatar} />
-        <span className="portal-board-name">{rival.name}</span>
+        <Avatar base={avatarBase} player={rival} />
+        <Name player={rival} />
         <strong>{rival.wins}–{rival.losses}{rival.draws > 0 && `–${rival.draws}`}</strong>
         <time dateTime={rival.last_played_at}>{played(rival.last_played_at, now)}</time>
       </li>)}

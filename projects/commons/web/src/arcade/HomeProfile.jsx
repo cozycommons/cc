@@ -2,7 +2,9 @@ import React, {useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ChevronRight} from 'lucide-react';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
+import {otherName} from './ArcadeName.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
+import PlayerCharacter from './PlayerCharacter.jsx';
 import {clock} from './RunHistory';
 
 const MAX_LEVELS = 2;
@@ -36,11 +38,14 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
   </section>;
 
   const name = player?.name || identity?.display_name || 'Your profile';
+  const realName = otherName(identity?.display_name, name);
   const best = highlights(player, ranks);
   return <section className="home-profile" aria-label="Your arcade profile">
-    <PlayerAvatar profile={{...identity, display_name: name}} size={48} linkToProfile={false} />
+    <PlayerCharacter url={player?.character_url} size={48}>
+      <PlayerAvatar profile={{...identity, display_name: name}} size={48} linkToProfile={false} />
+    </PlayerCharacter>
     <div>
-      <strong>{name}</strong>
+      <strong>{name}{realName && <small>{realName}</small>}</strong>
       {best.length > 0 ? <ul>{best.map(([game, value]) => <li key={game}>{game} <b>{value}</b></li>)}</ul>
         : <span>Levels, best scores and recent matches from every game</span>}
     </div>

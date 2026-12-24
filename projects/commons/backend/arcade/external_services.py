@@ -9,7 +9,8 @@ Configured purely via environment variables (never hardcoded in public source):
       "description": "Self-hosted social game server.",
       "url": "https://world.example.test",
       "sso_path": "/auth/cozy",
-      "sso_secret_env": "ARCADE_EXT_EXAMPLE_SECRET"
+      "sso_secret_env": "ARCADE_EXT_EXAMPLE_SECRET",
+      "avatar_path": "/avatar"
     }
   ]'
 
@@ -35,8 +36,12 @@ ALLOWED_SECRET_ENV_RE = re.compile(r"^(?:ARCADE_EXT_[A-Z0-9_]+_SECRET|(?:RC|FV)_
 MIN_SECRET_LENGTH = 16
 DEFAULT_TICKET_TTL_SECONDS = 120
 MAX_SERVICES = 24
+# `handle` is unique across Commons, `displayName` is the real name and may repeat. `legacyUsername` is the
+# name earlier launches used, or empty when another player shared it.
+MEMBER_CLAIMS = ("handle", "displayName", "legacyUsername")
 FRIDGE_REQUEST_PURPOSE = "fridge-ticket"
-MAX_FRIDGE_REQUEST_TTL_SECONDS = 300
+MEMBERS_REQUEST_PURPOSE = "members"
+MAX_SERVICE_REQUEST_TTL_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ class ExternalService:
     sso_path: str
     sso_secret_env: str | None
     thumb_url: str | None = None
+    avatar_path: str | None = None
 
 
 def _b64url(data: bytes) -> str:
@@ -104,6 +110,9 @@ def load_services(raw_json: str | None = None) -> list[ExternalService]:
             sso_secret_env = cand
         raw_thumb = item.get("thumb_url")
         thumb_url = _validate_url(str(raw_thumb)) if raw_thumb is not None and str(raw_thumb).strip() else None
+        avatar_path = str(item.get("avatar_path") or "").strip() or None
+        if avatar_path and (not SSO_PATH_RE.match(avatar_path) or ".." in avatar_path or "//" in avatar_path):
+            avatar_path = None
         seen.add(sid)
         services.append(
             ExternalService(
@@ -115,6 +124,7 @@ def load_services(raw_json: str | None = None) -> list[ExternalService]:
                 sso_path=sso_path,
                 sso_secret_env=sso_secret_env,
                 thumb_url=thumb_url,
+                avatar_path=avatar_path,
             )
         )
     return services
@@ -142,6 +152,7 @@ def mint_sso_ticket(
     last_name: str,
     is_admin: bool,
     secret: str,
+    member: dict | None = None,
     ttl_seconds: int = DEFAULT_TICKET_TTL_SECONDS,
     now_seconds: int | None = None,
 ) -> str:
@@ -154,6 +165,7 @@ def mint_sso_ticket(
         "firstName": str(first_name).strip(),
         "lastName": str(last_name).strip(),
         "isAdmin": bool(is_admin),
+        **{name: str(value).strip() for name, value in (member or {}).items() if name in MEMBER_CLAIMS},
         "exp": now + max(15, min(int(ttl_seconds), 300)),
     }
     encoded_payload = _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
@@ -171,6 +183,7 @@ def build_launch_payload(
     first_name: str,
     last_name: str,
     is_admin: bool,
+    member: dict | None = None,
     raw_json: str | None = None,
     now_seconds: int | None = None,
 ) -> dict:
@@ -179,9 +192,7 @@ def build_launch_payload(
         raise KeyError(service_id)
     if service.sso_secret_env is None:
         return {"id": service.id, "title": service.title, "url": service.url}
-    secret = os.environ.get(service.sso_secret_env, "").strip()
-    if len(secret) < MIN_SECRET_LENGTH:
-        raise RuntimeError(f"SSO secret environment variable {service.sso_secret_env} is not configured.")
+    secret = service_secret(service)
     ticket = mint_sso_ticket(
         sub=sub,
         username=username,
@@ -189,6 +200,7 @@ def build_launch_payload(
         last_name=last_name,
         is_admin=is_admin,
         secret=secret,
+        member=member,
         now_seconds=now_seconds,
     )
     query = urlencode({"ticket": ticket})
@@ -199,13 +211,18 @@ def build_launch_payload(
     }
 
 
-def verify_fridge_request(service_id: str, ticket: str, *, now_seconds: int | None = None) -> str:
+def service_secret(service: ExternalService) -> str:
+    secret = os.environ.get(service.sso_secret_env, "").strip() if service.sso_secret_env else ""
+    if len(secret) < MIN_SECRET_LENGTH:
+        raise RuntimeError(f"External service {service.id} has no signing secret.")
+    return secret
+
+
+def verify_service_request(service_id: str, ticket: str, purpose: str, *, now_seconds: int | None = None) -> dict:
     service = next((svc for svc in load_services() if svc.id == service_id), None)
     if service is None:
         raise KeyError(service_id)
-    secret = os.environ.get(service.sso_secret_env, "").strip() if service.sso_secret_env else ""
-    if len(secret) < MIN_SECRET_LENGTH:
-        raise RuntimeError(f"External service {service_id} has no signing secret.")
+    secret = service_secret(service)
     encoded_payload, _, signature = ticket.partition(".")
     expected = _b64url(hmac.new(secret.encode("utf-8"), encoded_payload.encode("utf-8"), hashlib.sha256).digest())
     if not hmac.compare_digest(signature.encode("utf-8"), expected.encode("utf-8")):
@@ -213,11 +230,35 @@ def verify_fridge_request(service_id: str, ticket: str, *, now_seconds: int | No
     try:
         claims = json.loads(base64.urlsafe_b64decode(encoded_payload + "=" * (-len(encoded_payload) % 4)))
         expires_at = int(claims["exp"])
-        library_id = str(UUID(claims["library_id"]))
-        purpose = claims["purpose"]
+        requested = claims["purpose"]
     except (ValueError, TypeError, KeyError, AttributeError):
         raise PermissionError("claims") from None
     now = int(time.time()) if now_seconds is None else int(now_seconds)
-    if purpose != FRIDGE_REQUEST_PURPOSE or not now < expires_at <= now + MAX_FRIDGE_REQUEST_TTL_SECONDS:
+    if requested != purpose or not now < expires_at <= now + MAX_SERVICE_REQUEST_TTL_SECONDS:
         raise PermissionError("claims")
-    return library_id
+    return claims
+
+
+def verify_fridge_request(service_id: str, ticket: str, *, now_seconds: int | None = None) -> str:
+    claims = verify_service_request(service_id, ticket, FRIDGE_REQUEST_PURPOSE, now_seconds=now_seconds)
+    try:
+        return str(UUID(claims["library_id"]))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise PermissionError("claims") from None
+
+
+def character_url(user_id: str) -> str | None:
+    """The picture of a player's character on the game server that shares them; 404 until they have dressed one.
+
+    The address is signed with that server's secret, so it names no account.
+    """
+    for service in load_services():
+        if service.avatar_path is None:
+            continue
+        try:
+            secret = service_secret(service)
+        except RuntimeError:
+            continue
+        key = hmac.new(secret.encode("utf-8"), f"avatar:{user_id}".encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+        return f"{service.url}{service.avatar_path}/{key}.png"
+    return None

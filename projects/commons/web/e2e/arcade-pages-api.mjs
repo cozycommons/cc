@@ -64,7 +64,7 @@ const META = {
 
 const played = (id, game, name, extra) => ({id, game, name, matches: 0, won: 0, lost: 0, drawn: 0, kills: null, deaths: null, seconds: 0, best_score: null, best_kills: null, bests: {}, last_played_at: null, rank: null, ...extra});
 const PLAYER = {
-  name: 'Ann Example', avatar: null,
+  name: 'Soggy Noodle', nickname: 'Soggy Noodle', avatar: null, character_url: null,
   games: [
     played('bo1-zm', 'bo1', 'Black Ops Zombies', {matches: 3, kills: 1204, deaths: 4, best_kills: 611, bests: {round: 14, points: 90000}, last_played_at: day(1), rank: {xp: 600, level: 2, prestige: 0, fraction: 0.1, left: 900}}),
     played('bo1', 'bo1', 'Black Ops Multiplayer'), played('mw2', 'mw2', 'Modern Warfare 3'),
@@ -106,6 +106,7 @@ export function reply(method, path, query, body, origin) {
   if (ROOMS[game] && area === 'rooms') return method === 'GET' && !code ? {rooms: [ROOMS[game]]} : ROOMS[game];
   if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
   if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
+  if (path === 'profile/name') return {nickname: body.nickname, name: body.nickname || 'Ann Example'};
   if (path === 'profile' || path === 'profile/kids') return {...REPLIES['GET profile'], ...body};
   if (/^web-profiles\/[\w-]+$/.test(path)) return {rev: 1, files: {}};
   if (/^web-profiles\/[\w-]+\/token$/.test(path)) return {token: 'wp.made-up'};

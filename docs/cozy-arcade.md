@@ -462,6 +462,21 @@ Keys reach the game only while its frame has keyboard focus. When the page
 itself takes focus during a run (a click on the side panel, say), a **Click to
 keep playing** notice covers the board until a click returns focus to the game.
 
+### Names
+
+A player has an arcade name and a real name.
+
+- **Arcade name:** `arcade_profiles.nickname`, 2 to 16 characters, changed on
+  `/arcade/profile` or in a game's Settings through `PUT /arcade/profile/name`.
+  One player can have each name. Case, spaces and punctuation do not make a
+  different one (`arcade_name_key`), and a name another member goes by on
+  Commons is refused with 409.
+- **Real name:** the Commons display name. It can repeat, so it is shown beside
+  the arcade name and never identifies a player.
+- Without an arcade name, `arcade_own_name` gives the real name, or the unique
+  Commons username when someone else has the same real name or uses it as their
+  arcade name. Every game room, board and profile reads names through it.
+
 ### Leaderboards
 
 `GET /arcade/leaderboards?scope=everyone|friends` (Commons bearer) ranks one row
@@ -469,8 +484,8 @@ per player from `arcade_standings`: Sprint's best 40-line time, Marathon's best
 score (with its level) and Battle's current rank and stars. Each board has the
 top 10 plus the caller's own row when it falls outside them; ties share a
 place. `friends` limits the board to the caller and everyone they have played
-in a room (`arcade_head_to_head`). Names are the Arcade nickname, else the
-Commons display name. `arcade_leaderboard` and `arcade_rivals` are
+in a room (`arcade_head_to_head`). Each row has the player's arcade name with
+their real name and `@username` beside it. `arcade_leaderboard` and `arcade_rivals` are
 service-role-only SQL functions. The Tetris Friends lobby shows a board per mode
 and the head-to-head list to signed-in players.
 
@@ -888,6 +903,29 @@ zero-dependency helpers to every shooter:
   patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
   engine/worker-pushed frame deltas without fabricating missing metrics.
+
+## Self-hosted games
+
+`ARCADE_EXTERNAL_GAMES_JSON` lists games that run on their own server. Opening
+one sends a signed ticket to its `sso_path` (`external_services.py`):
+
+- Key accounts on `sub`, the Commons user id. Nothing else in the ticket is
+  permanent.
+- `handle` is unique at the time of the ticket. `displayName` is the real name.
+- `legacyUsername` is the account name the player's launches used before
+  migration 0116, or empty when two players shared it. A server that keyed
+  accounts on `username` uses it once, to move each account to its `sub`.
+  `username` keeps that old value so such a server works until it is updated.
+
+`POST /arcade/external/{service_id}/members` returns the same four fields for
+everyone with a Commons profile, so a game can cast members as characters. The
+body is a `ticket` signed like the [Fridge request](cozy-fridge/TECH.md#hosted-game-servers)
+with the purpose `members`.
+
+With `avatar_path` set, a game shares its characters: the arcade profile, home
+card and leaderboards show `<url><avatar_path>/<key>.png`, where the key is the
+first 32 hex digits of HMAC-SHA256(secret, `avatar:<sub>`). A 404 falls back to
+the player's photo or tile.
 
 ## Match results and the player profile
 

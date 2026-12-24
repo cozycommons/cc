@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from supabase import create_client
 
-from arcade.store import Store
+from arcade.store import NameTaken, Store
 from tests.dice_test_database import is_isolated_dice_test_database
 
 pytestmark = pytest.mark.skipif(
@@ -404,7 +404,7 @@ def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladde
     sql("INSERT INTO public.commons_profiles(user_id, display_name) VALUES "
         + ",".join(f"('{user}', '{name}')" for user, name in names.items()) + ";")
     state.profile(kat)
-    state.save_profile(kat, {**state.profile(kat)["settings"], "nickname": "  kat the great and powerful "})
+    state.set_nickname(kat, " kat the great ")
     sprint = {ada: 61230, grace: 49870, linus: 114010, kat: 49870}
     marathon = {grace: 15366, linus: 14140, alan: 900}
     battle = {ada: (3, 4), grace: (2, 9), linus: (3, 6)}
@@ -418,11 +418,12 @@ def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladde
     def board(game, viewer, friends=False, limit=10):
         return [(row["place"], row["name"], row["me"]) for row in state.leaderboard(game, viewer, friends, limit)]
 
-    assert board("sprint", ada) == [(1, "Grace", False), (1, "kat the great an", False), (3, "Ada", True), (4, "Linus", False)]
-    assert board("sprint", linus, limit=2) == [(1, "Grace", False), (1, "kat the great an", False), (4, "Linus", True)]
+    assert board("sprint", ada) == [(1, "Grace", False), (1, "kat the great", False), (3, "Ada", True), (4, "Linus", False)]
+    assert board("sprint", linus, limit=2) == [(1, "Grace", False), (1, "kat the great", False), (4, "Linus", True)]
     assert board("sprint", alan, limit=1) == [(1, "Grace", False)]
     assert [row["best_time_ms"] for row in state.leaderboard("sprint", linus, False, 1)] == [49870, 114010]
     assert board("marathon", ada) == [(1, "Grace", False), (2, "Linus", False), (3, "Alan", False)]
+    assert [(row["user_id"], row["real_name"]) for row in state.leaderboard("sprint", ada, False, 2)][1] == (kat, "Katherine")
     top = state.leaderboard("marathon", ada, False, 1)[0]
     assert (top["best_score"], top["best_level"]) == (15366, 4)
     assert board("battle", grace) == [(1, "Linus", False), (2, "Ada", False), (3, "Grace", True)]
@@ -432,6 +433,57 @@ def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladde
     assert board("sprint", ada, friends=True) == [(1, "Grace", False), (2, "Ada", True)]
     assert board("battle", alan, friends=True) == [(1, "Linus", False)]
     assert board("marathon", kat, friends=True) == []
+
+
+def test_arcade_names_belong_to_one_player_and_real_names_may_repeat(ladder):
+    client, users, sql = ladder
+    ada, other_ada, linus, kat, newcomer = users
+    state = Store(client)
+    sql("INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES "
+        f"('{ada}','Ada Example','ada-example'),('{other_ada}','ada example','ada-example-2'),"
+        f"('{linus}','Linus Example','linus-example'),('{kat}','Kat Example','kat-example');")
+    # Two people with one real name are told apart by username until they pick an arcade name.
+    assert [state.display_name(user) for user in (ada, other_ada, linus, newcomer)] == [
+        "ada-example", "ada-example-2", "Linus Example", None]
+    assert state.set_nickname(ada, "Soggy Noodle") == "Soggy Noodle"
+    assert state.display_name(ada) == "Soggy Noodle" and state.display_name(other_ada) == "ada-example-2"
+    for taken in ("soggy noodle", "SoggyNoodle", "Soggy_Noodle!", "Linus Example", "linus-example", "Ada Example 2"):
+        with pytest.raises(NameTaken):
+            state.set_nickname(kat, taken)
+    assert state.set_nickname(ada, "SOGGY noodle") == "SOGGY noodle"
+    assert state.set_nickname(kat, "Kat Example") == "Kat Example"
+    # Saving other settings neither changes the name nor keeps a second copy of it.
+    state.save_profile(ada, {**state.profile(ada)["settings"], "das_ms": 133, "nickname": "Linus Example"})
+    assert state.profile(ada)["settings"]["nickname"] == "SOGGY noodle"
+    assert sql(f"SELECT settings ? 'nickname' FROM public.arcade_profiles WHERE user_id = '{ada}';") == "f"
+    # A newcomer whose real name is already someone's nickname shows their username.
+    sql(f"INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES ('{newcomer}', 'Soggy Noodle', 'soggy-noodle');")
+    assert state.display_name(newcomer) == "soggy-noodle"
+
+    sql(f"UPDATE public.arcade_profiles SET legacy_launch_name = 'ada' WHERE user_id = '{ada}';")
+    listed = {row["sub"]: row for row in state.members()}
+    assert set(users) <= set(listed)
+    assert listed[ada] == {"sub": ada, "handle": "SOGGY noodle", "displayName": "Ada Example", "legacyUsername": "ada"}
+    assert state.members(linus) == [{"sub": linus, "handle": "linus-example", "displayName": "Linus Example", "legacyUsername": ""}]
+    assert state.set_nickname(ada, "") == "" and state.profile(ada)["settings"]["nickname"] == ""
+    with pytest.raises(Exception, match="arcade_profiles_nickname_check"):
+        state.set_nickname(ada, "!!!")
+    for function in ("arcade_set_nickname(uuid,text)", "arcade_own_name(uuid)", "arcade_members(uuid)", "arcade_name_key(text)"):
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
+
+
+def test_two_players_racing_for_a_name_leave_one_winner(ladder):
+    client, users, _ = ladder
+
+    def claim(user):
+        try:
+            return Store(client).set_nickname(user, "Same Name")
+        except NameTaken:
+            return None
+
+    with ThreadPoolExecutor(5) as pool:
+        assert sorted(pool.map(claim, users), key=str) == [None] * 4 + ["Same Name"]
 
 
 def match_facts(**changes):

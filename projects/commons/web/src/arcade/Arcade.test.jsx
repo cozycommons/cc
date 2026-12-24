@@ -58,14 +58,12 @@ it('points shell players to in-game handling without removing the other drawer c
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
- expect(screen.getByLabelText('In-game name')).toBeInTheDocument();
  expect(screen.getByLabelText('Install game package')).toBeInTheDocument();
- fireEvent.change(screen.getByLabelText('In-game name'), {target: {value: 'Soggy Noodle'}});
  fireEvent.click(screen.getByRole('button', {name: 'Avatar 19'}));
  fireEvent.click(screen.getByRole('button', {name: 'Save settings'}));
  await screen.findByText('Saved');
  const putCall = fetch.mock.calls.find(([, opts]) => opts.method === 'PUT');
- expect(JSON.parse(putCall[1].body)).toMatchObject({nickname: 'Soggy Noodle', avatar: '19.gif'});
+ expect(JSON.parse(putCall[1].body)).toMatchObject({avatar: '19.gif'});
 });
 it('saves a WASD preset for this game with the profile',async()=>{
  renderArcade();

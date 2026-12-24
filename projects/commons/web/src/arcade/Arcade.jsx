@@ -16,6 +16,7 @@ import SeriesPage from './SeriesPage';
 import {SERIES, gamesIn, rstrisHubFor} from './games';
 import {rememberGame} from './recentGames';
 import RunHistory from './RunHistory';
+import ArcadeName from './ArcadeName.jsx';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
@@ -863,7 +864,7 @@ export default function Arcade() {
         {!ephemeral && settings && <button type="button" className="arcade-handle-btn" aria-expanded={panel === 'settings'} aria-controls="arcade-settings"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('settings', event)}>
           {bundle?.avatar_base && settings.avatar && <img className="arcade-tile-mini" src={player + bundle.avatar_base + settings.avatar} alt="" width="20" height="20" />}
-          {settings.nickname ? settings.nickname : 'In-game name'}
+          {settings.nickname || 'Arcade name'}
         </button>}
         {!ephemeral && <button type="button" aria-expanded={panel === 'runs'} aria-controls="arcade-runs-panel"
           onMouseDown={event => event.preventDefault()} onClick={event => togglePanel('runs', event)}>Your runs</button>}
@@ -1106,11 +1107,8 @@ export default function Arcade() {
         {!unranked && session && settings && panel === 'settings' && <aside id="arcade-settings" className="arcade-drawer" aria-label="Settings">
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Player & Handling">
-            <label>In-game name
-              <input type="text" maxLength={16} placeholder="Uses your Commons name"
-                value={settings.nickname || ''}
-                onChange={e => update('nickname', e.target.value)} />
-            </label>
+            <ArcadeName request={request} value={settings.nickname || ''}
+              onSaved={({nickname}) => setSettings(previous => ({...previous, nickname}))} />
             {bundle?.avatar_base && bundle?.avatars?.length > 0 && <div className="arcade-avatar-picker">
               <span>In-game avatar</span>
               <div className="arcade-avatar-grid" role="group" aria-label="In-game avatar">
@@ -1132,7 +1130,7 @@ export default function Arcade() {
           </section>
           {!shell && controls?.game === game && <Controls game={game} actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
           <p className="arcade-note">{shell || shellSelection
-            ? 'In-game name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
+            ? 'Your arcade name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
             : 'Settings and controls apply to the next game.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}

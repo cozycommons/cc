@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from commons_account.routes import bearer, current_user
 from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms, wire
 from .shares import SHARE_CODE_RE, shared_web_shares
+from .external_services import character_url
 from .store import MatchLimit, MatchRefused, Store
 from .web_profiles import verify_launch_ticket, verify_profile_token
 
@@ -350,9 +351,12 @@ def get_player(user=Depends(current_user), state: Store = Depends(match_store)):
     user_id = str(user.id)
     totals = state.match_totals(user_id, BEST_EXTRAS)
     runs = state.runs(user_id, finished_only=True)
+    profile = state.profile(user_id)
     return JSONResponse({
         "name": state.display_name(user_id),
-        "avatar": state.profile(user_id)["avatar"] or wire.DEFAULT_AVATAR,
+        "nickname": profile["settings"]["nickname"],
+        "avatar": profile["avatar"] or wire.DEFAULT_AVATAR,
+        "character_url": character_url(user_id),
         "games": [summarize(title, totals) for title in TITLES],
         "recent": [labelled(row) for row in state.matches(user_id, None, RECENT_SHOWN) if row["game"] in GAMES],
         "tetris": {"standings": state.standings(user_id), "runs": runs[:RECENT_SHOWN]},
