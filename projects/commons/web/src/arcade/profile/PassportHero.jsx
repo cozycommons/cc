@@ -6,7 +6,8 @@ import {Input} from '@/components/ui/input';
 import PlayerAvatar from '../../dice/components/PlayerAvatar.jsx';
 import ArcadeName, {otherName} from '../ArcadeName.jsx';
 import PlayerCharacter from '../PlayerCharacter.jsx';
-import {BANNERS, GAME_META, SHOWCASE_OPTIONS} from './profileData.js';
+import {clock} from '../RunHistory';
+import {BANNERS, SHOWCASE_OPTIONS, formatPlaytime} from './profileData.js';
 
 const MEDAL_ICONS = {
   award: Award,
@@ -66,34 +67,137 @@ function PortraitFallback({avatarBase, avatar, profile, displayName}) {
       className="profile-pixel-avatar"
       src={avatarBase + avatar}
       alt=""
-      width={96}
-      height={96}
+      width={116}
+      height={116}
       loading="lazy"
       decoding="async"
       onError={() => setPixelMissing(true)}
     />;
   }
-  return <PlayerAvatar profile={{...profile, display_name: displayName}} size={96} linkToProfile={false} />;
+  return <PlayerAvatar profile={{...profile, display_name: displayName}} size={116} linkToProfile={false} />;
 }
 
-function buildMix(played) {
-  if (!Array.isArray(played) || played.length === 0) return [];
-  const weights = played.map(card => ({
-    id: card.id,
-    label: GAME_META[card.id]?.short || card.name,
-    weight: Math.max(1, (card.matches || 0) * 3 + (card.seconds ? Math.round(card.seconds / 600) : 0) + (card.rank?.level || 0)),
-  }));
-  const total = weights.reduce((sum, item) => sum + item.weight, 0);
-  if (total <= 0) return [];
-  return weights
-    .sort((a, b) => b.weight - a.weight)
-    .map(item => ({...item, pct: Math.max(6, Math.round((item.weight / total) * 100))}));
+// Build up to 4 bold "Top Flex" trophy plaques from the player's best real highlights across games.
+function buildTopFlexes(player, played = [], career = null) {
+  const flexes = [];
+  const byId = Object.fromEntries(played.map(card => [card.id, card]));
+
+  const zm = byId['bo1-zm'];
+  if (zm?.bests?.round != null) {
+    const map = zm.mapBests?.[0]?.map_label || 'Black Ops Zombies';
+    flexes.push({
+      id: 'bo1-zm',
+      tone: 'crimson',
+      tag: 'Zombies',
+      value: `Round ${zm.bests.round}`,
+      detail: map,
+    });
+  }
+
+  const tetris = byId.rstris;
+  if (tetris?.standings?.sprint?.best_time_ms != null) {
+    const place = tetris.tetrisRanks?.sprint;
+    flexes.push({
+      id: 'rstris-sprint',
+      tone: 'violet',
+      tag: place != null ? `Sprint #${place}` : 'Tetris Sprint',
+      value: clock(tetris.standings.sprint.best_time_ms),
+      detail: '40 lines',
+    });
+  } else if (tetris?.standings?.battle?.rank != null) {
+    flexes.push({
+      id: 'rstris-battle',
+      tone: 'gold',
+      tag: 'Tetris Battle',
+      value: `Rank ${tetris.standings.battle.rank}`,
+      detail: tetris.standings.battle.half_stars != null ? `${tetris.standings.battle.half_stars / 2}★` : 'Versus',
+    });
+  } else if (tetris?.standings?.marathon?.best_score != null) {
+    flexes.push({
+      id: 'rstris-marathon',
+      tone: 'cyan',
+      tag: 'Marathon',
+      value: tetris.standings.marathon.best_score.toLocaleString('en-US'),
+      detail: tetris.standings.marathon.best_level != null ? `Level ${tetris.standings.marathon.best_level}` : 'High score',
+    });
+  }
+
+  const bo1 = byId.bo1;
+  if (bo1) {
+    const gun = bo1.combatRecord?.loadout?.primary;
+    const camo = bo1.combatRecord?.loadout?.primary_camo;
+    flexes.push({
+      id: 'bo1',
+      tone: 'amber',
+      tag: bo1.rank ? (bo1.rank.prestige > 0 ? `BO1 P${bo1.rank.prestige} Lv ${bo1.rank.level}` : `BO1 Level ${bo1.rank.level}`) : 'Black Ops MP',
+      value: bo1.kd ? `${bo1.kd} K/D` : bo1.winRate ? `${bo1.winRate} WR` : `${bo1.matches} games`,
+      detail: gun && gun !== 'None' ? `${gun}${camo && camo !== 'None' ? ` · ${camo}` : ''}` : 'Multiplayer',
+    });
+  }
+
+  const mw2 = byId.mw2;
+  if (mw2 && flexes.length < 4) {
+    const gun = mw2.combatRecord?.held?.label || mw2.rank?.held?.label;
+    flexes.push({
+      id: 'mw2',
+      tone: 'moss',
+      tag: 'MW3',
+      value: mw2.rank ? `Level ${mw2.rank.level}` : mw2.kd ? `${mw2.kd} K/D` : `${mw2.matches} games`,
+      detail: gun || 'Multiplayer',
+    });
+  }
+
+  const trainerGame = (player?.handhelds?.games || []).find(g => g.trainer || g.gen3?.trainer);
+  if (trainerGame && flexes.length < 4) {
+    const trainer = trainerGame.trainer || trainerGame.gen3?.trainer;
+    const clockText = formatPlaytime(trainerGame.save_play_seconds ?? trainerGame.play_seconds ?? (trainerGame.play_ms ? Math.floor(trainerGame.play_ms / 1000) : 0));
+    flexes.push({
+      id: 'handheld',
+      tone: 'indigo',
+      tag: trainerGame.name || trainerGame.title || 'Handheld',
+      value: `Trainer ${trainer}`,
+      detail: clockText || (trainerGame.platform || 'GBA'),
+    });
+  }
+
+  const halo = byId['halo-ce'];
+  if (halo && flexes.length < 4) {
+    flexes.push({
+      id: 'halo-ce',
+      tone: 'cyan',
+      tag: 'Halo: CE',
+      value: halo.haloMissions?.length > 0 ? `${halo.haloMissions.length}/10 Missions` : halo.winRate ? `${halo.winRate} WR` : `Level ${halo.rank?.level || 1}`,
+      detail: halo.kd ? `${halo.kd} K/D` : `${halo.matches} matches`,
+    });
+  }
+
+  const bf = byId.openbf;
+  if (bf && flexes.length < 4) {
+    flexes.push({
+      id: 'openbf',
+      tone: 'gold',
+      tag: 'Battlefront',
+      value: bf.winRate ? `${bf.winRate} WR` : bf.bests?.captures != null ? `${bf.bests.captures} caps` : `Level ${bf.rank?.level || 1}`,
+      detail: `${bf.matches} battles`,
+    });
+  }
+
+  if (flexes.length === 0 && career?.playtime) {
+    flexes.push({
+      id: 'playtime',
+      tone: 'gold',
+      tag: 'Time played',
+      value: career.playtime,
+      detail: `${career.gamesPlayed} of ${career.totalGames} games`,
+    });
+  }
+
+  return flexes.slice(0, 4);
 }
 
 export function PassportHero({
   player,
   career,
-  spotlight,
   played = [],
   medals = [],
   formPips = [],
@@ -155,9 +259,8 @@ export function PassportHero({
     || cardDraft.avatar !== savedCard.avatar;
 
   const minecraft = player?.worlds?.minecraft?.linked ? player.worlds.minecraft : null;
-  const handheldCount = player?.handhelds?.games?.length || 0;
-  const mix = buildMix(played);
-  const hasSidekick = mix.length > 0 || medals.length > 0 || formPips.length > 0;
+  const flexes = buildTopFlexes(player, played, career);
+  const hasRibbon = medals.length > 0 || formPips.length > 0 || career?.playtime || career?.arcadeLevel > 0;
 
   async function copyProfileLink() {
     if (!username || typeof window === 'undefined') return;
@@ -213,20 +316,11 @@ export function PassportHero({
     }
   }
 
-  const secondHud = career?.kd
-    ? {label: 'Career K/D', value: career.kd}
-    : {label: 'Matches', value: (career?.matches ?? 0).toLocaleString('en-US')};
-  const fourthHud = career?.playtime
-    ? {label: 'Time played', value: career.playtime}
-    : spotlight?.headline
-      ? {label: spotlight.headline.label, value: spotlight.headline.value}
-      : {label: 'Matches', value: (career?.matches ?? 0).toLocaleString('en-US')};
-
-  return <div className="profile-bento-top" data-has-sidekick={hasSidekick ? 'true' : 'false'}>
-    <section className="profile-hero profile-who" data-banner={activeBanner} aria-label="Player passport">
-      <div className="profile-hero-main">
-        <div className="profile-portrait">
-          <PlayerCharacter url={player.character_url} size={112}>
+  return <section className="profile-card profile-who" data-banner={activeBanner} aria-label="Player passport">
+    <div className="profile-stage-grid">
+      <div className="profile-pedestal">
+        <div className="profile-pedestal-frame">
+          <PlayerCharacter url={player.character_url} size={156}>
             <PortraitFallback
               avatarBase={avatarBase}
               avatar={activeAvatar}
@@ -238,218 +332,97 @@ export function PassportHero({
             className="profile-portrait-badge"
             src={avatarBase + activeAvatar}
             alt=""
-            width={30}
-            height={30}
+            width={34}
+            height={34}
             loading="lazy"
             decoding="async"
             onError={() => setBadgeMissing(true)}
           />}
         </div>
-
-        <div className="profile-identity">
-          <div className="profile-identity-top">
-            <div>
-              <h2>{names.name}</h2>
-              {realName
-                ? <p className="profile-subname">{realName}{username && ` · @${username}`}</p>
-                : username
-                  ? <p className="profile-subname">@{username}</p>
-                  : null}
-            </div>
-            <div className="profile-hero-actions">
-              {username && <button type="button" className="profile-action-btn" onClick={copyProfileLink}>
-                {copied ? <><Check size={14} aria-hidden="true" />Copied</> : <><Copy size={14} aria-hidden="true" />Copy link</>}
-              </button>}
-              {isMe && <>
-                <button
-                  type="button"
-                  className="profile-action-btn"
-                  aria-expanded={renaming}
-                  onClick={() => {setRenaming(open => !open); setCustomizing(false);}}
-                >
-                  {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
-                </button>
-                <button
-                  type="button"
-                  className="profile-action-btn"
-                  aria-expanded={customizing}
-                  onClick={() => {setCustomizing(open => !open); setRenaming(false);}}
-                >
-                  <SlidersHorizontal size={14} aria-hidden="true" />
-                  Customize card
-                </button>
-              </>}
-            </div>
-          </div>
-
-          {activeBio && <p className="profile-bio">{activeBio}</p>}
-
-          {(minecraft || handheldCount > 0) && <div className="profile-world-chips">
-            {minecraft && <Link className="profile-world-chip" to="/arcade/minecraft">
-              <Pickaxe size={13} aria-hidden="true" />
-              <span>Minecraft: {minecraft.ign || minecraft.username}</span>
-            </Link>}
-            {handheldCount > 0 && <span className="profile-world-chip">
-              <Gamepad2 size={13} aria-hidden="true" />
-              <span>{handheldCount} {handheldCount === 1 ? 'handheld' : 'handhelds'}</span>
-            </span>}
-          </div>}
-        </div>
+        {career?.arcadeLevel > 0 && <span className="profile-level-stamp">
+          Lv {career.arcadeLevel.toLocaleString('en-US')}
+        </span>}
+        {!player.character_url && isMe && player?.worlds?.has_character_service && <Link className="profile-dress-cta" to="/arcade">
+          Dress character
+        </Link>}
       </div>
 
-      {isMe && renaming && <div className="profile-drawer">
-        <ArcadeName
-          request={request}
-          value={names.nickname}
-          draft={nameDraft}
-          onDraft={setNameDraft}
-          onSaved={next => {
-            setNames(next);
-            onUpdated?.({...player, ...next});
-          }}
-        />
-      </div>}
-
-      {isMe && customizing && <div className="profile-drawer">
-        <form className="profile-studio" onSubmit={saveCard}>
-          <div className="profile-studio-row">
-            <div className="profile-studio-field">
-              <label htmlFor="profile-card-bio">Bio</label>
-              <Input
-                id="profile-card-bio"
-                type="text"
-                maxLength={120}
-                placeholder="Short note on your card"
-                value={cardDraft.bio}
-                onChange={event => {
-                  setCardDraft(prev => ({...prev, bio: event.target.value}));
-                  setCardStatus('');
-                  setCardError('');
-                }}
-              />
-            </div>
-
-            <div className="profile-studio-field">
-              <label htmlFor="profile-card-showcase">Featured game</label>
-              <select
-                id="profile-card-showcase"
-                className="profile-studio-select"
-                value={cardDraft.showcase}
-                onChange={event => {
-                  setCardDraft(prev => ({...prev, showcase: event.target.value}));
-                  setCardStatus('');
-                  setCardError('');
-                }}
-              >
-                {SHOWCASE_OPTIONS.map(option => <option key={option.id || 'auto'} value={option.id}>{option.label}</option>)}
-              </select>
+      <div className="profile-card-main">
+        <div className="profile-card-head">
+          <div className="profile-name-block">
+            <h2>{names.name}</h2>
+            <div className="profile-meta-line">
+              {realName
+                ? <span className="profile-subname">{realName}{username && ` · @${username}`}</span>
+                : username
+                  ? <span className="profile-subname">@{username}</span>
+                  : null}
+              {minecraft && <Link className="profile-mc-tag" to="/arcade/minecraft">
+                <Pickaxe size={12} aria-hidden="true" />
+                <span>{minecraft.ign || minecraft.username}</span>
+              </Link>}
             </div>
           </div>
 
-          <fieldset className="profile-studio-field">
-            <legend>Banner theme</legend>
-            <div className="profile-banner-grid" role="group" aria-label="Banner theme">
-              {BANNERS.map(banner => <button
-                key={banner.id}
+          <div className="profile-hero-actions">
+            {username && <button type="button" className="profile-action-btn" onClick={copyProfileLink}>
+              {copied ? <><Check size={14} aria-hidden="true" />Copied</> : <><Copy size={14} aria-hidden="true" />Copy link</>}
+            </button>}
+            {isMe && <>
+              <button
                 type="button"
-                className="profile-banner-swatch"
-                data-banner={banner.id}
-                aria-pressed={cardDraft.banner === banner.id}
-                onClick={() => {
-                  setCardDraft(prev => ({...prev, banner: banner.id}));
-                  setCardStatus('');
-                  setCardError('');
-                }}
+                className="profile-action-btn"
+                aria-expanded={renaming}
+                onClick={() => {setRenaming(open => !open); setCustomizing(false);}}
               >
-                <span>{banner.label}</span>
-              </button>)}
-            </div>
-          </fieldset>
-
-          {Array.isArray(avatars) && avatars.length > 0 && avatarBase && <fieldset className="profile-studio-field">
-            <legend>Pixel avatar</legend>
-            <div className="profile-avatar-grid" role="group" aria-label="Pixel avatar">
-              {avatars.map((item, index) => <button
-                key={item}
+                {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
+              </button>
+              <button
                 type="button"
-                className="profile-avatar-option"
-                aria-pressed={cardDraft.avatar === item}
-                aria-label={`Avatar ${index + 1}`}
-                onClick={() => {
-                  setCardDraft(prev => ({...prev, avatar: item}));
-                  setCardStatus('');
-                  setCardError('');
-                }}
+                className="profile-action-btn"
+                aria-expanded={customizing}
+                onClick={() => {setCustomizing(open => !open); setRenaming(false);}}
               >
-                <img src={avatarBase + item} alt="" width={32} height={32} loading="lazy" decoding="async" />
-              </button>)}
-            </div>
-          </fieldset>}
-
-          <div className="profile-studio-footer">
-            <Button type="submit" disabled={!dirty || savingCard}>
-              {savingCard ? 'Saving…' : 'Save card'}
-            </Button>
-            {cardError && <p className="profile-studio-error" role="alert">{cardError}</p>}
-            {!cardError && cardStatus && <p className="profile-studio-status" role="status">{cardStatus}</p>}
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                Customize card
+              </button>
+            </>}
           </div>
-        </form>
+        </div>
+
+        {activeBio && <p className="profile-bio">{activeBio}</p>}
+
+        {flexes.length > 0 && <div className="profile-flexes" aria-label="Top highlights">
+          {flexes.map(item => <div key={item.id} className="profile-flex-plaque" data-tone={item.tone}>
+            <span className="profile-flex-tag">{item.tag}</span>
+            <strong>{item.value}</strong>
+            <span className="profile-flex-detail">{item.detail}</span>
+          </div>)}
+        </div>}
+      </div>
+    </div>
+
+    {hasRibbon && <div className="profile-stamp-ribbon">
+      {medals.length > 0 && <div className="profile-stamps" aria-label="Earned medals">
+        {medals.slice(0, 5).map((medal, index) => {
+          const Icon = medalIcon(medal);
+          return <span
+            key={medal.id || index}
+            className="profile-stamp"
+            data-tier={medal.tier || 'bronze'}
+            title={medal.detail || undefined}
+          >
+            <Icon size={14} aria-hidden="true" />
+            <strong>{medal.label || medal.title}</strong>
+          </span>;
+        })}
       </div>}
 
-      {career && <div className="profile-hud" aria-label="Career summary">
-        <div className="profile-hud-cell">
-          <span>Arcade level</span>
-          <strong>{career.arcadeLevel > 0 ? career.arcadeLevel.toLocaleString('en-US') : '0'}</strong>
-        </div>
-        <div className="profile-hud-cell">
-          <span>{secondHud.label}</span>
-          <strong>{secondHud.value}</strong>
-        </div>
-        <div className="profile-hud-cell">
-          <span>Games played</span>
-          <strong>{career.gamesPlayed} of {career.totalGames}</strong>
-        </div>
-        <div className="profile-hud-cell">
-          <span>{fourthHud.label}</span>
-          <strong>{fourthHud.value}</strong>
-        </div>
-      </div>}
-    </section>
-
-    {hasSidekick && <aside className="profile-sidekick" aria-label="Playstyle and medals">
-      {mix.length > 0 && <div className="profile-sidekick-block">
-        <span className="profile-sidekick-label">Playstyle mix</span>
-        <div className="profile-mix-bar" role="img" aria-label={mix.map(item => `${item.label} ${item.pct}%`).join(', ')}>
-          {mix.map(item => <span key={item.id} className="profile-mix-seg" data-game={item.id} style={{flexGrow: item.weight}} />)}
-        </div>
-        <div className="profile-mix-legend">
-          {mix.slice(0, 4).map(item => <span key={item.id} className="profile-mix-item" data-game={item.id}>
-            <i aria-hidden="true" />
-            <span>{item.label}</span>
-          </span>)}
-        </div>
-      </div>}
-
-      {medals.length > 0 && <div className="profile-sidekick-block">
-        <span className="profile-sidekick-label">Medals ({medals.length})</span>
-        <ul className="profile-medal-pins">
-          {medals.slice(0, 4).map((medal, index) => {
-            const Icon = medalIcon(medal);
-            return <li key={medal.id || index} className="profile-medal-pin" data-tier={medal.tier || 'bronze'}>
-              <span className="profile-medal-pin-icon" aria-hidden="true"><Icon size={15} /></span>
-              <div>
-                <strong>{medal.label || medal.title}</strong>
-                {medal.detail && <span>{medal.detail}</span>}
-              </div>
-            </li>;
-          })}
-        </ul>
-      </div>}
-
-      {formPips.length > 0 && <div className="profile-sidekick-block">
-        <span className="profile-sidekick-label">Recent form</span>
-        <div className="profile-form-strip" aria-label="Recent form">
-          {formPips.slice(0, 10).map(pip => <span
+      <div className="profile-ribbon-right">
+        {career?.playtime && <span className="profile-ribbon-stat">{career.playtime} played</span>}
+        {career?.gamesPlayed > 0 && <span className="profile-ribbon-stat">{career.gamesPlayed} of {career.totalGames} games</span>}
+        {formPips.length > 0 && <div className="profile-form-strip" aria-label="Recent form">
+          {formPips.slice(0, 8).map(pip => <span
             key={pip.id}
             className="profile-form-pip"
             data-tone={pip.tone}
@@ -457,10 +430,109 @@ export function PassportHero({
           >
             {pip.label}
           </span>)}
+        </div>}
+      </div>
+    </div>}
+
+    {isMe && renaming && <div className="profile-drawer">
+      <ArcadeName
+        request={request}
+        value={names.nickname}
+        draft={nameDraft}
+        onDraft={setNameDraft}
+        onSaved={next => {
+          setNames(next);
+          onUpdated?.({...player, ...next});
+        }}
+      />
+    </div>}
+
+    {isMe && customizing && <div className="profile-drawer">
+      <form className="profile-studio" onSubmit={saveCard}>
+        <div className="profile-studio-row">
+          <div className="profile-studio-field">
+            <label htmlFor="profile-card-bio">Bio</label>
+            <Input
+              id="profile-card-bio"
+              type="text"
+              maxLength={120}
+              placeholder="Short note on your card"
+              value={cardDraft.bio}
+              onChange={event => {
+                setCardDraft(prev => ({...prev, bio: event.target.value}));
+                setCardStatus('');
+                setCardError('');
+              }}
+            />
+          </div>
+
+          <div className="profile-studio-field">
+            <label htmlFor="profile-card-showcase">Featured game</label>
+            <select
+              id="profile-card-showcase"
+              className="profile-studio-select"
+              value={cardDraft.showcase}
+              onChange={event => {
+                setCardDraft(prev => ({...prev, showcase: event.target.value}));
+                setCardStatus('');
+                setCardError('');
+              }}
+            >
+              {SHOWCASE_OPTIONS.map(option => <option key={option.id || 'auto'} value={option.id}>{option.label}</option>)}
+            </select>
+          </div>
         </div>
-      </div>}
-    </aside>}
-  </div>;
+
+        <fieldset className="profile-studio-field">
+          <legend>Banner theme</legend>
+          <div className="profile-banner-grid" role="group" aria-label="Banner theme">
+            {BANNERS.map(banner => <button
+              key={banner.id}
+              type="button"
+              className="profile-banner-swatch"
+              data-banner={banner.id}
+              aria-pressed={cardDraft.banner === banner.id}
+              onClick={() => {
+                setCardDraft(prev => ({...prev, banner: banner.id}));
+                setCardStatus('');
+                setCardError('');
+              }}
+            >
+              <span>{banner.label}</span>
+            </button>)}
+          </div>
+        </fieldset>
+
+        {Array.isArray(avatars) && avatars.length > 0 && avatarBase && <fieldset className="profile-studio-field">
+          <legend>Pixel avatar</legend>
+          <div className="profile-avatar-grid" role="group" aria-label="Pixel avatar">
+            {avatars.map((item, index) => <button
+              key={item}
+              type="button"
+              className="profile-avatar-option"
+              aria-pressed={cardDraft.avatar === item}
+              aria-label={`Avatar ${index + 1}`}
+              onClick={() => {
+                setCardDraft(prev => ({...prev, avatar: item}));
+                setCardStatus('');
+                setCardError('');
+              }}
+            >
+              <img src={avatarBase + item} alt="" width={32} height={32} loading="lazy" decoding="async" />
+            </button>)}
+          </div>
+        </fieldset>}
+
+        <div className="profile-studio-footer">
+          <Button type="submit" disabled={!dirty || savingCard}>
+            {savingCard ? 'Saving…' : 'Save card'}
+          </Button>
+          {cardError && <p className="profile-studio-error" role="alert">{cardError}</p>}
+          {!cardError && cardStatus && <p className="profile-studio-status" role="status">{cardStatus}</p>}
+        </div>
+      </form>
+    </div>}
+  </section>;
 }
 
 export default PassportHero;

@@ -47,8 +47,8 @@ function formatMapMetric(entry) {
 
 function MapBestsList({maps, label = 'Best by map'}) {
   if (!Array.isArray(maps) || maps.length === 0) return null;
-  return <div className="profile-showcase-block">
-    <span className="profile-showcase-label">{label}</span>
+  return <div className="profile-artifact-block">
+    <span className="profile-artifact-label">{label}</span>
     <div className="profile-map-bests">
       {maps.slice(0, 6).map((entry, index) => {
         const name = entry.map_label || entry.map || 'Map';
@@ -84,17 +84,17 @@ function Bo1Showcase({card}) {
   const hasDetails = Boolean(loadout || streaks.length > 0 || card.mapBests.length > 0);
   if (!hasSummary && !hasDetails) return null;
 
-  return <div className="profile-showcase" data-game="bo1">
+  return <div className="profile-artifact" data-game="bo1">
     {hasSummary && <div className="profile-showcase-summary">
-      {codPoints != null && <span className="profile-metric-chip">
+      {codPoints != null && <span className="profile-pill-stat">
         <span>COD Points</span>
         <strong>{codPoints.toLocaleString('en-US')}</strong>
       </span>}
       <WltBar won={card.won} lost={card.lost} drawn={card.drawn} winRate={card.winRate} />
     </div>}
 
-    {loadout && <div className="profile-loadout">
-      <span className="profile-showcase-label">{loadout.name || 'Active loadout'}</span>
+    {loadout && <div className="profile-blueprint">
+      <span className="profile-blueprint-title">{loadout.name || 'Active Class'}</span>
       <div className="profile-loadout-grid">
         {primaryLabel && <div className="profile-loadout-slot">
           <span>Primary</span>
@@ -117,12 +117,12 @@ function Bo1Showcase({card}) {
       </div>
     </div>}
 
-    {!loadout && streaks.length > 0 && <div className="profile-showcase-block">
-      <span className="profile-showcase-label">Killstreaks</span>
+    {!loadout && streaks.length > 0 && <div className="profile-artifact-block">
+      <span className="profile-artifact-label">Killstreaks</span>
       <div className="profile-chip-row">
         {streaks.map(item => {
           const text = typeof item === 'string' ? item : item.label;
-          return <span key={text} className="profile-metric-chip"><strong>{text}</strong></span>;
+          return <span key={text} className="profile-pill-stat"><strong>{text}</strong></span>;
         })}
       </div>
     </div>}
@@ -141,34 +141,25 @@ function ZombiesShowcase({card}) {
   const maps = card.mapBests || [];
   if (!hasChips && maps.length === 0) return null;
 
-  return <div className="profile-showcase" data-game="bo1-zm">
-    {maps.length > 0 && <div className="profile-showcase-block">
-      <span className="profile-showcase-label">Map best rounds</span>
+  return <div className="profile-artifact profile-chalkboard" data-game="bo1-zm">
+    {maps.length > 0 && <div className="profile-artifact-block">
+      <span className="profile-chalk-heading">Map Best Rounds</span>
       <div className="profile-chalk-list">
         {maps.map((entry, index) => {
           const round = entry.round ?? entry.best_round ?? entry.extras?.round;
           const label = entry.map_label || entry.map || 'Map';
-          return <div key={entry.map || `${label}-${index}`} className="profile-chalk-item">
+          return <div key={entry.map || `${label}-${index}`} className="profile-chalk-row">
             <span>{label}</span>
-            {round != null && <strong className="profile-chalk-badge">Round {round}</strong>}
+            {round != null && <strong className="profile-chalk-round">Round {round}</strong>}
           </div>;
         })}
       </div>
     </div>}
 
-    {hasChips && <div className="profile-chip-row">
-      {headshots != null && <span className="profile-metric-chip">
-        <span>Headshots</span>
-        <strong>{headshots.toLocaleString('en-US')}</strong>
-      </span>}
-      {revives != null && <span className="profile-metric-chip">
-        <span>Revives</span>
-        <strong>{revives.toLocaleString('en-US')}</strong>
-      </span>}
-      {peakPoints != null && <span className="profile-metric-chip">
-        <span>Peak points</span>
-        <strong>{peakPoints.toLocaleString('en-US')}</strong>
-      </span>}
+    {hasChips && <div className="profile-chalk-footer">
+      {headshots != null && <span>Headshots <strong>{headshots.toLocaleString('en-US')}</strong></span>}
+      {revives != null && <span>Revives <strong>{revives.toLocaleString('en-US')}</strong></span>}
+      {peakPoints != null && <span>Peak points <strong>{peakPoints.toLocaleString('en-US')}</strong></span>}
     </div>}
   </div>;
 }
@@ -186,17 +177,17 @@ function Mw3Showcase({card}) {
 
   if (!primary && weapons.length === 0 && card.mapBests.length === 0) return null;
 
-  return <div className="profile-showcase" data-game="mw2">
+  return <div className="profile-artifact" data-game="mw2">
     {primary && <div className="profile-chip-row">
-      <span className="profile-metric-chip">
+      <span className="profile-pill-stat">
         <span>Equipped primary</span>
         <strong>{primary}</strong>
       </span>
     </div>}
 
     {(weapons.length > 0 || streaks.length > 0) && <div className="profile-arsenal">
-      {weapons.length > 0 && <div className="profile-showcase-block">
-        <span className="profile-showcase-label">Arsenal</span>
+      {weapons.length > 0 && <div className="profile-artifact-block">
+        <span className="profile-artifact-label">Arsenal</span>
         <div className="profile-chip-row">
           {weapons.map(item => <span
             key={item.id || item.label}
@@ -207,8 +198,8 @@ function Mw3Showcase({card}) {
           </span>)}
         </div>
       </div>}
-      {streaks.length > 0 && <div className="profile-showcase-block">
-        <span className="profile-showcase-label">Killstreaks</span>
+      {streaks.length > 0 && <div className="profile-artifact-block">
+        <span className="profile-artifact-label">Killstreaks</span>
         <div className="profile-chip-row">
           {streaks.map(item => <span
             key={item.id || item.label}
@@ -259,9 +250,9 @@ function TetrisShowcase({card}) {
 
   if (podiums.length === 0 && rivals.length === 0) return null;
 
-  return <div className="profile-showcase" data-game="rstris">
+  return <div className="profile-artifact" data-game="rstris">
     {podiums.length > 0 && <dl className="profile-tetris-podiums">
-      {podiums.map(item => <div key={item.mode} className="profile-podium-chip" data-mode={item.mode}>
+      {podiums.map(item => <div key={item.mode} className="profile-podium-card" data-mode={item.mode}>
         <dt>{item.label}</dt>
         <dd>{item.value}</dd>
         {item.sub && <span className="profile-podium-sub">{item.sub}</span>}
@@ -269,8 +260,8 @@ function TetrisShowcase({card}) {
       </div>)}
     </dl>}
 
-    {rivals.length > 0 && <div className="profile-showcase-block">
-      <span className="profile-showcase-label">Head-to-head rivals</span>
+    {rivals.length > 0 && <div className="profile-artifact-block">
+      <span className="profile-artifact-label">Head-to-head rivals</span>
       <div className="profile-rivals-list">
         {rivals.slice(0, 4).map((rival, index) => {
           const name = rival.name || rival.username || 'Player';
@@ -292,10 +283,10 @@ function HaloShowcase({card}) {
   const mpMaps = (card.mapBests || []).filter(entry => entry.mode !== 'campaign');
   if (completed.size === 0 && mpMaps.length === 0) return null;
 
-  return <div className="profile-showcase" data-game="halo-ce">
-    {completed.size > 0 && <div className="profile-showcase-block">
+  return <div className="profile-artifact" data-game="halo-ce">
+    {completed.size > 0 && <div className="profile-artifact-block">
       <div className="profile-campaign-head">
-        <span className="profile-showcase-label">Campaign missions</span>
+        <span className="profile-artifact-label">Campaign missions</span>
         <strong>{completed.size} of {HALO_MISSION_ORDER.length}</strong>
       </div>
       <div className="profile-mission-track" aria-label="Halo campaign missions">
@@ -324,21 +315,21 @@ function BattlefrontShowcase({card}) {
   const hasMaps = card.mapBests.length > 0;
   if (captures == null && !hasModes && !hasMaps) return null;
 
-  return <div className="profile-showcase" data-game="openbf">
+  return <div className="profile-artifact" data-game="openbf">
     {captures != null && <div className="profile-chip-row">
-      <span className="profile-metric-chip">
+      <span className="profile-pill-stat">
         <span>Best captures</span>
         <strong>{captures.toLocaleString('en-US')}</strong>
       </span>
     </div>}
 
-    {hasModes && <div className="profile-showcase-block">
-      <span className="profile-showcase-label">Modes</span>
+    {hasModes && <div className="profile-artifact-block">
+      <span className="profile-artifact-label">Modes</span>
       <div className="profile-chip-row">
         {card.modes.map((mode, index) => {
           const label = mode.mode_label || mode.label || mode.mode || `Mode ${index + 1}`;
           const matches = mode.matches != null ? `${mode.matches}` : null;
-          return <span key={mode.mode || label} className="profile-metric-chip">
+          return <span key={mode.mode || label} className="profile-pill-stat">
             <span>{label}</span>
             {matches && <strong>{matches}</strong>}
           </span>;
@@ -383,67 +374,66 @@ export function GameDossiers({played, spotlight, covers, unplayed}) {
   const active = ordered.find(card => card.id === selectedId) || ordered[0];
   const activeCover = covers?.(active.art === 'rstris' ? 'sprint' : active.art);
 
-  return <section className="profile-deck-section" aria-labelledby="profile-games">
+  return <section className="profile-rack-section" aria-labelledby="profile-games">
     <div className="profile-section-head">
-      <h2 id="profile-games">Game dossiers</h2>
-      <span className="profile-deck-count">{ordered.length} active</span>
+      <h2 id="profile-games">Game cartridges</h2>
+      {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
     </div>
 
-    <div className="profile-deck" data-single={ordered.length === 1 && !unplayed?.length ? 'true' : undefined}>
-      <div className="profile-deck-rail">
-        <div className="profile-shelf" role="tablist" aria-label="Played games">
-          {ordered.map(card => {
-            const isSelected = card.id === active.id;
-            const thumb = covers?.(card.art === 'rstris' ? 'sprint' : card.art);
-            return <button
-              key={card.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              className="profile-shelf-item"
-              data-game={card.id}
-              onClick={() => setSelectedId(card.id)}
-            >
-              <GameCover game={{id: card.art, thumb_url: thumb}} />
-              <span className="profile-shelf-copy">
-                <strong>{card.name}</strong>
-                <span>{shelfSubtitle(card)}</span>
-              </span>
-              {card.headline && <span className="profile-shelf-stat">{card.headline.value}</span>}
-            </button>;
-          })}
+    {ordered.length > 1 && <div className="profile-cartridge-rack" role="tablist" aria-label="Played games">
+      {ordered.map(card => {
+        const isSelected = card.id === active.id;
+        const thumb = covers?.(card.art === 'rstris' ? 'sprint' : card.art);
+        return <button
+          key={card.id}
+          type="button"
+          role="tab"
+          aria-selected={isSelected}
+          className="profile-cart-tab"
+          data-game={card.id}
+          onClick={() => setSelectedId(card.id)}
+        >
+          <span className="profile-cart-grip" aria-hidden="true" />
+          <div className="profile-cart-art">
+            <GameCover game={{id: card.art, thumb_url: thumb}} />
+            {card.headline && <span className="profile-cart-badge">{card.headline.value}</span>}
+          </div>
+          <span className="profile-cart-label">
+            <strong>{card.name}</strong>
+            <span>{shelfSubtitle(card)}</span>
+          </span>
+        </button>;
+      })}
+    </div>}
+
+    <article className="profile-spread" data-game={active.id} role="tabpanel" aria-label={active.name}>
+      <div className="profile-spread-left">
+        <div className="profile-spread-cover-row">
+          <GameCover game={{id: active.art, thumb_url: activeCover}} />
+          <div className="profile-spread-title">
+            <h3><Link to={active.to}>{active.name}</Link></h3>
+            {active.headline && <div className="profile-spread-flex">
+              <span>{active.headline.label}</span>
+              <strong>{active.headline.value}</strong>
+            </div>}
+            <Link className="profile-play-btn" to={active.to} aria-label={`Play ${active.name}`}>
+              <Play size={14} aria-hidden="true" />
+              <span>Play now</span>
+            </Link>
+          </div>
         </div>
-        {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
+
+        {active.rank && <RankBar rank={active.rank} />}
+
+        {active.stats.length > 0 && active.id !== 'rstris' && <dl className="profile-open-stats">
+          {active.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>}
       </div>
 
-      <article className="profile-stage" data-game={active.id} role="tabpanel" aria-label={active.name}>
-        <div className="profile-stage-banner">
-          <GameCover game={{id: active.art, thumb_url: activeCover}} />
-          <div className="profile-stage-head">
-            <div className="profile-stage-title-row">
-              <h3><Link to={active.to}>{active.name}</Link></h3>
-              <Link className="profile-play-link" to={active.to} aria-label={`Play ${active.name}`}>
-                <Play size={13} aria-hidden="true" />
-                <span>Play</span>
-              </Link>
-            </div>
-            {active.rank && <RankBar rank={active.rank} />}
-          </div>
-          {active.headline && <div className="profile-stage-hero-stat">
-            <span>{active.headline.label}</span>
-            <strong>{active.headline.value}</strong>
-          </div>}
-        </div>
-
-        <div className="profile-stage-body">
-          {active.stats.length > 0 && active.id !== 'rstris' && <dl className="profile-game-stats">
-            {active.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-          </dl>}
-
-          <GameShowcase card={active} />
-        </div>
-      </article>
-    </div>
+      <div className="profile-spread-right">
+        <GameShowcase card={active} />
+      </div>
+    </article>
   </section>;
 }
 

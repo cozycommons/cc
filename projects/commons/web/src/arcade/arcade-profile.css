@@ -1,211 +1,305 @@
-/* Cozy Arcade Player Passport — Bento Cabinet & Interactive Game Deck */
+/* Cozy Arcade Collector's Passport — Tactile Retro Arcade (Nintendo / Tetris Friends energy) */
 
-/* Dark Cabinet Shell (default theme on /arcade/profile) */
+/* Dark Cabinet Canvas (scoped strictly to .arcade-portal--profile so /arcade/saves stays untouched) */
 .arcade[data-theme=dark] .arcade-portal--profile{
-  background:#0a1526;border-color:#1c3a5e;
-  box-shadow:inset 0 0 0 1px #284f7a,0 4px 0 #040b16,0 16px 36px #000a1888;
+  background:#0f1b33;border-color:#1c3559;
+  box-shadow:inset 0 0 0 1px #2b4e7c,0 5px 0 #050c1a,0 16px 36px #000a1888;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav{
-  background:linear-gradient(#122642,#0d1d34);border-bottom-color:#224166;box-shadow:none;
+  background:linear-gradient(#172b4d,#10203a);border-bottom-color:#26456e;box-shadow:none;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link{
-  border-color:#2f557d;background:#142a47;color:#cfe4f7;
+  border-color:#345b87;background:#193257;color:#d6e9fa;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link:hover{
-  border-color:#ffcf40;background:#1d3b61;color:#fff;
+  border-color:#ffcf40;background:#234473;color:#fff;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link[aria-current=page]{
   border-color:#d49b24;background:linear-gradient(#ffe066,#f7b731);color:#2e1a03;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .arcade-sign-in{
-  background:#11233c;border-color:#27476e;color:#d6e7f7;
+  background:#162845;border-color:#2e517d;color:#dcebfa;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .arcade-sign-in h2{color:#fff}
 
-/* Theme Tokens (Light default so shared .arcade-saves stays readable; Dark Cabinet inside .arcade-portal--profile) */
+/* Theme Tokens (Light default for shared .arcade-saves; Collector's Dark Cabinet inside .arcade-portal--profile) */
 .arcade-profile{
+  --p-canvas:#eef5fc;
   --p-surface:#ffffff;
-  --p-surface-alt:#f2f7fc;
-  --p-surface-hi:#e8f1fa;
-  --p-border:#a8bfd3;
-  --p-border-soft:#d5e2ee;
+  --p-surface-soft:#e4effa;
+  --p-rim:#b8cde0;
+  --p-rule:#cddceb;
   --p-ink:#112b44;
-  --p-muted:#445e75;
+  --p-muted:#425e78;
   --p-link:#07508f;
-  --p-gold:#8a5800;
-  --p-accent-bg:#e8f2fc;
-  display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-height:60vh;align-content:start;
-  padding:14px;color:var(--p-ink);font-family:'Trebuchet MS',Arial,sans-serif;
+  --p-gold:#8a5600;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:18px;min-height:60vh;align-content:start;
+  padding:16px 18px 22px;color:var(--p-ink);font-family:'Trebuchet MS',Arial,sans-serif;
 }
 .arcade[data-theme=dark] .arcade-portal--profile .arcade-profile{
-  --p-surface:#11223a;
-  --p-surface-alt:#0d1b30;
-  --p-surface-hi:#172e4d;
-  --p-border:#254266;
-  --p-border-soft:#1d3554;
-  --p-ink:#eef6ff;
-  --p-muted:#a8c4df;
-  --p-link:#8fd0ff;
+  --p-canvas:#0f1b33;
+  --p-surface:#162745;
+  --p-surface-soft:#101e38;
+  --p-rim:#081020;
+  --p-rule:#263f63;
+  --p-ink:#f2f7ff;
+  --p-muted:#a9c4e0;
+  --p-link:#8ad0ff;
   --p-gold:#ffdd69;
-  --p-accent-bg:#183354;
 }
 
 .arcade-profile :is(ul,ol,dl,dd){margin:0;padding:0;list-style:none}
 .arcade-profile .arcade-sign-in{margin:0}
 .arcade-profile h2{
-  margin:0;color:var(--p-ink);font:700 17px/1.2 Georgia,'Times New Roman',serif;letter-spacing:0;text-transform:none;
+  margin:0;color:var(--p-ink);font:900 18px/1.15 'Trebuchet MS',Arial,sans-serif;
+  letter-spacing:-.01em;text-transform:none;
 }
 
-/* Compact Top Bar: Players Switcher + VsMe */
+/* Top Players & Friend Switcher Bar */
 .profile-top-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .profile-top-bar:empty{display:none}
-.profile-players{
-  display:flex;align-items:center;gap:6px;overflow-x:auto;padding:1px;scrollbar-width:thin;
-}
+.profile-players{display:flex;align-items:center;gap:8px;overflow-x:auto;padding:2px 2px 6px;scrollbar-width:thin}
 .arcade-portal a.profile-player-chip{
-  flex:none;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:3px 11px 3px 5px;
-  border:1px solid;border-color:var(--p-border);border-radius:999px;background-color:var(--p-surface);
-  color:var(--p-ink);font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
-  transition:border-color .12s,background-color .12s;
+  flex:none;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:3px 12px 3px 5px;
+  border:2px solid;border-color:var(--p-rule);border-radius:999px;background-color:var(--p-surface);
+  color:var(--p-ink);font:bold 13px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
+  box-shadow:0 3px 0 var(--p-rim);transition:transform .08s,border-color .12s;
 }
-.arcade-portal a.profile-player-chip:hover{border-color:#ffcf40;background-color:var(--p-surface-hi);color:var(--p-ink);text-decoration:none}
+.arcade-portal a.profile-player-chip:hover{border-color:#ffcf40;color:var(--p-ink);text-decoration:none;transform:translateY(-1px)}
 .arcade-portal a.profile-player-chip[aria-current=page]{
-  border-color:#d49b24;background-color:#ffd452;background-image:linear-gradient(#ffe580,#f7be38);
-  color:#2b1802;
+  border-color:#c98a14;background-color:#ffd452;background-image:linear-gradient(#ffe885,#f7bc34);
+  color:#2b1802;box-shadow:0 3px 0 #8a5b08;
 }
 .profile-strip-avatar{
-  flex:none;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;overflow:hidden;
-  background:#1c3d63;border:1px solid #4a76a3;color:#fff;font:bold 11.5px/1 Arial,sans-serif;
+  flex:none;display:grid;place-items:center;width:26px;height:26px;border-radius:50%;overflow:hidden;
+  background-color:#1c3d63;border:2px solid #598ec2;color:#fff;font:bold 12px/1 Arial,sans-serif;
 }
 .profile-strip-avatar img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
 .profile-strip-pixel{image-rendering:pixelated}
 .profile-strip-initial{display:grid;place-items:center;width:100%;height:100%}
-.profile-player-name{max-width:130px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.profile-player-name{max-width:140px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .profile-player-count{
-  padding:2px 6px;border-radius:999px;background-color:var(--p-surface-alt);color:var(--p-muted);
+  padding:2px 7px;border-radius:999px;background-color:var(--p-surface-soft);color:var(--p-muted);
   font:bold 11px/1.15 Arial,sans-serif;font-variant-numeric:tabular-nums;
 }
-.arcade-portal a.profile-player-chip[aria-current=page] .profile-player-count{background-color:#fff4c2;color:#3d2404}
+.arcade-portal a.profile-player-chip[aria-current=page] .profile-player-count{background-color:#fff5c7;color:#3d2404}
 
-.profile-vs-banner{
-  display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto;
-}
+.profile-vs-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
 .arcade-portal a.profile-back-link{
-  display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:0 10px;border-radius:999px;
-  border:1px solid;border-color:var(--p-border);background-color:var(--p-surface);color:var(--p-link);
-  font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
+  display:inline-flex;align-items:center;gap:5px;min-height:36px;padding:0 12px;border-radius:999px;
+  border:2px solid;border-color:var(--p-rule);background-color:var(--p-surface);color:var(--p-link);
+  font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;box-shadow:0 3px 0 var(--p-rim);
 }
 .arcade-portal a.profile-back-link:hover{border-color:#ffcf40;text-decoration:none}
 .profile-h2h-pill{
-  display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 11px;border-radius:999px;
-  border:1px solid #c9922c;background-color:#fff2bf;color:#3d2404;font:bold 12.5px/1.2 Arial,sans-serif;
-  font-variant-numeric:tabular-nums;
+  display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border-radius:999px;
+  border:2px solid #c98a14;background-color:#fff2bf;color:#3d2404;font:bold 12.5px/1.2 Arial,sans-serif;
+  box-shadow:0 3px 0 #8a5b08;font-variant-numeric:tabular-nums;
 }
 
-/* BENTO ROW 1: Calling Card Hero + Playstyle/Medals Sidekick */
-.profile-bento-top{
-  display:grid;grid-template-columns:minmax(0,1.8fr) minmax(260px,1fr);gap:14px;align-items:stretch;
+/* =========================================================================
+   COLLECTOR'S STAGE HERO — Big Character + Top Flexes Trophy Plaques
+   ========================================================================= */
+.profile-card{
+  --stage-a:#163c6e;
+  --stage-b:#0c203d;
+  --stage-rim:#061224;
+  --stage-accent:#ffcf40;
+  border-radius:16px;overflow:hidden;
+  background-color:#112a4f;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(116,204,255,.22),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+  color:#eef6ff;
+  box-shadow:inset 0 2px rgba(255,255,255,.16),0 6px 0 var(--stage-rim),0 14px 30px rgba(2,10,24,.36);
 }
-.profile-bento-top[data-has-sidekick=false]{grid-template-columns:minmax(0,1fr)}
+.profile-card[data-banner=crimson-ops]{
+  --stage-a:#691b22;--stage-b:#240c11;--stage-rim:#120508;--stage-accent:#ffad42;
+  background-color:#421319;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(255,130,90,.22),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+}
+.profile-card[data-banner=covenant-cyan]{
+  --stage-a:#105275;--stage-b:#072233;--stage-rim:#03111c;--stage-accent:#75e8ff;
+  background-color:#0b3852;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(110,230,255,.22),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+}
+.profile-card[data-banner=galactic-gold]{
+  --stage-a:#6b4610;--stage-b:#241706;--stage-rim:#140c03;--stage-accent:#ffe066;
+  background-color:#452d0a;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(255,215,110,.22),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+}
+.profile-card[data-banner=tactical-moss]{
+  --stage-a:#19593e;--stage-b:#0a241a;--stage-rim:#04120d;--stage-accent:#7df0b8;
+  background-color:#113d2b;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(120,245,180,.20),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+}
+.profile-card[data-banner=pixel-violet]{
+  --stage-a:#4d2587;--stage-b:#1b0e36;--stage-rim:#0e061f;--stage-accent:#80f5d4;
+  background-color:#34195e;
+  background-image:
+    radial-gradient(420px 260px at 14% 48%,rgba(195,155,255,.24),transparent 72%),
+    linear-gradient(135deg,var(--stage-a) 0%,var(--stage-b) 100%);
+}
 
-.profile-hero{
-  --banner-rim:#66aee6;
-  display:flex;flex-direction:column;justify-content:space-between;
-  border:1px solid #2b5582;border-radius:12px;overflow:hidden;
-  background-color:#0e2139;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(255,255,255,.03) 0 18px,transparent 18px 40px),
-    linear-gradient(135deg,#0c1d33 0%,#16365c 58%,#0d1f36 100%);
-  color:#e4f1fc;
-  box-shadow:inset 0 1px #8ccfff33,0 6px 20px #020a1844;
-}
-.profile-hero[data-banner=crimson-ops]{
-  --banner-rim:#f08a5d;border-color:#8a332d;background-color:#261117;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(255,190,150,.04) 0 16px,transparent 16px 38px),
-    linear-gradient(135deg,#210d13 0%,#4d1e24 58%,#220f15 100%);
-}
-.profile-hero[data-banner=covenant-cyan]{
-  --banner-rim:#5fd1ff;border-color:#207199;background-color:#0a2233;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(120,220,255,.04) 0 16px,transparent 16px 38px),
-    linear-gradient(135deg,#081d2c 0%,#124461 58%,#081c2b 100%);
-}
-.profile-hero[data-banner=galactic-gold]{
-  --banner-rim:#ffcf54;border-color:#96691c;background-color:#261a09;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(255,220,130,.04) 0 16px,transparent 16px 38px),
-    linear-gradient(135deg,#211607 0%,#4a3210 58%,#211608 100%);
-}
-.profile-hero[data-banner=tactical-moss]{
-  --banner-rim:#6fd9a3;border-color:#2f7355;background-color:#0e261d;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(130,240,180,.04) 0 16px,transparent 16px 38px),
-    linear-gradient(135deg,#0b1f18 0%,#1a4534 58%,#0b1f17 100%);
-}
-.profile-hero[data-banner=pixel-violet]{
-  --banner-rim:#b694ff;border-color:#6a46ad;background-color:#1e1336;
-  background-image:
-    repeating-linear-gradient(125deg,rgba(200,170,255,.04) 0 16px,transparent 16px 38px),
-    linear-gradient(135deg,#18102d 0%,#35205e 58%,#170f2b 100%);
+.profile-stage-grid{
+  display:grid;grid-template-columns:204px minmax(0,1fr);gap:20px;align-items:center;
+  padding:20px 22px 18px;
 }
 
-.profile-hero-main{
-  display:flex;align-items:center;gap:18px;padding:18px 20px;
+/* Character Stage Pedestal */
+.profile-pedestal{
+  position:relative;display:grid;justify-items:center;gap:8px;padding:14px 12px 12px;border-radius:16px;
+  background-color:#0b1d36;
+  background-image:
+    radial-gradient(ellipse 80% 34% at 50% 88%,rgba(255,207,64,.30),transparent 72%),
+    linear-gradient(180deg,rgba(255,255,255,.08) 0%,rgba(6,16,32,.55) 100%);
+  box-shadow:inset 0 0 0 2px rgba(255,255,255,.16),0 5px 0 rgba(4,10,22,.7);
 }
-.profile-portrait{
-  position:relative;flex:none;display:grid;place-items:center;width:112px;height:112px;border-radius:16px;
-  border:2px solid;border-color:var(--banner-rim);background-color:#081424;
-  box-shadow:0 8px 20px #02081470;
+.profile-pedestal-frame{
+  position:relative;display:grid;place-items:center;width:156px;height:156px;
 }
-.profile-portrait>.player-character,.profile-portrait>.profile-pixel-avatar{
-  display:block;width:106px;height:106px;border-radius:13px;object-fit:cover;object-position:top;
+.profile-pedestal-frame>.player-character{
+  display:block;width:156px;height:156px;object-fit:contain;object-position:bottom center;
+  filter:drop-shadow(0 6px 8px rgba(0,0,0,.45));
 }
-.profile-portrait>.profile-pixel-avatar{width:92px;height:92px;image-rendering:pixelated;border-radius:10px}
+.profile-pedestal-frame>.profile-pixel-avatar{
+  display:block;width:116px;height:116px;border-radius:14px;image-rendering:pixelated;
+  box-shadow:0 6px 0 rgba(0,0,0,.35);
+}
 .profile-portrait-badge{
-  position:absolute;right:-6px;bottom:-6px;width:30px;height:30px;border-radius:8px;
-  border:2px solid #081424;background-color:#163252;image-rendering:pixelated;box-shadow:0 2px 6px #0009;
+  position:absolute;right:4px;bottom:4px;width:34px;height:34px;border-radius:8px;
+  border:2px solid #081424;background-color:#183457;image-rendering:pixelated;
+  box-shadow:0 3px 0 rgba(0,0,0,.45);
 }
+.profile-level-stamp{
+  display:inline-flex;align-items:center;padding:3px 12px;border-radius:999px;
+  background-color:#ffd447;background-image:linear-gradient(#ffe680,#f7b728);
+  color:#2b1702;font:900 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;letter-spacing:.03em;
+  text-transform:uppercase;box-shadow:0 3px 0 #8f5c06;font-variant-numeric:tabular-nums;
+}
+.arcade-portal a.profile-dress-cta{
+  color:#ffdd69;font:bold 11.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:underline;
+}
+.arcade-portal a.profile-dress-cta:hover{color:#fff}
 
-.profile-identity{flex:1 1 auto;min-width:0;display:grid;gap:6px}
-.profile-identity-top{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 12px}
-.arcade-profile .profile-hero h2{
-  margin:0;color:#fff;font:700 clamp(24px,2.8vw,30px)/1.1 Georgia,'Times New Roman',serif;
-  letter-spacing:-.01em;overflow-wrap:anywhere;
+/* Identity + Actions + Top Flexes */
+.profile-card-main{display:grid;gap:14px;min-width:0}
+.profile-card-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px 14px}
+.profile-name-block{display:grid;gap:4px;min-width:0}
+.arcade-profile .profile-card h2{
+  margin:0;color:#fff;font:italic 900 clamp(28px,3.6vw,38px)/1.02 'Arial Black',Arial,sans-serif;
+  letter-spacing:-.02em;text-shadow:0 3px rgba(4,12,26,.7);overflow-wrap:anywhere;
 }
-.profile-subname{margin:2px 0 0;color:#c7dff5;font-size:13.5px;overflow-wrap:anywhere}
-.profile-bio{margin:0;color:#f2f8ff;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
-.profile-world-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
-.profile-world-chip,.arcade-portal a.profile-world-chip{
-  display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;
-  border:1px solid #4d7ba6;background-color:#122a45;color:#eef6ff;
-  font:bold 11.5px/1.3 Arial,sans-serif;text-decoration:none;
+.profile-meta-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.profile-subname{color:#cce2f7;font-size:14px;font-weight:bold;overflow-wrap:anywhere}
+.arcade-portal a.profile-mc-tag{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;
+  background-color:#154a2b;color:#dcfce7;font:bold 11.5px/1.35 Arial,sans-serif;text-decoration:none;
+  box-shadow:0 2px 0 #092615;
 }
-.arcade-portal a.profile-world-chip:hover{border-color:#ffcf40;background-color:#1b3d63;color:#fff;text-decoration:none}
+.arcade-portal a.profile-mc-tag:hover{background-color:#1d633a;color:#fff;text-decoration:none}
 
 .profile-hero-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .arcade .arcade-profile .profile-action-btn{
   display:inline-flex;align-items:center;gap:5px;min-height:34px;margin:0;padding:0 11px;
-  border:1px solid #5483b0;border-radius:7px;background-color:#142f4e;box-shadow:none;
-  color:#fff;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;text-shadow:none;
+  border:1px solid rgba(255,255,255,.28);border-radius:8px;background-color:#122b4d;
+  box-shadow:0 3px 0 rgba(4,10,22,.6);color:#fff;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;text-shadow:none;
 }
-.arcade .arcade-profile .profile-action-btn:hover:not(:disabled){border-color:#ffcf40;background-color:#1e446e;color:#fff}
-.arcade .arcade-profile .profile-action-btn[aria-expanded=true]{border-color:#ffcf40;background-color:#ffcf40;color:#291702}
+.arcade .arcade-profile .profile-action-btn:hover:not(:disabled){
+  border-color:#ffcf40;background-color:#1c4170;color:#fff;
+}
+.arcade .arcade-profile .profile-action-btn[aria-expanded=true]{
+  border-color:#ffcf40;background-color:#ffcf40;color:#2b1702;box-shadow:0 2px 0 #8f5c06;
+}
+
+.profile-bio{
+  margin:0;padding:8px 12px;border-radius:10px;background-color:#0b1c34;color:#eef6ff;
+  font-size:14px;line-height:1.35;overflow-wrap:anywhere;
+}
+
+/* TOP FLEXES — Glossy Tactile Arcade Plaques (Zero boring KPI tiles!) */
+.profile-flexes{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;
+}
+.profile-flex-plaque{
+  --plaque-top:#285b9e;
+  --plaque-bot:#183a69;
+  --plaque-rim:#0c1f3b;
+  --plaque-val:#ffdd69;
+  display:grid;gap:2px;padding:10px 12px;border-radius:11px;
+  background-color:#1b4073;
+  background-image:
+    linear-gradient(180deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.04) 44%,transparent 45%),
+    linear-gradient(180deg,var(--plaque-top),var(--plaque-bot));
+  box-shadow:inset 0 1px rgba(255,255,255,.28),0 4px 0 var(--plaque-rim);
+  min-width:0;
+}
+.profile-flex-plaque[data-tone=crimson]{--plaque-top:#b32d2b;--plaque-bot:#7a1a1d;--plaque-rim:#450d10;--plaque-val:#ffe07d;background-color:#8f2022}
+.profile-flex-plaque[data-tone=violet]{--plaque-top:#733ec4;--plaque-bot:#4a2287;--plaque-rim:#29104f;--plaque-val:#9ef7dd;background-color:#592c9e}
+.profile-flex-plaque[data-tone=amber]{--plaque-top:#b85e0e;--plaque-bot:#7d3c06;--plaque-rim:#472103;--plaque-val:#ffe27a;background-color:#944a09}
+.profile-flex-plaque[data-tone=indigo]{--plaque-top:#3b4eb8;--plaque-bot:#24317d;--plaque-rim:#121947;--plaque-val:#ffdd69;background-color:#2d3d94}
+.profile-flex-plaque[data-tone=cyan]{--plaque-top:#1373a3;--plaque-bot:#0b4b6e;--plaque-rim:#05293d;--plaque-val:#b5f3ff;background-color:#0e5b82}
+.profile-flex-plaque[data-tone=moss]{--plaque-top:#1e7a48;--plaque-bot:#114f2d;--plaque-rim:#082b18;--plaque-val:#b8ffd6;background-color:#166138}
+.profile-flex-plaque[data-tone=gold]{--plaque-top:#ab7611;--plaque-bot:#734d08;--plaque-rim:#422b03;--plaque-val:#fff2a8;background-color:#8a5e0c}
+
+.profile-flex-tag{
+  color:#e4f0fc;font:900 10.5px/1.2 Arial,sans-serif;letter-spacing:.07em;text-transform:uppercase;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.profile-flex-plaque strong{
+  color:var(--plaque-val);font:900 20px/1.12 'Trebuchet MS',Arial,sans-serif;
+  font-variant-numeric:tabular-nums;text-shadow:0 2px rgba(0,0,0,.35);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.profile-flex-detail{
+  color:#dcebfa;font-size:12px;font-weight:bold;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+
+/* Bottom Passport Stamp & Form Ribbon */
+.profile-stamp-ribbon{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;
+  padding:10px 22px;background-color:#09172b;border-top:1px solid rgba(255,255,255,.1);
+}
+.profile-stamps{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.profile-stamp{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+  background-color:#182f4f;color:#eef6ff;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;
+}
+.profile-stamp[data-tier=gold]{background-color:#ffe078;color:#331e02}
+.profile-stamp[data-tier=silver]{background-color:#d4e7f7;color:#10304f}
+.profile-stamp[data-tier=bronze]{background-color:#f0d2bc;color:#47220b}
+
+.profile-ribbon-right{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-left:auto}
+.profile-ribbon-stat{color:#b9d4ee;font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums}
+.profile-form-strip{display:flex;flex-wrap:wrap;gap:4px}
+.profile-form-pip{
+  display:inline-grid;place-items:center;min-width:25px;height:22px;padding:0 5px;border-radius:6px;
+  background-color:#1e395c;color:#eef6ff;font:bold 11px/1 Arial,sans-serif;font-variant-numeric:tabular-nums;
+}
+.profile-form-pip[data-tone=won]{background-color:#208537;color:#fff}
+.profile-form-pip[data-tone=lost]{background-color:#b83228;color:#fff}
+.profile-form-pip[data-tone=draw]{background-color:#51687d;color:#fff}
 
 /* Inline Studio & Rename Drawer */
-.profile-drawer{
-  padding:14px 18px;border-top:1px solid #2b4e73;background-color:#f4f8fc;color:#14314b;
-}
-.profile-hero .arcade-name{max-width:440px}
-.profile-hero .arcade-name label{
+.profile-drawer{padding:16px 22px;border-top:2px solid #2b4e73;background-color:#f4f8fc;color:#14314b}
+.profile-card .arcade-name{max-width:440px}
+.profile-card .arcade-name label{
   display:grid;gap:4px;color:#14314b;font:bold 13px/1.2 'Trebuchet MS',Arial,sans-serif;text-transform:none;letter-spacing:0;
 }
-.profile-hero .arcade-name input{
+.profile-card .arcade-name input{
   min-width:0;box-sizing:border-box;height:38px;padding:0 11px;border:1px solid #8ba6bd;border-radius:6px;
   background-color:#fff;color:#14314b;font:14.5px 'Trebuchet MS',Arial,sans-serif;
 }
-.profile-hero .arcade-name [role=alert]{color:#9e231c;font-weight:bold}
-.profile-hero .arcade-name p{color:#3c5368}
+.profile-card .arcade-name [role=alert]{color:#9e231c;font-weight:bold}
+.profile-card .arcade-name p{color:#3c5368}
 .arcade .arcade-profile .arcade-name button{
   min-height:38px;padding:0 14px;border:1px solid #08558f;border-radius:6px;background-color:#0a5ea8;
   box-shadow:none;color:#fff;font:bold 13px/1.2 'Trebuchet MS',Arial,sans-serif;text-shadow:none;
@@ -222,30 +316,18 @@
   width:100%;box-sizing:border-box;min-height:38px;padding:6px 10px;border:1px solid #8ba6bd;border-radius:6px;
   background-color:#fff;color:#14314b;font:14px 'Trebuchet MS',Arial,sans-serif;
 }
-.profile-banner-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.profile-banner-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .arcade .arcade-profile .profile-banner-swatch{
-  min-height:38px;padding:6px 9px;border:2px solid #2b4c6f;border-radius:7px;text-align:left;
-  color:#fff;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;box-shadow:none;text-shadow:none;
-  background-color:#122945;background-image:linear-gradient(135deg,#0d1f36,#1d426c);
+  min-height:40px;padding:7px 10px;border:2px solid #2b4c6f;border-radius:8px;text-align:left;
+  color:#fff;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;box-shadow:0 3px 0 #081424;text-shadow:none;
+  background-color:#122945;background-image:linear-gradient(135deg,#163c6e,#0c203d);
 }
-.arcade .arcade-profile .profile-banner-swatch[data-banner=crimson-ops]{
-  background-color:#3a1920;background-image:linear-gradient(135deg,#241016,#56242c);border-color:#8f3a34;
-}
-.arcade .arcade-profile .profile-banner-swatch[data-banner=covenant-cyan]{
-  background-color:#0e334a;background-image:linear-gradient(135deg,#091f2e,#165375);border-color:#2c82ad;
-}
-.arcade .arcade-profile .profile-banner-swatch[data-banner=galactic-gold]{
-  background-color:#3a280e;background-image:linear-gradient(135deg,#241909,#593d15);border-color:#a87622;
-}
-.arcade .arcade-profile .profile-banner-swatch[data-banner=tactical-moss]{
-  background-color:#153629;background-image:linear-gradient(135deg,#0d2119,#22523f);border-color:#3b8262;
-}
-.arcade .arcade-profile .profile-banner-swatch[data-banner=pixel-violet]{
-  background-color:#2a1b4a;background-image:linear-gradient(135deg,#1b1230,#422973);border-color:#7c56c7;
-}
-.arcade .arcade-profile .profile-banner-swatch[aria-pressed=true]{
-  border-color:#ffcf40;box-shadow:0 0 0 2px #0b1a2e,0 0 0 4px #ffcf40;
-}
+.arcade .arcade-profile .profile-banner-swatch[data-banner=crimson-ops]{background-color:#421319;background-image:linear-gradient(135deg,#691b22,#240c11);border-color:#9e3c36}
+.arcade .arcade-profile .profile-banner-swatch[data-banner=covenant-cyan]{background-color:#0b3852;background-image:linear-gradient(135deg,#105275,#072233);border-color:#2b8ab8}
+.arcade .arcade-profile .profile-banner-swatch[data-banner=galactic-gold]{background-color:#452d0a;background-image:linear-gradient(135deg,#6b4610,#241706);border-color:#b57e1f}
+.arcade .arcade-profile .profile-banner-swatch[data-banner=tactical-moss]{background-color:#113d2b;background-image:linear-gradient(135deg,#19593e,#0a241a);border-color:#3b8a67}
+.arcade .arcade-profile .profile-banner-swatch[data-banner=pixel-violet]{background-color:#34195e;background-image:linear-gradient(135deg,#4d2587,#1b0e36);border-color:#8258cf}
+.arcade .arcade-profile .profile-banner-swatch[aria-pressed=true]{border-color:#ffcf40;box-shadow:0 0 0 2px #0b1a2e,0 0 0 4px #ffcf40}
 .profile-avatar-grid{
   display:grid;grid-template-columns:repeat(auto-fill,minmax(42px,1fr));gap:5px;max-height:130px;
   overflow-y:auto;padding:6px;border:1px solid #b6c8d8;border-radius:7px;background-color:#fff;
@@ -259,363 +341,296 @@
 .profile-studio-footer{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .arcade .arcade-profile .profile-studio-footer button{
   min-height:38px;padding:0 16px;border:1px solid #08558f;border-radius:7px;background-color:#0a5ea8;color:#fff;
-  font:bold 13.5px/1.2 'Trebuchet MS',Arial,sans-serif;box-shadow:none;
+  font:bold 13.5px/1.2 'Trebuchet MS',Arial,sans-serif;box-shadow:0 3px 0 #05355e;
 }
-.arcade .arcade-profile .profile-studio-footer button:disabled{border-color:#b8c8d6;background-color:#e5edf4;color:#4a6073}
+.arcade .arcade-profile .profile-studio-footer button:disabled{border-color:#b8c8d6;background-color:#e5edf4;color:#4a6073;box-shadow:none}
 .profile-studio-error{margin:0;color:#9e231c;font-weight:bold;font-size:13px}
 .profile-studio-status{margin:0;color:#1f5e2c;font-weight:bold;font-size:13px}
 
-/* 4-Tile Telemetry HUD Footer */
-.profile-hud{
-  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;
-  border-top:1px solid #244568;background-color:#1e3a59;
-}
-.profile-hud-cell{display:grid;gap:2px;padding:10px 14px;background-color:#081524;min-width:0}
-.profile-hud-cell span{color:#9bc2e3;font:bold 10.5px/1.2 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase}
-.profile-hud-cell strong{
-  color:#ffdd69;font:700 19px/1.15 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-}
+/* =========================================================================
+   HORIZONTAL CARTRIDGE RACK + OPEN GAME SPREAD (Zero truncated titles!)
+   ========================================================================= */
+.profile-rack-section{display:grid;gap:12px}
+.profile-section-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px}
 
-/* Right Bento Sidekick: Playstyle Mix + Medals + Recent Form */
-.profile-sidekick{
-  display:grid;align-content:start;gap:12px;padding:14px 16px;border-radius:12px;
-  border:1px solid;border-color:var(--p-border);background-color:var(--p-surface);
-}
-.profile-sidekick-block{display:grid;gap:6px}
-.profile-sidekick-label{
-  color:var(--p-muted);font:bold 11px/1.2 Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;
-}
-.profile-mix-bar{
-  display:flex;height:10px;gap:2px;border-radius:999px;overflow:hidden;background-color:var(--p-surface-alt);
-}
-.profile-mix-seg{background-color:#4b90d9}
-.profile-mix-seg[data-game=bo1],.profile-mix-item[data-game=bo1] i{background-color:#e88725}
-.profile-mix-seg[data-game=bo1-zm],.profile-mix-item[data-game=bo1-zm] i{background-color:#d94436}
-.profile-mix-seg[data-game=mw2],.profile-mix-item[data-game=mw2] i{background-color:#34b86a}
-.profile-mix-seg[data-game=halo-ce],.profile-mix-item[data-game=halo-ce] i{background-color:#38b2eb}
-.profile-mix-seg[data-game=openbf],.profile-mix-item[data-game=openbf] i{background-color:#e6ad29}
-.profile-mix-seg[data-game=rstris],.profile-mix-item[data-game=rstris] i{background-color:#9b6ef3}
-.profile-mix-legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px;color:var(--p-muted)}
-.profile-mix-item{display:inline-flex;align-items:center;gap:5px}
-.profile-mix-item i{display:inline-block;width:8px;height:8px;border-radius:2px;background-color:#4b90d9}
-
-.profile-medal-pins{display:grid;gap:6px}
-.profile-medal-pin{
-  display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;
-  border:1px solid;border-color:var(--p-border-soft);background-color:var(--p-surface-alt);
-}
-.profile-medal-pin[data-tier=gold]{border-color:#c9962c}
-.profile-medal-pin[data-tier=silver]{border-color:#5b8cb5}
-.profile-medal-pin[data-tier=bronze]{border-color:#a8734d}
-.profile-medal-pin-icon{
-  flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:7px;
-  background-color:#203a59;color:#ffdd69;
-}
-.profile-medal-pin[data-tier=gold] .profile-medal-pin-icon{background-color:#ffe078;color:#402602}
-.profile-medal-pin[data-tier=silver] .profile-medal-pin-icon{background-color:#cfe4f5;color:#113657}
-.profile-medal-pin[data-tier=bronze] .profile-medal-pin-icon{background-color:#ebd2be;color:#4f280e}
-.profile-medal-pin>div{display:grid;gap:1px;min-width:0}
-.profile-medal-pin strong{color:var(--p-ink);font-size:13px;line-height:1.15}
-.profile-medal-pin span{color:var(--p-muted);font-size:11.5px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-.profile-form-strip{display:flex;flex-wrap:wrap;gap:4px}
-.profile-form-pip{
-  display:inline-grid;place-items:center;min-width:26px;height:24px;padding:0 5px;border-radius:6px;
-  background-color:#243e5e;color:#eef6ff;font:bold 11px/1 Arial,sans-serif;font-variant-numeric:tabular-nums;
-}
-.arcade[data-theme=light] .profile-form-pip{background-color:#dbe8f4;color:#16334d}
-.profile-form-pip[data-tone=won]{background-color:#1e7a34;color:#fff}
-.profile-form-pip[data-tone=lost]{background-color:#b33027;color:#fff}
-.profile-form-pip[data-tone=draw]{background-color:#4d6478;color:#fff}
-
-/* BENTO ROW 2: Interactive Master-Detail Game Deck */
-.profile-deck-section{display:grid;gap:10px}
-.profile-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.profile-deck-count{
-  padding:2px 9px;border-radius:999px;border:1px solid;border-color:var(--p-border);
-  background-color:var(--p-surface);color:var(--p-muted);font:bold 11.5px/1.3 Arial,sans-serif;
-}
-.profile-deck{
-  display:grid;grid-template-columns:278px minmax(0,1fr);gap:14px;align-items:start;
-}
-.profile-deck[data-single=true]{grid-template-columns:minmax(0,1fr)}
-.profile-deck[data-single=true] .profile-deck-rail{display:none}
-
-/* Left Rail: Tactile Game Shelf */
-.profile-deck-rail{display:grid;gap:10px;min-width:0}
-.profile-shelf{display:grid;gap:6px}
-.arcade .arcade-profile .profile-shelf-item{
-  --game-accent:#3a8ee6;
-  display:grid;grid-template-columns:52px minmax(0,1fr) auto;align-items:center;gap:10px;
-  width:100%;margin:0;padding:7px 10px 7px 8px;text-align:left;
-  border:1px solid;border-color:var(--p-border);border-left:4px solid;border-left-color:var(--game-accent);
-  border-radius:9px;background-color:var(--p-surface);color:var(--p-ink);
-  box-shadow:none;text-shadow:none;font-family:'Trebuchet MS',Arial,sans-serif;
-}
-.arcade .arcade-profile .profile-shelf-item[data-game=bo1]{--game-accent:#e88725}
-.arcade .arcade-profile .profile-shelf-item[data-game=bo1-zm]{--game-accent:#d94436}
-.arcade .arcade-profile .profile-shelf-item[data-game=mw2]{--game-accent:#34b86a}
-.arcade .arcade-profile .profile-shelf-item[data-game=halo-ce]{--game-accent:#38b2eb}
-.arcade .arcade-profile .profile-shelf-item[data-game=openbf]{--game-accent:#e6ad29}
-.arcade .arcade-profile .profile-shelf-item[data-game=rstris]{--game-accent:#9b6ef3}
-.arcade .arcade-profile .profile-shelf-item:hover{background-color:var(--p-surface-hi);border-color:#6998c7;border-left-color:var(--game-accent)}
-.arcade .arcade-profile .profile-shelf-item[aria-selected=true]{
-  background-color:#1c385c;border-color:#ffcf40;border-left-color:var(--game-accent);color:#fff;
-}
-.arcade[data-theme=light] .arcade-profile .profile-shelf-item[aria-selected=true]{
-  background-color:#fff5d1;border-color:#c98a14;border-left-color:var(--game-accent);color:#142f47;
-}
-.profile-shelf-item .portal-cover{width:52px;aspect-ratio:8/5;border-width:1px;border-radius:4px}
-.profile-shelf-copy{display:grid;gap:1px;min-width:0}
-.profile-shelf-copy strong{
-  font-size:13.5px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-}
-.profile-shelf-copy span{font-size:11.5px;font-weight:normal;color:var(--p-muted)}
-.arcade .arcade-profile .profile-shelf-item[aria-selected=true] .profile-shelf-copy span{color:#cfe3f7}
-.arcade[data-theme=light] .arcade-profile .profile-shelf-item[aria-selected=true] .profile-shelf-copy span{color:#4b5d6e}
-.profile-shelf-stat{
-  padding:2px 7px;border-radius:6px;background-color:var(--p-surface-alt);color:var(--p-gold);
-  font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;
-}
-.arcade .arcade-profile .profile-shelf-item[aria-selected=true] .profile-shelf-stat{
-  background-color:#0b1a2e;color:#ffdd69;
-}
-
-/* Unplayed Compact Tray inside Left Rail */
 .arcade-profile .profile-unplayed{
-  display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;padding:9px 10px;
-  border:1px dashed;border-color:var(--p-border);border-radius:9px;background-color:var(--p-surface-alt);
-  color:var(--p-muted);font-size:12px;
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0;color:var(--p-muted);font-size:12.5px;
 }
 .arcade-portal a.profile-unplayed-chip{
-  display:inline-flex;align-items:center;min-height:28px;padding:0 9px;border:1px solid;border-color:var(--p-border);
-  border-radius:999px;background-color:var(--p-surface);color:var(--p-link);
-  font:bold 11.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
+  display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border-radius:999px;
+  background-color:var(--p-surface);color:var(--p-link);font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;
+  text-decoration:none;box-shadow:0 2px 0 var(--p-rim);
 }
-.arcade-portal a.profile-unplayed-chip:hover{border-color:#ffcf40;background-color:var(--p-surface-hi);text-decoration:none}
+.arcade-portal a.profile-unplayed-chip:hover{background-color:#ffe580;color:#2e1a03;text-decoration:none}
 
-/* Right Stage: Featured Active Game Dossier */
-.profile-stage{
-  --game-accent:#3a8ee6;
-  --stage-bg:#102847;
-  --stage-bg2:#0c1b33;
-  display:grid;border:1px solid;border-color:var(--p-border);border-top:4px solid;border-top-color:var(--game-accent);
-  border-radius:12px;background-color:var(--p-surface);overflow:hidden;min-width:0;
+.profile-cartridge-rack{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:12px;
 }
-.profile-stage[data-game=bo1]{--game-accent:#e88725;--stage-bg:#2d1a0d;--stage-bg2:#141b29}
-.profile-stage[data-game=bo1-zm]{--game-accent:#d94436;--stage-bg:#301317;--stage-bg2:#151824}
-.profile-stage[data-game=mw2]{--game-accent:#34b86a;--stage-bg:#10291e;--stage-bg2:#0e1d24}
-.profile-stage[data-game=halo-ce]{--game-accent:#38b2eb;--stage-bg:#0c293d;--stage-bg2:#0c1a2c}
-.profile-stage[data-game=openbf]{--game-accent:#e6ad29;--stage-bg:#2e220c;--stage-bg2:#151b29}
-.profile-stage[data-game=rstris]{--game-accent:#9b6ef3;--stage-bg:#21143b;--stage-bg2:#11192e}
+.arcade .arcade-profile .profile-cart-tab{
+  --cart-color:#2c79c7;
+  --cart-rim:#0b1a30;
+  display:grid;gap:8px;width:100%;margin:0;padding:0 0 10px;text-align:left;overflow:hidden;
+  border:2px solid;border-color:transparent;border-radius:12px;
+  background-color:var(--p-surface);color:var(--p-ink);
+  box-shadow:0 5px 0 var(--p-rim);text-shadow:none;font-family:'Trebuchet MS',Arial,sans-serif;
+  transition:transform .1s,box-shadow .1s,border-color .1s;
+}
+.arcade .arcade-profile .profile-cart-tab[data-game=bo1]{--cart-color:#e07b18}
+.arcade .arcade-profile .profile-cart-tab[data-game=bo1-zm]{--cart-color:#cf362d}
+.arcade .arcade-profile .profile-cart-tab[data-game=mw2]{--cart-color:#29a85c}
+.arcade .arcade-profile .profile-cart-tab[data-game=halo-ce]{--cart-color:#26a3e0}
+.arcade .arcade-profile .profile-cart-tab[data-game=openbf]{--cart-color:#dba01f}
+.arcade .arcade-profile .profile-cart-tab[data-game=rstris]{--cart-color:#8b5ce6}
 
-.profile-stage-banner{
-  display:grid;grid-template-columns:144px minmax(0,1fr) auto;align-items:center;gap:14px 16px;
-  padding:16px 18px;background-color:#0e2138;
-  background-image:linear-gradient(135deg,var(--stage-bg) 0%,var(--stage-bg2) 100%);
-  color:#eef6ff;border-bottom:1px solid #244061;
+.arcade .arcade-profile .profile-cart-tab:hover{transform:translateY(-2px);border-color:var(--cart-color)}
+.arcade .arcade-profile .profile-cart-tab[aria-selected=true]{
+  transform:translateY(-3px);border-color:#ffcf40;
+  box-shadow:0 7px 0 var(--p-rim),0 0 0 2px #ffcf4055;
 }
-.profile-stage-banner .portal-cover{width:144px;border-width:1px;border-radius:7px}
-.profile-stage-head{display:grid;gap:8px;min-width:0}
-.profile-stage-title-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
-.profile-stage h3{margin:0;font:700 21px/1.15 Georgia,'Times New Roman',serif}
-.arcade-portal .profile-stage h3 a{color:#fff;text-decoration:none}
-.arcade-portal .profile-stage h3 a:hover{color:#ffdd69;text-decoration:underline}
+.profile-cart-grip{
+  display:block;height:10px;background-color:var(--cart-color);
+  background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.28) 0 8px,transparent 8px 14px);
+}
+.profile-cart-art{position:relative;margin:0 10px}
+.profile-cart-art .portal-cover{width:100%;aspect-ratio:16/9;border-width:1px;border-radius:7px}
+.profile-cart-badge{
+  position:absolute;right:6px;bottom:6px;padding:3px 8px;border-radius:7px;
+  background-color:#091728;color:#ffdd69;font:900 12px/1.15 'Trebuchet MS',Arial,sans-serif;
+  font-variant-numeric:tabular-nums;box-shadow:0 2px 0 rgba(0,0,0,.55);
+}
+.profile-cart-label{display:grid;gap:2px;padding:0 11px;min-width:0}
+.profile-cart-label strong{color:var(--p-ink);font-size:14.5px;line-height:1.2}
+.profile-cart-label span{color:var(--p-muted);font-size:12px;font-weight:bold}
 
-.arcade-portal a.profile-play-link{
-  display:inline-flex;align-items:center;gap:4px;min-height:30px;padding:0 12px;
-  border:1px solid #215708;border-radius:6px;background-color:#3c820e;background-image:linear-gradient(#53a617,#35750a);
-  color:#fff;font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
-  text-shadow:0 1px #173b03;white-space:nowrap;
+/* Open Collector's Spread (Active Game Dossier — Borderless editorial inside 1 strong vessel!) */
+.profile-spread{
+  --game-accent:#2c79c7;
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:22px;align-items:start;
+  padding:20px 22px;border-radius:16px;
+  border-top:5px solid;border-top-color:var(--game-accent);
+  background-color:var(--p-surface);box-shadow:0 6px 0 var(--p-rim);
 }
-.arcade-portal a.profile-play-link:hover{filter:brightness(1.08);color:#fff;text-decoration:none}
+.profile-spread[data-game=bo1]{--game-accent:#e07b18}
+.profile-spread[data-game=bo1-zm]{--game-accent:#cf362d}
+.profile-spread[data-game=mw2]{--game-accent:#29a85c}
+.profile-spread[data-game=halo-ce]{--game-accent:#26a3e0}
+.profile-spread[data-game=openbf]{--game-accent:#dba01f}
+.profile-spread[data-game=rstris]{--game-accent:#8b5ce6}
 
-.profile-stage-hero-stat{
-  display:grid;justify-items:end;gap:2px;padding:8px 14px;border-radius:9px;
-  border:1px solid #35587c;background-color:#091728;min-width:108px;
+.profile-spread-left{display:grid;gap:14px;min-width:0}
+.profile-spread-cover-row{display:grid;grid-template-columns:148px minmax(0,1fr);gap:14px;align-items:center}
+.profile-spread-cover-row .portal-cover{width:148px;border-radius:10px;border-width:2px;box-shadow:0 4px 0 var(--p-rim)}
+.profile-spread-title{display:grid;justify-items:start;gap:7px;min-width:0}
+.profile-spread-title h3{margin:0;font:900 22px/1.1 'Trebuchet MS',Arial,sans-serif;letter-spacing:-.01em}
+.arcade-portal .profile-spread-title h3 a{color:var(--p-ink);text-decoration:none}
+.arcade-portal .profile-spread-title h3 a:hover{text-decoration:underline;color:var(--p-link)}
+
+.profile-spread-flex{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.profile-spread-flex span{
+  color:var(--p-muted);font:bold 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.07em;
 }
-.profile-stage-hero-stat span{
-  color:#9fc4e6;font:bold 10.5px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.07em;
-}
-.profile-stage-hero-stat strong{
-  color:#ffdd69;font:700 22px/1.1 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;
+.profile-spread-flex strong{
+  color:var(--p-gold);font:900 24px/1 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;
 }
 
-.profile-rank{display:flex;flex-wrap:wrap;justify-content:space-between;gap:3px 10px;font-size:12.5px;color:#c3dbf2}
-.profile-rank strong{color:#fff}
+.arcade-portal a.profile-play-btn{
+  display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 16px;border-radius:9px;
+  border:1px solid #225409;background-color:#448f11;background-image:linear-gradient(#6ec428,#3f850d);
+  color:#fff;font:900 13.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;
+  text-shadow:0 1px #173b03;box-shadow:0 4px 0 #1f4d06;
+}
+.arcade-portal a.profile-play-btn:hover{filter:brightness(1.07);color:#fff;text-decoration:none}
+.arcade-portal a.profile-play-btn:active{transform:translateY(2px);box-shadow:0 2px 0 #1f4d06}
+
+.profile-rank{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 10px;font-size:13px;color:var(--p-muted)}
+.profile-rank strong{color:var(--p-ink)}
 .profile-rank progress{
-  flex-basis:100%;height:7px;border:0;border-radius:9px;overflow:hidden;background-color:#233e5c;
+  flex-basis:100%;height:10px;border:0;border-radius:999px;overflow:hidden;background-color:var(--p-surface-soft);
   accent-color:var(--game-accent);
 }
-.profile-rank progress::-webkit-progress-bar{background-color:#233e5c}
+.profile-rank progress::-webkit-progress-bar{background-color:var(--p-surface-soft)}
 .profile-rank progress::-webkit-progress-value{background-color:var(--game-accent)}
 .profile-rank progress::-moz-progress-bar{background-color:var(--game-accent)}
 
-.profile-stage-body{display:grid;gap:14px;padding:16px 18px}
+/* Open Borderless Stat Counters (Hairline top divider instead of boxed cards!) */
+.profile-open-stats{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(84px,1fr));gap:10px 14px;
+  padding-top:12px;border-top:2px solid;border-top-color:var(--p-rule);
+}
+.profile-open-stats dt{color:var(--p-muted);font:bold 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.05em}
+.profile-open-stats dd{color:var(--p-ink);font:900 22px/1.1 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums}
 
-/* Core Stats Strip */
-.profile-game-stats{
-  display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px;
-  padding:10px 12px;border-radius:9px;background-color:var(--p-surface-alt);
-  border:1px solid;border-color:var(--p-border-soft);
+/* Right Side of Spread: Bespoke Tactile Game Artifacts */
+.profile-spread-right{display:grid;align-content:start;gap:12px;min-width:0}
+.profile-artifact{display:grid;gap:12px;min-width:0}
+.profile-artifact-block{display:grid;gap:8px}
+.profile-artifact-label{
+  color:var(--p-muted);font:900 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.08em;
 }
-.profile-game-stats dt{color:var(--p-muted);font:bold 10.5px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.05em}
-.profile-game-stats dd{color:var(--p-ink);font:bold 18px/1.15 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums}
-
-/* Per-Game Showcase Modules */
-.profile-showcase{display:grid;gap:12px}
-.profile-showcase-summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
-.profile-showcase-block{display:grid;gap:7px}
-.profile-showcase-label{
-  color:var(--p-muted);font:bold 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.07em;
+.profile-showcase-summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.profile-chip-row{display:flex;flex-wrap:wrap;gap:8px}
+.profile-pill-stat{
+  display:inline-flex;align-items:baseline;gap:6px;padding:6px 12px;border-radius:999px;
+  background-color:var(--p-surface-soft);color:var(--p-muted);font-size:13px;
 }
-.profile-chip-row{display:flex;flex-wrap:wrap;gap:6px 8px}
-.profile-metric-chip{
-  display:inline-flex;align-items:baseline;gap:6px;padding:5px 10px;border-radius:7px;
-  border:1px solid;border-color:var(--p-border-soft);background-color:var(--p-surface-alt);
-  font-size:12.5px;color:var(--p-muted);
-}
-.profile-metric-chip strong{color:var(--p-ink);font-variant-numeric:tabular-nums}
+.profile-pill-stat strong{color:var(--p-ink);font-variant-numeric:tabular-nums}
 
 /* W-L-T Bar */
-.profile-wlt{flex:1 1 180px;display:grid;gap:4px;min-width:0}
-.profile-wlt-head{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--p-muted);font-variant-numeric:tabular-nums}
+.profile-wlt{flex:1 1 180px;display:grid;gap:5px;min-width:0}
+.profile-wlt-head{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--p-muted);font-variant-numeric:tabular-nums}
 .profile-wlt-head strong{color:var(--p-ink)}
-.profile-wlt-bar{display:flex;height:8px;border-radius:999px;overflow:hidden;background-color:var(--p-surface-alt)}
-.profile-wlt-win{background-color:#2ca047}
+.profile-wlt-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background-color:var(--p-surface-soft)}
+.profile-wlt-win{background-color:#2db34c}
 .profile-wlt-draw{background-color:#7d95ab}
-.profile-wlt-loss{background-color:#d13b30}
+.profile-wlt-loss{background-color:#d94136}
 
-/* BO1 Active Loadout Blueprint */
-.profile-loadout{display:grid;gap:8px;padding:12px 14px;border-radius:9px;background-color:#0b1726;border:1px solid #244061;color:#dcebfa}
-.profile-loadout .profile-showcase-label{color:#9fc4e6}
-.profile-loadout-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 14px}
+/* Zombies Chalkboard Slab */
+.profile-chalkboard{
+  padding:16px 18px;border-radius:12px;background-color:#1a151c;color:#f5f0e6;
+  box-shadow:inset 0 0 0 2px #3b2a30,0 4px 0 #0c090e;
+}
+.profile-chalk-heading{color:#f5b8b0;font:900 11.5px/1.2 Arial,sans-serif;letter-spacing:.1em;text-transform:uppercase}
+.profile-chalk-list{display:grid;gap:6px}
+.profile-chalk-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 0;
+  border-bottom:1px dashed #4a353c;font-size:15px;font-weight:bold;
+}
+.profile-chalk-row:last-child{border-bottom:0;padding-bottom:0}
+.profile-chalk-round{
+  color:#ffe078;font:900 18px/1 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.profile-chalk-footer{
+  display:flex;flex-wrap:wrap;gap:8px 18px;padding-top:10px;border-top:2px solid #36252c;
+  color:#d9c8c4;font-size:13px;font-variant-numeric:tabular-nums;
+}
+.profile-chalk-footer strong{color:#fff}
+
+/* BO1 Class Blueprint */
+.profile-blueprint{
+  display:grid;gap:10px;padding:14px 16px;border-radius:12px;background-color:#111d2e;color:#e6f0fa;
+  box-shadow:inset 0 0 0 2px #2b4463,0 4px 0 #070e18;
+}
+.profile-blueprint-title{color:#ffcf54;font:900 12px/1.2 Arial,sans-serif;letter-spacing:.09em;text-transform:uppercase}
+.profile-loadout-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}
 .profile-loadout-slot{display:grid;gap:2px;align-content:start}
-.profile-loadout-slot span{color:#96badb;font:bold 10.5px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.06em}
-.profile-loadout-slot strong{color:#fff;font-size:13.5px;line-height:1.25}
+.profile-loadout-slot span{color:#9cc0e0;font:bold 10.5px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.profile-loadout-slot strong{color:#fff;font-size:14.5px;line-height:1.2}
 .profile-loadout-slot small{color:#ffd875;font-size:12px}
 
-/* Zombies Chalk Map Rounds */
-.profile-chalk-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}
-.profile-chalk-item{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;
-  border-radius:8px;border:1px solid #3d2429;background-color:#1b1621;color:#f0edf5;font-size:13px;
-}
-.profile-chalk-badge{color:#ffd970;font-weight:bold;font-variant-numeric:tabular-nums;white-space:nowrap}
-
-/* MW3 Arsenal Unlocks */
-.profile-arsenal{display:grid;gap:10px}
+/* MW3 Armory Unlocks */
+.profile-arsenal{display:grid;gap:12px}
 .profile-unlock-chip{
-  display:inline-flex;align-items:center;padding:4px 10px;border-radius:6px;font:bold 12px/1.2 Arial,sans-serif;
-  border:1px solid #2e8a4e;background-color:#143a24;color:#d6fce3;
+  display:inline-flex;align-items:center;padding:5px 11px;border-radius:8px;font:bold 12.5px/1.2 Arial,sans-serif;
+  background-color:#1b6e3b;color:#fff;box-shadow:0 3px 0 #0e3d20;
 }
-.arcade[data-theme=light] .profile-unlock-chip{background-color:#e4f7eb;color:#124d27}
 .profile-unlock-chip[data-unlocked=false]{
-  border-style:dashed;border-color:var(--p-border);background-color:var(--p-surface-alt);color:var(--p-muted);font-weight:normal;
+  background-color:var(--p-surface-soft);color:var(--p-muted);font-weight:normal;box-shadow:none;
 }
 
-/* Tetris 3-Mode Podiums & Rivals */
-.profile-tetris-podiums{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.profile-podium-chip{
-  position:relative;display:grid;gap:3px;padding:12px 14px;border-radius:9px;
-  border:1px solid #355880;background-color:#142a47;color:#eef6ff;
+/* Tetris Friends Glossy Mode Cards */
+.profile-tetris-podiums{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.profile-podium-card{
+  position:relative;display:grid;gap:3px;padding:14px 14px 12px;border-radius:12px;
+  color:#fff;box-shadow:inset 0 1px rgba(255,255,255,.35),0 5px 0 #1c1033;
+  background-color:#5f2ca8;
+  background-image:
+    linear-gradient(180deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.05) 38%,transparent 39%),
+    linear-gradient(180deg,#8649db,#532299);
 }
-.profile-podium-chip[data-mode=sprint]{border-color:#7852b5;background-color:#23173d}
-.profile-podium-chip[data-mode=marathon]{border-color:#2e7eb3;background-color:#102b45}
-.profile-podium-chip[data-mode=battle]{border-color:#a8781e;background-color:#30230c}
-.arcade[data-theme=light] .profile-podium-chip[data-mode=sprint]{border-color:#9e6cc9;background-color:#f6efff;color:#14314b}
-.arcade[data-theme=light] .profile-podium-chip[data-mode=marathon]{border-color:#5ba3d4;background-color:#eaf6ff;color:#14314b}
-.arcade[data-theme=light] .profile-podium-chip[data-mode=battle]{border-color:#cf9829;background-color:#fff6dc;color:#14314b}
-.profile-podium-chip dt{
-  color:#b6d0ea;font:bold 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.06em;padding-right:34px;
+.profile-podium-card[data-mode=marathon]{
+  background-color:#166bb0;
+  background-image:
+    linear-gradient(180deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.05) 38%,transparent 39%),
+    linear-gradient(180deg,#2f9be8,#1262a6);
+  box-shadow:inset 0 1px rgba(255,255,255,.35),0 5px 0 #0a345c;
 }
-.arcade[data-theme=light] .profile-podium-chip dt{color:#3d556b}
-.profile-podium-chip dd{
-  color:#fff;font:bold 20px/1.15 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;
+.profile-podium-card[data-mode=battle]{
+  background-color:#c9830a;
+  background-image:
+    linear-gradient(180deg,rgba(255,255,255,.24) 0%,rgba(255,255,255,.06) 38%,transparent 39%),
+    linear-gradient(180deg,#e09c14,#a86705);
+  box-shadow:inset 0 1px rgba(255,255,255,.35),0 5px 0 #5c3702;
 }
-.arcade[data-theme=light] .profile-podium-chip dd{color:#122d46}
-.profile-podium-sub{color:#c5dcf2;font-size:12px;font-weight:bold;font-variant-numeric:tabular-nums}
-.arcade[data-theme=light] .profile-podium-sub{color:#465d70}
+.profile-podium-card dt{color:#f0f6ff;font:900 11px/1.2 Arial,sans-serif;text-transform:uppercase;letter-spacing:.07em;padding-right:34px}
+.profile-podium-card dd{color:#fff;font:900 24px/1.1 'Trebuchet MS',Arial,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 2px rgba(0,0,0,.3)}
+.profile-podium-sub{color:#e6f2ff;font-size:12px;font-weight:bold;font-variant-numeric:tabular-nums}
 .profile-podium-rank{
-  position:absolute;top:10px;right:10px;font-style:normal;padding:2px 7px;border-radius:999px;
-  background-color:#091728;color:#ffdd69;font:bold 11px/1.2 Arial,sans-serif;font-variant-numeric:tabular-nums;
+  position:absolute;top:10px;right:10px;font-style:normal;padding:2px 8px;border-radius:999px;
+  background-color:#0b182b;color:#ffdd69;font:900 11.5px/1.2 Arial,sans-serif;font-variant-numeric:tabular-nums;
 }
 
-.profile-rivals-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:6px}
+.profile-rivals-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px}
 .profile-rival-row{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;
-  border:1px solid;border-color:var(--p-border-soft);border-radius:7px;background-color:var(--p-surface-alt);font-size:13px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;
+  border-radius:9px;background-color:var(--p-surface-soft);font-size:13.5px;
 }
 .arcade-portal .profile-rival-row a{color:var(--p-link);font-weight:bold;text-decoration:none}
 .arcade-portal .profile-rival-row a:hover{text-decoration:underline}
 .profile-rival-row strong{color:var(--p-ink);font-variant-numeric:tabular-nums}
 
-/* Halo Campaign 10-Mission Board */
+/* Halo UNSC 10-Mission Strip */
 .profile-campaign-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
 .profile-campaign-head strong{color:var(--p-ink);font-variant-numeric:tabular-nums}
-.profile-mission-track{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
+.profile-mission-track{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .profile-mission-pip{
-  display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:6px;font:bold 11.5px/1.2 Arial,sans-serif;
-  border:1px solid;border-color:var(--p-border-soft);background-color:var(--p-surface-alt);color:var(--p-muted);
+  display:inline-flex;align-items:center;gap:7px;padding:6px 10px;border-radius:8px;
+  font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;background-color:var(--p-surface-soft);color:var(--p-muted);
 }
-.profile-mission-pip em{font-style:normal;opacity:.75;font-variant-numeric:tabular-nums}
-.profile-mission-pip[data-completed=true]{border-color:#2698d4;background-color:#113954;color:#e6f6ff}
-.arcade[data-theme=light] .profile-mission-pip[data-completed=true]{border-color:#0d6ea6;background-color:#dbf1fc;color:#084063}
+.profile-mission-pip em{
+  display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;font-style:normal;
+  background-color:var(--p-surface);color:var(--p-muted);font-size:11px;font-variant-numeric:tabular-nums;
+}
+.profile-mission-pip[data-completed=true]{background-color:#116494;color:#fff;box-shadow:0 3px 0 #073552}
+.profile-mission-pip[data-completed=true] em{background-color:#ffdd69;color:#2b1802}
 
-/* Map Bests Grid */
-.profile-map-bests{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:6px}
+/* Map Bests */
+.profile-map-bests{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:6px}
 .profile-map-best{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;
-  border:1px solid;border-color:var(--p-border-soft);border-radius:7px;background-color:var(--p-surface-alt);
-  font-size:12.5px;color:var(--p-muted);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;
+  border-radius:8px;background-color:var(--p-surface-soft);font-size:13px;color:var(--p-muted);
 }
 .profile-map-best strong{color:var(--p-ink);font-variant-numeric:tabular-nums;white-space:nowrap}
 
-/* BENTO ROW 3: Recent Matches + Handhelds & Worlds Utility Column */
-.profile-bento-bottom{
-  display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start;
-}
-.profile-bento-bottom[data-split=true]{grid-template-columns:minmax(0,1.35fr) minmax(290px,1fr)}
+/* =========================================================================
+   BACK PAGE — Open Recent Scoreboard + Pocket Cartridges & Worlds
+   ========================================================================= */
+.profile-bento-bottom{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start}
+.profile-bento-bottom[data-split=true]{grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr)}
 .profile-utility-col{display:grid;gap:14px;min-width:0}
 
-/* Recent Activity */
+/* Recent Matches Scoreboard (Clean vessel, zero nested border soup) */
 .profile-recent{
-  display:grid;gap:10px;padding:14px 16px;border-radius:12px;
-  border:1px solid;border-color:var(--p-border);background-color:var(--p-surface);min-width:0;
+  display:grid;gap:10px;padding:16px 18px;border-radius:14px;
+  background-color:var(--p-surface);box-shadow:0 5px 0 var(--p-rim);min-width:0;
 }
 .profile-recent-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .profile-recent-filter{display:flex;overflow-x:auto}
 .arcade-profile [data-slot=segmented-control]{
-  display:inline-flex;flex-wrap:wrap;gap:3px;padding:2px;border:1px solid;border-color:var(--p-border);
-  border-radius:8px;background-color:var(--p-surface-alt);
+  display:inline-flex;flex-wrap:wrap;gap:3px;padding:3px;border-radius:999px;background-color:var(--p-surface-soft);
 }
 .arcade-profile [data-slot=segmented-control-item]{
-  min-height:28px;padding:3px 9px;border:1px solid transparent;border-radius:6px;background-color:transparent;
+  min-height:28px;padding:3px 11px;border:0;border-radius:999px;background-color:transparent;
   color:var(--p-muted);font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;cursor:pointer;
 }
 .arcade-profile [data-slot=segmented-control-item][data-checked],
 .arcade-profile [data-slot=segmented-control-item][aria-checked=true]{
-  border-color:#d49b24;background-color:#ffd452;background-image:linear-gradient(#ffe580,#f7be38);color:#2b1802;
+  background-color:#ffd452;background-image:linear-gradient(#ffe580,#f7be38);color:#2b1802;
 }
 
-.arcade-profile .profile-matches{
-  display:grid;border:1px solid;border-color:var(--p-border-soft);border-radius:9px;
-  background-color:var(--p-surface-alt);overflow:hidden;
-}
+.arcade-profile .profile-matches{display:grid}
 .profile-matches li{
   --row-accent:#5983ab;
   display:grid;grid-template-columns:86px minmax(0,1.4fr) minmax(0,1fr) 68px;align-items:center;
-  gap:4px 10px;padding:9px 12px;border-left:4px solid;border-left-color:var(--row-accent);font-size:13.5px;
+  gap:4px 10px;padding:10px 10px 10px 12px;border-left:4px solid;border-left-color:var(--row-accent);font-size:13.5px;
 }
-.profile-matches li[data-game=bo1]{--row-accent:#e88725}
-.profile-matches li[data-game=bo1-zm]{--row-accent:#d94436}
-.profile-matches li[data-game=mw2]{--row-accent:#34b86a}
-.profile-matches li[data-game=halo-ce]{--row-accent:#38b2eb}
-.profile-matches li[data-game=openbf]{--row-accent:#e6ad29}
-.profile-matches li[data-game=rstris]{--row-accent:#9b6ef3}
-.profile-matches li+li{border-top:1px solid;border-top-color:var(--p-border-soft)}
-.profile-matches strong{color:var(--p-ink);font-size:14px;font-variant-numeric:tabular-nums}
+.profile-matches li[data-game=bo1]{--row-accent:#e07b18}
+.profile-matches li[data-game=bo1-zm]{--row-accent:#cf362d}
+.profile-matches li[data-game=mw2]{--row-accent:#29a85c}
+.profile-matches li[data-game=halo-ce]{--row-accent:#26a3e0}
+.profile-matches li[data-game=openbf]{--row-accent:#dba01f}
+.profile-matches li[data-game=rstris]{--row-accent:#8b5ce6}
+.profile-matches li+li{border-top:1px solid;border-top-color:var(--p-rule)}
+.profile-matches strong{color:var(--p-ink);font-size:14.5px;font-variant-numeric:tabular-nums}
 .profile-matches strong[data-result=won]{color:#4cd973}
 .profile-matches strong[data-result=lost]{color:#ff8075}
 .arcade[data-theme=light] .profile-matches strong[data-result=won]{color:#1c692a}
@@ -625,96 +640,92 @@
 .profile-matches time{color:var(--p-muted);font-size:12px;text-align:right;white-space:nowrap}
 
 .arcade .arcade-profile :is(section,.profile-empty)>button{
-  justify-self:start;min-height:36px;margin-top:2px;padding:0 14px;border:1px solid;border-color:var(--p-border);
-  border-radius:7px;background-color:var(--p-surface-hi);box-shadow:none;color:var(--p-link);
+  justify-self:start;min-height:36px;margin-top:2px;padding:0 14px;border:0;
+  border-radius:8px;background-color:var(--p-surface-soft);box-shadow:0 3px 0 var(--p-rim);color:var(--p-link);
   font:bold 13px/1.2 'Trebuchet MS',Arial,sans-serif;text-shadow:none;
 }
-.arcade .arcade-profile :is(section,.profile-empty)>button:hover{border-color:#ffcf40}
+.arcade .arcade-profile :is(section,.profile-empty)>button:hover{background-color:#ffcf40;color:#2b1802}
 .arcade-profile .profile-note{margin:0;color:var(--p-muted);font-size:12px}
 
-/* Handhelds & Worlds inside Right Utility Column */
+/* Handheld Pocket Cartridges & Worlds */
 .profile-handhelds,.profile-worlds{
-  display:grid;gap:10px;padding:14px 16px;border-radius:12px;
-  border:1px solid;border-color:var(--p-border);background-color:var(--p-surface);
+  display:grid;gap:10px;padding:16px 18px;border-radius:14px;
+  background-color:var(--p-surface);box-shadow:0 5px 0 var(--p-rim);
 }
 .arcade-portal a.profile-section-link{color:var(--p-link);font:bold 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none}
 .arcade-portal a.profile-section-link:hover{text-decoration:underline}
 
 .profile-cartridges{display:grid;gap:10px}
 .profile-cartridge{
-  display:grid;gap:7px;padding:11px 12px;border:1px solid;border-color:var(--p-border-soft);
-  border-left:4px solid #6c7ed9;border-radius:9px;background-color:var(--p-surface-alt);
+  display:grid;gap:8px;padding:12px 14px;border-radius:11px;
+  border-top:6px solid #5968c9;background-color:var(--p-surface-soft);
 }
 .profile-cartridge-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.profile-cartridge-title{display:inline-flex;align-items:center;gap:7px;color:var(--p-ink);font-size:14px;min-width:0}
+.profile-cartridge-title{display:inline-flex;align-items:center;gap:7px;color:var(--p-ink);font-size:14.5px;min-width:0}
 .profile-cartridge-title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .profile-cartridge-meta{display:inline-flex;align-items:center;gap:5px;margin:0;color:var(--p-muted);font-size:12px}
 .profile-trainer-card{
-  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:7px 10px;border-radius:7px;
-  background-color:#091728;border:1px solid #254469;color:#e6f2ff;font-size:12px;font-variant-numeric:tabular-nums;
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 11px;border-radius:8px;
+  background-color:#152554;color:#eef4ff;font-size:12.5px;font-variant-numeric:tabular-nums;
+  box-shadow:0 3px 0 #0a122e;
 }
-.profile-trainer-name{color:#ffdd69;font-weight:bold}
-.profile-trainer-stat{display:inline-flex;align-items:center;gap:4px;color:#cde2f7}
+.profile-trainer-name{color:#ffdd69;font-weight:900}
+.profile-trainer-stat{display:inline-flex;align-items:center;gap:4px;color:#d2e3ff}
 
 .profile-worlds-grid{display:grid;gap:8px}
 .profile-world-card{
-  display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid;border-color:var(--p-border-soft);
-  border-radius:9px;background-color:var(--p-surface-alt);
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;
+  background-color:var(--p-surface-soft);
 }
 .profile-world-icon{
-  flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:9px;
-  background-color:#153d28;color:#7de6a3;border:1px solid #2b734b;
+  flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:10px;
+  background-color:#1c7539;color:#fff;box-shadow:0 3px 0 #0c3b1b;
 }
-.arcade[data-theme=light] .profile-world-icon{background-color:#e6f4ea;color:#1b6b33;border-color:#9bd0aa}
-.profile-world-card[data-world=character] .profile-world-icon{background-color:#173252;color:#8fd0ff;border-color:#2e5c8c}
-.arcade[data-theme=light] .profile-world-card[data-world=character] .profile-world-icon{background-color:#eef4fc;color:#1a4f82;border-color:#9fc0de}
+.profile-world-card[data-world=character] .profile-world-icon{background-color:#2668a8;color:#fff;box-shadow:0 3px 0 #113559}
 .profile-world-body{flex:1;min-width:0;display:grid;gap:2px}
 .profile-world-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-.profile-world-body h3{margin:0;color:var(--p-ink);font:700 14.5px/1.2 Georgia,'Times New Roman',serif}
+.profile-world-body h3{margin:0;color:var(--p-ink);font:900 14.5px/1.2 'Trebuchet MS',Arial,sans-serif}
 .profile-world-ign{margin:0;color:var(--p-muted);font-size:12.5px;overflow-wrap:anywhere}
 .arcade-portal a.profile-world-link{
-  flex:none;display:inline-flex;align-items:center;min-height:32px;padding:0 10px;
-  border:1px solid;border-color:var(--p-border);border-radius:7px;background-color:var(--p-surface);
-  color:var(--p-link);font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;white-space:nowrap;
+  flex:none;display:inline-flex;align-items:center;min-height:32px;padding:0 11px;
+  border-radius:8px;background-color:var(--p-surface);color:var(--p-link);
+  font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:none;white-space:nowrap;
+  box-shadow:0 2px 0 var(--p-rim);
 }
-.arcade-portal a.profile-world-link:hover{border-color:#ffcf40;text-decoration:none}
+.arcade-portal a.profile-world-link:hover{background-color:#ffcf40;color:#2b1802;text-decoration:none}
 
 /* Empty & Loading */
 .profile-empty{
-  display:grid;justify-items:start;gap:12px;padding:18px;border:1px solid;border-color:var(--p-border);
-  border-radius:12px;background-color:var(--p-surface);color:var(--p-ink);
+  display:grid;justify-items:start;gap:12px;padding:20px;border-radius:14px;
+  background-color:var(--p-surface);color:var(--p-ink);box-shadow:0 5px 0 var(--p-rim);
 }
 .arcade-profile :is(.profile-empty,.profile-loading) p,.arcade-profile .profile-loading{margin:0;color:var(--p-muted)}
 
-/* Shared Badge styling inside Arcade Profile */
+/* Shared Badge styling */
 .arcade-profile [data-slot=badge]{
-  display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
-  border:1px solid;border-color:var(--p-border);background-color:var(--p-accent-bg);color:var(--p-ink);
-  font:bold 11px/1.3 Arial,sans-serif;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:0;
+  background-color:var(--p-surface);color:var(--p-ink);font:bold 11px/1.3 Arial,sans-serif;white-space:nowrap;
 }
 
 /* Responsive Breakpoints */
 @media(max-width:860px){
-  .profile-bento-top{grid-template-columns:minmax(0,1fr)}
-  .profile-deck{grid-template-columns:minmax(0,1fr)}
-  .profile-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+  .profile-stage-grid{grid-template-columns:minmax(0,1fr);justify-items:stretch}
+  .profile-pedestal{justify-self:center;width:min(240px,100%)}
+  .profile-spread{grid-template-columns:minmax(0,1fr)}
   .profile-bento-bottom[data-split=true]{grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:640px){
-  .arcade-profile{padding:10px;gap:12px}
-  .profile-hero-main{flex-wrap:wrap;padding:14px;gap:12px}
-  .profile-portrait{width:84px;height:84px}
-  .profile-portrait>.player-character{width:78px;height:78px}
-  .profile-studio-row,.profile-banner-grid{grid-template-columns:minmax(0,1fr)}
-  .profile-hud{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .profile-shelf{grid-template-columns:minmax(0,1fr)}
-  .profile-stage-banner{grid-template-columns:88px minmax(0,1fr);padding:12px}
-  .profile-stage-banner .portal-cover{width:88px}
-  .profile-stage-hero-stat{grid-column:1 / -1;justify-items:start;flex-direction:row;display:flex;align-items:baseline;justify-content:space-between}
-  .profile-stage-body{padding:12px}
-  .profile-matches li{grid-template-columns:78px minmax(0,1fr) auto;padding:9px 10px}
+  .arcade-profile{padding:10px;gap:14px}
+  .profile-stage-grid{padding:14px;gap:14px}
+  .profile-stamp-ribbon{padding:10px 14px}
+  .profile-studio-row,.profile-banner-grid,.profile-loadout-grid,.profile-mission-track{grid-template-columns:minmax(0,1fr)}
+  .profile-cartridge-rack{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .profile-spread{padding:14px;gap:14px}
+  .profile-spread-cover-row{grid-template-columns:96px minmax(0,1fr)}
+  .profile-spread-cover-row .portal-cover{width:96px}
+  .profile-matches li{grid-template-columns:78px minmax(0,1fr) auto;padding:9px 8px}
   .profile-matches li>span:nth-of-type(2){grid-column:2;grid-row:2}
 }
 @media(prefers-reduced-motion:reduce){
-  .arcade-portal a.profile-player-chip{transition:none}
+  .arcade-portal a.profile-player-chip,.arcade .arcade-profile .profile-cart-tab{transition:none}
 }
