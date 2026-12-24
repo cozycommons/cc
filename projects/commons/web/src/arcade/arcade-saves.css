@@ -1,0 +1,32 @@
+.arcade-saves p{margin:0}
+.arcade-saves [role=alert]{color:#a3322a}
+.arcade-saves :is(.saves-games,.saves-devices,.saves-history ol){display:grid;margin-top:9px;border:1px solid #a4bacd;border-radius:8px;background:#fff}
+.arcade-saves .saves-history ol{width:100%;margin:0;background:#f7fafc}
+.saves-game{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px}
+.saves-game>div:first-child{flex:1 1 200px;min-width:0}
+.saves-game h3{margin:0;color:#14314b;font:bold 16px/1.3 Arial,sans-serif;overflow-wrap:anywhere}
+.saves-game p{font-size:14px}
+.arcade-saves li+li{border-top:1px solid #dce6ef}
+.saves-history{display:grid;justify-items:start;flex-basis:100%;gap:12px;min-width:0}
+.saves-history li,.saves-devices li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 12px;font-size:14px}
+.saves-history li[data-held]{background:#fff8e6}
+.saves-when{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:#14314b;font-weight:bold}
+.saves-about{flex:1 1 140px}
+.saves-devices li>span:first-child{flex:1 1 180px}
+.saves-devices b{color:#14314b}
+.saves-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.saves-notice{padding:10px 12px;border-left:4px solid #d98a12;background:#fff8e6}
+.saves-upload{width:100%;max-width:360px}
+.arcade-saves form{display:flex;flex-wrap:wrap;align-items:end;gap:10px;margin-top:12px}
+.arcade-saves form>div{flex:1 1 200px;max-width:320px}
+.arcade-saves [data-slot=field-label]{color:#14314b;font-size:14px;text-transform:none;letter-spacing:normal}
+.arcade-saves [data-slot=input]{border:1px solid #8bb6d7;border-radius:6px;background:#fff;color:#14314b}
+.arcade-saves [data-slot=badge]{border-color:#bd770f;background:#ffe6a6;color:#452908}
+.arcade .arcade-saves button[data-slot=button]{height:auto;min-height:40px;margin:0;padding:0 14px;border:1px solid #8bb6d7;border-radius:6px;background:#fff;box-shadow:none;color:#075496;font:bold 14px/1.2 Arial,sans-serif;text-shadow:none}
+.arcade .arcade-saves button[data-slot=button]:hover:not(:disabled){border-color:#da8b15;background:#fff5d4}
+.saves-added,.saves-empty{display:grid;justify-items:start;gap:12px;margin-top:9px;padding:14px;border:1px solid #a4bacd;border-radius:8px;background:#fff}
+.saves-added dl{display:grid;gap:10px;width:100%}
+.saves-copy dt{color:#526574;font-size:13px}
+.saves-copy dd{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.saves-copy code{min-width:0;color:#14314b;font-size:14px;overflow-wrap:anywhere}
+.saves-empty pre{max-width:100%;margin:0;padding:10px;border-radius:6px;background:#f2f7fb;color:#102b45;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}

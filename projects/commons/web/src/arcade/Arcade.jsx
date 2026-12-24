@@ -12,7 +12,8 @@ import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ArcadeHome from './ArcadeHome';
 import ModeLobby from './ModeLobby';
-import {SERIES, rstrisHubFor} from './games';
+import SeriesPage from './SeriesPage';
+import {SERIES, gamesIn, rstrisHubFor} from './games';
 import {rememberGame} from './recentGames';
 import RunHistory from './RunHistory';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
@@ -247,7 +248,8 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
-  const Portal = detail ? ModeLobby : ArcadeHome;
+  const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);
+  const Portal = detail ? ModeLobby : series ? SeriesPage : ArcadeHome;
   const classicSelection = current?.kind === 'flash' || current?.kind === 'wasm' || current?.kind === 'web_bundle';
   const classicLaunch = launch?.kind === 'flash' || launch?.kind === 'wasm' || launch?.kind === 'web_bundle' || classicSelection;
   const classicCabinet = Boolean(launch && (launch.kind === 'flash' || launch.kind === 'wasm'));
@@ -936,7 +938,7 @@ export default function Arcade() {
     {error && <p className="arcade-error" role="alert">{error}</p>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
-        {!launch ? <Portal games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
+        {!launch ? <Portal series={series} identity={session ? {...identity, user_id: session.user.id} : null} games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)

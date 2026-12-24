@@ -229,6 +229,7 @@
     var paramOf = function(key) { return hashParams.get(key) || params.get(key) || ''; };
     var fridgeToken = hashParams.get('fridge_token') || '';
     var profileToken = hashParams.get('profile_token') || '';
+    var launchHash = window.location.hash;
     if (fridgeToken) {
       try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) {}
     }
@@ -1284,6 +1285,24 @@
       return precompiledWasmPromise;
     }
 
+    // A crashed game cannot go on. The page starts it again by itself, but not twice within five minutes.
+    var crashed = false;
+    function afterCrash() {
+      if (crashed) return;
+      crashed = true;
+      var again = false;
+      try {
+        again = Boolean(fridgeToken) && params.get('autostart') === '1' && !(Date.now() - Number(sessionStorage.getItem('cozy-bo1-crash')) < 300000);
+        sessionStorage.setItem('cozy-bo1-crash', String(Date.now()));
+      } catch (e) { again = false; }
+      $('match-note').textContent = again ? 'The game crashed. Starting it again' : 'The game crashed. Reload the page to go back to the lobby';
+      $('match-note').hidden = false;
+      if (again) setTimeout(function() {
+        history.replaceState(null, '', window.location.pathname + window.location.search + launchHash);
+        window.location.reload();
+      }, 2000);
+    }
+
     function resetStartState() {
       stopBootSplash();
       started = false;
@@ -1302,13 +1321,15 @@
       }
       var note = $('match-note');
       var noteTimer = 0;
+      var running = function() { return !crashed; };
       var say = function(text) {
+        if (crashed) return;
         appendLog('[cozy] ' + text);
         setStatus(text, 'running');
         note.textContent = text;
         note.hidden = false;
         clearTimeout(noteTimer);
-        if (/^(in the (game|match)|starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = true; }, 8000);
+        if (/^(in the (game|match)|starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
       };
       if (!matches.supportsMatches(Module, match)) {
         say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
@@ -1329,7 +1350,7 @@
         } catch (err) {
           appendLog('[cozy] results will not be saved: ' + err);
         }
-        await matches.runMatch(Module, match, { score: score, say: say });
+        await matches.runMatch(Module, match, { score: score, say: say, running: running });
         return;
       }
       var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
@@ -1352,7 +1373,7 @@
           },
         });
       }
-      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say });
+      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
     }
 
     async function start() {
@@ -1472,7 +1493,7 @@
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
           onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
           onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
-          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); },
+          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
         };
 
         setStatus('starting ' + binName, 'loading');

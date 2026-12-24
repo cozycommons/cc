@@ -2,8 +2,8 @@ import {playerAssetUrl} from './playerOrigin';
 
 export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
-// Games whose page starts a match by itself. Their card plays at once and links to the page as Details.
-export const MATCH_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
+// Continue goes back into the last match. The card on its shelf opens the lobby to choose one.
+const RESUME_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
 
 export function gameLink(id) {
   return LOBBY_PATHS[id] || '/arcade?game=' + encodeURIComponent(id);
@@ -41,7 +41,7 @@ export const GAME_INFO = {
   'boxhead-zombie-wars': {
     genre: 'Survival · HD Mod', by: 'Sean Cooper', site: 'Crazy Monkey Games', year: 2008,
     badge: 'HD Mod',
-    summary: 'Defend arenas with barricades, MG/mortar/rocket turrets, airstrikes, and bosses — HD & performance modded.',
+    summary: 'Defend arenas with barricades, MG/mortar/rocket turrets, airstrikes, and bosses. HD and performance modded.',
     controls: {Move: 'W A S D / Arrows', 'Fire / Place': 'Space / R-Click', Weapons: 'Q / E · Scroll · 0–9', Pause: 'P / Esc'},
   },
   'boxhead-more-rooms': {
@@ -139,6 +139,10 @@ export function seriesOf(id) {
   return SERIES.find(series => series.games.includes(id)) || null;
 }
 
+export function gamesIn(series, games) {
+  return series.games.map(id => games.find(game => game.id === id)).filter(Boolean);
+}
+
 export const FILTERS = [
   {id: 'all', label: 'All'},
   {id: 'play', label: 'Play now'},
@@ -174,21 +178,30 @@ function playCard(game, line) {
   };
 }
 
-// Every game on the home page, grouped by what it takes to start one.
+export function seriesCards(series, games) {
+  return gamesIn(series, games).map(game => {
+    const {year, summary} = GAME_INFO[game.id];
+    return playCard(game, `${year} · ${summary}`);
+  });
+}
+
+// Every game on the home page, grouped by what it takes to start one. A card starts a game only
+// when there is nothing left to choose. The rest open a page that asks.
 export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
   const art = id => ({id, thumb_url: games.find(game => game.id === id)?.thumb_url || covers[id]});
-  const lobbyCard = card => ({...card, game: art(card.id), to: MATCH_PATHS[card.id] || gameLink(card.id), about: MATCH_PATHS[card.id] && gameLink(card.id), action: card.action || 'Play'});
+  const lobbyCard = card => ({...card, game: art(card.id), to: gameLink(card.id), resume: RESUME_PATHS[card.id], action: card.action || 'Choose a match'});
   const hubModes = hub ? games.filter(game => MODES[game.id] && (!hub.shell || game.shell)).length : 0;
   const solo = games.filter(game => !isXbox(game) && !isKids(game) && !(hub && MODES[game.id]));
   const seriesDone = new Set();
   const classics = solo.flatMap(game => {
     const series = seriesOf(game.id);
-    const inSeries = series ? series.games.map(id => solo.find(entry => entry.id === id)).filter(Boolean) : [];
+    const inSeries = series ? gamesIn(series, solo) : [];
     if (inSeries.length < 2) return [playCard(game)];
     if (seriesDone.has(series.id)) return [];
     seriesDone.add(series.id);
     return [{
-      ...playCard(inSeries[0], `${GAME_INFO[inSeries[0].id].genre} · ${inSeries.length} games`), title: series.title, series: inSeries.map(entry => playCard(entry)),
+      ...playCard(inSeries[0], `${GAME_INFO[inSeries[0].id].genre} · ${inSeries.length} games`), id: series.id, title: series.title, to: gameLink(series.id),
+      about: undefined, autoplay: false, action: 'Choose a game', series: inSeries.map(entry => playCard(entry)),
       words: inSeries.map(entry => entry.title).join(' '),
     }];
   });

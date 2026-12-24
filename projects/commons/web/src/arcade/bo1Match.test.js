@@ -226,7 +226,7 @@ describe('Black Ops match start', () => {
         ...stretch(5, { party: 2 }), ...stretch(3, { menus: 0, party: 2 }), ...stretch(stop, { party: 2 }), ...stretch(12, { menus: 0, party: 2 }),
       ], score);
       expect(said.filter((text) => text === 'in the game')).toHaveLength(2);
-      expect(score.seen.map(([what]) => what)).toEqual(['close', 'close', 'leave', 'close', 'leave']);
+      expect(score.seen.map(([what]) => what)).toEqual(['close', 'close', 'leave', 'close']);
       expect(checks).toBeGreaterThan(9);
     }
   });
