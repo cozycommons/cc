@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { equip, matchReport, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
+import { equip, matchReport, matchResult, optionsFor, rankOf, readProgress, slotsOf, streakOptions, toggleStreak, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const load = (values) => readProgress(savedGame(values));
@@ -32,6 +32,15 @@ describe('Black Ops saved progress', () => {
     expect(matchReport(before, load({ wins: 2, losses: 5, ties: 2 })).result).toBe('tied');
     const leftover = load({ wins: 2, losses: 5, ties: 1, matchStreak: 9, matchGun: 15, matchGunKills: 4 });
     expect(matchReport(before, leftover)).toMatchObject({ result: null, streak: 0, weapon: null, unlocks: [] });
+  });
+
+  it('hands the arcade profile a result in its own words, and nothing for a match nobody played', () => {
+    const before = load({ xp: 100, kills: 4, deaths: 3, wins: 2, losses: 5, ties: 1 });
+    const drawn = load({ xp: 900, kills: 11, deaths: 5, wins: 2, losses: 5, ties: 2, matchStreak: 4 });
+    expect(matchResult(before, drawn)).toEqual({ result: 'draw', kills: 7, deaths: 2, extras: { streak: 4, xp: 800 } });
+    const left = load({ xp: 100, kills: 5, deaths: 3, wins: 2, losses: 5, ties: 1 });
+    expect(matchResult(before, left)).toEqual({ kills: 1, deaths: 0, extras: { streak: 0, xp: 0 } });
+    expect(matchResult(before, before)).toBeNull();
   });
 
   it('refuses a save of another size or version', () => {
