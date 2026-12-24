@@ -1,12 +1,13 @@
 import {useEffect, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Award, Check, Copy, Crosshair, Crown, Flame, Gamepad2, Pickaxe, Shield, SlidersHorizontal, Swords, Timer, Trophy} from 'lucide-react';
+import {Award, Check, Copy, Crosshair, Crown, Flame, Gamepad2, Shield, SlidersHorizontal, Swords, Timer, Trophy} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import PlayerAvatar from '../../dice/components/PlayerAvatar.jsx';
 import ArcadeName, {otherName} from '../ArcadeName.jsx';
 import PlayerCharacter from '../PlayerCharacter.jsx';
 import {clock} from '../RunHistory';
+import {GameLogo} from './GameLogo.jsx';
 import {BANNERS, SHOWCASE_OPTIONS, formatPlaytime} from './profileData.js';
 
 const MEDAL_ICONS = {
@@ -87,6 +88,7 @@ function buildTopFlexes(player, played = [], career = null) {
     const map = zm.mapBests?.[0]?.map_label || 'Black Ops Zombies';
     flexes.push({
       id: 'bo1-zm',
+      logo: 'bo1-zm',
       tone: 'crimson',
       tag: 'Zombies',
       value: `Round ${zm.bests.round}`,
@@ -99,6 +101,7 @@ function buildTopFlexes(player, played = [], career = null) {
     const place = tetris.tetrisRanks?.sprint;
     flexes.push({
       id: 'rstris-sprint',
+      logo: 'rstris',
       tone: 'violet',
       tag: place != null ? `Sprint #${place}` : 'Tetris Sprint',
       value: clock(tetris.standings.sprint.best_time_ms),
@@ -107,6 +110,7 @@ function buildTopFlexes(player, played = [], career = null) {
   } else if (tetris?.standings?.battle?.rank != null) {
     flexes.push({
       id: 'rstris-battle',
+      logo: 'rstris',
       tone: 'gold',
       tag: 'Tetris Battle',
       value: `Rank ${tetris.standings.battle.rank}`,
@@ -115,6 +119,7 @@ function buildTopFlexes(player, played = [], career = null) {
   } else if (tetris?.standings?.marathon?.best_score != null) {
     flexes.push({
       id: 'rstris-marathon',
+      logo: 'rstris',
       tone: 'cyan',
       tag: 'Marathon',
       value: tetris.standings.marathon.best_score.toLocaleString('en-US'),
@@ -128,6 +133,7 @@ function buildTopFlexes(player, played = [], career = null) {
     const camo = bo1.combatRecord?.loadout?.primary_camo;
     flexes.push({
       id: 'bo1',
+      logo: 'bo1',
       tone: 'amber',
       tag: bo1.rank ? (bo1.rank.prestige > 0 ? `BO1 P${bo1.rank.prestige} Lv ${bo1.rank.level}` : `BO1 Level ${bo1.rank.level}`) : 'Black Ops MP',
       value: bo1.kd ? `${bo1.kd} K/D` : bo1.winRate ? `${bo1.winRate} WR` : `${bo1.matches} games`,
@@ -140,6 +146,7 @@ function buildTopFlexes(player, played = [], career = null) {
     const gun = mw2.combatRecord?.held?.label || mw2.rank?.held?.label;
     flexes.push({
       id: 'mw2',
+      logo: 'mw2',
       tone: 'moss',
       tag: 'MW3',
       value: mw2.rank ? `Level ${mw2.rank.level}` : mw2.kd ? `${mw2.kd} K/D` : `${mw2.matches} games`,
@@ -153,6 +160,7 @@ function buildTopFlexes(player, played = [], career = null) {
     const clockText = formatPlaytime(trainerGame.save_play_seconds ?? trainerGame.play_seconds ?? (trainerGame.play_ms ? Math.floor(trainerGame.play_ms / 1000) : 0));
     flexes.push({
       id: 'handheld',
+      logo: 'pokemon',
       tone: 'indigo',
       tag: trainerGame.name || trainerGame.title || 'Handheld',
       value: `Trainer ${trainer}`,
@@ -164,6 +172,7 @@ function buildTopFlexes(player, played = [], career = null) {
   if (halo && flexes.length < 4) {
     flexes.push({
       id: 'halo-ce',
+      logo: 'halo-ce',
       tone: 'cyan',
       tag: 'Halo: CE',
       value: halo.haloMissions?.length > 0 ? `${halo.haloMissions.length}/10 Missions` : halo.winRate ? `${halo.winRate} WR` : `Level ${halo.rank?.level || 1}`,
@@ -175,6 +184,7 @@ function buildTopFlexes(player, played = [], career = null) {
   if (bf && flexes.length < 4) {
     flexes.push({
       id: 'openbf',
+      logo: 'openbf',
       tone: 'gold',
       tag: 'Battlefront',
       value: bf.winRate ? `${bf.winRate} WR` : bf.bests?.captures != null ? `${bf.bests.captures} caps` : `Level ${bf.rank?.level || 1}`,
@@ -185,6 +195,7 @@ function buildTopFlexes(player, played = [], career = null) {
   if (flexes.length === 0 && career?.playtime) {
     flexes.push({
       id: 'playtime',
+      logo: 'arcade',
       tone: 'gold',
       tag: 'Time played',
       value: career.playtime,
@@ -358,7 +369,7 @@ export function PassportHero({
                   ? <span className="profile-subname">@{username}</span>
                   : null}
               {minecraft && <Link className="profile-mc-tag" to="/arcade/minecraft">
-                <Pickaxe size={12} aria-hidden="true" />
+                <GameLogo game="minecraft-beta" size={14} />
                 <span>{minecraft.ign || minecraft.username}</span>
               </Link>}
             </div>
@@ -394,7 +405,10 @@ export function PassportHero({
 
         {flexes.length > 0 && <div className="profile-flexes" aria-label="Top highlights">
           {flexes.map(item => <div key={item.id} className="profile-flex-plaque" data-tone={item.tone}>
-            <span className="profile-flex-tag">{item.tag}</span>
+            <div className="profile-flex-head">
+              <GameLogo game={item.logo} size={18} />
+              <span className="profile-flex-tag">{item.tag}</span>
+            </div>
             <strong>{item.value}</strong>
             <span className="profile-flex-detail">{item.detail}</span>
           </div>)}

@@ -217,6 +217,7 @@ describe('profileData helpers', () => {
     const played = cards.filter(card => card.played);
     const spotlight = pickSpotlight(played, richPlayer.card.showcase);
     expect(spotlight.id).toBe('bo1-zm');
+    expect(spotlight.art).toBe('bo1-zm');
     expect(spotlight.headline).toEqual({label: 'Best round', value: 'Round 14'});
 
     const career = computeCareer(richPlayer, played, clientRanks);
@@ -286,7 +287,7 @@ describe('profile components', () => {
       />
       <VsMeBanner player={{is_me: false, vs_me: {tetris_h2h: {wins: 4, losses: 2, draws: 0}}}} />
       <TrophyShelf medals={richPlayer.medals} />
-      <GameDossiers played={played} spotlight={spotlight} covers={() => null} unplayed={unplayed} />
+      <GameDossiers played={played} spotlight={spotlight} covers={() => null} unplayed={unplayed} lines={lines} />
       <HandheldsAndWorlds player={richPlayer} isMe />
       <RecentActivity lines={lines} now={Date.parse('2026-12-20T11:00:00Z')} />
     </MemoryRouter>);
@@ -297,6 +298,7 @@ describe('profile components', () => {
     expect(screen.getByText('Round 14 Survivor')).toBeTruthy();
     expect(screen.getByText('Trainer RED')).toBeTruthy();
     expect(screen.getByText('AnnCraft')).toBeTruthy();
+    expect(within(screen.getByRole('tabpanel')).getByText('Recent Zombies log')).toBeTruthy();
 
     const rest = within(screen.getByText(/^Not played yet/));
     expect(rest.getAllByRole('link').map(link => link.textContent)).toEqual(['Star Wars: Battlefront']);

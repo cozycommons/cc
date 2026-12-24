@@ -71,7 +71,7 @@ function ProfileView({
       onUpdated={onUpdated}
     />
     {played.length > 0
-      ? <GameDossiers played={played} spotlight={spotlight} covers={covers} unplayed={unplayed} />
+      ? <GameDossiers played={played} spotlight={spotlight} covers={covers} unplayed={unplayed} lines={lines} />
       : <section className="profile-empty">
         <p>{isMe ? 'Finish a match in any game and it shows up here.' : `${player.name} has not logged any arcade matches yet.`}</p>
         <Link className="home-play" to="/arcade">{isMe ? 'Choose a game' : 'Browse games'}</Link>

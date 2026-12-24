@@ -170,7 +170,7 @@ function buildStandardCard(game, saved, recent) {
 
   return {
     id: game.id,
-    art: game.game,
+    art: game.id === 'bo1-zm' ? 'bo1-zm' : game.game,
     name: game.name,
     to: gameLink(game.game),
     rank,
@@ -295,6 +295,9 @@ export function pickSpotlight(playedCards, showcaseId) {
 
 function formatMatchLine(match) {
   const round = match.extras?.round;
+  const headshots = match.extras?.headshots;
+  const revives = match.extras?.revives;
+  const streak = match.extras?.streak;
   return {
     id: match.id,
     at: Date.parse(match.ended_at) / 1000,
@@ -306,6 +309,9 @@ function formatMatchLine(match) {
       match.kills != null && count(match.kills, 'kill'),
       match.deaths != null && count(match.deaths, 'death'),
       match.kills == null && match.score != null && count(match.score, 'point'),
+      headshots > 0 && count(headshots, 'headshot'),
+      revives > 0 && count(revives, 'revive'),
+      streak > 0 && `${streak} streak`,
     ].filter(Boolean),
     gameId: match.game,
     titleId: match.title || match.game,

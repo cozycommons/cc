@@ -4,7 +4,7 @@ const bundle = (id, title, extra) => ({id, title, kind: 'web_bundle', frame_rate
 const blocks = (id, title, extra) => ({id, title, shell: true, frame_rates: [0, 60], card_url: `/art/${id}.svg`, ...extra});
 
 export const GAMES = [
-  blocks('sprint', 'Sprint', {thumb_url: '/art/sprint.svg'}), blocks('marathon', 'Marathon'), blocks('battle', 'Battle'), blocks('shell-practice', 'Practice'),
+  blocks('sprint', 'Sprint'), blocks('marathon', 'Marathon'), blocks('battle', 'Battle'), blocks('shell-practice', 'Practice'),
   {id: 'practice', title: 'Practice in Blocks', frame_rates: [0]}, {id: 'battle-practice', title: 'Battle Practice', frame_rates: [0]},
   flash('armor-mayhem', 'Armor Mayhem'), flash('bejeweled-2', 'Bejeweled 2'), flash('bejeweled-blitz', 'Bejeweled Blitz'), flash('bejeweled-twist', 'Bejeweled Twist'),
   flash('boxhead-2play', 'Boxhead 2Play Rooms', {coop: true}), flash('boxhead-halloween', 'Boxhead: Halloween Special'), flash('boxhead-more-rooms', 'Boxhead: More Rooms'),
@@ -15,7 +15,7 @@ const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
   bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
 ];
-const COVERS = Object.fromEntries(['bo1', 'mw2', 'h1', 'halo-ce', 'openbf', 'bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
+const COVERS = Object.fromEntries(['bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
 
 const options = entries => Object.entries(entries).map(([id, label]) => ({id, label}));
 const day = days => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -93,15 +93,22 @@ const PLAYER = {
     played('openbf', 'openbf', 'Star Wars: Battlefront'),
   ],
   recent: [
-    {id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'},
-    {id: 'm-2', game: 'bo1', mode: 'tdm', map: 'mp_nuked', started_at: day(2), ended_at: day(2), result: 'won', score: 2800, kills: 28, deaths: 10, extras: {}, title: 'bo1', name: 'Black Ops Multiplayer', map_label: 'Nuketown', mode_label: 'Team Deathmatch'},
+    {id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(0.2), ended_at: day(0.2), result: null, score: 90000, kills: 611, deaths: 1, extras: {round: 14, headshots: 184, revives: 2}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'},
+    {id: 'm-2', game: 'bo1', mode: 'tdm', map: 'mp_nuked', started_at: day(0.8), ended_at: day(0.8), result: 'won', score: 2800, kills: 28, deaths: 10, extras: {streak: 8}, title: 'bo1', name: 'Black Ops Multiplayer', map_label: 'Nuketown', mode_label: 'Team Deathmatch'},
+    {id: 'm-3', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1.5), ended_at: day(1.5), result: null, score: 42100, kills: 342, deaths: 2, extras: {round: 11, headshots: 96}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'},
+    {id: 'm-4', game: 'halo-ce', mode: 'slayer', map: 'bloodgulch', started_at: day(2.1), ended_at: day(2.1), result: 'won', score: 25, kills: 25, deaths: 8, extras: {}, title: 'halo-ce', name: 'Halo: Combat Evolved', map_label: 'Blood Gulch', mode_label: 'Slayer'},
+    {id: 'm-5', game: 'bo1', mode: 'dom', map: 'mp_nuked', started_at: day(3.2), ended_at: day(3.2), result: 'lost', score: 1950, kills: 19, deaths: 16, extras: {}, title: 'bo1', name: 'Black Ops Multiplayer', map_label: 'Nuketown', mode_label: 'Domination'},
+    {id: 'm-6', game: 'halo-ce', mode: 'campaign', map: 'a10', started_at: day(4.0), ended_at: day(4.0), result: 'won', score: 18, kills: 7, deaths: 3, extras: {}, title: 'halo-ce', name: 'Halo: Combat Evolved', map_label: 'The Pillar of Autumn', mode_label: 'Campaign'},
   ],
   tetris: {
     standings: {sprint: {best_time_ms: 61234, runs_recorded: 8}},
     ranks: {sprint: 1, marathon: null, battle: null},
     rivals: [{name: 'Bo', real_name: 'Bo Example', username: 'bo', avatar: '2.gif', character_url: null, wins: 4, losses: 2, draws: 0, last_played_at: day(2)}],
     totals: {runs: 8, lines: 320, four_line_clears: 22, max_combo: 5},
-    runs: [],
+    runs: [
+      {id: 'r-1', game: 'sprint', started_at: Math.floor(Date.parse(day(0.5)) / 1000), complete: true, metrics: {elapsed_ms: 61234, lines: 40}},
+      {id: 'r-2', game: 'battle', started_at: Math.floor(Date.parse(day(1.9)) / 1000), complete: true, metrics: {won: true, opponent: 'Bo', kos: 3, rank: 8}},
+    ],
   },
   handhelds: {
     total_play_ms: 7_500_000,

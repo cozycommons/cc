@@ -718,6 +718,41 @@ function HillBike() {
   </>;
 }
 
+function Bo1Multiplayer() {
+  return <>
+    {/* Desert Nuketown sunset sky */}
+    <path fill="#2c1d2e" d="M0 0h64v12H0z"/>
+    <path fill="#6e3633" d="M0 10h64v9H0z"/>
+    <path fill="#c4632b" d="M0 17h64v8H0z"/>
+    <path fill="#f2a949" d="M0 23h64v5H0z"/>
+    {/* Distant desert ridge & testing sun */}
+    <path fill="#ffe799" d="M27 16h10v8H27zm2-2h6v2h-6z"/>
+    <path fill="#452726" d="M0 25h14v4H0zm46 0h18v4H46z"/>
+    {/* Nuketown asphalt cul-de-sac */}
+    <path fill="#1b1e26" d="M0 28h64v12H0z"/>
+    <path fill="#4b5363" d="M0 28h64v1H0z"/>
+    <path fill="#f5c84c" d="M4 34h8v1H4zm18 0h8v1h-8zm26 0h10v1H48z"/>
+    {/* Left turquoise retro house */}
+    <path fill="#0e141f" d="M2 18h18v11H2z"/>
+    <path fill="#2d9ca6" d="M3 20h16v9H3z"/>
+    <path fill="#1a4e57" d="M2 18h18v2H2z"/>
+    <path fill="#ffd970" d="M5 22h4v3H5zm7 0h4v3h-4z"/>
+    {/* Iconic yellow Nuketown bus across center */}
+    <path fill="#14131a" d="M21 21h23v9H21z"/>
+    <path fill="#e8a625" d="M22 22h21v6H22z"/>
+    <path fill="#ffdf73" d="M22 22h21v1H22z"/>
+    <path fill="#25364a" d="M24 23h3v3h-3zm5 0h3v3h-3zm5 0h3v3h-3zm5 0h3v3h-3z"/>
+    <path fill="#101217" d="M25 28h4v3h-4zm12 0h4v3h-4z"/>
+    <path fill="#8a97a8" d="M26 29h2v1h-2zm12 0h2v1h-2z"/>
+    {/* Right yellow retro house & population sign */}
+    <path fill="#14131a" d="M47 19h15v10H47z"/>
+    <path fill="#d4b24c" d="M48 21h13v8H48z"/>
+    <path fill="#6e3f23" d="M47 19h15v2H47z"/>
+    <path fill="#1b2636" d="M51 23h4v4h-4z"/>
+    <path fill="#fff3b0" d="M56 23h3v3h-3z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -749,7 +784,8 @@ const SCENES = {
   'hill-bike': {Scene: HillBike, background: '#dceef5'},
   'halo-ce': {Scene: HaloRing, background: '#0b1a2e'},
   openbf: {Scene: StormtrooperFront, background: '#0b162a'},
-  bo1: {Scene: Bo1SystemLink, background: '#0a0d12'},
+  bo1: {Scene: Bo1Multiplayer, background: '#2c1d2e'},
+  'bo1-zm': {Scene: Bo1SystemLink, background: '#0a0d12'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},
   mw2: {Scene: ModernWarfare3, background: '#dfe4de'},

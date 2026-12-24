@@ -3,8 +3,9 @@ import {Link} from 'react-router-dom';
 import {Play} from 'lucide-react';
 import GameCover from '../GameCover';
 import {STREAKS as MW3_STREAKS, WEAPONS as MW3_WEAPONS} from '../mw3Progress.js';
-import {clock} from '../RunHistory';
-import {HALO_MISSION_ORDER} from './profileData.js';
+import {ago, clock} from '../RunHistory';
+import {GameLogo} from './GameLogo.jsx';
+import {GAME_META, HALO_MISSION_ORDER} from './profileData.js';
 import {UnplayedTray} from './TrophyShelf.jsx';
 
 function RankBar({rank}) {
@@ -358,7 +359,29 @@ function shelfSubtitle(card) {
   return 'Played';
 }
 
-export function GameDossiers({played, spotlight, covers, unplayed}) {
+function GameSpreadLog({card, lines, now = Date.now()}) {
+  const gameLines = (lines || [])
+    .filter(line => (line.titleId || line.gameId) === card.id)
+    .slice(0, 4);
+  if (gameLines.length === 0) return null;
+  const short = GAME_META[card.id]?.short || card.name;
+  return <div className="profile-spread-log">
+    <div className="profile-spread-log-head">
+      <span className="profile-artifact-label">Recent {short} log</span>
+      <span className="profile-spread-log-count">{gameLines.length} {gameLines.length === 1 ? 'entry' : 'entries'}</span>
+    </div>
+    <ol className="profile-spread-log-list">
+      {gameLines.map(line => <li key={line.id}>
+        <strong data-result={line.result || undefined}>{line.outcome}</strong>
+        <span className="profile-spread-log-where">{line.where}</span>
+        {line.facts.length > 0 && <span className="profile-spread-log-facts">{line.facts.slice(0, 3).join(' · ')}</span>}
+        <time dateTime={new Date(line.at * 1000).toISOString()}>{ago(line.at, now)}</time>
+      </li>)}
+    </ol>
+  </div>;
+}
+
+export function GameDossiers({played, spotlight, covers, unplayed, lines = []}) {
   const ordered = spotlight
     ? [spotlight, ...(played || []).filter(card => card.id !== spotlight.id)]
     : (played || []);
@@ -377,7 +400,6 @@ export function GameDossiers({played, spotlight, covers, unplayed}) {
   return <section className="profile-rack-section" aria-labelledby="profile-games">
     <div className="profile-section-head">
       <h2 id="profile-games">Game cartridges</h2>
-      {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
     </div>
 
     {ordered.length > 1 && <div className="profile-cartridge-rack" role="tablist" aria-label="Played games">
@@ -396,6 +418,7 @@ export function GameDossiers({played, spotlight, covers, unplayed}) {
           <span className="profile-cart-grip" aria-hidden="true" />
           <div className="profile-cart-art">
             <GameCover game={{id: card.art, thumb_url: thumb}} />
+            <span className="profile-cart-logo" aria-hidden="true"><GameLogo game={card.id} size={22} /></span>
             {card.headline && <span className="profile-cart-badge">{card.headline.value}</span>}
           </div>
           <span className="profile-cart-label">
@@ -411,7 +434,10 @@ export function GameDossiers({played, spotlight, covers, unplayed}) {
         <div className="profile-spread-cover-row">
           <GameCover game={{id: active.art, thumb_url: activeCover}} />
           <div className="profile-spread-title">
-            <h3><Link to={active.to}>{active.name}</Link></h3>
+            <div className="profile-spread-title-row">
+              <GameLogo game={active.id} size={26} />
+              <h3><Link to={active.to}>{active.name}</Link></h3>
+            </div>
             {active.headline && <div className="profile-spread-flex">
               <span>{active.headline.label}</span>
               <strong>{active.headline.value}</strong>
@@ -432,8 +458,11 @@ export function GameDossiers({played, spotlight, covers, unplayed}) {
 
       <div className="profile-spread-right">
         <GameShowcase card={active} />
+        <GameSpreadLog card={active} lines={lines} />
       </div>
     </article>
+
+    {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
   </section>;
 }
 

@@ -1,6 +1,7 @@
 import {useMemo, useState} from 'react';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
 import {ago} from '../RunHistory';
+import {GameLogo} from './GameLogo.jsx';
 import {GAME_META} from './profileData.js';
 
 const SHOWN = 8;
@@ -58,8 +59,11 @@ export function RecentActivity({lines, now = Date.now()}) {
         data-best={line.isBest ? 'true' : undefined}
       >
         <strong data-result={line.result || undefined}>{line.outcome}</strong>
-        <span><b>{line.name}</b><span>{line.where}</span></span>
-        <span>{line.facts.map(fact => <span key={fact}>{fact}</span>)}</span>
+        <span className="profile-match-title">
+          <GameLogo game={line.titleId || line.gameId} size={20} />
+          <span className="profile-match-text"><b>{line.name}</b><span>{line.where}</span></span>
+        </span>
+        <span className="profile-match-facts">{line.facts.map(fact => <span key={fact}>{fact}</span>)}</span>
         <time dateTime={new Date(line.at * 1000).toISOString()}>{ago(line.at, now)}</time>
       </li>)}
     </ol>

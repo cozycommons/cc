@@ -1,6 +1,8 @@
 import {Link} from 'react-router-dom';
-import {CheckCircle2, Clock, Gamepad2, Pickaxe, Save, UserRound} from 'lucide-react';
+import {CheckCircle2, Clock, Save} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
+import GameCover from '../GameCover';
+import {GameLogo} from './GameLogo.jsx';
 import {formatPlaytime} from './profileData.js';
 
 function cleanCartridgeName(game) {
@@ -39,7 +41,7 @@ export function HandheldsSection({handhelds, isMe}) {
         return <li key={game.id || game.rom_sha256 || `${title}-${index}`} className="profile-cartridge" data-platform={platform.toLowerCase()}>
           <div className="profile-cartridge-top">
             <span className="profile-cartridge-title">
-              <Gamepad2 size={16} aria-hidden="true" />
+              <GameLogo game={game.platform || 'gba'} size={20} />
               <strong>{title}</strong>
             </span>
             <Badge variant="muted">{platform}</Badge>
@@ -49,6 +51,7 @@ export function HandheldsSection({handhelds, isMe}) {
             <span>{playtime} played</span>
           </p>}
           {trainer && <div className="profile-trainer-card">
+            <GameLogo game="pokemon" size={18} />
             <span className="profile-trainer-name">Trainer {trainer}</span>
             {inGameClock && <span className="profile-trainer-stat">{inGameClock}</span>}
             {saveCount != null && <span className="profile-trainer-stat">
@@ -73,8 +76,8 @@ export function WorldsSection({player, isMe}) {
     <h2 id="profile-worlds">Worlds</h2>
     <div className="profile-worlds-grid">
       {minecraft && <div className="profile-world-card" data-world="minecraft">
-        <div className="profile-world-icon" aria-hidden="true">
-          <Pickaxe size={22} />
+        <div className="profile-world-thumb" aria-hidden="true">
+          <GameCover game={{id: 'minecraft-beta'}} />
         </div>
         <div className="profile-world-body">
           <h3>Minecraft Beta 1.7.3</h3>
@@ -90,8 +93,8 @@ export function WorldsSection({player, isMe}) {
       </div>}
 
       {hasCharacterService && <div className="profile-world-card" data-world="character">
-        <div className="profile-world-icon" aria-hidden="true">
-          <UserRound size={22} />
+        <div className="profile-world-thumb" aria-hidden="true">
+          <GameCover game={{id: 'restaurant-city'}} />
         </div>
         <div className="profile-world-body">
           <h3>Restaurant City</h3>
