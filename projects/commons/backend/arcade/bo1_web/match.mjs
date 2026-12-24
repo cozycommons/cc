@@ -131,8 +131,7 @@ function botWords(match) {
 
 export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
-const isWaiting = ({ bots, players, gametype }) => !bots && players > 1 && gametype !== 'dm';
-const countdown = ({ gametype }, seconds) => `set scr_${gametype}_game_prematchperiod ${seconds}`;
+const isWaiting = ({ bots, players }) => !bots && players > 1;
 
 function waitingLine(missing) {
   return `Waiting for ${missing > 1 ? `${missing} friends` : 'your friend'} to load. Press Enter to start without them.`;
@@ -150,7 +149,7 @@ export function hostCommands(match) {
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
     `set bot_difficulty ${match.difficulty}`,
-    ...(isWaiting(match) ? [countdown(match, HELD_COUNTDOWN_SECONDS)] : []),
+    ...(isWaiting(match) ? [`set scr_game_prematchperiod ${HELD_COUNTDOWN_SECONDS}`] : []),
     `map ${match.map}`,
   ];
 }
@@ -483,14 +482,13 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     say('in the match');
   };
   const waitForFriends = () => {
-    // Someone who is still loading is on the scoreboard already, but has no team.
-    const here = readBoard(game)?.seats.filter((seat) => seat.team).length || 0;
+    const here = readBoard(game)?.seats.length || 0;
     const missing = hold.players - Math.max(1, here);
     hold.left -= 1;
     if (missing <= 0 || startKey.pressed() || hold.left <= 0) {
       hold = null;
-      run(countdown(match, COUNTDOWN_SECONDS));
-      if (here <= 1) {
+      run(`set scr_game_prematchperiod ${COUNTDOWN_SECONDS}`);
+      if (here <= 1 && match.gametype !== 'dm') {
         playing = false;
         host(1);
         return;

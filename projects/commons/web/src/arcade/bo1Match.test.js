@@ -430,12 +430,12 @@ describe('Black Ops match start', () => {
     const WAITING = 'Waiting for your friend to load. Press Enter to start without them.';
     const counts = (game, start) => game.ran.filter((line) => line.startsWith(start)).length;
 
-    async function wait(query, { people, loading = 0, states = [6, 10], checks, enterAt = 0 }) {
+    async function wait(query, { people, states = [6, 10], checks, enterAt = 0 }) {
       const game = fakeGame({ size: 1, states: [...states] });
       let check = 0;
       let entered = false;
       const here = () => (Array.isArray(people) ? people[Math.min(check, people.length) - 1] : people);
-      game.board = () => ({ seats: [...Array.from({ length: here() }, () => ({ team: 1 })), ...Array.from({ length: loading }, () => ({ team: 0 }))], scores: {} });
+      game.board = () => ({ seats: Array.from({ length: here() }, () => ({})), scores: {} });
       const said = [];
       const results = { start: vi.fn(() => ({ end: async () => {} })) };
       const after = { ...fakePanel(), skipped: () => true };
@@ -450,8 +450,8 @@ describe('Black Ops match start', () => {
 
     it('keeps the host in the countdown until the friend is in, then restarts it for both', async () => {
       const { game, said, results } = await wait('gametype=tdm&bots=0&players=2', { people: [...stretch(40, 1), 2], checks: 45 });
-      expect(game.ran.indexOf('set scr_tdm_game_prematchperiod 420')).toBeLessThan(game.ran.indexOf('map mp_nuked'));
-      expect(game.ran.slice(-2)).toEqual(['set scr_tdm_game_prematchperiod 15', 'fast_restart']);
+      expect(game.ran.indexOf('set scr_game_prematchperiod 420')).toBeLessThan(game.ran.indexOf('map mp_nuked'));
+      expect(game.ran.slice(-2)).toEqual(['set scr_game_prematchperiod 15', 'fast_restart']);
       expect(said).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, 'in the match']);
       expect(results.start).toHaveBeenCalledTimes(1);
       expect(counts(game, 'map ')).toBe(1);
@@ -463,22 +463,24 @@ describe('Black Ops match start', () => {
         expect(said.slice(0, 3)).toEqual(['Nuketown, Team Deathmatch, no bots', WAITING, 'Nuketown, Team Deathmatch, 6 against 6 with bots']);
         expect(counts(game, 'map mp_nuked')).toBe(2);
         expect(game.ran.lastIndexOf('set bot_friends 6')).toBeGreaterThan(game.ran.indexOf('map mp_nuked'));
-        expect(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 15')).toBeGreaterThan(game.ran.lastIndexOf('set scr_tdm_game_prematchperiod 420'));
+        expect(game.ran.lastIndexOf('set scr_game_prematchperiod 15')).toBeGreaterThan(game.ran.lastIndexOf('set scr_game_prematchperiod 420'));
         expect(game.ran).not.toContain('fast_restart');
       }
-      const early = await wait('gametype=tdm&bots=0&players=2', { people: 1, loading: 1, checks: 99 });
+      const early = await wait('gametype=tdm&bots=0&players=2', { people: 1, checks: 99 });
       expect(counts(early.game, 'map ')).toBe(1);
     });
 
-    it('starts with the friends who are there when one is missing', async () => {
+    it('starts with the friends who are there when one is missing, and alone in Free-for-All', async () => {
       const three = await wait('gametype=tdm&bots=0&players=3', { people: [1, 1, 1, 2], checks: 12, enterAt: 9 });
       expect(three.said).toContain('Waiting for 2 friends to load. Press Enter to start without them.');
       expect(three.said.slice(-2)).toEqual([WAITING, 'in the match']);
       expect(counts(three.game, 'fast_restart')).toBe(1);
+      const alone = await wait('gametype=dm&bots=0&players=2', { people: 1, checks: 9, enterAt: 6 });
+      expect(alone.game.ran.at(-1)).toBe('fast_restart');
     });
 
-    it('never waits with bots, alone or in Free-for-All, where nobody forfeits', async () => {
-      for (const query of ['gametype=tdm&bots=4&players=2', 'gametype=tdm&bots=0&players=1', 'gametype=dm&bots=0&players=2']) {
+    it('never waits when there are bots or nobody else is coming', async () => {
+      for (const query of ['gametype=tdm&bots=4&players=2', 'gametype=tdm&bots=0&players=1', 'gametype=dm&bots=0&players=1']) {
         const { game, said } = await wait(query, { people: 1, checks: 6 });
         expect(game.ran.some((line) => /prematchperiod|fast_restart/.test(line))).toBe(false);
         expect(said.at(-1)).toBe('in the match');
@@ -487,7 +489,7 @@ describe('Black Ops match start', () => {
 
     it('waits again for everyone who played, and keeps the last match out of a wait that is cut short', async () => {
       const { game, results } = await wait('gametype=tdm&bots=0&players=2', { people: 3, states: [10, 10, 10, 0, 10, 0], checks: 7 });
-      expect(counts(game, 'set scr_tdm_game_prematchperiod 420')).toBeGreaterThan(1);
+      expect(counts(game, 'set scr_game_prematchperiod 420')).toBeGreaterThan(1);
       expect(game.ran).toContain('set party_playerCount 3');
       expect(results.start.mock.calls.length).toBeGreaterThan(1);
     });
