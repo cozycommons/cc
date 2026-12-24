@@ -448,8 +448,8 @@
 .portal-board-place{color:#536c81;font-variant-numeric:tabular-nums;text-align:right}
 .portal-board-avatar{width:24px;height:24px;border:1px solid #9caebe;border-radius:3px;background:#dbe8f2;image-rendering:pixelated}
 .portal-board-name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.portal-board-name small{margin-left:6px;color:#536c81;font-weight:normal}
-.player-character{flex:none;object-fit:contain}
+.portal-board-name small{display:block;overflow:hidden;text-overflow:ellipsis;color:#536c81;font-weight:normal}
+.player-character{flex:none;object-fit:cover;object-position:top}
 .arcade-name{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px 8px}
 .arcade-name p{grid-column:1/-1;margin:0;font-size:13px}
 .arcade-settings .arcade-name{grid-column:1/-1}

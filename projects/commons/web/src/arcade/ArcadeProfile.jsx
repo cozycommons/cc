@@ -115,6 +115,7 @@ function Who({player, request}) {
   const {profile} = useCommonsIdentity();
   const [names, setNames] = useState({name: player.name, nickname: player.nickname || ''});
   const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(null);
   const realName = otherName(profile?.display_name, names.name);
   return <section className="profile-who">
     <PlayerCharacter url={player.character_url} size={72}>
@@ -127,7 +128,7 @@ function Who({player, request}) {
     <button type="button" aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
       {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
     </button>
-    {renaming && <ArcadeName request={request} value={names.nickname} onSaved={setNames} />}
+    {renaming && <ArcadeName request={request} value={names.nickname} draft={draft} onDraft={setDraft} onSaved={setNames} />}
   </section>;
 }
 

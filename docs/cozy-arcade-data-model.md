@@ -11,7 +11,7 @@ at 94–97% CPU from unrelated work during the runs.
 
 | Table | One row per | Holds | Written by |
 | --- | --- | --- | --- |
-| `arcade_profiles` | player | handling, frame rate, sound, controls per game (`settings` jsonb), the movie's own settings XML, the movie's avatar tile (`avatar`, NULL until chosen), the player's unique arcade name (`nickname`), the account name earlier launches of self-hosted games used (`legacy_launch_name`) | profile API, `arcade_set_nickname`, settings call |
+| `arcade_profiles` | player | handling, frame rate, sound, controls per game (`settings` jsonb), the movie's own settings XML, the movie's avatar tile (`avatar`, NULL until chosen), the player's unique arcade name (`nickname`), the account name earlier launches of self-hosted games used (`legacy_launch_name`) and whether another player may have used it (`legacy_launch_shared`) | profile API, `arcade_set_nickname`, settings call |
 | `arcade_package` | deployment | the active package digest | publish |
 | `arcade_package_versions` | published archive | digest, game summary, size, publisher | publish (insert only) |
 | `arcade_sessions` | launch | capability hash, expiry, game, pinned digest, current run | launch |

@@ -162,6 +162,7 @@ export default function Arcade() {
   const [error, setError] = useState('');
   const [launch, setLaunch] = useState(null);
   const [saved, setSaved] = useState(false);
+  const [nameDraft, setNameDraft] = useState(null);
   const [bundle, setBundle] = useState(null);
   const [catalog, setCatalog] = useState(null);
   const [catalogError, setCatalogError] = useState('');
@@ -677,7 +678,14 @@ export default function Arcade() {
   }
   async function save() {
     setError('');
-    try {await request('profile', 'PUT', settings); setSaved(true);}
+    try {
+      const wanted = nameDraft?.trim();
+      if (wanted != null && wanted !== (settings.nickname || '')) {
+        const {nickname} = await request('profile/name', 'PUT', {nickname: wanted});
+        setSettings(previous => ({...previous, nickname})); setNameDraft(null);
+      }
+      await request('profile', 'PUT', settings); setSaved(true);
+    }
     catch (err) {setError(err.message);}
   }
   async function install(file) {
@@ -1108,6 +1116,7 @@ export default function Arcade() {
           <div className="arcade-drawer-head"><h2>Settings</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>
           <section className="arcade-settings" aria-label="Player & Handling">
             <ArcadeName request={request} value={settings.nickname || ''}
+              draft={nameDraft} onDraft={next => {setNameDraft(next); setSaved(false);}}
               onSaved={({nickname}) => setSettings(previous => ({...previous, nickname}))} />
             {bundle?.avatar_base && bundle?.avatars?.length > 0 && <div className="arcade-avatar-picker">
               <span>In-game avatar</span>

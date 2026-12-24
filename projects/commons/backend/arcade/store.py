@@ -87,8 +87,9 @@ class Store:
 
     def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None,
                      avatar: str | None = None):
-        self.profile(user_id)
-        changes = {"settings": {name: value for name, value in settings.items() if name != "nickname"}}
+        # Only set_nickname changes the name. The copy in settings is for a rollback to the release before 0116.
+        nickname = self.profile(user_id)["settings"]["nickname"]
+        changes = {"settings": {**settings, "nickname": nickname}}
         if legacy_settings is not None:
             changes["legacy_settings"] = legacy_settings
         if avatar is not None:

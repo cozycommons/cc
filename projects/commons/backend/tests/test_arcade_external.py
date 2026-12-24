@@ -20,8 +20,11 @@ MEMBER = {"sub": "user-1234", "handle": "ChefMat", "displayName": "Matthew Chef"
 
 
 class FakeStore:
+    legacy_launch_name = "chef"
+
     def profile(self, user_id: str) -> dict:
-        return {"settings": {"nickname": "ChefMat"}, "legacy_settings": "", "avatar": "1.gif", "legacy_launch_name": "chef"}
+        return {"settings": {"nickname": "ChefMat"}, "legacy_settings": "", "avatar": "1.gif",
+                "legacy_launch_name": self.legacy_launch_name}
 
     def member(self, user) -> dict:
         return MEMBER
@@ -138,6 +141,16 @@ def test_external_routes_list_and_mint_verified_sso_ticket(monkeypatch):
     assert claims["lastName"] == "Chef"
     assert claims["isAdmin"] is True
     assert claims["exp"] > 0
+
+
+def test_a_new_players_launch_name_is_never_a_name_someone_else_could_take(monkeypatch):
+    monkeypatch.setenv("ARCADE_EXTERNAL_GAMES_JSON", json.dumps([{
+        "id": "alpha", "title": "Alpha", "url": "https://alpha.example.test", "sso_secret_env": "RC_COZY_SSO_SECRET"}]))
+    monkeypatch.setenv("RC_COZY_SSO_SECRET", "s" * 32)
+    monkeypatch.setattr(FakeStore, "legacy_launch_name", None)
+    launched = _app_with_user(monkeypatch).post("/arcade/external/alpha/launch").json()
+    ticket = parse_qs(urlsplit(launched["url"]).query)["ticket"][0].split(".")[0]
+    assert json.loads(base64.urlsafe_b64decode(ticket + "=" * (-len(ticket) % 4)))["username"] == "cozy_user-123"
 
 
 def test_external_launch_returns_404_and_503_cleanly(monkeypatch):

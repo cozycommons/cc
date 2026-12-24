@@ -885,9 +885,11 @@ def test_arcade_name_is_cleaned_and_refused_when_taken():
     assert rename("Anyone").status_code == 401
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="ada")
     assert rename("  T-Spin   Pro ").json() == {"nickname": "T-Spin Pro", "name": "T-Spin Pro"}
+    assert rename("Матвей 2").status_code == rename("Zoë").status_code == rename("T-Spin Pro").status_code == 200
     refused = rename("Taken")
     assert refused.status_code == 409 and "already" in refused.json()["detail"]
-    for bad in ("x", "x" * 17, "!!!", "Bad\x00Name", "Zero\u200bWidth", "Right\u202eLeft"):
+    for bad in ("x", "x" * 17, "!!!", "Bad\x00Name", "Zero\u200bWidth", "Right\u202eLeft", "Matt\u3164", "\u3164\u3164",
+                "Matt\ufe0f", "M\u0430tt"):
         assert rename(bad).status_code == 400, bad
     # Settings saved by a tab that still holds an old name leave the name alone.
     saved = client.put("/arcade/profile", json={"nickname": "Old Name", "das_ms": 133, "avatar": "19.gif"}).json()

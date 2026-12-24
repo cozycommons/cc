@@ -31,8 +31,9 @@ function Avatar({base, player}) {
 
 function Name({player}) {
   const realName = otherName(player.real_name, player.name);
-  return <span className="portal-board-name" title={player.username ? '@' + player.username : undefined}>
-    {player.name}{realName && <small>{realName}</small>}
+  const title = [realName, player.username && '@' + player.username].filter(Boolean).join(' ');
+  return <span className="portal-board-name" title={title || undefined}>
+    {player.name}{realName && <>{' '}<small>{realName}</small></>}
   </span>;
 }
 

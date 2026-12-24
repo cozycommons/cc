@@ -188,6 +188,16 @@ class Settings(BaseModel):
     kids: KidsSettings | None = None
 
 
+# Characters that count as letters or marks but show nothing.
+INVISIBLE_LETTERS = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+def mixes_alphabets(name: str) -> bool:
+    """A Cyrillic or Greek letter among Latin ones makes a copy of someone else's name."""
+    alphabets = {unicodedata.name(letter, "").split(" ")[0] for letter in name if letter.isalpha()}
+    return len(alphabets & {"LATIN", "CYRILLIC", "GREEK"}) > 1
+
+
 class ArcadeName(BaseModel):
     model_config = ConfigDict(extra="forbid")
     nickname: str = Field(max_length=64)
@@ -222,6 +232,8 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
 def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):
     """One name per player; an empty one goes back to the Commons name."""
     nickname = " ".join(unicodedata.normalize("NFKC", payload.nickname).split())
+    if INVISIBLE_LETTERS.search(nickname) or mixes_alphabets(nickname):
+        raise HTTPException(400, "Use plain letters from one alphabet.")
     if nickname and not (2 <= len(nickname) <= 16 and nickname.isprintable() and any(map(str.isalnum, nickname))):
         raise HTTPException(400, "Use 2 to 16 characters with at least one letter or number.")
     try:
@@ -252,14 +264,12 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
     if not external_services.SERVICE_ID_RE.match(service_id):
         raise HTTPException(400, "Invalid service id")
     profile = state.profile(str(user.id))
-    nickname = str(profile.get("settings", {}).get("nickname") or "").strip()
-    email = str(getattr(user, "email", "") or "").strip()
     meta = getattr(user, "user_metadata", None) or {}
     full_name = str(meta.get("full_name") or meta.get("name") or "").strip()
-    # A server that still keys accounts on `username` must not see a renamed player as a new one.
-    username = (profile.get("legacy_launch_name") or nickname or (email.split("@", 1)[0] if "@" in email else "")
-                or f"cozy_{str(user.id)[:8]}")
-    parts = (full_name or username).split(None, 1)
+    # Some servers still key accounts on `username`, so it never follows a name another player could take.
+    username = profile.get("legacy_launch_name") or f"cozy_{str(user.id)[:8]}"
+    member = state.member(user)
+    parts = (full_name or member["displayName"] or username).split(None, 1)
     first_name = parts[0] if parts else username
     last_name = parts[1] if len(parts) > 1 else "Cozy"
     supa = getattr(request.app.state, "mcp_supabase", None)
@@ -272,7 +282,7 @@ def launch_external_service(service_id: str, request: Request, user=Depends(curr
             first_name=first_name,
             last_name=last_name,
             is_admin=is_admin,
-            member=state.member(user),
+            member=member,
         )
     except KeyError:
         raise HTTPException(404, "External service not found")

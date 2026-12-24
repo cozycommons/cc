@@ -452,23 +452,26 @@ def test_arcade_names_belong_to_one_player_and_real_names_may_repeat(ladder):
             state.set_nickname(kat, taken)
     assert state.set_nickname(ada, "SOGGY noodle") == "SOGGY noodle"
     assert state.set_nickname(kat, "Kat Example") == "Kat Example"
-    # Saving other settings neither changes the name nor keeps a second copy of it.
+    # Saving other settings does not change the name. The copy in settings lets the release before 0116 read it.
     state.save_profile(ada, {**state.profile(ada)["settings"], "das_ms": 133, "nickname": "Linus Example"})
     assert state.profile(ada)["settings"]["nickname"] == "SOGGY noodle"
-    assert sql(f"SELECT settings ? 'nickname' FROM public.arcade_profiles WHERE user_id = '{ada}';") == "f"
-    # A newcomer whose real name is already someone's nickname shows their username.
+    assert sql(f"SELECT settings->>'nickname' FROM public.arcade_profiles WHERE user_id = '{ada}';") == "SOGGY noodle"
+    # A newcomer whose real name and username are both someone's nickname still shows a different name.
     sql(f"INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES ('{newcomer}', 'Soggy Noodle', 'soggy-noodle');")
-    assert state.display_name(newcomer) == "soggy-noodle"
+    assert state.display_name(newcomer) == f"soggy-noodle-{newcomer[:4]}"
+    assert state.members(newcomer)[0]["handle"] == f"soggy-noodle-{newcomer[:4]}"
 
     sql(f"UPDATE public.arcade_profiles SET legacy_launch_name = 'ada' WHERE user_id = '{ada}';")
     listed = {row["sub"]: row for row in state.members()}
     assert set(users) <= set(listed)
     assert listed[ada] == {"sub": ada, "handle": "SOGGY noodle", "displayName": "Ada Example", "legacyUsername": "ada"}
-    assert state.members(linus) == [{"sub": linus, "handle": "linus-example", "displayName": "Linus Example", "legacyUsername": ""}]
+    assert state.members(linus) == [{"sub": linus, "handle": "linus-example", "displayName": "Linus Example", "legacyUsername": f"cozy_{linus[:8]}"}]
+    sql(f"UPDATE public.arcade_profiles SET legacy_launch_shared = true WHERE user_id = '{ada}';")
+    assert state.members(ada)[0]["legacyUsername"] == ""
     assert state.set_nickname(ada, "") == "" and state.profile(ada)["settings"]["nickname"] == ""
     with pytest.raises(Exception, match="arcade_profiles_nickname_check"):
         state.set_nickname(ada, "!!!")
-    for function in ("arcade_set_nickname(uuid,text)", "arcade_own_name(uuid)", "arcade_members(uuid)", "arcade_name_key(text)"):
+    for function in ("arcade_set_nickname(uuid,text)", "arcade_handle(uuid)", "arcade_own_name(uuid)", "arcade_members(uuid)", "arcade_name_key(text)"):
         for role in ("anon", "authenticated"):
             assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
 

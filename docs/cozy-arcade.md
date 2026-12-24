@@ -470,12 +470,15 @@ A player has an arcade name and a real name.
   `/arcade/profile` or in a game's Settings through `PUT /arcade/profile/name`.
   One player can have each name. Case, spaces and punctuation do not make a
   different one (`arcade_name_key`), and a name another member goes by on
-  Commons is refused with 409.
+  Commons is refused with 409. Invisible letters and mixed Latin, Cyrillic and
+  Greek are refused with 400.
 - **Real name:** the Commons display name. It can repeat, so it is shown beside
   the arcade name and never identifies a player.
-- Without an arcade name, `arcade_own_name` gives the real name, or the unique
-  Commons username when someone else has the same real name or uses it as their
-  arcade name. Every game room, board and profile reads names through it.
+- Without an arcade name, `arcade_own_name` gives the real name, or the Commons
+  username when someone else has the same real name or uses it as their arcade
+  name. A username that is also someone's arcade name gets the first four
+  characters of the user id added. Game rooms, boards and profiles read names
+  through it. The Minecraft roster shows Minecraft names.
 
 ### Leaderboards
 
@@ -917,10 +920,13 @@ one sends a signed ticket to its `sso_path` (`external_services.py`):
 - Key accounts on `sub`, the Commons user id. Nothing else in the ticket is
   permanent.
 - `handle` is unique at the time of the ticket. `displayName` is the real name.
-- `legacyUsername` is the account name the player's launches used before
-  migration 0116, or empty when two players shared it. A server that keyed
-  accounts on `username` uses it once, to move each account to its `sub`.
-  `username` keeps that old value so such a server works until it is updated.
+- `username` is the account name the player's launches used before migration
+  0116, or `cozy_` and part of the user id for later players. It never changes,
+  so a server that keys accounts on it works until it is updated.
+- `legacyUsername` is the same value for a server that moves each account to its
+  `sub`, or empty when another player may have used that name. Before releasing
+  such a server, decide those by hand: list `arcade_profiles` rows with
+  `legacy_launch_shared`, and set it to false for the person whose account it is.
 
 `POST /arcade/external/{service_id}/members` returns the same four fields for
 everyone with a Commons profile, so a game can cast members as characters. The

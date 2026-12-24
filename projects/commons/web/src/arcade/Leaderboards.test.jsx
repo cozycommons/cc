@@ -27,7 +27,7 @@ it('shows a board per mode with the viewer highlighted, even below the top rows'
   render(<Leaderboards request={request} modes={['sprint', 'marathon', 'battle']} avatarBase="https://player.test/avatars/" />);
   const sprint = within(await screen.findByRole('region', {name: 'Sprint leaderboard'}));
   const rows = sprint.getAllByRole('listitem');
-  expect(rows.map(item => item.textContent)).toEqual(['1Grace0:49.87', '2kat the greatKatherine0:52.00', '5You1:01.23']);
+  expect(rows.map(item => item.textContent)).toEqual(['1Grace0:49.87', '2kat the great Katherine0:52.00', '5You1:01.23']);
   expect(rows[2]).toHaveAttribute('aria-current', 'true');
   expect(rows[2]).toHaveAttribute('data-gap');
   expect(rows[0]).not.toHaveAttribute('aria-current');
@@ -35,7 +35,7 @@ it('shows a board per mode with the viewer highlighted, even below the top rows'
     .toHaveTextContent('15,366 Lv 4');
   expect(within(screen.getByRole('region', {name: 'Battle leaderboard'})).getByRole('listitem'))
     .toHaveTextContent('Rank 3 2.5★');
-  expect(within(rows[1]).getByTitle('@katherine')).toBeVisible();
+  expect(within(rows[1]).getByTitle('Katherine @katherine')).toBeVisible();
   expect(rows[0].querySelector('img').getAttribute('src')).toBe('https://player.test/avatars/1.gif');
   const rivals = within(await screen.findByRole('region', {name: 'Head-to-head'}));
   expect(rivals.getByRole('listitem')).toHaveTextContent('Grace3–1–1Today');

@@ -12,25 +12,29 @@ GRANT EXECUTE ON FUNCTION public.arcade_name_key(text) TO service_role;
 
 ALTER TABLE public.arcade_profiles
  ADD COLUMN nickname text,
- -- The account name this player's launches used before launches carried a stable name. Only set when
- -- no other player shared it, so an external game can hand an old account to the right person.
- ADD COLUMN legacy_launch_name text;
+ -- The account name this player's launches of external games used before 0116. NULL for later players.
+ ADD COLUMN legacy_launch_name text,
+ -- Someone else may have used the same account name, so a person has to decide whose account it is.
+ ADD COLUMN legacy_launch_shared boolean NOT NULL DEFAULT false;
 
--- Same formula as the launch route, and the same clean-up the external game applied to it.
-WITH launched AS (
- SELECT p.user_id, coalesce(nullif(btrim(p.settings->>'nickname'), ''),
-   CASE WHEN u.email LIKE '%@%' THEN nullif(split_part(u.email, '@', 1), '') END,
-   'cozy_' || left(p.user_id::text, 8)) AS name
- FROM public.arcade_profiles p JOIN auth.users u ON u.id = p.user_id
-), keyed AS (
- SELECT l.user_id, l.name, lower(left(regexp_replace(regexp_replace(btrim(l.name),
+-- Launches sent the nickname, else the start of the email address. Setting or clearing a nickname
+-- switched accounts, so both names count as used. The key is the clean-up the external game applied.
+WITH used AS (
+ SELECT p.user_id, n.name, n.priority, lower(left(regexp_replace(regexp_replace(btrim(n.name),
    '[^A-Za-z0-9_.-]+', '_', 'g'), '^[_.-]+|[_.-]+$', '', 'g'), 24)) AS key
- FROM launched l
-), counted AS (
- SELECT k.*, count(*) OVER (PARTITION BY k.key) AS players FROM keyed k
+ FROM public.arcade_profiles p JOIN auth.users u ON u.id = p.user_id
+  CROSS JOIN LATERAL (VALUES
+   (nullif(btrim(p.settings->>'nickname'), ''), 1),
+   (CASE WHEN u.email LIKE '%@%' THEN nullif(split_part(u.email, '@', 1), '') END, 2),
+   ('cozy_' || left(p.user_id::text, 8), 3)) AS n(name, priority)
+ WHERE n.name IS NOT NULL
+), latest AS (
+ SELECT DISTINCT ON (user_id) user_id, name, key FROM used ORDER BY user_id, priority
 )
-UPDATE public.arcade_profiles p SET legacy_launch_name = c.name
-FROM counted c WHERE c.user_id = p.user_id AND (c.players = 1 OR length(c.key) < 3);
+UPDATE public.arcade_profiles p SET legacy_launch_name = l.name,
+ legacy_launch_shared = length(l.key) >= 3
+  AND EXISTS (SELECT FROM used o WHERE o.user_id <> l.user_id AND o.key = l.key)
+FROM latest l WHERE l.user_id = p.user_id;
 
 -- The oldest account keeps a repeated nickname. Later ones get the next free number.
 DO $$
@@ -44,8 +48,11 @@ BEGIN
  LOOP
   candidate := rec.name;
   suffix := 2;
+  -- A number must not take the name another player already chose.
   WHILE EXISTS (SELECT FROM public.arcade_profiles p
-                WHERE public.arcade_name_key(p.nickname) = public.arcade_name_key(candidate)) LOOP
+                WHERE public.arcade_name_key(p.nickname) = public.arcade_name_key(candidate)
+                 OR (suffix > 2 AND p.user_id <> rec.user_id
+                  AND public.arcade_name_key(left(btrim(p.settings->>'nickname'), 16)) = public.arcade_name_key(candidate))) LOOP
    candidate := btrim(left(rec.name, 15 - length(suffix::text))) || ' ' || suffix;
    suffix := suffix + 1;
   END LOOP;
@@ -70,8 +77,10 @@ BEGIN
    AND wanted_key IN (public.arcade_name_key(c.username), public.arcade_name_key(c.display_name))) THEN
   RAISE EXCEPTION 'Arcade name taken';
  END IF;
- INSERT INTO public.arcade_profiles AS p (user_id, nickname) VALUES (p_user_id, wanted)
- ON CONFLICT (user_id) DO UPDATE SET nickname = excluded.nickname;
+ INSERT INTO public.arcade_profiles (user_id) VALUES (p_user_id) ON CONFLICT (user_id) DO NOTHING;
+ -- The release before 0116 reads the name from settings, so a rollback keeps it.
+ UPDATE public.arcade_profiles p SET nickname = wanted,
+  settings = p.settings || jsonb_build_object('nickname', coalesce(wanted, '')) WHERE p.user_id = p_user_id;
  RETURN wanted;
 EXCEPTION WHEN unique_violation THEN
  RAISE EXCEPTION 'Arcade name taken';
@@ -79,7 +88,20 @@ END $$;
 REVOKE ALL ON FUNCTION public.arcade_set_nickname(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.arcade_set_nickname(uuid, text) TO service_role;
 
--- The nickname, else the real name, else the unique @username when that real name is shared or someone's nickname.
+-- The nickname, else the @username, with part of the user id when that is someone else's nickname.
+CREATE FUNCTION public.arcade_handle(p_user_id uuid) RETURNS text
+ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+ SELECT coalesce(
+  (SELECT p.nickname FROM public.arcade_profiles p WHERE p.user_id = p_user_id),
+  (SELECT c.username || CASE WHEN EXISTS (SELECT FROM public.arcade_profiles a WHERE a.user_id <> c.user_id
+     AND public.arcade_name_key(a.nickname) = public.arcade_name_key(c.username))
+    THEN '-' || left(c.user_id::text, 4) ELSE '' END
+   FROM public.commons_profiles c WHERE c.user_id = p_user_id))
+$$;
+REVOKE ALL ON FUNCTION public.arcade_handle(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.arcade_handle(uuid) TO service_role;
+
+-- The nickname, else the real name, else the handle when that real name is shared or someone's nickname.
 CREATE FUNCTION public.arcade_own_name(p_user_id uuid) RETURNS text
  LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
  SELECT coalesce(
@@ -89,7 +111,8 @@ CREATE FUNCTION public.arcade_own_name(p_user_id uuid) RETURNS text
        AND public.arcade_name_key(o.display_name) = public.arcade_name_key(c.display_name))
       OR EXISTS (SELECT FROM public.arcade_profiles a WHERE a.user_id <> c.user_id
        AND public.arcade_name_key(a.nickname) = public.arcade_name_key(c.display_name))
-     THEN coalesce(c.username, c.display_name) ELSE c.display_name END
+     THEN coalesce(public.arcade_handle(c.user_id), c.display_name || '-' || left(c.user_id::text, 4))
+     ELSE c.display_name END
    FROM public.commons_profiles c WHERE c.user_id = p_user_id))
 $$;
 REVOKE ALL ON FUNCTION public.arcade_own_name(uuid) FROM PUBLIC, anon, authenticated;
@@ -103,8 +126,9 @@ $$;
 -- One JSON value, so the API's row limit cannot cut the list short.
 CREATE FUNCTION public.arcade_members(p_user_id uuid DEFAULT NULL) RETURNS jsonb
  LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
- SELECT coalesce(jsonb_agg(jsonb_build_object('sub', c.user_id, 'handle', coalesce(p.nickname, c.username, ''),
-   'displayName', c.display_name, 'legacyUsername', coalesce(p.legacy_launch_name, '')) ORDER BY c.created_at, c.user_id), '[]')
+ SELECT coalesce(jsonb_agg(jsonb_build_object('sub', c.user_id, 'handle', coalesce(public.arcade_handle(c.user_id), ''),
+   'displayName', c.display_name, 'legacyUsername', CASE WHEN p.legacy_launch_shared THEN ''
+    ELSE coalesce(p.legacy_launch_name, 'cozy_' || left(c.user_id::text, 8)) END) ORDER BY c.created_at, c.user_id), '[]')
  FROM public.commons_profiles c LEFT JOIN public.arcade_profiles p ON p.user_id = c.user_id
  WHERE p_user_id IS NULL OR c.user_id = p_user_id
 $$;
@@ -168,13 +192,13 @@ BEGIN
  PERFORM public.arcade_0115_readiness();
  IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=116)
   OR (SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='arcade_profiles'
-      AND column_name IN ('nickname','legacy_launch_name')) <> 2
+      AND column_name IN ('nickname','legacy_launch_name','legacy_launch_shared')) <> 3
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
       JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
       WHERE n.nspname='public' AND c.relname='arcade_profiles_nickname_uniq' AND i.indisunique AND i.indisvalid) THEN
   RAISE EXCEPTION 'Arcade names schema contract changed';
  END IF;
- FOREACH name_function IN ARRAY ARRAY['arcade_name_key(text)','arcade_set_nickname(uuid,text)','arcade_own_name(uuid)',
+ FOREACH name_function IN ARRAY ARRAY['arcade_name_key(text)','arcade_set_nickname(uuid,text)','arcade_handle(uuid)','arcade_own_name(uuid)',
    'arcade_members(uuid)','arcade_player_name(uuid)','arcade_leaderboard(text,uuid,boolean,integer)','arcade_rivals(uuid,integer)'] LOOP
   IF NOT pg_catalog.has_function_privilege('service_role','public.'||name_function,'EXECUTE') THEN
    RAISE EXCEPTION 'Arcade names schema contract changed';
