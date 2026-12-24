@@ -171,7 +171,7 @@ export function createQuality({
   return { get, set, resolved, sizeFor };
 }
 
-// 5-tap AMD FidelityFX Contrast-Adaptive Sharpening (CAS) WGSL pass for crisp upscaling (<0.2 ms GPU, 0 ms lag).
+// 5-tap AMD FidelityFX Contrast-Adaptive Sharpening (CAS) WGSL pass (spatial sharpening only, no frame interpolation).
 export const CAS_WGSL = /* wgsl */ `
 struct CasParams { sharpness: f32, _p0: f32, _p1: f32, _p2: f32 };
 @group(0) @binding(0) var srcTex: texture_2d<f32>;

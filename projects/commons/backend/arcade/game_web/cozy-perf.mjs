@@ -1,7 +1,9 @@
 // Canonical window.__cozyPerf contract shared across all Cozy Arcade browser games.
 // Supports both main-thread rAF sampling and engine/worker-pushed frame deltas without fabricating missing metrics.
 
+const MIN_SAMPLES_P95 = 20;
 const MIN_SAMPLES_P1 = 100;
+const MIN_SAMPLES_P01 = 1000;
 const round = (n, digits = 2) => (Number.isFinite(n) ? Number(n.toFixed(digits)) : null);
 
 export function createCozyPerf(game, {
@@ -17,10 +19,11 @@ export function createCozyPerf(game, {
     ready: false,
     bootMs: null,
     opfsMountMs: null,
+    wasmFetchMs: null,
     wasmCompileMs: null,
     playableMs: null,
-    coldBytes: 0,
-    fetchedPaks: 0,
+    coldBytes: null,
+    fetchedPaks: null,
     frames: 0,
     errors: [],
   };
@@ -41,47 +44,64 @@ export function createCozyPerf(game, {
     if (n === 0) {
       return {
         windowFrames: 0,
+        windowMs: null,
         avgFps: null,
         p50Ms: null,
+        p95Ms: null,
         p99Ms: null,
         onePctLowFps: null,
+        pointOnePctLowFps: null,
         maxMs: null,
-        hitchesOver16: 0,
+        hitchesOver16: null,
+        hitchesOver33: null,
+        hitchesOver50: null,
+        freezesOver100: null,
       };
     }
     const sorted = [...samples].sort((a, b) => a - b);
     let sum = 0;
     let hitchesOver16 = 0;
+    let hitchesOver33 = 0;
+    let hitchesOver50 = 0;
+    let freezesOver100 = 0;
     for (let i = 0; i < n; i += 1) {
       const v = sorted[i];
       sum += v;
       if (v > 16.7) hitchesOver16 += 1;
+      if (v > 33.4) hitchesOver33 += 1;
+      if (v > 50.0) hitchesOver50 += 1;
+      if (v > 100.0) freezesOver100 += 1;
     }
     const avgMs = sum / n;
-    const p50 = sorted[Math.min(n - 1, Math.floor(n * 0.5))];
-    const p99 = n >= MIN_SAMPLES_P1 ? sorted[Math.min(n - 1, Math.floor(n * 0.99))] : null;
-    let onePctLowFps = null;
-    if (n >= MIN_SAMPLES_P1) {
-      const tail = Math.max(1, Math.floor(n / 100));
+    const pct = (p) => sorted[Math.min(n - 1, Math.floor(n * p))];
+    const tailLowFps = (divisor) => {
+      const tail = Math.max(1, Math.floor(n / divisor));
       let tailSum = 0;
       for (let i = n - tail; i < n; i += 1) tailSum += sorted[i];
       const tailMs = tailSum / tail;
-      onePctLowFps = tailMs > 0 ? round(1000 / tailMs, 1) : null;
-    }
+      return tailMs > 0 ? round(1000 / tailMs, 1) : null;
+    };
     return {
       windowFrames: n,
+      windowMs: Math.round(sum),
       avgFps: avgMs > 0 ? round(1000 / avgMs, 1) : null,
-      p50Ms: round(p50, 2),
-      p99Ms: p99 !== null ? round(p99, 2) : null,
-      onePctLowFps,
+      p50Ms: round(pct(0.5), 2),
+      p95Ms: n >= MIN_SAMPLES_P95 ? round(pct(0.95), 2) : null,
+      p99Ms: n >= MIN_SAMPLES_P1 ? round(pct(0.99), 2) : null,
+      onePctLowFps: n >= MIN_SAMPLES_P1 ? tailLowFps(100) : null,
+      pointOnePctLowFps: n >= MIN_SAMPLES_P01 ? tailLowFps(1000) : null,
       maxMs: round(sorted[n - 1], 2),
       hitchesOver16,
+      hitchesOver33,
+      hitchesOver50,
+      freezesOver100,
     };
   }
 
   function resetWindow() {
     samples = [];
     lastRafAt = 0;
+    return true;
   }
 
   function mark(field, elapsedMs = now() - startedAt) {
@@ -112,6 +132,8 @@ export function createCozyPerf(game, {
     lastRafAt = 0;
   }
 
+  const optionalNumber = (v) => (v === null || v === undefined ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+
   const api = {
     get game() { return state.game; },
     get source() { return state.source; },
@@ -119,24 +141,33 @@ export function createCozyPerf(game, {
     get ready() { return state.ready; },
     set ready(v) { state.ready = Boolean(v); },
     get bootMs() { return state.bootMs; },
-    set bootMs(v) { state.bootMs = v; },
+    set bootMs(v) { state.bootMs = optionalNumber(v); },
     get opfsMountMs() { return state.opfsMountMs; },
-    set opfsMountMs(v) { state.opfsMountMs = v; },
+    set opfsMountMs(v) { state.opfsMountMs = optionalNumber(v); },
+    get wasmFetchMs() { return state.wasmFetchMs; },
+    set wasmFetchMs(v) { state.wasmFetchMs = optionalNumber(v); },
     get wasmCompileMs() { return state.wasmCompileMs; },
-    set wasmCompileMs(v) { state.wasmCompileMs = v; },
+    set wasmCompileMs(v) { state.wasmCompileMs = optionalNumber(v); },
     get playableMs() { return state.playableMs; },
-    set playableMs(v) { state.playableMs = v; },
+    set playableMs(v) { state.playableMs = optionalNumber(v); },
     get coldBytes() { return state.coldBytes; },
-    set coldBytes(v) { state.coldBytes = Number(v) || 0; },
+    set coldBytes(v) { state.coldBytes = optionalNumber(v); },
     get fetchedPaks() { return state.fetchedPaks; },
-    set fetchedPaks(v) { state.fetchedPaks = Number(v) || 0; },
+    set fetchedPaks(v) { state.fetchedPaks = optionalNumber(v); },
     get frames() { return state.frames; },
+    get windowFrames() { return samples.length; },
+    get windowMs() { return summarize().windowMs; },
     get avgFps() { return summarize().avgFps; },
     get p50Ms() { return summarize().p50Ms; },
+    get p95Ms() { return summarize().p95Ms; },
     get p99Ms() { return summarize().p99Ms; },
     get onePctLowFps() { return summarize().onePctLowFps; },
+    get pointOnePctLowFps() { return summarize().pointOnePctLowFps; },
     get maxMs() { return summarize().maxMs; },
     get hitchesOver16() { return summarize().hitchesOver16; },
+    get hitchesOver33() { return summarize().hitchesOver33; },
+    get hitchesOver50() { return summarize().hitchesOver50; },
+    get freezesOver100() { return summarize().freezesOver100; },
     get errors() { return [...state.errors]; },
     recordFrame,
     mark,
