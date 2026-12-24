@@ -10,15 +10,22 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import {
-  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
-  usePageTitle,
+  KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
+  useOnReturn, usePageTitle,
 } from './codLobby.jsx';
+import { FIRST_MISSION, MISSIONS, TRAINING, finishedMissions, nextMission } from './openbfStory.js';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
 const DRAFT_KEY = 'cozy.openbf.lobbyDraft';
+const KIND_KEY = 'cozy.openbf.kind';
+const KINDS = [
+  { id: 'battle', label: 'One battle' },
+  { id: 'galactic', label: 'Galactic Conquest' },
+  { id: 'story', label: 'Story' },
+];
 const CONQUEST_KEY = 'cozy.openbf.conquestSide';
 const CONQUEST_SIDES = [
   { id: 'all', label: 'Rebel Alliance' },
@@ -50,6 +57,11 @@ function loadSavedDraft() {
 function loadSavedSide() {
   const saved = loadMatch(CONQUEST_KEY)?.side;
   return CONQUEST_SIDES.some((s) => s.id === saved) ? saved : 'all';
+}
+
+function loadSavedKind() {
+  const saved = loadMatch(KIND_KEY)?.kind;
+  return KINDS.some((k) => k.id === saved) ? saved : 'battle';
 }
 
 const gameOf = (meta, mapId) => meta.maps.find((m) => m.id === mapId)?.game || 'bf2';
@@ -123,6 +135,34 @@ function DifficultyPick({ meta, value, disabled, onChange }) {
   );
 }
 
+function storyNote(progress, next) {
+  if (!progress) return 'Loading your progress…';
+  if (progress.failed) return 'Your progress did not load, so no mission is marked. You can still play any of them.';
+  if (!next) return 'You finished the story. Every mission is here to play again.';
+  if (!progress.done.size) return 'Start with the training, or go straight to any mission.';
+  return `${progress.done.size} of ${MISSIONS.length} done. Next: ${next.label} (${next.place}).`;
+}
+
+function StoryMissions({ progress, value, disabled, onChange }) {
+  const next = progress && nextMission(progress.done);
+  const tag = (mission) => {
+    if (progress?.done.has(mission.id)) return <span className="halo-tag ready">Done</span>;
+    return mission === next && !progress.failed && <span className="halo-tag host">Next</span>;
+  };
+  return (
+    <>
+      <p role="status"><strong>{storyNote(progress, next)}</strong></p>
+      <Tiles
+        label="Mission"
+        value={value}
+        options={MISSIONS.map((m, n) => ({ ...m, note: <><span>{m === TRAINING ? 'Training' : n} · {m.place}</span> {tag(m)}</> }))}
+        disabled={disabled}
+        onChange={onChange}
+      />
+    </>
+  );
+}
+
 const roomPath = (code, suffix = '') => `openbf/rooms/${encodeURIComponent(code)}${suffix}`;
 const hostOf = (room) => room.members.find((m) => m.is_host);
 
@@ -164,8 +204,10 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const [rejoins, setRejoins] = useState(0);
   const [draft, setDraft] = useState(loadSavedDraft);
   const [heroes, setHeroes] = useState(true);
-  const [conquest, setConquest] = useState(false);
+  const [kind, setKind] = useState(loadSavedKind);
   const [side, setSide] = useState(loadSavedSide);
+  const [progress, setProgress] = useState(null);
+  const [picked, setPicked] = useState(null);
   const [busy, setBusy] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -174,6 +216,17 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const rules = meta || DEFAULT_META;
   const settings = room ? room.settings : fitDraft(rules, draft);
+  const story = !code && kind === 'story';
+  const mission = picked || (progress && (nextMission(progress.done) || FIRST_MISSION).id);
+
+  const loadProgress = useCallback(async () => {
+    try {
+      setProgress({ done: finishedMissions(await request('matches?game=openbf')) });
+    } catch {
+      setProgress((prev) => prev || { done: new Set(), failed: true });
+    }
+  }, [request]);
+  useOnReturn(story ? session : null, loadProgress);
 
   const userId = session?.user?.id;
   const enteredRef = useRef({ code: '', seq: 0 });
@@ -361,9 +414,15 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const running = room?.status === 'in_progress';
   const waitingForHost = Boolean(room) && !room.is_host && (!running || room.compatible === false);
+  const missionIndex = MISSIONS.findIndex((m) => m.id === mission);
+  const playLabel = !story || !mission ? 'Play' : mission === TRAINING.id ? 'Play training' : `Play mission ${missionIndex}`;
   function play() {
     if (room) run(() => launchRoomInBrowser(room));
-    else if (conquest) run(() => openGame({ play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }));
+    else if (kind === 'galactic') run(() => openGame({ play: 1, kind: 'galactic', scenario: side, difficulty: settings.difficulty }));
+    else if (story) run(async () => {
+      await openGame({ play: 1, kind: 'campaign', mission: missionIndex, difficulty: settings.difficulty });
+      setPicked(null);
+    });
     else run(() => launchSoloDirect(settings));
   }
 
@@ -405,7 +464,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
             <p className="cod-hero-game">Star Wars</p>
             <h1>Battlefront</h1>
             <p className="cod-hero-lede">
-              Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both.
+              Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both, or fight
+              through the whole Battlefront II story.
             </p>
           </div>
           <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>
@@ -445,12 +505,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 <SegmentedControl
                   className="cod-modes"
                   aria-label="Kind of battle"
-                  value={conquest ? 'galactic' : 'battle'}
+                  value={kind}
                   disabled={busy}
-                  onValueChange={(kind) => { if (kind) setConquest(kind === 'galactic'); }}
+                  onValueChange={(next) => { if (next) { saveMatch(KIND_KEY, { kind: next }); setKind(next); } }}
                 >
-                  <SegmentedControlItem value="battle">One battle</SegmentedControlItem>
-                  <SegmentedControlItem value="galactic">Galactic Conquest</SegmentedControlItem>
+                  {KINDS.map(({ id, label }) => <SegmentedControlItem key={id} value={id}>{label}</SegmentedControlItem>)}
                 </SegmentedControl>
               )}
               {room && !room.is_host ? (
@@ -460,7 +519,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                   <p>{roomNote(room)}</p>
                   {room.compatible === false && <Link to="/arcade/openbf" className="halo-btn">Start your own battle</Link>}
                 </>
-              ) : !room && conquest ? (
+              ) : !room && kind === 'galactic' ? (
                 <>
                   <p>Take the galaxy planet by planet, on your own against the computer. Your campaign saves after every battle, and Play goes on from there.</p>
                   <div className="cod-picks">
@@ -474,6 +533,14 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                     <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
                   </div>
                 </>
+              ) : story ? (
+                <>
+                  <p>The Battlefront II story, one mission at a time, on your own against the computer.</p>
+                  <div className="cod-picks">
+                    <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
+                  </div>
+                  <StoryMissions progress={progress} value={mission} disabled={busy} onChange={setPicked} />
+                </>
               ) : (
                 <>
                   <BattleSettings meta={rules} settings={settings} disabled={busy || !meta} onChange={change} />
@@ -485,8 +552,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 </>
               )}
               {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
-              <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
-                {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : 'Play'}
+              <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost || (story && !mission)}>
+                {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : playLabel}
               </button>
               {running && room.is_host && (
                 <div className="halo-lobby-actions">
@@ -496,7 +563,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
               {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
             </section>
             <div className="cod-lobby-stack">
-              {(room || !conquest) && (
+              {(room || kind === 'battle') && (
                 <PartyPanel room={room} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                   {!room && (
                     <OpenRooms
@@ -522,9 +589,9 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 </section>
               )}
               {!room && (
-                <section className="halo-card" aria-label="Campaign and maps">
-                  <h2>Campaign and your maps</h2>
-                  <p>The game’s start page has the campaign missions, your saves, and the maps you have downloaded.</p>
+                <section className="halo-card" aria-label="Saves and maps">
+                  <h2>Your saves and maps</h2>
+                  <p>The game’s start page has your saves and the maps you have downloaded.</p>
                   <div className="halo-lobby-actions">
                     <button type="button" className="halo-btn" onClick={() => run(() => openGame({}))} disabled={busy}>Open the start page</button>
                   </div>
