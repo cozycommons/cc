@@ -1,0 +1,150 @@
+-- Playing vault games in the browser: Nintendo DS games, and saves that say which save they were played on from.
+SET LOCAL lock_timeout='5s';
+SET LOCAL statement_timeout='30s';
+
+ALTER TABLE public.arcade_vault_games
+ DROP CONSTRAINT arcade_vault_games_platform_check,
+ ADD CONSTRAINT arcade_vault_games_platform_check CHECK (platform IN ('gba', 'gbc', 'gb', 'nds'));
+
+-- `content_sha256` leaves out the clock after a Generation 3 save. `file_sha256` covers the whole file, and is NULL on older rows.
+-- `launched_at` tells one browser page from another, and `autosave_since` is when it made the first of the autosaves that this
+-- one replaced.
+ALTER TABLE public.arcade_vault_saves
+ DROP CONSTRAINT arcade_vault_saves_source_check,
+ ADD CONSTRAINT arcade_vault_saves_source_check CHECK (source IN ('device', 'web', 'play')),
+ ADD COLUMN file_sha256 text CHECK (file_sha256 ~ '^[0-9a-f]{64}$'),
+ ADD COLUMN autosave_since timestamptz,
+ ADD COLUMN launched_at bigint,
+ ADD CONSTRAINT arcade_vault_saves_autosave CHECK (
+  (source = 'play') = (autosave_since IS NOT NULL) AND (source = 'play') = (launched_at IS NOT NULL));
+
+-- Same as 0117 for a push without `based_on`, which is every push from a phone or the Saves page.
+-- `based_on` is the save the browser started from, or 0. When it is no longer the current save, the push is kept on hold.
+-- When it is, bytes the vault already has become current again. `chosen` means the player picked this save, so it is not
+-- held for being blank or older, but `based_on` must still match.
+-- A browser autosave replaces the one it was played on from, if the same page made that in the last 10 minutes, so an
+-- autosaving game adds a few saves an hour. Saves with a Generation 3 counter are all kept, because the player made each one. The browser can use two
+-- thirds of the daily limit, so a phone can always push.
+CREATE OR REPLACE FUNCTION public.arcade_vault_push(p_user_id uuid, p_game_id bigint, p_save jsonb, p_daily_limit integer,
+ p_total_bytes bigint, p_max_states integer) RETURNS jsonb
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
+DECLARE
+ game public.arcade_vault_games;
+ head public.arcade_vault_saves;
+ kept public.arcade_vault_saves;
+ sent public.arcade_vault_saves := jsonb_populate_record(NULL::public.arcade_vault_saves, p_save);
+ old_blob uuid;
+ dropped uuid[] := '{}';
+ used bigint;
+ hold boolean := false;
+ blank boolean := coalesce(sent.info, '{}'::jsonb) ? 'blank';
+ based_on bigint := (p_save ->> 'based_on')::bigint;
+ chosen boolean := coalesce((p_save ->> 'chosen')::boolean, false);
+ autosave public.arcade_vault_saves;
+BEGIN
+ PERFORM pg_advisory_xact_lock(hashtextextended('arcade_vault:' || p_user_id::text, 0));
+ SELECT * INTO game FROM public.arcade_vault_games g WHERE g.id = p_game_id AND g.user_id = p_user_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Vault game unavailable'; END IF;
+
+ IF sent.kind = 'save' THEN
+  SELECT * INTO head FROM public.arcade_vault_saves s WHERE s.id = game.head_save_id;
+  hold := NOT chosen AND (blank OR (head.save_count IS NOT NULL
+   AND (sent.save_count IS NULL OR (sent.trainer_id = head.trainer_id AND sent.save_count <= head.save_count))));
+  IF based_on IS NOT NULL AND based_on <> coalesce(game.head_save_id, 0) THEN hold := true; END IF;
+  SELECT * INTO kept FROM public.arcade_vault_saves s
+   WHERE s.game_id = game.id AND s.kind = 'save' AND s.content_sha256 = sent.content_sha256;
+ ELSE
+  SELECT * INTO kept FROM public.arcade_vault_saves s
+   WHERE s.game_id = game.id AND s.kind = 'state' AND s.file_name = sent.file_name;
+ END IF;
+ IF kept.id IS NOT NULL AND kept.content_sha256 = sent.content_sha256 THEN
+  IF based_on IS NOT NULL AND NOT hold AND kept.id IS DISTINCT FROM game.head_save_id THEN
+   UPDATE public.arcade_vault_saves s SET held = false WHERE s.id = kept.id RETURNING * INTO kept;
+   UPDATE public.arcade_vault_games g SET head_save_id = kept.id,
+    head_at = greatest(clock_timestamp(), g.head_at + interval '1 second')
+   WHERE g.id = game.id RETURNING * INTO game;
+  END IF;
+  RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', false, 'current', kept.id IS NOT DISTINCT FROM game.head_save_id,
+                            'head_at', game.head_at, 'dropped_blobs', dropped);
+ END IF;
+
+ IF sent.kind = 'save' AND sent.source = 'play' AND sent.save_count IS NULL AND NOT blank AND NOT chosen THEN
+  SELECT * INTO autosave FROM public.arcade_vault_saves s
+   WHERE s.id = based_on AND s.game_id = game.id AND s.kind = 'save' AND s.source = 'play' AND s.save_count IS NULL
+    AND s.launched_at = sent.launched_at AND s.autosave_since > now() - interval '10 minutes';
+ END IF;
+
+ SELECT coalesce(sum(s.bytes), 0) - coalesce(kept.bytes, 0) - coalesce(autosave.bytes, 0) + sent.bytes INTO used
+ FROM public.arcade_vault_saves s WHERE s.user_id = p_user_id AND s.kind = sent.kind;
+ IF used > p_total_bytes AND sent.kind = 'save' THEN
+  WITH ranked AS (
+   SELECT s.id, s.bytes, sum(s.bytes) OVER (PARTITION BY s.game_id, (s.created_at AT TIME ZONE 'UTC')::date) AS crowd
+   FROM public.arcade_vault_saves s JOIN public.arcade_vault_games g ON g.id = s.game_id
+   WHERE s.user_id = p_user_id AND s.kind = 'save' AND s.id IS DISTINCT FROM g.head_save_id
+    AND s.id IS DISTINCT FROM autosave.id
+  ), running AS (
+   SELECT r.id, r.bytes, sum(r.bytes) OVER (ORDER BY r.crowd DESC, r.id) AS freed FROM ranked r
+  ), gone AS (
+   DELETE FROM public.arcade_vault_saves s USING running r
+   WHERE s.id = r.id AND r.freed - r.bytes < used - p_total_bytes RETURNING s.blob, s.bytes
+  ) SELECT coalesce(array_agg(gone.blob), '{}'), used - coalesce(sum(gone.bytes), 0) INTO dropped, used FROM gone;
+ END IF;
+ IF used > p_total_bytes THEN RAISE EXCEPTION 'Vault storage limit reached'; END IF;
+
+ IF sent.kind = 'state' THEN
+  IF kept.id IS NOT NULL THEN
+   old_blob := kept.blob;
+   UPDATE public.arcade_vault_saves s SET blob = sent.blob, content_sha256 = sent.content_sha256, bytes = sent.bytes,
+    source = sent.source, created_at = clock_timestamp() WHERE s.id = kept.id RETURNING * INTO kept;
+   RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', true, 'current', false, 'head_at', game.head_at,
+                             'dropped_blobs', array[old_blob]);
+  END IF;
+  IF (SELECT count(*) FROM public.arcade_vault_saves s WHERE s.game_id = game.id AND s.kind = 'state') >= p_max_states THEN
+   RAISE EXCEPTION 'Vault save state limit reached';
+  END IF;
+ ELSE
+  IF EXISTS (SELECT FROM public.arcade_vault_saves s WHERE s.user_id = p_user_id AND s.kind = 'save'
+      AND s.created_at > now() - interval '1 day' AND s.id IS DISTINCT FROM autosave.id
+      HAVING count(*) >= p_daily_limit
+       OR (sent.source = 'play' AND count(*) FILTER (WHERE s.source = 'play') >= p_daily_limit * 2 / 3)) THEN
+   RAISE EXCEPTION 'Vault daily limit reached';
+  END IF;
+ END IF;
+
+ INSERT INTO public.arcade_vault_saves(game_id, user_id, kind, file_name, blob, content_sha256, bytes, save_count,
+  trainer_id, info, source, held, created_at, file_sha256, autosave_since, launched_at)
+ VALUES (game.id, p_user_id, sent.kind, sent.file_name, sent.blob, sent.content_sha256, sent.bytes, sent.save_count,
+  sent.trainer_id, coalesce(sent.info, '{}'::jsonb), sent.source, hold, clock_timestamp(), sent.file_sha256,
+  CASE WHEN sent.source = 'play' THEN coalesce(autosave.autosave_since, clock_timestamp()) END, sent.launched_at)
+ RETURNING * INTO kept;
+ IF sent.kind = 'save' AND NOT hold THEN
+  UPDATE public.arcade_vault_games g SET head_save_id = kept.id,
+   head_at = greatest(clock_timestamp(), g.head_at + interval '1 second')
+  WHERE g.id = game.id RETURNING * INTO game;
+ END IF;
+ IF autosave.id IS NOT NULL THEN
+  DELETE FROM public.arcade_vault_saves s WHERE s.id = autosave.id;
+  dropped := dropped || autosave.blob;
+ END IF;
+ RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', true, 'current', kept.id IS NOT DISTINCT FROM game.head_save_id,
+                           'head_at', game.head_at, 'dropped_blobs', dropped);
+END $$;
+
+ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0117_readiness;
+CREATE FUNCTION public.arcade_readiness() RETURNS boolean
+ LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+BEGIN
+ PERFORM public.arcade_0117_readiness();
+ IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=118)
+  OR (SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid='public.arcade_vault_saves'::regclass
+      AND attname IN ('file_sha256','autosave_since','launched_at') AND NOT attisdropped) <> 3
+  OR NOT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid='public.arcade_vault_games'::regclass
+      AND conname='arcade_vault_games_platform_check' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%nds%')
+  OR NOT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid='public.arcade_vault_saves'::regclass
+      AND conname='arcade_vault_saves_source_check' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%play%') THEN
+  RAISE EXCEPTION 'Arcade browser play schema contract changed';
+ END IF;
+ RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION public.arcade_readiness() FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.arcade_readiness() TO service_role;

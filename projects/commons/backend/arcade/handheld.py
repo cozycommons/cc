@@ -1,0 +1,148 @@
+"""The save vault for the browser emulator. Its page has no Commons sign-in, so the launch ticket in the address names the player."""
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from starlette.concurrency import run_in_threadpool
+from storage3.utils import StorageException
+
+from .fridge_maps import stream_fridge_file
+from .save_vault import VaultMissing, file_sha256
+from .vault_routes import (
+    MAX_ID,
+    added_rom,
+    answer,
+    attachment,
+    available,
+    checked,
+    library_now,
+    read_capped,
+    reply,
+    save_limit,
+    title,
+    vault,
+)
+from .vault_routes import HEADERS as VAULT_HEADERS
+from .web_profiles import renew_launch_ticket, verify_launch_ticket
+
+GAME = "handheld"
+HEADERS = {**VAULT_HEADERS, "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
+BUSY = {**HEADERS, "Retry-After": "5"}
+PUSHES_PER_MINUTE = 20
+MAX_PLAYERS_COUNTED = 10_000
+READ_TRIES = 3
+
+router = APIRouter(prefix=f"/w/{{ticket}}/arcade/{GAME}/vault")
+
+
+def launch(ticket: str) -> dict:
+    claims = verify_launch_ticket(ticket)
+    if claims is None or claims["game"] != GAME:
+        raise HTTPException(401, "Open the game again from Cozy Arcade", headers=HEADERS)
+    return claims
+
+
+class PushRate:
+    """In this worker's memory. A replaced autosave leaves no row for the daily limit to count."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.players: dict[str, deque[float]] = {}
+
+    def admit(self, user_id: str) -> None:
+        now = time.monotonic()
+        with self.lock:
+            if user_id not in self.players and len(self.players) >= MAX_PLAYERS_COUNTED:
+                self.players = {player: times for player, times in self.players.items() if now - times[-1] < 60}
+            times = self.players.setdefault(user_id, deque(maxlen=PUSHES_PER_MINUTE))
+            if len(times) == PUSHES_PER_MINUTE and now - times[0] < 60:
+                raise HTTPException(429, "Saving too often. Try again in a minute.",
+                                    headers={**HEADERS, "Retry-After": str(int(60 - (now - times[0])) + 1)})
+            times.append(now)
+
+
+pushes = PushRate()
+
+
+def shown(save: dict) -> dict:
+    return {"id": save["id"], "sha256": file_sha256(save), "created_at": save["created_at"]}
+
+
+@router.get("/games")
+def handheld_games(request: Request, claims: dict = Depends(launch)):
+    user_id = claims["user_id"]
+    games, found, fridge = library_now(request, user_id)
+    heads = vault(request).heads(user_id, games)
+
+    def size(game: dict) -> int | None:
+        rom = found.get(game["rom_sha256"])
+        return game["rom_bytes"] or (rom.size if rom else None)
+
+    return reply({"fridge": fridge, "games": [{
+        "id": game["id"], "name": title(game), "platform": game["platform"], "sha256": game["rom_sha256"], "bytes": size(game),
+        "playable": available(game, found), "save": shown(heads[game["id"]]) if game["id"] in heads else None,
+    } for game in games if available(game, found) or game["head_save_id"]]})
+
+
+@router.get("/games/{game_id}/rom")
+def handheld_rom(game_id: int, request: Request, claims: dict = Depends(launch)):
+    user_id = claims["user_id"]
+    game = answer(vault(request).game, user_id, checked(game_id))
+    if game["rom_blob"]:
+        return added_rom(request, user_id, game, {**HEADERS, "Accept-Ranges": "none"})
+    _, found, fridge = library_now(request, user_id)
+    if rom := found.get(game["rom_sha256"]):
+        return stream_fridge_file(request, user_id, rom, HEADERS)
+    if not fridge:
+        raise HTTPException(503, "Cozy Fridge is not answering", headers=BUSY)
+    raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)
+
+
+@router.get("/games/{game_id}/save")
+def handheld_save(game_id: int, request: Request, claims: dict = Depends(launch)):
+    state, user_id = vault(request), claims["user_id"]
+    for _ in range(READ_TRIES):
+        game = answer(state.game, user_id, checked(game_id))
+        if game["head_save_id"] is None:
+            raise HTTPException(404, "No save yet", headers=HEADERS)
+        try:
+            # A newer autosave can remove this one between the two reads.
+            data = state.read(user_id, state.save(user_id, game["head_save_id"], "save"))
+        except (VaultMissing, StorageException, httpx.HTTPError):
+            continue
+        response = attachment(data, f"{title(game)}.sav")
+        response.headers.update({**HEADERS, "X-Cozy-Save": str(game["head_save_id"])})
+        return response
+    raise HTTPException(503, "That save is not available right now", headers=BUSY)
+
+
+@router.put("/games/{game_id}/save")
+async def handheld_push(game_id: int, request: Request, based_on: int = Query(ge=0, le=MAX_ID), chosen: bool = False,
+                        claims: dict = Depends(launch)):
+    state, user_id = vault(request), claims["user_id"]
+    pushes.admit(user_id)
+    game = await run_in_threadpool(answer, state.game, user_id, checked(game_id))
+    data = await read_capped(request, save_limit(game["platform"]))
+    if not data:
+        raise HTTPException(422, "That save is empty", headers=HEADERS)
+
+    def push() -> dict:
+        return state.push(user_id, game["id"], "save", f"{title(game)}.sav"[-255:], data, "play",
+                          based_on=based_on, chosen=chosen, launched_at=claims["started_at"])
+
+    result = await run_in_threadpool(answer, push)
+    return reply({"save": shown(result["save"]), "current": result["current"]})
+
+
+@router.post("/renew")
+def handheld_renew(claims: dict = Depends(launch)):
+    """A page left open for days asks for a new address before this one stops working."""
+    renewed = renew_launch_ticket(claims)
+    if renewed is None:
+        raise HTTPException(401, "Open the game again from Cozy Arcade", headers=HEADERS)
+    base = f"/arcade/w/{renewed['ticket']}/arcade/{GAME}"
+    return reply({"vault_api": f"{base}/vault", "fridge_api": f"{base}/fridge", "expires_at": renewed["expires_at"]})

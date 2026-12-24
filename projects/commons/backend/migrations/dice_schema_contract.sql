@@ -432,3 +432,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0117: Game files added from the Saves page, on arcade_vault_games.
 -- arcade_readiness() above now attests the file columns and the two function grants.
+
+-- 0118: Browser play: Nintendo DS games, and vault saves pushed with the save they were played on from.
+-- arcade_readiness() above now attests the new save columns, the platforms and the save sources.
