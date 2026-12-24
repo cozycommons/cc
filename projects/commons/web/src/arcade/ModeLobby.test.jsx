@@ -58,4 +58,16 @@ describe('ModeLobby', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Play Zombie Wars' }));
     expect(onMode).toHaveBeenCalledWith('boxhead-zombie-wars');
   });
+
+  it('offers the mw2 bundle as Modern Warfare 2 under More games', () => {
+    const games = [...GAMES, { id: 'mw2', title: 'Call of Duty: Modern Warfare 3 (iw4L)', kind: 'web_bundle', thumb_url: '/mw3.png' }];
+    render(
+      <MemoryRouter>
+        <ModeLobby games={games} hub={rstrisHubFor(games)} detail={games[2]} guest={false} canSignIn recipes={[]} coopRooms={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('link', { name: /Modern Warfare 2$/ }).getAttribute('href')).toBe('/arcade/mw2');
+    expect(screen.queryByText(/Modern Warfare 3/)).toBeNull();
+    expect(document.querySelector('img[src*="mw3.png"]')).toBeNull();
+  });
 });

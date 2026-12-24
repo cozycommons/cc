@@ -148,7 +148,7 @@ CREATE FUNCTION public.arcade_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
  PERFORM public.arcade_0117_readiness();
- IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=118)
+ IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=119)
   OR (SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid='public.arcade_vault_saves'::regclass
       AND attname IN ('file_sha256','autosave_since','launched_at') AND NOT attisdropped) <> 3
   OR NOT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid='public.arcade_vault_games'::regclass

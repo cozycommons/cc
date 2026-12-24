@@ -310,7 +310,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
                 {noMaps ? (
                   <>
                     <h2>Add your maps first</h2>
-                    <p>These maps come from your own PC copy of Modern Warfare 2. None of them are in your Cozy Fridge yet. Once they are, they show up here.</p>
+                    <p>These maps come from your own copy of Modern Warfare 2. None of them are in your Cozy Fridge yet. Once they are, they show up here.</p>
                   </>
                 ) : canEdit ? (
                   <>

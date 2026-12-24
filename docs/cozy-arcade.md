@@ -999,6 +999,10 @@ It names these causes: `script` and `layout` (Chrome's own account of a frame ov
 `outside_page` (the page was idle, so the graphics card, the browser or the PC) and `unknown`. It costs about 0.03 ms of
 the page's time per frame on an M2 MacBook Air.
 
+Chrome draws a covered game about once a second while the page still counts as visible, for example behind a panel. Two or
+more such frames in a row are kept out of the frame rate, the 1% low and the time lost, and show as `throttledSeconds`.
+A single long frame is a real freeze and still counts.
+
 A game that knows more about its own frames sends a richer report itself:
 
 ```js
@@ -1126,7 +1130,7 @@ Keep game names and game art out of the shared file.
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
 routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
-`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql` and `0118_dice_arcade_browser_play.sql` the tables.
+`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql` and `0119_dice_arcade_browser_play.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
@@ -1191,7 +1195,7 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
   stay in Storage. A banned member's open page can still read and save until its ticket ends, at most 24 hours. Signing out
   does not end a launch, which can renew for its 7 days. Phones are separate: a device password works until the device is
   removed or the account is deleted, also after a ban. Files already on a device stay there.
-- **Rollback:** once a player has a Nintendo DS game, an API from before 0118 fails on their whole list, so fix problems by
+- **Rollback:** once a player has a Nintendo DS game, an API from before 0119 fails on their whole list, so fix problems by
   rolling forward.
 
 Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
@@ -1349,11 +1353,13 @@ screenshots and the JSON log.
 
 **Auto-deploy.** A host scheduler runs `deploy.py` every 15 minutes at low
 priority. It skips the pass while the host's player-active marker is fresh. It
-fast-forwards a clean arcade-games `main` and, when it moved, builds the
-package with `sdk/release.py` and publishes it through `/arcade/package` as
-the staging admin. It then runs `stack.py deploy origin/main`, which
-fast-forwards this checkout when it is clean, builds both images for a new
-`main` and swaps the containers. If the new build fails its health checks, the
+first calls `stack.py refresh origin/main` to fast-forward a clean staging
+checkout (tracked branch or detached `HEAD`) and re-runs once if
+`scripts/arcade-staging/` changed. It then fast-forwards a clean arcade-games
+`main` and, when it moved, builds the package with `sdk/release.py` and
+publishes it through `/arcade/package` as the staging admin. Finally it runs
+`stack.py deploy origin/main`, which builds both images for a new `main` and
+swaps the containers. If the new build fails its health checks, the
 previous build is started again. Only the current and previous builds and
 packages are kept. `deployed.json` (WSL state) and `watchdog.json` (host
 state) record the SHAs; `watchdog.json` has `lag: true` when either deployment

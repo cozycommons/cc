@@ -1,9 +1,11 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import Dict, Optional
 
 import jwt as pyjwt
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
+
+from route_usage import mark_verified_user
 
 logger = logging.getLogger(__name__)
 
@@ -11,18 +13,6 @@ MAX_FIELD_LEN = 80
 MAX_PATH_LEN = 200
 
 router = APIRouter()
-
-# Map of GET endpoint path -> (event_type, label) for lightweight traffic analytics,
-# recorded automatically by the log_http_requests middleware in main.py whenever a
-# tracked endpoint is hit. "search" entries pull their label from the named query
-# param instead of a fixed label.
-ANALYTICS_TRACKED_ENDPOINTS: Dict[str, Dict[str, Any]] = {
-    "/tickets/landing": {"app": "tickets", "event_type": "pageview", "label": "home"},
-    "/tickets/event": {"app": "tickets", "event_type": "pageview", "label": "event_detail"},
-    "/tickets/events_by_city": {"app": "tickets", "event_type": "pageview", "label": "city"},
-    "/tickets/past_events": {"app": "tickets", "event_type": "pageview", "label": "past"},
-    "/tickets/event_search": {"app": "tickets", "event_type": "search", "query_param": "search_for"},
-}
 
 
 def extract_auth_claims(request: Request) -> Dict[str, Optional[str]]:
@@ -76,23 +66,6 @@ def _insert_event(
         }).execute()
     except Exception:
         logger.exception("Failed to record analytics event for %s", path)
-
-
-def record_tracked_endpoint_event(
-    request: Request, endpoint: str, status_code: int, client_ip: Optional[str]
-) -> None:
-    """Called from main.py's request-logging middleware for endpoints that imply
-    a page view/search just by being fetched (e.g. the tickets landing data)."""
-    if status_code >= 400:
-        return
-    spec = ANALYTICS_TRACKED_ENDPOINTS.get(endpoint)
-    if not spec:
-        return
-    query_param = spec.get("query_param")
-    label = request.query_params.get(query_param) if query_param else spec.get("label")
-    if query_param and not label:
-        return
-    _insert_event(request, spec["app"], spec["event_type"], label, endpoint, client_ip)
 
 
 class PageviewRequest(BaseModel):
@@ -196,6 +169,7 @@ async def track_event(request: Request):
                 raise HTTPException(401, 'Invalid authentication token.')
             if not getattr(user, 'is_anonymous', False):
                 user_id, identity = str(UUID(user.id)), 'verified'
+                mark_verified_user(request, user)
         except HTTPException:
             raise
         except Exception as exc:

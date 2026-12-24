@@ -81,7 +81,7 @@ def describe(data: bytes) -> dict:
 
 
 def file_sha256(save: dict) -> str | None:
-    """The hash of the stored file, or None for a save kept before 0118 whose content hash left its clock out."""
+    """The hash of the stored file, or None for a save kept before 0119 whose content hash left its clock out."""
     if save["file_sha256"] or (save["save_count"] is not None and save["bytes"] != gen3_save.SAVE_BYTES):
         return save["file_sha256"]
     return save["content_sha256"]

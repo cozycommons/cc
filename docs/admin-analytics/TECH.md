@@ -24,6 +24,13 @@ operational limits: [README.md](README.md).
   execution cancellation, concurrency limits, and bounded streaming results.
   It rejects nested-CTE catalog escapes and nonrecursive CTE self-reference
   fallthrough. Parameters inside string literals are not rewritten.
+- `projects/commons/backend/route_usage.py`: server-side route usage. A pure ASGI
+  middleware inside CORS resolves each request's route template and counts it by
+  UTC day, surface, route, method and status class, plus the user id an auth
+  helper verified. Counts stay in bounded per-worker maps (5,000 usage keys,
+  20,000 user keys; overflow is counted and logged) and flush every 60 s and at
+  shutdown through one RPC. `cc_mcp/server.py` `ProjectAccessMiddleware` counts
+  tool calls with the OAuth-verified `sub`.
 - `projects/commons/web/src/admin/`: authenticated workspace, filters, saved-query editor,
   accessible results tables, SVG line/bar rendering, and response invalidation.
   Native SVG avoids adding admin chart dependencies to Fantasy's shared chart
@@ -61,6 +68,23 @@ Migrations remain in the Dice runner's existing analytics family. Its version
 marker advances to 83; the shell check now includes analytics files when
 calculating the latest version, matching the runner. Historical files remain
 unchanged. The attestation checks required analytics objects and identity column.
+
+`0118_analytics_route_usage.sql` adds three service-role-only tables with RLS:
+`analytics_route_inventory`, `analytics_route_usage_daily` and
+`analytics_route_users_daily`. Writes go only through
+`analytics_register_routes(jsonb)` and `analytics_record_route_usage(jsonb, jsonb)`,
+both `security invoker` with an empty search path and executable by
+`service_role` only. The record function aggregates its batch, upserts in key
+order so concurrent workers add rather than overwrite, and deletes user rows
+older than 400 days. `analytics.route_inventory`, `analytics.route_usage` and
+`analytics.route_users` read only those tables and `analytics.users`.
+`analytics_route_usage_readiness()` checks the tables, RLS, grants and views and
+is chained into `dice_release_readiness()`.
+
+Route templates come from FastAPI's `iter_route_contexts`, not
+`scope["route"].path_format`: FastAPI 0.162 includes routers lazily, so the
+matched route object carries its path without the include prefix. Mounted
+Starlette apps add their `root_path`. WebSocket routes are not listed or counted.
 
 ## Metrics
 
@@ -106,6 +130,11 @@ than exercising all historical migrations against the managed hosted database.
 No hosted operation or deployment has been performed.
 
 ## Follow-ups
+
+Route usage does not cover Cozy App Workers on Cloudflare, WebSocket traffic, or
+callers authenticated only by connector API tokens (such as the Beli, Resy,
+Partiful, ESPN and Maple automation tokens); those requests are counted without
+a user id.
 
 Offline rollups, ETL, alternate storage, a visual query builder, user management,
 retention/partitioning, scheduled exports, and richer BI features remain deferred.
