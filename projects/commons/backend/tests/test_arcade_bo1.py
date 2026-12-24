@@ -562,3 +562,28 @@ def test_bo1_page_names_every_multiplayer_map():
     for key, entry in MAPS.items():
         if entry.mode == "mp":
             assert f"{key}: '{entry.label}'" in page
+
+
+def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
+    env = bo1()
+    created = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp", "map": "mp_nuked"}).json()
+    path = f"/arcade/bo1/rooms/{created['code']}"
+    env.as_user("bob").get(path)
+
+    def files():
+        return {m["user_id"]: m["files"] for m in env.as_user("alice").get(path).json()["members"]}
+
+    def report(user, map_name, percent):
+        return env.as_user(user).post(f"{path}/files", json={"map": map_name, "percent": percent}).status_code
+
+    assert files() == {"alice": None, "bob": None}
+    assert report("bob", "mp_nuked", 64) == 200
+    assert files() == {"alice": None, "bob": 64}
+    env.as_user("alice").patch(path, json={"map": "mp_villa"})
+    assert files()["bob"] is None
+    assert report("bob", "mp_villa", 100) == 200
+    assert files()["bob"] == 100
+    assert report("bob", "mp_villa", None) == 200
+    assert files()["bob"] is None
+    assert report("cara", "mp_villa", 1) == 403
+    assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]

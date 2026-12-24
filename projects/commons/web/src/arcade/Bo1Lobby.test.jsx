@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -523,5 +523,86 @@ describe('Bo1Lobby', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Request failed.');
     expect(screen.getByText('Mason')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('Black Ops files in a room', () => {
+  const settings = { mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', map_label: 'Nuketown', gametype: 'tdm', gametype_label: 'Team Deathmatch', max_players: 18, bots: 9 };
+  const member = (over) => ({ ready: false, is_host: false, connected: false, files: null, ip: null, ...over });
+  const roomFor = (isHost, files) => makeRoom({
+    code: 'mp-1a2b3c', mode: 'mp', is_host: isHost, settings,
+    fridge: { token: 'bf.x', game_url: '/arcade/bo1/fridge/game/' },
+    members: [member({ user_id: 'u-host', name: 'Mason', is_host: true }), member({ user_id: 'u-guest', name: 'Woods', files })],
+  });
+  const serve = (room, meta = { ...META, client_url: '/arcade/bo1/web/', client_urls: { mp: '/arcade/bo1/web/' } }) => {
+    const fetchMock = vi.fn(async (url) => ({
+      ok: true,
+      json: async () => {
+        if (url.endsWith('/bo1/meta')) return meta;
+        if (url.endsWith('/fridge/status')) return { ready: true, libraries: [{ label: 'bo1-360' }] };
+        if (url.endsWith('/bo1/rooms')) return { rooms: [] };
+        return room;
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+  const frame = () => document.querySelector('iframe[title="Black Ops files"]');
+  const tell = (data, origin = 'https://api.example.test', source = frame().contentWindow) =>
+    fireEvent(window, new MessageEvent('message', { origin, source, data }));
+  const chromium = (brands) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: brands });
+
+  beforeEach(() => { localStorage.clear(); chromium({ brands: [] }); });
+  afterEach(() => { cleanup(); delete navigator.userAgentData; });
+
+  it('gets the map in the background, and tells the room how far it is', async () => {
+    signIn('u-guest');
+    const fetchMock = serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    expect(frame().getAttribute('src')).toBe('https://api.example.test/arcade/bo1/web/keep');
+    expect(frame().hidden).toBe(true);
+    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    tell({ type: 'bo1-keep-open' });
+    expect(sent).toHaveBeenCalledWith({ type: 'bo1-keep', token: 'bf.x', mode: 'mp', map: 'mp_nuked' }, 'https://api.example.test');
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 }, 'https://evil.example.test');
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 }, 'https://api.example.test', window);
+    tell({ type: 'bo1-kept', map: 'mp_villa', percent: 64 });
+    expect(screen.queryByText(/64%/)).toBeNull();
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 });
+    expect(await screen.findByText(/Getting Nuketown ready on this computer: 64%/)).toBeTruthy();
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }))).toBe(true));
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
+  });
+
+  it('shows the host who is still getting the map, and never blocks Play', async () => {
+    signIn('u-host');
+    serve(roomFor(true, 64));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Getting map 64%')).toBeTruthy();
+    expect(screen.getByText('Woods is still getting the map (64%). You can start now, and they join when it has loaded.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Multiplayer' }).disabled).toBe(false);
+  });
+
+  it('shows the host when a friend has the map', async () => {
+    signIn('u-host');
+    serve(roomFor(true, 100));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Map ready')).toBeTruthy();
+    expect(screen.queryByText(/still getting the map/)).toBeNull();
+  });
+
+  it.each([
+    ['a browser that keeps a separate store', () => { delete navigator.userAgentData; }, undefined],
+    ['a game page somewhere else', () => {}, META],
+  ])('downloads nothing for %s', async (_, prepare, meta) => {
+    prepare();
+    signIn('u-guest');
+    serve(roomFor(false, null), meta);
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Woods')).toBeTruthy();
+    await screen.findByText(/ready in your Cozy Fridge/i);
+    expect(frame()).toBeNull();
   });
 });

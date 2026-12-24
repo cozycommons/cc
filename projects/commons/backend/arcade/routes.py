@@ -25,7 +25,7 @@ from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
-from .origin import player_origin, public_origin, public_websocket_origin
+from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
 from .shares import (
     DEFAULT_TTL_HOURS,
     MAX_TTL_HOURS,
@@ -840,14 +840,6 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
         if shell_run:
             headers["X-Arcade-Run-Id"] = shell_run
     return Response(reply, media_type="text/xml", headers=headers)
-
-def frame_parents(request: Request) -> list[str]:
-    """Commons pages allowed to embed the frame and exchange messages with it."""
-    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
-    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
-    # On the API origin the frame is embedded by itself in legacy setups; the
-    # player origin is never its own parent.
-    return origins if player_origin() else [public_origin(request), *origins]
 
 def rooms_stream_url(request: Request) -> str:
     """The rooms byte stream on the frame's own host (wss, or ws on loopback)."""

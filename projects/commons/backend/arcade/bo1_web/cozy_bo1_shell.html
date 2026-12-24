@@ -1391,6 +1391,7 @@
       if (!form.reportValidity()) return;
 
       started = true;
+      if (navigator.locks) navigator.locks.request('cozy-bo1-playing', { mode: 'shared' }, function() { return new Promise(function() {}); }).catch(function() {});
       modeSelect.disabled = true;
       showBanner();
       fields.forEach(function(name) { saved[name] = form.elements[name].value.trim(); });

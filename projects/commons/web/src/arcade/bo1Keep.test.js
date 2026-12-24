@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PLAYING_LOCK, keepFiles } from '../../../backend/arcade/bo1_web/keep.mjs';
+import { KEEP_BYTES, PART_BYTES, knows, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
+
+const MB = PART_BYTES;
+const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
+const manifests = (small = 10) => ({
+  game: [
+    ...['default_mp.xex', 'code_post_gfx_mp.ff', 'ui_mp.ff', 'common_mp.ff', 'ui_viewer_mp.ff', 'mp_nuked.ff', 'mp_villa.ff'].map((p) => file(p, 2 * MB + small)),
+    file('images_low.pak', 2 * MB), file('images.pak', 5 * MB), file('snd.english.pak', MB), file('snd.all.pak', MB),
+    file('snd_dev.english.pak', 2048), file('snd_dev.all.pak', 2048),
+  ],
+  update: ['default_mp.xexp', 'patch_mp.ff', 'img_patch.pak', 'patch_ui_mp.ff'].map((p) => file(p, 500)),
+});
+
+function browser({ taken = false, quota = 11e9 } = {}) {
+  const kept = new Map();
+  const store = {
+    keys: async () => [...kept.keys()].map((url) => ({ url })),
+    put: async (url, reply) => { kept.set(url, reply); },
+    delete: async (url) => kept.delete(url),
+  };
+  vi.stubGlobal('caches', { open: async () => store });
+  vi.stubGlobal('navigator', {
+    storage: { estimate: async () => ({ quota, usage: 0 }) },
+    locks: { request: vi.fn(async (name, options, work) => work(taken ? null : { name })) },
+  });
+  return kept;
+}
+
+function server(lists = manifests(), spoil = (reply) => reply) {
+  const asked = [];
+  vi.stubGlobal('fetch', vi.fn(async (url, { headers }) => {
+    const [, area, path] = /\/arcade\/bo1\/fridge\/(\w+)\/(.+)$/.exec(url);
+    if (path === 'manifest.json') return new Response(JSON.stringify({ files: lists[area] }));
+    asked.push(`${area}/${path} ${headers.Range}`);
+    const { size, sha256 } = lists[area].find((f) => f.path === path);
+    const [start, end] = /(\d+)-(\d+)/.exec(headers.Range).slice(1).map(Number);
+    expect(end).toBeLessThan(size);
+    expect(headers['X-Cozy-Fridge-Token']).toBe('bf.x');
+    return spoil(new Response(new Uint8Array(end - start + 1), { status: 206, headers: { ETag: `W/"${sha256}"` } }));
+  }));
+  return asked;
+}
+
+const want = { token: 'bf.x', mode: 'mp', map: 'mp_nuked' };
+const signal = () => new AbortController().signal;
+
+describe('Black Ops files kept from the lobby', () => {
+  beforeEach(() => { browser(); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('names each part the way the game does, with a short last one', () => {
+    const parts = partsFor(manifests(), 'mp', 'mp_nuked').filter((p) => p.path === 'mp_nuked.ff');
+    expect(parts.map((p) => p.name)).toEqual([
+      'https://bo1-range-cache.local/sha-mp_nuked.ff/0-1048576',
+      'https://bo1-range-cache.local/sha-mp_nuked.ff/1048576-1048576',
+      'https://bo1-range-cache.local/sha-mp_nuked.ff/2097152-10',
+    ]);
+  });
+
+  it('knows Multiplayer maps only, and nothing when a file is missing', () => {
+    expect([knows('mp', 'mp_nuked'), knows('zm', 'zombie_theater'), knows('mp', '../x'), knows('mp', undefined)]).toEqual([true, false, false, false]);
+    expect(partsFor(manifests(), 'mp', 'mp_villa').some((p) => p.path === 'images.pak')).toBe(false);
+    expect(partsFor(manifests(), 'mp', 'mp_cairo')).toEqual([]);
+    expect(partsFor({ ...manifests(), update: [] }, 'mp', 'mp_nuked')).toEqual([]);
+  });
+
+  it('downloads every part once and says ready only after they are all there', async () => {
+    const kept = browser();
+    const asked = server();
+    const told = [];
+    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(true);
+    const parts = partsFor(manifests(), 'mp', 'mp_nuked');
+    expect([...kept.keys()].sort()).toEqual(parts.map((p) => p.name).sort());
+    expect(asked).toHaveLength(parts.length);
+    expect(told.at(-1)).toBe(100);
+    expect(told.slice(0, -1).every((p) => p < 100)).toBe(true);
+    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(true);
+    expect(asked).toHaveLength(parts.length);
+    expect(kept.get(parts[0].name).headers.get('X-Total-Size')).toBe(String(parts[0].total));
+  });
+
+  it('is not ready when the browser lost a part while the rest came in', async () => {
+    const kept = browser();
+    const [first] = partsFor(manifests(), 'mp', 'mp_nuked');
+    server(manifests(), (reply) => { kept.delete(first.name); return reply; });
+    const told = [];
+    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(false);
+    expect(told).not.toContain(100);
+  });
+
+  it.each([
+    ['another version', () => new Response(new Uint8Array(10), { status: 206, headers: { ETag: '"other"' } })],
+    ['a short part', (reply) => new Response(new Uint8Array(3), { status: 206, headers: reply.headers })],
+    ['a refused token', () => new Response('', { status: 401 })],
+  ])('keeps nothing from %s', async (_, spoil) => {
+    const kept = browser();
+    server(manifests(), spoil);
+    await expect(keepFiles(want, signal(), () => {})).rejects.toThrow();
+    expect(kept.size).toBe(0);
+  });
+
+  it('downloads nothing when the browser has no room for it', async () => {
+    browser({ quota: 1e6 });
+    const asked = server();
+    expect(await keepFiles(want, signal(), () => {})).toBe(false);
+    expect(asked).toEqual([]);
+  });
+
+  it('drops older versions first, then the oldest, and only as much as it must', () => {
+    const lists = { game: [file('images.pak', 3e9, 'now')], update: [] };
+    const part = (sha, i) => nameOf(sha, i * MB, MB);
+    const names = Array.from({ length: 1500 }, (_, i) => part('now', i));
+    names.splice(700, 0, part('before', 1), part('before', 2));
+    const needed = [{ name: part('now', 0), length: MB }];
+    const over = Math.ceil((names.length * MB - KEEP_BYTES) / MB);
+    const drop = partsToDrop(names, needed, lists);
+    expect(drop).toHaveLength(over);
+    expect(drop.slice(0, 3)).toEqual([part('before', 1), part('before', 2), part('now', 1)]);
+    expect(partsToDrop(names.slice(0, 100), needed, lists)).toEqual([]);
+  });
+
+  it.each([[true, 1600], [false, 1430]])('drops nothing while a game is open (%s)', async (taken, atLeast) => {
+    const kept = browser({ taken });
+    for (let i = 0; i < 1600; i += 1) kept.set(nameOf('old', i * MB, MB), new Response(''));
+    server();
+    await keepFiles(want, signal(), () => {});
+    const old = [...kept.keys()].filter((name) => name.includes('/old/')).length;
+    expect(navigator.locks.request).toHaveBeenCalledWith(PLAYING_LOCK, { ifAvailable: true }, expect.any(Function));
+    if (taken) expect(old).toBe(atLeast);
+    else expect(old).toBeLessThan(atLeast);
+  });
+});

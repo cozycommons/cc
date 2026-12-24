@@ -327,8 +327,8 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
 
     # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
     for asset in (
-        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
-        "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "parts.mjs",
+        "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
     ):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200
@@ -524,3 +524,13 @@ def test_ranges_and_everything_but_the_program_are_not_kept(monkeypatch, tmp_pat
     token = client.post("/arcade/bo1/fridge/token")
     ready = client.get("/arcade/bo1/fridge/status", headers={"X-Cozy-Fridge-Token": token.json()["token"]})
     assert {token.headers["cache-control"], ready.headers["cache-control"]} == {"private, no-store"}
+
+
+def test_bo1_file_page_is_framed_by_commons_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://commons.example.test")
+    reply = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, [], {})).get("/arcade/bo1/web/keep")
+    assert reply.status_code == 200
+    policy = dict(part.strip().split(" ", 1) for part in reply.headers["content-security-policy"].split(";"))
+    assert policy["frame-ancestors"].split()[-1] == "https://commons.example.test"
+    assert "*" not in policy["frame-ancestors"]
+    assert (policy["default-src"], policy["script-src"], policy["connect-src"]) == ("'none'", "'self'", "'self'")

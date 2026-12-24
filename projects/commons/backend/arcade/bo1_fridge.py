@@ -51,6 +51,7 @@ from .fridge_maps import (
     hot_cache_row,
     state_ttl_cache,
 )
+from .origin import frame_parents
 
 logger = logging.getLogger(__name__)
 
@@ -88,11 +89,12 @@ STORE_ERRORS = (httpx.HTTPError, APIError)
 
 BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
+BO1_WEB_KEEP = BO1_WEB_DIR / "keep.html"
 BO1_WEB_ASSETS: dict[str, Path] = {
     name: BO1_WEB_DIR / name
     for name in (
-        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
-        "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "parts.mjs",
+        "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
     )
 }
 BO1_WEB_HEADERS: dict[str, str] = {
@@ -436,6 +438,20 @@ def bo1_web_shell() -> Response:
     if not BO1_WEB_SHELL.is_file():
         return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
     return FileResponse(BO1_WEB_SHELL, media_type="text/html; charset=utf-8", headers=BO1_WEB_HEADERS)
+
+
+@web_router.get("/keep")
+def bo1_web_keep(request: Request) -> Response:
+    """The page the lobby embeds hidden, to put the game's files in the game's own browser store."""
+    policy = (
+        "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors " + " ".join(frame_parents(request))
+    )
+    return FileResponse(
+        BO1_WEB_KEEP,
+        media_type="text/html; charset=utf-8",
+        headers={**BO1_WEB_HEADERS, "Content-Security-Policy": policy},
+    )
 
 
 @web_router.get("/{asset}")

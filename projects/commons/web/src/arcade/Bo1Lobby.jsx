@@ -16,6 +16,7 @@ import {
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
+import { useBo1Files, useShareFiles } from './bo1Files.js';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -129,6 +130,14 @@ function loadSavedClientUrl() {
     return localStorage.getItem(CLIENT_URL_STORAGE_KEY) || '';
   } catch {
     return '';
+  }
+}
+
+function playsFrom(gameUrl, api) {
+  try {
+    return new URL(gameUrl, api).origin === new URL(api).origin;
+  } catch {
+    return false;
   }
 }
 
@@ -268,6 +277,26 @@ function ZombiesNote({ room }) {
   return <p>Everyone presses Play. The game starts when all {room.members.length} of you are in.</p>;
 }
 
+function MapFiles({ room, userId, percent }) {
+  const map = room.settings.map_label;
+  const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
+  return (
+    <>
+      {percent != null && (
+        <p>
+          {percent === 100 && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
+          {percent === 100
+            ? `${map} is ready on this computer.`
+            : `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it only takes longer to load.`}
+        </p>
+      )}
+      {room.is_host && behind.map((m) => (
+        <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
+      ))}
+    </>
+  );
+}
+
 function useBestRounds(request, session) {
   const [bestRounds, setBestRounds] = useState({});
   const load = useCallback(async () => {
@@ -395,6 +424,16 @@ export default function Bo1Lobby({
     poll();
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request, loseRoom]);
+
+  const me = room?.members.find((m) => m.user_id === session?.user.id);
+  const filesPercent = useBo1Files({
+    api,
+    enabled: fridgeReady && me && !me.connected && !launching && playsFrom(resolvedClientUrl(settings.mode), api),
+    token: room?.fridge?.token,
+    mode: settings.mode,
+    map: settings.map,
+  });
+  useShareFiles({ request, room, userId: session?.user.id, percent: filesPercent });
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -612,6 +651,7 @@ export default function Bo1Lobby({
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
+                {room && <MapFiles room={room} userId={session.user.id} percent={filesPercent} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>

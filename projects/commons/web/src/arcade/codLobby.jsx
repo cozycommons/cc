@@ -198,6 +198,9 @@ export function PartyPanel({
               <div className="halo-lobby-actions">
                 {m.is_host && <span className="halo-tag host">Host</span>}
                 {m.local_players > 1 && <span className="halo-tag">{m.local_players} on one screen</span>}
+                {m.files != null && !m.connected && (
+                  <span className={`halo-tag ${m.files === 100 ? 'ready' : ''}`}>{m.files === 100 ? 'Map ready' : `Getting map ${m.files}%`}</span>
+                )}
                 {m.connected != null && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
                 {onKick && room.is_host && !m.is_host && (
                   <>

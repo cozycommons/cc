@@ -38,17 +38,19 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   // The Arcade player frame, on the API until a separate player origin is configured.
   const origins = [api, ...(playerValue ? [new URL(serviceUrl(playerValue)).origin] : [])];
   const frames = origins.map((o) => o + '/arcade/frame');
+  // The hidden page that fills the game's own file store from a Black Ops room.
+  const generalFrames = [...frames, api + '/arcade/bo1/web/keep'];
   const arcadeFrames = [...frames, ...origins.map((o) => o + '/arcade/w/')];
   const websocket = supabase.replace(/^http/, 'ws');
   const upload = uploadValue ? new URL(serviceUrl(uploadValue)).origin : '';
   const fridgeContent = (fridgeContentValue ? new URL(serviceUrl(fridgeContentValue)).origin : api) + '/fridge/c/';
   const common = "default-src 'self'; script-src 'self'; script-src-attr 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'none'; worker-src 'none'; manifest-src 'self'";
-  const general = `${common.replace("frame-src 'none'", "frame-src " + frames.join(' '))}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font; connect-src 'self' ${new URL(api).origin} ${supabase}/auth/v1/ ${supabase}/rest/v1/ ${supabase}/storage/v1/ ${websocket}/realtime/v1/ https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/ ${upload}; img-src 'self' https: data: blob:; media-src 'self' blob: ${upload}`;
+  const general = `${common.replace("frame-src 'none'", "frame-src " + generalFrames.join(' '))}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font; connect-src 'self' ${new URL(api).origin} ${supabase}/auth/v1/ ${supabase}/rest/v1/ ${supabase}/storage/v1/ ${websocket}/realtime/v1/ https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/ ${upload}; img-src 'self' https: data: blob:; media-src 'self' blob: ${upload}`;
   const credentials = `${common}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/nodes ${api}/fridge/nodes/ ${api}/fridge/enrollments/ ${api}/fridge/settings ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com; media-src 'none'`;
   return {
     general,
     arcade: general
-      .replace("frame-src " + frames.join(' '), "frame-src " + arcadeFrames.join(' '))
+      .replace("frame-src " + generalFrames.join(' '), "frame-src " + arcadeFrames.join(' '))
       .replace("worker-src 'none'", "worker-src 'self'"),
     credentials,
     fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,

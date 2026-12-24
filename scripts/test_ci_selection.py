@@ -460,7 +460,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(small["backend_projects"], ["arcade"])
         self.assertEqual(small["backend_shards"], [1])
         self.assertEqual(small["frontend_projects"], [])
-        for name in ("bo1_web/progress.mjs", "game_web/cozy-cs-sens.mjs"):
+        for name in ("bo1_web/progress.mjs", "bo1_web/parts.mjs", "game_web/cozy-cs-sens.mjs"):
             game_page = ci.select([f"projects/commons/backend/arcade/{name}"], TEST_FILES)
             self.assertEqual((game_page["backend_projects"], game_page["frontend_projects"]), (["arcade"], ["arcade"]))
         many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
