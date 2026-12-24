@@ -1,0 +1,258 @@
+"""Shared room hub primitives and HMAC relay ticket signing for Arcade WebSocket lobbies."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from typing import Any, Callable
+
+from fastapi import HTTPException
+from fastapi.requests import HTTPConnection
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+
+from .store import Store
+
+HOST_GRACE_SECONDS = 180.0
+MEMBER_STALE_SECONDS = 180.0
+LOADING_GRACE_SECONDS = 900.0
+RELAY_TICKET_TTL_SECONDS = 6 * 3600
+
+ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
+
+
+def env_int(name: str, default: int, low: int, high: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return max(low, min(high, int(raw)))
+    except ValueError:
+        return default
+
+
+def room_store(conn: HTTPConnection) -> Store:
+    return Store(conn.app.state.mcp_supabase)
+
+
+async def display_name(state: Store, user_id: str, fallback: str = "Trooper") -> str:
+    return (await run_in_threadpool(state.display_name, user_id)) or fallback
+
+
+def checked_code(code: str, label: str = "Battlefront") -> str:
+    if not ROOM_CODE_RE.fullmatch(code):
+        raise HTTPException(404, f"{label} room not found or closed.")
+    return code
+
+
+class RelayTicketSigner:
+    """Domain-separated HMAC-SHA256 signer for short-lived room relay tickets."""
+
+    def __init__(self, *, prefix: str, key_domain: str, ttl_seconds: int = RELAY_TICKET_TTL_SECONDS):
+        self.prefix = prefix
+        self.key_domain = key_domain
+        self.ttl_seconds = ttl_seconds
+        self.pattern = re.compile(rf"^{re.escape(prefix)}[A-Za-z0-9_-]{{16,400}}\.[A-Za-z0-9_-]{{22}}$")
+        self._fallback_key = secrets.token_bytes(32)
+
+    def _key(self) -> bytes:
+        material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
+        if material:
+            return hashlib.sha256(f"{self.key_domain}:{material}".encode("utf-8")).digest()
+        return self._fallback_key
+
+    def _sign(self, payload: str) -> str:
+        digest = hmac.new(self._key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
+        return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+    def issue(self, code: str, user_id: str, *, ttl_seconds: int | None = None) -> dict[str, Any]:
+        if not ROOM_CODE_RE.fullmatch(code):
+            raise ValueError("Invalid room code")
+        ttl = self.ttl_seconds if ttl_seconds is None else ttl_seconds
+        exp = int(time.time()) + max(60, int(ttl))
+        raw = json.dumps({"r": code, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
+        payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        return {"ticket": f"{self.prefix}{payload}.{self._sign(payload)}", "expires_at": exp}
+
+    def verify(self, ticket: Any) -> dict[str, Any] | None:
+        if not isinstance(ticket, str) or not self.pattern.fullmatch(ticket):
+            return None
+        payload, _, sig = ticket.removeprefix(self.prefix).partition(".")
+        if not hmac.compare_digest(sig, self._sign(payload)):
+            return None
+        try:
+            claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not isinstance(claims, dict):
+            return None
+        code, user_id, exp = claims.get("r"), claims.get("u"), claims.get("e")
+        if (
+            not isinstance(code, str) or not ROOM_CODE_RE.fullmatch(code)
+            or not isinstance(user_id, str) or not user_id
+            or not isinstance(exp, int) or isinstance(exp, bool) or exp < int(time.time())
+        ):
+            return None
+        return {"room": code, "user_id": user_id, "expires_at": exp}
+
+
+class ReadyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ready: bool
+
+
+class KickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: str = Field(min_length=1, max_length=64)
+    ban: bool = False
+
+
+class BaseRoomHub:
+    """Shared sweep, member ready/launch, kick/ban, leave, and close logic for relay-backed room hubs."""
+
+    label = "Arcade"
+
+    def __init__(
+        self,
+        *,
+        max_rooms: int,
+        host_grace_s: float = HOST_GRACE_SECONDS,
+        member_stale_s: float = MEMBER_STALE_SECONDS,
+        room_idle_ttl_s: float | None = None,
+        clock: Callable[[], float] = time.time,
+    ):
+        self.max_rooms = max_rooms
+        self.host_grace_s = host_grace_s
+        self.member_stale_s = member_stale_s
+        self.room_idle_ttl_s = room_idle_ttl_s
+        self.clock = clock
+        self.rooms: dict[str, Any] = {}
+        self.relay: Any = None
+
+    @staticmethod
+    def _present(member: Any, now: float, grace: float) -> bool:
+        return member.relay_connected or member.loading_until > now or member.last_seen_at >= now - grace
+
+    @staticmethod
+    def _touch(room: Any, now: float) -> None:
+        if hasattr(room, "touched_at"):
+            room.touched_at = now
+
+    def _relay_member_key(self, member: Any) -> Any:
+        return member.user_id
+
+    def serialize(self, room: Any, *, viewer_user_id: str | None = None) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def sweep(self) -> None:
+        now = self.clock()
+        for code in list(self.rooms):
+            room = self.rooms[code]
+            host = room.members.get(room.host_user_id)
+            if host is None or not self._present(host, now, self.host_grace_s):
+                self._close(room, "host_left")
+                continue
+            if self.room_idle_ttl_s is not None and hasattr(room, "touched_at"):
+                connected = any(m.relay_connected for m in room.members.values())
+                if not connected and room.touched_at < now - self.room_idle_ttl_s:
+                    self._close(room, "expired")
+                    continue
+            for member in list(room.members.values()):
+                if member.user_id != room.host_user_id and not self._present(member, now, self.member_stale_s):
+                    self._remove(room, member, "timeout")
+
+    def _room(self, code: str) -> Any:
+        self.sweep()
+        room = self.rooms.get(code)
+        if room is None:
+            raise HTTPException(404, f"{self.label} room not found or closed.")
+        return room
+
+    def _hosted_room(self, code: str, user_id: str) -> Any:
+        room = self._room(code)
+        if room.host_user_id != user_id:
+            raise HTTPException(403, "Only the room host can do that.")
+        return room
+
+    def _require_member(self, room: Any, user_id: str) -> Any:
+        member = room.members.get(user_id)
+        if member is None:
+            raise HTTPException(403, "Join the room first.")
+        return member
+
+    def _check_create_capacity(self, user_id: str) -> None:
+        self.sweep()
+        if any(room.host_user_id == user_id for room in self.rooms.values()):
+            raise HTTPException(409, f"You already host a {self.label} room. Close it first.")
+        if len(self.rooms) >= self.max_rooms:
+            raise HTTPException(429, f"All {self.label} rooms are busy right now. Try again soon.")
+
+    def _allocate_code(self, prefix: str) -> str:
+        code = f"{prefix}-{secrets.token_hex(3)}"
+        while code in self.rooms:
+            code = f"{prefix}-{secrets.token_hex(3)}"
+        return code
+
+    def set_ready(self, code: str, *, user_id: str, ready: bool) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        now = self.clock()
+        member.ready = ready
+        member.last_seen_at = now
+        self._touch(room, now)
+        return self.serialize(room, viewer_user_id=user_id)
+
+    def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        now = self.clock()
+        member.loading_until = now + LOADING_GRACE_SECONDS
+        self._touch(room, now)
+        return self.serialize(room, viewer_user_id=user_id)
+
+    def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
+        room = self._hosted_room(code, user_id)
+        if target_user_id == user_id:
+            raise HTTPException(400, "The host cannot remove themselves. Close the room instead.")
+        target = room.members.get(target_user_id)
+        if target is None:
+            raise HTTPException(404, "That player is not in this room.")
+        if ban:
+            room.banned.add(target_user_id)
+        self._remove(room, target, "banned" if ban else "kicked")
+        self._touch(room, self.clock())
+        return self.serialize(room, viewer_user_id=user_id)
+
+    def leave(self, code: str, *, user_id: str) -> dict[str, Any]:
+        self.sweep()
+        room = self.rooms.get(code)
+        if room is None:
+            return {"left": True, "closed": True}
+        if room.host_user_id == user_id:
+            self._close(room, "host_left")
+            return {"left": True, "closed": True}
+        member = room.members.get(user_id)
+        if member is not None:
+            self._remove(room, member, "left")
+            self._touch(room, self.clock())
+        return {"left": True, "closed": False}
+
+    def close(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._hosted_room(code, user_id)
+        self._close(room, "closed_by_host")
+        return {"closed": True}
+
+    def _remove(self, room: Any, member: Any, reason: str) -> None:
+        room.members.pop(member.user_id, None)
+        if self.relay is not None:
+            self.relay.member_removed(room.code, self._relay_member_key(member), reason)
+
+    def _close(self, room: Any, reason: str) -> None:
+        self.rooms.pop(room.code, None)
+        if self.relay is not None:
+            self.relay.room_closed(room.code, reason)

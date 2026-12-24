@@ -1042,7 +1042,6 @@ def revoke_web_share(
 
 _SAFE_SHARE_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"}
 _SAFE_TICKET_CHARS = {c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."}
-_EPHEMERAL_MAP_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _HALO_CORE_MAPS = frozenset({"ui.map", "loading.tga"})
 _HALO_MP_MAPS = frozenset({
     "beavercreek.map", "bloodgulch.map", "boardingaction.map", "carousel.map",
@@ -1053,36 +1052,6 @@ _HALO_CAMPAIGN_MAPS = frozenset({
     "a10.map", "a30.map", "a50.map", "b30.map", "b40.map",
     "c10.map", "c20.map", "c40.map", "d20.map", "d40.map",
 })
-
-
-def _ephemeral_maps_dir(game_id: str) -> Path | None:
-    """Resolve the unbacked-up ephemeral VPS maps folder for a validated game_id, if staged."""
-    if not controls.GAME_ID.match(game_id):
-        return None
-    base = Path(os.environ.get("ARCADE_EPHEMERAL_DATA_DIR", "/tmp/cozy-arcade-ephemeral")).resolve()
-    maps_dir = (base / game_id / "maps").resolve()
-    if not maps_dir.is_relative_to(base) or not maps_dir.is_dir():
-        return None
-    return maps_dir
-
-
-def _ephemeral_map_files(game_id: str) -> dict[str, Path]:
-    """Enumerate safe, non-symlink .map / loading.tga files in the ephemeral VPS directory."""
-    maps_dir = _ephemeral_maps_dir(game_id)
-    if maps_dir is None:
-        return {}
-    found: dict[str, Path] = {}
-    for entry in sorted(maps_dir.iterdir(), key=lambda p: p.name.lower()):
-        if entry.is_symlink() or not entry.is_file():
-            continue
-        name = entry.name
-        if not _EPHEMERAL_MAP_RE.fullmatch(name):
-            continue
-        lower = name.lower()
-        if not (lower.endswith(".map") or lower == "loading.tga"):
-            continue
-        found[name] = entry
-    return found
 
 
 def _classify_map(name: str, game_id: str | None = None) -> str:

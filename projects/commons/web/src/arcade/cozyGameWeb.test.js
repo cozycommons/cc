@@ -6,6 +6,7 @@ import {
   createDrsController,
   createQuality,
   detectGpuTier,
+  detectWebGlRenderer,
   observePhysicalSize,
   readQuality,
 } from '../../../backend/arcade/game_web/cozy-quality.mjs';
@@ -44,14 +45,59 @@ afterEach(() => {
   delete globalThis.__cozyPerf;
 });
 
-it('detects laptop/iGPU as performance, Safari Apple GPU as balanced, and RTX 4090 as high', () => {
+it('detects laptop/iGPU as performance, Safari Apple GPU as balanced, and RTX 4090 / desktop architectures accurately', () => {
   expect(detectGpuTier({ renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)', dpr: 2 })).toBe('high');
   expect(detectGpuTier({ renderer: 'Apple M3 Max', dpr: 2 })).toBe('high');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 2070 SUPER', dpr: 1 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple GPU', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'Apple GPU', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple M2', dpr: 2 })).toBe('performance');
+  expect(detectGpuTier({ renderer: 'Apple M2', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'Intel(R) Iris(R) Xe Graphics', dpr: 1 })).toBe('performance');
+  expect(detectGpuTier({ renderer: 'AMD Radeon(TM) Graphics', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 4090', mobile: true, dpr: 3 })).toBe('performance');
+
+  // Blank WebGPU adapter.info.description with NVIDIA/AMD architecture fields or vendor-only hints
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'ada-lovelace', description: '', dpr: 2 })).toBe('high');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'lovelace', description: '', dpr: 2 })).toBe('high');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'ada', description: '', dpr: 2 })).toBe('high');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'blackwell', description: '', dpr: 2 })).toBe('high');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'hopper', description: '', dpr: 2 })).toBe('high');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'ampere', description: '', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'nvidia', architecture: 'turing', description: '', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'amd', architecture: 'rdna-3', description: '', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'amd', architecture: 'navi', description: '', dpr: 2 })).toBe('balanced');
+
+  // Unknown discrete NVIDIA / AMD / Radeon desktop GPUs must NEVER downgrade to performance just because dpr >= 2
+  expect(detectGpuTier({ renderer: 'nvidia', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'amd', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'radeon', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 4060', architecture: 'ada-lovelace', dpr: 2 })).toBe('balanced');
+});
+
+it('detectWebGlRenderer prefers UNMASKED_RENDERER_WEBGL and cleans up temporary contexts', () => {
+  const loseContext = vi.fn();
+  const mockGl = {
+    RENDERER: 0x1f01,
+    getExtension: vi.fn((name) => {
+      if (name === 'WEBGL_debug_renderer_info') return { UNMASKED_RENDERER_WEBGL: 0x9246 };
+      if (name === 'WEBGL_lose_context') return { loseContext };
+      return null;
+    }),
+    getParameter: vi.fn((param) => (param === 0x9246 ? 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)' : 'WebKit WebGL')),
+  };
+  const mockDoc = { createElement: () => ({ getContext: () => mockGl }) };
+  expect(detectWebGlRenderer({ doc: mockDoc })).toBe('ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)');
+  expect(loseContext).toHaveBeenCalledTimes(1);
+
+  // Fallback to masked RENDERER when debug extension is unavailable
+  const maskedGl = {
+    RENDERER: 0x1f01,
+    getExtension: () => null,
+    getParameter: (param) => (param === 0x1f01 ? 'Apple GPU' : ''),
+  };
+  expect(detectWebGlRenderer({ canvas: { getContext: () => maskedGl } })).toBe('Apple GPU');
 });
 
 it('computes downscaled sharpened sizes on Retina laptops and full 4K on RTX 4090 TVs', () => {
@@ -105,6 +151,23 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
   for (let i = 0; i < 12; i += 1) drs.sample(25);
   expect(drs.scale).toBe(0.9);
   expect(drs.upFrames).toBe(beforeBackoff * 2);
+  expect(drs.ceiling).toBe(1.0);
+
+  // Second probe into 1.0 that fails caps ceiling at 0.9 so DRS stops probing upward until reset()
+  for (let i = 0; i < 60 && drs.scale < 1.0; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
+  for (let i = 0; i < 12; i += 1) drs.sample(25);
+  expect(drs.scale).toBe(0.9);
+  expect(drs.ceiling).toBe(0.9);
+  for (let i = 0; i < 500; i += 1) {
+    const res = drs.sample(16.67);
+    expect(res.scale).toBe(0.9);
+  }
+  // reset() clears the learned ceiling cap
+  drs.reset(0.9);
+  expect(drs.ceiling).toBe(1.0);
+  for (let i = 0; i < 40 && drs.scale < 1.0; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
 
   // observePhysicalSize uses devicePixelContentBoxSize and falls back cleanly on Safari
   const sizes = [];
@@ -184,15 +247,71 @@ it('caches unsupported unadjustedMovement for Safari, tracks Esc cooldown, filte
   plLegacy.destroy();
 });
 
-it('implements the full window.__cozyPerf contract with O(1) ring buffer and null for unmeasured metrics', () => {
-  const perf = createCozyPerf('mw2', { source: 'engine' });
+it('deduplicates concurrent pointer lock requests and falls back ONLY on NotSupportedError', async () => {
+  const doc = makeFakeDoc();
+  let resolveLock;
+  const canvas = {
+    requestPointerLock: vi.fn(() => new Promise((resolve) => {
+      resolveLock = () => {
+        doc.pointerLockElement = canvas;
+        doc.emit('pointerlockchange');
+        resolve();
+      };
+    })),
+  };
+  const pl = createPointerLock(canvas, { doc });
+  const p1 = pl.request();
+  const p2 = pl.request();
+  expect(p1).toBe(p2);
+  expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1);
+  resolveLock();
+  expect(await Promise.all([p1, p2])).toEqual([true, true]);
+  pl.release();
+  pl.destroy();
+
+  // Browser/user refusal (SecurityError) must NOT fall back to plain requestPointerLock()
+  const onError = vi.fn();
+  const secErr = new Error('User exited lock too recently');
+  secErr.name = 'SecurityError';
+  const refusedCanvas = {
+    requestPointerLock: vi.fn(() => Promise.reject(secErr)),
+  };
+  const plRefused = createPointerLock(refusedCanvas, { doc, onError });
+  expect(await plRefused.request()).toBe(false);
+  expect(refusedCanvas.requestPointerLock).toHaveBeenCalledTimes(1);
+  expect(plRefused.unadjustedSupported).toBe(true);
+  expect(onError).toHaveBeenCalledWith(secErr);
+  plRefused.destroy();
+
+  // pointerlockerror event refusal must also NOT retry with plain requestPointerLock()
+  const errEventCanvas = {
+    requestPointerLock: vi.fn(() => {
+      setTimeout(() => doc.emit('pointerlockerror', { type: 'pointerlockerror' }), 1);
+      return undefined;
+    }),
+  };
+  const plErrEvent = createPointerLock(errEventCanvas, { doc, eventWaitMs: 200 });
+  expect(await plErrEvent.request()).toBe(false);
+  expect(errEventCanvas.requestPointerLock).toHaveBeenCalledTimes(1);
+  expect(plErrEvent.unadjustedSupported).toBe(true);
+  plErrEvent.destroy();
+});
+
+it('implements the full window.__cozyPerf contract with O(1) ring buffer, work metrics, and frames reset', () => {
+  const perf = createCozyPerf('mw2', { source: 'engine', map: 'mp_dome', engine: 'iw4l' });
   expect(globalThis.__cozyPerf).toBe(perf);
 
   const empty = perf.snapshot();
+  expect(empty.map).toBe('mp_dome');
+  expect(empty.engine).toBe('iw4l');
   expect(empty.coldBytes).toBeNull();
   expect(empty.fetchedPaks).toBeNull();
   expect(empty.wasmFetchMs).toBeNull();
   expect(empty.windowMs).toBeNull();
+  expect(empty.avgMs).toBeNull();
+  expect(empty.onePctLowMs).toBeNull();
+  expect(empty.workP50Ms).toBeNull();
+  expect(empty.workP99Ms).toBeNull();
   expect(empty.p95Ms).toBeNull();
   expect(empty.p99Ms).toBeNull();
   expect(empty.onePctLowFps).toBeNull();
@@ -201,6 +320,11 @@ it('implements the full window.__cozyPerf contract with O(1) ring buffer and nul
   expect(empty.hitchesOver33).toBeNull();
   expect(empty.hitchesOver50).toBeNull();
   expect(empty.freezesOver100).toBeNull();
+
+  perf.map = 'mp_rust';
+  perf.engine = 'opence';
+  expect(perf.map).toBe('mp_rust');
+  expect(perf.engine).toBe('opence');
 
   perf.mark('bootMs', 120.4);
   perf.mark('wasmFetchMs', 42.1);
@@ -213,14 +337,20 @@ it('implements the full window.__cozyPerf contract with O(1) ring buffer and nul
 
   for (let i = 0; i < 79; i += 1) perf.recordFrame(10);
   perf.recordFrame(120);
+  for (let i = 0; i < 99; i += 1) perf.recordWork(3.5);
+  perf.recordWork(14.2);
   const snap = perf.snapshot();
   expect(snap.windowFrames).toBe(100);
   expect(snap.windowMs).toBe(1110);
+  expect(snap.avgMs).toBe(11.1);
   expect(snap.p50Ms).toBe(10);
   expect(snap.p95Ms).toBe(10);
   expect(snap.p99Ms).toBe(120);
+  expect(snap.onePctLowMs).toBe(120);
   expect(snap.onePctLowFps).toBe(8.3);
   expect(snap.pointOnePctLowFps).toBeNull();
+  expect(snap.workP50Ms).toBe(3.5);
+  expect(snap.workP99Ms).toBe(14.2);
   expect(snap.hitchesOver16).toBe(1);
   expect(snap.hitchesOver33).toBe(1);
   expect(snap.hitchesOver50).toBe(1);
@@ -231,8 +361,12 @@ it('implements the full window.__cozyPerf contract with O(1) ring buffer and nul
 
   expect(perf.resetWindow()).toBe(true);
   expect(perf.snapshot().windowFrames).toBe(0);
+  expect(perf.snapshot().avgMs).toBeNull();
+  expect(perf.snapshot().onePctLowMs).toBeNull();
+  expect(perf.snapshot().workP50Ms).toBeNull();
+  expect(perf.snapshot().workP99Ms).toBeNull();
   expect(perf.snapshot().hitchesOver16).toBeNull();
-  expect(perf.frames).toBe(1000);
+  expect(perf.frames).toBe(0);
 
   const small = createCozyPerf('mw2', { maxSamples: 100, install: false });
   small.recordFrame(150);
