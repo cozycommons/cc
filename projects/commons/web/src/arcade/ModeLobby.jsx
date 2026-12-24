@@ -5,7 +5,7 @@ import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import RecipesShelf from './RecipesShelf';
-import {GAME_INFO, MODES, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, seriesOf} from './games';
+import {GAME_INFO, MODES, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
@@ -104,7 +104,7 @@ function SeriesPicker({title, games, currentId, onPlay, launching, ready}) {
               <span>{tag}</span>
             </div>
             <div className="portal-series-actions">
-              <button type="button" className="portal-series-play" disabled={launching || !ready}
+              <button type="button" className="portal-series-play" aria-label={'Play ' + shortTitle} disabled={launching || !ready}
                 onClick={() => onPlay(entry.id)}>
                 <Play size={13} aria-hidden="true" />Play
               </button>
@@ -129,7 +129,7 @@ export default function ModeLobby({
     ...games.filter(game => isXbox(game)),
   ];
   const series = seriesOf(detail.id);
-  const inSeries = series ? series.games.map(id => catalog.find(game => game.id === id)).filter(Boolean) : [];
+  const inSeries = series ? gamesIn(series, catalog) : [];
   const classic = isClassic(detail);
   const info = GAME_INFO[detail.id];
   const inRstris = hub && (detail === hub || MODES[detail.id]);
@@ -139,6 +139,7 @@ export default function ModeLobby({
     <nav className="portal-crumb" aria-label="Breadcrumb">
       <LayoutGrid size={15} /><Link to="/arcade">All games</Link>
       {inRstris && detail !== hub && <><ChevronRight size={14} /><Link to={gameLink(hub.id)}>{hub.title}</Link></>}
+      {inSeries.length > 1 && <><ChevronRight size={14} /><Link to={gameLink(series.id)}>{series.title}</Link></>}
       <ChevronRight size={14} /><Link to={gameLink(detail.id)} aria-current="page">{detail.title}</Link>
     </nav>
     <div className="portal-columns">

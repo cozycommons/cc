@@ -35,6 +35,7 @@
     "build:check": "npm run build && node scripts/check-bundle-size.js",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:arcade-pages": "node e2e/arcade-pages.mjs",
     "lint": "eslint . && node scripts/check-design-system.mjs",
     "build:chat": "vite build --config vite.chat.config.js",
     "build:mcp-app": "vite build --config vite.mcp-app.config.js"
