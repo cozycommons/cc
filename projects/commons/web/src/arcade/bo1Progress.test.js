@@ -110,6 +110,8 @@ describe('Black Ops saved progress', () => {
     bytes = equip(equip(bytes, 0, 'face', 11), 0, 'primary_tag', 1);
     expect([stat(bytes, 'class1.face'), stat(bytes, 'face11.owned'), stat(bytes, 'class1.tag'), stat(bytes, 'mp5k.tag'), stat(bytes, 'points')]).toEqual([11, 1, 1, 1, 1250]);
     expect(() => equip(load({ points: 249 }), 0, 'primary_camo', 3)).toThrow('Red is locked: 250 points.');
+    expect(pick(optionsFor(load({ points: 60000 }), 0, 'primary_camo'), 'Gold')).toMatchObject({ state: 'locked', note: 'Prestige 14' });
+    expect(pick(optionsFor(load({ points: 60000, prestige: 14 }), 0, 'primary_camo'), 'Gold')).toMatchObject({ state: 'buy', cost: 50000 });
     expect(pick(optionsFor(before, 0, 'face'), 'Black Widow')).toMatchObject({ state: 'locked', note: 'Buy 4 more first' });
   });
 

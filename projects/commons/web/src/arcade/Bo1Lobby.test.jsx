@@ -411,6 +411,22 @@ describe('Bo1Lobby', () => {
     fireEvent.click(screen.getByText('Buy and equip'));
   }
 
+  it('sells a camo below its old level and charges once for a double click', async () => {
+    signIn('u-host');
+    const saves = stubSavedGame();
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+    fireEvent.click(await screen.findByText('Camo'));
+    fireEvent.click(await screen.findByText('Tiger'));
+    const buy = screen.getByText('Buy and equip');
+    fireEvent.click(buy);
+    fireEvent.click(buy);
+    expect(await screen.findByText('59,750 points')).toBeTruthy();
+    expect(screen.getByText('Camo', { selector: '.cod-slot span' }).nextSibling.textContent).toBe('Tiger');
+    expect(saves).toHaveLength(1);
+    expect(stat(readProgress(saves[0].files), 'points')).toBe(59750);
+  });
+
   it('shows the rank, and buys a gun into a class on the page', async () => {
     signIn('u-host');
     const saves = stubSavedGame();

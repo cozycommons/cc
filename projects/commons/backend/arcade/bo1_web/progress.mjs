@@ -150,13 +150,21 @@ const ATTACHMENT_FLAGS = [
   'reflex', 'rf', 'saddle', 'silencer', 'snub', 'speed', 'upgradesight', 'vzoom',
 ];
 
+const COLORS = {
+  Clear: '#ffffff', White: '#ffffff', Red: '#ff0000', Green: '#00ff00', Blue: '#0000ff', Pink: '#ff00ff', 'Light Blue': '#00ffff', Yellow: '#ffff00',
+  Orange: '#ff4b00', Black: '#000000', Slate: '#263b4f',
+};
 // Prices are the game's own. Its level needs for looks are left out on purpose: enough points buys them at any level.
 const look = (first, cost, labels) => labels.map((label, i) => ({ id: i + 1, flag: first + i, label, cost }));
+const tint = (item) => ({ ...item, color: COLORS[item.label] });
 const LOOKS = {
-  camo: look(1, 250, [
-    'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
-  ]),
-  lens: look(17, 500, ['Red', 'Blue', 'Green', 'Orange', 'Yellow']),
+  camo: [
+    ...look(1, 250, [
+      'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
+    ]),
+    { id: 15, flag: 15, label: 'Gold', cost: 50000, prestige: 14 },
+  ],
+  lens: look(17, 500, ['Red', 'Blue', 'Green', 'Orange', 'Yellow']).map(tint),
   reticle: look(23, 500, [
     'Split Circle', 'Lines and Dots', 'Rings', 'Smiley', 'Arrows 1', 'Arrows 2', 'Arrows 3', 'Bones', 'Burst', 'Circles 1', 'Circles 2',
     'Circles 3', 'Circles 4', 'Circles and Lines 1', 'Circles and Lines 2', 'Circles and Lines 3', 'Circles and Triangles 1',
@@ -164,7 +172,7 @@ const LOOKS = {
     'Skull', 'Square 1', 'Square 2', 'Squares and Cross', 'Star', 'Three Dots', 'Treyarch', 'Triangle 1', 'Triangle 2', 'X 1', 'X 2',
     'Yin Yang',
   ]),
-  reticle_color: look(66, 250, ['Green', 'Blue', 'Pink', 'Light Blue', 'Yellow', 'Orange']),
+  reticle_color: look(66, 250, ['Green', 'Blue', 'Pink', 'Light Blue', 'Yellow', 'Orange']).map(tint),
   tag: look(62, 1000, ['On the gun']),
   emblem: look(63, 1000, ['On the gun']),
 };
@@ -177,7 +185,7 @@ const FACES = [
     'Banshee', 'Dutch', 'Ranger', 'Smoke'].map((label) => [label, 0]),
   ['Black Widow', 4], ['Death', 8], ['Reaper', 12], ['Jester', 16],
 ].map(([label, after], i) => ({ id: i + 1, label, cost: 500, after }));
-const FACE_COLORS = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, label: `Color ${i + 2}`, cost: 100 }));
+const FACE_COLORS = ['Red', 'Green', 'Blue', 'Yellow', 'Pink', 'Light Blue', 'Black', 'Slate'].map((label, i) => tint({ id: i + 1, label, cost: 100 }));
 const gear = (rows) => rows.map(([id, label, cost]) => ({ id, label, cost, level: CLASS_LEVEL }));
 const GEAR = {
   lethal: gear([[63, 'Frag', 0], [64, 'Semtex', 2000], [65, 'Tomahawk', 2000]]),
@@ -383,9 +391,12 @@ function attachmentOptions(bytes, index, side) {
 const lookBit = (bytes, index, flag) => weaponBit(field(bytes, index, 'primary')) + WEAPON_LOOKS + flag;
 
 function lookOptions(bytes, index, kind) {
-  return [{ id: 0, label: PLAIN[kind] || 'None', ...owned }, ...LOOKS[kind].map((item) => ({
-    ...item, ...(get(bytes, lookBit(bytes, index, item.flag), 1) ? owned : forSale(bytes, item.cost)),
-  }))];
+  const plain = { id: 0, label: PLAIN[kind] || 'None', ...owned };
+  const { prestige } = rankOf(bytes);
+  return [COLORS[plain.label] ? tint(plain) : plain, ...LOOKS[kind].map((item) => {
+    if (get(bytes, lookBit(bytes, index, item.flag), 1)) return { ...item, ...owned };
+    return { ...item, ...(prestige < (item.prestige || 0) ? locked(`Prestige ${item.prestige}`) : forSale(bytes, item.cost)) };
+  })];
 }
 
 function faceOptions(bytes) {
@@ -397,7 +408,7 @@ function faceOptions(bytes) {
   })];
 }
 
-const faceColorOptions = (bytes) => [{ id: 0, label: 'Color 1', ...owned }, ...FACE_COLORS.map((item) => ({
+const faceColorOptions = (bytes) => [tint({ id: 0, label: 'White', ...owned }), ...FACE_COLORS.map((item) => ({
   ...item, ...(get(bytes, itemBit(FACE_COLOR + item.id) + OWNED, 1) ? owned : forSale(bytes, item.cost)),
 }))];
 

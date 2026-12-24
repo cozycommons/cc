@@ -26,6 +26,7 @@ function Options({ options, disabled, onPick }) {
             onPressedChange={() => onPick(option)}
           >
             <span>
+              {option.color && <i className="cod-swatch" style={{ background: option.color }} aria-hidden="true" />}
               {option.label}
               <small>{option.kills ? `${option.kills} kills · ` : ''}{option.selected ? 'Equipped' : option.note}</small>
             </span>
