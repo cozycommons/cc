@@ -13,6 +13,7 @@ import {
 import { createPointerLock } from '../../../backend/arcade/game_web/cozy-pointer-lock.mjs';
 import { createCozyPerf } from '../../../backend/arcade/game_web/cozy-perf.mjs';
 import { createFrameDrops } from '../../../backend/arcade/game_web/cozy-frame-drops.mjs';
+import { browserName, createPerfReports, graphicsCard } from '../../../backend/arcade/game_web/cozy-perf-report.mjs';
 
 function storage() {
   const items = new Map();
@@ -489,4 +490,60 @@ it('says null, never 0, for what was not measured, and counts a match longer tha
   expect(moment.frames).toHaveLength(33);
   expect(summary()).toMatchObject({ frames: 20003, worstMs: 1500, over100: 1, onePctLowFps: 57.3 });
   expect(causes()).toEqual([{ cause: 'unknown', frames: 1, lostMs: 1490, startLostMs: 0 }]);
+});
+
+function reports(replies = []) {
+  const sent = [];
+  const request = async (url, options) => {
+    sent.push({ url, ...options, body: JSON.parse(options.body) });
+    const reply = replies.shift();
+    if (reply instanceof Error) throw reply;
+    return { ok: reply ?? true };
+  };
+  return { sent, reports: createPerfReports({ game: 'mw2', token: 'wp.x', url: 'https://play.test/w/t/performance', request }) };
+}
+
+it('sends a match one trimmed performance report, and a later one in its place', async () => {
+  const { sent, reports: perf } = reports();
+  const frames = Array.from({ length: 41 }, (_, i) => [i, null]);
+  const moments = Array.from({ length: 20 }, (_, i) => ({ ms: 90 - i, cause: 'unknown', slowFrame: i ? 30 : 0, frames }));
+  expect(await perf.send({ summary: { frames: 10 }, moments, errors: ['a', 'b', 'c', 'd', 'e', 'f'.repeat(900)] }, 'closed')).toBe(true);
+  expect(await perf.send({ summary: { frames: 10 }, moments, errors: ['a', 'b', 'c', 'd', 'e', 'f'.repeat(900)] }, 'closed')).toBe(false);
+  expect(await perf.send({ summary: { frames: 20 } })).toBe(true);
+  perf.next();
+  expect(await perf.send({ summary: { frames: 20 } })).toBe(true);
+  const [first, second, third] = sent;
+  expect(first).toMatchObject({ method: 'PUT', keepalive: true, headers: { 'x-profile-token': 'wp.x' } });
+  expect(first.body).toMatchObject({ game: 'mw2', ended: 'closed' });
+  expect(first.body.moments.map(({ slowFrame, frames: kept }) => [slowFrame, kept.map(([at]) => at)]))
+    .toEqual([[0, [0, 1]], ...Array(4).fill([2, [28, 29, 30, 31]])]);
+  expect(first.body.errors.map((text) => text.length)).toEqual([1, 1, 1, 1, 300]);
+  expect(second.url).toBe(first.url);
+  expect(third.url).not.toBe(first.url);
+});
+
+it('names the graphics card in letters the server takes', () => {
+  expect(graphicsCard(() => 'ANGLE (NVIDIA, NVIDIA GeForce RTX™ 4090 Direct3D11)')).toBe('ANGLE (NVIDIA, NVIDIA GeForce RTX  4090 Direct3D11)');
+});
+
+it('never lets a performance report fail loudly or grow large', async () => {
+  const { sent, reports: perf } = reports([new Error('offline'), false]);
+  expect(await perf.send({ summary: { frames: 1 } })).toBe(false);
+  expect(await perf.send({ summary: { frames: 2 } })).toBe(false);
+  const wide = [{ ms: 1, slowFrame: 0, frames: [Array(2000).fill(1.25)] }];
+  expect(await perf.send({ summary: { frames: 3 }, moments: [...wide, ...wide, ...wide] })).toBe(true);
+  expect(sent[2].body.moments).toHaveLength(1);
+  expect(await perf.send({ notes: 'x'.repeat(20000) })).toBe(false);
+  expect(sent).toHaveLength(3);
+  expect(await createPerfReports({ game: 'mw2', request: () => { throw new Error('sent'); } }).send({})).toBe(false);
+});
+
+it.each([
+  ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36', 'Chrome 159'],
+  ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0', 'Edge 159'],
+  ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/20.1 Safari/605.1.15', 'Safari 20'],
+  ['Mozilla/5.0 (X11; Linux x86_64; rv:150.0) Gecko/20100101 Firefox/150.0', 'Firefox 150'],
+  ['curl/8', undefined],
+])('names the browser and nothing else of %s', (agent, name) => {
+  expect(browserName(agent)).toBe(name);
 });

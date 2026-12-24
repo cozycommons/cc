@@ -944,6 +944,8 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-frame-drops.mjs`: `createFrameDrops({ columns, judge })` keeps a match's worst 20 slow frames (over 25 ms and
   well over the recent median, or over twice it) with the 30 frames before and 10 after each, and totals the time lost by
   cause for the whole match. A PC that is always slow shows as `steadySlowSeconds`, not as drops. The game names its columns and judges each cause; what it could not measure is `NaN` and reads back as `null`.
+- `cozy-perf-report.mjs`: `createPerfReports({ game, token }).send(report, 'match' | 'closed')` sends one small
+  [performance report](#performance-reports) in the background; `next()` starts the next match's.
 - `cozy-relay.mjs`: `createArcadeRelay()` connects to `projects/arcade-relay/` over HTTP/3 WebTransport unreliable
   datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
   back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +
@@ -974,6 +976,27 @@ With `avatar_path` set, a game shares its characters: the arcade profile, home
 card and leaderboards show `<url><avatar_path>/<key>.png`, where the key is the
 first 32 hex digits of HMAC-SHA256(secret, `avatar:<sub>`). A 404 falls back to
 the player's photo or tile.
+
+## Performance reports
+
+A game page can say why its frames were slow, once per match and again when the page is hidden or closed. The report is
+signed like a match result, and `backend/arcade/performance.py` takes it at `performance/{uuid}` under the page's own
+`/arcade/w/{ticket}/` or `/arcade/s/{code}/`. The public `/track/events` route refuses the arcade.
+
+```js
+const { createPerfReports } = await import(new URL('cozy-perf-report.mjs', document.baseURI));
+const reports = createPerfReports({ game: 'halo-ce', token: profileToken });
+reports.send({ map, mode, versions, summary, causes, columns, moments, load, settings, screen, browser, gpu, errors });
+reports.next();                                                   // the next match gets its own report
+```
+
+- **Holds:** numbers and short names only: the summary, the time lost by cause, the five worst moments with the frames next
+  to each, load times, versions, settings, screen, browser and graphics card. The server adds the package from the launch.
+- **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
+  and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
+- **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`, read only on the admin analytics page. Old ones are deleted when a new one
+  arrives, at most once an hour.
 
 ## Match results and the player profile
 
