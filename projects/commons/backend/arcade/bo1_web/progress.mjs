@@ -162,7 +162,7 @@ const LOOKS = {
     ...look(1, 250, [
       'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
     ]),
-    { id: 15, flag: 15, label: 'Gold', cost: 50000, prestige: 14 },
+    { id: 15, flag: 15, label: 'Gold', cost: 50000 },
   ],
   lens: look(17, 500, ['Red', 'Blue', 'Green', 'Orange', 'Yellow']).map(tint),
   reticle: look(23, 500, [
@@ -392,10 +392,9 @@ const lookBit = (bytes, index, flag) => weaponBit(field(bytes, index, 'primary')
 
 function lookOptions(bytes, index, kind) {
   const plain = { id: 0, label: PLAIN[kind] || 'None', ...owned };
-  const { prestige } = rankOf(bytes);
   return [COLORS[plain.label] ? tint(plain) : plain, ...LOOKS[kind].map((item) => {
     if (get(bytes, lookBit(bytes, index, item.flag), 1)) return { ...item, ...owned };
-    return { ...item, ...(prestige < (item.prestige || 0) ? locked(`Prestige ${item.prestige}`) : forSale(bytes, item.cost)) };
+    return { ...item, ...forSale(bytes, item.cost) };
   })];
 }
 
