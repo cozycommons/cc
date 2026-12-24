@@ -223,8 +223,8 @@ export function createCasBlit(device, format, { sharpness = 0.6 } = {}) {
   });
   const scratch = new Float32Array(4);
   let lastSharpness = -1;
-  let cachedView = null;
-  let cachedGroup = null;
+  const bindGroupLayout = pipeline.getBindGroupLayout(0);
+  const bindGroups = new WeakMap();
 
   const updateSharpness = (value) => {
     const clamped = Math.min(1, Math.max(0, Number.isFinite(value) ? value : sharpness));
@@ -239,29 +239,28 @@ export function createCasBlit(device, format, { sharpness = 0.6 } = {}) {
   return {
     render(encoder, sourceView, targetView, nextSharpness = lastSharpness) {
       updateSharpness(nextSharpness);
-      if (sourceView !== cachedView) {
-        cachedView = sourceView;
-        cachedGroup = device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
+      let group = bindGroups.get(sourceView);
+      if (!group) {
+        group = device.createBindGroup({
+          layout: bindGroupLayout,
           entries: [
             { binding: 0, resource: sourceView },
             { binding: 1, resource: sampler },
             { binding: 2, resource: { buffer: uniform } },
           ],
         });
+        bindGroups.set(sourceView, group);
       }
       const pass = encoder.beginRenderPass({
         colorAttachments: [{ view: targetView, loadOp: 'clear', storeOp: 'store' }],
       });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0, cachedGroup);
+      pass.setBindGroup(0, group);
       pass.draw(3);
       pass.end();
     },
     destroy() {
       uniform.destroy?.();
-      cachedView = null;
-      cachedGroup = null;
     },
   };
 }

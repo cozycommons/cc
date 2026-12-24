@@ -177,4 +177,13 @@ it('implements the full window.__cozyPerf contract with null for unmeasured metr
   expect(perf.snapshot().windowFrames).toBe(0);
   expect(perf.snapshot().hitchesOver16).toBeNull();
   expect(perf.frames).toBe(1000);
+
+  // Circular ring buffer overwrites oldest samples in O(1) once capacity is reached.
+  const small = createCozyPerf('mw2', { maxSamples: 100, install: false });
+  small.recordFrame(150);
+  for (let i = 0; i < 100; i += 1) small.recordFrame(8);
+  expect(small.frames).toBe(101);
+  expect(small.snapshot().windowFrames).toBe(100);
+  expect(small.snapshot().maxMs).toBe(8);
+  expect(small.snapshot().freezesOver100).toBe(0);
 });

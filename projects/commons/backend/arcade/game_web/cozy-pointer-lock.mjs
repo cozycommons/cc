@@ -105,7 +105,7 @@ export function createPointerLock(canvas, {
   }
 
   function shouldSuppressClick() {
-    if (!locked() || suppressUntil <= 0) return false;
+    if (suppressUntil <= 0 || !locked()) return false;
     if (now() <= suppressUntil) {
       suppressUntil = 0;
       return true;
