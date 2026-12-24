@@ -61,6 +61,7 @@ describe('Arcade home', () => {
     const guest = open({games, guest: true});
     expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
     expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
+    expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).closest('li').textContent).toContain('Experimental');
     expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
     guest.unmount();
     open({games});

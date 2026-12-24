@@ -37,6 +37,7 @@ const GAMES = {
   mw2: {
     id: 'mw2-maps', title: 'Modern Warfare 2', base: '/arcade/mw2', matchKey: 'arcade.mw2.match', firstMap: 'mp_rust',
     lede: 'Fight over Rust, Terminal, Highrise and 13 more maps in your browser with bots, friends or both.',
+    experimental: 'This version runs on a stand-in engine, so it doesn’t feel like the original game yet.',
   },
 };
 
@@ -101,7 +102,7 @@ function fitSettings(meta, maps, firstMap, saved) {
 }
 
 export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
-  const { id: gameId, title, base, matchKey, firstMap, lede } = GAMES[game];
+  const { id: gameId, title, base, matchKey, firstMap, lede, experimental } = GAMES[game];
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const { supabase } = useSupabase();
@@ -255,7 +256,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
       <div className="halo-lobby-wrap">
         <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
           <div>
-            <p className="cod-hero-game">Call of Duty</p>
+            <p className="cod-hero-game">Call of Duty{experimental && ' · Experimental'}</p>
             <h1>{title}</h1>
             {saved ? (
               <RankBar
@@ -271,6 +272,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
                 {lede} Up to {rules.max_players} players.
               </p>
             )}
+            {experimental && <p className="cod-hero-lede cod-hero-note">{experimental}</p>}
           </div>
           <figure className="cod-hero-art"><ModeArt mode={gameId} thumb={coverOf(gameId)} /></figure>
         </header>
