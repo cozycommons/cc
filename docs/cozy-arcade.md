@@ -844,9 +844,9 @@ players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bi
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
 `bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
-translate while you play. The page fetches the pack once per `shaderPackVersion` and starts without it after 12 seconds.
-The engine checks every entry and skips the ones it cannot use. Packs come from the player's game files, so they stay in
-Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+translate while you play. The page fetches the pack once per `shaderPackVersion` and gives up five seconds after the
+game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
+game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
@@ -869,6 +869,21 @@ applyToEngine(sens.set(slider.value) / 5); // the page's slider, or a change in 
 
 A change made in the game stays until the lobby sends a different number. `before` moves a game's older setting over and
 can go once players have moved. `createCarry` is only for an engine that takes whole counts.
+
+## Shared browser-game helpers (`game_web/`)
+
+Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
+zero-dependency helpers to every shooter:
+
+- `cozy-quality.mjs`: shared quality and scaling (`auto`, `performance`, `balanced`, `high`). `auto` picks `performance`
+  (downscaled up to 720p / 75% with sharpening) on laptops, 2x Retina Macs, iGPUs and phones, and `high` (native up to
+  4K `3840x2160` at up to 3x DPR) on high-end discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`,
+  `computeCanvasSize`, `detectGpuTier`, `CAS_WGSL`, and `createCasBlit` (5-tap spatial contrast-adaptive sharpening
+  pass, no frame interpolation).
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with plain fallback,
+  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
+- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
+  engine/worker-pushed frame deltas without fabricating missing metrics.
 
 ## Match results and the player profile
 

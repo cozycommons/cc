@@ -1393,14 +1393,12 @@
         // Optional pre-warmed WGSL shader pack fetched strictly from the Fridge bin/web path as
         // .bin.gz, decompressed via DecompressionStream('gzip'), and staged to seed-pack.bin so
         // WebGpuShaderCache::Open() verifies checksums and merges/dedupes into shaders.bin via
-        // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). Bounded by a strict
-        // deadline so a stalled pack download never blocks game startup.
-        var seedAbortMs = 10000;
-        var seedHardCapMs = 12000;
+        // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). The game cannot start
+        // before its wasm is ready, so the pack may take that long, plus a few seconds.
+        var after = function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); };
+        var packStop = new AbortController();
         var seedPromise = (async function() {
           if (typeof DecompressionStream !== 'function') return;
-          var ac = typeof AbortController === 'function' ? new AbortController() : null;
-          var seedTimer = setTimeout(function() { if (ac) ac.abort(); }, seedAbortMs);
           var wr = null;
           var d2 = null;
           try {
@@ -1422,13 +1420,13 @@
             var resp = await nativeFetch(packUrl, {
               headers: headers,
               credentials: 'omit',
-              signal: ac ? ac.signal : undefined,
+              signal: packStop.signal,
             });
             if (!resp.ok || !resp.body) return;
             var fh = await d2.getFileHandle('seed-pack.bin', { create: true });
             wr = await fh.createWritable();
             var decompressed = resp.body.pipeThrough(new DecompressionStream('gzip'));
-            await decompressed.pipeTo(wr, ac ? { signal: ac.signal } : undefined);
+            await decompressed.pipeTo(wr, { signal: packStop.signal });
             wr = null;
             var f = await fh.getFile();
             if (f.size < 40) {
@@ -1448,12 +1446,12 @@
           } catch (e) {
             if (wr) { try { await wr.abort(); } catch (e2) {} }
             if (d2) { try { await d2.removeEntry('seed-pack.bin'); } catch (e2) {} }
-          } finally {
-            clearTimeout(seedTimer);
           }
         })();
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
         var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
+        var packTime = Promise.all([after(10000), wasmModPromise.catch(function() {}).then(function() { return after(5000); })])
+          .then(function() { packStop.abort(); return after(2000); });
         var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js', sharedDeadline);
         var jsText = await jsResp.text();
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
@@ -1496,7 +1494,7 @@
           setStatus('script error', 'error');
           resetStartState();
         };
-        await Promise.race([seedPromise, new Promise(function(resolve) { setTimeout(resolve, seedHardCapMs); })]);
+        await Promise.race([seedPromise, packTime]);
         document.body.appendChild(script);
         setDrawer(false);
         Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });

@@ -9,6 +9,11 @@ repositories:
 workerDefaults:
   model: auto
   environmentId: FYyyDxrj5icUfxSIxQTrP9
+  secrets:
+    - COZYCOMMONS_ADMIN_URL
+    - COZYCOMMONS_ADMIN_TOKEN
+    - CLOUDFLARE_API_TOKEN
+    - OPENROUTER_API_KEY
   mcpServers:
     Coolify:
       warpId: 01a2214f-ab9a-70fd-a6de-c9d71526fb76

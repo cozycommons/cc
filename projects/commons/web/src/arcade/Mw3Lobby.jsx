@@ -344,7 +344,7 @@ export default function Mw3Lobby({ navigateTo = (url) => window.location.assign(
 
             <TabsPanel value="controls">
               <ControlsPanel mouse={mouse} keys={KEYS}>
-                <p>Mouse sensitivity, volume and resolution are in the settings panel beside the game.</p>
+                <p>Volume and resolution are in the settings panel beside the game.</p>
               </ControlsPanel>
             </TabsPanel>
           </Tabs>
