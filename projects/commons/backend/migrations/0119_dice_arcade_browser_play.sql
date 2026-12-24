@@ -20,9 +20,10 @@ ALTER TABLE public.arcade_vault_saves
   (source = 'play') = (autosave_since IS NOT NULL) AND (source = 'play') = (launched_at IS NOT NULL));
 
 -- Same as 0117 for a push without `based_on`, which is every push from a phone or the Saves page.
--- `based_on` is the save the browser started from, or 0. When it is no longer the current save, the push is kept on hold.
--- When it is, bytes the vault already has become current again. `chosen` means the player picked this save, so it is not
--- held for being blank or older, but `based_on` must still match.
+-- `based_on` is the save the browser started from, or 0. When another save is current, the push is kept on hold.
+-- When none is, `based_on` can only be 0 or a held save, and does not matter. A push that is not held makes bytes the vault
+-- already has current again. `chosen` means the player picked this save, so it is not held for being blank or older, but
+-- `based_on` must still match.
 -- A browser autosave replaces the one it was played on from, if the same page made that in the last 10 minutes, so an
 -- autosaving game adds a few saves an hour. Saves with a Generation 3 counter are all kept, because the player made each one. The browser can use two
 -- thirds of the daily limit, so a phone can always push.
@@ -53,7 +54,7 @@ BEGIN
   SELECT * INTO head FROM public.arcade_vault_saves s WHERE s.id = game.head_save_id;
   hold := NOT chosen AND (blank OR (head.save_count IS NOT NULL
    AND (sent.save_count IS NULL OR (sent.trainer_id = head.trainer_id AND sent.save_count <= head.save_count))));
-  IF based_on IS NOT NULL AND based_on <> coalesce(game.head_save_id, 0) THEN hold := true; END IF;
+  IF based_on <> game.head_save_id THEN hold := true; END IF;
   SELECT * INTO kept FROM public.arcade_vault_saves s
    WHERE s.game_id = game.id AND s.kind = 'save' AND s.content_sha256 = sent.content_sha256;
  ELSE

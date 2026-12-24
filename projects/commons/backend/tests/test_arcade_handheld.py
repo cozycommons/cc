@@ -181,6 +181,19 @@ def test_blank_and_older_saves_stay_on_hold(world, page):
 
 
 @real_database
+@pytest.mark.parametrize("names_the_held_save", [False, True])
+def test_a_held_first_save_does_not_block_the_next_one(world, page, names_the_held_save):
+    rom = world.rom
+    blank, current = page.saved(rom, b"\xff" * 8192, 0)
+    assert current is False and page.games()[0]["save"] is None
+    again, current = page.saved(rom, bytes(8192), blank if names_the_held_save else 0)
+    assert current is False and page.games()[0]["save"] is None
+    good, current = page.saved(rom, b"progress", again if names_the_held_save else 0)
+    assert current is True and page.games()[0]["save"]["id"] == good and world.phone.pull(rom) == b"progress"
+    assert page.saved(rom, b"from the held save", again)[1] is False and world.phone.pull(rom) == b"progress"
+
+
+@real_database
 def test_a_phone_push_is_unchanged_by_what_the_browser_sends(world, page):
     phone, rom = world.phone, world.rom
     old = phone.push(rom, b"one").json()["id"]

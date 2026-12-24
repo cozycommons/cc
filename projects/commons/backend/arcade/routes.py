@@ -664,6 +664,9 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "halo.wasm": "halo.wasm",
     "halo.data": "halo.data",
     "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+    "cores/mgba/core.wasm": "cores/mgba/core.wasm",
+    "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
+    "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",

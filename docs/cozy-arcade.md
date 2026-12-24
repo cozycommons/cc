@@ -1178,8 +1178,8 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 | `PUT /games/{id}/save?based_on=<save id or 0>` | Raw save bytes. `{save, current}`. Add `&chosen=true` when the player picked this save |
 | `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |
 
-- **`based_on`** is the last save id the page loaded or was given. If it is no longer the current save, the push is kept on hold
-  and `current` is false. The database checks this under the player's lock, so of two pushes from one start only the first
+- **`based_on`** is the last save id the page loaded or was given. If another save is current, the push is kept on hold and
+  `current` is false. While a game has no current save, for example because its first one was blank, any `based_on` is fine. The database checks this under the player's lock, so of two pushes from one start only the first
   becomes current. Blank and older saves are held too, as from a phone. Sending the same bytes again adds nothing. When
   `based_on` is the current save, bytes from the history become current again.
 - **`chosen=true`** is the answer to "which one do you want to continue from". It makes the save current even if its counter is
