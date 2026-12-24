@@ -98,12 +98,20 @@ def test_only_a_launch_with_its_own_token_can_send_one(arcade):
     assert put(arcade.player, report(), token(game="bo1"), path).status_code == 401
     assert put(arcade.player, report(game="bo1"), token(), path).status_code == 422
     assert put(arcade.api, report(), token(), path).status_code == 404
-    assert put(arcade.api, report(), token(), "/arcade/performance").status_code == 404
     assert arcade.player.get(f"{path}/{uuid4()}", headers=token()).status_code == 404
     code = arcade.app.state.arcade_web_shares.create(game="mw2", digest=DIGEST, created_by="admin")["code"]
     assert put(arcade.player, report(), {}, f"/arcade/s/{code}/performance").status_code == 401
     assert put(arcade.player, report(), token(BOB), f"/arcade/s/{code}/performance").status_code == 204
     assert [row["user_id"] for row in arcade.events.rows.values()] == [ALICE, BOB]
+
+
+def test_the_black_ops_page_has_a_token_but_no_launch(arcade):
+    assert put(arcade.api, report(game="bo1"), token(game="bo1"), "/arcade/performance").status_code == 204
+    assert put(arcade.api, report(), token(), "/arcade/performance").status_code == 401
+    assert put(arcade.api, report(), token(game="bo1"), "/arcade/performance").status_code == 422
+    assert put(arcade.player, report(game="bo1"), token(game="bo1"), "/arcade/performance").status_code == 404
+    [row] = arcade.events.rows.values()
+    assert (row["user_id"], row["label"], row["metadata"]["package"]) == (ALICE, "bo1", None)
 
 
 def test_a_report_is_kept_apart_from_the_public_events(arcade):
@@ -128,7 +136,7 @@ def test_a_later_report_of_the_match_replaces_only_the_players_own(arcade):
     {"player": "Ada"}, {"room": "abcd-1234"}, {"chat": ["hi"]}, {"map": "Free text here"}, {"settings": {"name": "Ada Lovelace"}},
     {"summary": {"avg fps": 1}}, {"summary": {"avgFps": "fast"}}, {"causes": [{"cause": "it was Ada", "frames": 1, "lostMs": 1}]},
     {"columns": ["ms"]}, {"moments": [report()["moments"][0]] * 7}, {"summary": {f"n{i}": 1 for i in range(25)}}, {"gpu": "<b>x</b>"},
-    {"screen": {"left": 1}}, {"errors": ["x"] * 6}, {"load": {"bootMs": 1e300}},
+    {"scripts": [{"name": "https://play.example.test/app.js?t=1", "ms": 9, "count": 1}]}, {"screen": {"left": 1}}, {"errors": ["x"] * 6}, {"load": {"bootMs": 1e300}},
 ])
 def test_only_numbers_and_short_names_are_taken(arcade, change):
     assert put(arcade.player, report(**change), token(), launch()).status_code == 422
