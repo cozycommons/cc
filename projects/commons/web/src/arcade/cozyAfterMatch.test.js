@@ -36,6 +36,87 @@ it('says whether the match was saved', () => {
   expect(document.body.textContent).toContain('Sign in on Cozy Commons');
 });
 
+it('takes the look of a game without changing what it does', () => {
+  const art = document.createElement('canvas');
+  const css = '.cozy-after { --after-accent: #7cf; } .cozy-after[data-result="won"] { --after-accent: #fc6; }';
+  const after = createAfterMatch({ onAgain: vi.fn(), theme: { css, art } });
+  after.show({ result: 'won', kills: 3 }, { rows: [['Command posts', '4']] });
+  after.open();
+  expect(panel().dataset.result).toBe('won');
+  expect(getComputedStyle(panel()).getPropertyValue('--after-accent').trim()).toBe('#fc6');
+  expect(art.parentNode.getAttribute('aria-hidden')).toBe('true');
+  expect(panel().textContent).toContain('VictoryCommand posts4');
+  after.show({}, { saved: null });
+  expect(panel().dataset.result).toBe('');
+  expect(panel().contains(art)).toBe(true);
+  expect(button('Play again').hidden).toBe(false);
+});
+
+it('lists both teams, finds the player, and leaves the list alone when only the save changed', () => {
+  const after = createAfterMatch({ onAgain: vi.fn(), onLobby: vi.fn(), onLeave: vi.fn() });
+  after.show({ result: 'won' });
+  expect(panel().querySelector('.cozy-after-board').hidden).toBe(true);
+  const board = {
+    title: 'Dome', line: 'Domination', columns: ['Player', 'Kills', 'Deaths'],
+    teams: [
+      { name: 'Red', note: '200 points', ours: true, players: [{ name: 'Ann', tag: 'You', me: true, cells: [9, 0] }] },
+      { name: 'Blue', players: [{ name: 'Bo', cells: [{ value: 0, best: false }, { value: 4, best: true }] }] },
+    ],
+  };
+  after.show({ result: 'won' }, { board, news: 'New record', saved: 'Not saved: a test match.' });
+  after.open();
+  const tables = [...panel().querySelectorAll('table')];
+  expect(tables.map((table) => table.textContent)).toEqual(['Red200 pointsPlayerKillsDeathsAnnYou90', 'BluePlayerKillsDeathsBo04']);
+  expect([...panel().querySelectorAll('.cozy-after-best')].map((cell) => cell.textContent)).toEqual(['4']);
+  expect(tables.map((table) => table.className)).toEqual(['cozy-after-ours', '']);
+  expect(panel().querySelector('.cozy-after-me').textContent).toBe('AnnYou90');
+  expect(panel().querySelector('.cozy-after-box').textContent).toBe('VictoryNew recordNot saved: a test match.');
+  after.show({ result: 'won' }, { board, saved: null });
+  expect(panel().querySelector('table')).toBe(tables[0]);
+  after.show({});
+  expect(panel().querySelector('.cozy-after-board').hidden).toBe(true);
+});
+
+it('changes what comes next while it is up', () => {
+  const onLeave = vi.fn();
+  const after = createAfterMatch({ onAgain: vi.fn(), onLobby: vi.fn(), onLeave });
+  after.open();
+  after.offer({ note: 'The host picks the next battle.', again: '', lobby: '' });
+  expect([...panel().querySelectorAll('button')].filter((node) => !node.hidden).map((node) => node.textContent)).toEqual(['Return to lobby']);
+  expect(panel().textContent).toContain('The host picks the next battle.');
+  after.offer({ again: 'Continue' });
+  expect(button('Continue').hidden).toBe(false);
+  expect(button('Change match').hidden).toBe(false);
+  button('Return to lobby').click();
+  expect(onLeave).toHaveBeenCalledTimes(1);
+});
+
+it('leads with what happened in this game', () => {
+  const graph = document.createElement('canvas');
+  createAfterMatch({}).show({ result: 'won' }, {
+    news: 'You took the last command post.',
+    highlights: [{ label: 'Command posts taken', value: 4, best: true }, { label: 'Vehicles destroyed', value: 0 }],
+    feature: graph,
+    rows: [],
+  });
+  const box = panel().querySelector('.cozy-after-box');
+  expect(box.textContent).toContain('VictoryYou took the last command post.Command posts taken (your best)4Vehicles destroyed0Saving…');
+  expect(box.contains(graph)).toBe(true);
+  expect(box.querySelectorAll('dl')).toHaveLength(1);
+  expect(box.querySelectorAll('.best')).toHaveLength(1);
+});
+
+it('names who won each award', () => {
+  const after = createAfterMatch({});
+  after.show({ result: 'lost' });
+  const box = panel().querySelector('.cozy-after-awards');
+  expect(box.hidden).toBe(true);
+  after.show({ result: 'lost' }, { awards: [{ label: 'Tank Buster', winner: 'Hugo (3)', mine: true }, { label: 'Dead Eye', winner: 'Ada (7)' }] });
+  expect(box.hidden).toBe(false);
+  expect(box.textContent).toBe('AwardsTank BusterHugo (3)Dead EyeAda (7)');
+  expect(box.querySelector('.mine').textContent).toBe('Tank BusterHugo (3)');
+});
+
 it('links to the profile from the hosts that serve games', () => {
   expect(profileUrl('api.example.test')).toBe('https://example.test/arcade/profile');
   expect(profileUrl('play.example.test')).toBe('https://example.test/arcade/profile');
