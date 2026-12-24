@@ -1,0 +1,29 @@
+import React from 'react';
+import VodCard from './VodCard.jsx';
+
+export default function VodShelf({ items, metas, detailsOf, artwork, selectedId, ticket, cacheItems, onToggle, onShare, onMeta, cardRefs }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <ul className="fridge-shelf">
+      {items.map((item) => (
+        <VodCard
+          key={item.library_id}
+          item={item}
+          knownMeta={metas[item.library_id]}
+          details={detailsOf(item)}
+          artwork={artwork}
+          isSelected={selectedId === item.library_id}
+          ticket={ticket}
+          cacheItems={cacheItems}
+          onToggle={() => onToggle(item)}
+          onShare={() => onShare(item)}
+          onMeta={onMeta}
+          buttonRef={(el) => {
+            if (el) cardRefs.current.set(item.library_id, el);
+            else cardRefs.current.delete(item.library_id);
+          }}
+        />
+      ))}
+    </ul>
+  );
+}

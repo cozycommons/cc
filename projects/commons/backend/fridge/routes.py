@@ -50,6 +50,8 @@ MEMBER_PAGE = 500
 MAX_WARM = 200
 MAX_CHUNK = 64 << 20
 MAX_LIBRARY_BODY = 16 << 20
+MAX_SIDECAR_BYTES = 256 << 10
+MAX_CATALOG_SIDECAR_BYTES = 2 << 20
 CACHE_LIST = 2000
 WAIT_SECONDS = 30.0
 STORE_TIMEOUT_SECONDS = 20
@@ -904,6 +906,74 @@ def library_members(library_id: UUID, request: Request, cursor: Annotated[str | 
     }
 
 
+@router.get('/library/{library_id}/sidecar')
+def library_sidecar(
+    library_id: UUID,
+    request: Request,
+    path: Annotated[str, Query(min_length=1, max_length=1024)],
+    user=Depends(current_user),
+    fridge: Store = Depends(store),
+):
+    try:
+        clean_path = checked_member_path(path)
+    except ValueError:
+        raise FridgeError(422, 'invalid_request') from None
+    if clean_path not in ('vod.json', 'screening.json', 'catalog.json') and not clean_path.lower().endswith('.vtt'):
+        raise FridgeError(422, 'invalid_request')
+    size_limit = MAX_CATALOG_SIDECAR_BYTES if clean_path in ('screening.json', 'catalog.json') else MAX_SIDECAR_BYTES
+    app_slug, _ = app_caller_scope(request)
+    entry = readable_library(fridge, str(user.id), library_id, app_slug)
+    member = fridge.member(str(library_id), clean_path)
+    if not member:
+        raise FridgeError(404, 'not_found')
+    if member['size'] > size_limit:
+        raise FridgeError(413, 'too_large')
+    config = cache_config(request)
+    maybe_sweep(fridge, config)
+    library_owner_id = entry.get('owner_user_id') or str(user.id)
+    app_name = entry.get('app') or app_slug or 'direct'
+    usage_counts: dict[str, int] = {}
+    opened_items = open_members(
+        fridge,
+        config,
+        library_owner_id,
+        str(library_id),
+        [clean_path],
+        endpoint='fridge_content',
+        app=app_name,
+        library_label=entry['label'],
+        defer_metrics=usage_counts,
+    )
+    item_id = cache.item_id(str(library_id), clean_path)
+    disk_path = config.item_path(item_id)
+    is_hot = bool(opened_items and opened_items[0].get('state') == 'hot')
+    if member['size'] == 0:
+        raw = b''
+    elif not is_hot or not disk_path.is_file():
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+        raise thawing()
+    else:
+        raw = disk_path.read_bytes()
+        if len(raw) > size_limit:
+            raise FridgeError(413, 'too_large')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        raise FridgeError(422, 'invalid_request') from None
+    if usage_counts or raw:
+        record_usage(
+            fridge,
+            library_owner_id,
+            app_name,
+            'fridge_content',
+            entry['label'],
+            **usage_counts,
+            **({'bytes_served': len(raw)} if raw else {}),
+        )
+    return JSONResponse({'path': clean_path, 'text': text}, headers=CONTENT_HEADERS)
+
+
 @router.get('/library/{library_id}/grants')
 def list_library_grants(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
     if app_caller_scope(request)[0] is not None:
@@ -1332,8 +1402,10 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
                 _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
 
     size = member['size']
+    force_download = request.query_params.get('download') == '1'
     headers = {**CONTENT_HEADERS, **cors, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
-               **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None)}
+               **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None,
+                                           download=force_download)}
     wanted = cache.byte_range(request.headers.get('range'), size)
     if wanted is False:
         if usage_counts:

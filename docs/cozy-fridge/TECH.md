@@ -319,6 +319,7 @@ holds plaintext.
 | `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
 | `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
+| `GET /fridge/library/{library_id}/sidecar?path=` | browser | | `path`, `text` for UTF-8 `vod.json`/`.vtt` (up to 256 KiB) or `screening.json`/`catalog.json` (up to 2 MiB); returns 503 `thawing` immediately while cold |
 | `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
 | `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`); reserves and queues thaws without opening |
 | `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
@@ -369,7 +370,9 @@ Rules:
   30 seconds without progress; a `Range` start beyond `bytes_ready` waits the
   same way. A `cold` member requested through a ticket is reserved and queued
   as if warmed, and the request waits the same way. When the wait ends it is
-  503 `thawing` with `Retry-After: 5`. Every answer has `Cache-Control: private,
+  503 `thawing` with `Retry-After: 5`. Passing `?download=1` forces
+  `Content-Disposition: attachment` with the UTF-8 encoded filename on both
+  origins while preserving `Range` and `ETag` behavior. Every answer has `Cache-Control: private,
   no-store`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
 - **Content origin.** With `FRIDGE_CONTENT_ORIGIN` set, `/fridge/c/` answers
   only on that host, without cookies or bearer tokens in either direction (the

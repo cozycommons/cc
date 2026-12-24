@@ -848,3 +848,192 @@ def test_a_capped_body_refuses_oversize_input_without_a_content_length(monkeypat
     with pytest.raises(routes.FridgeError) as refused:
         anyio.run(routes.library_body, request)
     assert refused.value.status == 413
+
+
+def test_download_query_forces_attachment_on_both_origins_and_preserves_range(tmp_path):
+    alice = str(uuid4())
+    lib_id = str(uuid4())
+    payload = b'0123456789abcdef' * 4
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    settings_api = config(tmp_path, max_bytes=1000)
+    settings_content = config(tmp_path, max_bytes=1000, content_origin=CONTENT)
+    member_path = 'sets/coachella "live" 2023.mp4'
+
+    class FakeDownloadStore:
+        def __init__(self):
+            iid = cache.item_id(lib_id, member_path)
+            dest = settings_api.item_path(iid)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payload)
+            self.entry = {'id': lib_id, 'owner_user_id': alice, 'label': 'coachella', 'kind': 'media',
+                          'entry': member_path, 'app': None, 'member_count': 1, 'bytes': len(payload),
+                          'published_at': '2026-12-20T00:00:00+00:00'}
+
+        def accessible_library(self, viewer_id, lid):
+            return {**self.entry, 'shared': False} if viewer_id == alice and lid == lib_id else None
+
+        def member(self, lid, path):
+            if lid == lib_id and path == member_path:
+                return {'path': member_path, 'size': len(payload), 'sha256': payload_sha, 'content_type': 'video/mp4'}
+            return None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': 'hot'} for p, i in zip(paths, item_ids)]}
+
+        def sweep(self):
+            return []
+
+    fake = FakeDownloadStore()
+    minted = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    url = f'/fridge/c/{minted}/sets/coachella%20%22live%22%202023.mp4'
+
+    for settings, base_url, guarded in [(settings_api, 'http://testserver', False), (settings_content, CONTENT, True)]:
+        application = app(None, settings, None, guarded=guarded)
+        application.dependency_overrides[routes.store] = lambda: fake
+        reader = TestClient(application, base_url=base_url)
+
+        dl = reader.get(url + '?download=1')
+        assert dl.status_code == 200 and dl.content == payload
+        assert dl.headers['content-disposition'] == "attachment; filename*=UTF-8''coachella%20%22live%22%202023.mp4"
+        for name, value in routes.CONTENT_HEADERS.items():
+            assert dl.headers[name] == value
+
+        ranged = reader.get(url + '?download=1', headers={'Range': 'bytes=0-15'})
+        assert ranged.status_code == 206 and ranged.content == payload[:16]
+        assert ranged.headers['content-range'] == f'bytes 0-15/{len(payload)}'
+        assert ranged.headers['content-disposition'] == "attachment; filename*=UTF-8''coachella%20%22live%22%202023.mp4"
+
+        for non_download in ['?download=0', '?download=true', '']:
+            inline = reader.get(url + non_download)
+            assert inline.status_code == 200
+            assert 'content-disposition' not in inline.headers
+
+
+def test_library_sidecar_access_limits_thawing_and_utf8(tmp_path):
+    alice, bob, carol = str(uuid4()), str(uuid4()), str(uuid4())
+    lib_id = str(uuid4())
+    settings = config(tmp_path, max_bytes=1024 * 1024, max_item_bytes=1024 * 1024)
+    vod_bytes = b'{"version":1,"title":"Coachella"}'
+    vtt_bytes = b'WEBVTT\n\n00:00.000 --> 01:00.000\nIntro\n'
+    bad_utf8 = b'\xff\xfe\xfd'
+
+    class FakeSidecarStore:
+        def __init__(self):
+            self.granted_bob = True
+            self.open_calls = []
+            self.member_rows = {
+                'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': hashlib.sha256(vod_bytes).hexdigest(),
+                             'content_type': 'application/json'},
+                'set/chapters.vtt': {'path': 'set/chapters.vtt', 'size': len(vtt_bytes),
+                                     'sha256': hashlib.sha256(vtt_bytes).hexdigest(), 'content_type': 'text/vtt'},
+                'cold.vtt': {'path': 'cold.vtt', 'size': 20, 'sha256': 'a' * 64, 'content_type': 'text/vtt'},
+                'huge.vtt': {'path': 'huge.vtt', 'size': routes.MAX_SIDECAR_BYTES + 1, 'sha256': 'b' * 64,
+                             'content_type': 'text/vtt'},
+                'bad.vtt': {'path': 'bad.vtt', 'size': len(bad_utf8), 'sha256': hashlib.sha256(bad_utf8).hexdigest(),
+                            'content_type': 'text/vtt'},
+            }
+            self.states = {'vod.json': 'hot', 'set/chapters.vtt': 'hot', 'cold.vtt': 'queued', 'bad.vtt': 'hot'}
+            for path, raw in [('vod.json', vod_bytes), ('set/chapters.vtt', vtt_bytes), ('bad.vtt', bad_utf8)]:
+                dest = settings.item_path(cache.item_id(lib_id, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+            self.entry = {'id': lib_id, 'owner_user_id': alice, 'label': 'coachella', 'kind': 'media',
+                          'entry': '', 'app': None, 'member_count': len(self.member_rows), 'bytes': 1000,
+                          'published_at': '2026-12-20T00:00:00+00:00'}
+
+        def accessible_library(self, viewer_id, lid):
+            if lid != lib_id:
+                return None
+            if viewer_id == alice:
+                return {**self.entry, 'shared': False}
+            if viewer_id == bob and self.granted_bob:
+                return {**self.entry, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.member_rows.get(path) if lid == lib_id else None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            self.open_calls.append((owner_id, lid, list(paths)))
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': self.states.get(p, 'queued')}
+                                             for p, i in zip(paths, item_ids)]}
+
+        def sweep(self):
+            return []
+
+    fake = FakeSidecarStore()
+
+    def client_for(uid):
+        application = app(None, settings, uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http, bob_http, carol_http = client_for(alice), client_for(bob), client_for(carol)
+
+    ok_owner = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert ok_owner.status_code == 200 and ok_owner.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    for name, value in routes.CONTENT_HEADERS.items():
+        assert ok_owner.headers[name] == value
+
+    ok_grantee = bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'set/chapters.vtt'})
+    assert ok_grantee.status_code == 200 and ok_grantee.json()['text'] == vtt_bytes.decode()
+    assert fake.open_calls[-1] == (alice, lib_id, ['set/chapters.vtt'])
+
+    assert carol_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'}).status_code == 404
+    fake.granted_bob = False
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'}).status_code == 404
+
+    for bad_path in ['video.mp4', 'sub/vod.json', '../vod.json', '/vod.json', 'notes.txt']:
+        assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': bad_path}).status_code == 422
+
+    calls_before = len(fake.open_calls)
+    huge = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'huge.vtt'})
+    assert (huge.status_code, huge.json()) == (413, {'error': {'code': 'too_large'}})
+    assert len(fake.open_calls) == calls_before
+
+    started = time.monotonic()
+    cold = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'cold.vtt'})
+    assert (cold.status_code, cold.json(), cold.headers['retry-after']) == (503, {'error': {'code': 'thawing'}}, '5')
+    assert time.monotonic() - started < routes.WAIT_SECONDS
+
+    bad = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'bad.vtt'})
+    assert (bad.status_code, bad.json()) == (422, {'error': {'code': 'invalid_request'}})
+
+    # screening.json allows up to 2 MiB (larger than the 256 KiB vod.json/vtt cap)
+    screening_bytes = b'[{"id":"abcdefghij123","title":"Bluey","group":"Kids","kind":"TV","file":"bluey-01.mp4"}]' + (b' ' * (routes.MAX_SIDECAR_BYTES + 10))
+    fake.member_rows['screening.json'] = {
+        'path': 'screening.json', 'size': len(screening_bytes),
+        'sha256': hashlib.sha256(screening_bytes).hexdigest(), 'content_type': 'application/json',
+    }
+    fake.states['screening.json'] = 'hot'
+    dest = settings.item_path(cache.item_id(lib_id, 'screening.json'))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(screening_bytes)
+    ok_screening = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'screening.json'})
+    assert ok_screening.status_code == 200 and ok_screening.json()['path'] == 'screening.json'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/screening.json'}).status_code == 422
+
+    fake.member_rows['screening.json']['size'] = routes.MAX_CATALOG_SIDECAR_BYTES + 1
+    calls_before_screening = len(fake.open_calls)
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'screening.json'}).status_code == 413
+    assert len(fake.open_calls) == calls_before_screening
+
+    # catalog.json uses the same 2 MiB cap and rejects nested paths
+    catalog_bytes = b'{"version":1,"titles":[]}'
+    fake.member_rows['catalog.json'] = {
+        'path': 'catalog.json', 'size': len(catalog_bytes),
+        'sha256': hashlib.sha256(catalog_bytes).hexdigest(), 'content_type': 'application/json',
+    }
+    fake.states['catalog.json'] = 'hot'
+    cat_dest = settings.item_path(cache.item_id(lib_id, 'catalog.json'))
+    cat_dest.parent.mkdir(parents=True, exist_ok=True)
+    cat_dest.write_bytes(catalog_bytes)
+    ok_catalog = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'catalog.json'})
+    assert ok_catalog.status_code == 200 and ok_catalog.json()['path'] == 'catalog.json'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/catalog.json'}).status_code == 422
