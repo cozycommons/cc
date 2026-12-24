@@ -106,35 +106,28 @@ export function matchFromParams(params) {
   };
 }
 
-const isAlone = ({ bots, players, gametype }) => !bots && players === 1 && gametype !== 'dm';
-
 // The game subtracts party_playerCount from these to decide how many bots to add, and seats each person who joins
-// on the host's team until bot_friends is reached. It plays 6 for any team set to 0, and adds no bots once
-// party_playerCount covers both teams, so a match without bots asks for one a side with both places taken.
-// Ranked play ends a team match after half a minute when a team is empty, so someone alone plays 6 against 6 there.
+// on the host's team until bot_friends is reached.
 export function botTeams({ bots, players, gametype }) {
-  if (isAlone({ bots, players, gametype })) return { friends: 6, enemies: 6, people: 1 };
-  if (!bots) return { friends: 1, enemies: 1, people: Math.max(2, players) };
-  if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1, people: players };
+  if (!bots) return { friends: 0, enemies: 0 };
+  if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1 };
   const friends = Math.max(players, Math.ceil((bots + players) / 2));
-  return { friends, enemies: bots + players - friends, people: players };
+  return { friends, enemies: bots + players - friends };
 }
 
-function botWords(match) {
-  if (isAlone(match)) return '6 against 6 with bots';
-  return match.bots === 1 ? '1 bot' : `${match.bots || 'no'} bots`;
-}
+// With no number the game fills the teams by itself.
+const botWords = ({ bots }) => (bots ? `${bots} bot${bots === 1 ? '' : 's'}` : 'with bots');
 
 export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
 export function hostCommands(match) {
-  const { friends, enemies, people } = botTeams(match);
+  const { friends, enemies } = botTeams(match);
   return [
     ...SYSTEM_LINK,
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
     ...COMBAT_TRAINING,
-    `set party_playerCount ${people}`,
+    `set party_playerCount ${match.players}`,
     `set bot_friends ${friends}`,
     `set bot_enemies ${enemies}`,
     `set bot_difficulty ${match.difficulty}`,
