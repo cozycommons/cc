@@ -48,10 +48,13 @@ export function useBo1Files({ api, enabled, token, mode, map }) {
   return on && kept.map === map ? kept.percent : undefined;
 }
 
+// Reports only when the room refreshes, and until the room shows the same number.
 export function useShareFiles({ request, room, userId, percent }) {
+  const latest = useRef(percent);
+  useEffect(() => { latest.current = percent; }, [percent]);
   useEffect(() => {
     const me = room?.members.find((m) => m.user_id === userId);
-    if (!me || percent === undefined || (me.files ?? null) === percent) return;
-    request(`bo1/rooms/${encodeURIComponent(room.code)}/files`, 'POST', { map: room.settings.map, percent }).catch(() => {});
-  }, [request, room, userId, percent]);
+    if (!me || latest.current === undefined || (me.files ?? null) === latest.current) return;
+    request(`bo1/rooms/${encodeURIComponent(room.code)}/files`, 'POST', { map: room.settings.map, percent: latest.current }).catch(() => {});
+  }, [request, room, userId]);
 }

@@ -282,6 +282,9 @@ function MapFiles({ room, userId, percent }) {
   const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
   return (
     <>
+      {room.is_host && behind.map((m) => (
+        <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
+      ))}
       {percent != null && (
         <p>
           {percent === 100 && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
@@ -290,9 +293,6 @@ function MapFiles({ room, userId, percent }) {
             : `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it only takes longer to load.`}
         </p>
       )}
-      {room.is_host && behind.map((m) => (
-        <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
-      ))}
     </>
   );
 }
@@ -648,10 +648,10 @@ export default function Bo1Lobby({
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
                   {launching ? 'Opening Black Ops…' : `Play ${gameName}`}
                 </button>
+                {room && <MapFiles room={room} userId={session.user.id} percent={filesPercent} />}
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
-                {room && <MapFiles room={room} userId={session.user.id} percent={filesPercent} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>

@@ -541,7 +541,7 @@ describe('Black Ops files in a room', () => {
         if (url.endsWith('/bo1/meta')) return meta;
         if (url.endsWith('/fridge/status')) return { ready: true, libraries: [{ label: 'bo1-360' }] };
         if (url.endsWith('/bo1/rooms')) return { rooms: [] };
-        return room;
+        return structuredClone(room);
       },
     }));
     vi.stubGlobal('fetch', fetchMock);
@@ -571,7 +571,7 @@ describe('Black Ops files in a room', () => {
     expect(screen.queryByText(/64%/)).toBeNull();
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 });
     expect(await screen.findByText(/Getting Nuketown ready on this computer: 64%/)).toBeTruthy();
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }))).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }))).toBe(true), { timeout: 4000 });
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
     expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
   });

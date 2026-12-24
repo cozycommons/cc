@@ -201,7 +201,7 @@ export function PartyPanel({
                 {m.files != null && !m.connected && (
                   <span className={`halo-tag ${m.files === 100 ? 'ready' : ''}`}>{m.files === 100 ? 'Map ready' : `Getting map ${m.files}%`}</span>
                 )}
-                {m.connected != null && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
+                {m.connected != null && (m.connected || m.files == null) && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
                 {onKick && room.is_host && !m.is_host && (
                   <>
                     <button type="button" className="halo-btn" onClick={() => onKick(m.user_id, false)} disabled={busy}>Kick</button>
