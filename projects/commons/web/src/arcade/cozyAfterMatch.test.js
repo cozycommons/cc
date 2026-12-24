@@ -52,10 +52,48 @@ it('takes the look of a game without changing what it does', () => {
   expect(button('Play again').hidden).toBe(false);
 });
 
+it('lists both teams, finds the player, and leaves the list alone when only the save changed', () => {
+  const after = createAfterMatch({ onAgain: vi.fn(), onLobby: vi.fn(), onLeave: vi.fn() });
+  after.show({ result: 'won' });
+  expect(panel().querySelector('.cozy-after-board').hidden).toBe(true);
+  const board = {
+    title: 'Dome', line: 'Domination', columns: ['Player', 'Kills', 'Deaths'],
+    teams: [
+      { name: 'Red', note: '200 points', ours: true, players: [{ name: 'Ann', tag: 'You', me: true, cells: [9, 0] }] },
+      { name: 'Blue', players: [{ name: 'Bo', cells: [3, 4] }] },
+    ],
+  };
+  after.show({ result: 'won' }, { board, news: 'New record', saved: 'Not saved: a test match.' });
+  after.open();
+  const tables = [...panel().querySelectorAll('table')];
+  expect(tables.map((table) => table.textContent)).toEqual(['Red200 pointsPlayerKillsDeathsAnnYou90', 'BluePlayerKillsDeathsBo34']);
+  expect(tables.map((table) => table.className)).toEqual(['cozy-after-ours', '']);
+  expect(panel().querySelector('.cozy-after-me').textContent).toBe('AnnYou90');
+  expect(panel().querySelector('.cozy-after-box').textContent).toBe('VictoryNew recordNot saved: a test match.');
+  after.show({ result: 'won' }, { board, saved: null });
+  expect(panel().querySelector('table')).toBe(tables[0]);
+  after.show({});
+  expect(panel().querySelector('.cozy-after-board').hidden).toBe(true);
+});
+
+it('changes what comes next while it is up', () => {
+  const onLeave = vi.fn();
+  const after = createAfterMatch({ onAgain: vi.fn(), onLobby: vi.fn(), onLeave });
+  after.open();
+  after.offer({ note: 'The host picks the next battle.', again: '', lobby: '' });
+  expect([...panel().querySelectorAll('button')].filter((node) => !node.hidden).map((node) => node.textContent)).toEqual(['Return to lobby']);
+  expect(panel().textContent).toContain('The host picks the next battle.');
+  after.offer({ again: 'Continue' });
+  expect(button('Continue').hidden).toBe(false);
+  expect(button('Change match').hidden).toBe(false);
+  button('Return to lobby').click();
+  expect(onLeave).toHaveBeenCalledTimes(1);
+});
+
 it('leads with what happened in this game', () => {
   const graph = document.createElement('canvas');
   createAfterMatch({}).show({ result: 'won' }, {
-    story: 'You took the last command post.',
+    news: 'You took the last command post.',
     highlights: [{ label: 'Command posts taken', value: 4, best: true }, { label: 'Vehicles destroyed', value: 0 }],
     feature: graph,
     rows: [],

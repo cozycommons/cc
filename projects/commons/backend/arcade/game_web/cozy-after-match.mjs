@@ -5,7 +5,7 @@ const EXTRAS = [
   ['revives', 'Revives'], ['downs', 'Downs'], ['points', 'Points'], ['captures', 'Captures'], ['xp', 'Match XP'],
 ];
 const STYLE = `
-.cozy-after { --after-accent: #f0a04b; --after-on-accent: #15120d; --after-backdrop: rgba(10, 10, 12, 0.92); --after-box: #18181c; --after-text: #f4efe6; --after-dim: #c4beb3; --after-line: rgba(255, 255, 255, 0.18); --after-button: #26262c; --after-radius: 8px; --after-font: system-ui, sans-serif; --after-title-font: var(--after-font); position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-wrap: wrap; gap: 16px; align-content: safe center; justify-content: center; overflow: auto; padding: 24px; background: var(--after-backdrop); color: var(--after-text); font: 15px/1.45 var(--after-font); }
+.cozy-after { --after-accent: #f0a04b; --after-on-accent: #15120d; --after-backdrop: rgba(10, 10, 12, 0.92); --after-box: #18181c; --after-text: #f4efe6; --after-dim: #c4beb3; --after-line: rgba(255, 255, 255, 0.18); --after-button: #26262c; --after-radius: 8px; --after-font: system-ui, sans-serif; --after-title-font: var(--after-font); --after-ours: #2f6fb8; --after-theirs: #a83a32; position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-wrap: wrap; gap: 16px; align-content: safe center; justify-content: center; overflow: auto; padding: 24px; background: var(--after-backdrop); color: var(--after-text); font: 15px/1.45 var(--after-font); }
 .cozy-after-art { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .cozy-after[hidden], .cozy-after [hidden] { display: none; }
 .cozy-after:focus { outline: none; }
@@ -13,8 +13,8 @@ const STYLE = `
 .cozy-after-box { box-sizing: border-box; display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid var(--after-line); border-radius: var(--after-radius); background: var(--after-box); }
 .cozy-after-next { max-width: 320px; text-align: center; }
 .cozy-after h2 { font: 700 34px/1.1 var(--after-title-font); }
-.cozy-after-story { font-size: 17px; }
-.cozy-after-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.cozy-after-news { font-size: 17px; }
+.cozy-after-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .cozy-after-highlights > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 10px 12px; border: 1px solid var(--after-line); border-radius: var(--after-radius); }
 .cozy-after-highlights dd { font: 700 26px/1.15 var(--after-title-font); text-align: left; }
 .cozy-after-highlights .best { border-color: var(--after-accent); }
@@ -28,6 +28,21 @@ const STYLE = `
 .cozy-after-rank > div { display: grid; gap: 6px; }
 .cozy-after progress { width: 100%; accent-color: var(--after-accent); }
 .cozy-after a { color: inherit; }
+.cozy-after-board { flex: 1 1 100%; max-width: 940px; min-width: 0; }
+.cozy-after h3 { margin: 0; font-size: 19px; line-height: 1.2; }
+.cozy-after-teams { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; align-items: start; max-height: 45vh; overflow: auto; }
+.cozy-after table { --after-side: var(--after-theirs); width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; line-height: 1.25; }
+.cozy-after table.cozy-after-ours { --after-side: var(--after-ours); }
+.cozy-after caption { padding: 5px 8px; background: var(--after-side); color: #fff; text-align: left; }
+.cozy-after caption span { float: right; }
+.cozy-after :is(th, td) { width: 48px; padding: 3px 0; text-align: right; }
+.cozy-after :is(th, td):first-child { width: auto; padding-left: 8px; text-align: left; }
+.cozy-after :is(th, td):last-child { padding-right: 8px; }
+.cozy-after th { position: sticky; top: 0; background: var(--after-button); color: var(--after-dim); font-size: 12px; font-weight: 400; }
+.cozy-after tr.cozy-after-me { color: var(--after-accent); font-weight: 700; }
+.cozy-after-name { display: flex; align-items: center; gap: 6px; }
+.cozy-after-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cozy-after-name b { flex: none; padding: 0 5px; background: var(--after-accent); color: var(--after-on-accent); font-size: 11px; }
 .cozy-after button { min-height: 44px; padding: 0 18px; border: 1px solid var(--after-line); border-radius: var(--after-radius); background: var(--after-button); color: inherit; font: inherit; cursor: pointer; }
 .cozy-after button.cozy-after-play { border-color: transparent; background: var(--after-accent); color: var(--after-on-accent); font-size: 18px; font-weight: 700; }
 .cozy-after button:disabled { opacity: 0.6; cursor: default; }
@@ -74,6 +89,7 @@ function rankBox(rank) {
 function savedLine(saved, signedIn) {
   if (saved === false) return null;
   if (!signedIn) return element('p', 'cozy-after-dim', 'Sign in on Cozy Commons to keep your results.');
+  if (typeof saved === 'string') return element('p', 'cozy-after-dim', saved);
   if (saved === undefined) return element('p', 'cozy-after-dim', 'Saving…');
   if (saved === null) return element('p', 'cozy-after-dim', 'Not saved yet. It will be sent the next time you play.');
   if (saved.refused) return element('p', 'cozy-after-dim', 'This match could not be saved.');
@@ -87,14 +103,33 @@ function savedLine(saved, signedIn) {
   return element('p', 'cozy-after-dim', 'Saved to ', link, '.');
 }
 
+function boardRow({ name, tag, me, cells }) {
+  const who = element('span', '', name);
+  who.title = name;
+  return element('tr', me ? 'cozy-after-me' : '',
+    element('td', '', element('div', 'cozy-after-name', who, ...(tag ? [element('b', '', tag)] : []))),
+    ...cells.map((cell) => element('td', '', String(cell))));
+}
+
+function boardTeam({ name, note = '', ours, players }, columns) {
+  const heads = columns.map((column) => element('th', '', column));
+  for (const head of heads) head.scope = 'col';
+  return element('table', ours ? 'cozy-after-ours' : '',
+    element('caption', '', element('b', '', name), element('span', '', note)),
+    element('thead', '', element('tr', '', ...heads)),
+    element('tbody', '', ...players.map(boardRow)));
+}
+
 // `theme` is the game's own look: `css` is added after the rules above, and `art` is an element drawn behind the panel.
-export function createAfterMatch({ root = document.body, accent = '', theme = {}, signedIn = true, onAgain, againLabel = 'Play again', onLobby, lobbyLabel = 'Change match' }) {
+export function createAfterMatch({ root = document.body, accent = '', theme = {}, signedIn = true, onAgain, againLabel = 'Play again', onLobby, lobbyLabel = 'Change match', onLeave, leaveLabel = 'Return to lobby' }) {
   const style = element('style', '', STYLE + (theme.css || ''));
   const report = element('div', 'cozy-after-box');
   const waiting = element('p', '');
   const play = element('button', 'cozy-after-play', againLabel);
   const lobby = element('button', '', lobbyLabel);
-  const panel = element('section', 'cozy-after', report, element('div', 'cozy-after-box cozy-after-next', waiting, play, lobby));
+  const leave = element('button', '', leaveLabel);
+  const board = element('div', 'cozy-after-box cozy-after-board');
+  const panel = element('section', 'cozy-after', report, element('div', 'cozy-after-box cozy-after-next', waiting, play, lobby, leave), board);
   panel.setAttribute('aria-label', 'After the match');
   panel.tabIndex = -1;
   panel.hidden = true;
@@ -115,6 +150,8 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   root.append(style, panel);
   let timer = 0;
   let focused = null;
+  let listed = null;
+  board.hidden = true;
 
   const again = () => {
     clearInterval(timer);
@@ -124,6 +161,9 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   play.type = 'button';
   lobby.type = 'button';
   lobby.hidden = !onLobby;
+  leave.type = 'button';
+  leave.hidden = !onLeave;
+  leave.addEventListener('click', (event) => onLeave(event));
   play.addEventListener('click', again);
   lobby.addEventListener('click', () => { lobby.disabled = true; onLobby(); });
   // Games listen for keys on the page, so a key pressed here must stop here. A release goes through: the key may
@@ -135,23 +175,57 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
     panel.focus();
   });
 
-  // `match` is what the page passed to the match saver, `saved` is its reply, or false when there is nothing to save. `rank` is for games with their own rank.
-  // `story`, `highlights` ({ label, value, best }) and `feature` (an element) are what made this match this game's own.
-  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '', story = '', highlights = [], feature = null } = {}) {
+  function list(everyone) {
+    listed = everyone;
+    board.hidden = !everyone;
+    if (!everyone) return;
+    const { title = '', line = '', columns, teams } = everyone;
+    const tables = element('div', 'cozy-after-teams', ...teams.map((team) => boardTeam(team, columns)));
+    tables.tabIndex = 0;
+    tables.setAttribute('role', 'region');
+    tables.setAttribute('aria-label', 'Scoreboard');
+    board.replaceChildren(...[title && element('h3', '', title), line && element('p', 'cozy-after-dim', line), tables].filter(Boolean));
+  }
+
+  // The player's own row, also when it is far down the list.
+  function findMe() {
+    const me = board.querySelector('.cozy-after-me');
+    const tables = board.querySelector('.cozy-after-teams');
+    if (me) tables.scrollTop = me.offsetTop - tables.clientHeight / 2;
+  }
+
+  // `match` is what the page passed to the match saver. `saved` is its reply, false when there is nothing to save, or a sentence
+  // that says why it was not saved. `rank` is for games with their own rank.
+  // `board` lists everyone: { title, line, columns, teams: [{ name, note, ours, players: [{ name, tag, me, cells }] }] }.
+  // The first column is the name and `cells` fill the rest. The same object again leaves the list as it is.
+  // `news` is one line on how the match went, `highlights` ({ label, value, best }) and `feature` (an element) are what made it this game's own.
+  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', news = '', note = '', highlights = [], feature = null, board: everyone = null } = {}) {
     panel.dataset.result = match.result || '';
-    const list = element('dl', '');
-    for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));
+    if (everyone !== listed) list(everyone);
+    const numbers = element('dl', '');
+    for (const [label, value] of rows) numbers.append(element('div', '', element('dt', '', label), element('dd', '', value)));
     const top = element('dl', 'cozy-after-highlights');
     for (const { label, value, best } of highlights) {
       top.append(element('div', best ? 'best' : '', element('dt', '', best ? `${label} (your best)` : label), element('dd', '', String(value))));
     }
     report.replaceChildren(...[
-      element('h2', '', title), story && element('p', 'cozy-after-story', story), feature, highlights.length > 0 && top, rows.length > 0 && list, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
+      element('h2', '', title), news && element('p', 'cozy-after-news', news), feature,
+      highlights.length > 0 && top, rows.length > 0 && numbers, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
     ].filter(Boolean));
   }
 
   return {
     show,
+    // Changes what comes next while the panel stays up. A label of '' hides that button.
+    offer({ note = '', again: next = againLabel, lobby: other = lobbyLabel }) {
+      waiting.textContent = note;
+      waiting.hidden = !note;
+      play.textContent = next;
+      play.hidden = !next || !onAgain;
+      lobby.textContent = other;
+      lobby.hidden = !other || !onLobby;
+      findMe();
+    },
     // `seconds` starts the next match by itself. `waitingFor` hides Play again, for a guest whose host decides.
     open({ seconds = 0, waitingFor = '' } = {}) {
       clearInterval(timer);
@@ -170,6 +244,7 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
       if (panel.hidden) focused = document.activeElement;
       place();
       panel.hidden = false;
+      findMe();
       if (document.pointerLockElement) document.exitPointerLock();
       // Not a button: the player may still be pressing jump, and Space would start the next match.
       panel.focus();
