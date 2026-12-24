@@ -153,6 +153,8 @@ function helpers() {
   const CONTROLS = 'button:not([disabled]),[role=tab]:not([data-disabled]),[role=radio]:not([data-disabled]),summary';
   let aim = null;
   addEventListener('pointerdown', ({target}) => console.debug('arcade-press', Boolean(aim?.contains(target) || target.contains(aim) || target.closest('label')?.contains(aim))), true);
+  // The Kids page turns from night to day at 6, which would swap its sun button halfway through.
+  Date.prototype.getHours = () => 12;
   let changed = performance.now();
   new MutationObserver(() => {changed = performance.now();}).observe(document, {childList: true, subtree: true});
   window.arcadeCheck = {
