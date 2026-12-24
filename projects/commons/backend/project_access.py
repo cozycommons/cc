@@ -7,6 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from postgrest.exceptions import APIError
 
+from route_usage import mark_verified_user
+
 NO_STORE = {"Cache-Control": "private, no-store"}
 DEFAULT_CHAT_URL = "https://chat.cozycommons.dev"
 ACCESS_SOURCES = {"admin", "member", "contributor", "owner"}
@@ -110,6 +112,7 @@ def project_access(
     managed_project(project)
     client = request.app.state.analytics_supabase
     user = verified_caller(client, credentials)
+    mark_verified_user(request, user)
     source = check_project_access(client, project, user)
     if source is None:
         raise HTTPException(403, "Access denied.", headers=NO_STORE)

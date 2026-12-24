@@ -16,6 +16,8 @@ from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, HTTPExcep
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
+from route_usage import mark_verified_user
+
 from dice.rating_deviation import INITIAL_RATING_DEVIATION
 from dice.anonymity import anonymizer_for, dump, scrub_live_match
 from dice.notifications import notify_ranked_game
@@ -158,6 +160,7 @@ def require_authenticated_user(
         raise HTTPException(status_code=403, detail=detail)
     try:
         user = request.app.state.supabase.auth.get_user(credentials.credentials).user
+        mark_verified_user(request, user)
         return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id),
                           getattr(user, "is_anonymous", False) is True)
     except HTTPException:
@@ -174,6 +177,7 @@ def get_optional_authenticated_user(
         return None
     try:
         user = request.app.state.supabase.auth.get_user(credentials.credentials).user
+        mark_verified_user(request, user)
         return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id))
     except HTTPException:
         raise
@@ -228,6 +232,7 @@ def require_live_authenticated_user(
         raise HTTPException(status_code=401, detail="Invalid authentication token")
     try:
         user = request.app.state.supabase.auth.get_user(credentials.credentials).user
+        mark_verified_user(request, user)
         return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id))
     except HTTPException:
         raise

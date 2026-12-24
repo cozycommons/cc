@@ -1,6 +1,7 @@
 """Authenticated shared Venmo previews and thumbnail proxy."""
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from route_usage import mark_verified_user
 from gotrue.errors import AuthApiError
 from .profiles import lookup
 from .photos import thumbnail
@@ -19,6 +20,7 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
         raise HTTPException(401, 'Please sign in again.')
     if not user:
         raise HTTPException(401, 'Please sign in again.')
+    mark_verified_user(request, user)
     return user
 
 
