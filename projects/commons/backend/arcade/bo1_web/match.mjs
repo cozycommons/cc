@@ -1,3 +1,4 @@
+import { readBoard } from './board.mjs';
 import { matchResult } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
@@ -439,10 +440,15 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let resting = false;
   let before = null;
   let result = null;
+  let seats = null;
   const report = () => {
-    after.show(before, latest);
     const facts = before && latest ? matchResult(before, latest) : null;
-    if (facts) result?.end(facts);
+    const sending = facts && result?.end(facts);
+    const [ended, from, to] = [result, before, latest];
+    after.show(from, to, { seats, saved: sending ? undefined : false });
+    sending?.then((saved) => {
+      if (resting && ended === result && to === latest) after.show(from, to, { seats, saved });
+    });
   };
   let idle = 0;
   let checks = 0;
@@ -461,6 +467,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         playing = true;
         before = latest;
         result = results.start();
+        seats = null;
         steady = 0;
         run('set cl_timeout 60');
         say('in the match');
@@ -470,6 +477,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         if (steady === STEADY_MATCH_CHECKS) run('set cl_timeout 10');
       }
       drawn = frames();
+      if (state >= IN_MATCH) seats = readBoard(game) || seats;
       continue;
     }
     if (playing && !resting) {

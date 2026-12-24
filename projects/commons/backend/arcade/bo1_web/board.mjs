@@ -1,0 +1,77 @@
+import { heapOf, memory } from './guest.mjs';
+
+// Addresses in Black Ops 1 multiplayer, title update 11 (default_mp.xex).
+const CLIENT_GAME = 0x82964ea0;
+const CLIENT = { current: 40, newest: 44 };
+const SNAPSHOT = { count: 9980, seats: 124672 };
+const SEAT = { size: 216, team: 4, name: 64, score: 176, kills: 180, assists: 184, deaths: 188, extra: 204 };
+const MAX_SEATS = 18;
+const TEAMS = [1, 2];
+const DEATHS = 2;
+
+// The two last columns of the game's own scoreboard, which each mode chooses.
+const MODES = {
+  tdm: { label: 'Team Deathmatch', extra: ['Ratio', 'Assists'] },
+  dm: { label: 'Free-for-All', extra: ['Ratio', 'Headshots'] },
+  dom: { label: 'Domination', extra: ['Captures', 'Defends'] },
+  koth: { label: 'Headquarters', extra: ['Captures', 'Defends'] },
+  ctf: { label: 'Capture the Flag', extra: ['Captures', 'Returns'] },
+  sd: { label: 'Search & Destroy', extra: ['Plants', 'Defuses'] },
+  sab: { label: 'Sabotage', extra: ['Plants', 'Defuses'] },
+  dem: { label: 'Demolition', extra: ['Plants', 'Defuses'] },
+};
+
+export const modeName = (gametype) => MODES[gametype]?.label || '';
+
+// Everyone in the match as the scoreboard has them, or null outside a match.
+export function readBoard(game, heap = heapOf) {
+  const from = memory(game, heap);
+  const client = from?.pointer(CLIENT_GAME);
+  const snapshot = client && (from.pointer(client + CLIENT.newest) || from.pointer(client + CLIENT.current));
+  if (!snapshot) return null;
+  const me = from.whole(client);
+  const seats = Array.from({ length: Math.max(0, Math.min(MAX_SEATS, from.whole(snapshot + SNAPSHOT.count))) }, (_, index) => {
+    const seat = snapshot + SNAPSHOT.seats + SEAT.size * index;
+    const id = from.whole(seat);
+    return {
+      me: id === me, name: from.text(seat + SEAT.name, 32), team: from.whole(seat + SEAT.team),
+      score: from.whole(seat + SEAT.score), kills: from.whole(seat + SEAT.kills), assists: from.whole(seat + SEAT.assists), deaths: from.whole(seat + SEAT.deaths),
+      extra: [from.whole(seat + SEAT.extra), from.whole(seat + SEAT.extra + 4)],
+    };
+  }).filter(({ name }) => name);
+  return seats.some((seat) => seat.me) ? seats : null;
+}
+
+const ratio = ({ kills, deaths }) => (kills / Math.max(1, deaths)).toFixed(2);
+const place = (n) => `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th'}`;
+const byScore = (a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths;
+
+// The same players the way the shared results panel lists them, the player's own team first.
+export function scoreboard(seats, gametype) {
+  const extra = MODES[gametype]?.extra || ['Assists'];
+  const cells = (seat) => {
+    const last = { Ratio: ratio(seat), Assists: seat.assists };
+    return [seat.score, seat.kills, seat.deaths, ...extra.map((column, i) => last[column] ?? seat.extra[i])];
+  };
+  const all = seats.map(cells);
+  const best = (value, i) => {
+    const column = all.map((row) => Number(row[i]));
+    return i !== DEATHS && Number(value) === Math.max(...column) && Number(value) > Math.min(...column);
+  };
+  const row = (seat) => ({
+    name: seat.name, me: seat.me,
+    cells: cells(seat).map((value, i) => ({ value: typeof value === 'number' ? value.toLocaleString('en-US') : value, best: best(value, i) })),
+  });
+  const columns = ['Player', 'Score', 'Kills', 'Deaths', ...extra];
+  const mine = seats.find((seat) => seat.me);
+  if (!TEAMS.includes(mine.team)) {
+    const sorted = [...seats].sort(byScore);
+    return { columns, news: `You finished ${place(sorted.indexOf(mine) + 1)} of ${seats.length}`, teams: [{ name: 'Free-for-All', ours: true, players: sorted.map(row) }] };
+  }
+  const sides = [mine.team, ...TEAMS.filter((team) => team !== mine.team)];
+  return {
+    columns,
+    teams: sides.map((team, i) => ({ name: i ? 'Enemy team' : 'Your team', ours: !i, players: seats.filter((seat) => seat.team === team).sort(byScore).map(row) }))
+      .filter(({ players }) => players.length),
+  };
+}

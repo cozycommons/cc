@@ -20,7 +20,25 @@ const DEATHS = 288360;
 const WINS = 297384;
 const LOSSES = 292264;
 const TIES = 296872;
-const REPORT = { streak: 288, weapon: 881, weaponKills: 889 };
+// The game's own after action report on the last match it finished.
+const REPORT = {
+  streak: 288, headshots: 416, matchBonus: 448, nemesisKilledYou: 480, nemesisKills: 496, nemesisName: 512, score: 865, weapon: 881, weaponKills: 889,
+};
+const NAME_SIZE = 32;
+const STATS = 287464;
+// Lifetime counts by position. The game files the headshot medal under two names.
+const MEDALS = [
+  [[183], 'First Blood', 'star'], [[187, 188], 'Headshot', 'sight'], [[192], 'Longshot', 'sight'], [[195], 'One Shot, One Kill', 'sight'],
+  [[181], 'Double Kill', 'skull'], [[224], 'Triple Kill', 'skull'], [[193], 'Multi Kill', 'skull'], [[167], 'Backstabber', 'blade'],
+  [[170], 'Scalper', 'blade'], [[222], 'Skewer', 'blade'], [[168], 'Bank Shot', 'blade'], [[223], 'Stuck', 'bomb'], [[182], 'Execution', 'skull'],
+  [[196], 'Payback', 'skull'], [[166], 'Avenger', 'skull'], [[198], 'Rescuer', 'cross'], [[171], 'Buzz Kill', 'skull'], [[172], 'Comeback', 'star'],
+  [[161], 'Afterlife', 'skull'], [[164], 'Assisted Suicide', 'skull'], [[190], 'Above and Beyond', 'star'], [[165], 'Assist', 'cross'],
+  [[184], 'Flag Capture', 'flag'], [[185], 'Flag Return', 'flag'], [[186], 'Flag Runner', 'flag'], [[197], 'Position Secure', 'flag'],
+  [[194], 'Offense', 'flag'], [[173], 'Defense', 'flag'], [[169], 'Bomber', 'bomb'], [[163], 'Anti-Bomber', 'bomb'], [[189], 'Hero', 'bomb'],
+  [[200], 'Saboteur', 'bomb'], [[180], 'Spy Plane destroyed', 'plane'], [[174], 'Counter-Spy Plane destroyed', 'plane'],
+  [[175, 176], 'Helicopter destroyed', 'plane'], [[162], 'Aircraft Assist', 'plane'], [[177], 'Off The Air', 'bomb'], [[178], 'Road Rage', 'bomb'],
+  [[179], 'Turret Kill', 'bomb'], [[191], 'Hijacker', 'cross'], [[201], 'Share Package', 'cross'], [[199], 'Revive', 'cross'],
+];
 const ANY_WEAPON_ATTACHMENTS = 297512;
 const WEAPONS = 301982;
 const WEAPON_BITS = 143;
@@ -176,6 +194,16 @@ function set(bytes, bit, width, value) {
   }
 }
 
+function text(bytes, bit, size) {
+  let value = '';
+  for (let i = 0; i < size; i += 1) {
+    const code = get(bytes, bit + 8 * i, 8);
+    if (!code) break;
+    value += String.fromCharCode(code);
+  }
+  return value;
+}
+
 export function readProgress(files) {
   try {
     const bytes = Uint8Array.from(atob(files[PROGRESS_FILE]), (c) => c.charCodeAt(0));
@@ -210,6 +238,8 @@ export function rankOf(bytes) {
   };
 }
 
+const REPORT_WEAPONS = [...GUNS, ...GEAR.lethal, ...STREAK_ITEMS];
+
 const UNLOCKS = [
   ...GUNS,
   { label: 'Create a Class', level: CLASS_LEVEL },
@@ -227,8 +257,11 @@ export function matchReport(before, after) {
   const gained = (bit) => Math.max(0, get(after, bit, 32) - get(before, bit, 32));
   const [from, to] = [rankOf(before), rankOf(after)];
   const result = (gained(WINS) && 'won') || (gained(TIES) && 'tied') || (gained(LOSSES) && 'lost') || null;
-  const weapon = GUNS.find((gun) => gun.id === get(after, REPORT.weapon, 8));
+  const weapon = REPORT_WEAPONS.find((item) => item.id === get(after, REPORT.weapon, 8));
   const weaponKills = get(after, REPORT.weaponKills, 16);
+  const nemesis = {
+    name: text(after, REPORT.nemesisName, NAME_SIZE), killedYou: get(after, REPORT.nemesisKilledYou, 16), kills: get(after, REPORT.nemesisKills, 16),
+  };
   return {
     result,
     kills: gained(KILLS),
@@ -237,6 +270,13 @@ export function matchReport(before, after) {
     points: gained(POINTS),
     streak: result ? get(after, REPORT.streak, 16) : 0,
     weapon: result && weapon && weaponKills ? { label: weapon.label, kills: weaponKills } : null,
+    // These come with the game's own report, which stays from an earlier match when this one did not finish.
+    ...(result && {
+      score: get(after, REPORT.score, 16), headshots: get(after, REPORT.headshots, 16), bonus: get(after, REPORT.matchBonus, 16),
+      nemesis: nemesis.name && nemesis.killedYou + nemesis.kills ? nemesis : null,
+    }),
+    medals: MEDALS.map(([at, label, art]) => ({ label, art, count: Math.max(...at.map((index) => gained(STATS + 32 * index))) }))
+      .filter(({ count }) => count > 0),
     before: from,
     after: to,
     unlocks: UNLOCKS.filter((item) => item.level > from.level && item.level <= to.level).map((item) => item.label),

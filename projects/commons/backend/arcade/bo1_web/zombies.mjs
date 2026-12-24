@@ -1,3 +1,6 @@
+import { heapOf, memory } from './guest.mjs';
+import { zombiesLook } from './after-look.mjs';
+
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
 const CLIENT_STATE = 0x83632df0;
 const CLIENT_GAME = 0x836dbaac;
@@ -20,42 +23,10 @@ const ACTIVE = 10;
 const INTERMISSION = 5;
 const MAX_SEATS = 4;
 const STATS = ['points', 'kills', 'headshots', 'downs', 'revives'];
+const COLUMNS = { points: 'Points', kills: 'Kills', headshots: 'Headshots', downs: 'Downs', revives: 'Revives' };
 const DEAD_OPS = 'zombietron';
 // Dead Ops Arcade draws no round while it runs, and neither does the first part of Moon.
 const NO_ROUND = new Set([DEAD_OPS, 'zombie_moon']);
-
-const heapOf = () => globalThis.HEAPU8;
-
-function memory(game, heap) {
-  const bytes = heap();
-  if (!bytes || !game._rex_bo1_guest_ptr) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const at = (address, size) => {
-    const place = address ? Number(game._rex_bo1_guest_ptr(address >>> 0)) : 0;
-    return place > 0 && place + size <= bytes.byteLength ? place : 0;
-  };
-  const read = (size, get) => (address) => {
-    const place = at(address, size);
-    return place ? get(place) : 0;
-  };
-  return {
-    byte: read(1, (place) => bytes[place]),
-    short: read(2, (place) => view.getInt16(place)),
-    whole: read(4, (place) => view.getInt32(place)),
-    pointer: read(4, (place) => view.getUint32(place)),
-    float: read(4, (place) => view.getFloat32(place)),
-    write(address, value) {
-      const place = at(address, 4);
-      if (place) view.setInt32(place, value);
-    },
-    text(address, size) {
-      const place = at(address, size);
-      if (!place) return '';
-      const end = bytes.subarray(place, place + size).indexOf(0);
-      return String.fromCharCode(...bytes.subarray(place, place + (end < 0 ? size : end)));
-    },
-  };
-}
 
 // The round is drawn as chalk marks up to round 10 and as a number after that. Game over replaces both with text.
 function readHud(from, snapshot) {
@@ -153,16 +124,24 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
     const best = bests.get(run.map) || 0;
     return run.round > best ? 'Your best round on this map.' : `Your best on this map is round ${best}.`;
   };
-  const rows = () => {
-    const { points, kills, headshots, downs, revives } = mine();
-    const friends = [...run.seats.values()].filter((seat) => !seat.me);
+  const highlights = () => {
+    const { points, kills, headshots, downs } = mine();
     return [
-      ['Points earned', number(points)],
-      ['Kills', number(kills)],
-      ...(run.map === DEAD_OPS ? [] : [['Headshots', number(headshots)], ['Downs', number(downs)]]),
-      ...(run.map === DEAD_OPS || !friends.length ? [] : [['Revives', number(revives)]]),
-      ...friends.map((seat) => [seat.name || 'Friend', `${number(seat.kills)} ${seat.kills === 1 ? 'kill' : 'kills'} · ${number(seat.points)} points`]),
+      { label: 'Points earned', value: number(points) },
+      { label: 'Kills', value: number(kills) },
+      ...(run.map === DEAD_OPS ? [] : [{ label: 'Headshots', value: number(headshots) }, { label: 'Downs', value: number(downs) }]),
     ];
+  };
+  const board = () => {
+    const shown = run.map === DEAD_OPS ? ['points', 'kills'] : STATS;
+    const seats = [...run.seats.values()].sort((a, b) => b.points - a.points);
+    return {
+      columns: ['Player', ...shown.map((stat) => COLUMNS[stat])],
+      teams: [{
+        name: seats.length > 1 ? `${seats.length} players` : 'Solo', ours: true,
+        players: seats.map((seat) => ({ name: seat.name || (seat.me ? 'You' : 'Friend'), me: seat.me, cells: shown.map((stat) => number(seat[stat])) })),
+      }],
+    };
   };
 
   const remember = (ended, saved) => {
@@ -174,8 +153,8 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
     const result = facts();
     const note = [why, standing()].filter(Boolean).join(' ');
     const title = ended.round ? `Round ${ended.round}` : 'Game over';
-    const lines = rows();
-    const show = (saved) => panel.show(result, { title, note, rows: lines, saved });
+    const seen = { title, note, rows: [], highlights: highlights(), board: board() };
+    const show = (saved) => panel.show(result, { ...seen, saved });
     ended.done = true;
     showing = true;
     pressed = false;
@@ -268,7 +247,7 @@ export function openScore(game, match, { matches, createPanel, room, onLobby }) 
   const guest = match.kind === 'join';
   let score = null;
   const panel = createPanel({
-    accent: '#f08a24',
+    ...zombiesLook(),
     signedIn: matches.signedIn,
     onAgain: () => score.press(),
     onLobby,
