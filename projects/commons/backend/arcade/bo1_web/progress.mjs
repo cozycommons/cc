@@ -243,6 +243,13 @@ export function matchReport(before, after) {
   };
 }
 
+// The arcade profile's format. Nothing for a match that ended before anyone scored.
+export function matchResult(before, after) {
+  const { result, kills, deaths, streak, xp } = matchReport(before, after);
+  if (!result && !kills && !deaths && !xp) return null;
+  return { ...(result && { result: result === 'tied' ? 'draw' : result }), kills, deaths, extras: { streak, xp } };
+}
+
 const itemBit = (id) => ITEMS + id * ITEM_BITS;
 const weaponBit = (id) => WEAPONS + id * WEAPON_BITS;
 const classBit = (index) => (index < 5 ? CLASSES + index * CLASS_BITS : PRESTIGE_CLASSES + (index - 5) * CLASS_BITS);

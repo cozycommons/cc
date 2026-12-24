@@ -31,14 +31,16 @@ const KEYS = [
   ['Aim', 'Right click'],
   ['Jump / Select', 'Space'],
   ['Crouch / Back', 'C'],
-  ['Reload / Use', 'R'],
-  ['Switch weapon', '1'],
-  ['Grenade', 'G'],
+  ['Reload / Use', 'R or F'],
+  ['Switch weapon', '1, 2 or mouse wheel'],
+  ['Grenade', 'G or middle click'],
   ['Tactical', 'Q'],
-  ['Knife', 'F'],
+  ['Knife', 'V or E'],
   ['Sprint', 'Shift'],
+  ['Killstreaks and equipment', '3 to 6'],
+  ['Scores', 'Tab'],
   ['Menus', 'Arrow keys'],
-  ['Start / Pause', 'Enter or Esc'],
+  ['Start / Pause', 'Enter, P or Esc'],
 ];
 
 const DEFAULT_META = {
