@@ -25,6 +25,8 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
+    wt_relay_descriptor,
+    wt_relay_notify_start,
 )
 from .store import Store
 
@@ -159,6 +161,7 @@ class OpenbfMember:
     user_id: str
     name: str
     peer_id: int
+    membership_seq: int = 1
     ready: bool = False
     relay_connected: bool = False
     joined_at: float = field(default_factory=time.time)
@@ -174,6 +177,7 @@ class OpenbfRoom:
     status: str = "waiting"
     match_seq: int = 0
     next_peer_id: int = HOST_PEER_ID + 1
+    next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
     members: dict[str, OpenbfMember] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -318,7 +322,11 @@ class OpenbfRoomHub(BaseRoomHub):
                 raise HTTPException(409, f"This {self.label} room is full.")
             if room.next_peer_id > MAX_PEER_ID:
                 raise HTTPException(409, f"This {self.label} room cannot take more players.")
-            member = OpenbfMember(user_id=user_id, name=name, peer_id=room.next_peer_id, joined_at=now)
+            seq = room.next_membership_seq
+            room.next_membership_seq += 1
+            member = OpenbfMember(
+                user_id=user_id, name=name, peer_id=room.next_peer_id, membership_seq=seq, joined_at=now,
+            )
             room.next_peer_id += 1
             room.members[user_id] = member
         member.name = name or member.name
@@ -337,8 +345,10 @@ class OpenbfRoomHub(BaseRoomHub):
         room.status = "in_progress"
         room.match_seq += 1
         payload = self.serialize(room, viewer_user_id=user_id)
+        start_msg = {"t": "start", "match_seq": room.match_seq, "settings": payload["settings"]}
         if self.relay is not None:
-            self.relay.match_started(code, {"t": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
+            self.relay.match_started(code, start_msg)
+        wt_relay_notify_start(code, start_msg)
         return payload
 
     def relay_attach(self, code: str, user_id: str) -> RelaySeat | None:
@@ -489,14 +499,29 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
         room = hub.join(code, user_id=str(user.id), name=name)
         me = next(m for m in room["members"] if m["user_id"] == str(user.id))
         ticket = issue_relay_ticket(code, str(user.id))
+        relay_info: dict[str, Any] = {
+            "url": relay_url(request, code),
+            "ticket": ticket["ticket"],
+            "expires_at": ticket["expires_at"],
+            "peer_id": me["peer_id"],
+        }
+        room_obj = hub.rooms.get(code)
+        member_obj = room_obj.members.get(str(user.id)) if room_obj is not None else None
+        wt_info = wt_relay_descriptor(
+            code=code,
+            user_id=str(user.id),
+            profile="peer16",
+            seat_id=int(me["peer_id"]),
+            is_host=bool(me.get("host")),
+            name=name,
+            max_players=int(room.get("max_players") or 16),
+            membership_seq=member_obj.membership_seq if member_obj is not None else 0,
+        )
+        if wt_info is not None:
+            relay_info["wt"] = wt_info
         return {
             **room,
-            "relay": {
-                "url": relay_url(request, code),
-                "ticket": ticket["ticket"],
-                "expires_at": ticket["expires_at"],
-                "peer_id": me["peer_id"],
-            },
+            "relay": relay_info,
         }
 
     @router.post("/rooms/{code}/ready")

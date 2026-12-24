@@ -4,12 +4,17 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
+import threading
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
+from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import HTTPException
 from fastapi.requests import HTTPConnection
@@ -24,6 +29,285 @@ LOADING_GRACE_SECONDS = 900.0
 RELAY_TICKET_TTL_SECONDS = 6 * 3600
 
 ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
+WT_RELAY_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+WT_INTERNAL_SERVICE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+WT_TICKET_PREFIX = "wt2."
+WT_TICKET_KEY_DOMAIN = "cozy-arcade-wt-relay-v2"
+WT_TICKET_TTL_SECONDS = 90
+WT_TICKET_MAX_TTL_SECONDS = 300
+WT_PROFILES = frozenset({"peer16", "ipv4_12"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_WT_PEERS_CACHE_TTL_S = 30.0
+_WT_PEERS_BACKOFF_S = 10.0
+_WT_PEERS_UNREACHABLE_HOLD_S = 150.0
+
+logger = logging.getLogger(__name__)
+_wt_peers_lock = threading.Lock()
+_wt_peers_cache: dict[str, tuple[float, set[str]]] = {}
+_wt_peers_inflight: set[str] = set()
+_wt_peers_backoff_until: dict[str, float] = {}
+_wt_peers_pending_since: dict[str, float] = {}
+
+
+def _is_private_admin_host(hostname: str | None) -> bool:
+    if not hostname:
+        return False
+    host = hostname.lower().strip("[]")
+    if host in _LOOPBACK_HOSTS:
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+        return addr.is_private or addr.is_loopback or addr.is_link_local
+    except ValueError:
+        # Allow single-label private Docker/Coolify service names (e.g. "cozy-arcade-relay"), never dotted public domains.
+        return bool(WT_INTERNAL_SERVICE_RE.fullmatch(host))
+
+
+def truncate_utf8(text: str, max_bytes: int = 64) -> str:
+    """Truncate text to at most max_bytes valid UTF-8 bytes (matching Go len(name) <= 64)."""
+    raw = str(text).encode("utf-8")
+    if len(raw) <= max_bytes:
+        return str(text)
+    return raw[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def wt_relay_base_url() -> str | None:
+    """Return validated https://<host> base URL when the Go WebTransport relay sidecar is configured."""
+    raw = os.environ.get("ARCADE_WT_RELAY_URL", "").strip().rstrip("/")
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme != "https" or not parts.netloc or not WT_RELAY_HOST_RE.fullmatch(parts.netloc):
+        return None
+    return raw
+
+
+def wt_relay_admin_config() -> tuple[str, str] | None:
+    """Return (private_admin_url, bearer_secret) when the Go relay admin bridge is configured.
+
+    Accepts loopback, RFC1918/private IPs, or single-label Docker service hostnames over http(s);
+    rejects public internet hostnames.
+    """
+    raw = os.environ.get("ARCADE_RELAY_ADMIN_URL", "").strip().rstrip("/")
+    secret = os.environ.get("ARCADE_RELAY_ADMIN_SECRET", "").strip()
+    if not raw or len(secret) < 16:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme not in ("http", "https") or not _is_private_admin_host(parts.hostname):
+        return None
+    return raw, secret
+
+
+def _wt_admin_post_async(action: str, path: str, payload: dict[str, Any]) -> None:
+    cfg = wt_relay_admin_config()
+    if cfg is None:
+        return
+    base, secret = cfg
+    body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+    def _send() -> None:
+        req = UrlRequest(
+            f"{base}{path}",
+            data=body,
+            headers={"Authorization": f"Bearer {secret}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(req, timeout=1.5):
+                pass
+        except Exception as exc:
+            logger.warning("arcade wt relay admin %s failed (%s)", action, type(exc).__name__)
+
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def wt_relay_notify_close(code: str, reason: str) -> None:
+    if ROOM_CODE_RE.fullmatch(code):
+        with _wt_peers_lock:
+            _wt_peers_cache.pop(code, None)
+            _wt_peers_backoff_until.pop(code, None)
+            _wt_peers_pending_since.pop(code, None)
+        _wt_admin_post_async("close", f"/internal/rooms/{code}/close", {"reason": reason})
+
+
+def wt_relay_notify_kick(code: str, user_id: str, reason: str, *, membership_seq: int = 0) -> None:
+    if ROOM_CODE_RE.fullmatch(code) and user_id:
+        payload: dict[str, Any] = {"user_id": user_id, "reason": reason}
+        if membership_seq > 0:
+            payload["membership_seq"] = int(membership_seq)
+        _wt_admin_post_async("kick", f"/internal/rooms/{code}/kick", payload)
+
+
+def wt_relay_notify_start(code: str, payload: dict[str, Any]) -> None:
+    if ROOM_CODE_RE.fullmatch(code):
+        _wt_admin_post_async("start", f"/internal/rooms/{code}/start", payload)
+
+
+def wt_relay_refresh_peers_async(code: str) -> None:
+    """Refresh active peer user_ids for a room off the event loop with per-room dedup and backoff."""
+    cfg = wt_relay_admin_config()
+    if cfg is None or not ROOM_CODE_RE.fullmatch(code):
+        return
+    now = time.monotonic()
+    with _wt_peers_lock:
+        if code in _wt_peers_inflight:
+            return
+        if _wt_peers_backoff_until.get(code, 0.0) > now:
+            return
+        cached = _wt_peers_cache.get(code)
+        if cached is not None and now - cached[0] < _WT_PEERS_CACHE_TTL_S:
+            return
+        _wt_peers_inflight.add(code)
+
+    base, secret = cfg
+
+    def _fetch() -> None:
+        req = UrlRequest(
+            f"{base}/internal/rooms/{code}/peers",
+            headers={"Authorization": f"Bearer {secret}"},
+            method="GET",
+        )
+        try:
+            with urlopen(req, timeout=0.5) as resp:
+                data = json.loads(resp.read(16384).decode("utf-8"))
+            user_ids = data.get("user_ids")
+            if isinstance(user_ids, list):
+                peers = {str(uid) for uid in user_ids if isinstance(uid, str)}
+                with _wt_peers_lock:
+                    _wt_peers_cache[code] = (time.monotonic(), peers)
+                    _wt_peers_backoff_until.pop(code, None)
+                    _wt_peers_pending_since.pop(code, None)
+        except Exception as exc:
+            logger.warning("arcade wt relay admin peers failed (%s)", type(exc).__name__)
+            with _wt_peers_lock:
+                _wt_peers_backoff_until[code] = time.monotonic() + _WT_PEERS_BACKOFF_S
+        finally:
+            with _wt_peers_lock:
+                _wt_peers_inflight.discard(code)
+
+    threading.Thread(target=_fetch, daemon=True).start()
+
+
+def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str] | None, bool]:
+    """Return (fresh_live_peers, hold_off) for non-blocking sweep() presence checks.
+
+    When the admin bridge is configured and the peer snapshot is missing or stale, triggers an async
+    refresh. When need_fresh is True (someone in the room would otherwise be closed/timed out),
+    returns hold_off=True so active matches are never closed before the relay answers; if the relay
+    remains unreachable past _WT_PEERS_UNREACHABLE_HOLD_S, hold_off flips to False.
+    """
+    if wt_relay_admin_config() is None or not ROOM_CODE_RE.fullmatch(code):
+        return None, False
+    now = time.monotonic()
+    hold_off = False
+    with _wt_peers_lock:
+        cached = _wt_peers_cache.get(code)
+        if cached is not None and now - cached[0] < _WT_PEERS_CACHE_TTL_S:
+            _wt_peers_pending_since.pop(code, None)
+            return set(cached[1]), False
+        if need_fresh:
+            since = _wt_peers_pending_since.setdefault(code, now)
+            hold_off = (now - since) < _WT_PEERS_UNREACHABLE_HOLD_S
+            if not hold_off:
+                _wt_peers_pending_since.pop(code, None)
+    wt_relay_refresh_peers_async(code)
+    return None, hold_off
+
+
+def wt_relay_cached_peers(code: str) -> set[str] | None:
+    """Non-blocking cache read for active Go relay peers; triggers an async refresh if stale."""
+    peers, _ = wt_relay_sweep_state(code)
+    return peers
+
+
+def wt_relay_csp_origins() -> list[str]:
+    """Return ['https://<host>', 'wss://<host>'] when ARCADE_WT_RELAY_URL is configured, else []."""
+    base = wt_relay_base_url()
+    if not base:
+        return []
+    host = urlsplit(base).netloc
+    return [f"https://{host}", f"wss://{host}"]
+
+
+def issue_wt_relay_ticket(
+    *,
+    code: str,
+    user_id: str,
+    profile: str,
+    seat_id: int,
+    is_host: bool,
+    name: str,
+    max_players: int,
+    membership_seq: int = 0,
+    ttl_seconds: int = WT_TICKET_TTL_SECONDS,
+) -> dict[str, Any] | None:
+    """Sign a short-lived stateless wt2 HMAC ticket for projects/arcade-relay/ when explicitly configured.
+
+    Uses dedicated ARCADE_RELAY_TICKET_SECRET only (never SUPABASE_SERVICE_KEY or ARCADE_PROFILE_TOKEN_SECRET).
+    """
+    secret = os.environ.get("ARCADE_RELAY_TICKET_SECRET", "").strip()
+    if len(secret) < 16 or profile not in WT_PROFILES or not ROOM_CODE_RE.fullmatch(code):
+        return None
+    now_unix = int(time.time())
+    exp = now_unix + max(30, min(WT_TICKET_MAX_TTL_SECONDS, int(ttl_seconds)))
+    claims: dict[str, Any] = {
+        "r": code,
+        "u": str(user_id)[:64],
+        "i": now_unix,
+        "e": exp,
+        "p": profile,
+        "id": int(seat_id),
+        "h": bool(is_host),
+        "n": truncate_utf8(name, 64),
+        "m": max(1, min(18, int(max_players))),
+    }
+    if membership_seq > 0:
+        claims["s"] = int(membership_seq)
+    raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
+    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    key = hashlib.sha256(f"{WT_TICKET_KEY_DOMAIN}:{secret}".encode("utf-8")).digest()
+    sig = base64.urlsafe_b64encode(
+        hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest()[:16]
+    ).decode("ascii").rstrip("=")
+    return {"ticket": f"{WT_TICKET_PREFIX}{payload}.{sig}", "expires_at": exp}
+
+
+def wt_relay_descriptor(
+    *,
+    code: str,
+    user_id: str,
+    profile: str,
+    seat_id: int,
+    is_host: bool,
+    name: str,
+    max_players: int,
+    membership_seq: int = 0,
+) -> dict[str, Any] | None:
+    """Return optional WebTransport + sidecar WebSocket endpoints & wt2 ticket when enabled."""
+    base = wt_relay_base_url()
+    if not base:
+        return None
+    issued = issue_wt_relay_ticket(
+        code=code,
+        user_id=user_id,
+        profile=profile,
+        seat_id=seat_id,
+        is_host=is_host,
+        name=name,
+        max_players=max_players,
+        membership_seq=membership_seq,
+    )
+    if issued is None:
+        return None
+    parts = urlsplit(base)
+    ws_base = f"wss://{parts.netloc}{parts.path}"
+    return {
+        "profile": profile,
+        "wt_url": f"{base}/wt/{profile}/{code}",
+        "ws_url": f"{ws_base}/ws/{profile}/{code}",
+        "ticket": issued["ticket"],
+        "expires_at": issued["expires_at"],
+    }
 
 
 def env_int(name: str, default: int, low: int, high: int) -> int:
@@ -154,6 +438,29 @@ class BaseRoomHub:
         for code in list(self.rooms):
             room = self.rooms[code]
             host = room.members.get(room.host_user_id)
+            someone_absent = (
+                host is None
+                or not self._present(host, now, self.host_grace_s)
+                or (
+                    self.room_idle_ttl_s is not None
+                    and hasattr(room, "touched_at")
+                    and not any(m.relay_connected for m in room.members.values())
+                    and room.touched_at < now - self.room_idle_ttl_s
+                )
+                or any(
+                    m.user_id != room.host_user_id and not self._present(m, now, self.member_stale_s)
+                    for m in room.members.values()
+                )
+            )
+            live_wt, hold_off = wt_relay_sweep_state(code, need_fresh=someone_absent)
+            if live_wt:
+                for uid in live_wt:
+                    m = room.members.get(uid)
+                    if m is not None:
+                        m.last_seen_at = now
+                self._touch(room, now)
+            if hold_off:
+                continue
             if host is None or not self._present(host, now, self.host_grace_s):
                 self._close(room, "host_left")
                 continue
@@ -251,8 +558,15 @@ class BaseRoomHub:
         room.members.pop(member.user_id, None)
         if self.relay is not None:
             self.relay.member_removed(room.code, self._relay_member_key(member), reason)
+        wt_relay_notify_kick(
+            room.code,
+            member.user_id,
+            reason,
+            membership_seq=getattr(member, "membership_seq", 0),
+        )
 
     def _close(self, room: Any, reason: str) -> None:
         self.rooms.pop(room.code, None)
         if self.relay is not None:
             self.relay.room_closed(room.code, reason)
+        wt_relay_notify_close(room.code, reason)
