@@ -165,6 +165,8 @@ const FRIENDS_CARDS = {
   openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
 };
 
+// The page lists the mw2 bundle as Modern Warfare 2. Its own title and cover are Modern Warfare 3's.
+export const asListed = game => (game.id === 'mw2' ? {...game, id: 'mw2-maps', title: FRIENDS_CARDS['mw2-maps'].title, thumb_url: undefined} : game);
 export const MW3_MAPS = new Set(['mp_dome', 'mp_seatown', 'mp_hardhat']);
 const MINECRAFT = {id: 'minecraft-beta', title: 'Minecraft Beta', tag: 'Friends server', line: 'Beta 1.7.3 survival. Wakes when you join', action: 'Open'};
 const REMASTERED = {id: 'h1', title: 'MW Remastered', tag: 'Cozy Launcher', line: 'Bots and friends from your own Steam copy', action: 'Open', words: 'Call of Duty Modern Warfare MWR'};

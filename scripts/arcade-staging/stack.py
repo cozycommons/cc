@@ -5,6 +5,7 @@
     stack.py build REF             build the backend and frontend images from a Commons ref
     stack.py activate SHA          run that build; restore the previous one if it fails health
     stack.py deploy [REF]          auto-deploy pass: fast-forward this checkout, rebuild only if REF changed
+    stack.py refresh [REF]         fast-forward this clean checkout (branch or detached HEAD) toward REF
     stack.py seed | reset          create test accounts and history | wipe Arcade data back to seed
     stack.py publish ARCHIVE       publish an Arcade package through /arcade/package as the admin
     stack.py status                print what runs and which SHAs are deployed
@@ -357,14 +358,43 @@ def publish(archive: Path, label: str) -> None:
     print(output.strip())
 
 
+def refresh_harness(repository: str, ref: str) -> tuple[bool, str, bool]:
+    """Fast-forward a clean staging checkout (tracked branch or detached HEAD) toward `ref`.
+
+    Returns (clean, head_sha, scripts_changed). Never rewinds or discards local work.
+    """
+    run("git", "-C", repository, "fetch", "--quiet", "origin", capture=True)
+    clean = not run("git", "-C", repository, "status", "--porcelain", capture=True).strip()
+    before = run("git", "-C", repository, "rev-parse", "HEAD", capture=True).strip()
+    target = run("git", "-C", repository, "rev-parse", ref + "^{commit}", capture=True).strip()
+    if clean:
+        branch = run("git", "-C", repository, "rev-parse", "--abbrev-ref", "HEAD", capture=True).strip()
+        if branch != "HEAD":
+            upstream = run("git", "-C", repository, "rev-parse", "--abbrev-ref", "@{u}", capture=True, check=False).strip()
+            if upstream:
+                run("git", "-C", repository, "merge", "--ff-only", "--quiet", "@{u}", capture=True, check=False)
+        elif before != target:
+            ancestor = subprocess.run(
+                ["git", "-C", repository, "merge-base", "--is-ancestor", before, target],
+                capture_output=True, check=False,
+            ).returncode == 0
+            if ancestor:
+                run("git", "-C", repository, "checkout", "--quiet", "--detach", target, capture=True, check=False)
+    after = run("git", "-C", repository, "rev-parse", "HEAD", capture=True).strip()
+    scripts_changed = False
+    if after != before:
+        changed = run("git", "-C", repository, "diff", "--name-only", before, after, "--", "scripts/arcade-staging",
+                      capture=True, check=False).strip()
+        scripts_changed = bool(changed)
+    return clean, after, scripts_changed
+
+
 def deploy(ref: str) -> None:
     """One auto-deploy pass for Commons: fast-forward this harness if clean, then run `ref` if it changed."""
     repository = str(HERE.parents[1])
-    run("git", "-C", repository, "fetch", "--quiet", "origin", capture=True)
-    clean = not run("git", "-C", repository, "status", "--porcelain", capture=True).strip()
-    upstream = run("git", "-C", repository, "rev-parse", "--abbrev-ref", "@{u}", capture=True, check=False).strip()
-    if clean and upstream:
-        run("git", "-C", repository, "merge", "--ff-only", "--quiet", "@{u}", capture=True, check=False)
+    clean, harness, scripts_changed = refresh_harness(repository, ref)
+    if scripts_changed and os.environ.get("ARCADE_STAGING_REEXEC") != "1":
+        os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, "ARCADE_STAGING_REEXEC": "1"})
     try:
         supabase_settings()
     except (SystemExit, subprocess.CalledProcessError, json.JSONDecodeError):
@@ -375,7 +405,7 @@ def deploy(ref: str) -> None:
         activate(build(target))
     deployed = read_json(STATE / "deployed.json", {})
     print(json.dumps({"commons": deployed.get("commons"), "commons_main": target, "harness_clean": clean,
-                      "harness": run("git", "-C", repository, "rev-parse", "HEAD", capture=True).strip()}))
+                      "harness": harness}))
 
 
 def status() -> None:
@@ -386,7 +416,7 @@ def status() -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["setup", "build", "activate", "deploy", "seed", "reset", "publish", "status"])
+    parser.add_argument("command", choices=["setup", "build", "activate", "deploy", "refresh", "seed", "reset", "publish", "status"])
     parser.add_argument("target", nargs="?")
     parser.add_argument("--label", help="What a published package was built from, for status")
     args = parser.parse_args()
@@ -398,6 +428,9 @@ def main() -> None:
         activate(args.target)
     elif args.command == "deploy":
         deploy(args.target or "origin/main")
+    elif args.command == "refresh":
+        clean, harness, scripts_changed = refresh_harness(str(HERE.parents[1]), args.target or "origin/main")
+        print(json.dumps({"harness_clean": clean, "harness": harness, "scripts_changed": scripts_changed}))
     elif args.command == "seed":
         seed()
     elif args.command == "reset":

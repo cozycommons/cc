@@ -432,3 +432,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0117: Game files added from the Saves page, on arcade_vault_games.
 -- arcade_readiness() above now attests the file columns and the two function grants.
+
+-- 0118: Route usage telemetry is service-role-written and reader-visible only through analytics views.
+SELECT public.analytics_route_usage_readiness();
