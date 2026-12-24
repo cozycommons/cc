@@ -33,7 +33,7 @@ describe('game patches', () => {
   it('applies every kind of BPS step', () => {
     const next = bytes('hello hello ababab');
     const patch = sealed(old, next, 'BPS1', number(11), number(18), number(2), 'xx',
-      number(5 * 4 + 0), number(4 * 4 + 2), number(0), number(0 * 4 + 1), ' ', number(1 * 4 + 1), 'ab', number(3 * 4 + 3), number(12 * 2));
+      number(5 * 4 + 0), number(4 * 4 + 2), number(0), number(1), ' ', number(1 * 4 + 1), 'ab', number(3 * 4 + 3), number(12 * 2));
     expect(text(applyPatch(old, patch).game)).toBe('hello hello ababab');
   });
 
