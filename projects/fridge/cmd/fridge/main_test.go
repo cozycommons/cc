@@ -271,4 +271,127 @@ func TestSearchStaysSmallAndUsageCountsRetrievals(t *testing.T) {
 	if _, code, _ := runCLI(t, "usage", "--unused-days", "-1"); code != 64 {
 		t.Fatalf("negative days: exit %d", code)
 	}
+
+	// Freeze with --ttl and test prune dry-run + --apply + irreplaceable rejection.
+	ttlDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(ttlDir, "snap.bin"), []byte("snapshot-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, raw := runCLI(t, "freeze", ttlDir, "--ns", "backups", "--name", "bad-irrep", "--class", "irreplaceable", "--ttl", "7d"); code != 64 {
+		t.Fatalf("irreplaceable ttl should exit 64, got %d: %s", code, raw)
+	}
+	doc, code, raw = runCLI(t, "freeze", ttlDir, "--ns", "backups", "--name", "short-lived", "--class", "cited", "--ttl", "1ms")
+	if code != 0 || doc["expires_at"] == nil {
+		t.Fatalf("freeze with ttl: %d %s", code, raw)
+	}
+	time.Sleep(5 * time.Millisecond)
+	doc, code, raw = runCLI(t, "prune", "backups")
+	if code != 0 || doc["applied"] != false || doc["count"] != float64(1) {
+		t.Fatalf("prune dry-run: %d %s", code, raw)
+	}
+	doc, code, raw = runCLI(t, "prune", "backups", "--apply")
+	if code != 0 || doc["applied"] != true || doc["count"] != float64(1) {
+		t.Fatalf("prune apply: %d %s", code, raw)
+	}
+	doc, code, raw = runCLI(t, "ls", "backups")
+	if code != 0 || len(doc["objects"].([]any)) != 0 {
+		t.Fatalf("ls after prune: %d %s", code, raw)
+	}
+}
+
+func TestTTLPublicationAndCompression(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("FRIDGE_FREEZER", t.TempDir())
+	if _, exit, raw := runCLI(t, "key", "init"); exit != 0 {
+		t.Fatal(raw)
+	}
+	src := filepath.Join(t.TempDir(), "snap")
+	freeze := []string{"freeze", src, "--ns", "samples"}
+	for _, tc := range []struct {
+		args []string
+		code string
+	}{
+		{append(freeze, "--ttl=1h", "--publish"), "publish_ttl"},
+		{append(freeze, "--compression=slow"), "bad_compression"},
+	} {
+		if doc, exit, raw := runCLI(t, tc.args...); exit != 64 || doc["error"].(map[string]any)["code"] != tc.code {
+			t.Fatalf("usage: %d %s", exit, raw)
+		}
+	}
+	for _, level := range []string{"fast", "default", "better", "best"} {
+		if err := os.WriteFile(src, []byte(strings.Repeat(level, 1024)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if doc, exit, raw := runCLI(t, append(freeze, "--ttl", "1d", "--name", level, "--compression", level)...); exit != 0 || doc["status"] != "stored" {
+			t.Fatalf("freeze: %d %s", exit, raw)
+		}
+	}
+	if doc, exit, raw := runCLI(t, "publish", "samples/fast"); exit != 64 || doc["error"].(map[string]any)["code"] != "publish_ttl" {
+		t.Fatalf("publish: %d %s", exit, raw)
+	}
+	if err := os.Remove(filepath.Join(home, "catalog.sqlite")); err != nil {
+		t.Fatal(err)
+	}
+	if doc, exit, raw := runCLI(t, "verify"); exit != 0 || doc["checked"] != float64(0) {
+		t.Fatalf("verify offline: %d %s", exit, raw)
+	}
+	if doc, exit, raw := runCLI(t, "verify", "--sync", "--full"); exit != 0 || doc["ok"] != float64(4) {
+		t.Fatalf("verify synced: %d %s", exit, raw)
+	}
+}
+
+func TestPrunePartialFailureJSON(t *testing.T) {
+	isolate(t)
+	root := t.TempDir()
+	t.Setenv("FRIDGE_FREEZER", root)
+	if _, exit, raw := runCLI(t, "key", "init"); exit != 0 {
+		t.Fatal(raw)
+	}
+	var failed, good map[string]any
+	for _, name := range []string{"failed", "good"} {
+		src := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(src, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		doc, exit, raw := runCLI(t, "freeze", src, "--ns", "samples", "--ttl", "1ms")
+		if exit != 0 {
+			t.Fatal(raw)
+		}
+		if name == "failed" {
+			failed = doc
+		} else {
+			good = doc
+		}
+	}
+	path := filepath.Join(root, failed["remote_path"].(string))
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	doc, exit, raw := runCLI(t, "prune", "samples", "--apply", "--gc-grace=0")
+	if exit != 3 || doc["error"].(map[string]any)["code"] != "integrity" || doc["count"] != float64(2) || doc["reclaimed_bytes"] != good["packed"] || doc["pending_bytes"] != failed["packed"] || len(doc["errors"].([]any)) != 1 {
+		t.Fatalf("partial: %d %s", exit, raw)
+	}
+	if failure := doc["errors"].([]any)[0].(map[string]any); failure["error"] != "integrity" || failure["id"] != failed["id"] {
+		t.Fatalf("failure: %v", failure)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestZeroGCGrace(t *testing.T) {
+	isolate(t)
+	t.Setenv("FRIDGE_FREEZER", t.TempDir())
+	if _, exit, raw := runCLI(t, "key", "init"); exit != 0 {
+		t.Fatal(raw)
+	}
+	for _, zero := range []string{"0s", "0h", "0m", "0d", "0ms", "0h0m"} {
+		if _, exit, raw := runCLI(t, "prune", "--gc-grace", zero); exit != 0 {
+			t.Fatalf("%s: %d %s", zero, exit, raw)
+		}
+		if _, exit, raw := runCLI(t, "freeze", "src", "--ns", "samples", "--ttl", zero); exit != 64 {
+			t.Fatalf("ttl %s: %d %s", zero, exit, raw)
+		}
+	}
 }

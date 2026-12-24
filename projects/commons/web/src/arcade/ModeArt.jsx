@@ -319,6 +319,33 @@ function ModernWarfare3() {
   </>;
 }
 
+function ModernWarfare2() {
+  return <>
+    {/* Dust sky and low sun over Rust */}
+    <path fill="#f0b45a" d="M0 0h64v40H0z"/>
+    <path fill="#f7cd7c" d="M0 10h64v8H0z"/>
+    <path fill="#fbe3a6" d="M0 18h64v8H0z"/>
+    <path fill="#fff6d8" d="M9 11h6v1h2v6h-2v1H9v-1H7v-6h2z"/>
+    {/* Far dunes */}
+    <path fill="#d08b42" d="M0 24h12v-2h14v2h12v-1h14v1h12v6H0z"/>
+    <path fill="#a9652c" d="M0 28h64v12H0z"/>
+    {/* Oil derrick with its ladder and platforms */}
+    <path fill="#4a2a18" d="M38 1h8v2h-2v6h2v2h-1v7h3v2h-1v10h-3V20h-4v10h-3V20h-1v-2h3v-7h-1V9h2V3h-2z"/>
+    <path fill="#7a431f" d="M41 3h2v6h-2zm0 8h2v7h-2zm-2 11h1v2h1v2h1v-2h1v-2h1v2h-1v2h-1v2h1v2h-1v-1h-2v1h-1v-2h1v-2h-1z"/>
+    <path fill="#c0392b" d="M41 0h2v1h-2z"/>
+    {/* Tanks, pipes and a shed */}
+    <path fill="#8c4f27" d="M51 20h10v10H51z"/>
+    <path fill="#b06a35" d="M52 21h3v9h-3zm-1-2h10v1H51z"/>
+    <path fill="#5d3219" d="M22 24h12v6H22zm26 2h3v2h-3z"/>
+    <path fill="#c98445" d="M22 23h13v1H22zm3 3h3v2h-3z"/>
+    {/* Soldier in a shemagh, rifle ready */}
+    <path fill="#1c1510" d="M8 14h8v2h2v6h-2v2h4v2h12v2H21v2h2v10H2V28h2v-3h4v-1H7v-8h1z"/>
+    <path fill="#8a7a4f" d="M8 15h7v2H8zm0 5h9v3H8zm-3 7h3v3H5zm9 0h4v2h-4z"/>
+    <path fill="#e2c48c" d="M12 17h4v2h-4z"/>
+    <path fill="#3b2e20" d="M21 25h3v1h-3zm7-1h2v1h-2zM6 32h11v2H6z"/>
+  </>;
+}
+
 function BoxheadArena() {
   return <>
     {/* Tiled concrete arena floor */}
@@ -726,6 +753,7 @@ const SCENES = {
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},
   mw2: {Scene: ModernWarfare3, background: '#dfe4de'},
+  'mw2-maps': {Scene: ModernWarfare2, background: '#f0b45a'},
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.

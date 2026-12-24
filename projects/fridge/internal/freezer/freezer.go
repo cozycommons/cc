@@ -40,13 +40,17 @@ const (
 )
 
 var (
-	ErrBadName    = errors.New("namespace, name or class is not allowed")
-	ErrConflict   = errors.New("that name already holds different content")
-	ErrMismatch   = errors.New("remote object failed its size or sha256 check")
-	ErrUnknownRef = errors.New("no such object in the local catalog")
-	ErrNoMember   = errors.New("the object has no such member")
-	ErrChanged    = errors.New("source changed while freezing")
-	ErrBlockSize  = errors.New("block size must be a power of two from 64 KiB to 8 MiB")
+	ErrBadName           = errors.New("namespace, name or class is not allowed")
+	ErrConflict          = errors.New("that name already holds different content, class or retention")
+	ErrMismatch          = errors.New("remote object failed its size or sha256 check")
+	ErrUnknownRef        = errors.New("no such object in the local catalog")
+	ErrNoMember          = errors.New("the object has no such member")
+	ErrChanged           = errors.New("source changed while freezing")
+	ErrBlockSize         = errors.New("block size must be a power of two from 64 KiB to 8 MiB")
+	ErrBadTTL            = errors.New("ttl must be a positive duration such as 14d or 72h")
+	ErrPublishTTL        = errors.New("objects with a ttl cannot be published")
+	ErrIrreplaceableTTL  = errors.New("irreplaceable objects cannot set a ttl")
+	ErrDeleteUnsupported = errors.New("remote does not support deleting expired objects")
 
 	Namespace = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$`)
 	Name      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -181,6 +185,13 @@ func (f *Freezer) applySealedSegment(name string, raw []byte) error {
 		return fmt.Errorf("%w: segment %s does not open: %v", catalog.ErrBadSegment, name, err)
 	}
 	records, err := catalog.ParseSegment(body)
+	if err == nil && !keys.IsSealed(raw) {
+		for _, r := range records {
+			if r.Op == "delete" {
+				return fmt.Errorf("%w: unsealed delete in %s", catalog.ErrBadSegment, name)
+			}
+		}
+	}
 	if err == nil {
 		err = f.Catalog.ApplySegment(name, records)
 	}
@@ -434,11 +445,40 @@ func sourceDigest(src string) (string, error) {
 }
 
 type FreezeOptions struct {
-	Namespace string
-	Name      string
-	Class     string
-	Purpose   string
-	Block     int
+	Namespace   string
+	Name        string
+	Class       string
+	Purpose     string
+	Block       int
+	TTL         time.Duration
+	Compression zstd.EncoderLevel
+}
+
+func ParseTTL(s string) (time.Duration, error) {
+	duration, err := ParseGCGrace(s)
+	if err != nil || duration == 0 {
+		return 0, ErrBadTTL
+	}
+	return duration, nil
+}
+
+func ParseGCGrace(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, ErrBadTTL
+	}
+	if daysStr, ok := strings.CutSuffix(s, "d"); ok {
+		days, err := strconv.Atoi(daysStr)
+		if err != nil || days < 0 || days > 36500 {
+			return 0, ErrBadTTL
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, ErrBadTTL
+	}
+	return d, nil
 }
 
 var mediaExtensions = map[string]bool{
@@ -512,14 +552,28 @@ type Summary struct {
 	Unpacked      int64    `json:"unpacked"`
 	FileCount     int64    `json:"file_count"`
 	CreatedAt     string   `json:"created_at"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
 	Segment       string   `json:"segment,omitempty"`
 }
 
+func (opts FreezeOptions) compatible(o catalog.Object, now time.Time) bool {
+	class, expiry := o.Retention()
+	if class != opts.Class {
+		return false
+	}
+	if opts.TTL == 0 {
+		return expiry == ""
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, expiry)
+	return err == nil && !deadline.Before(now.Add(opts.TTL))
+}
+
 func Summarize(status string, o catalog.Object) Summary {
+	_, expiresAt := o.Retention()
 	return Summary{
 		Status: status, ID: o.ID, Kind: o.Kind, Namespace: o.Namespace, Name: o.Name, Purpose: o.Purpose, Tags: o.Tags,
 		Host: o.Host, SourcePath: o.SourcePath, RemotePath: o.RemotePath, SHA256: o.SHA256, ContentSHA256: o.ContentSHA256,
-		Packed: o.Packed, Unpacked: o.Unpacked, FileCount: o.FileCount, CreatedAt: o.CreatedAt,
+		Packed: o.Packed, Unpacked: o.Unpacked, FileCount: o.FileCount, CreatedAt: o.CreatedAt, ExpiresAt: expiresAt,
 	}
 }
 
@@ -540,6 +594,12 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	}
 	if !Classes[opts.Class] {
 		return nil, ErrBadName
+	}
+	if opts.TTL < 0 {
+		return nil, ErrBadTTL
+	}
+	if opts.TTL > 0 && opts.Class == "irreplaceable" {
+		return nil, ErrIrreplaceableTTL
 	}
 	if f.Keys == nil {
 		return nil, keys.ErrNoIdentity
@@ -568,18 +628,25 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	if err != nil {
 		return nil, err
 	}
+	requestedAt := f.Now()
 	for _, p := range prior {
-		if p.ContentSHA256 == digest {
-			s := Summarize("exists", p)
+		if p.ContentSHA256 != digest || !opts.compatible(p, requestedAt) {
+			return nil, ErrConflict
+		}
+	}
+	if len(prior) > 0 {
+		s := Summarize("exists", prior[0])
+		return &s, nil
+	}
+	matches, err := f.Catalog.ContentMatches(PayloadKind, digest)
+	if err != nil {
+		return nil, err
+	}
+	for _, same := range matches {
+		if opts.compatible(same, requestedAt) {
+			s := Summarize("deduplicated", same)
 			return &s, nil
 		}
-		return nil, ErrConflict
-	}
-	if same, err := f.Catalog.ByContent(PayloadKind, digest); err != nil {
-		return nil, err
-	} else if same != nil {
-		s := Summarize("deduplicated", *same)
-		return &s, nil
 	}
 
 	dir, done, err := f.TempDir()
@@ -594,7 +661,7 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 			return nil, err
 		}
 	}
-	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block})
+	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block, Level: opts.Compression})
 	if err != nil {
 		return nil, err
 	}
@@ -618,11 +685,16 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	if err := f.UploadFile(ctx, rel, local, res.SHA256); err != nil {
 		return nil, err
 	}
-	meta, err := json.Marshal(map[string]any{"fridge": map[string]any{
+	now := f.Now()
+	fridgeMeta := map[string]any{
 		"class":       opts.Class,
 		"wrapped_key": base64.StdEncoding.EncodeToString(wrapped),
 		"blocks":      catalog.NewBlocksMeta(res.Block, layouts),
-	}})
+	}
+	if opts.TTL > 0 {
+		fridgeMeta["expires_at"] = now.UTC().Add(opts.TTL).Format(time.RFC3339Nano)
+	}
+	meta, err := json.Marshal(map[string]any{"fridge": fridgeMeta})
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +705,7 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 	record := catalog.Record{
 		Op: "object", ID: res.SHA256[:16], Kind: PayloadKind, Namespace: opts.Namespace, Name: opts.Name,
 		RemotePath: rel, SHA256: res.SHA256, ContentSHA256: digest, Packed: int64(res.Packed), Unpacked: int64(res.Unpacked),
-		FileCount: int64(len(members)), CreatedAt: ISOTime(f.Now()), Host: f.Host, Owner: "fridge@" + f.Host,
+		FileCount: int64(len(members)), CreatedAt: ISOTime(now), Host: f.Host, Owner: "fridge@" + f.Host,
 		Purpose: opts.Purpose, SourcePath: &abs, ContentType: contentType, Tags: []string{opts.Class}, Meta: meta, Members: members,
 	}
 	segment, err := f.WriteSegment(ctx, []catalog.Record{record})

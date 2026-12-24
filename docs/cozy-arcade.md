@@ -30,7 +30,8 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
-| `/arcade/mw3/:code?` | Modern Warfare 3 | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
+| `/arcade/mw3/:code?` | Modern Warfare 3 (not on the home page; old links still open) | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
+| `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
@@ -47,14 +48,14 @@ Continue playing.
   starts from its card and leaves the player on its `?game=<id>` page. Tetris
   opens on its own mode menu.
 - Games in a `SERIES` (Boxhead, Bejeweled) share a card, which opens
-  `?game=<series>` to pick one. Black Ops, Modern Warfare 3, Halo and Battlefront
+  `?game=<series>` to pick one. Black Ops, Modern Warfare 2, Halo and Battlefront
   open their lobby, where one Play button uses the last settings. Continue playing
   goes straight back into the last Halo or Battlefront match.
 - The profile card shows up to two levels and the best Sprint time, and links to
   `/arcade/profile`. Guests see a sign-in prompt there.
 - Continue playing comes from `arcade.recent` in this browser
   (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
-  Ops and Modern Warfare 3 add the level from the account's save.
+  Ops and Modern Warfare 2 add the level from the account's save.
 - Open rooms are read every 20 seconds from the four room lists while the page is
   visible.
 
@@ -942,6 +943,11 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+- `cozy-frame-drops.mjs`: `createFrameDrops({ columns, judge })` keeps a match's worst 20 slow frames (over 25 ms and
+  well over the recent median, or over twice it) with the 30 frames before and 10 after each, and totals the time lost by
+  cause for the whole match. A PC that is always slow shows as `steadySlowSeconds`, not as drops. The game names its columns and judges each cause; what it could not measure is `NaN` and reads back as `null`.
+- `cozy-perf-report.mjs`: `createPerfReports({ game, token }).send(report, 'match' | 'closed')` sends one small
+  [performance report](#performance-reports) in the background; `next()` starts the next match's.
 - `cozy-relay.mjs`: `createArcadeRelay()` connects to `projects/arcade-relay/` over HTTP/3 WebTransport unreliable
   datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
   back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +
@@ -972,6 +978,54 @@ With `avatar_path` set, a game shares its characters: the arcade profile, home
 card and leaderboards show `<url><avatar_path>/<key>.png`, where the key is the
 first 32 hex digits of HMAC-SHA256(secret, `avatar:<sub>`). A 404 falls back to
 the player's photo or tile.
+
+## Performance reports
+
+Every game reports why its frames were slow, for signed-in players, once per match and again when the page is hidden or
+closed. `backend/arcade/performance.py` takes the report, signed like a match result, at `performance/{uuid}` under the
+page's own `/arcade/w/{ticket}/` or `/arcade/s/{code}/`. The public `/track/events` route refuses the arcade.
+
+**A game needs no code for this.** `cozy-perf-auto.mjs` watches the page from outside:
+
+| Pages | How it gets there |
+| --- | --- |
+| Web games (kids, Modern Warfare, Battlefront, Pokémon and new ones) | The server adds it to the end of `index.html` |
+| Flash games and Tetris Friends | `frame.js` loads it after the movie, from the launch's `reports` |
+| Black Ops | A script tag in its own page, which reports to `/arcade/performance/{uuid}` and names no package |
+| Halo | It stops at once, because Halo measures more itself (`__cozyPerf.frameDrops`) and sends its own report |
+
+MWR and Minecraft run in their own clients, outside these pages, and are not covered.
+
+It names these causes: `script` and `layout` (Chrome's own account of a frame over 50 ms, with the file and function),
+`page_work` (the page was busy), `loading` (a download ended in that frame), `window_change` (resized or lost focus),
+`outside_page` (the page was idle, so the graphics card, the browser or the PC) and `unknown`. It costs about 0.03 ms of
+the page's time per frame on an M2 MacBook Air.
+
+A game that knows more about its own frames sends a richer report itself:
+
+```js
+const { createPerfReports } = await import(new URL('cozy-perf-report.mjs', document.baseURI));
+const reports = createPerfReports({ game: 'halo-ce', token: profileToken });
+reports.send({ map, mode, versions, summary, causes, columns, moments, load, settings, screen, browser, gpu, errors });
+reports.next();                                                   // the next match gets its own report
+```
+
+- **Holds:** numbers and short names only: the summary, the time lost by cause, the five worst moments with the frames next
+  to each, load times, versions, settings, screen, browser and graphics card. The server adds the package from the launch.
+- **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
+  and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
+- **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour.
+- **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.
+
+### Find and fix a slow game
+
+1. Ask an agent, for example "Halo felt choppy last night". It calls `arcade_performance(game="halo-ce", days=1, only_mine=true)`.
+2. The answer ranks the causes by the time they cost, then the maps and graphics cards. `newest` and `worst` hold report ids.
+3. `arcade_performance(report_id=…)` gives that visit's slowest moments, frame by frame.
+4. A day or so after a package goes live, call `arcade_performance()`. `slower_since_last_package` names each game that lost at
+   least 1.5 times and 100 ms a minute more, or whose 1% low fell by over 15%. It compares only maps and graphics cards that both
+   packages were played on, and needs 3 reports from each. With fewer it says so instead of guessing.
 
 ## Match results and the player profile
 
@@ -1122,6 +1176,11 @@ The game page joins the relay only after its map has loaded. The Modern Warfare 
 one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
 keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 
+`/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
+its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
+`mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3. Modern Warfare 3 has no home card, and the home page
+lists only rooms on Modern Warfare 2 maps. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
+
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
 
@@ -1186,7 +1245,7 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 - **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
   - `GET /arcade/s/{code}` redirects (`307`) valid codes to `/arcade/s/{code}/` so relative module/WASM paths resolve under the share prefix.
   - `GET /arcade/s/{code}/{asset_path:path}` serves files strictly inside `web/<game_id>/` with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, pre-compressed gzip for `.wasm`/`.js`, and a restrictive CSP enabling WebGL 2, WASM, pthreads workers, OPFS, and WebRTC signaling brokers while blocking third-party scripts.
-- **Cozy Fridge game files (every web_bundle game):** a member launch opens with `#profile=<token>&fridge_api=/arcade/w/{ticket}/arcade/<game>/fridge` (a path, so the game resolves it against its own https page even when the API reports an http `launch_url` behind the proxy). The launch ticket is the credential, because the player host strips `Authorization`. `GET /arcade/w/{ticket}/arcade/{game}/fridge/files` lists files, with library paths, from the member's own and shared `app=arcade` libraries labelled `<game>` or `<game>-*`. `GET .../fridge/file/{path}` thaws and streams one, with `Range`. Allowed file types are per game in `arcade/ephemeral_cache.py` (Halo `.map`, OpenBF `.pak`, MW2 `.ff`/`.iwd`/`.cfg`). A ticket for one game cannot read another game's files.
+- **Cozy Fridge game files (every web_bundle game):** a member launch opens with `#profile=<token>&fridge_api=/arcade/w/{ticket}/arcade/<game>/fridge` (a path, so the game resolves it against its own https page even when the API reports an http `launch_url` behind the proxy). The launch ticket is the credential, because the player host strips `Authorization`. `GET /arcade/w/{ticket}/arcade/{game}/fridge/files` lists files, with library paths, from the member's own and shared `app=arcade` libraries labelled `<game>` or `<game>-*`. `GET .../fridge/file/{path}` thaws and streams one, with `Range`. Allowed file types are per game in `arcade/ephemeral_cache.py` (Halo `.map`, OpenBF `.pak`, MW2 `.ff`/`.iwd`/`.cfg`, `pokemon-gen1` `.gb`/`.gbc`/`.gba`/`.pack`). A ticket for one game cannot read another game's files.
 - **Ephemeral VPS map data and per-account profile sync:**
   - `GET /arcade/s/{code}/data/maps.json` and `GET /arcade/s/{code}/data/maps/{filename}` stream optional unbacked-up map files staged locally on the VPS under `ARCADE_EPHEMERAL_DATA_DIR/<game_id>/maps` (default `/tmp/cozy-arcade-ephemeral`), gated strictly by a live share code and filename allowlist.
   - Signed-in Commons accounts sync their OPFS `save/` files, `config.toml`, performance preset, and up to 5 named save-state slots via `GET/PUT /arcade/web-profiles/{game_id}`, or via a game-scoped 7-day `wp.<jwt>` token (`POST /arcade/web-profiles/{game_id}/token` → `GET/PUT /arcade/s/{code}/profile`). Blobs are gzip-compressed (`<= 8 MiB`) in private Storage under `web-profiles/{user_id}/{game_id}.json.gz`.

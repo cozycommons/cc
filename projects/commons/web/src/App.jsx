@@ -122,7 +122,8 @@ export default function App() {
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/bo1/:code?" element={<React.Suspense fallback={<p>Opening Black Ops 1 lobby…</p>}><PreloadedSupabaseRoute load={loadBo1Lobby}><Bo1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
-          <Route path="/arcade/mw3/:code?" element={<React.Suspense fallback={<p>Opening Modern Warfare 3 lobby…</p>}><PreloadedSupabaseRoute load={loadMw3Lobby}><Mw3Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/mw3/:code?" element={<React.Suspense fallback={<p>Opening Modern Warfare 3 lobby…</p>}><PreloadedSupabaseRoute load={loadMw3Lobby}><Mw3Lobby key="mw3" /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/mw2/:code?" element={<React.Suspense fallback={<p>Opening Modern Warfare 2 lobby…</p>}><PreloadedSupabaseRoute load={loadMw3Lobby}><Mw3Lobby key="mw2" game="mw2" /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/minecraft" element={<React.Suspense fallback={<p>Opening Beta Minecraft…</p>}><PreloadedSupabaseRoute load={loadMinecraftLobby}><MinecraftLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/s/:code" element={<React.Suspense fallback={null}><SupabaseProvider><ArcadeShareBridge /></SupabaseProvider></React.Suspense>} />
           <Route path="/admin/*" element={<React.Suspense fallback={<p>Loading…</p>}><Admin /></React.Suspense>} />

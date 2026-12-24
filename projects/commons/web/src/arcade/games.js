@@ -1,6 +1,6 @@
 import {playerAssetUrl} from './playerOrigin';
 
-export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'mw2-maps': '/arcade/mw2', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
 
 // Continue goes back into the last match. The card on its shelf opens the lobby to choose one.
 const RESUME_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
@@ -24,7 +24,7 @@ export function isClassic(game) {
 }
 
 export function isXbox(game) {
-  return game?.kind === 'web_bundle' && !isKids(game) && game?.group !== 'Classic Games';
+  return game?.kind === 'web_bundle' && !isKids(game) && !['Classic Games', 'Handheld Games'].includes(game?.group);
 }
 
 export const GAME_INFO = {
@@ -104,8 +104,14 @@ export const GAME_INFO = {
   mw2: {
     genre: 'PC · FPS', by: 'Infinity Ward · iw4L', site: 'WebGPU', year: 2011,
     renderer: 'WebGPU',
-    summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge. Modern Warfare 2 maps also load if you add the files from your own PC copy.',
+    summary: 'Dome, Seatown and Hardhat against bots or friends, streamed from your own game folder or Cozy Fridge.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Sprint: 'Shift', Reload: 'R', Release: 'Esc'},
+  },
+  'pokemon-gen1': {
+    genre: 'Handheld · Adventure', by: 'Your own game files', site: 'Gen 1 Recompilation Project', year: 2026,
+    input: 'Touch or keyboard',
+    summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
+    controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
   },
 };
 
@@ -154,17 +160,19 @@ export const FILTERS = [
 
 const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
-  mw2: {title: 'Modern Warfare 3', tag: 'Bots · Friends', line: 'Dome, Seatown and Hardhat', words: 'Call of Duty'},
+  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Bots · Friends', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
   openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
 };
 
+export const MW3_MAPS = new Set(['mp_dome', 'mp_seatown', 'mp_hardhat']);
 const MINECRAFT = {id: 'minecraft-beta', title: 'Minecraft Beta', tag: 'Friends server', line: 'Beta 1.7.3 survival. Wakes when you join', action: 'Open'};
 const REMASTERED = {id: 'h1', title: 'MW Remastered', tag: 'Cozy Launcher', line: 'Bots and friends from your own Steam copy', action: 'Open', words: 'Call of Duty Modern Warfare MWR'};
 const KIDS_ART = ['bath-time', 'peekaboo-meadow', 'snack-time', 'bedtime'];
 
 function inputOf(game) {
   if (game.id === 'rstris' || MODES[game.id]) return 'Touch';
+  if (GAME_INFO[game.id]?.input) return GAME_INFO[game.id].input;
   if (game.coop) return '2 player co-op';
   if (game.id.startsWith('boxhead-')) return 'Keyboard or gamepad';
   return Object.values(GAME_INFO[game.id]?.controls || {}).every(keys => /^(Click|Hover)/.test(keys)) ? 'Mouse or touch' : 'Keyboard & mouse';
@@ -174,7 +182,7 @@ function playCard(game, line) {
   const info = GAME_INFO[game.id];
   return {
     id: game.id, title: game.title, game, to: gameLink(game.id), about: gameLink(game.id), autoplay: true, action: 'Play',
-    tag: inputOf(game), line: line || (info ? `${info.genre} · ${info.year}` : MODES[game.id]?.[0] || game.group || 'Puzzle'),
+    tag: inputOf(game), line: line || (info ? info.input ? info.genre : `${info.genre} · ${info.year}` : MODES[game.id]?.[0] || game.group || 'Puzzle'),
   };
 }
 
@@ -206,7 +214,8 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     }];
   });
   const xbox = games.filter(isXbox);
-  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === id));
+  const claimed = new Set(Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id));
+  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
     {id: 'play', title: 'Play now', note: 'Opens in your browser. No setup.', cards: [
       ...(hub ? [{...playCard(hub, `Puzzle · ${hubModes} ${hubModes === 1 ? 'mode' : 'modes'}`), autoplay: Boolean(hub.shell)}] : []),
@@ -214,7 +223,7 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     ]},
     {id: 'friends', title: 'With friends', note: 'Play bots on your own, or send a link and play together.', cards: [
       ...known.map(id => lobbyCard({id, ...FRIENDS_CARDS[id]})),
-      ...xbox.filter(game => !FRIENDS_CARDS[game.id]).map(game => ({...playCard(game), autoplay: false})),
+      ...xbox.filter(game => !claimed.has(game.id)).map(game => ({...playCard(game), autoplay: false})),
     ]},
     {id: 'worlds', title: 'Always-on worlds', note: 'Your place is saved between visits.', cards: [
       ...services.map(service => ({id: service.id, title: service.title, game: service, external: true, action: 'Open',

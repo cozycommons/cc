@@ -24,9 +24,10 @@ files a Cloudflare Worker serves itself. `AGENTS.md` holds the rule.
    machine's key, so Commons relays them without being able to read them.
 3. No agent or API call can approve a machine. A revoked machine's token stops
    working on its next request.
-4. Everything in the freezer is compressed with zstd level 9 and then encrypted
-   on the member's machine. Google sees ciphertext, sha256 paths and sizes. It
-   never sees names, catalog entries or contents.
+4. The CLI compresses archives with zstd and encrypts them on the member's
+   machine. `freeze --compression` defaults to `best` and offers faster levels.
+   Google sees ciphertext, sha256 paths and sizes. It never sees names,
+   catalog entries or contents.
 5. The CLI is one binary with no runtime to install. It prints JSON, never
    prompts, and reports errors as fixed codes, so agents and scripts drive it
    safely. Updating it is replacing the binary.
@@ -41,7 +42,12 @@ files a Cloudflare Worker serves itself. `AGENTS.md` holds the rule.
 9. Each object has a replica count by class: regenerable data keeps one frozen
    copy, cited datasets one by default, and irreplaceable data (photo decisions,
    game saves, disc images the member owns) two, the second in another Google
-   account the member owns. The CLI never deletes a frozen object.
+   account the member owns. Only `regenerable` and `cited` objects can opt into
+   `--ttl` at freeze time. Expiring objects cannot be published or satisfy a
+   permanent backup request. `fridge prune --apply` skips local publications
+   and records expirations before reclaiming unreferenced blobs. Failed
+   deletions are retried on the next run. `fridge verify --sync` refreshes
+   the catalog before checking backups.
 10. A member can grant another member read access to an object or collection.
     The grantee opens it from the owner's freezer without a second copy.
     Removing the grant stops access for later requests.
