@@ -10,6 +10,7 @@ import re
 import secrets
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 from fastapi.requests import HTTPConnection
@@ -24,6 +25,104 @@ LOADING_GRACE_SECONDS = 900.0
 RELAY_TICKET_TTL_SECONDS = 6 * 3600
 
 ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
+WT_RELAY_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+WT_TICKET_PREFIX = "wt2."
+WT_TICKET_KEY_DOMAIN = "cozy-arcade-wt-relay-v2"
+WT_PROFILES = frozenset({"peer16", "ipv4_12"})
+
+
+def wt_relay_base_url() -> str | None:
+    """Return validated https://<host> base URL when the Go WebTransport relay sidecar is configured."""
+    raw = os.environ.get("ARCADE_WT_RELAY_URL", "").strip().rstrip("/")
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme != "https" or not parts.netloc or not WT_RELAY_HOST_RE.fullmatch(parts.netloc):
+        return None
+    return raw
+
+
+def wt_relay_csp_origins() -> list[str]:
+    """Return ['https://<host>', 'wss://<host>'] when ARCADE_WT_RELAY_URL is configured, else []."""
+    base = wt_relay_base_url()
+    if not base:
+        return []
+    host = urlsplit(base).netloc
+    return [f"https://{host}", f"wss://{host}"]
+
+
+def issue_wt_relay_ticket(
+    *,
+    code: str,
+    user_id: str,
+    profile: str,
+    seat_id: int,
+    is_host: bool,
+    name: str,
+    max_players: int,
+    ttl_seconds: int = RELAY_TICKET_TTL_SECONDS,
+) -> dict[str, Any] | None:
+    """Sign a stateless wt2 HMAC ticket for projects/arcade-relay/ when explicitly configured.
+
+    Uses dedicated ARCADE_RELAY_TICKET_SECRET only (never SUPABASE_SERVICE_KEY or ARCADE_PROFILE_TOKEN_SECRET).
+    """
+    secret = os.environ.get("ARCADE_RELAY_TICKET_SECRET", "").strip()
+    if len(secret) < 16 or profile not in WT_PROFILES or not ROOM_CODE_RE.fullmatch(code):
+        return None
+    exp = int(time.time()) + max(60, min(24 * 3600, int(ttl_seconds)))
+    claims = {
+        "r": code,
+        "u": str(user_id)[:64],
+        "e": exp,
+        "p": profile,
+        "id": int(seat_id),
+        "h": bool(is_host),
+        "n": str(name)[:64],
+        "m": max(1, min(18, int(max_players))),
+    }
+    raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
+    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    key = hashlib.sha256(f"{WT_TICKET_KEY_DOMAIN}:{secret}".encode("utf-8")).digest()
+    sig = base64.urlsafe_b64encode(
+        hmac.new(key, payload.encode("ascii"), hashlib.sha256).digest()[:16]
+    ).decode("ascii").rstrip("=")
+    return {"ticket": f"{WT_TICKET_PREFIX}{payload}.{sig}", "expires_at": exp}
+
+
+def wt_relay_descriptor(
+    *,
+    code: str,
+    user_id: str,
+    profile: str,
+    seat_id: int,
+    is_host: bool,
+    name: str,
+    max_players: int,
+) -> dict[str, Any] | None:
+    """Return optional WebTransport + sidecar WebSocket endpoints & wt2 ticket when enabled."""
+    base = wt_relay_base_url()
+    if not base:
+        return None
+    issued = issue_wt_relay_ticket(
+        code=code,
+        user_id=user_id,
+        profile=profile,
+        seat_id=seat_id,
+        is_host=is_host,
+        name=name,
+        max_players=max_players,
+    )
+    if issued is None:
+        return None
+    parts = urlsplit(base)
+    ws_base = f"wss://{parts.netloc}{parts.path}"
+    return {
+        "profile": profile,
+        "wt_url": f"{base}/wt/{profile}/{code}",
+        "ws_url": f"{ws_base}/ws/{profile}/{code}",
+        "ticket": issued["ticket"],
+        "expires_at": issued["expires_at"],
+    }
 
 
 def env_int(name: str, default: int, low: int, high: int) -> int:

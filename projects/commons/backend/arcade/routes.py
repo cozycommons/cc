@@ -982,9 +982,18 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
+from .room_base import wt_relay_csp_origins
+
+
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
     origin = public_websocket_origin(request)
-    relay = f" {origin}" if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or "") else ""
+    extras: list[str] = []
+    if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or ""):
+        extras.append(origin)
+    for wt_origin in wt_relay_csp_origins():
+        if wt_origin not in extras:
+            extras.append(wt_origin)
+    relay = (" " + " ".join(extras)) if extras else ""
     policy = WEB_BUNDLE_CSP.format(relay=relay)
     if frame_ancestors:
         policy = policy.replace("frame-ancestors 'none'", "frame-ancestors " + " ".join(frame_ancestors))

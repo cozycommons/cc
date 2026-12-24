@@ -72,6 +72,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 | Directory | What it is |
 | --- | --- |
+| `arcade-relay/` | Shared Go WebTransport (HTTP/3 UDP/443) + WebSocket (TCP/443) mixed-room datagram relay sidecar for BO1 (`ipv4_12`), OpenBF, and MW3 (`peer16`) ([README](../projects/arcade-relay/README.md)) |
 | `chat/` | [Cozy Chat](../projects/chat/README.md) |
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
 | `courtside/` | Self-hosted fantasy basketball lab ([doc](cozy-courtside.md), [agent rules](../projects/courtside/AGENTS.md)) |

@@ -25,6 +25,7 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
+    wt_relay_descriptor,
 )
 from .store import Store
 
@@ -489,14 +490,26 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
         room = hub.join(code, user_id=str(user.id), name=name)
         me = next(m for m in room["members"] if m["user_id"] == str(user.id))
         ticket = issue_relay_ticket(code, str(user.id))
+        relay_info: dict[str, Any] = {
+            "url": relay_url(request, code),
+            "ticket": ticket["ticket"],
+            "expires_at": ticket["expires_at"],
+            "peer_id": me["peer_id"],
+        }
+        wt_info = wt_relay_descriptor(
+            code=code,
+            user_id=str(user.id),
+            profile="peer16",
+            seat_id=int(me["peer_id"]),
+            is_host=bool(me.get("host")),
+            name=name,
+            max_players=int(room.get("max_players") or 16),
+        )
+        if wt_info is not None:
+            relay_info["wt"] = wt_info
         return {
             **room,
-            "relay": {
-                "url": relay_url(request, code),
-                "ticket": ticket["ticket"],
-                "expires_at": ticket["expires_at"],
-                "peer_id": me["peer_id"],
-            },
+            "relay": relay_info,
         }
 
     @router.post("/rooms/{code}/ready")

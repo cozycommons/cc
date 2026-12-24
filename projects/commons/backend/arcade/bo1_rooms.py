@@ -27,6 +27,7 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
+    wt_relay_descriptor,
 )
 from .store import Store
 
@@ -637,16 +638,31 @@ async def get_bo1_room(
     fridge_base = f"{public_origin(request)}/arcade/bo1/fridge"
     ws_url = relay_url(request, code, ticket["ticket"])
     mode = room["mode"]
+    me_index = next((idx for idx, m in enumerate(room["members"], start=1) if m["user_id"] == uid), 1)
+    me_member = next((m for m in room["members"] if m["user_id"] == uid), None)
+    wt_seat = int(me_member["peer_ip"].rsplit(".", 1)[-1]) if me_member and me_member.get("peer_ip") else me_index
+    wt_info = wt_relay_descriptor(
+        code=code,
+        user_id=uid,
+        profile="ipv4_12",
+        seat_id=max(1, min(254, wt_seat)),
+        is_host=bool(me_member and me_member.get("host")),
+        name=name,
+        max_players=room["max_players"],
+    )
+    relay_info: dict[str, Any] = {
+        "url": ws_url,
+        "base_url": relay_base_url(request, code),
+        "ticket": ticket["ticket"],
+        "expires_at": ticket["expires_at"],
+        "subnet": SUBNET_CIDR,
+        "max_players": room["max_players"],
+    }
+    if wt_info is not None:
+        relay_info["wt"] = wt_info
     return {
         **room,
-        "relay": {
-            "url": ws_url,
-            "base_url": relay_base_url(request, code),
-            "ticket": ticket["ticket"],
-            "expires_at": ticket["expires_at"],
-            "subnet": SUBNET_CIDR,
-            "max_players": room["max_players"],
-        },
+        "relay": relay_info,
         "fridge": {
             "token": fridge_tok["token"],
             "expires_at": fridge_tok["expires_at"],
