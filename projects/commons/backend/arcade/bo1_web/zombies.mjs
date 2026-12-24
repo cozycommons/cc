@@ -153,7 +153,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
     const result = facts();
     const note = [why, standing()].filter(Boolean).join(' ');
     const title = ended.round ? `Round ${ended.round}` : 'Game over';
-    const seen = { title, note, rows: [], highlights: highlights(), board: board() };
+    const seen = { title, news: ended.round && ended.over ? 'Game over' : '', note, rows: [], highlights: highlights(), board: board() };
     const show = (saved) => panel.show(result, { ...seen, saved });
     ended.done = true;
     showing = true;
