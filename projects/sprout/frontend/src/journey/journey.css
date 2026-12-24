@@ -380,6 +380,7 @@
 }
 
 .jn-bite > span:last-child {
+  word-break: keep-all;
   color: var(--dim);
 }
 

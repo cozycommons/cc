@@ -54,7 +54,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
               ? focus.stop.blurb
               : next
                 ? remaining === 3
-                  ? "Three quick everyday phrases — listen, learn, and say one aloud."
+                  ? "Three quick everyday phrases. Listen, learn and say one aloud."
                   : `${remaining} ${remaining === 1 ? "bite" : "bites"} left for today.`
                 : "Pick any stop to say it again."}
           </p>
