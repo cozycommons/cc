@@ -894,6 +894,19 @@ The panel goes into `root` (the page body by default), or into the full-screen e
 focus and keeps new key presses from the game. Key releases still reach the page, but a game that ignores keys while its
 canvas has no focus must let go of held keys itself.
 
+What the panel does is the same in every game. How it looks belongs to the game, which passes a `theme` from its own page:
+
+```js
+createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
+```
+
+- `css` comes after the shared rules. Set the `--after-*` properties on `.cozy-after` first (accent, box, text, line,
+  button, radius, fonts); `[data-result="won"]`, `"lost"` and `"draw"` give each ending its own look.
+- `art` is one element behind the panel, such as a canvas the game draws from files the player already loaded.
+- `show(facts, { rows, title })` chooses the numbers and the words.
+
+Keep game names and game art out of the shared file.
+
 ## Modern Warfare 3 rooms
 
 `backend/arcade/mw3_rooms.py` adds `/arcade/mw3/rooms` on the OpenBF room hub: the same membership, tickets, kick, ban

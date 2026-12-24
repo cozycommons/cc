@@ -36,6 +36,22 @@ it('says whether the match was saved', () => {
   expect(document.body.textContent).toContain('Sign in on Cozy Commons');
 });
 
+it('takes the look of a game without changing what it does', () => {
+  const art = document.createElement('canvas');
+  const css = '.cozy-after { --after-accent: #7cf; } .cozy-after[data-result="won"] { --after-accent: #fc6; }';
+  const after = createAfterMatch({ onAgain: vi.fn(), theme: { css, art } });
+  after.show({ result: 'won', kills: 3 }, { rows: [['Command posts', '4']] });
+  after.open();
+  expect(panel().dataset.result).toBe('won');
+  expect(getComputedStyle(panel()).getPropertyValue('--after-accent').trim()).toBe('#fc6');
+  expect(art.parentNode.getAttribute('aria-hidden')).toBe('true');
+  expect(panel().textContent).toContain('VictoryCommand posts4');
+  after.show({}, { saved: null });
+  expect(panel().dataset.result).toBe('');
+  expect(panel().contains(art)).toBe(true);
+  expect(button('Play again').hidden).toBe(false);
+});
+
 it('links to the profile from the hosts that serve games', () => {
   expect(profileUrl('api.example.test')).toBe('https://example.test/arcade/profile');
   expect(profileUrl('play.example.test')).toBe('https://example.test/arcade/profile');

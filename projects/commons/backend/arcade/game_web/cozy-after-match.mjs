@@ -5,24 +5,25 @@ const EXTRAS = [
   ['revives', 'Revives'], ['downs', 'Downs'], ['points', 'Points'], ['captures', 'Captures'], ['xp', 'Match XP'],
 ];
 const STYLE = `
-.cozy-after { --after-accent: #f0a04b; position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-wrap: wrap; gap: 16px; align-content: safe center; justify-content: center; overflow: auto; padding: 24px; background: rgba(10, 10, 12, 0.92); color: #f4efe6; font: 15px/1.45 system-ui, sans-serif; }
+.cozy-after { --after-accent: #f0a04b; --after-on-accent: #15120d; --after-backdrop: rgba(10, 10, 12, 0.92); --after-box: #18181c; --after-text: #f4efe6; --after-dim: #c4beb3; --after-line: rgba(255, 255, 255, 0.18); --after-button: #26262c; --after-radius: 8px; --after-font: system-ui, sans-serif; --after-title-font: var(--after-font); position: fixed; inset: 0; z-index: 2147483000; display: flex; flex-wrap: wrap; gap: 16px; align-content: safe center; justify-content: center; overflow: auto; padding: 24px; background: var(--after-backdrop); color: var(--after-text); font: 15px/1.45 var(--after-font); }
+.cozy-after-art { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
 .cozy-after[hidden], .cozy-after [hidden] { display: none; }
 .cozy-after:focus { outline: none; }
 .cozy-after :is(h2, p, dl, dd) { margin: 0; }
-.cozy-after-box { box-sizing: border-box; display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; background: #18181c; }
+.cozy-after-box { box-sizing: border-box; display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid var(--after-line); border-radius: var(--after-radius); background: var(--after-box); }
 .cozy-after-next { max-width: 320px; text-align: center; }
-.cozy-after h2 { font-size: 34px; line-height: 1.1; }
+.cozy-after h2 { font: 700 34px/1.1 var(--after-title-font); }
 .cozy-after dl { display: grid; gap: 8px; }
-.cozy-after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.12); }
-.cozy-after :is(dt, .cozy-after-dim) { color: #c4beb3; }
+.cozy-after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--after-line); }
+.cozy-after :is(dt, .cozy-after-dim) { color: var(--after-dim); }
 .cozy-after dd { font-weight: 600; text-align: right; }
 .cozy-after-rank { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
-.cozy-after-rank > strong { display: grid; place-items: center; min-width: 56px; height: 56px; border: 2px solid var(--after-accent); border-radius: 8px; color: var(--after-accent); font-size: 26px; }
+.cozy-after-rank > strong { display: grid; place-items: center; min-width: 56px; height: 56px; border: 2px solid var(--after-accent); border-radius: var(--after-radius); color: var(--after-accent); font-size: 26px; }
 .cozy-after-rank > div { display: grid; gap: 6px; }
 .cozy-after progress { width: 100%; accent-color: var(--after-accent); }
 .cozy-after a { color: inherit; }
-.cozy-after button { min-height: 44px; padding: 0 18px; border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 6px; background: #26262c; color: inherit; font: inherit; cursor: pointer; }
-.cozy-after button.cozy-after-play { border-color: transparent; background: var(--after-accent); color: #15120d; font-size: 18px; font-weight: 700; }
+.cozy-after button { min-height: 44px; padding: 0 18px; border: 1px solid var(--after-line); border-radius: var(--after-radius); background: var(--after-button); color: inherit; font: inherit; cursor: pointer; }
+.cozy-after button.cozy-after-play { border-color: transparent; background: var(--after-accent); color: var(--after-on-accent); font-size: 18px; font-weight: 700; }
 .cozy-after button:disabled { opacity: 0.6; cursor: default; }
 .cozy-after :is(button, a):focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 `;
@@ -80,8 +81,9 @@ function savedLine(saved, signedIn) {
   return element('p', 'cozy-after-dim', 'Saved to ', link, '.');
 }
 
-export function createAfterMatch({ root = document.body, accent = '', signedIn = true, onAgain, againLabel = 'Play again', onLobby, lobbyLabel = 'Change match' }) {
-  const style = element('style', '', STYLE);
+// `theme` is the game's own look: `css` is added after the rules above, and `art` is an element drawn behind the panel.
+export function createAfterMatch({ root = document.body, accent = '', theme = {}, signedIn = true, onAgain, againLabel = 'Play again', onLobby, lobbyLabel = 'Change match' }) {
+  const style = element('style', '', STYLE + (theme.css || ''));
   const report = element('div', 'cozy-after-box');
   const waiting = element('p', '');
   const play = element('button', 'cozy-after-play', againLabel);
@@ -90,6 +92,11 @@ export function createAfterMatch({ root = document.body, accent = '', signedIn =
   panel.setAttribute('aria-label', 'After the match');
   panel.tabIndex = -1;
   panel.hidden = true;
+  if (theme.art) {
+    const art = element('div', 'cozy-after-art', theme.art);
+    art.setAttribute('aria-hidden', 'true');
+    panel.prepend(art);
+  }
   if (accent) panel.style.setProperty('--after-accent', accent);
   // A browser draws only the full-screen element and what is inside it.
   const place = () => {
@@ -124,6 +131,7 @@ export function createAfterMatch({ root = document.body, accent = '', signedIn =
 
   // `match` is what the page passed to the match saver, `saved` is its reply, or false when there is nothing to save. `rank` is for games with their own rank.
   function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '' } = {}) {
+    panel.dataset.result = match.result || '';
     const list = element('dl', '');
     for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));
     report.replaceChildren(...[
