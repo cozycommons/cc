@@ -133,6 +133,11 @@ def open_ticket(secret: bytes, ticket: str) -> tuple[str, str, int] | None:
     return None if opened is None else opened[:3]
 
 
+def etag_matches(if_none_match: str, etag: str) -> bool:
+    candidates = {candidate.strip().removeprefix('W/') for candidate in if_none_match.split(',')}
+    return '*' in candidates or etag in candidates
+
+
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None | bool:
     if not header:
         return None
