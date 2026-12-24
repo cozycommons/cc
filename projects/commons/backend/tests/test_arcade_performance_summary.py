@@ -16,7 +16,7 @@ START = datetime(2026, 12, 20, tzinfo=timezone.utc)
 def row(hour=0, *, game="mw2", map_id="mp_dome", gpu=NVIDIA, package="a" * 64, low=50.0, player="p", scripts=None, slow=0, **causes):
     return {"event_id": str(uuid4()), "created_at": (START + timedelta(hours=hour)).isoformat(), "user_id": player, "label": game,
             "map": map_id, "gpu": gpu, "package": package,
-            "summary": {"seconds": 60, "avgFps": 60, "onePctLowFps": low, "steadySlowSeconds": slow},
+            "summary": {"seconds": 60, "avgFps": 60, "onePctLowFps": low, "steadySlowSeconds": slow, "throttledSeconds": 90 if slow else 0},
             "causes": [{"cause": cause, "frames": 2, "lostMs": ms, "startLostMs": 0} for cause, ms in causes.items()], "scripts": scripts}
 
 
@@ -29,6 +29,7 @@ def test_games_and_causes_are_ranked_by_the_time_they_cost():
     assert list(result["games"]) == ["halo-ce", "mw2"]
     game = result["games"]["mw2"]
     assert game["causes"][0] == {"cause": "textures", "lost_ms": 600, "lost_ms_per_minute": 300, "frames": 4}
+    assert game["covered_minutes"] == 1.5, "Chrome slowed a covered game: said, but not counted as lost"
     assert (game["reports"], game["players"], game["minutes"], game["always_slow_percent"]) == (2, 2, 2.0, 25)
     assert [(part["map"], part["lost_ms_per_minute"]) for part in game["by_map"]] == [("mp_dome", 440), ("mp_nuked", 200)]
     assert [part["gpu"] for part in game["by_graphics_card"]] == [NVIDIA, APPLE]

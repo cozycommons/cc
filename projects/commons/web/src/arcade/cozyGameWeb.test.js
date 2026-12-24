@@ -417,7 +417,7 @@ it('keeps the frames around a slow one, with its cause and what was lost to it',
     { cause: 'work', frames: 2, lostMs: 44, startLostMs: 44 }, { cause: 'unknown', frames: 1, lostMs: 11, startLostMs: 11 },
   ]);
   expect(summary()).toEqual({
-    frames: 312, seconds: 3.2, avgFps: 98.3, onePctLowFps: 35.3, worstMs: 40, over33: 1, over50: 0, over100: 0, slowFrames: 3, steadySlowSeconds: 0,
+    frames: 312, seconds: 3.2, avgFps: 98.3, onePctLowFps: 35.3, worstMs: 40, over33: 1, over50: 0, over100: 0, slowFrames: 3, steadySlowSeconds: 0, throttledSeconds: 0,
   });
 });
 
@@ -491,6 +491,41 @@ it('says null, never 0, for what was not measured, and counts a match longer tha
   expect(moment.frames).toHaveLength(33);
   expect(summary()).toMatchObject({ frames: 20003, worstMs: 1500, over100: 1, onePctLowFps: 57.3 });
   expect(causes()).toEqual([{ cause: 'unknown', frames: 1, lostMs: 1490, startLostMs: 0 }]);
+});
+
+it('leaves out the frames of a covered game, which Chrome draws once a second', () => {
+  const { frame, steady, summary, causes, moments } = drops();
+  steady(4000, 7);
+  frame(684, 0.2);
+  for (let i = 0; i < 15; i += 1) frame(i % 2 ? 1007 : 1016, 0.2);
+  frame(215, 0.2);
+  steady(5, 7);
+  frame(1000, 0.2);
+  steady(195, 7);
+  expect(causes()).toEqual([]);
+  expect(moments()).toEqual([]);
+  expect(summary()).toMatchObject({ frames: 4200, seconds: 29.4, worstMs: 7, onePctLowFps: 142.9, over100: 0, throttledSeconds: 17.1 });
+  steady(100, 7);
+  frame(1000);
+  steady(40, 7);
+  expect(summary()).toMatchObject({ worstMs: 1000, throttledSeconds: 17.1 });
+});
+
+it.each([
+  ['one freeze of a second', [1007]],
+  ['two freezes of a second with play between them', [1007, 7, 1007]],
+  ['a second and then a shorter one', [1007, 400]],
+  ['a run of other lengths', [300, 1500, 700, 2000, 450, 900]],
+  ['a freeze the match ends on', [1000], 0],
+])('still counts %s', (_, lengths, after = 100) => {
+  const { frame, steady, summary, moments } = drops();
+  steady(4000, 7);
+  lengths.forEach((ms) => frame(ms, ms / 2));
+  steady(after, 7);
+  const long = lengths.filter((ms) => ms > 100);
+  expect(summary()).toMatchObject({ frames: 4000 + lengths.length + after, over100: long.length, worstMs: Math.max(...lengths), throttledSeconds: 0 });
+  const [moment] = moments();
+  expect(moment.frames[moment.slowFrame].slice(0, 2)).toEqual([moment.ms, moment.ms / 2]);
 });
 
 function reports(replies = []) {

@@ -999,6 +999,10 @@ It names these causes: `script` and `layout` (Chrome's own account of a frame ov
 `outside_page` (the page was idle, so the graphics card, the browser or the PC) and `unknown`. It costs about 0.03 ms of
 the page's time per frame on an M2 MacBook Air.
 
+Chrome draws a covered game about once a second while the page still counts as visible, for example behind a panel. Two or
+more such frames in a row are kept out of the frame rate, the 1% low and the time lost, and show as `throttledSeconds`.
+A single long frame is a real freeze and still counts.
+
 A game that knows more about its own frames sends a richer report itself:
 
 ```js

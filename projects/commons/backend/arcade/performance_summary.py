@@ -124,6 +124,7 @@ def _game(rows: list[dict]) -> dict:
     seconds = sum(_number(row, "seconds") for row in rows)
     return {**_totals(rows), "players": len({row["user_id"] for row in rows}),
             # Time lost counts only frames that stand out. A PC that is always slow shows here instead.
+            "covered_minutes": round(sum(_number(row, "throttledSeconds") for row in rows) / 60, 1),
             "always_slow_percent": round(100 * slow / seconds) if seconds else None,
             "causes": _causes(rows), "scripts": _scripts(rows), "by_map": _by(rows, "map"), "by_graphics_card": _by(rows, "gpu"),
             "packages": compare_packages(rows)}
