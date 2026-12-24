@@ -183,7 +183,11 @@ const maxRetryDelay = 2 * time.Minute
 func retryAfter(raw string, now time.Time) time.Duration {
 	raw = strings.TrimSpace(raw)
 	if sec, err := strconv.ParseUint(raw, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-		return time.Duration(min(sec, uint64(maxRetryDelay/time.Second))) * time.Second
+		const maxSec = uint64(maxRetryDelay / time.Second)
+		if sec >= maxSec {
+			return maxRetryDelay
+		}
+		return time.Duration(sec) * time.Second
 	}
 	if date, err := http.ParseTime(raw); err == nil {
 		return min(maxRetryDelay, max(0, date.Sub(now)))
