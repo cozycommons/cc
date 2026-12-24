@@ -151,6 +151,8 @@ function helpers() {
     return Math.max(0, ...behind.map(light).map(back => (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)));
   };
   const CONTROLS = 'button:not([disabled]),[role=tab]:not([data-disabled]),[role=radio]:not([data-disabled]),summary';
+  let aim = null;
+  addEventListener('pointerdown', ({target}) => console.debug('arcade-press', Boolean(aim?.contains(target) || target.contains(aim) || target.closest('label')?.contains(aim))), true);
   let changed = performance.now();
   new MutationObserver(() => {changed = performance.now();}).observe(document, {childList: true, subtree: true});
   window.arcadeCheck = {
@@ -167,6 +169,7 @@ function helpers() {
       };
       let element = same();
       for (let tries = 0; !element && tries < wait / 100; tries += 1) {await new Promise(resolve => setTimeout(resolve, 100)); element = same();}
+      aim = element;
       if (!element) return null;
       element.scrollIntoView({block: 'center', behavior: 'instant'});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -174,19 +177,23 @@ function helpers() {
       const spot = spots.find(([x, y]) => {const hit = document.elementFromPoint(x, y); return hit && (element.contains(hit) || hit.contains(element) || hit.closest('label')?.contains(element));});
       return spot || 'covered';
     },
-    started: () => document.querySelector('.arcade-board iframe')?.title.replace(/ game$/, '') || null,
-    unfinished: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
+    started: () => document.querySelector('.arcade-board iframe, .kids-frame')?.title.replace(/ game$/, '') || null,
+    unfinished: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel, .is-opening')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
     // A slow computer can leave gaps between updates, so this waits for a free moment first.
     async busy() {
       if (this.unfinished()) return true;
       await new Promise(resolve => requestIdleCallback(resolve, {timeout: 2000}));
-      return performance.now() - changed < 250 || this.unfinished();
+      return performance.now() - changed < 350 || this.unfinished();
     },
     problems() {
       const found = [];
+      for (const animation of document.getAnimations()) if (animation instanceof CSSTransition) animation.finish();
       const text = document.querySelector('#root')?.innerText.trim() || '';
-      if (text.length < 20) found.push('the page is empty');
-      if (![...document.querySelectorAll('h1')].some(seen)) found.push('no main heading');
+      // A Kids game fills the whole page, with only a way back.
+      if (!document.querySelector('.kids-frame')) {
+        if (text.length < 20) found.push('the page is empty');
+        if (![...document.querySelectorAll('h1')].some(seen)) found.push('no main heading');
+      }
       for (const alert of document.querySelectorAll('[role=alert]')) if (seen(alert) && alert.innerText.trim()) found.push(`shows an error: ${alert.innerText.trim().slice(0, 120)}`);
       if (document.documentElement.scrollWidth > innerWidth + 1) found.push(`scrolls sideways by ${document.documentElement.scrollWidth - innerWidth}px`);
       for (const img of document.images) if (img.complete && !img.naturalWidth && img.getAttribute('src') && seen(img)) found.push(`missing picture ${img.getAttribute('src').slice(0, 80)}`);
@@ -209,6 +216,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   let errors = [];
   let lastEvent = 0;
   let loaded = false;
+  let pressed = null;
   const pending = new Map();
   const send = await chrome.tab(({method, params}) => {
     if (method.startsWith('Network.')) lastEvent = performance.now();
@@ -223,6 +231,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') pending.delete(params.requestId);
     if (method === 'Inspector.targetCrashed') errors.push('the tab crashed');
     if (method === 'Runtime.exceptionThrown') errors.push(`crashed: ${(params.exceptionDetails.exception?.description || params.exceptionDetails.text).split('\n')[0]}`);
+    if (method === 'Runtime.consoleAPICalled' && params.type === 'debug' && params.args[0]?.value === 'arcade-press') pressed = params.args[1].value;
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') errors.push(`console error: ${params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 200)}`);
     if (method === 'Network.responseReceived' && params.response.status >= 400) errors.push(`${params.response.status} from ${params.response.url.split('?')[0]}`);
     if (method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', {accept: false}).catch(() => {});
@@ -270,7 +279,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     if (!settled) problems.push(`${step}: still loading after ${PATIENCE / 1000} seconds`);
     let wrong = await run('problems');
     if (wrong.length) {
-      // Look twice: a colour or panel can still be fading in.
+      // Look twice: something can still be on its way in.
       await sleep(1000);
       const again = await run('problems');
       wrong = wrong.filter(problem => again.includes(problem));
@@ -295,9 +304,11 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
     lastEvent = performance.now();
+    pressed = null;
     const [x, y] = spot;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1});
-    return true;
+    for (let tries = 0; pressed === null && tries < 50; tries += 1) await sleep(20);
+    return pressed ? 'hit' : 'missed';
   }
 
   return {run, where, open, settle, until, check, click};
@@ -337,10 +348,20 @@ async function visit(chrome, base, visitor) {
 
   async function press(tab, path, target, via) {
     const step = [path, ...(via ? [via] : []), target].map((part, n) => (n ? `“${part.label.slice(0, 50)}”` : part)).join(' → ');
-    await tab.open(path);
-    if (via && (!await tab.click(via.kind, via, step) || !await tab.settle())) return;
-    // A button a click reveals may be there only briefly, such as “Copied”.
-    if (!await tab.click(target.kind, target, step, Boolean(via))) return;
+    let result = 'missed';
+    // The page can move just as the click lands, so a miss starts the step again.
+    for (let tries = 0; result === 'missed' && tries < 3; tries += 1) {
+      await tab.open(path);
+      if (via) {
+        result = await tab.click(via.kind, via, step);
+        if (!result || !await tab.settle()) return;
+        if (result === 'missed') continue;
+      }
+      // A button a click reveals may be there only briefly, such as “Copied”.
+      result = await tab.click(target.kind, target, step, Boolean(via));
+      if (!result) return;
+    }
+    if (result === 'missed') {found.problems.push(`${step}: three clicks did not reach it`); return;}
     if (target.kind === 'link') await tab.until(async () => {const now = await tab.where(); return target.href.startsWith('/account') ? now.includes('/auth/v1/authorize') : /[?&]play=1/.test(target.href) || now.split('#')[0] === base + target.href;});
     if (target.starts) await tab.until(async () => /\/arcade\/(w|bo1\/web)\//.test(await tab.where()) || await tab.run('started'));
     const at = await tab.check(step, await tab.settle());
@@ -350,6 +371,7 @@ async function visit(chrome, base, visitor) {
     const report = problem => found.problems.push(`${step}: ${problem}`);
     if (target.card && started && !target.label.startsWith('Continue ') && (SAME_GAME[started] || started) !== target.label) report(`started ${started} before the player chose it`);
     if (target.starts && !started) report('says Play but did not start');
+    if (landed === '/arcade/kids' && !via && target.label.startsWith('Play ') && started !== target.label.slice(5)) report('did not start');
     if (target.kind === 'link') {
       if (target.href.startsWith('/account')) {if (!at.includes('/auth/v1/authorize')) report(`did not open sign-in, went to ${at}`);}
       else if (landed !== target.href && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
