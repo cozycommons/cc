@@ -12,6 +12,7 @@ interface ClipSlideProps {
   card: FeedCard;
   clip: WatchClipV3 | null;
   posterUrl: string | undefined;
+  portrait: boolean;
   current: boolean;
   playing: boolean;
   paused: boolean;
@@ -45,6 +46,7 @@ export function ClipSlide({
   card,
   clip,
   posterUrl,
+  portrait,
   current,
   playing,
   paused,
@@ -99,7 +101,14 @@ export function ClipSlide({
   }, [clip, playing, loopLine, getVideo]);
 
   return (
-    <article className="wt-slide" aria-label={card.title} data-clip={card.clipId} data-current={current} inert={!current}>
+    <article
+      className="wt-slide"
+      aria-label={card.title}
+      data-clip={card.clipId}
+      data-current={current}
+      data-orientation={portrait ? "portrait" : "landscape"}
+      inert={!current}
+    >
       <div className="wt-peek">{posterUrl && <img src={posterUrl} alt="" />}</div>
       <div className="wt-screen">
         {posterUrl && <img className="wt-poster" src={posterUrl} alt="" />}
@@ -118,6 +127,7 @@ export function ClipSlide({
         )}
       </div>
       <div className="wt-meta">
+        {card.show.title !== card.title && <span className="wt-source">{card.show.title}</span>}
         <h2>{card.title}</h2>
         {courseRef && (
           <Button className="wt-course" title={courseRef.title} onClick={() => onOpenCourse(courseRef)}>

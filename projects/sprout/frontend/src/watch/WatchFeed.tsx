@@ -91,6 +91,7 @@ export function WatchFeed({
   const [visible, setVisible] = useState(() => !document.hidden);
   const [chosenSpeed, setChosenSpeed] = useState<Speed | null>(null);
   const [clips, setClips] = useState<ReadonlyMap<string, WatchClipV3 | "failed">>(new Map());
+  const [portraits, setPortraits] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [examples, setExamples] = useState<ExamplesIndex | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [, redraw] = useState(0);
@@ -138,6 +139,12 @@ export function WatchFeed({
 
   const vocabulary = useVocabulary(libraryLabel, { active, onChanged: onStateChanged, onError: setNotice });
   const urlFor = (path: string) => safeFridgeMemberUrl(peekFridgeTicket(libraryId)?.base_url ?? baseUrl, path);
+  const isPortrait = (target: FeedCard) => {
+    const measured = portraits.get(target.clipId);
+    if (measured !== undefined) return measured;
+    const clip = clips.get(target.clipId);
+    return clip !== undefined && clip !== "failed" && clip.video.height > clip.video.width;
+  };
   const currentVideo = useCallback(() => videos.current[slotOf(indexRef.current)], []);
   const videoUrl = card && pool.url(card.videoPath);
   const playing = active && visible && !paused && !lookup && videoUrl !== undefined;
@@ -256,6 +263,13 @@ export function WatchFeed({
     return () => observer.disconnect();
   }, [cards, active, seenFocus]);
 
+  function measure(video: HTMLVideoElement) {
+    const source = video.getAttribute("src");
+    const measured = cards.find((candidate) => pool.url(candidate.videoPath) === source);
+    if (!source || !measured || video.videoWidth === 0) return;
+    setPortraits((now) => new Map(now).set(measured.clipId, video.videoHeight > video.videoWidth));
+  }
+
   function onScroll() {
     const height = pageHeight();
     if (!active || !scroller.current || height === 0) return;
@@ -350,7 +364,7 @@ export function WatchFeed({
     const pop = element.querySelector(".wt-pop");
     const word = deck?.querySelector("[data-picked]");
     const line = word?.closest(".wt-line");
-    if (!pop || !deck || !lines || !word || !line) {
+    if (!pop || !deck || !lines || !word || !line || deck.closest('[data-orientation="portrait"]')) {
       element.querySelectorAll<HTMLElement>(".wt-deck").forEach((lifted) => lifted.style.removeProperty("--wt-lift"));
       return;
     }
@@ -436,6 +450,7 @@ export function WatchFeed({
               card={item}
               clip={clip && clip !== "failed" ? clip : null}
               posterUrl={urlFor(item.posterPath)}
+              portrait={isPortrait(item)}
               current={current}
               playing={current && playing}
               paused={current && paused}
@@ -462,6 +477,7 @@ export function WatchFeed({
         })}
         {[0, 1, 2].map((slot) => {
           const position = [index - 1, index, index + 1].find((candidate) => slotOf(candidate) === slot) ?? index;
+          const shown = cards[position];
           return (
             <video
               key={slot}
@@ -471,11 +487,13 @@ export function WatchFeed({
               className="wt-video"
               style={{ "--wt-index": Math.max(0, position) } as React.CSSProperties}
               data-slot-index={slot}
+              data-orientation={shown && isPortrait(shown) ? "portrait" : "landscape"}
               playsInline
               loop
               preload="auto"
               aria-hidden="true"
               tabIndex={-1}
+              onLoadedMetadata={(event) => measure(event.currentTarget)}
               onLoadedData={(event) => {
                 event.currentTarget.dataset.ready = "true";
               }}

@@ -307,9 +307,26 @@ describe("transcript", () => {
     expect([...lines[1].querySelectorAll<HTMLElement>(".wt-word")].map((item) => item.dataset.lit)).toEqual(["true", "true", "true", "true", "false"]);
   });
 
+  test("only the word being spoken is gold", async () => {
+    const gold = () => [...current().querySelectorAll<HTMLElement>("[data-now]")].map((item) => item.dataset.word);
+    await render();
+    expect(gold()).toEqual([]);
+    await seek(500);
+    expect(gold()).toEqual(["l1w1"]);
+    await seek(900);
+    expect(gold()).toEqual(["l1w2"]);
+    expect(word("l1w1").dataset.lit).toBe("true");
+    await seek(3550);
+    expect(gold()).toEqual(["l2w4"]);
+    expect(css).toMatch(/--wt-gold: #ffd84d;/);
+    expect(css).toMatch(/\n\.wt-word\[data-now\] \{\s*color: var\(--wt-gold\);\s*text-shadow: var\(--wt-halo\);/);
+  });
+
   test("Keep the whole line lit lights every word", async () => {
     await render({ prefs: { ...defaultUserPrefs, display_opts: { ...defaultUserPrefs.display_opts, wholeLineLit: true } } });
     expect([...current().querySelectorAll<HTMLElement>(".wt-word")].every((item) => item.dataset.lit === "true")).toBe(true);
+    await seek(500);
+    expect(current().querySelector("[data-now]")).toBeNull();
   });
 
   test("Aa hides readings without adding, removing or resizing anything", async () => {
@@ -325,8 +342,8 @@ describe("transcript", () => {
     expect(props.onPrefsChange).toHaveBeenLastCalledWith({ reading_mode: "both" });
 
     const readingRules = [...css.matchAll(/([^{}]*data-reading[^{}]*)\{([^}]*)\}/g)].map((rule) => rule[2]);
-    expect(readingRules).toHaveLength(3);
-    const allowed = /^\s*(display: block|visibility: hidden|font-size: max\(0\.5em, 12px\)|transform: [^;]+)\s*$/;
+    expect(readingRules).toHaveLength(4);
+    const allowed = /^\s*(display: block|visibility: hidden|font-size: max\(0\.5em, 12px\)|transform: [^;]+|border-bottom-color: [^;]+)\s*$/;
     for (const declaration of readingRules.join("").split(";").filter((part) => part.trim())) expect(declaration).toMatch(allowed);
   });
 
@@ -335,6 +352,58 @@ describe("transcript", () => {
     await click(button("Show readings"));
     await click(button("Show readings"));
     expect(props.onPrefsChange).toHaveBeenLastCalledWith({ reading_mode: "reading" });
+  });
+});
+
+describe("clip shape", () => {
+  const measure = async (video: HTMLVideoElement, width: number, height: number) => {
+    Object.defineProperty(video, "videoWidth", { configurable: true, value: width });
+    Object.defineProperty(video, "videoHeight", { configurable: true, value: height });
+    await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+  };
+  const slide = (id: string) => container.querySelector<HTMLElement>(`[data-clip="${id}"]`) as HTMLElement;
+
+  test("a tall video fills the stage and a wide one keeps the captions below it", async () => {
+    await render();
+    expect(current().dataset.orientation).toBe("landscape");
+    expect(currentVideo().dataset.orientation).toBe("landscape");
+
+    await measure(currentVideo(), 720, 1280);
+    expect(current().dataset.orientation).toBe("portrait");
+    expect(currentVideo().dataset.orientation).toBe("portrait");
+    expect(slide("clip-b").dataset.orientation).toBe("landscape");
+
+    await measure(currentVideo(), 1280, 720);
+    expect(current().dataset.orientation).toBe("landscape");
+  });
+
+  test("clip.json sets the shape until the video is measured, and each clip keeps its own", async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (!String(input).endsWith("/clip-b/clip.json")) return answer(input, init);
+      const tall = rename(clipJson, "clip-b");
+      return Response.json({ ...tall, video: { ...tall.video, width: 720, height: 1280 } });
+    });
+    await render();
+    expect([current(), slide("clip-b")].map((item) => item.dataset.orientation)).toEqual(["landscape", "portrait"]);
+    await scrollTo(1);
+    expect(current().dataset.clip).toBe("clip-b");
+    expect(currentVideo().dataset.orientation).toBe("portrait");
+    await measure(currentVideo(), 1280, 720);
+    expect(current().dataset.orientation).toBe("landscape");
+  });
+
+  test("the source shows beside the clip title, but never twice", async () => {
+    await render();
+    expect(current().querySelector(".wt-source")?.textContent).toBe("Sample Street");
+    const renamed = { ...feed, clips: feed.clips.map((item) => ({ ...item, show: { ...item.show, title: item.title } })) };
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) =>
+      String(input).endsWith("/feed.json") ? Response.json(renamed) : answer(input, init));
+    clearFridgeDataCache();
+    await render({ feedLibrary: { ...library, library_id: "feed-lib-2" } });
+    expect(current().querySelector(".wt-source")).toBeNull();
+    expect(current().querySelector("h2")?.textContent).toBe(clip.title);
   });
 });
 

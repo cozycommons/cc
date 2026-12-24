@@ -54,6 +54,7 @@ const Line = memo(function Line({ clip, line, position, litThrough, opts, readin
                 className="wt-word"
                 data-word={word.id}
                 data-lit={position !== "active" || opts.wholeLineLit || line.words.indexOf(word) <= litThrough}
+                data-now={(position === "active" && !opts.wholeLineLit && line.words[litThrough] === word) || undefined}
                 data-picked={word.id === pickedId || undefined}
                 aria-label={word.text}
                 onClick={() => onWord(line, word)}
@@ -102,9 +103,16 @@ export function Deck({ clip, cue, opts, readingMode, pickedId, onWord }: DeckPro
       }
     };
     fit();
-    const observer = new ResizeObserver(fit);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [active.id, opts.textStep, opts.contours]);
 
   return (
