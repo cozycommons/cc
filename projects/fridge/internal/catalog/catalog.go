@@ -19,7 +19,7 @@ import (
 
 var ErrBadSegment = errors.New("catalog segment is malformed")
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const baseSchema = `
 CREATE TABLE IF NOT EXISTS objects(
@@ -169,6 +169,9 @@ type Record struct {
 	Unpacked      int64           `json:"unpacked"`
 	FileCount     int64           `json:"file_count"`
 	CreatedAt     string          `json:"created_at,omitempty"`
+	ExpiresAt     string          `json:"expires_at,omitempty"`
+	DeletedAt     string          `json:"deleted_at,omitempty"`
+	EligibleAt    string          `json:"eligible_at,omitempty"`
 	Host          string          `json:"host,omitempty"`
 	Owner         string          `json:"owner"`
 	Purpose       string          `json:"purpose"`
@@ -250,6 +253,21 @@ func ensureSchema(db *sql.DB, checkBlocks bool) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&ver); err != nil {
 		return err
 	}
+	if ver == schemaVersion && !checkBlocks {
+		_, err := db.Exec(payloadSchema)
+		return err
+	}
+	if ver == 2 || checkBlocks && ver >= schemaVersion {
+		if _, err := db.Exec(retentionSchema); err != nil {
+			return err
+		}
+	}
+	if ver == 2 {
+		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+			return err
+		}
+		ver = schemaVersion
+	}
 	var hadMemberBlocks int
 	if ver >= schemaVersion {
 		if !checkBlocks {
@@ -288,7 +306,7 @@ func ensureSchema(db *sql.DB, checkBlocks bool) error {
 	if err := db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='member_blocks'").Scan(&hadMemberBlocks); err != nil {
 		return err
 	}
-	if _, err := db.Exec(baseSchema); err != nil {
+	if _, err := db.Exec(baseSchema + retentionSchema); err != nil {
 		return err
 	}
 	if _, err := db.Exec("DROP TRIGGER IF EXISTS members_ai; DROP TRIGGER IF EXISTS members_ad;"); err != nil {
@@ -1012,12 +1030,26 @@ func (c *Catalog) ApplySegment(name string, records []Record) error {
 	}
 	defer b.close()
 
+	var hasTombstones bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM tombstones)").Scan(&hasTombstones); err != nil {
+		return err
+	}
 	for i := range records {
 		r := &records[i]
 		switch r.Op {
 		case "object":
 			if r.ID == "" || r.Kind == "" || r.RemotePath == "" || r.SHA256 == "" {
 				return fmt.Errorf("%w: object record misses id, kind, remote_path or sha256", ErrBadSegment)
+			}
+			if hasTombstones {
+				deleted, err := matchTombstone(tx, Object{ID: r.ID, Kind: r.Kind, Namespace: r.Namespace, SHA256: r.SHA256,
+					RemotePath: r.RemotePath, Packed: r.Packed, Tags: r.Tags, Meta: r.Meta})
+				if err != nil {
+					return err
+				}
+				if deleted {
+					continue
+				}
 			}
 			tagsJSON, err := encodeTagsFast(&b.tagBuf, r.Tags)
 			if err != nil {
@@ -1044,12 +1076,35 @@ func (c *Catalog) ApplySegment(name string, records []Record) error {
 			if r.ObjectID == "" || r.Kind == "" {
 				return fmt.Errorf("%w: item record misses object_id or kind", ErrBadSegment)
 			}
+			if hasTombstones {
+				var deleted bool
+				if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM tombstones WHERE object_id=?)", r.ObjectID).Scan(&deleted); err != nil {
+					return err
+				}
+				if deleted {
+					continue
+				}
+			}
 			if err := b.ensureItemOne(); err != nil {
 				return err
 			}
 			if _, err := b.itemOne.Exec(r.ObjectID, r.Kind, r.Key, jsonOr(r.Attrs, "{}"), r.Text); err != nil {
 				return err
 			}
+		case "delete":
+			if err := b.flushObjects(true); err != nil {
+				return err
+			}
+			if err := b.flushFTS(true); err != nil {
+				return err
+			}
+			if err := b.flushMembers(true); err != nil {
+				return err
+			}
+			if err := b.applyDelete(name, *r); err != nil {
+				return err
+			}
+			hasTombstones = true
 		default:
 			return fmt.Errorf("%w: unknown op %q in %s", ErrBadSegment, r.Op, name)
 		}
@@ -1081,6 +1136,9 @@ func (c *Catalog) ApplySegment(name string, records []Record) error {
 			}
 		}
 		statStmt.Close()
+		if _, err := tx.Exec("DELETE FROM namespace_stats WHERE objects <= 0"); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec("INSERT OR IGNORE INTO segments VALUES(?)", name); err != nil {
 		return err
@@ -1366,6 +1424,10 @@ func (c *Catalog) ReplaceFromSnapshot(path string) (bool, error) {
 	if err == nil {
 		err = c.db.QueryRow("SELECT COUNT(*) FROM snap.segments").Scan(&snap)
 	}
+	var mergeDeletes bool
+	if err == nil && missing == 0 && snap > local {
+		mergeDeletes, err = c.needsRetentionMerge()
+	}
 	_, detachErr := c.db.Exec("DETACH DATABASE snap")
 	if err != nil {
 		return false, err
@@ -1377,7 +1439,7 @@ func (c *Catalog) ReplaceFromSnapshot(path string) (bool, error) {
 		return false, nil
 	}
 
-	if c.path == "" {
+	if c.path == "" || mergeDeletes {
 		return c.replaceFromSnapshotSQL(path)
 	}
 
@@ -1489,6 +1551,20 @@ func (c *Catalog) replaceFromSnapshotSQL(path string) (bool, error) {
 	if _, err := tx.Exec("DROP TRIGGER IF EXISTS members_ai; DROP TRIGGER IF EXISTS members_ad;"); err != nil {
 		return false, err
 	}
+	for _, table := range []string{"tombstones", "tombstone_payloads", "pending_gc", "gc_scope"} {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM snap.sqlite_master WHERE type='table' AND name=?)", table).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists {
+			if _, err := tx.Exec("INSERT OR IGNORE INTO main." + table + " SELECT * FROM snap." + table); err != nil {
+				return false, err
+			}
+		}
+	}
+	if err := validateSnapshotObjects(tx); err != nil {
+		return false, err
+	}
 	for _, table := range []string{"objects", "members", "items", "objects_fts", "segments"} {
 		if _, err := tx.Exec("DELETE FROM main." + table); err != nil {
 			return false, err
@@ -1497,13 +1573,22 @@ func (c *Catalog) replaceFromSnapshotSQL(path string) (bool, error) {
 			return false, err
 		}
 	}
+	if err := validateSnapshotObjects(tx); err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`DELETE FROM objects WHERE id IN (SELECT object_id FROM tombstones);
+		DELETE FROM members WHERE object_id IN (SELECT object_id FROM tombstones);
+		DELETE FROM items WHERE object_id IN (SELECT object_id FROM tombstones);
+		INSERT INTO members_fts(members_fts) VALUES('rebuild');`); err != nil {
+		return false, err
+	}
 	if err := rebuildBlocks(tx); err != nil {
 		return false, err
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.Exec("PRAGMA main.user_version = 0"); err != nil {
 		return false, err
 	}
-	if _, err := c.db.Exec("PRAGMA user_version = 0"); err != nil {
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, ensureSchema(c.db, true)
@@ -1644,6 +1729,10 @@ func (c *Catalog) Object(ref string) (*Object, error) {
 
 func (c *Catalog) ByName(kind, namespace, name string) ([]Object, error) {
 	return c.query("kind=? AND namespace=? AND name=?", kind, namespace, name)
+}
+
+func (c *Catalog) ContentMatches(kind, contentSHA256 string) ([]Object, error) {
+	return c.query("kind=? AND content_sha256=? ORDER BY created_at", kind, contentSHA256)
 }
 
 func (c *Catalog) ByContent(kind, contentSHA256 string) (*Object, error) {

@@ -648,6 +648,7 @@ func TestApplySegmentIdempotencyDuplicatesAndErrors(t *testing.T) {
 		{{Op: "object", ID: "", Kind: "payload"}},
 		{{Op: "object", ID: "badmeta000000001", Kind: "payload", RemotePath: "x", SHA256: "y", Meta: json.RawMessage(`{bad`)}},
 		{{Op: "item", ObjectID: "", Kind: "k"}},
+		{{Op: "delete", ID: ""}},
 	} {
 		if err := c.ApplySegment("bad.jsonl", bad); !errors.Is(err, ErrBadSegment) {
 			t.Fatalf("bad segment %+v: got %v, want ErrBadSegment", bad, err)
@@ -655,5 +656,46 @@ func TestApplySegmentIdempotencyDuplicatesAndErrors(t *testing.T) {
 	}
 	if _, err := ParseSegment([]byte("{not json\n")); !errors.Is(err, ErrBadSegment) {
 		t.Fatalf("ParseSegment bad json: %v", err)
+	}
+}
+
+func TestApplySegmentDeleteRemovesRowsAndUpdatesStats(t *testing.T) {
+	c, err := Open(filepath.Join(t.TempDir(), "del.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	recs := makeBatchSegmentRecords(321, 2, 2)
+	del := expiryRecord(&recs[0])
+	if err := c.ApplySegment("add.jsonl", recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplySegment("del-1.jsonl", []Record{del}); err != nil {
+		t.Fatal(err)
+	}
+	// Deleting an already-deleted ID is an idempotent no-op.
+	if err := c.ApplySegment("del-2.jsonl", []Record{del}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.Object(recs[0].ID); err != nil || got != nil {
+		t.Fatalf("deleted object still present: %+v %v", got, err)
+	}
+	if mems, err := c.Members(recs[0].ID); err != nil || len(mems) != 0 {
+		t.Fatalf("deleted object members still present: %d %v", len(mems), err)
+	}
+	if got, err := c.Object(recs[1].ID); err != nil || got == nil {
+		t.Fatalf("surviving object missing: %+v %v", got, err)
+	}
+	stats, err := c.Stats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var totalObj int64
+	for _, g := range stats.Namespaces {
+		totalObj += g.Objects
+	}
+	if totalObj != 1 {
+		t.Fatalf("total objects after delete = %d, want 1", totalObj)
 	}
 }
