@@ -81,7 +81,7 @@ export type VoiceRef = z.infer<typeof VoiceRef>;
 export const ReadingMode = z.enum(["both", "reading", "hanzi"]);
 export type ReadingMode = z.infer<typeof ReadingMode>;
 
-export const AudiencePreset = z.enum(["heritage", "casual", "kids", "zero"]);
+export const AudiencePreset = z.enum(["adult", "kids"]);
 export type AudiencePreset = z.infer<typeof AudiencePreset>;
 
 export const JourneyMarks = z

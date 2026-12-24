@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const sections = ["Courses", "Roadmap", "Movies", "Practice", "Corpus"];
+const sections = ["Courses", "Shows", "Practice", "My phrases"];
 export function prepare() {
   return {
     expectedHttpStatuses: ["/_commons/fridge/library", "/api/release/live"].map((path) => ({
@@ -26,7 +26,7 @@ export async function verify({ driver, request, capture }) {
   await setup.waitFor({ state: "detached" });
   await tab("Library").waitFor();
 
-  for (const main of ["Watch", "Journey"]) {
+  for (const main of ["Home", "Watch"]) {
     await tab(main).click();
     await page.waitForFunction(() => [...document.images].every((image) => image.complete), null, { timeout: 5000 });
     await capture(main.toLowerCase());
@@ -38,7 +38,7 @@ export async function verify({ driver, request, capture }) {
   await tab("Library").click();
   for (const section of sections) {
     await tab(section).click();
-    await capture(`library-${section.toLowerCase()}`);
+    await capture(`library-${section.toLowerCase().replace(" ", "-")}`);
   }
   for (const surface of ["Library", "Watch"]) {
     await tab(surface).click();

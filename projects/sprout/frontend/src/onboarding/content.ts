@@ -1,4 +1,5 @@
 import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { Saying } from "../critters/Bubble";
 
 export interface TryWord {
   word: string;
@@ -65,3 +66,30 @@ export const content: Record<LaneType, LaneContent> = {
     say: ["吃飽了沒", "買 · 賣"],
   },
 };
+
+const saying = (text: string, reading: string, english: string): Saying => ({ text, reading, english });
+
+export const stamps: Record<LaneType, string> = { cantonese: "掂", mandarin: "讚" };
+
+export const lines = {
+  cantonese: {
+    buddy: saying("你好！", "nei5 hou2", "Hello!"),
+    lane: saying("去邊呀？", "heoi3 bin1 aa3", "Where are we going?"),
+    who: saying("你係邊個呀？", "nei5 hai6 bin1 go3 aa3", "Who are you?"),
+    try: saying("試下啦！", "si3 haa5 laa1", "Give it a try!"),
+    read: saying("識唔識呀？", "sik1 m4 sik1 aa3", "Do you know it?"),
+    ear: saying("聽下！", "teng1 haa5", "Have a listen!"),
+    speak: saying("講啦！", "gong2 laa1", "Say it!"),
+    done: saying("得咗！", "dak1 zo2", "We did it!"),
+  },
+  mandarin: {
+    buddy: saying("你好！", "nǐ hǎo", "Hello!"),
+    lane: saying("去哪裡？", "qù nǎ lǐ", "Where are we going?"),
+    who: saying("你是誰？", "nǐ shì shéi", "Who are you?"),
+    try: saying("試試看！", "shì shì kàn", "Give it a try!"),
+    read: saying("看得懂嗎？", "kàn de dǒng ma", "Can you read it?"),
+    ear: saying("聽聽看！", "tīng tīng kàn", "Have a listen!"),
+    speak: saying("說說看！", "shuō shuō kàn", "Say it!"),
+    done: saying("成功了！", "chéng gōng le", "We did it!"),
+  },
+} satisfies Record<LaneType, Record<string, Saying>>;

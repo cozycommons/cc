@@ -6,6 +6,7 @@ import type { NodeMastery } from "../../../src/contracts/graph.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import feedJson from "../../../tests/fixtures/feed.json";
 import graphJson from "../../../tests/fixtures/graph.json";
+import type { FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache } from "../fridgeData";
 import { coreNode } from "../graph/core";
 import { clearPublished } from "../graph/feed";
@@ -71,7 +72,10 @@ describe("JourneyView", () => {
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
   const onOpenGraph = vi.fn();
+  const onOpenCourse = vi.fn();
   const onPrefsChange = vi.fn();
+  const noLessons: string[] = [];
+  let courseItems: FridgeLibraryItem[];
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
   function Harness({ feed, lane }: { feed: boolean; lane: (typeof lanes)[number] }) {
@@ -90,6 +94,13 @@ describe("JourneyView", () => {
         onShadow={onShadow}
         onStateChanged={async () => {}}
         feedLibrary={feed ? library : null}
+        courseItems={courseItems}
+        screening={null}
+        completedLessons={noLessons}
+        onOpenCourse={onOpenCourse}
+        onOpenLibrary={() => {}}
+        onOpenShow={() => {}}
+        onOpenWatch={() => {}}
         joinToken={null}
         onJoinHandled={() => {}}
         onOpenOnboarding={() => {}}
@@ -122,6 +133,7 @@ describe("JourneyView", () => {
     clearPublished();
     vi.clearAllMocks();
     table = null;
+    courseItems = [];
     requests = [];
     inviteStatus = 200;
     seated = true;
@@ -145,6 +157,15 @@ describe("JourneyView", () => {
       }
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/t/", expires_at: "2099-01-01T00:00:00Z" });
       if (url.endsWith("/feed.json")) return Response.json(feedJson);
+      if (url.endsWith("/catalog.json")) {
+        return Response.json({
+          version: 2,
+          courses: [["m", "Everyday Mandarin", "sprout-canto-mando-one"], ["c", "Everyday Cantonese", "sprout-cantonese-one"]].map(([id, title, fridgeLabel], rank) => ({
+            id, rank, title, fridgeLabel,
+            lessons: [{ id: `${id}-1`, title: `${title} hello`, order: 0, week: 0, sourceModule: "Start", available: true, pdfs: [], videos: [] }],
+          })),
+        });
+      }
       if (url.endsWith("/graph.json")) return Response.json(graphJson);
       return new Response("Not Found", { status: 404 });
     }));
@@ -222,6 +243,29 @@ describe("JourneyView", () => {
     expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
     await render();
     expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
+  });
+
+  test("the greeting, the place and the course follow the language", async () => {
+    courseItems = [{ ...library, library_id: "catalog", label: "sprout-catalog" }];
+    const seen = () => ({
+      scene: container.querySelector(".scene")?.getAttribute("data-lane"),
+      place: container.querySelector(".jn-place")?.textContent,
+      road: container.querySelector("#jn-road")?.textContent,
+      lesson: container.querySelector(".rl-card strong")?.textContent,
+      hello: container.querySelector(".cr-bubble strong")?.getAttribute("lang"),
+    });
+    await render();
+    expect(seen()).toEqual({
+      scene: "cantonese", place: "Hong Kong Cantonese", road: "Your Cantonese road", lesson: "Everyday Cantonese hello", hello: "zh-HK",
+    });
+    await render(false, "mandarin");
+    expect(seen()).toEqual({
+      scene: "mandarin", place: "Taiwan Mandarin", road: "Your Mandarin road", lesson: "Everyday Mandarin hello", hello: "zh-TW",
+    });
+    await click(container.querySelector<HTMLElement>(".rl-card"));
+    expect(onOpenCourseLesson).toHaveBeenCalledWith({ lessonId: "m-1" });
+    await click(button("Course map"));
+    expect(onOpenCourse).toHaveBeenCalledWith("m");
   });
 
   test("Detailed is remembered, and Simple is the default", async () => {
