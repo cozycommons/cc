@@ -5,9 +5,11 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { X } from "lucide-react";
 import type { FridgeLibraryItem } from "../api";
 import { Avatar, companionOf } from "../Avatar";
+import { Critter } from "../critters/Critter";
 import { graphApi } from "../clients/graph";
 import { usePublished } from "../graph/feed";
 import { coursesOf } from "../graph/model";
+import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { BitePlayer } from "../table/BitePlayer";
 import { receipt } from "../table/bites";
@@ -19,14 +21,23 @@ import { Surface } from "../theme/Surface";
 import { bestClip } from "../watch/feed";
 import { FamilyStrip } from "./FamilyStrip";
 import "./journey.css";
+import { ClipRail, CourseRail, ShowRail } from "./Rails";
 import { Road, stateNames, StopStone } from "./Road";
 import { StopDetails, type StopActions } from "./StopDetails";
 import { chapters, journeyOf, markKey, type StopProgress } from "./stops";
 import { Today } from "./Today";
+import { useCourses } from "./useCourses";
 import { useProgress } from "./useProgress";
 
 export interface JourneyViewProps extends ShellProps {
   feedLibrary: FridgeLibraryItem | null;
+  courseItems: FridgeLibraryItem[];
+  screening: FridgeLibraryItem | null;
+  completedLessons: readonly string[];
+  onOpenCourse: (courseId: string) => void;
+  onOpenLibrary: (section: LibrarySection) => void;
+  onOpenShow: (id: string) => void;
+  onOpenWatch: () => void;
   joinToken: string | null;
   onJoinHandled: () => void;
   onOpenOnboarding: () => void;
@@ -47,6 +58,13 @@ export function JourneyView({
   onOpenCourseLesson,
   onShadow,
   feedLibrary,
+  courseItems,
+  screening,
+  completedLessons,
+  onOpenCourse,
+  onOpenLibrary,
+  onOpenShow,
+  onOpenWatch,
   joinToken,
   onJoinHandled,
   onOpenOnboarding,
@@ -54,6 +72,7 @@ export function JourneyView({
 }: JourneyViewProps) {
   const { published, ready } = usePublished(feedLibrary?.library_id ?? null);
   const { graph, feed } = published;
+  const courses = useCourses(courseItems, userId, completedLessons);
   const progress = useProgress(graph);
   const { masteryOf } = progress;
   const journey = journeyOf(lane, prefs.journey_marks, masteryOf);
@@ -133,7 +152,7 @@ export function JourneyView({
   if (joinToken) {
     return (
       <div className="jn-join">
-        <Avatar id={companion} size={96} />
+        <span className="jn-join-buddy"><Critter id={companion} mood="wave" /></span>
         <h1>Join the family</h1>
         <p>Someone saved you a seat. Three short bites a day, together.</p>
         {table.problem && <p className="tb-problem" role="alert">{table.problem}</p>}
@@ -182,9 +201,7 @@ export function JourneyView({
 
   return (
     <div className="jn">
-      <h1 className="jn-hidden">Journey</h1>
-      <div className="jn-side">
-        <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
+      <h1 className="jn-hidden">Home</h1>
         {alert}
         <Today
           lane={lane}
@@ -197,13 +214,30 @@ export function JourneyView({
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
-      </div>
+      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
+      <CourseRail lane={lane} userId={userId} courses={courses} onOpenLesson={onOpenCourseLesson} onOpenCourse={onOpenCourse} />
+      {feed && feedLibrary && (
+        <ClipRail
+          lane={lane}
+          libraryId={feedLibrary.library_id}
+          feed={feed}
+          kidsOnly={kidsOnly}
+          onOpenClip={onOpenClip}
+          onOpenWatch={onOpenWatch}
+        />
+      )}
+      {screening && !kidsOnly && (
+        <ShowRail library={screening} onOpenShow={onOpenShow} onOpenShows={() => onOpenLibrary("movies")} />
+      )}
 
       <section className="jn-main" aria-labelledby="jn-road">
         <header className="jn-road-head">
           <div>
-            <h2 id="jn-road">Your road</h2>
-            <p>{travelled} of {journey.length} stops</p>
+            <h2 id="jn-road">{lane === "cantonese" ? "Your Cantonese road" : "Your Mandarin road"}</h2>
+            <p>
+              <progress max={journey.length} value={travelled} aria-label="Stops done" />
+              {travelled} of {journey.length} stops
+            </p>
           </div>
           <SegmentedControl
             className="sf-seg"

@@ -1,0 +1,82 @@
+.sh {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.sh :is(h1, h2, p) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sh :is(h1, h2) {
+  color: var(--text);
+  font: 700 clamp(26px, 5vw, 34px) / 1.15 var(--font-display);
+}
+
+.sh h2 { font-size: 22px; }
+
+.sh-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sh-head p,
+.sh .sh-count {
+  color: var(--dim);
+}
+
+.sh a.jn-pill { text-decoration: none; }
+.sh > .jn-pill { justify-self: center; }
+
+[data-surface] .sh-back {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 12px 0 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: 600 16px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+[data-surface] .sh-search {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 20px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--text);
+  font: 16px/1.2 var(--font-ui);
+}
+
+.sh-filters {
+  display: flex;
+  gap: 8px;
+  margin-inline: calc(var(--gutter) * -1);
+  padding-inline: var(--gutter);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.sh-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(148px, 44%), 1fr));
+  gap: 22px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sh-grid a { text-decoration: none; }
+
+@media (min-width: 1024px) {
+  .sh-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
+}

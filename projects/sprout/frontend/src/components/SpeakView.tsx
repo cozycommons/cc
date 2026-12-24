@@ -22,7 +22,7 @@ export function SpeakView({
   lane,
   bridgeVisible,
   packs,
-  packSourceLabel = "OPEN CC-BY PHRASE PACKS",
+  packSourceLabel = "PHRASE PACKS",
   minimalPairs,
   onImportPack,
   onSelectTonePhrase,
@@ -96,7 +96,7 @@ export function SpeakView({
         <div className="sp-row sp-row--between">
           <div>
             <p className="sp-eyebrow">{packSourceLabel}</p>
-            <h2 id="speak-packs-heading">Speak by phrase and cadence</h2>
+            <h2 id="speak-packs-heading">Pick something to say</h2>
           </div>
           <div className="sp-seg" role="group" aria-label="Filter packs by level">
             {LEVELS.map((lvl) => (
@@ -128,7 +128,7 @@ export function SpeakView({
                   <div className="sp-row sp-row--between">
                     <strong>{pack.title}</strong>
                     <span className="sp-pill">
-                      {pack.saved_count}/{pack.items.length} queued
+                      {pack.saved_count} of {pack.items.length} saved
                     </span>
                   </div>
                   <p className="sp-muted" style={{ margin: "4px 0 0" }}>
@@ -175,17 +175,17 @@ export function SpeakView({
                 onClick={() => handleImport(activePack.id)}
               >
                 <Plus size={16} aria-hidden="true" />
-                Queue pack to review
+                Save all to review
               </Button>
             </div>
           </div>
 
           {activePack.character_hooks.length > 0 && (
             <div className="sp-hooks" aria-label="Character cohesion hooks">
-              <span className="sp-eyebrow">CHARACTER HOOKS &amp; FIGURES OF SPEECH</span>
+              <span className="sp-eyebrow">GOOD TO KNOW</span>
               {activePack.character_hooks.map((hook) => (
                 <div key={hook.char}>
-                  <strong>{hook.char}</strong> — {hook.note}
+                  <strong>{hook.char}</strong> · {hook.note}
                 </div>
               ))}
             </div>

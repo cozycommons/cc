@@ -10,7 +10,7 @@ import { OnboardingModal } from "./OnboardingModal";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const base: Answers = {
-  lane: "cantonese", preset: "heritage", read: null, readingMode: null, ear: null, comfort: null, strictness: null, voice: null, avatar: "shiba",
+  lane: "cantonese", preset: "adult", read: null, readingMode: null, ear: null, comfort: null, voice: null, avatar: "shiba",
 };
 
 describe("calibration", () => {
@@ -18,14 +18,14 @@ describe("calibration", () => {
     const voice = voiceRefOf(Array.from({ length: 21 }, (_, i) => 180 + i));
     expect(voice).toEqual({ medianHz: 190, p10Hz: 182, p90Hz: 198 });
     const { levels, prefs } = calibrate(
-      { ...base, read: [true, true, true, false, false], ear: { slow: true, natural: false }, comfort: 3, strictness: "strict", voice },
+      { ...base, read: [true, true, true, false, false], ear: { slow: true, natural: false }, comfort: 3, voice },
       {},
     );
     expect(levels.map((level) => LevelSetInput.parse(level))).toEqual([
-      { lane: "cantonese", ear_band: 2, tone_score: 60, read_band: 2, speak_band: 3, summary: "Onboarding: Heritage / ABC" },
+      { lane: "cantonese", ear_band: 2, tone_score: 60, read_band: 2, speak_band: 3, summary: "Onboarding: Adult" },
     ]);
     expect(UserPrefsPatch.parse(prefs)).toEqual({
-      audience_preset: "heritage", heritage_tolerance: true, strictness: "strict", reading_mode: "both",
+      audience_preset: "adult", reading_mode: "both",
       voice_ref: voice, onboarding_completed: true, avatar_id: "shiba",
     });
     expect([readBandOf([false, false, false, false, false]), readBandOf([true, true, true, true, true])]).toEqual([1, 4]);
@@ -35,7 +35,7 @@ describe("calibration", () => {
 
   test("skipped parts keep what was measured before and write no reading mode or voice", () => {
     const before = { lane: "mandarin" as const, ear_band: 4, tone_score: 80, read_band: 3, speak_band: 3, summary: "", updated_at: "" };
-    const { levels, prefs } = calibrate({ ...base, lane: "both", preset: "zero" }, { mandarin: before });
+    const { levels, prefs } = calibrate({ ...base, lane: "both" }, { mandarin: before });
     expect(levels).toMatchObject([
       { lane: "cantonese", ear_band: 1, tone_score: 0, read_band: 1, speak_band: 1 },
       { lane: "mandarin", ear_band: 4, tone_score: 80, read_band: 3, speak_band: 3 },
@@ -72,6 +72,13 @@ describe("onboarding flow", () => {
       button?.click();
     });
 
+  const choose = (name: string) =>
+    act(async () => {
+      const row = [...document.querySelectorAll<HTMLElement>(".ob-choice")].find((b) => b.querySelector("strong")?.textContent === name);
+      expect(row, name).toBeTruthy();
+      row?.click();
+    });
+
   const handlers = () => ({
     onPrefsChange: vi.fn(async () => {}),
     onLaneChange: vi.fn(async () => {}),
@@ -82,26 +89,39 @@ describe("onboarding flow", () => {
   test("a full run saves the level profile and reading mode once", async () => {
     const calls = handlers();
     await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
-    await click("Kids mode");
     await act(async () => document.querySelector('[aria-label="frog"]')?.closest("label")?.click());
-    await click("Start");
-    await click("飯");
-    expect(document.body.textContent).toContain("rice, a meal");
+    await click("Let's go");
+    expect(document.querySelector(".scene")?.getAttribute("data-lane")).toBe("cantonese");
+    await choose("Mandarin");
+    expect(document.querySelector(".scene")?.getAttribute("data-lane")).toBe("mandarin");
+    expect([...document.querySelectorAll(".ob-choice strong")].map((name) => name.textContent)).toEqual(["Adult", "Kid"]);
+    await choose("Kid");
+    await act(async () => document.querySelector<HTMLElement>(".ob-word")?.click());
+    expect(document.body.textContent).toContain("to eat");
     await click("Next");
     for (let i = 0; i < 5; i += 1) await click("Not yet");
     await click("I can't play sound right now");
     await click("I can't speak right now");
     await click("Save and start");
 
-    expect(calls.onLaneChange).toHaveBeenCalledWith("cantonese");
+    expect(calls.onLaneChange).toHaveBeenCalledWith("mandarin");
     expect(calls.onSaveLevelSet).toHaveBeenCalledExactlyOnceWith({
-      lane: "cantonese", ear_band: 1, tone_score: 0, read_band: 1, speak_band: 1, summary: "Onboarding: Kids mode",
+      lane: "mandarin", ear_band: 1, tone_score: 0, read_band: 1, speak_band: 1, summary: "Onboarding: Kid",
     });
     expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({
-      audience_preset: "kids", heritage_tolerance: false, strictness: "gentle", reading_mode: "reading",
+      audience_preset: "kids", strictness: "gentle", reading_mode: "reading",
       onboarding_completed: true, avatar_id: "frog",
     });
     expect(calls.onClose).toHaveBeenCalled();
+  });
+
+  test("Back returns to the step before with the answer kept", async () => {
+    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
+    await click("Let's go");
+    await choose("Mandarin");
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
+    const picked = [...document.querySelectorAll('.ob-choice[aria-pressed="true"] strong')].map((name) => name.textContent);
+    expect(picked).toEqual(["Mandarin"]);
   });
 
   test("leaving the voice step stops the microphone", async () => {
@@ -115,8 +135,9 @@ describe("onboarding flow", () => {
       createMediaStreamSource = () => ({ connect() {} });
     });
     await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
-    await click("Kids mode");
-    await click("Start");
+    await click("Let's go");
+    await choose("Cantonese");
+    await choose("Kid");
     await click("飯");
     await click("Next");
     for (let i = 0; i < 5; i += 1) await click("Not yet");

@@ -1,6 +1,5 @@
 import type { AvatarId } from "../../../src/contracts/table.ts";
 import type { LaneType } from "../../../src/contracts/watch.ts";
-import type { Strictness } from "../../../src/contracts/speech.ts";
 import type { AudiencePreset, ReadingMode, UserPrefsPatch, VoiceRef } from "../../../src/contracts/words.ts";
 import type { LevelProfile, sproutApi } from "../api";
 
@@ -8,17 +7,8 @@ export type LaneChoice = LaneType | "both";
 export type LevelInput = Parameters<typeof sproutApi.saveLevelSet>[0];
 
 export const presetNames: Record<AudiencePreset, string> = {
-  heritage: "Heritage / ABC",
-  casual: "Casual / Family",
-  kids: "Kids mode",
-  zero: "From zero",
-};
-
-const presetDefaults: Record<AudiencePreset, { ear: number; speak: number; strictness: Strictness }> = {
-  heritage: { ear: 3, speak: 2, strictness: "gentle" },
-  casual: { ear: 2, speak: 1, strictness: "normal" },
-  kids: { ear: 1, speak: 1, strictness: "gentle" },
-  zero: { ear: 1, speak: 1, strictness: "gentle" },
+  adult: "Adult",
+  kids: "Kid",
 };
 
 export interface Answers {
@@ -28,7 +18,6 @@ export interface Answers {
   readingMode: ReadingMode | null;
   ear: { slow: boolean; natural: boolean } | null;
   comfort: number | null;
-  strictness: Strictness | null;
   voice: VoiceRef | null;
   avatar: AvatarId;
 }
@@ -54,26 +43,24 @@ export function voiceRefOf(samples: readonly number[]): VoiceRef | null {
 }
 
 export function calibrate(answers: Answers, current: Record<string, LevelProfile | undefined>) {
-  const preset = presetDefaults[answers.preset];
   const lanes: LaneType[] = answers.lane === "both" ? ["cantonese", "mandarin"] : [answers.lane];
   const levels: LevelInput[] = lanes.map((lane) => {
     const before = current[lane];
     return {
       lane,
-      ear_band: answers.ear ? earBandOf(answers.ear) : (before?.ear_band ?? preset.ear),
+      ear_band: answers.ear ? earBandOf(answers.ear) : (before?.ear_band ?? 1),
       tone_score: answers.comfort ? answers.comfort * 20 : (before?.tone_score ?? 0),
       read_band: answers.read ? readBandOf(answers.read) : (before?.read_band ?? 1),
-      speak_band: answers.comfort ?? before?.speak_band ?? preset.speak,
+      speak_band: answers.comfort ?? before?.speak_band ?? 1,
       summary: `Onboarding: ${presetNames[answers.preset]}`,
     };
   });
   const readingMode = answers.readingMode ?? (answers.read ? readingModeOf(answers.read) : null);
   const prefs: UserPrefsPatch = {
     audience_preset: answers.preset,
-    heritage_tolerance: answers.preset === "heritage",
-    strictness: answers.strictness ?? preset.strictness,
     onboarding_completed: true,
     avatar_id: answers.avatar,
+    ...(answers.preset === "kids" ? { strictness: "gentle" as const } : {}),
     ...(readingMode ? { reading_mode: readingMode } : {}),
     ...(answers.voice ? { voice_ref: answers.voice } : {}),
   };

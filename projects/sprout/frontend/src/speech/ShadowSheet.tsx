@@ -5,7 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { Ear, Mic, RotateCcw, Square, Volume2, X } from "lucide-react";
 import { Strictness } from "../../../src/contracts/speech.ts";
 import { Avatar, companionOf } from "../Avatar";
-import type { CritterMood } from "../original/sprout-critters";
+import type { CritterMood } from "../critters/Critter";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { Surface } from "../theme/Surface";
 import type { SurfaceName } from "../tone/palette";

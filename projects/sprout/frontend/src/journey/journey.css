@@ -1,14 +1,13 @@
 .jn {
   display: grid;
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
 }
 
-.jn-side,
 .jn-main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
-  align-content: start;
   min-width: 0;
 }
 
@@ -101,6 +100,11 @@
 .jn-strip[data-shared="true"] {
   padding: 10px 12px 12px;
   background: linear-gradient(100deg, #fffdf8, #fbefdc);
+}
+
+.jn-join-buddy {
+  width: 150px;
+  height: 184px;
 }
 
 .jn-solo {
@@ -307,32 +311,67 @@
 }
 
 .jn-today {
+  position: relative;
   display: grid;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid #e8bfb3;
-  border-radius: 26px;
-  background: radial-gradient(circle at 92% 0%, #fbe9d6, transparent 46%), var(--card);
-  box-shadow: 0 10px 28px rgb(124 31 25 / 0.08);
+  grid-template-columns: minmax(0, 1fr);
 }
 
-.jn .jn-eyebrow {
+.jn-stage {
+  position: relative;
+  overflow: hidden;
+  height: 236px;
+  border-radius: 28px;
+}
+
+.jn-buddy {
+  position: absolute;
+  right: 12px;
+  bottom: 34px;
+  width: 132px;
+  height: 161px;
+}
+
+.jn-buddy .cr-bubble {
+  position: absolute;
+  right: calc(100% - 22px);
+  bottom: calc(100% - 62px);
+}
+
+.jn-panel {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  margin: -40px 10px 0;
+  padding: 18px;
+  border: 1px solid var(--accent-line);
+  border-radius: 26px;
+  background: var(--card);
+  box-shadow: 0 12px 30px rgb(60 30 10 / 0.12);
+}
+
+.jn .jn-place {
+  justify-self: start;
+  padding: 5px 12px;
+  border-radius: 99px;
+  background: var(--accent-soft);
   color: var(--accent);
   font-size: 13px;
   font-weight: 700;
 }
 
+.jn .jn-eyebrow {
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 700;
+}
+
 .jn-today-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: -8px;
+  margin-top: -10px;
 }
 
 .jn-today h2 {
-  font-size: clamp(23px, 6.4vw, 28px);
-  line-height: 1.18;
+  font-size: clamp(25px, 6.4vw, 38px);
+  line-height: 1.12;
 }
 
 .jn-today h2 span {
@@ -341,10 +380,22 @@
 }
 
 .jn-today-head p {
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--dim);
   font-size: 15px;
-  line-height: 1.35;
+  line-height: 1.4;
+}
+
+[data-surface] .jn-panel > .sf-btn {
+  min-height: 52px;
+  font-size: 17px;
+  box-shadow: 0 5px 0 var(--accent-deep);
+}
+
+[data-surface] .jn-panel > .sf-btn:active {
+  scale: 1;
+  translate: 0 4px;
+  box-shadow: 0 1px 0 var(--accent-deep);
 }
 
 .jn-bites {
@@ -404,6 +455,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -413,9 +465,27 @@
 }
 
 .jn-road-head p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
   color: var(--dim);
   font-size: 14px;
 }
+
+.jn-road-head progress {
+  appearance: none;
+  width: clamp(64px, 20vw, 120px);
+  height: 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 99px;
+  background: var(--accent-soft);
+}
+
+.jn-road-head progress::-webkit-progress-bar { background: var(--accent-soft); }
+.jn-road-head progress::-webkit-progress-value { border-radius: 99px; background: var(--accent); }
+.jn-road-head progress::-moz-progress-bar { border-radius: 99px; background: var(--accent); }
 
 .jn-road {
   position: relative;
@@ -439,7 +509,7 @@
 }
 
 .jn-path path[data-done="true"] {
-  stroke: #d58a78;
+  stroke: color-mix(in srgb, var(--accent) 60%, var(--bg));
 }
 
 .jn-banner {
@@ -607,7 +677,7 @@ li[data-state="active"] .jn-label strong {
 
 .jn-stone:is([data-state="done"], [data-state="known"])::before {
   background: var(--accent);
-  box-shadow: inset 0 -5px 0 #7c1f19;
+  box-shadow: inset 0 -5px 0 var(--accent-deep);
 }
 
 .jn-stone:is([data-state="done"], [data-state="known"]) .jn-mark {
@@ -616,7 +686,7 @@ li[data-state="active"] .jn-label strong {
 
 .jn-stone[data-state="active"]::before {
   background: #fffdf8;
-  box-shadow: inset 0 -5px 0 #f0cfc3, 0 0 0 2px var(--accent);
+  box-shadow: inset 0 -5px 0 var(--accent-line), 0 0 0 2px var(--accent);
 }
 
 .jn-stone[data-state="active"] .jn-mark {
@@ -629,7 +699,7 @@ li[data-state="active"] .jn-label strong {
   inset: -4px;
   z-index: -1;
   border-radius: 50%;
-  background: rgb(168 50 42 / 0.2);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
   animation: jn-pulse 2.4s ease-in-out infinite;
 }
 
@@ -910,6 +980,12 @@ li[data-side="right"] .jn-traveler::after {
     display: none;
   }
 
+  .jn-buddy {
+    right: 2px;
+    scale: 0.86;
+    transform-origin: right bottom;
+  }
+
   .jn-road-head h2 {
     font-size: 20px;
     white-space: nowrap;
@@ -929,23 +1005,65 @@ li[data-side="right"] .jn-traveler::after {
   }
 }
 
-@media (min-width: 960px) {
+.jn-road[data-shape="wide"] {
+  width: 100%;
+}
+
+.jn-road[data-shape="wide"] .jn-banner {
+  justify-items: start;
+  border-top: 0;
+  text-align: left;
+}
+
+[data-surface] .jn-road[data-shape="wide"] .jn-stop {
+  right: auto;
+  left: var(--x);
+  flex-direction: column;
+  gap: 4px;
+  text-align: center;
+  translate: -50% -40px;
+}
+
+.jn-road[data-shape="wide"] .jn-label {
+  justify-items: center;
+  max-width: 190px;
+}
+
+@media (min-width: 1024px) {
   .jn {
-    grid-template-columns: 400px minmax(0, 1fr);
-    gap: 40px;
-    align-items: start;
+    gap: 36px;
   }
 
-  .jn-main {
-    padding-top: 8px;
+  .jn-stage {
+    height: 430px;
+    border-radius: 34px;
   }
 
-  .jn-side {
-    position: sticky;
-    top: calc(var(--shell-top) + 8px);
+  .jn-buddy {
+    right: 7%;
+    bottom: 14px;
+    width: 254px;
+    height: 310px;
   }
 
-  .jn-label {
-    max-width: 200px;
+  .jn-buddy .cr-bubble {
+    right: calc(100% - 48px);
+    bottom: calc(100% - 92px);
+  }
+
+  .jn-panel {
+    position: absolute;
+    bottom: 26px;
+    left: 26px;
+    gap: 16px;
+    width: min(500px, 52%);
+    margin: 0;
+    padding: 24px;
+    border-color: transparent;
+    box-shadow: 0 18px 44px rgb(60 30 10 / 0.22);
+  }
+
+  .jn-road-head h2 {
+    font-size: 25px;
   }
 }

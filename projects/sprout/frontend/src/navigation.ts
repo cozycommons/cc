@@ -1,9 +1,9 @@
 import { TABLE_JOIN_PATH } from "../../src/contracts/limits.ts";
 
-export const tabKeys = ["watch", "journey", "words", "library"] as const;
+export const tabKeys = ["journey", "watch", "words", "library"] as const;
 export type TabKey = (typeof tabKeys)[number];
 
-export const librarySections = ["courses", "roadmap", "movies", "practice", "corpus"] as const;
+export const librarySections = ["courses", "movies", "practice", "corpus"] as const;
 export type LibrarySection = (typeof librarySections)[number];
 
 export interface Place {
@@ -11,21 +11,11 @@ export interface Place {
   section: LibrarySection;
 }
 
-const oldTabs: Record<string, string> = {
-  review: "words",
-  speak: "library/practice",
-  tone: "library/practice",
-  corpus: "library/corpus",
-  roadmap: "library/roadmap",
-  courses: "library/courses",
-  library: "library/movies",
-};
-
-const storageKey = (userId: string) => `sprout:${userId}:tab:v2`;
+const placeKey = "sprout:place";
 
 function parsePlace(raw: string | null): Place | null {
   const [tab, section = "courses"] = (raw ?? "").split("/");
-  const wanted = tab === "table" ? "journey" : tab;
+  const wanted = tab === "table" || tab === "home" ? "journey" : tab;
   const place = { tab: tabKeys.find((key) => key === wanted), section: librarySections.find((key) => key === section) };
   return place.tab && place.section ? { tab: place.tab, section: place.section } : null;
 }
@@ -55,22 +45,17 @@ export function forgetJoin(): void {
   window.sessionStorage.removeItem(joinKey);
 }
 
-export function savePlace(userId: string, { tab, section }: Place): void {
+export function savePlace({ tab, section }: Place): void {
   try {
-    window.localStorage.setItem(storageKey(userId), tab === "library" ? `${tab}/${section}` : tab);
+    window.sessionStorage.setItem(placeKey, `${tab}/${section}`);
   } catch {
     return;
   }
 }
 
-export function loadPlace(userId: string): Place | null {
+export function loadPlace(): Place | null {
   try {
-    const saved = window.localStorage.getItem(storageKey(userId));
-    if (saved !== null) return parsePlace(saved);
-    const old = window.localStorage.getItem(`sprout:${userId}:tab`);
-    const migrated = parsePlace(old === null ? null : (oldTabs[old] ?? null));
-    if (migrated) savePlace(userId, migrated);
-    return migrated;
+    return parsePlace(window.sessionStorage.getItem(placeKey));
   } catch {
     return null;
   }

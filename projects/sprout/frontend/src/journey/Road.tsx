@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Check, SkipForward } from "lucide-react";
 import type { AvatarId } from "../../../src/contracts/table.ts";
@@ -23,19 +23,64 @@ interface Place {
   y: number;
 }
 
-const places: Place[] = [];
-const banners: number[] = [];
-let bottom = 0;
-for (const chapter of chapters) {
-  banners.push(bottom);
-  bottom += BANNER;
-  for (const _ of chapter.stops) {
-    places.push({ x: sides[places.length], y: bottom + ROW / 2 });
-    bottom += ROW;
+interface Layout {
+  places: Place[];
+  banners: number[];
+  height: number;
+}
+
+const WIDE = "(min-width: 1024px)";
+const WIDE_ROW = 184;
+
+function tallLayout(): Layout {
+  const places: Place[] = [];
+  const banners: number[] = [];
+  let height = 0;
+  for (const chapter of chapters) {
+    banners.push(height);
+    height += BANNER;
+    for (const _ of chapter.stops) {
+      places.push({ x: sides[places.length], y: height + ROW / 2 });
+      height += ROW;
+    }
   }
+  return { places, banners, height };
+}
+
+function wideLayout(): Layout {
+  const places: Place[] = [];
+  const banners: number[] = [];
+  let height = 0;
+  chapters.forEach(({ stops }, row) => {
+    banners.push(height);
+    height += BANNER;
+    stops.forEach((_, index) => {
+      const column = row % 2 ? stops.length - 1 - index : index;
+      places.push({ x: ((column + 0.5) / stops.length) * 100, y: height + 56 + (column % 2) * 26 });
+    });
+    height += WIDE_ROW;
+  });
+  return { places, banners, height };
+}
+
+const layouts = { tall: tallLayout(), wide: wideLayout() };
+
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia?.(WIDE);
+      query?.addEventListener("change", onChange);
+      return () => query?.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia?.(WIDE).matches ?? false,
+  );
 }
 
 function segment(from: Place, to: Place): string {
+  if (Math.abs(to.y - from.y) < 60) {
+    const middle = (from.x + to.x) / 2;
+    return `M${from.x} ${from.y} C${middle} ${from.y} ${middle} ${to.y} ${to.x} ${to.y}`;
+  }
   const reach = (to.y - from.y) * 0.55;
   return `M${from.x} ${from.y} C${from.x} ${from.y + reach} ${to.x} ${to.y - reach} ${to.x} ${to.y}`;
 }
@@ -68,10 +113,12 @@ interface RoadProps {
 export function Road({ lane, journey, companion, cheering, onOpen }: RoadProps) {
   const active = journey.findIndex((progress) => progress.state === "active");
   const reached = active === -1 ? journey.length - 1 : active;
+  const shape = useWide() ? "wide" : "tall";
+  const { places, banners, height } = layouts[shape];
   let index = 0;
   return (
-    <div className="jn-road" style={{ height: bottom }}>
-      <svg className="jn-path" viewBox={`0 0 100 ${bottom}`} preserveAspectRatio="none" aria-hidden="true">
+    <div className="jn-road" data-shape={shape} style={{ height }}>
+      <svg className="jn-path" viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" aria-hidden="true">
         {places.slice(1).map((place, n) => (
           <path key={n} data-done={n < reached} d={segment(places[n], place)} />
         ))}
