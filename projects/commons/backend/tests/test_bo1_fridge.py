@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -427,3 +428,96 @@ def test_warming_kino_queues_the_image_blocks_it_reads():
     assert {"load.bik", "images.c0", "images.c28", "images.c276"} <= set(kino)
     assert len(kino) == len(set(kino)) < 160
     assert unmeasured == [INDEX_MEMBER_PATH, "images.c0", "images.c17"]
+
+
+def _program_library(monkeypatch, tmp_path):
+    builds = {
+        f"lib-{name}": {
+            **{f"web/bo1{mode}.{kind}": f"{name} {mode} {kind}".encode() * 40 for mode in ("mp", "zm") for kind in ("js", "wasm")},
+            "web/shader-pack.bin.gz": b"pack",
+            "win/bo1mp.exe": b"exe",
+        }
+        for name in ("v7", "v8")
+    }
+    contents = {}
+    for lib_id, files in builds.items():
+        listed = [
+            {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "member": f"bin/{path}"}
+            for path, data in files.items()
+        ]
+        index = {"version": 1, "game": "bo1", "areas": {"bin": {"files": listed}}}
+        contents[lib_id] = {INDEX_MEMBER_PATH: json.dumps(index).encode(), **{f"bin/{path}": data for path, data in files.items()}}
+    libs = [{"id": "lib-v7", "owner_user_id": "alice", "app": "arcade", "label": "bo1-web", "published_at": "2026-12-21T00:00:00Z"}]
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, contents)
+    client = _make_client(store)
+
+    def publish(name):
+        libs[0]["id"] = f"lib-{name}"
+        client.app.state.bo1_area_sources = None
+
+    return store, client, builds, publish
+
+
+def _program(client, path, etag=None, token=None, **extra):
+    token = token or issue_bo1_fridge_token("alice")["token"]
+    known = {"If-None-Match": etag} if etag else {}
+    return client.get(f"/arcade/bo1/fridge/bin/{path}", headers={"X-Cozy-Fridge-Token": token, **known, **extra})
+
+
+@pytest.mark.parametrize("path", ["web/bo1mp.wasm", "web/bo1mp.js", "web/bo1zm.wasm", "web/bo1zm.js"])
+def test_the_browser_keeps_the_program_and_asks_before_each_use(monkeypatch, tmp_path, path):
+    store, client, builds, _ = _program_library(monkeypatch, tmp_path)
+    first = _program(client, path)
+    sent = store.usage_bytes
+    second = _program(client, path, first.headers["etag"])
+
+    assert (first.status_code, first.content) == (200, builds["lib-v7"][path])
+    assert first.headers["cache-control"] == "private, no-cache"
+    assert (second.status_code, second.content) == (304, b"")
+    assert (second.headers["etag"], second.headers["cache-control"]) == (first.headers["etag"], "private, no-cache")
+    assert store.usage_bytes == sent
+
+
+def test_an_update_and_a_rollback_never_mix_two_builds(monkeypatch, tmp_path):
+    _, client, builds, publish = _program_library(monkeypatch, tmp_path)
+    kept = {}
+    statuses = []
+    for name in ("v7", "v8", "v8", "v7"):
+        publish(name)
+        for path in ("web/bo1mp.js", "web/bo1mp.wasm"):
+            reply = _program(client, path, kept[path][0] if path in kept else None)
+            statuses.append(reply.status_code)
+            if reply.status_code == 200:
+                kept[path] = (reply.headers["etag"], reply.content)
+        assert {path: body for path, (_, body) in kept.items()} == {path: builds[f"lib-{name}"][path] for path in kept}
+    assert statuses == [200, 200, 200, 200, 304, 304, 200, 200]
+
+
+def test_a_bad_token_never_learns_that_its_copy_is_current(monkeypatch, tmp_path):
+    _, client, _, _ = _program_library(monkeypatch, tmp_path)
+    etag = _program(client, "web/bo1mp.wasm").headers["etag"]
+    expired = issue_bo1_fridge_token("alice")["token"]
+    late = time.time() + 7201
+
+    assert _program(client, "web/bo1mp.wasm", etag, token="bo1f.not-a-token").status_code == 401
+    assert _program(client, "web/bo1mp.wasm", "*", token="bo1f.not-a-token").status_code == 401
+    monkeypatch.setattr("arcade.bo1_fridge.time.time", lambda: late)
+    assert _program(client, "web/bo1mp.wasm", etag, token=expired).status_code == 401
+
+
+def test_ranges_and_everything_but_the_program_are_not_kept(monkeypatch, tmp_path):
+    _, client, builds, _ = _program_library(monkeypatch, tmp_path)
+    program = builds["lib-v7"]["web/bo1mp.wasm"]
+    etag = _program(client, "web/bo1mp.wasm").headers["etag"]
+    part = _program(client, "web/bo1mp.wasm", etag, Range="bytes=5-24")
+
+    assert (part.status_code, part.content) == (206, program[5:25])
+    assert part.headers["content-range"] == f"bytes 5-24/{len(program)}"
+    assert part.headers["cache-control"] == "private, no-store"
+    for path, status in {"web/shader-pack.bin.gz": 200, "win/bo1mp.exe": 200, "manifest.json": 200, "web/missing.wasm": 404}.items():
+        known = _program(client, path).headers.get("etag", "*")
+        again = _program(client, path, known)
+        assert (again.status_code, again.headers["cache-control"]) == (status, "private, no-store")
+    token = client.post("/arcade/bo1/fridge/token")
+    ready = client.get("/arcade/bo1/fridge/status", headers={"X-Cozy-Fridge-Token": token.json()["token"]})
+    assert {token.headers["cache-control"], ready.headers["cache-control"]} == {"private, no-store"}
