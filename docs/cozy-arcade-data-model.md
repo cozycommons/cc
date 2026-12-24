@@ -18,6 +18,9 @@ at 94–97% CPU from unrelated work during the runs.
 | `arcade_runs` | started game | game, metrics jsonb, replay record, generated `has_record` | start and save functions |
 | `arcade_standings` | player and game | runs recorded, Sprint best time, Marathon best score/level, Battle rank/stars | `arcade_save_run`, in the same transaction as the record |
 | `arcade_match_results` | player and match, for shooters | mode, map, times, result, score, kills, deaths, extras jsonb, room, who reported it | `arcade_save_match`; the same id replaces the row |
+| `arcade_vault_tokens` | player's device | label, password hash, last use | saves page |
+| `arcade_vault_games` | player and ROM hash | file name, platform, current save and since when, play time | vault API, `arcade_vault_push`, `arcade_vault_use`, `arcade_vault_played` |
+| `arcade_vault_saves` | emulator save or state | Storage file, content hash, size, save counter, trainer, on hold or not | `arcade_vault_push`; battery saves are never replaced; past the storage limit the oldest that is not current goes |
 
 Package bytes live in the private `arcade-packages` bucket under their digest.
 Everything is service-role only; browsers never reach these tables.

@@ -423,3 +423,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0114: Arcade match results per player, with their totals and best match per map.
 -- arcade_readiness() above now attests the results table, its grants and the function grants.
+
+-- 0115: Emulator save vault: device tokens, games and every kept save.
+-- arcade_readiness() above now attests the three vault tables, their grants and the function grants.
