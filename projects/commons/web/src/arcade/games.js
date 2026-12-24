@@ -149,6 +149,15 @@ export function gamesIn(series, games) {
   return series.games.map(id => games.find(game => game.id === id)).filter(Boolean);
 }
 
+export function groupSeries(games) {
+  return games.flatMap(game => {
+    const series = seriesOf(game.id);
+    const inSeries = series ? gamesIn(series, games) : [];
+    if (inSeries.length < 2) return [game];
+    return game === games.find(entry => inSeries.includes(entry)) ? [{...inSeries[0], id: series.id, title: series.title, cover: inSeries[0]}] : [];
+  });
+}
+
 export const FILTERS = [
   {id: 'all', label: 'All'},
   {id: 'play', label: 'Play now'},
