@@ -49,6 +49,7 @@ PAGE_FILES = {
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
         "cozy-frame-drops.mjs",
+        "cozy-perf-report.mjs",
         "cozy-relay.mjs",
     )
 }

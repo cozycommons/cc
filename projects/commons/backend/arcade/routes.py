@@ -65,6 +65,7 @@ from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
 from .mw3_rooms import router as mw3_rooms_router
@@ -75,6 +76,7 @@ from .vault_routes import router as vault_router
 router = APIRouter()
 router.include_router(rooms_router)
 router.include_router(matches_router)
+router.include_router(performance_router)
 router.include_router(recipes_router)
 router.include_router(coop_router)
 router.include_router(halo_rooms_router)
