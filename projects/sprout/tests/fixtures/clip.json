@@ -1,0 +1,903 @@
+{
+  "version": 3,
+  "id": "egg-waffle-stand",
+  "lane": "cantonese",
+  "title": "The last egg waffle",
+  "show": {
+    "id": "sample-street",
+    "title": "Sample Street"
+  },
+  "band": 2,
+  "kidSafe": true,
+  "durationMs": 7100,
+  "video": {
+    "path": "clips/egg-waffle-stand/scene.mp4",
+    "width": 1280,
+    "height": 720
+  },
+  "poster": {
+    "path": "clips/egg-waffle-stand/poster.jpg"
+  },
+  "lines": [
+    {
+      "id": "l1",
+      "startMs": 400,
+      "endMs": 2200,
+      "text": "其實我好想食雞蛋仔。",
+      "english": "Actually, I really want an egg waffle.",
+      "englishSource": "human",
+      "words": [
+        {
+          "id": "l1w1",
+          "text": "其實",
+          "lexKey": "cantonese:其實:kei4 sat6",
+          "startMs": 400,
+          "endMs": 800,
+          "syllables": [
+            {
+              "char": "其",
+              "reading": "kei4",
+              "tone": 4,
+              "startMs": 400,
+              "endMs": 600,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "實",
+              "reading": "sat6",
+              "tone": 6,
+              "startMs": 600,
+              "endMs": 800,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l1w2",
+          "text": "我",
+          "lexKey": "cantonese:我:ngo5",
+          "startMs": 800,
+          "endMs": 1000,
+          "syllables": [
+            {
+              "char": "我",
+              "reading": "ngo5",
+              "tone": 5,
+              "startMs": 800,
+              "endMs": 1000,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l1w3",
+          "text": "好",
+          "lexKey": "cantonese:好:hou2",
+          "gloss": "really",
+          "startMs": 1000,
+          "endMs": 1200,
+          "syllables": [
+            {
+              "char": "好",
+              "reading": "hou2",
+              "tone": 2,
+              "startMs": 1000,
+              "endMs": 1200,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l1w4",
+          "text": "想",
+          "lexKey": "cantonese:想:soeng2",
+          "startMs": 1200,
+          "endMs": 1400,
+          "syllables": [
+            {
+              "char": "想",
+              "reading": "soeng2",
+              "tone": 2,
+              "startMs": 1200,
+              "endMs": 1400,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l1w5",
+          "text": "食",
+          "lexKey": "cantonese:食:sik6",
+          "startMs": 1400,
+          "endMs": 1600,
+          "syllables": [
+            {
+              "char": "食",
+              "reading": "sik6",
+              "tone": 6,
+              "startMs": 1400,
+              "endMs": 1600,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l1w6",
+          "text": "雞蛋仔",
+          "lexKey": "cantonese:雞蛋仔:gai1 daan6 zai2",
+          "startMs": 1600,
+          "endMs": 2200,
+          "syllables": [
+            {
+              "char": "雞",
+              "reading": "gai1",
+              "tone": 1,
+              "startMs": 1600,
+              "endMs": 1800,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "蛋",
+              "reading": "daan6",
+              "tone": 6,
+              "startMs": 1800,
+              "endMs": 2000,
+              "timing": "interpolated",
+              "asrOk": true
+            },
+            {
+              "char": "仔",
+              "reading": "zai2",
+              "tone": 2,
+              "startMs": 2000,
+              "endMs": 2200,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        }
+      ],
+      "audio": {
+        "path": "clips/egg-waffle-stand/line-l1.m4a",
+        "leadMs": 150,
+        "durationMs": 1950
+      },
+      "f0": {
+        "stepMs": 20,
+        "refHz": 210,
+        "st10": [
+          0,
+          5,
+          10,
+          14,
+          19,
+          22,
+          25,
+          28,
+          29,
+          null,
+          30,
+          29,
+          27,
+          25,
+          22,
+          18,
+          14,
+          9,
+          4,
+          null,
+          -6,
+          -11,
+          -15,
+          -19,
+          -23,
+          -26,
+          -28,
+          -29,
+          -30,
+          null,
+          -29,
+          -27,
+          -24,
+          -21,
+          -17,
+          -13,
+          -8,
+          -3,
+          2,
+          null,
+          11,
+          16,
+          20,
+          23,
+          26,
+          28,
+          29,
+          30,
+          30,
+          null,
+          27,
+          24,
+          21,
+          17,
+          12,
+          8,
+          3,
+          -2,
+          -7,
+          null,
+          -16,
+          -20,
+          -24,
+          -26,
+          -28,
+          -30,
+          -30,
+          -30,
+          -28,
+          null,
+          -23,
+          -20,
+          -16,
+          -12,
+          -7,
+          -2,
+          3,
+          8,
+          13,
+          null,
+          21,
+          24,
+          27,
+          29,
+          30,
+          30,
+          29,
+          28,
+          26,
+          null
+        ]
+      },
+      "shadow": {
+        "ok": true,
+        "baseline": 1
+      },
+      "patternIds": [
+        "kei4-sat6"
+      ]
+    },
+    {
+      "id": "l2",
+      "startMs": 2700,
+      "endMs": 4100,
+      "text": "原來你都鍾意㗎！",
+      "english": "Oh, so you like them too!",
+      "englishSource": "human",
+      "words": [
+        {
+          "id": "l2w1",
+          "text": "原來",
+          "lexKey": "cantonese:原來:jyun4 loi4",
+          "startMs": 2700,
+          "endMs": 3100,
+          "syllables": [
+            {
+              "char": "原",
+              "reading": "jyun4",
+              "tone": 4,
+              "startMs": 2700,
+              "endMs": 2900,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "來",
+              "reading": "loi4",
+              "tone": 4,
+              "startMs": 2900,
+              "endMs": 3100,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l2w2",
+          "text": "你",
+          "lexKey": "cantonese:你:nei5",
+          "startMs": 3100,
+          "endMs": 3300,
+          "syllables": [
+            {
+              "char": "你",
+              "reading": "nei5",
+              "tone": 5,
+              "startMs": 3100,
+              "endMs": 3300,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l2w3",
+          "text": "都",
+          "lexKey": "cantonese:都:dou1",
+          "startMs": 3300,
+          "endMs": 3500,
+          "syllables": [
+            {
+              "char": "都",
+              "reading": "dou1",
+              "tone": 1,
+              "startMs": 3300,
+              "endMs": 3500,
+              "timing": "aligned",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l2w4",
+          "text": "鍾意",
+          "lexKey": "cantonese:鍾意:zung1 ji3",
+          "startMs": 3500,
+          "endMs": 3900,
+          "syllables": [
+            {
+              "char": "鍾",
+              "reading": "zung1",
+              "tone": 1,
+              "startMs": 3500,
+              "endMs": 3700,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "意",
+              "reading": "ji3",
+              "tone": 3,
+              "startMs": 3700,
+              "endMs": 3900,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l2w5",
+          "text": "㗎",
+          "lexKey": "cantonese:㗎:gaa3",
+          "startMs": 3900,
+          "endMs": 4100,
+          "syllables": [
+            {
+              "char": "㗎",
+              "reading": "gaa3",
+              "tone": 3,
+              "startMs": 3900,
+              "endMs": 4100,
+              "timing": "aligned",
+              "asrOk": false
+            }
+          ]
+        }
+      ],
+      "audio": {
+        "path": "clips/egg-waffle-stand/line-l2.m4a",
+        "leadMs": 150,
+        "durationMs": 1550
+      },
+      "f0": {
+        "stepMs": 20,
+        "refHz": 210,
+        "st10": [
+          0,
+          5,
+          10,
+          14,
+          19,
+          22,
+          25,
+          28,
+          29,
+          null,
+          30,
+          29,
+          27,
+          25,
+          22,
+          18,
+          14,
+          9,
+          4,
+          null,
+          -6,
+          -11,
+          -15,
+          -19,
+          -23,
+          -26,
+          -28,
+          -29,
+          -30,
+          null,
+          -29,
+          -27,
+          -24,
+          -21,
+          -17,
+          -13,
+          -8,
+          -3,
+          2,
+          null,
+          11,
+          16,
+          20,
+          23,
+          26,
+          28,
+          29,
+          30,
+          30,
+          null,
+          27,
+          24,
+          21,
+          17,
+          12,
+          8,
+          3,
+          -2,
+          -7,
+          null,
+          -16,
+          -20,
+          -24,
+          -26,
+          -28,
+          -30,
+          -30,
+          -30,
+          -28,
+          null
+        ]
+      },
+      "shadow": {
+        "ok": true,
+        "baseline": 0.875
+      },
+      "patternIds": [
+        "jyun4-loi4"
+      ]
+    },
+    {
+      "id": "l3",
+      "startMs": 4600,
+      "endMs": 6200,
+      "text": "OK，算啦，一人一半。",
+      "english": "OK, fine, half each.",
+      "englishSource": "ai",
+      "words": [
+        {
+          "id": "l3w1",
+          "text": "OK",
+          "lexKey": "cantonese:OK:ou1 kei1",
+          "startMs": 4600,
+          "endMs": 5000,
+          "syllables": []
+        },
+        {
+          "id": "l3w2",
+          "text": "算啦",
+          "lexKey": "cantonese:算啦:syun3 laa1",
+          "startMs": 5000,
+          "endMs": 5400,
+          "syllables": [
+            {
+              "char": "算",
+              "reading": "syun3",
+              "tone": 3,
+              "startMs": 5000,
+              "endMs": 5200,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "啦",
+              "reading": "laa1",
+              "tone": 1,
+              "startMs": 5200,
+              "endMs": 5400,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l3w3",
+          "text": "一人",
+          "lexKey": "cantonese:一人:jat1 jan4",
+          "startMs": 5400,
+          "endMs": 5800,
+          "syllables": [
+            {
+              "char": "一",
+              "reading": "jat1",
+              "tone": 1,
+              "startMs": 5400,
+              "endMs": 5600,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "人",
+              "reading": "jan4",
+              "tone": 4,
+              "startMs": 5600,
+              "endMs": 5800,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        },
+        {
+          "id": "l3w4",
+          "text": "一半",
+          "lexKey": "cantonese:一半:jat1 bun3",
+          "startMs": 5800,
+          "endMs": 6200,
+          "syllables": [
+            {
+              "char": "一",
+              "reading": "jat1",
+              "tone": 1,
+              "startMs": 5800,
+              "endMs": 6000,
+              "timing": "aligned",
+              "asrOk": true
+            },
+            {
+              "char": "半",
+              "reading": "bun3",
+              "tone": 3,
+              "startMs": 6000,
+              "endMs": 6200,
+              "timing": "interpolated",
+              "asrOk": true
+            }
+          ]
+        }
+      ],
+      "audio": {
+        "path": "clips/egg-waffle-stand/line-l3.m4a",
+        "leadMs": 150,
+        "durationMs": 1750
+      },
+      "f0": null,
+      "shadow": {
+        "ok": false,
+        "baseline": 0.5
+      },
+      "patternIds": [
+        "syun3-laa1"
+      ]
+    }
+  ],
+  "lexicon": {
+    "cantonese:其實:kei4 sat6": {
+      "lane": "cantonese",
+      "word": "其實",
+      "reading": "kei4 sat6",
+      "pos": "adverb",
+      "senses": [
+        "actually",
+        "in fact"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [
+        {
+          "char": "其",
+          "reading": "kei4",
+          "gloss": "its; that",
+          "alsoIn": []
+        },
+        {
+          "char": "實",
+          "reading": "sat6",
+          "gloss": "solid; real",
+          "alsoIn": [
+            "事實",
+            "真實"
+          ]
+        }
+      ],
+      "source": "curated"
+    },
+    "cantonese:我:ngo5": {
+      "lane": "cantonese",
+      "word": "我",
+      "reading": "ngo5",
+      "pos": "pronoun",
+      "senses": [
+        "I",
+        "me"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:好:hou2": {
+      "lane": "cantonese",
+      "word": "好",
+      "reading": "hou2",
+      "pos": "adverb",
+      "senses": [
+        "very",
+        "good"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:想:soeng2": {
+      "lane": "cantonese",
+      "word": "想",
+      "reading": "soeng2",
+      "pos": "verb",
+      "senses": [
+        "to want to",
+        "to think"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:食:sik6": {
+      "lane": "cantonese",
+      "word": "食",
+      "reading": "sik6",
+      "pos": "verb",
+      "senses": [
+        "to eat"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:雞蛋仔:gai1 daan6 zai2": {
+      "lane": "cantonese",
+      "word": "雞蛋仔",
+      "reading": "gai1 daan6 zai2",
+      "pos": "noun",
+      "senses": [
+        "egg waffle"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [
+        {
+          "char": "雞",
+          "reading": "gai1",
+          "gloss": "chicken",
+          "alsoIn": [
+            "雞翼"
+          ]
+        },
+        {
+          "char": "蛋",
+          "reading": "daan6",
+          "gloss": "egg",
+          "alsoIn": [
+            "蛋撻"
+          ]
+        },
+        {
+          "char": "仔",
+          "reading": "zai2",
+          "gloss": "small one",
+          "alsoIn": [
+            "公仔"
+          ]
+        }
+      ],
+      "source": "curated"
+    },
+    "cantonese:原來:jyun4 loi4": {
+      "lane": "cantonese",
+      "word": "原來",
+      "reading": "jyun4 loi4",
+      "pos": "adverb",
+      "senses": [
+        "so it turns out",
+        "originally"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [
+        {
+          "char": "原",
+          "reading": "jyun4",
+          "gloss": "original",
+          "alsoIn": [
+            "原因"
+          ]
+        },
+        {
+          "char": "來",
+          "reading": "loi4",
+          "gloss": "to come",
+          "alsoIn": [
+            "將來"
+          ]
+        }
+      ],
+      "source": "curated"
+    },
+    "cantonese:你:nei5": {
+      "lane": "cantonese",
+      "word": "你",
+      "reading": "nei5",
+      "pos": "pronoun",
+      "senses": [
+        "you"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:都:dou1": {
+      "lane": "cantonese",
+      "word": "都",
+      "reading": "dou1",
+      "pos": "adverb",
+      "senses": [
+        "also",
+        "all"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:鍾意:zung1 ji3": {
+      "lane": "cantonese",
+      "word": "鍾意",
+      "reading": "zung1 ji3",
+      "pos": "verb",
+      "senses": [
+        "to like"
+      ],
+      "register": "colloquial",
+      "freqBand": 1,
+      "chars": [
+        {
+          "char": "鍾",
+          "reading": "zung1",
+          "gloss": "to concentrate",
+          "alsoIn": []
+        },
+        {
+          "char": "意",
+          "reading": "ji3",
+          "gloss": "meaning; intent",
+          "alsoIn": [
+            "意思"
+          ]
+        }
+      ],
+      "source": "curated"
+    },
+    "cantonese:㗎:gaa3": {
+      "lane": "cantonese",
+      "word": "㗎",
+      "reading": "gaa3",
+      "pos": "particle",
+      "senses": [
+        "marks a fact the speaker is sure of"
+      ],
+      "register": "colloquial",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:OK:ou1 kei1": {
+      "lane": "cantonese",
+      "word": "OK",
+      "reading": "ou1 kei1",
+      "pos": "interjection",
+      "senses": [
+        "OK"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:算啦:syun3 laa1": {
+      "lane": "cantonese",
+      "word": "算啦",
+      "reading": "syun3 laa1",
+      "pos": "phrase",
+      "senses": [
+        "forget it",
+        "never mind"
+      ],
+      "register": "colloquial",
+      "freqBand": 1,
+      "chars": [
+        {
+          "char": "算",
+          "reading": "syun3",
+          "gloss": "to count",
+          "alsoIn": [
+            "計算"
+          ]
+        },
+        {
+          "char": "啦",
+          "reading": "laa1",
+          "gloss": "softening particle",
+          "alsoIn": [
+            "好啦"
+          ]
+        }
+      ],
+      "source": "curated"
+    },
+    "cantonese:一人:jat1 jan4": {
+      "lane": "cantonese",
+      "word": "一人",
+      "reading": "jat1 jan4",
+      "pos": "phrase",
+      "senses": [
+        "each person"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    },
+    "cantonese:一半:jat1 bun3": {
+      "lane": "cantonese",
+      "word": "一半",
+      "reading": "jat1 bun3",
+      "pos": "noun",
+      "senses": [
+        "half"
+      ],
+      "register": "neutral",
+      "freqBand": 1,
+      "chars": [],
+      "source": "curated"
+    }
+  },
+  "patternTags": [
+    "kei4-sat6",
+    "jyun4-loi4",
+    "syun3-laa1"
+  ],
+  "interestScore": 82,
+  "courseRefs": [
+    {
+      "libraryLabel": "sprout-example-course",
+      "lessonId": "lesson-example",
+      "title": "Example lesson",
+      "timestampSec": 90
+    }
+  ]
+}

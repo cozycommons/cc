@@ -11,7 +11,8 @@
     "build:frontend": "vite build",
     "deploy:check": "npm run typecheck && npx vitest run && npm run build:frontend",
     "build": "npm run build:frontend && npx wrangler deploy --dry-run",
-    "dev": "npm run build:frontend && wrangler dev"
+    "dev": "npm run build:frontend && wrangler dev",
+    "contracts": "node scripts/contracts.ts"
   },
   "cozy": {
     "api": "http"

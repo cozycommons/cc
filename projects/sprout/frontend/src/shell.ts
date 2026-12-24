@@ -1,0 +1,37 @@
+import type { SpeechTarget, ToneCoachResult } from "../../src/contracts/speech.ts";
+import type { CourseRef, F0Track, LaneType, MediaRef } from "../../src/contracts/watch.ts";
+import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
+
+export interface ClipFocus {
+  clipId: string;
+  lineId?: string;
+  patternId?: string;
+}
+
+export type ShadowSyllable = SpeechTarget["syllables"][number] & { startMs?: number; endMs?: number };
+
+export interface ShadowRequest {
+  lane: LaneType;
+  text: string;
+  english: string;
+  syllables: ShadowSyllable[];
+  audio: { ref: MediaRef; leadMs: number; durationMs: number } | null;
+  f0: F0Track | null;
+  courseRefs?: CourseRef[];
+  recall?: boolean;
+  deviceVoice?: boolean;
+  nodeIds?: string[];
+  onResult?: (result: ToneCoachResult, passed: boolean) => void;
+  onProgress?: () => void;
+}
+
+export interface ShellProps {
+  lane: LaneType;
+  userId: string | null;
+  prefs: UserPrefs;
+  onPrefsChange: (patch: UserPrefsPatch) => Promise<void>;
+  onOpenClip: (focus: ClipFocus) => void;
+  onOpenCourseLesson: (ref: CourseRef) => void;
+  onShadow: (request: ShadowRequest) => void;
+  onStateChanged: () => Promise<void>;
+}

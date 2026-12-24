@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, Compass, Film, Sparkles } from "lucide-react";
+import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { FridgeLibraryItem } from "../api";
 import { FridgeCourses } from "./FridgeCourses";
 import { FridgeCourseStudio } from "./FridgeCourseStudio";
@@ -145,6 +146,7 @@ export function RoadmapView({
 }
 
 interface CoursesViewProps {
+  openLesson?: CourseRef | null;
   fridgeCourses?: FridgeLibraryItem[];
   userId?: string | null;
   completedLessons?: string[];
@@ -178,6 +180,7 @@ const COURSE_SLOTS = [
 ];
 
 export function CoursesView({
+  openLesson = null,
   fridgeCourses = [],
   userId = null,
   completedLessons,
@@ -205,6 +208,7 @@ export function CoursesView({
             onJumpSpeak={onJumpSpeak}
             onJumpReview={onJumpReview}
             initialMode="courses"
+            openLesson={openLesson}
           />
         )}
         {extraFridgeItems.length > 0 && <FridgeCourses items={extraFridgeItems} />}

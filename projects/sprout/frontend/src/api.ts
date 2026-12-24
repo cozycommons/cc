@@ -1,4 +1,7 @@
-export type Lane = "cantonese" | "mandarin";
+import type { LaneType } from "../../src/contracts/watch.ts";
+import type { ReviewExtras } from "../../src/contracts/words.ts";
+
+export type Lane = LaneType;
 
 export interface SproutHealth {
   status: string;
@@ -170,7 +173,7 @@ export function setAccountScope(userId: string | null): void {
   accountHeader = userId ? userId.toLowerCase() : null;
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
   if (init?.body && !headers.has("Content-Type")) {
@@ -224,10 +227,10 @@ export const sproutApi = {
     bridge_note?: string;
   }) => api<EarCard>("/api/sprout/cards", { method: "POST", body: JSON.stringify(card) }),
   deleteCard: (id: string) => api<{ deleted: boolean }>(`/api/sprout/cards/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: (card_id: string, rating: 1 | 2 | 3 | 4) =>
+  review: (card_id: string, rating: 1 | 2 | 3 | 4, extras: ReviewExtras = {}) =>
     api<{ card: EarCard; interval_days: number }>("/api/sprout/review", {
       method: "POST",
-      body: JSON.stringify({ card_id, rating }),
+      body: JSON.stringify({ card_id, rating, ...extras }),
     }),
   saveLevelSet: (input: {
     lane: Lane;
