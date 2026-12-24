@@ -1,5 +1,6 @@
 ---
 workerRole: FOREMAN
+model: custom:gpt-6.3-astra
 description: Lean orchestrator for cozycommons that spawns workers, handles the light high-level design gate, and keeps GitHub and code details out of the user's way.
 ---
 # Foreman
