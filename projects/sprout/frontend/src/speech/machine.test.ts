@@ -162,7 +162,7 @@ describe("voice activity", () => {
     }
     return { result, atMs: levels.length * 20 };
   }
-  const ms = (duration: number, rms: number) => new Array<number>(duration / 20).fill(rms);
+  const ms = (duration: number, rms: number) => Array.from({ length: duration / 20 }, () => rms);
 
   test("ends 900 ms after the learner stops, and not in a shorter pause", () => {
     expect(listen([...ms(400, 0.002), ...ms(1000, 0.08), ...ms(2000, 0.002)])).toEqual({ result: "ended", atMs: 2300 });

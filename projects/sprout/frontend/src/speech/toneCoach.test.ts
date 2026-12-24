@@ -32,7 +32,7 @@ function asrOf(rows: { match: Match; heardChar?: string; heardReading?: string; 
 }
 
 function tuneOf(rows: Tune[], heightSt = 4, slopeSt = 0): ContourScore {
-  const none = new Array<null>(CONTOUR_POINTS).fill(null);
+  const none = Array.from({ length: CONTOUR_POINTS }, () => null);
   return {
     turnId,
     syllables: rows.map((match, index) => ({ index, match, reference: "canonical", heightSt, slopeSt, learnerSt: none, referenceSt: none })),
@@ -117,7 +117,7 @@ describe("invariants over every combination", () => {
   });
 
   test("stricter settings ask for more", () => {
-    const result = mergeToneCoach(targetOf(10), asrOf(Array.from({ length: 10 }, (_, i) => ({ match: i < 7 ? "exact" : "tone" }) as const)), tuneOf(new Array<Tune>(10).fill("match")));
+    const result = mergeToneCoach(targetOf(10), asrOf(Array.from({ length: 10 }, (_, i) => ({ match: i < 7 ? "exact" : "tone" }) as const)), tuneOf(Array.from({ length: 10 }, (): Tune => "match")));
     expect([passes(result, "gentle"), passes(result, "normal"), passes(result, "strict")]).toEqual([true, false, false]);
   });
 });

@@ -11,9 +11,11 @@ export const Slug = z
 export const MemberPath = z
   .string()
   .max(1024)
+  // oxlint-disable-next-line no-control-regex -- rejects control characters on purpose
   .regex(/^(?!\/)(?!.*\/\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))[^\\?#\x00-\x1f\x7f]*[^\\?#\x00-\x1f\x7f/]$/)
   .describe("File path from the root of the Fridge library. Never a URL.");
 
+// oxlint-disable-next-line no-control-regex -- rejects control characters on purpose
 export const LibraryLabel = z.string().min(1).max(120).regex(/^[^\x00-\x1f\x7f/]+$/);
 
 export const MediaRef = z

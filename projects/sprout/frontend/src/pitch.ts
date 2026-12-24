@@ -340,8 +340,8 @@ function shapeDistance(a: Contour, b: Contour): number {
     return contour.map((value) => (value === null ? null : value - middle));
   });
   const size = CONTOUR_POINTS;
-  const cost = Array.from({ length: size + 1 }, () => new Array<number>(size + 1).fill(Infinity));
-  const steps = Array.from({ length: size + 1 }, () => new Array<number>(size + 1).fill(0));
+  const cost = Array.from({ length: size + 1 }, () => Array.from({ length: size + 1 }, () => Infinity));
+  const steps = Array.from({ length: size + 1 }, () => Array.from({ length: size + 1 }, () => 0));
   cost[0][0] = 0;
   for (let i = 1; i <= size; i++) {
     for (let j = Math.max(1, i - DTW_BAND); j <= Math.min(size, i + DTW_BAND); j++) {
@@ -423,7 +423,7 @@ export function scoreContour(
         ...shapes[index].map((contour) => ({ reference: "canonical" as const, contour })),
         ...(sung ? [{ reference: "actor" as const, contour: shiftBy(sung, actorOffset) }] : []),
       ];
-      const none = new Array<null>(CONTOUR_POINTS).fill(null);
+      const none = Array.from({ length: CONTOUR_POINTS }, () => null);
       if (!said || references.length === 0) {
         const span = spans[index];
         const glimpse = span && sampleContour(user, span);

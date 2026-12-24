@@ -193,7 +193,7 @@ describe("syllable spans", () => {
   });
 
   test("fills a missing end from the next syllable and skips missed ones", () => {
-    const track: F0Track = { stepMs: 10, refHz: 200, st10: new Array<number>(100).fill(0) };
+    const track: F0Track = { stepMs: 10, refHz: 200, st10: Array.from({ length: 100 }, () => 0) };
     const row = (index: number, match: "exact" | "missed", startMs: number | null, endMs: number | null = null) =>
       ({ index, match, heardChar: null, heardReading: null, homophone: false, startMs, endMs });
     const asr = { turnId, heard: "", latencyMs: 1, syllables: [row(0, "exact", 100), row(1, "missed", null), row(2, "exact", 400, 600), row(3, "exact", 700)] };

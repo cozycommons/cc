@@ -87,7 +87,7 @@ export class SpeechBrokerDO extends DurableObject {
   }
 
   private drop(socket: WebSocket): void {
-    for (const job of [...this.jobs.values()]) {
+    for (const job of this.jobs.values()) {
       if (job.socket === socket) job.settle(offline());
     }
   }
