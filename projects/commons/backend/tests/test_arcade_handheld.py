@@ -343,7 +343,8 @@ def test_another_player_sees_none_of_it(world, page, storage_links):
         assert bob.push(target, gen3(9), save).status_code == 404
         assert bob.push(target, gen3(9), save, chosen=True).status_code == 404
     own = bob.games()[0]["id"]
-    assert bob.push(own, b"mine", save).json()["current"] is False
+    assert bob.push(own, b"mine", save).json()["current"] is True
+    assert bob.push(own, b"mine too", save, chosen=True).json()["current"] is False
     assert [entry["name"] for entry in page.games()] == ["Added", "Radical Red (v4.1)"]
     assert page.get("/games/0/save").status_code == page.get(f"/games/{2**63}/rom").status_code == 404
     assert world.phone.pull(world.rom) == gen3(5)

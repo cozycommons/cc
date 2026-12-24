@@ -21,7 +21,7 @@ ALTER TABLE public.arcade_vault_saves
 
 -- Same as 0117 for a push without `based_on`, which is every push from a phone or the Saves page.
 -- `based_on` is the save the browser started from, or 0. When another save is current, the push is kept on hold.
--- When none is, `based_on` can only be 0 or a held save, and does not matter. A push that is not held makes bytes the vault
+-- When none is, `based_on` does not matter, so a held first save blocks nothing. A push that is not held makes bytes the vault
 -- already has current again. `chosen` means the player picked this save, so it is not held for being blank or older, but
 -- `based_on` must still match.
 -- A browser autosave replaces the one it was played on from, if the same page made that in the last 10 minutes, so an
