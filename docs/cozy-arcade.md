@@ -852,6 +852,10 @@ translate while you play. The page fetches the pack once per `shaderPackVersion`
 game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
 game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
 
+`pipeline-pack-bo1mp.bin.gz` and `pipeline-pack-bo1zm.bin.gz` sit beside them and list the draw setups a match uses. The
+engine prepares those while the match loads, so the first fight does not stop to build them. Publish both kinds together:
+a list only helps with the shaders it was recorded with.
+
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
 
