@@ -899,14 +899,6 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
-- `cozy-opfs-worker.mjs` and `cozy-opfs.mjs`: Dedicated Worker OPFS writer/downloader using `FileSystemSyncAccessHandle`
-  exclusively (Safari 15.2+ safe, zero `.crswap` files), with 10 Hz throttled progress reporting, atomic `AbortSignal`
-  cancellation, and clean partial-file unlink on error or abort.
-- `cozy-block-cache.mjs`: Sockdrive-style 4 MiB sparse OPFS block cache (`<key>.bin` + `<key>.idx` bitset + `lru.json`
-  enforcing a 1 GiB free-quota floor), crash-safe flush-before-bit-flip ordering, and 1-block sequential read-ahead.
-- `vendor/ringbuf.mjs`, `cozy-audio-worklet.mjs`, and `cozy-audio.mjs`: zero-crackle Web Audio worklet sink built on
-  vendored `padenot/ringbuf.js` (MPL-2.0) with a SharedArrayBuffer fast path, automatic `MessagePort` fallback, 45%
-  pre-buffer before playback/recovery, and 5 ms click-free fade-in/out on start and underrun.
 
 ## Match results and the player profile
 

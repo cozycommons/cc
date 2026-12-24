@@ -290,12 +290,6 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
-        "cozy-opfs-worker.mjs",
-        "cozy-opfs.mjs",
-        "cozy-block-cache.mjs",
-        "cozy-audio-worklet.mjs",
-        "cozy-audio.mjs",
-        "vendor/ringbuf.mjs",
     ):
         for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
             reply = client.get(path)

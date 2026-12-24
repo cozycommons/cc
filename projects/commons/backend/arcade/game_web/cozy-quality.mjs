@@ -114,9 +114,9 @@ export function detectGpuTier({
   if (/lovelace|blackwell|hopper|\bada\b/.test(gpu)) {
     return 'high';
   }
-  // Safari masks every Apple Silicon desktop/laptop as "Apple GPU" — start balanced and let DRS settle.
-  if (gpu === 'apple gpu') return 'balanced';
   if (/apple\s+m\d+/.test(gpu) && dpr >= 2) return 'performance';
+  // Safari masks every Apple Silicon desktop/laptop as "Apple GPU" (with or without vendor/architecture fields) — start balanced and let DRS settle.
+  if (/\bapple\s+gpu\b/.test(gpu) || (typeof vendor === 'string' && vendor.trim().toLowerCase() === 'apple')) return 'balanced';
   if (/rtx|gtx|geforce|radeon|rx\s*\d|arc\s*[ab]\d|apple\s+m\d+|\b(nvidia|amd|ampere|turing|rdna|navi)[a-z0-9_-]*\b/.test(gpu)) {
     return 'balanced';
   }

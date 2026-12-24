@@ -50,7 +50,10 @@ it('detects laptop/iGPU as performance, Safari Apple GPU as balanced, and RTX 40
   expect(detectGpuTier({ renderer: 'Apple M3 Max', dpr: 2 })).toBe('high');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 2070 SUPER', dpr: 1 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple GPU', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'Apple GPU', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple M2', dpr: 2 })).toBe('performance');
+  expect(detectGpuTier({ renderer: 'Apple M2', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'Intel(R) Iris(R) Xe Graphics', dpr: 1 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'AMD Radeon(TM) Graphics', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 4090', mobile: true, dpr: 3 })).toBe('performance');
