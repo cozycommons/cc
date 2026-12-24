@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"path"
@@ -35,7 +36,8 @@ const (
 var (
 	ErrUnauthorized = errors.New("drive: credentials rejected")
 	ErrUnavailable  = errors.New("drive: service unavailable")
-	ErrIntegrity    = errors.New("drive: stored hash does not match the upload")
+	ErrIntegrity    = errors.New("drive: stored size or checksum mismatch")
+	ErrAmbiguous    = errors.New("drive: multiple files match the requested path")
 	ErrResponse     = errors.New("drive: unexpected response")
 	ErrQuota        = errors.New("drive: download quota used up")
 )
@@ -176,11 +178,30 @@ func classify(resp *http.Response) (verdict, error) {
 	return verdictFail, fmt.Errorf("%w: status %d", ErrResponse, resp.StatusCode)
 }
 
+const maxRetryDelay = 2 * time.Minute
+
+func retryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if sec, err := strconv.ParseUint(raw, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(min(sec, uint64(maxRetryDelay/time.Second))) * time.Second
+	}
+	if date, err := http.ParseTime(raw); err == nil {
+		return min(maxRetryDelay, max(0, date.Sub(now)))
+	}
+	return 0
+}
+
 func (d *Drive) do(ctx context.Context, build func() (*http.Request, error), ok ...int) (*http.Response, error) {
 	var last error
+	var retry time.Duration
+	backoff := min(maxRetryDelay, max(0, d.opts.RetryBase))
 	for attempt := 0; attempt <= d.opts.Retries; attempt++ {
 		if attempt > 0 {
-			if err := sleep(ctx, d.opts.RetryBase<<(attempt-1)); err != nil {
+			jitter := rand.N(max(time.Nanosecond, backoff/5))
+			delay := min(maxRetryDelay, max(retry, backoff)+jitter)
+			backoff = min(maxRetryDelay, 2*backoff)
+			retry = 0
+			if err := sleep(ctx, delay); err != nil {
 				return nil, err
 			}
 		}
@@ -206,6 +227,7 @@ func (d *Drive) do(ctx context.Context, build func() (*http.Request, error), ok 
 		if resp.StatusCode/100 == 2 || containsCode(ok, resp.StatusCode) {
 			return resp, nil
 		}
+		retry = retryAfter(resp.Header.Get("Retry-After"), time.Now())
 		v, err := classify(resp)
 		resp.Body.Close()
 		if v == verdictFail {
@@ -765,7 +787,47 @@ func (d *Drive) sendChunks(ctx context.Context, session string, r io.Reader, siz
 	}
 }
 
+func (d *Drive) DeleteVerified(ctx context.Context, rel string, size int64, sha string) (bool, error) {
+	segs, err := segments(rel)
+	if err != nil {
+		return false, err
+	}
+	parents, err := d.folder(ctx, segs[:len(segs)-1], false)
+	if errors.Is(err, remote.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	name := segs[len(segs)-1]
+	found, err := d.named(ctx, parents, name)
+	if errors.Is(err, remote.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if len(found) != 1 {
+		return false, ErrAmbiguous
+	}
+	f := found[0]
+	if f.Name != name || f.ID == "" || f.MimeType == folderMime {
+		return false, remote.ErrBadPath
+	}
+	if size < 0 || f.Size != strconv.FormatInt(size, 10) || len(sha) != 64 || len(f.SHA256Checksum) != 64 || !strings.EqualFold(f.SHA256Checksum, sha) {
+		return false, ErrIntegrity
+	}
+	u := d.opts.API + "/drive/v3/files/" + url.PathEscape(f.ID)
+	resp, err := d.do(ctx, func() (*http.Request, error) { return http.NewRequest(http.MethodDelete, u, nil) }, http.StatusNotFound)
+	if err != nil {
+		return false, err
+	}
+	resp.Body.Close()
+	return resp.StatusCode != http.StatusNotFound, nil
+}
+
 var (
 	_ remote.Remote  = (*Drive)(nil)
+	_ remote.Deleter = (*Drive)(nil)
 	_ remote.Locator = (*Drive)(nil)
 )
