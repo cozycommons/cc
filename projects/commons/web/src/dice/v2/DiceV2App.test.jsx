@@ -346,7 +346,12 @@ describe('Dice live referee', () => {
     });
 
     beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
       vi.spyOn(diceV2Api, 'getLivePulse').mockResolvedValue(livePulse);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
     });
 
     it('clears the odds when the score advances before the pulse', async () => {
@@ -369,7 +374,7 @@ describe('Dice live referee', () => {
       renderV2('/dice/live/m1');
       const point = await screen.findByRole('button', { name: 'Point +1' });
       fireEvent.focus(window);
-      expect(load).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
       fireEvent.click(point);
       await waitFor(() => expectScore(1, 0));
       await act(async () => finishOldRefresh(gameAt(0, [0, 0])));

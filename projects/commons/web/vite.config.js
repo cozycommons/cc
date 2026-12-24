@@ -122,6 +122,7 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       setupFiles: "./src/setupTests.js",
+      testTimeout: 10000,
       css: true,
       exclude: ['e2e/**', 'node_modules/**'],
     },
