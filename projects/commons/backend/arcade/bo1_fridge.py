@@ -17,8 +17,6 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from functools import wraps
 import hashlib
 import hmac
@@ -45,21 +43,14 @@ from fridge import routes as fridge_routes
 from fridge.store import Store as FridgeStore
 from fridge.store import StoreRefusal
 
-from .fridge_maps import ARCADE_APP_SLUG, _fridge_store
-
-_EPOCH_MIN = datetime.min.replace(tzinfo=timezone.utc)
-
-
-def _published_sort_key(row: dict[str, Any]) -> tuple[datetime, str]:
-    raw = str(row.get("published_at") or "").strip()
-    parsed = _EPOCH_MIN
-    if raw:
-        try:
-            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            parsed = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            parsed = _EPOCH_MIN
-    return parsed, str(row.get("id") or "")
+from .fridge_maps import (
+    ARCADE_APP_SLUG,
+    _fridge_store,
+    _published_sort_key,
+    _refusal_response,
+    hot_cache_row,
+    state_ttl_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -205,31 +196,6 @@ def _owner_bo1_libraries(fridge: FridgeStore, owner_user_id: str) -> list[dict[s
     return owned
 
 
-@dataclass
-class _AreaSource:
-    lock: threading.Lock = field(default_factory=threading.Lock)
-    expires_at: float = float("-inf")
-    library: dict[str, Any] = field(default_factory=dict)
-    index: dict[str, Any] = field(default_factory=dict)
-
-
-_area_sources_lock = threading.Lock()
-
-
-def _area_source(request: Request, owner_user_id: str, area: str) -> _AreaSource:
-    state = request.app.state
-    key = (owner_user_id, area)
-    with _area_sources_lock:
-        sources = getattr(state, "bo1_area_sources", None)
-        if sources is None:
-            sources = state.bo1_area_sources = {}
-        source = sources.pop(key, None) or _AreaSource()
-        while len(sources) >= MAX_AREA_SOURCES:
-            sources.pop(next(iter(sources)))
-        sources[key] = source
-        return source
-
-
 def _resolve_area_library(
     request: Request,
     fridge: FridgeStore,
@@ -237,13 +203,14 @@ def _resolve_area_library(
     area: str,
     base_headers: dict[str, str],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, Response | None]:
-    source = _area_source(request, owner_user_id, area)
+    source = state_ttl_cache(request, "bo1_area_sources", max_entries=MAX_AREA_SOURCES).of((owner_user_id, area))
     with source.lock:
-        if time.monotonic() < source.expires_at:
-            return source.library, source.index, None
+        if time.monotonic() < source.expires_at and source.value is not None:
+            library, index = source.value
+            return library, index, None
         library, index, error = _look_up_area_library(request, fridge, owner_user_id, area, base_headers)
         if error is None and library is not None and index is not None:
-            source.library, source.index = library, index
+            source.value = (library, index)
             source.expires_at = time.monotonic() + AREA_SOURCE_TTL_SECONDS
         return library, index, error
 
@@ -270,14 +237,6 @@ def _look_up_area_library(
     if last_err is not None:
         return None, None, last_err
     return None, None, JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
-
-
-def _refusal_response(refusal: StoreRefusal, base_headers: dict[str, str]) -> JSONResponse:
-    status = fridge_routes.REFUSALS.get(refusal.code, 503)
-    headers = {**base_headers, "X-Content-Type-Options": "nosniff"}
-    if status == 503:
-        headers["Retry-After"] = "5"
-    return JSONResponse({"error": {"code": refusal.code}}, status_code=status, headers=headers)
 
 
 def _load_bo1_index(
@@ -675,7 +634,7 @@ def bo1_fridge_stream_file(
             slices.append((str(ch["path"]), ch_start, ch_end))
 
     usage: dict[str, int] = {}
-    rows = {path: _hot_row(fridge, config, owner_user_id, library_id, path) for path, _, _ in slices}
+    rows = {path: hot_cache_row(fridge, config, owner_user_id, library_id, path) for path, _, _ in slices}
     cold = [path for path, row in rows.items() if row is None]
     if len(cold) < len(rows):
         usage["hot_hits"] = len(rows) - len(cold)
@@ -730,24 +689,6 @@ def bo1_fridge_stream_file(
             record(sent)
 
     return StreamingResponse(_stream_chunks(), status_code=206 if wanted else 200, headers=headers)
-
-
-def _hot_row(
-    fridge: FridgeStore,
-    config: fridge_cache.CacheConfig,
-    owner_user_id: str,
-    library_id: str,
-    member_path: str,
-) -> dict[str, Any] | None:
-    hit = fridge_routes._hot_cache_get(fridge, owner_user_id, library_id, member_path)
-    if hit is None:
-        return None
-    _, member, item_id = hit
-    path = config.item_path(item_id)
-    if not path.is_file() or path.stat().st_size != member["size"]:
-        fridge_routes._hot_cache_drop_items([item_id])
-        return None
-    return {"item_id": item_id, "state": "hot", "size": member["size"], "bytes_ready": member["size"]}
 
 
 router.include_router(web_router)

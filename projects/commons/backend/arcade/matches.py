@@ -47,6 +47,12 @@ PAGE_FILES = {
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
+        "cozy-opfs-worker.mjs",
+        "cozy-opfs.mjs",
+        "cozy-block-cache.mjs",
+        "cozy-audio-worklet.mjs",
+        "cozy-audio.mjs",
+        "vendor/ringbuf.mjs",
     )
 }
 

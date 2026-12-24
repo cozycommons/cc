@@ -10,9 +10,11 @@ const EMPTY_SUMMARY = Object.freeze({
   windowFrames: 0,
   windowMs: null,
   avgFps: null,
+  avgMs: null,
   p50Ms: null,
   p95Ms: null,
   p99Ms: null,
+  onePctLowMs: null,
   onePctLowFps: null,
   pointOnePctLowFps: null,
   maxMs: null,
@@ -22,17 +24,27 @@ const EMPTY_SUMMARY = Object.freeze({
   freezesOver100: null,
 });
 
+const EMPTY_WORK = Object.freeze({
+  workP50Ms: null,
+  workP99Ms: null,
+});
+
 export function createCozyPerf(game, {
   source = 'raf',
+  map = null,
+  engine = null,
   maxSamples = 6000,
   now = () => (globalThis.performance ? performance.now() : Date.now()),
   install = true,
 } = {}) {
   const capacity = Math.max(1, Math.floor(maxSamples));
   const startedAt = now();
+  const optionalString = (v) => (v === null || v === undefined || v === '' ? null : String(v));
   const state = {
     game,
     source,
+    map: optionalString(map),
+    engine: optionalString(engine),
     ready: false,
     bootMs: null,
     opfsMountMs: null,
@@ -51,6 +63,14 @@ export function createCozyPerf(game, {
   let sampleCount = 0;
   let dirty = false;
   let cached = EMPTY_SUMMARY;
+
+  const workRing = new Float64Array(capacity);
+  const workScratch = new Float64Array(capacity);
+  let workWriteIdx = 0;
+  let workSampleCount = 0;
+  let workDirty = false;
+  let workCached = EMPTY_WORK;
+
   let rafId = 0;
   let lastRafAt = 0;
 
@@ -61,6 +81,33 @@ export function createCozyPerf(game, {
     writeIdx = (writeIdx + 1) % capacity;
     if (sampleCount < capacity) sampleCount += 1;
     dirty = true;
+  }
+
+  function recordWork(workMs) {
+    if (!Number.isFinite(workMs) || workMs < 0 || workMs > 60000) return;
+    workRing[workWriteIdx] = workMs;
+    workWriteIdx = (workWriteIdx + 1) % capacity;
+    if (workSampleCount < capacity) workSampleCount += 1;
+    workDirty = true;
+  }
+
+  function summarizeWork() {
+    if (!workDirty) return workCached;
+    workDirty = false;
+    const n = workSampleCount;
+    if (n === 0) {
+      workCached = EMPTY_WORK;
+      return workCached;
+    }
+    const view = workScratch.subarray(0, n);
+    view.set(n === capacity ? workRing : workRing.subarray(0, n));
+    view.sort();
+    const pct = (p) => view[Math.min(n - 1, Math.floor(n * p))];
+    workCached = {
+      workP50Ms: round(pct(0.5), 2),
+      workP99Ms: n >= MIN_SAMPLES_P1 ? round(pct(0.99), 2) : null,
+    };
+    return workCached;
   }
 
   function summarize() {
@@ -89,22 +136,25 @@ export function createCozyPerf(game, {
     }
     const avgMs = sum / n;
     const pct = (p) => view[Math.min(n - 1, Math.floor(n * p))];
-    const tailLowFps = (divisor) => {
+    const tailMeanMs = (divisor) => {
       const tail = Math.max(1, Math.floor(n / divisor));
       let tailSum = 0;
       for (let i = n - tail; i < n; i += 1) tailSum += view[i];
-      const tailMs = tailSum / tail;
-      return tailMs > 0 ? round(1000 / tailMs, 1) : null;
+      return tailSum / tail;
     };
+    const onePctMs = n >= MIN_SAMPLES_P1 ? tailMeanMs(100) : null;
+    const pointOnePctMs = n >= MIN_SAMPLES_P01 ? tailMeanMs(1000) : null;
     cached = {
       windowFrames: n,
       windowMs: Math.round(sum),
       avgFps: avgMs > 0 ? round(1000 / avgMs, 1) : null,
+      avgMs: round(avgMs, 2),
       p50Ms: round(pct(0.5), 2),
       p95Ms: n >= MIN_SAMPLES_P95 ? round(pct(0.95), 2) : null,
       p99Ms: n >= MIN_SAMPLES_P1 ? round(pct(0.99), 2) : null,
-      onePctLowFps: n >= MIN_SAMPLES_P1 ? tailLowFps(100) : null,
-      pointOnePctLowFps: n >= MIN_SAMPLES_P01 ? tailLowFps(1000) : null,
+      onePctLowMs: onePctMs !== null ? round(onePctMs, 2) : null,
+      onePctLowFps: onePctMs !== null && onePctMs > 0 ? round(1000 / onePctMs, 1) : null,
+      pointOnePctLowFps: pointOnePctMs !== null && pointOnePctMs > 0 ? round(1000 / pointOnePctMs, 1) : null,
       maxMs: round(view[n - 1], 2),
       hitchesOver16,
       hitchesOver33,
@@ -115,10 +165,15 @@ export function createCozyPerf(game, {
   }
 
   function resetWindow() {
+    state.frames = 0;
     writeIdx = 0;
     sampleCount = 0;
     dirty = false;
     cached = EMPTY_SUMMARY;
+    workWriteIdx = 0;
+    workSampleCount = 0;
+    workDirty = false;
+    workCached = EMPTY_WORK;
     lastRafAt = 0;
     return true;
   }
@@ -157,6 +212,10 @@ export function createCozyPerf(game, {
     get game() { return state.game; },
     get source() { return state.source; },
     set source(v) { state.source = String(v); },
+    get map() { return state.map; },
+    set map(v) { state.map = optionalString(v); },
+    get engine() { return state.engine; },
+    set engine(v) { state.engine = optionalString(v); },
     get ready() { return state.ready; },
     set ready(v) { state.ready = Boolean(v); },
     get bootMs() { return state.bootMs; },
@@ -177,11 +236,15 @@ export function createCozyPerf(game, {
     get windowFrames() { return sampleCount; },
     get windowMs() { return summarize().windowMs; },
     get avgFps() { return summarize().avgFps; },
+    get avgMs() { return summarize().avgMs; },
     get p50Ms() { return summarize().p50Ms; },
     get p95Ms() { return summarize().p95Ms; },
     get p99Ms() { return summarize().p99Ms; },
+    get onePctLowMs() { return summarize().onePctLowMs; },
     get onePctLowFps() { return summarize().onePctLowFps; },
     get pointOnePctLowFps() { return summarize().pointOnePctLowFps; },
+    get workP50Ms() { return summarizeWork().workP50Ms; },
+    get workP99Ms() { return summarizeWork().workP99Ms; },
     get maxMs() { return summarize().maxMs; },
     get hitchesOver16() { return summarize().hitchesOver16; },
     get hitchesOver33() { return summarize().hitchesOver33; },
@@ -189,6 +252,7 @@ export function createCozyPerf(game, {
     get freezesOver100() { return summarize().freezesOver100; },
     get errors() { return [...state.errors]; },
     recordFrame,
+    recordWork,
     mark,
     addError,
     startRaf,
@@ -199,6 +263,7 @@ export function createCozyPerf(game, {
         ...state,
         errors: [...state.errors],
         ...summarize(),
+        ...summarizeWork(),
       };
     },
   };

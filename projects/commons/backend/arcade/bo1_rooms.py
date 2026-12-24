@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import json
 import os
-import re
-import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
@@ -15,11 +9,25 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .bo1_fridge import issue_bo1_fridge_token
 from .origin import public_origin, public_websocket_origin
+from .room_base import (
+    HOST_GRACE_SECONDS,
+    LOADING_GRACE_SECONDS,
+    MEMBER_STALE_SECONDS,
+    RELAY_TICKET_TTL_SECONDS,
+    ROOM_CODE_RE,
+    BaseRoomHub,
+    KickRequest,
+    ReadyRequest,
+    RelayTicketSigner,
+    checked_code,
+    display_name,
+    env_int,
+    room_store,
+)
 from .store import Store
 
 GAME_ID = "bo1"
@@ -32,15 +40,14 @@ BROADCAST_IP = 0xFFFFFFFF  # 255.255.255.255
 SUBNET_BROADCAST_IP = SUBNET | (~SUBNET_MASK & 0xFFFFFFFF)  # 10.36.0.255
 MAX_SUBNET_OCTET = 254
 
-HOST_GRACE_SECONDS = 180.0
-MEMBER_STALE_SECONDS = 180.0
-LOADING_GRACE_SECONDS = 900.0
 ROOM_IDLE_TTL_SECONDS = 30 * 60.0
 RELAY_TICKET_PREFIX = "br."
-RELAY_TICKET_TTL_SECONDS = 6 * 3600
-
-ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
-RELAY_TICKET_RE = re.compile(r"^br\.[A-Za-z0-9_-]{16,400}\.[A-Za-z0-9_-]{22}$")
+_TICKET_SIGNER = RelayTicketSigner(
+    prefix=RELAY_TICKET_PREFIX,
+    key_domain="cozy-arcade-bo1-relay-v1",
+    ttl_seconds=RELAY_TICKET_TTL_SECONDS,
+)
+RELAY_TICKET_RE = _TICKET_SIGNER.pattern
 
 MODES: dict[str, str] = {
     "zm": "Zombies",
@@ -144,18 +151,8 @@ def is_broadcast_ip(ip: int) -> bool:
     return ip == BROADCAST_IP or ip == SUBNET_BROADCAST_IP
 
 
-def _env_int(name: str, default: int, low: int, high: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return max(low, min(high, int(raw)))
-    except ValueError:
-        return default
-
-
 def max_active_rooms() -> int:
-    return _env_int("BO1_MAX_ROOMS", 16, 1, 128)
+    return env_int("BO1_MAX_ROOMS", 16, 1, 128)
 
 
 def _clean_client_url(value: str | None) -> str:
@@ -184,50 +181,12 @@ def configured_client_urls() -> dict[str, str]:
     }
 
 
-def _ticket_key() -> bytes:
-    material = os.environ.get("ARCADE_PROFILE_TOKEN_SECRET") or os.environ.get("SUPABASE_SERVICE_KEY") or ""
-    if material:
-        return hashlib.sha256(f"cozy-arcade-bo1-relay-v1:{material}".encode("utf-8")).digest()
-    return _FALLBACK_TICKET_KEY
-
-
-_FALLBACK_TICKET_KEY = secrets.token_bytes(32)
-
-
-def _sign(payload: str) -> str:
-    digest = hmac.new(_ticket_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
-    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
-
-
 def issue_bo1_relay_ticket(code: str, user_id: str, *, ttl_seconds: int = RELAY_TICKET_TTL_SECONDS) -> dict[str, Any]:
-    if not ROOM_CODE_RE.fullmatch(code):
-        raise ValueError("Invalid room code")
-    exp = int(time.time()) + max(60, int(ttl_seconds))
-    raw = json.dumps({"r": code, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
-    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-    return {"ticket": f"{RELAY_TICKET_PREFIX}{payload}.{_sign(payload)}", "expires_at": exp}
+    return _TICKET_SIGNER.issue(code, user_id, ttl_seconds=ttl_seconds)
 
 
 def verify_bo1_relay_ticket(ticket: Any) -> dict[str, Any] | None:
-    if not isinstance(ticket, str) or not RELAY_TICKET_RE.fullmatch(ticket):
-        return None
-    payload, _, sig = ticket.removeprefix(RELAY_TICKET_PREFIX).partition(".")
-    if not hmac.compare_digest(sig, _sign(payload)):
-        return None
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return None
-    if not isinstance(claims, dict):
-        return None
-    code, user_id, exp = claims.get("r"), claims.get("u"), claims.get("e")
-    if (
-        not isinstance(code, str) or not ROOM_CODE_RE.fullmatch(code)
-        or not isinstance(user_id, str) or not user_id
-        or not isinstance(exp, int) or exp < int(time.time())
-    ):
-        return None
-    return {"room": code, "user_id": user_id, "expires_at": exp}
+    return _TICKET_SIGNER.verify(ticket)
 
 
 class Bo1RelayListener(Protocol):
@@ -326,7 +285,9 @@ def validate_settings(settings: Bo1Settings) -> None:
         raise HTTPException(400, "Unknown bot difficulty.")
 
 
-class Bo1RoomHub:
+class Bo1RoomHub(BaseRoomHub):
+    label = "Black Ops 1"
+
     def __init__(
         self,
         *,
@@ -336,46 +297,15 @@ class Bo1RoomHub:
         room_idle_ttl_s: float = ROOM_IDLE_TTL_SECONDS,
         clock: Callable[[], float] = time.time,
     ):
-        self.max_rooms = max_rooms if max_rooms is not None else max_active_rooms()
-        self.host_grace_s = host_grace_s
-        self.member_stale_s = member_stale_s
-        self.room_idle_ttl_s = room_idle_ttl_s
-        self.clock = clock
+        super().__init__(
+            max_rooms=max_rooms if max_rooms is not None else max_active_rooms(),
+            host_grace_s=host_grace_s,
+            member_stale_s=member_stale_s,
+            room_idle_ttl_s=room_idle_ttl_s,
+            clock=clock,
+        )
         self.rooms: dict[str, Bo1Room] = {}
         self.relay: Bo1RelayListener | None = None
-
-    def sweep(self) -> None:
-        now = self.clock()
-        for code in list(self.rooms):
-            room = self.rooms[code]
-            host = room.members.get(room.host_user_id)
-            if host is None or not self._present(host, now, self.host_grace_s):
-                self._close(room, "host_left")
-                continue
-            connected = any(m.relay_connected for m in room.members.values())
-            if not connected and room.touched_at < now - self.room_idle_ttl_s:
-                self._close(room, "expired")
-                continue
-            for member in list(room.members.values()):
-                if member.user_id != room.host_user_id and not self._present(member, now, self.member_stale_s):
-                    self._remove(room, member, "timeout")
-
-    @staticmethod
-    def _present(member: Bo1Member, now: float, grace: float) -> bool:
-        return member.relay_connected or member.loading_until > now or member.last_seen_at >= now - grace
-
-    def _room(self, code: str) -> Bo1Room:
-        self.sweep()
-        room = self.rooms.get(code)
-        if room is None:
-            raise HTTPException(404, "Black Ops 1 room not found or closed.")
-        return room
-
-    def _hosted_room(self, code: str, user_id: str) -> Bo1Room:
-        room = self._room(code)
-        if room.host_user_id != user_id:
-            raise HTTPException(403, "Only the room host can do that.")
-        return room
 
     def serialize(self, room: Bo1Room, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         s = room.settings
@@ -436,15 +366,9 @@ class Bo1RoomHub:
 
     def create(self, *, user_id: str, name: str, settings: Bo1Settings) -> dict[str, Any]:
         validate_settings(settings)
-        self.sweep()
-        if any(room.host_user_id == user_id for room in self.rooms.values()):
-            raise HTTPException(409, "You already host a Black Ops 1 room. Close it first.")
-        if len(self.rooms) >= self.max_rooms:
-            raise HTTPException(429, "All Black Ops 1 rooms are busy right now. Try again soon.")
+        self._check_create_capacity(user_id)
         now = self.clock()
-        code = f"{settings.mode}-{secrets.token_hex(3)}"
-        while code in self.rooms:
-            code = f"{settings.mode}-{secrets.token_hex(3)}"
+        code = self._allocate_code(settings.mode)
         room = Bo1Room(code=code, host_user_id=user_id, settings=settings, created_at=now, touched_at=now)
         room.members[user_id] = Bo1Member(
             user_id=user_id, name=name, ready=True, joined_at=now, last_seen_at=now,
@@ -505,40 +429,6 @@ class Bo1RoomHub:
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 
-    def set_ready(self, code: str, *, user_id: str, ready: bool) -> dict[str, Any]:
-        room = self._room(code)
-        member = room.members.get(user_id)
-        if member is None:
-            raise HTTPException(403, "Join the room first.")
-        member.ready = ready
-        now = self.clock()
-        member.last_seen_at = now
-        room.touched_at = now
-        return self.serialize(room, viewer_user_id=user_id)
-
-    def launch(self, code: str, *, user_id: str) -> dict[str, Any]:
-        room = self._room(code)
-        member = room.members.get(user_id)
-        if member is None:
-            raise HTTPException(403, "Join the room first.")
-        now = self.clock()
-        member.loading_until = now + LOADING_GRACE_SECONDS
-        room.touched_at = now
-        return self.serialize(room, viewer_user_id=user_id)
-
-    def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
-        room = self._hosted_room(code, user_id)
-        if target_user_id == user_id:
-            raise HTTPException(400, "The host cannot remove themselves. Close the room instead.")
-        target = room.members.get(target_user_id)
-        if target is None:
-            raise HTTPException(404, "That player is not in this room.")
-        if ban:
-            room.banned.add(target_user_id)
-        self._remove(room, target, "banned" if ban else "kicked")
-        room.touched_at = self.clock()
-        return self.serialize(room, viewer_user_id=user_id)
-
     def start(self, code: str, *, user_id: str, alone: bool = False) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
         room.status = "in_progress"
@@ -546,25 +436,6 @@ class Bo1RoomHub:
         room.match_seq += 1
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
-
-    def leave(self, code: str, *, user_id: str) -> dict[str, Any]:
-        self.sweep()
-        room = self.rooms.get(code)
-        if room is None:
-            return {"left": True, "closed": True}
-        if room.host_user_id == user_id:
-            self._close(room, "host_left")
-            return {"left": True, "closed": True}
-        member = room.members.get(user_id)
-        if member is not None:
-            self._remove(room, member, "left")
-            room.touched_at = self.clock()
-        return {"left": True, "closed": False}
-
-    def close(self, code: str, *, user_id: str) -> dict[str, Any]:
-        room = self._hosted_room(code, user_id)
-        self._close(room, "closed_by_host")
-        return {"closed": True}
 
     def peer_summary(self, code: str) -> dict[str, Any]:
         room = self._room(code)
@@ -636,16 +507,6 @@ class Bo1RoomHub:
             if room is not None:
                 room.touched_at = now
 
-    def _remove(self, room: Bo1Room, member: Bo1Member, reason: str) -> None:
-        room.members.pop(member.user_id, None)
-        if self.relay is not None:
-            self.relay.member_removed(room.code, member.user_id, reason)
-
-    def _close(self, room: Bo1Room, reason: str) -> None:
-        self.rooms.pop(room.code, None)
-        if self.relay is not None:
-            self.relay.room_closed(room.code, reason)
-
 
 _SHARED_HUB = Bo1RoomHub()
 
@@ -655,8 +516,7 @@ def bo1_hub(conn: HTTPConnection) -> Bo1RoomHub:
     return existing if existing is not None else _SHARED_HUB
 
 
-def _store(conn: HTTPConnection) -> Store:
-    return Store(conn.app.state.mcp_supabase)
+_store = room_store
 
 
 def relay_base_url(conn: HTTPConnection, code: str) -> str:
@@ -667,14 +527,8 @@ def relay_url(conn: HTTPConnection, code: str, ticket: str) -> str:
     return f"{relay_base_url(conn, code)}?ticket={ticket}"
 
 
-async def _display_name(state: Store, user_id: str) -> str:
-    return (await run_in_threadpool(state.display_name, user_id)) or "Operator"
-
-
 def _checked_code(code: str) -> str:
-    if not ROOM_CODE_RE.fullmatch(code):
-        raise HTTPException(404, "Black Ops 1 room not found or closed.")
-    return code
+    return checked_code(code, Bo1RoomHub.label)
 
 
 class CreateBo1RoomRequest(BaseModel):
@@ -711,17 +565,6 @@ class UpdateBo1RoomRequest(BaseModel):
         if "map" in raw:
             raw["map_name"] = raw.pop("map")
         return raw
-
-
-class ReadyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    ready: bool
-
-
-class KickRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    user_id: str = Field(min_length=1, max_length=64)
-    ban: bool = False
 
 
 router = APIRouter(prefix="/bo1", tags=["arcade-bo1"])
@@ -770,10 +613,10 @@ async def list_bo1_rooms(
 async def create_bo1_room(
     payload: CreateBo1RoomRequest | None = None,
     user=Depends(current_user),
-    state: Store = Depends(_store),
+    state: Store = Depends(room_store),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
-    name = await _display_name(state, str(user.id))
+    name = await display_name(state, str(user.id), "Operator")
     return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateBo1RoomRequest()).settings())
 
 
@@ -782,12 +625,12 @@ async def get_bo1_room(
     code: str,
     request: Request,
     user=Depends(current_user),
-    state: Store = Depends(_store),
+    state: Store = Depends(room_store),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
     _checked_code(code)
     uid = str(user.id)
-    name = await _display_name(state, uid)
+    name = await display_name(state, uid, "Operator")
     room = hub.join(code, user_id=uid, name=name)
     ticket = issue_bo1_relay_ticket(code, uid)
     fridge_tok = issue_bo1_fridge_token(uid)

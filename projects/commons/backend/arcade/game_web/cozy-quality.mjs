@@ -63,10 +63,44 @@ function sentByLobby() {
   }
 }
 
+export function detectWebGlRenderer({ doc = globalThis.document, canvas = null } = {}) {
+  const ownsCanvas = !canvas;
+  try {
+    const target = canvas || doc?.createElement?.('canvas');
+    if (!target || typeof target.getContext !== 'function') return '';
+    const gl = target.getContext('webgl2') || target.getContext('webgl') || target.getContext('experimental-webgl');
+    if (!gl) return '';
+    try {
+      const ext = gl.getExtension?.('WEBGL_debug_renderer_info');
+      const unmasked = ext && typeof ext.UNMASKED_RENDERER_WEBGL === 'number'
+        ? gl.getParameter?.(ext.UNMASKED_RENDERER_WEBGL)
+        : '';
+      if (typeof unmasked === 'string' && unmasked.trim()) return unmasked.trim();
+      const masked = typeof gl.RENDERER === 'number' ? gl.getParameter?.(gl.RENDERER) : '';
+      return typeof masked === 'string' ? masked.trim() : '';
+    } finally {
+      if (ownsCanvas) gl.getExtension?.('WEBGL_lose_context')?.loseContext?.();
+    }
+  } catch {
+    return '';
+  }
+}
+
 // Initial boot hint only — Safari masks all Apple Silicon GPUs as generic "Apple GPU", so pair with createDrsController().
-export function detectGpuTier({ renderer = '', mobile = false, dpr = 1 } = {}) {
+export function detectGpuTier({
+  renderer = '',
+  vendor = '',
+  architecture = '',
+  device = '',
+  description = '',
+  mobile = false,
+  dpr = 1,
+} = {}) {
   if (mobile) return 'performance';
-  const gpu = String(renderer || '').toLowerCase();
+  const gpu = [renderer, description, vendor, architecture, device]
+    .filter((part) => typeof part === 'string' && part.trim())
+    .join(' ')
+    .toLowerCase();
   if (!gpu) return dpr >= 2 ? 'performance' : 'balanced';
   if (/swiftshader|llvmpipe|microsoft basic|adreno|mali|powervr|intel.*(uhd|hd|iris|graphics)|radeon\(tm\) graphics|vega\s*[0-9]/.test(gpu)) {
     return 'performance';
@@ -74,10 +108,18 @@ export function detectGpuTier({ renderer = '', mobile = false, dpr = 1 } = {}) {
   if (/rtx\s*(30[89]0|40[789]0|50[789]0)|rx\s*(6[89]\d0|7[89]\d0|90[789]0)|apple\s+m\d+\s+(max|ultra)/.test(gpu)) {
     return 'high';
   }
+  if (/rtx\s*(20\d0|30[567]0|40[56]0|50[56]0)|\bgtx\b/.test(gpu)) {
+    return 'balanced';
+  }
+  if (/lovelace|blackwell|hopper|\bada\b/.test(gpu)) {
+    return 'high';
+  }
   // Safari masks every Apple Silicon desktop/laptop as "Apple GPU" — start balanced and let DRS settle.
   if (gpu === 'apple gpu') return 'balanced';
   if (/apple\s+m\d+/.test(gpu) && dpr >= 2) return 'performance';
-  if (/rtx|gtx|geforce|radeon|rx\s*\d|arc\s*[ab]\d|apple\s+m\d+/.test(gpu)) return 'balanced';
+  if (/rtx|gtx|geforce|radeon|rx\s*\d|arc\s*[ab]\d|apple\s+m\d+|\b(nvidia|amd|ampere|turing|rdna|navi)[a-z0-9_-]*\b/.test(gpu)) {
+    return 'balanced';
+  }
   return dpr >= 2 ? 'performance' : 'balanced';
 }
 
@@ -171,6 +213,7 @@ export function createDrsController({
   upFrames = 180,
   maxUpFrames = 1800,
   probeWindow = 60,
+  maxProbeFailures = 2,
   downMargin = 1.15,
   upMargin = 1.05,
   gpuUpMargin = 0.75,
@@ -179,17 +222,21 @@ export function createDrsController({
   if (!ordered.length) ordered.push(1.0);
   const budgetMs = 1000 / Math.max(1, targetFps);
   const winLen = Math.max(3, Math.floor(windowSize));
+  const failureCap = Math.max(1, Math.floor(maxProbeFailures));
   const ring = new Float64Array(winLen);
   const scratch = new Float64Array(winLen);
+  const probeFailures = new Int32Array(ordered.length);
   let writeIdx = 0;
   let fill = 0;
   let index = ordered.reduce(
     (best, val, i) => (Math.abs(val - initialScale) < Math.abs(ordered[best] - initialScale) ? i : best),
     ordered.length - 1,
   );
+  let ceilingIndex = ordered.length - 1;
   let slowStreak = 0;
   let stableStreak = 0;
   let probeRemaining = 0;
+  let probing = false;
   let currentUpFrames = Math.max(1, Math.floor(upFrames));
   let medianMs = budgetMs;
 
@@ -212,6 +259,7 @@ export function createDrsController({
     if (fill < winLen) fill += 1;
     medianMs = median();
 
+    const wasProbing = probing;
     if (probeRemaining > 0) probeRemaining -= 1;
     let changed = false;
     const upLimit = budgetMs * (hasGpu ? gpuUpMargin : upMargin);
@@ -220,30 +268,45 @@ export function createDrsController({
       slowStreak += 1;
       stableStreak = 0;
       if (slowStreak >= downFrames && index > 0) {
+        const failedIndex = index;
         index -= 1;
         slowStreak = 0;
         writeIdx = 0;
         fill = 0;
         changed = true;
-        if (probeRemaining > 0) {
+        if (wasProbing) {
+          probeFailures[failedIndex] += 1;
+          if (probeFailures[failedIndex] >= failureCap) {
+            ceilingIndex = Math.min(ceilingIndex, Math.max(0, failedIndex - 1));
+          }
           currentUpFrames = Math.min(maxUpFrames, currentUpFrames * 2);
           probeRemaining = 0;
+          probing = false;
         }
       }
     } else if (medianMs <= upLimit) {
       stableStreak += 1;
       slowStreak = 0;
-      if (probeRemaining === 0 && stableStreak >= currentUpFrames && index < ordered.length - 1) {
+      if (probing && probeRemaining === 0) {
+        probing = false;
+        probeFailures[index] = 0;
+      }
+      if (!probing && probeRemaining === 0 && stableStreak >= currentUpFrames && index < ceilingIndex) {
         index += 1;
         stableStreak = 0;
         writeIdx = 0;
         fill = 0;
         probeRemaining = probeWindow;
+        probing = true;
         changed = true;
       }
     } else {
       slowStreak = 0;
       stableStreak = 0;
+    }
+    if (probing && probeRemaining === 0 && !changed) {
+      probing = false;
+      probeFailures[index] = 0;
     }
     return { scale: ordered[index], changed, medianMs: Number(medianMs.toFixed(2)) };
   }
@@ -253,18 +316,22 @@ export function createDrsController({
       (best, val, i) => (Math.abs(val - nextScale) < Math.abs(ordered[best] - nextScale) ? i : best),
       ordered.length - 1,
     );
+    ceilingIndex = ordered.length - 1;
+    probeFailures.fill(0);
     writeIdx = 0;
     fill = 0;
     medianMs = budgetMs;
     slowStreak = 0;
     stableStreak = 0;
     probeRemaining = 0;
+    probing = false;
     currentUpFrames = Math.max(1, Math.floor(upFrames));
     return ordered[index];
   }
 
   return {
     get scale() { return ordered[index]; },
+    get ceiling() { return ordered[ceilingIndex]; },
     get medianMs() { return Number(medianMs.toFixed(2)); },
     get upFrames() { return currentUpFrames; },
     sample,
@@ -276,6 +343,10 @@ export function createQuality({
   game,
   sent = sentByLobby(),
   renderer = '',
+  vendor = '',
+  architecture = '',
+  device = '',
+  description = '',
   mobile = false,
   dpr = globalThis.devicePixelRatio || 1,
   storage = browserStorage(),
@@ -314,6 +385,10 @@ export function createQuality({
     const tierId = current === 'auto'
       ? detectGpuTier({
           renderer: info.renderer ?? renderer,
+          vendor: info.vendor ?? vendor,
+          architecture: info.architecture ?? architecture,
+          device: info.device ?? device,
+          description: info.description ?? description,
           mobile: info.mobile ?? mobile,
           dpr: info.dpr ?? dpr,
         })

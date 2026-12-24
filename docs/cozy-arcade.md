@@ -876,23 +876,37 @@ can go once players have moved. `createCarry` is only for an engine that takes w
 
 ## Shared browser-game helpers (`game_web/`)
 
-Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
-zero-dependency helpers to every shooter:
+Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves shared
+zero-dependency runtime helpers to every shooter (all served on `/arcade/`, `/arcade/w/{ticket}/`, and `/arcade/s/{code}/`
+with `Cross-Origin-Resource-Policy: same-origin`):
 
 - `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
   `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
-  masked Safari `"Apple GPU"` / mid-range GPUs, and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end
-  discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
-  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (hitch-immune,
-  VSync-safe discrete-step DRS with exponential backoff), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port,
-  BSD-3-Clause; verify on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game),
-  `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
-- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with Safari-safe cached
-  fallback, tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock mouse
-  spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by default),
-  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
-- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
-  engine/worker-pushed frame deltas without fabricating missing metrics.
+  masked Safari `"Apple GPU"` / mid-range GPUs (and never downgrades unknown desktop NVIDIA/AMD/Radeon GPUs to
+  `performance` just because `dpr >= 2`), and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end discrete
+  GPUs and desktop architectures (`lovelace`, `ada`, `blackwell`, `hopper`, `ampere`, `turing`, `rdna`, `navi`) even when
+  WebGPU `adapter.info.description` is blank. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
+  `detectWebGlRenderer` (preferring `UNMASKED_RENDERER_WEBGL`), `observePhysicalSize` (`devicePixelContentBoxSize` with
+  Safari fallback), `createDrsController` (hitch-immune, VSync-safe discrete-step DRS with exponential backoff and a
+  two-failure ceiling cap cleared on `reset()`), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port, BSD-3-Clause; verify
+  on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game), `CAS_WGSL`, and
+  `createUpscaleBlit` / `createCasBlit`.
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` deduplicates concurrent `request()` calls, requests
+  `{ unadjustedMovement: true }` with Safari-safe cached fallback **only** on `NotSupportedError` (never retrying on
+  user/browser refusal), tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock
+  mouse spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by
+  default), patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
+- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
+  `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
+  to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+- `cozy-opfs-worker.mjs` and `cozy-opfs.mjs`: Dedicated Worker OPFS writer/downloader using `FileSystemSyncAccessHandle`
+  exclusively (Safari 15.2+ safe, zero `.crswap` files), with 10 Hz throttled progress reporting, atomic `AbortSignal`
+  cancellation, and clean partial-file unlink on error or abort.
+- `cozy-block-cache.mjs`: Sockdrive-style 4 MiB sparse OPFS block cache (`<key>.bin` + `<key>.idx` bitset + `lru.json`
+  enforcing a 1 GiB free-quota floor), crash-safe flush-before-bit-flip ordering, and 1-block sequential read-ahead.
+- `vendor/ringbuf.mjs`, `cozy-audio-worklet.mjs`, and `cozy-audio.mjs`: zero-crackle Web Audio worklet sink built on
+  vendored `padenot/ringbuf.js` (MPL-2.0) with a SharedArrayBuffer fast path, automatic `MessagePort` fallback, 45%
+  pre-buffer before playback/recovery, and 5 ms click-free fade-in/out on start and underrun.
 
 ## Match results and the player profile
 
