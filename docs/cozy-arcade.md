@@ -903,7 +903,21 @@ createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
 - `css` comes after the shared rules. Set the `--after-*` properties on `.cozy-after` first (accent, box, text, line,
   button, radius, fonts); `[data-result="won"]`, `"lost"` and `"draw"` give each ending its own look.
 - `art` is one element behind the panel, such as a canvas the game draws from files the player already loaded.
-- `show(facts, { rows, title })` chooses the numbers and the words.
+
+Kills, deaths and score fit any shooter, so they should not be the main thing a player reads. `show` takes what made this
+match this game's own:
+
+```js
+after.show(facts, {
+  story: 'You took the last command post with 12 reinforcements left.',
+  highlights: [{ label: 'Command posts taken', value: 4, best: true }], // three or four; `best` marks a personal best
+  feature: battleGraph,                                                 // one element, such as a canvas
+  rows: [['Kills / deaths', '14 / 9']],                                 // the ordinary numbers, small and below
+});
+```
+
+Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
+
 
 Keep game names and game art out of the shared file.
 

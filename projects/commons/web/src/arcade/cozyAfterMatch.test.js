@@ -52,6 +52,21 @@ it('takes the look of a game without changing what it does', () => {
   expect(button('Play again').hidden).toBe(false);
 });
 
+it('leads with what happened in this game', () => {
+  const graph = document.createElement('canvas');
+  createAfterMatch({}).show({ result: 'won' }, {
+    story: 'You took the last command post.',
+    highlights: [{ label: 'Command posts taken', value: 4, best: true }, { label: 'Vehicles destroyed', value: 0 }],
+    feature: graph,
+    rows: [],
+  });
+  const box = panel().querySelector('.cozy-after-box');
+  expect(box.textContent).toContain('VictoryYou took the last command post.Command posts taken (your best)4Vehicles destroyed0Saving…');
+  expect(box.contains(graph)).toBe(true);
+  expect(box.querySelectorAll('dl')).toHaveLength(1);
+  expect(box.querySelectorAll('.best')).toHaveLength(1);
+});
+
 it('links to the profile from the hosts that serve games', () => {
   expect(profileUrl('api.example.test')).toBe('https://example.test/arcade/profile');
   expect(profileUrl('play.example.test')).toBe('https://example.test/arcade/profile');

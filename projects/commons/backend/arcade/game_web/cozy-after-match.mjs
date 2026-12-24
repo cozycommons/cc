@@ -13,10 +13,16 @@ const STYLE = `
 .cozy-after-box { box-sizing: border-box; display: grid; gap: 14px; align-content: start; flex: 1 1 300px; max-width: 460px; padding: 24px; border: 1px solid var(--after-line); border-radius: var(--after-radius); background: var(--after-box); }
 .cozy-after-next { max-width: 320px; text-align: center; }
 .cozy-after h2 { font: 700 34px/1.1 var(--after-title-font); }
-.cozy-after dl { display: grid; gap: 8px; }
-.cozy-after dl div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--after-line); }
+.cozy-after-story { font-size: 17px; }
+.cozy-after-highlights { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+.cozy-after-highlights > div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 10px 12px; border: 1px solid var(--after-line); border-radius: var(--after-radius); }
+.cozy-after-highlights dd { font: 700 26px/1.15 var(--after-title-font); text-align: left; }
+.cozy-after-highlights .best { border-color: var(--after-accent); }
+.cozy-after-highlights .best dd { color: var(--after-accent); }
+.cozy-after dl:not(.cozy-after-highlights) { display: grid; gap: 8px; }
+.cozy-after dl:not(.cozy-after-highlights) div { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--after-line); }
 .cozy-after :is(dt, .cozy-after-dim) { color: var(--after-dim); }
-.cozy-after dd { font-weight: 600; text-align: right; }
+.cozy-after dl:not(.cozy-after-highlights) dd { font-weight: 600; text-align: right; }
 .cozy-after-rank { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; }
 .cozy-after-rank > strong { display: grid; place-items: center; min-width: 56px; height: 56px; border: 2px solid var(--after-accent); border-radius: var(--after-radius); color: var(--after-accent); font-size: 26px; }
 .cozy-after-rank > div { display: grid; gap: 6px; }
@@ -130,12 +136,17 @@ export function createAfterMatch({ root = document.body, accent = '', theme = {}
   });
 
   // `match` is what the page passed to the match saver, `saved` is its reply, or false when there is nothing to save. `rank` is for games with their own rank.
-  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '' } = {}) {
+  // `story`, `highlights` ({ label, value, best }) and `feature` (an element) are what made this match this game's own.
+  function show(match, { saved, rank = saved?.rank, rows = matchRows(match), title = TITLES[match.result] || 'Match over', note = '', story = '', highlights = [], feature = null } = {}) {
     panel.dataset.result = match.result || '';
     const list = element('dl', '');
     for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));
+    const top = element('dl', 'cozy-after-highlights');
+    for (const { label, value, best } of highlights) {
+      top.append(element('div', best ? 'best' : '', element('dt', '', best ? `${label} (your best)` : label), element('dd', '', String(value))));
+    }
     report.replaceChildren(...[
-      element('h2', '', title), list, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
+      element('h2', '', title), story && element('p', 'cozy-after-story', story), feature, highlights.length > 0 && top, rows.length > 0 && list, rank && rankBox(rank), note && element('p', '', note), savedLine(saved, signedIn),
     ].filter(Boolean));
   }
 
