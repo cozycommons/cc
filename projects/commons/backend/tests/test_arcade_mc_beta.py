@@ -46,7 +46,8 @@ class _FakeQuery:
 
     def execute(self):
         if self._mode == "insert":
-            row = {"settings": {}, "legacy_settings": None, "avatar": None, **(self._payload or {})}
+            row = {"settings": {}, "legacy_settings": None, "avatar": None, "nickname": None, "legacy_launch_name": None,
+                   **(self._payload or {})}
             self._rows.append(row)
             return SimpleNamespace(data=[row])
         matched = [

@@ -4,8 +4,10 @@ import {Moon, Sun} from 'lucide-react';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {useSupabase} from '../contexts/SupabaseContext';
+import ArcadeName, {otherName} from './ArcadeName.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
+import PlayerCharacter from './PlayerCharacter.jsx';
 import PortalLogo from './PortalLogo';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
@@ -109,17 +111,34 @@ function RecentMatches({lines}) {
   </section>;
 }
 
-function Profile({player, ranks, covers}) {
+function Who({player, request}) {
   const {profile} = useCommonsIdentity();
+  const [names, setNames] = useState({name: player.name, nickname: player.nickname || ''});
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const realName = otherName(profile?.display_name, names.name);
+  return <section className="profile-who">
+    <PlayerCharacter url={player.character_url} size={72}>
+      <PlayerAvatar profile={{...profile, display_name: names.name}} size={56} linkToProfile={false} />
+    </PlayerCharacter>
+    <div>
+      <h2>{names.name}</h2>
+      {realName && <p>{realName}{profile.username && ` · @${profile.username}`}</p>}
+    </div>
+    <button type="button" aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
+      {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
+    </button>
+    {renaming && <ArcadeName request={request} value={names.nickname} draft={draft} onDraft={setDraft} onSaved={setNames} />}
+  </section>;
+}
+
+function Profile({player, ranks, covers, request}) {
   const cards = [...player.games.map(game => gameCard(game, game.rank ? null : ranks[game.id])), tetrisCard(player.tetris)];
   const played = cards.filter(card => card.played);
   const unplayed = cards.filter(card => !card.played);
   const lines = [...player.recent.map(matchLine), ...player.tetris.runs.map(tetrisLine)].sort((a, b) => b.at - a.at);
   return <>
-    <div className="profile-who">
-      <PlayerAvatar profile={{...profile, display_name: player.name}} size={56} linkToProfile={false} />
-      <h2>{player.name}</h2>
-    </div>
+    <Who player={player} request={request} />
     {played.length > 0 ? <section aria-labelledby="profile-games">
       <h2 id="profile-games">Games</h2>
       <ul className="profile-games">{played.map(card => <GameCard key={card.id} card={card} cover={covers(card.art === 'rstris' ? 'sprint' : card.art)} />)}</ul>
@@ -179,7 +198,7 @@ export default function ArcadeProfile() {
       <div className="arcade-profile">
         {session === null ? <SignInGate title="Sign in to see your arcade profile">Your levels, best scores and recent matches are saved to your Cozy Commons account.</SignInGate>
           : error ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
-            : loaded ? <Profile player={loaded.player} ranks={loaded.ranks} covers={covers} />
+            : loaded ? <Profile player={loaded.player} ranks={loaded.ranks} covers={covers} request={request} />
               : <p className="profile-loading" role="status">Loading your profile…</p>}
       </div>
     </div>

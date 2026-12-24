@@ -7,6 +7,7 @@ from uuid import uuid4
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from commons_account.profile import own_profile
 from .controls import DEFAULT_PAD, SPRINT
 
 # `controls` holds bindings per game id; a game without one uses controls.default_binding().
@@ -25,6 +26,10 @@ def upgrade(settings: dict) -> dict:
     settings["kids"] = {**KIDS_DEFAULTS, **(kids if isinstance(kids, dict) else {})}
     return settings
 
+class NameTaken(Exception):
+    pass
+
+
 class MatchLimit(Exception):
     pass
 
@@ -42,7 +47,7 @@ class Store:
 
     def profile(self, user_id: str) -> dict:
         def read():
-            return (self.client.table("arcade_profiles").select("settings,legacy_settings,avatar")
+            return (self.client.table("arcade_profiles").select("settings,legacy_settings,avatar,nickname,legacy_launch_name")
                     .eq("user_id", user_id).limit(1).execute().data)
         rows = read()
         if not rows:
@@ -54,25 +59,37 @@ class Store:
             rows = read()
         row = rows[0]
         # `avatar` is the movie's tile (NULL until the player picks one).
-        return {"settings": upgrade({**DEFAULTS, **row["settings"]}), "legacy_settings": row["legacy_settings"],
-                "avatar": row["avatar"]}
+        settings = upgrade({**DEFAULTS, **row["settings"], "nickname": row["nickname"] or ""})
+        return {"settings": settings, "legacy_settings": row["legacy_settings"], "avatar": row["avatar"],
+                "legacy_launch_name": row["legacy_launch_name"]}
 
     def display_name(self, user_id: str) -> str | None:
-        """Custom Arcade in-game nickname if set, otherwise the Commons profile name."""
-        arows = (self.client.table("arcade_profiles").select("settings")
-                 .eq("user_id", user_id).limit(1).execute().data)
-        if arows and isinstance(arows[0].get("settings"), dict):
-            nick = str(arows[0]["settings"].get("nickname") or "").strip()
-            if nick:
-                return nick[:16]
-        rows = (self.client.table("commons_profiles").select("display_name")
-                .eq("user_id", user_id).limit(1).execute().data)
-        return rows[0]["display_name"] if rows else None
+        """The name other players see: the nickname, or the real name when it is not shared with anyone."""
+        return self.client.rpc("arcade_own_name", {"p_user_id": user_id}).execute().data
+
+    def set_nickname(self, user_id: str, nickname: str) -> str:
+        try:
+            return self.client.rpc("arcade_set_nickname", {
+                "p_user_id": user_id, "p_nickname": nickname,
+            }).execute().data or ""
+        except APIError as error:
+            if error.code == "P0001":
+                raise NameTaken from None
+            raise
+
+    def member(self, user) -> dict:
+        """How a hosted game server should know this person, with a Commons profile made on first use."""
+        own_profile(self.client, user)
+        return self.members(str(user.id))[0]
+
+    def members(self, user_id: str | None = None) -> list[dict]:
+        return self.client.rpc("arcade_members", {"p_user_id": user_id}).execute().data
 
     def save_profile(self, user_id: str, settings: dict, legacy_settings: str | None = None,
                      avatar: str | None = None):
-        self.profile(user_id)
-        changes = {"settings": settings}
+        # Only set_nickname changes the name. The copy in settings is for a rollback to the release before 0116.
+        nickname = self.profile(user_id)["settings"]["nickname"]
+        changes = {"settings": {**settings, "nickname": nickname}}
         if legacy_settings is not None:
             changes["legacy_settings"] = legacy_settings
         if avatar is not None:

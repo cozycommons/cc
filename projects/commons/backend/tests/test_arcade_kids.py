@@ -103,7 +103,7 @@ def test_kids_profile_endpoint_updates_only_kids_and_survives_desktop_saves():
     assert initial["kids"] == KIDS_DEFAULTS
 
     # Update desktop setting first
-    assert client.put("/arcade/profile", json={**initial, "das_ms": 150, "nickname": "Dad"}).status_code == 200
+    assert client.put("/arcade/profile", json={**initial, "das_ms": 150}).status_code == 200
 
     # Update Kids settings via dedicated endpoint
     resp = client.put("/arcade/profile/kids", json={
@@ -123,7 +123,6 @@ def test_kids_profile_endpoint_updates_only_kids_and_survives_desktop_saves():
     # Desktop fields remain intact
     after_kids = client.get("/arcade/profile").json()
     assert after_kids["das_ms"] == 150
-    assert after_kids["nickname"] == "Dad"
     assert after_kids["kids"]["preset"] == "toddler"
 
     # A legacy desktop PUT without `kids` preserves saved Kids settings

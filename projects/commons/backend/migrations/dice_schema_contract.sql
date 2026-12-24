@@ -426,3 +426,6 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0115: Emulator save vault: device tokens, games and every kept save.
 -- arcade_readiness() above now attests the three vault tables, their grants and the function grants.
+
+-- 0116: One arcade nickname per player, and the real name beside it in the leaderboard and rivals reads.
+-- arcade_readiness() above now attests the columns, the unique index and the function grants.

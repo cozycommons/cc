@@ -217,7 +217,7 @@ def _store(request: Request) -> Store:
 
 def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
     """Read all Cozy Commons members who linked a Minecraft username in `arcade_profiles.settings`."""
-    rows = store.client.table("arcade_profiles").select("user_id,settings").execute().data or []
+    rows = store.client.table("arcade_profiles").select("user_id,settings,nickname").execute().data or []
     linked_rows: list[tuple[str, dict[str, Any]]] = []
     for row in rows:
         settings = row.get("settings")
@@ -229,6 +229,7 @@ def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
         uid = str(row.get("user_id") or "")
         if uid:
             linked_rows.append((uid, settings))
+    nicknames = {str(row.get("user_id")): row.get("nickname") for row in rows}
 
     display_names: dict[str, str] = {}
     if linked_rows:
@@ -244,7 +245,7 @@ def list_allowlist_entries(store: Store) -> list[dict[str, Any]]:
 
     entries: list[dict[str, Any]] = []
     for uid, settings in linked_rows:
-        nick = str(settings.get("nickname") or "").strip()
+        nick = nicknames.get(uid)
         entries.append({
             "user_id": uid,
             "display_name": display_names.get(uid) or nick or "Cozy Member",
