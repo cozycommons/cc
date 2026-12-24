@@ -1,5 +1,6 @@
 """Commons profile APIs plus an isolated legacy movie protocol."""
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -982,9 +983,18 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
+from .room_base import wt_relay_csp_origins
+
+
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
     origin = public_websocket_origin(request)
-    relay = f" {origin}" if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or "") else ""
+    extras: list[str] = []
+    if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or ""):
+        extras.append(origin)
+    for wt_origin in wt_relay_csp_origins():
+        if wt_origin not in extras:
+            extras.append(wt_origin)
+    relay = (" " + " ".join(extras)) if extras else ""
     policy = WEB_BUNDLE_CSP.format(relay=relay)
     if frame_ancestors:
         policy = policy.replace("frame-ancestors 'none'", "frame-ancestors " + " ".join(frame_ancestors))
@@ -1652,3 +1662,43 @@ def member_web_launch_asset(
         request,
         allow_kids_frame=True,
     )
+
+
+class RelayAuthorizeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    room: str = Field(min_length=4, max_length=32)
+    user_id: str = Field(min_length=1, max_length=64)
+    profile: str = Field(min_length=1, max_length=16)
+    seat_id: int = Field(ge=0, le=65535)
+    membership_seq: int = Field(default=0, ge=0)
+
+
+@router.post("/internal/relay/authorize", include_in_schema=False)
+def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
+    """Authoritative membership & ban check for projects/arcade-relay/ on peer join (survives relay restarts)."""
+    secret = os.environ.get("ARCADE_RELAY_ADMIN_SECRET", "").strip()
+    auth = request.headers.get("authorization", "")
+    token = auth.removeprefix("Bearer ")
+    if len(secret) < 16 or auth == token or not hmac.compare_digest(token, secret):
+        raise HTTPException(403, "forbidden")
+
+    from . import bo1_rooms, mw3_rooms, openbf_rooms
+
+    if payload.profile == "ipv4_12":
+        hub = bo1_rooms.bo1_hub(request)
+    elif payload.room.startswith(mw3_rooms.CODE_PREFIX):
+        hub = mw3_rooms.mw3_hub(request)
+    else:
+        hub = openbf_rooms.openbf_hub(request)
+
+    room = hub.rooms.get(payload.room)
+    if room is None:
+        return {"allow": False, "code": 4410, "reason": "room is closed"}
+    if payload.user_id in room.banned:
+        return {"allow": False, "code": 4403, "reason": "banned from room"}
+    member = room.members.get(payload.user_id)
+    if member is None:
+        return {"allow": False, "code": 4404, "reason": "not a member of this room"}
+    if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
+        return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    return {"allow": True, "code": 0, "reason": ""}

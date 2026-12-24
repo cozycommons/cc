@@ -940,6 +940,10 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+- `cozy-relay.mjs`: `createArcadeRelay()` connects to `projects/arcade-relay/` over HTTP/3 WebTransport unreliable
+  datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
+  back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +
+  `ARCADE_RELAY_TICKET_SECRET`.
 
 ## Self-hosted games
 

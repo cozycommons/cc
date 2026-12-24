@@ -27,6 +27,8 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
+    wt_relay_descriptor,
+    wt_relay_notify_start,
 )
 from .store import Store
 
@@ -209,6 +211,8 @@ class Bo1Settings:
 class Bo1Member:
     user_id: str
     name: str
+    seat_octet: int = 1
+    membership_seq: int = 1
     ready: bool = False
     relay_connected: bool = False
     peer_ip: int | None = None
@@ -225,6 +229,7 @@ class Bo1Room:
     status: str = "waiting"
     alone: bool = False
     match_seq: int = 0
+    next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
     members: dict[str, Bo1Member] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
@@ -371,10 +376,22 @@ class Bo1RoomHub(BaseRoomHub):
         code = self._allocate_code(settings.mode)
         room = Bo1Room(code=code, host_user_id=user_id, settings=settings, created_at=now, touched_at=now)
         room.members[user_id] = Bo1Member(
-            user_id=user_id, name=name, ready=True, joined_at=now, last_seen_at=now,
+            user_id=user_id, name=name, seat_octet=1, ready=True, joined_at=now, last_seen_at=now,
         )
         self.rooms[code] = room
         return self.serialize(room, viewer_user_id=user_id)
+
+    @staticmethod
+    def _allocate_seat_octet(room: Bo1Room) -> int:
+        used = {m.seat_octet for m in room.members.values()}
+        cap = min(max(room.settings.max_players, len(room.members) + 1), MAX_SUBNET_OCTET)
+        for candidate in range(1, cap + 1):
+            if candidate not in used:
+                return candidate
+        for candidate in range(1, MAX_SUBNET_OCTET + 1):
+            if candidate not in used:
+                return candidate
+        raise HTTPException(409, "This Black Ops 1 room is full.")
 
     def join(self, code: str, *, user_id: str, name: str) -> dict[str, Any]:
         room = self._room(code)
@@ -385,7 +402,17 @@ class Bo1RoomHub(BaseRoomHub):
         if member is None:
             if len(room.members) >= room.settings.max_players:
                 raise HTTPException(409, "This Black Ops 1 room is full.")
-            member = Bo1Member(user_id=user_id, name=name, joined_at=now, last_seen_at=now)
+            seat_octet = self._allocate_seat_octet(room)
+            seq = room.next_membership_seq
+            room.next_membership_seq += 1
+            member = Bo1Member(
+                user_id=user_id,
+                name=name,
+                seat_octet=seat_octet,
+                membership_seq=seq,
+                joined_at=now,
+                last_seen_at=now,
+            )
             room.members[user_id] = member
         member.name = name or member.name
         member.last_seen_at = now
@@ -435,7 +462,9 @@ class Bo1RoomHub(BaseRoomHub):
         room.alone = alone
         room.match_seq += 1
         room.touched_at = self.clock()
-        return self.serialize(room, viewer_user_id=user_id)
+        payload = self.serialize(room, viewer_user_id=user_id)
+        wt_relay_notify_start(code, {"type": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
+        return payload
 
     def peer_summary(self, code: str) -> dict[str, Any]:
         room = self._room(code)
@@ -475,11 +504,14 @@ class Bo1RoomHub(BaseRoomHub):
         }
         if member.relay_connected and member.peer_ip is not None and (member.peer_ip & 0xFF) not in used_octets:
             assigned_ip = member.peer_ip
+        elif 1 <= member.seat_octet <= MAX_SUBNET_OCTET and member.seat_octet not in used_octets:
+            assigned_ip = ip_from_octet(member.seat_octet)
         else:
             cap = min(room.settings.max_players, MAX_SUBNET_OCTET)
             octet = next((candidate for candidate in range(1, cap + 1) if candidate not in used_octets), None)
             if octet is None:
                 return None
+            member.seat_octet = octet
             assigned_ip = ip_from_octet(octet)
         now = self.clock()
         member.relay_connected = True
@@ -637,16 +669,32 @@ async def get_bo1_room(
     fridge_base = f"{public_origin(request)}/arcade/bo1/fridge"
     ws_url = relay_url(request, code, ticket["ticket"])
     mode = room["mode"]
+    room_obj = hub.rooms.get(code)
+    member_obj = room_obj.members.get(uid) if room_obj is not None else None
+    wt_seat = member_obj.seat_octet if member_obj is not None else 1
+    wt_info = wt_relay_descriptor(
+        code=code,
+        user_id=uid,
+        profile="ipv4_12",
+        seat_id=max(1, min(254, wt_seat)),
+        is_host=bool(room_obj is not None and room_obj.host_user_id == uid),
+        name=name,
+        max_players=room["max_players"],
+        membership_seq=member_obj.membership_seq if member_obj is not None else 0,
+    )
+    relay_info: dict[str, Any] = {
+        "url": ws_url,
+        "base_url": relay_base_url(request, code),
+        "ticket": ticket["ticket"],
+        "expires_at": ticket["expires_at"],
+        "subnet": SUBNET_CIDR,
+        "max_players": room["max_players"],
+    }
+    if wt_info is not None:
+        relay_info["wt"] = wt_info
     return {
         **room,
-        "relay": {
-            "url": ws_url,
-            "base_url": relay_base_url(request, code),
-            "ticket": ticket["ticket"],
-            "expires_at": ticket["expires_at"],
-            "subnet": SUBNET_CIDR,
-            "max_players": room["max_players"],
-        },
+        "relay": relay_info,
         "fridge": {
             "token": fridge_tok["token"],
             "expires_at": fridge_tok["expires_at"],
