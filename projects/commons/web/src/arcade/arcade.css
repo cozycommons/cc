@@ -917,9 +917,17 @@
 .home ul{list-style:none;margin:0;padding:0}
 .home .arcade-sign-in{margin:0}
 .home-note{display:inline;margin:0;color:#456179}
-.home-guest{margin:0}
+.home-profile{position:relative;display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #d9a03c;border-radius:8px;background:#fff8e6;color:#4a5b6b}
+.home-profile>div{flex:1;min-width:0;display:grid;gap:3px}
+.home-profile strong{color:#14314b;font-size:17px;overflow-wrap:anywhere}
+.home-profile ul{display:flex;flex-wrap:wrap;gap:2px 16px}
+.home-profile b{color:#14314b;font-variant-numeric:tabular-nums}
+.home-profile-link{display:inline-flex;align-items:center;gap:2px;min-height:40px;font-weight:bold;white-space:nowrap}
+.home-profile-link::after{content:"";position:absolute;inset:0;border-radius:8px}
+.home-profile:has(.home-profile-link:hover){border-color:#da8b15;background:#fff1cc}
 .home-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .home .home-grid{margin-top:9px}
+.home .home-grid--series{grid-template-columns:repeat(3,minmax(0,1fr))}
 .home-card{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;box-sizing:border-box;padding:8px;
   border:1px solid #a4bacd;border-radius:8px;background:#fff;color:#34495d;box-shadow:0 2px 0 #d2dee7}
 .home-card:hover{border-color:#da8b15;background:#fffaf0;box-shadow:0 2px 0 #d59b47}
@@ -954,10 +962,16 @@
 .home .home-filters [data-slot=segmented-control-item]{min-height:40px;border:1px solid #9db9d0;border-radius:999px;background:#f7fbff;color:#075496;font:bold 13px/1.2 Arial,sans-serif}
 .home .home-filters [data-slot=segmented-control-item][data-checked]{border-color:#bd770f;background:#ffc53a;color:#2b1c00}
 @media(max-width:760px){
-  .home-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .home-grid,.home .home-grid--series{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 }
 @media(max-width:480px){
   .home{gap:14px;padding:12px 10px}
+  .portal-subnav{gap:5px;padding-inline:8px}
+  .portal-subnav-link{padding-inline:8px;font-size:12px}
+  .home-profile{flex-wrap:wrap;gap:8px 12px}
+  .home-profile>div{flex-basis:calc(100% - 60px);min-height:84px;align-content:start}
+  .home-profile>div:first-child{flex-basis:100%;min-height:0}
+  .home-profile-link{margin-left:60px;min-height:28px}
   .home-card strong{font-size:15px}
   .home-continue-card{grid-template-columns:84px minmax(0,1fr) auto;gap:10px}
   .home .home-search{flex-basis:100%}
