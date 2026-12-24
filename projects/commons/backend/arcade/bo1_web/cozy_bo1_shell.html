@@ -1315,7 +1315,7 @@
         note.textContent = text;
         note.hidden = /^in the (game|match)$/.test(text);
         clearTimeout(noteTimer);
-        if (/^(starting|this copy)/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
+        if (/^(starting|this copy)| bots?$/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
       };
       if (!matches.supportsMatches(Module, match)) {
         say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');

@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from arcade.bo1_relay import (
 from arcade.bo1_rooms import (
     BROADCAST_IP,
     FRAME_HEADER_BYTES,
+    MAPS,
     MAX_DATAGRAM_BYTES,
     ROOM_CODE_RE,
     SUBNET_BROADCAST_IP,
@@ -553,3 +555,10 @@ def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now["t"] += 120.0
     hub.sweep()
     assert code not in hub.rooms
+
+
+def test_bo1_page_names_every_multiplayer_map():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for key, entry in MAPS.items():
+        if entry.mode == "mp":
+            assert f"{key}: '{entry.label}'" in page

@@ -813,6 +813,8 @@ game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console 
 menus:
 
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
+  With no bots chosen, Free-for-All and groups of two or more play without any. The game ends a ranked team match when one
+  team is empty, so someone alone in a team mode still plays 6 against 6 with bots.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 

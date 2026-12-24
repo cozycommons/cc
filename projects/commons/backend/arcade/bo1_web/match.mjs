@@ -1,4 +1,4 @@
-import { readBoard } from './board.mjs';
+import { mapName, modeName, readBoard } from './board.mjs';
 import { matchResult } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
@@ -106,15 +106,26 @@ export function matchFromParams(params) {
   };
 }
 
+const isAlone = ({ bots, players, gametype }) => !bots && players === 1 && gametype !== 'dm';
+
 // The game subtracts party_playerCount from these to decide how many bots to add, and seats each person who joins
 // on the host's team until bot_friends is reached. It plays 6 for any team set to 0, and adds no bots once
 // party_playerCount covers both teams, so a match without bots asks for one a side with both places taken.
+// Ranked play ends a team match after half a minute when a team is empty, so someone alone plays 6 against 6 there.
 export function botTeams({ bots, players, gametype }) {
+  if (isAlone({ bots, players, gametype })) return { friends: 6, enemies: 6, people: 1 };
   if (!bots) return { friends: 1, enemies: 1, people: Math.max(2, players) };
   if (gametype === 'dm') return { friends: 0, enemies: bots + players - 1, people: players };
   const friends = Math.max(players, Math.ceil((bots + players) / 2));
   return { friends, enemies: bots + players - friends, people: players };
 }
+
+function botWords(match) {
+  if (isAlone(match)) return '6 against 6 with bots';
+  return match.bots === 1 ? '1 bot' : `${match.bots || 'no'} bots`;
+}
+
+export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
 export function hostCommands(match) {
   const { friends, enemies, people } = botTeams(match);
@@ -423,7 +434,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
 
   const host = () => {
     hostCommands(match).forEach(run);
-    say(`starting ${match.map} (${match.gametype}) with ${match.bots} bots`);
+    say(matchLine(match));
   };
   const join = (text) => {
     [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);

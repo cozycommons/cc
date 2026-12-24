@@ -23,6 +23,14 @@ const MODES = {
 
 export const modeName = (gametype) => MODES[gametype]?.label || '';
 
+const MAPS = {
+  mp_nuked: 'Nuketown', mp_firingrange: 'Firing Range', mp_mountain: 'Summit', mp_cosmodrome: 'Launch', mp_array: 'Array',
+  mp_cracked: 'Cracked', mp_crisis: 'Crisis', mp_duga: 'Grid', mp_hanoi: 'Hanoi', mp_havoc: 'Jungle',
+  mp_radiation: 'Radiation', mp_russianbase: 'WMD', mp_villa: 'Villa', mp_cairo: 'Havana',
+};
+
+export const mapName = (map) => MAPS[map] || '';
+
 // Everyone in the match and both team scores as the scoreboard has them, or null outside a match.
 export function readBoard(game, heap = heapOf) {
   const from = memory(game, heap);

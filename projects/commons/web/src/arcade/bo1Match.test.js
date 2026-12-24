@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  botTeams, hostCommands, matchFromParams, openProgress, readProgress, runMatch, supportsMatches, writeProgress,
+  botTeams, hostCommands, matchFromParams, matchLine, openProgress, readProgress, runMatch, supportsMatches, writeProgress,
 } from '../../../backend/arcade/bo1_web/match.mjs';
 import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
@@ -338,11 +338,22 @@ describe('Black Ops match start', () => {
     expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2, people: 4 });
     expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5, people: 1 });
     // The game turns a team of 0 into 6, and adds bots whenever the teams add up to more than the people.
-    for (const players of [1, 2, 3, 4]) for (const gametype of ['tdm', 'dm']) {
+    for (const [players, gametype] of [[2, 'tdm'], [3, 'tdm'], [4, 'dom'], [1, 'dm'], [2, 'dm']]) {
       const { friends, enemies, people } = botTeams({ bots: 0, players, gametype });
       expect(Math.min(friends, enemies)).toBeGreaterThan(0);
       expect(people).toBeGreaterThanOrEqual(friends + enemies);
     }
+  });
+
+  it('says which map, mode and bots a match has in the words players know', () => {
+    const line = (query) => matchLine(params(`mode=mp&match=host&${query}`));
+    expect(line('map=mp_nuked&gametype=tdm&bots=5')).toBe('Nuketown, Team Deathmatch, 5 bots');
+    expect(line('map=mp_duga&gametype=dm&bots=0')).toBe('Grid, Free-for-All, no bots');
+    expect(line('map=mp_villa&gametype=dom&bots=1&players=2')).toBe('Villa, Domination, 1 bot');
+    expect(line('map=mp_nuked&gametype=tdm&bots=0&players=2')).toBe('Nuketown, Team Deathmatch, no bots');
+    // Someone alone in a team mode still gets full teams, because the game ends a match with an empty team.
+    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, 6 against 6 with bots');
+    expect(botTeams({ bots: 0, players: 1, gametype: 'tdm' })).toEqual({ friends: 6, enemies: 6, people: 1 });
   });
 
   it('loads the map last, after ranked play is on', () => {
