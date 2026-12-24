@@ -25,6 +25,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
+| `/arcade/saves` | Emulator saves from the player's own phone: history, restore, download, device passwords | Sign-in prompt | Your own saves | Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
@@ -813,8 +814,11 @@ Best rounds come from `best_by_map`; a game joined late is saved but never count
 shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
 pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
 
-Until frames flow steadily the game waits 60 seconds before it drops a
-silent connection, since the first frame of a map can take over 20 seconds.
+Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
+can take over 20 seconds.
+
+If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
+minutes, it stops and says to reload, which leads back to the lobby.
 
 Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
 deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
@@ -894,12 +898,17 @@ can go once players have moved. `createCarry` is only for an engine that takes w
 Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
 zero-dependency helpers to every shooter:
 
-- `cozy-quality.mjs`: shared quality and scaling (`auto`, `performance`, `balanced`, `high`). `auto` picks `performance`
-  (downscaled up to 720p / 75% with sharpening) on laptops, 2x Retina Macs, iGPUs and phones, and `high` (native up to
-  4K `3840x2160` at up to 3x DPR) on high-end discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`,
-  `computeCanvasSize`, `detectGpuTier`, `CAS_WGSL`, and `createCasBlit` (5-tap spatial contrast-adaptive sharpening
-  pass, no frame interpolation).
-- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with plain fallback,
+- `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
+  `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
+  masked Safari `"Apple GPU"` / mid-range GPUs, and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end
+  discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
+  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (hitch-immune,
+  VSync-safe discrete-step DRS with exponential backoff), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port,
+  BSD-3-Clause; verify on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game),
+  `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with Safari-safe cached
+  fallback, tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock mouse
+  spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by default),
   patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
   engine/worker-pushed frame deltas without fabricating missing metrics.
@@ -999,6 +1008,35 @@ awards, with who won each. `mine` marks the player's own.
 Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
 
 Keep game names and game art out of the shared file.
+
+## Emulator save vault
+
+Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
+shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
+routes, `gen3_save.py` the save reader, and migration `0115_dice_arcade_save_vault.sql` the tables.
+
+- **Games:** the ROMs come from the player's own Cozy Fridge, never from a library shared with them. Publish `.gba`, `.gbc` or
+  `.gb` files with `--app arcade --label roms` (or `roms-...`). A game is its ROM's sha256, so a new patch version is a new
+  game. Its saves stay after the ROM leaves Fridge.
+- **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
+  Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
+  Only games downloaded from this server sync.
+- **Nothing is replaced:** every battery save is its own file. The game's *current* save is the one devices load.
+  `GET .../api/saves` returns only that one.
+- **On hold:** a push does not become current when it is blank, or when the current save has a
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It is kept, and the page
+  asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
+  vault already has changes nothing. Other games have no counter, so their newest push is current.
+- **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
+- **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
+- **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
+  That is about 4,000 Game Boy Advance saves. After that a new save drops the oldest one that is not current, from the game
+  with the most. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+- **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
+  once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
+
+Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
+download and upload `.sav` files on the page.
 
 ## Modern Warfare 3 rooms
 

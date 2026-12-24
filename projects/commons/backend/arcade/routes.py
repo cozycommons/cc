@@ -68,6 +68,7 @@ from .mc_beta import router as mc_beta_router
 from .mw3_rooms import router as mw3_rooms_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
+from .vault_routes import router as vault_router
 
 router = APIRouter()
 router.include_router(rooms_router)
@@ -83,6 +84,7 @@ router.include_router(bo1_rooms_router)
 router.include_router(bo1_relay_router)
 router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
+router.include_router(vault_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.

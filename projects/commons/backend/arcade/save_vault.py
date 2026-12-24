@@ -1,0 +1,195 @@
+"""Every emulator save a player sends, kept in private Storage with its history in Postgres."""
+from __future__ import annotations
+
+import gzip
+import hashlib
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+from postgrest.exceptions import APIError
+
+from connector_auth import hash_bearer_token, resolve_row_by_token
+
+from . import gen3_save
+from .package_store import BUCKET
+
+logger = logging.getLogger(__name__)
+
+TOKEN_PREFIX = "cozysave_"
+TOKEN_COLUMNS = "id,user_id,token_hash,last_used_at"
+DEVICE_COLUMNS = "id,label,created_at,last_used_at"
+GAME_COLUMNS = "id,rom_sha256,file_name,platform,head_save_id,head_at,play_ms,last_played_at"
+SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held,created_at"
+MAX_DEVICES = 10
+MAX_GAMES = 500
+MAX_STATES_PER_GAME = 20
+DAILY_SAVES = 300
+MAX_TOTAL_BYTES = 512 * 1024 * 1024
+HISTORY_SHOWN = 100
+USED_EVERY = timedelta(minutes=5)
+
+
+class VaultMissing(Exception):
+    pass
+
+
+class VaultFull(Exception):
+    pass
+
+
+class UnknownDevice(Exception):
+    pass
+
+
+def describe(data: bytes) -> dict:
+    """What a battery save says about itself. The clock an emulator appends after a 128 KiB save is not progress."""
+    save = gen3_save.read(data)
+    if save is None:
+        blank = len(set(data[:len(data) // 512 * 512] or data)) == 1
+        return {"content_sha256": hashlib.sha256(data).hexdigest(), "info": {"blank": True} if blank else {}}
+    return {
+        "content_sha256": hashlib.sha256(data[:gen3_save.SAVE_BYTES]).hexdigest(),
+        "save_count": save.count, "trainer_id": save.trainer_id,
+        "info": {"trainer": save.trainer, "play_seconds": save.play_seconds},
+    }
+
+
+class SaveVault:
+    """Callers pass the signed-in or token-verified user id, and every query is limited to it."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def add_device(self, user_id: str, label: str) -> dict:
+        if len(self.devices(user_id)) >= MAX_DEVICES:
+            raise VaultFull
+        token = TOKEN_PREFIX + secrets.token_urlsafe(32)
+        row = self.client.table("arcade_vault_tokens").insert(
+            {"user_id": user_id, "label": label, "token_hash": hash_bearer_token(token)}).execute().data[0]
+        return {**{key: row[key] for key in DEVICE_COLUMNS.split(",")}, "token": token}
+
+    def devices(self, user_id: str) -> list[dict]:
+        return (self.client.table("arcade_vault_tokens").select(DEVICE_COLUMNS).eq("user_id", user_id)
+                .order("created_at").execute().data)
+
+    def remove_device(self, user_id: str, device_id: str) -> bool:
+        return bool(self.client.table("arcade_vault_tokens").delete().eq("user_id", user_id).eq("id", device_id)
+                    .execute().data)
+
+    def device_user(self, token: str) -> str:
+        row = resolve_row_by_token(self.client, "arcade_vault_tokens", token, prefix=TOKEN_PREFIX,
+                                   columns=TOKEN_COLUMNS, error_type=UnknownDevice)
+        now = datetime.now(timezone.utc)
+        used = row["last_used_at"]
+        if used is None or now - datetime.fromisoformat(used) > USED_EVERY:
+            (self.client.table("arcade_vault_tokens").update({"last_used_at": now.isoformat()})
+             .eq("id", row["id"]).execute())
+        return row["user_id"]
+
+    def games(self, user_id: str) -> list[dict]:
+        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id)
+                .order("file_name").limit(MAX_GAMES).execute().data)
+
+    def add_games(self, user_id: str, roms: list[dict]) -> list[dict]:
+        """Returns the player's games after adding any of these ROMs that are new."""
+        known = self.games(user_id)
+        seen = {game["rom_sha256"] for game in known}
+        new = [{"user_id": user_id, **rom} for rom in roms if rom["rom_sha256"] not in seen][:MAX_GAMES - len(known)]
+        if not new:
+            return known
+        self.client.table("arcade_vault_games").upsert(
+            new, on_conflict="user_id,rom_sha256", ignore_duplicates=True).execute()
+        return self.games(user_id)
+
+    def game(self, user_id: str, game_id: int) -> dict:
+        rows = (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).eq("id", game_id)
+                .limit(1).execute().data)
+        if not rows:
+            raise VaultMissing
+        return rows[0]
+
+    def saves(self, user_id: str, game_id: int, kind: str, before: int | None = None) -> list[dict]:
+        query = (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id)
+                 .eq("game_id", game_id).eq("kind", kind))
+        if before is not None:
+            query = query.lt("id", before)
+        return query.order("id", desc=True).limit(HISTORY_SHOWN).execute().data
+
+    def held(self, user_id: str) -> list[dict]:
+        return (self.client.table("arcade_vault_saves").select("id,game_id").eq("user_id", user_id).eq("held", True)
+                .limit(1000).execute().data)
+
+    def save(self, user_id: str, save_id: int, kind: str) -> dict:
+        rows = (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id).eq("id", save_id)
+                .eq("kind", kind).limit(1).execute().data)
+        if not rows:
+            raise VaultMissing
+        return rows[0]
+
+    def push(self, user_id: str, game_id: int, kind: str, file_name: str, data: bytes, source: str) -> dict:
+        about = describe(data) if kind == "save" else {"content_sha256": hashlib.sha256(data).hexdigest()}
+        blob = str(uuid4())
+        key = self._key(user_id, blob)
+        uploaded = not (kind == "save" and self._has_save(user_id, game_id, about["content_sha256"]))
+        if uploaded:
+            self._upload(key, data)
+        try:
+            result = self._call("arcade_vault_push", {
+                "p_user_id": user_id, "p_game_id": game_id,
+                "p_save": {"kind": kind, "file_name": file_name, "blob": blob, "bytes": len(data), "source": source, **about},
+                "p_daily_limit": DAILY_SAVES, "p_total_bytes": MAX_TOTAL_BYTES, "p_max_states": MAX_STATES_PER_GAME,
+            })
+        except (VaultMissing, VaultFull):
+            if uploaded:
+                self._drop(key)
+            raise
+        if uploaded and not result["stored"]:
+            self._drop(key)
+        if result["stored"] and not uploaded:
+            self._upload(key, data)
+        if result["dropped_blobs"]:
+            self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
+        return result
+
+    def read(self, user_id: str, save: dict) -> bytes:
+        return gzip.decompress(self._bucket().download(self._key(user_id, save["blob"])))
+
+    def use(self, user_id: str, game_id: int, save_id: int) -> None:
+        self._call("arcade_vault_use", {"p_user_id": user_id, "p_game_id": game_id, "p_save_id": save_id})
+
+    def dismiss(self, user_id: str, game_id: int, save_id: int) -> None:
+        if not (self.client.table("arcade_vault_saves").update({"held": False}).eq("user_id", user_id)
+                .eq("game_id", game_id).eq("id", save_id).execute().data):
+            raise VaultMissing
+
+    def played(self, user_id: str, game_id: int, milliseconds: int) -> bool:
+        return self._call("arcade_vault_played", {"p_user_id": user_id, "p_game_id": game_id, "p_ms": milliseconds})
+
+    def _has_save(self, user_id: str, game_id: int, content_sha256: str) -> bool:
+        return bool(self.client.table("arcade_vault_saves").select("id").eq("user_id", user_id).eq("game_id", game_id)
+                    .eq("kind", "save").eq("content_sha256", content_sha256).limit(1).execute().data)
+
+    def _call(self, name: str, values: dict):
+        try:
+            return self.client.rpc(name, values).execute().data
+        except APIError as error:
+            if error.code != "P0001":
+                raise
+            raise (VaultFull if "limit reached" in (error.message or "") else VaultMissing) from None
+
+    def _bucket(self):
+        return self.client.storage.from_(BUCKET)
+
+    def _key(self, user_id: str, blob: str) -> str:
+        return f"save-vault/{user_id}/{blob}.gz"
+
+    def _upload(self, key: str, data: bytes) -> None:
+        self._bucket().upload(key, gzip.compress(data, mtime=0), file_options={"content-type": "application/gzip"})
+
+    def _drop(self, *keys: str) -> None:
+        try:
+            self._bucket().remove(list(keys))
+        except Exception:
+            logger.warning("arcade save vault left an unused file in Storage", exc_info=True)

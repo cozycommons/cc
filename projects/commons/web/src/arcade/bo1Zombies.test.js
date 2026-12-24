@@ -158,12 +158,42 @@ function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
   const see = (state, times = 2) => { game.show(state); for (let i = 0; i < times; i += 1) score.check(); };
   return { game, saves, panel, score, see, matches };
 }
+const shellCode = (from, to) => {
+  const shell = readFileSync(resolve(process.cwd(), '../backend/arcade/bo1_web/cozy_bo1_shell.html'), 'utf8');
+  return shell.slice(shell.indexOf(from), shell.indexOf(to));
+};
 const last = (panel) => panel.seen.filter(([what]) => what === 'show').at(-1)[1];
+
+describe('A crashed game', () => {
+  const crash = (kept, { autostart = '1', at = 1_000_000 } = {}) => {
+    const note = { hidden: true, textContent: '' };
+    const page = { location: { pathname: '/arcade/bo1/web/', search: '?room=zm-abc123', reload: vi.fn() } };
+    const history = { replaceState: vi.fn() };
+    const storage = { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; } };
+    const names = ['$', 'fridgeToken', 'launchHash', 'params', 'window', 'history', 'sessionStorage'];
+    const afterCrash = new Function(...names, `${shellCode('var crashed = false', 'function resetStartState')}; return afterCrash;`)(
+      () => note, 'f', '#fridge_token=f', new URLSearchParams({ autostart }), page, history, storage,
+    );
+    vi.useFakeTimers({ now: at });
+    afterCrash();
+    afterCrash();
+    vi.advanceTimersByTime(2000);
+    vi.useRealTimers();
+    return { note, reloads: page.location.reload.mock.calls.length, address: history.replaceState.mock.calls[0]?.[2] };
+  };
+
+  it('starts again by itself once, and then says how to go on', () => {
+    const kept = {};
+    expect(crash(kept)).toEqual({ note: { hidden: false, textContent: 'The game crashed. Starting it again' }, reloads: 1, address: '/arcade/bo1/web/?room=zm-abc123#fridge_token=f' });
+    expect(crash(kept, { at: 1_200_000 })).toMatchObject({ note: { hidden: false, textContent: 'The game crashed. Reload the page to go back to the lobby' }, reloads: 0 });
+    expect(crash(kept, { at: 1_600_000 }).reloads).toBe(1);
+    expect(crash({}, { autostart: '0' }).reloads).toBe(0);
+  });
+});
 
 describe('Keys while a panel is open', () => {
   it('keeps new keys from the game and lets go of the ones it already holds', () => {
-    const shell = readFileSync(resolve(process.cwd(), '../backend/arcade/bo1_web/cozy_bo1_shell.html'), 'utf8');
-    const listeners = shell.slice(shell.indexOf('var panelKeys'), shell.indexOf("$('fullscreen').addEventListener"));
+    const listeners = shellCode('var panelKeys', "$('fullscreen').addEventListener");
     const page = new EventTarget();
     let open = false;
     new Function('window', 'document', listeners)(page, { querySelector: () => open });

@@ -282,6 +282,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       waiting = score.waitingToSpawn();
       return !inGame();
     }, Infinity);
+    // The page is closing or the game crashed. A panel would hide the page's own notice.
+    if (!running()) return;
     score.leave(hosting ? 'The game stopped before it was over.' : 'The host left or the connection dropped.');
     LOADING_TIMEOUTS.forEach(run);
   };

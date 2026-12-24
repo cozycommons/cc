@@ -74,6 +74,12 @@ const PLAYER = {
   recent: [{id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'}],
   tetris: {standings: {sprint: {best_time_ms: 61234}}, runs: []},
 };
+const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
+const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
+const VAULT = {fridge: true, devices: [DEVICE], games: [
+  {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', in_fridge: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
+  {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', in_fridge: true, saved_at: null, play_ms: 0, held: 0},
+]};
 const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
 
 const REPLIES = {
@@ -87,6 +93,8 @@ const REPLIES = {
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
+  'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
+  'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
   'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
 };
 
@@ -108,6 +116,7 @@ export function reply(method, path, query, body, origin) {
       : {id: 's-1', game: wanted?.id, kind: wanted?.kind, title: wanted?.title, coop: wanted?.coop, aspect: wanted?.aspect, input: {targets: {}}};
   }
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
+  if (game === 'vault') return {ok: true};
   if (path === 'coop/rooms') return {room: 'made-up-room'};
   return null;
 }

@@ -1,27 +1,46 @@
 // Shared raw-mouse pointer lock helper for Cozy Arcade games.
-// Requests unadjustedMovement with safe fallback and suppresses only the click that actually acquired lock.
+// Handles unadjustedMovement fallback without losing Safari user activation, Chromium's ~1.3 s post-Esc cooldown,
+// first-frame post-lock mouse spike filtering, refusal-safe click suppression, and fullscreen keyboard.lock().
+
+// Never capture Escape by default so fullscreen Esc exits immediately unless a game opts in.
+const DEFAULT_LOCK_KEYS = Object.freeze(['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
 export function createPointerLock(canvas, {
   doc = globalThis.document,
+  nav = globalThis.navigator,
   now = () => (globalThis.performance ? performance.now() : Date.now()),
   onChange = null,
   onError = null,
   suppressClickMs = 150,
+  escCooldownMs = 1300,
+  dropInitialMoves = 1,
+  maxInitialDelta = 250,
   eventWaitMs = 500,
 } = {}) {
   const nativeLock = canvas && typeof canvas.requestPointerLock === 'function'
     ? canvas.requestPointerLock.bind(canvas)
     : null;
   let lastOptions = null;
+  let unadjustedSupported = true;
   let suppressUntil = 0;
+  let cooldownUntil = 0;
+  let remainingDrop = 0;
   let wasLocked = Boolean(doc && doc.pointerLockElement === canvas);
 
   const locked = () => Boolean(doc && canvas && doc.pointerLockElement === canvas);
 
   const handleChange = () => {
     const isLocked = locked();
-    if (isLocked && !wasLocked) suppressUntil = now() + suppressClickMs;
-    if (!isLocked) suppressUntil = 0;
+    if (isLocked && !wasLocked) {
+      suppressUntil = now() + suppressClickMs;
+      cooldownUntil = 0;
+      remainingDrop = Math.max(0, dropInitialMoves);
+    }
+    if (!isLocked && wasLocked) {
+      suppressUntil = 0;
+      cooldownUntil = now() + escCooldownMs;
+      remainingDrop = 0;
+    }
     wasLocked = isLocked;
     onChange?.(isLocked);
   };
@@ -83,11 +102,18 @@ export function createPointerLock(canvas, {
   async function request() {
     if (!nativeLock) return false;
     if (locked()) return true;
-    try {
-      const ok = await invokeLock({ unadjustedMovement: true });
-      if (ok) return true;
-    } catch { /* fall back to standard pointer lock */ }
-    if (locked()) return true;
+    if (unadjustedSupported) {
+      try {
+        const ok = await invokeLock({ unadjustedMovement: true });
+        if (ok) return true;
+      } catch (err) {
+        // Cache unsupported so subsequent user gestures invoke plain requestPointerLock() synchronously on Safari.
+        if (err && (err.name === 'NotSupportedError' || /unadjusted/i.test(String(err.message || '')))) {
+          unadjustedSupported = false;
+        }
+      }
+      if (locked()) return true;
+    }
     try {
       return await invokeLock(null);
     } catch (err) {
@@ -114,6 +140,37 @@ export function createPointerLock(canvas, {
     return false;
   }
 
+  function cooldownRemainingMs() {
+    if (locked() || cooldownUntil <= 0) return 0;
+    return Math.max(0, Math.round(cooldownUntil - now()));
+  }
+
+  // Filters the notorious single-frame Windows/macOS jump on the first mousemove after lock acquisition.
+  function filterDelta(dx, dy) {
+    if (remainingDrop > 0) {
+      remainingDrop -= 1;
+      if (Math.abs(dx) > maxInitialDelta || Math.abs(dy) > maxInitialDelta) return [0, 0];
+    }
+    return [dx, dy];
+  }
+
+  async function lockKeyboard(keys = DEFAULT_LOCK_KEYS) {
+    const kb = nav?.keyboard;
+    if (!kb || typeof kb.lock !== 'function') return false;
+    try {
+      await kb.lock([...keys]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function unlockKeyboard() {
+    try {
+      nav?.keyboard?.unlock?.();
+    } catch { /* ignore */ }
+  }
+
   function patchCanvas() {
     if (!canvas || !nativeLock) return () => {};
     const prev = canvas.requestPointerLock;
@@ -124,6 +181,7 @@ export function createPointerLock(canvas, {
   }
 
   function destroy() {
+    unlockKeyboard();
     doc?.removeEventListener?.('pointerlockchange', handleChange);
     doc?.removeEventListener?.('pointerlockerror', handleError);
   }
@@ -133,8 +191,14 @@ export function createPointerLock(canvas, {
     request,
     release,
     shouldSuppressClick,
+    cooldownRemainingMs,
+    inCooldown: () => cooldownRemainingMs() > 0,
+    filterDelta,
+    lockKeyboard,
+    unlockKeyboard,
     patchCanvas,
     destroy,
     get lastOptions() { return lastOptions; },
+    get unadjustedSupported() { return unadjustedSupported; },
   };
 }

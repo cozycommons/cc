@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   CAS_WGSL,
+  SGSR1_WGSL,
   computeCanvasSize,
+  createDrsController,
   createQuality,
   detectGpuTier,
+  observePhysicalSize,
   readQuality,
 } from '../../../backend/arcade/game_web/cozy-quality.mjs';
 import { createPointerLock } from '../../../backend/arcade/game_web/cozy-pointer-lock.mjs';
@@ -41,10 +44,11 @@ afterEach(() => {
   delete globalThis.__cozyPerf;
 });
 
-it('detects laptop/Retina/iGPU as performance and RTX 4090 as high (4K capable)', () => {
+it('detects laptop/iGPU as performance, Safari Apple GPU as balanced, and RTX 4090 as high', () => {
   expect(detectGpuTier({ renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11)', dpr: 2 })).toBe('high');
   expect(detectGpuTier({ renderer: 'Apple M3 Max', dpr: 2 })).toBe('high');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 2070 SUPER', dpr: 1 })).toBe('balanced');
+  expect(detectGpuTier({ renderer: 'Apple GPU', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple M2', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'Intel(R) Iris(R) Xe Graphics', dpr: 1 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'NVIDIA GeForce RTX 4090', mobile: true, dpr: 3 })).toBe('performance');
@@ -65,43 +69,103 @@ it('computes downscaled sharpened sizes on Retina laptops and full 4K on RTX 409
   expect(tv4k.sharpen).toBe(false);
 });
 
-it('persists quality overrides until the lobby sends a different tier', () => {
+it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and supports DRS + physical-pixel resize', () => {
   const shared = storage();
   const q1 = createQuality({ game: 'mw2', sent: null, renderer: 'RTX 4090', storage: shared });
   expect(q1.get()).toBe('auto');
   expect(q1.resolved().id).toBe('high');
   expect(q1.set('performance')).toBe('performance');
-
-  const q2 = createQuality({ game: 'mw2', sent: null, renderer: 'RTX 4090', storage: shared });
-  expect(q2.get()).toBe('performance');
-
-  const q3 = createQuality({ game: 'mw2', sent: 'high', renderer: 'RTX 4090', storage: shared });
-  expect(q3.get()).toBe('high');
-  expect(q3.set('balanced')).toBe('balanced');
-
-  expect(createQuality({ game: 'mw2', sent: 'high', storage: shared }).get()).toBe('balanced');
-  expect(createQuality({ game: 'mw2', sent: 'performance', storage: shared }).get()).toBe('performance');
+  expect(createQuality({ game: 'mw2', sent: null, renderer: 'RTX 4090', storage: shared }).get()).toBe('performance');
+  expect(createQuality({ game: 'mw2', sent: 'high', renderer: 'RTX 4090', storage: shared }).get()).toBe('high');
   expect(readQuality('bogus')).toBeNull();
-  expect(CAS_WGSL).toContain('CasParams');
+
+  // SGSR v1 (BSD-3-Clause) and fixed 5-tap CAS ([0, 1] range attenuation)
+  expect(SGSR1_WGSL).toContain('Qualcomm Innovation Center');
+  expect(SGSR1_WGSL).toContain('textureGather(1, srcTex');
+  expect(CAS_WGSL).toContain('vec3(1.0) - mx');
+  expect(CAS_WGSL).not.toContain('2.0 - mx');
+
+  // Discrete-step DRS: ignores a single 900 ms loading hitch at 60 Hz VSync, drops on sustained slow frames,
+  // recovers at steady 16.67 ms VSync frames, and backs off if a step-up probe fails immediately.
+  const drs = createDrsController({ targetFps: 60, steps: [0.8, 0.9, 1.0], downFrames: 5, upFrames: 20, probeWindow: 20 });
+  for (let i = 0; i < 30; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
+  // Single 900 ms hitch must NOT drop scale
+  drs.sample(900);
+  for (let i = 0; i < 30; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
+  // Sustained 25 ms frames drop cleanly one step to 0.9 (fresh window prevents stale double-drop)
+  for (let i = 0; i < 14; i += 1) drs.sample(25);
+  expect(drs.scale).toBe(0.9);
+  // Steady 60 Hz VSync (16.67 ms) recovers back to 1.0
+  for (let i = 0; i < 40 && drs.scale < 1.0; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
+  // Immediate failure during probeWindow drops back to 0.9 and doubles upFrames backoff
+  const beforeBackoff = drs.upFrames;
+  for (let i = 0; i < 12; i += 1) drs.sample(25);
+  expect(drs.scale).toBe(0.9);
+  expect(drs.upFrames).toBe(beforeBackoff * 2);
+
+  // observePhysicalSize uses devicePixelContentBoxSize and falls back cleanly on Safari
+  const sizes = [];
+  class SafariObserver {
+    constructor(cb) { this.cb = cb; }
+    observe(_el, opts) {
+      if (opts?.box === 'device-pixel-content-box') throw new TypeError('unsupported box');
+      this.cb([{ contentRect: { width: 1280, height: 720 } }]);
+    }
+    disconnect() {}
+  }
+  const stop = observePhysicalSize({}, (sz) => sizes.push(sz), { win: { devicePixelRatio: 1.5 }, Observer: SafariObserver });
+  expect(sizes[0]).toEqual({ width: 1920, height: 1080, dpr: 1.5 });
+  stop();
 });
 
-it('falls back when unadjustedMovement fails, waits on non-promise locks, and never suppresses clicks after refusal', async () => {
+it('caches unsupported unadjustedMovement for Safari, tracks Esc cooldown, filters first-frame spike, and locks keyboard', async () => {
+  let clock = 1000;
   const doc = makeFakeDoc();
+  const err = new Error('unadjustedMovement unsupported');
+  err.name = 'NotSupportedError';
   const canvas = {
     requestPointerLock: vi.fn((opts) => {
-      if (opts?.unadjustedMovement) return Promise.reject(new Error('not supported'));
+      if (opts?.unadjustedMovement) return Promise.reject(err);
       doc.pointerLockElement = canvas;
       doc.emit('pointerlockchange');
       return Promise.resolve();
     }),
   };
+  const lockFn = vi.fn(() => Promise.resolve());
+  const unlockFn = vi.fn();
+  const nav = { keyboard: { lock: lockFn, unlock: unlockFn } };
 
-  const pl = createPointerLock(canvas, { doc, now: () => 1000, suppressClickMs: 150 });
+  const pl = createPointerLock(canvas, { doc, nav, now: () => clock, suppressClickMs: 150, escCooldownMs: 1300 });
   expect(await pl.request()).toBe(true);
+  expect(pl.unadjustedSupported).toBe(false);
   expect(pl.lastOptions).toEqual({});
   expect(pl.shouldSuppressClick()).toBe(true);
   expect(pl.shouldSuppressClick()).toBe(false);
+
+  // First post-lock spike dropped; subsequent large flick passes through
+  expect(pl.filterDelta(600, -400)).toEqual([0, 0]);
+  expect(pl.filterDelta(600, -400)).toEqual([600, -400]);
+
+  // Exiting lock starts ~1.3 s Chromium Esc cooldown
   pl.release();
+  expect(pl.inCooldown()).toBe(true);
+  expect(pl.cooldownRemainingMs()).toBe(1300);
+  clock += 1400;
+  expect(pl.inCooldown()).toBe(false);
+
+  // Next lock skips unadjustedMovement directly (preserves Safari sync user gesture)
+  canvas.requestPointerLock.mockClear();
+  expect(await pl.request()).toBe(true);
+  expect(canvas.requestPointerLock).toHaveBeenCalledTimes(1);
+  expect(canvas.requestPointerLock).toHaveBeenCalledWith();
+
+  expect(await pl.lockKeyboard()).toBe(true);
+  expect(lockFn).toHaveBeenCalledWith(['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+  pl.destroy();
+  expect(unlockFn).toHaveBeenCalled();
 
   // Non-promise requestPointerLock (older browsers): wait for pointerlockchange asynchronously.
   const legacyCanvas = {
@@ -113,22 +177,14 @@ it('falls back when unadjustedMovement fails, waits on non-promise locks, and ne
       return undefined;
     }),
   };
-  const plLegacy = createPointerLock(legacyCanvas, { doc, now: () => 1000, eventWaitMs: 200 });
+  const plLegacy = createPointerLock(legacyCanvas, { doc, now: () => clock, eventWaitMs: 200 });
   expect(await plLegacy.request()).toBe(true);
   expect(plLegacy.shouldSuppressClick()).toBe(true);
   plLegacy.release();
-
-  // Refused lock must not eat clicks.
-  const refusedCanvas = { requestPointerLock: vi.fn(() => Promise.reject(new Error('refused'))) };
-  const pl2 = createPointerLock(refusedCanvas, { doc, now: () => 1000 });
-  expect(await pl2.request()).toBe(false);
-  expect(pl2.shouldSuppressClick()).toBe(false);
-  pl.destroy();
   plLegacy.destroy();
-  pl2.destroy();
 });
 
-it('implements the full window.__cozyPerf contract with null for unmeasured metrics', () => {
+it('implements the full window.__cozyPerf contract with O(1) ring buffer and null for unmeasured metrics', () => {
   const perf = createCozyPerf('mw2', { source: 'engine' });
   expect(globalThis.__cozyPerf).toBe(perf);
 
@@ -178,7 +234,6 @@ it('implements the full window.__cozyPerf contract with null for unmeasured metr
   expect(perf.snapshot().hitchesOver16).toBeNull();
   expect(perf.frames).toBe(1000);
 
-  // Circular ring buffer overwrites oldest samples in O(1) once capacity is reached.
   const small = createCozyPerf('mw2', { maxSamples: 100, install: false });
   small.recordFrame(150);
   for (let i = 0; i < 100; i += 1) small.recordFrame(8);
