@@ -808,13 +808,12 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
 
 ## Black Ops matches
 
-A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
+A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. The lobby offers no match without bots, because
+the game fills the teams when it is asked for none, and shows an older choice of 0 as the usual 9. **Play Multiplayer** passes them to the
 game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console commands, so nobody uses the game's
 menus:
 
 - The host's game runs a Combat Training match over System Link: ranked play, with the game's own bots.
-  With no bots chosen, Free-for-All and groups of two or more play without any. The game ends a ranked team match when one
-  team is empty, so someone alone in a team mode still plays 6 against 6 with bots.
 - Everyone else's game searches the room's relay for the host and joins. It searches again after a drop.
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
@@ -858,6 +857,13 @@ Rank, unlocks, classes and killstreaks are the game's own Combat Training stats.
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
 save wins and the other says that its rank is not being saved.
+
+The page refuses a save the game cannot have reached by playing (`saveProblem` in `progress.mjs`): fewer wins, draws, finished
+matches or XP, more than one loss less, or a Prestige that skips a level or keeps its XP. The game counts a loss when a match
+starts and takes that one back later. Each save is compared with the one the session started from, the last one the account
+took and the last one written. A save that cannot be read is refused too. The last good save then stays, nothing more is
+saved until the page is opened again, the player is told, and the numbers go into a performance report. A stats reset in
+the game's own menus is refused the same way.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's

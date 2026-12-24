@@ -333,27 +333,20 @@ describe('Black Ops match start', () => {
   });
 
   it('keeps people together and splits the bots to even the teams', () => {
-    expect(botTeams({ bots: 9, players: 1, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 5, people: 1 });
-    expect(botTeams({ bots: 7, players: 2, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 4, people: 2 });
-    expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2, people: 4 });
-    expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5, people: 1 });
-    // The game turns a team of 0 into 6, and adds bots whenever the teams add up to more than the people.
-    for (const [players, gametype] of [[2, 'tdm'], [3, 'tdm'], [4, 'dom'], [1, 'dm'], [2, 'dm']]) {
-      const { friends, enemies, people } = botTeams({ bots: 0, players, gametype });
-      expect(Math.min(friends, enemies)).toBeGreaterThan(0);
-      expect(people).toBeGreaterThanOrEqual(friends + enemies);
-    }
+    expect(botTeams({ bots: 9, players: 1, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 5 });
+    expect(botTeams({ bots: 7, players: 2, gametype: 'tdm' })).toEqual({ friends: 5, enemies: 4 });
+    expect(botTeams({ bots: 2, players: 4, gametype: 'dom' })).toEqual({ friends: 4, enemies: 2 });
+    expect(botTeams({ bots: 5, players: 1, gametype: 'dm' })).toEqual({ friends: 0, enemies: 5 });
+    expect(botTeams({ bots: 0, players: 3, gametype: 'tdm' })).toEqual({ friends: 0, enemies: 0 });
   });
 
   it('says which map, mode and bots a match has in the words players know', () => {
     const line = (query) => matchLine(params(`mode=mp&match=host&${query}`));
     expect(line('map=mp_nuked&gametype=tdm&bots=5')).toBe('Nuketown, Team Deathmatch, 5 bots');
-    expect(line('map=mp_duga&gametype=dm&bots=0')).toBe('Grid, Free-for-All, no bots');
+    expect(line('map=mp_duga&gametype=dm&bots=3')).toBe('Grid, Free-for-All, 3 bots');
     expect(line('map=mp_villa&gametype=dom&bots=1&players=2')).toBe('Villa, Domination, 1 bot');
-    expect(line('map=mp_nuked&gametype=tdm&bots=0&players=2')).toBe('Nuketown, Team Deathmatch, no bots');
-    // Someone alone in a team mode still gets full teams, because the game ends a match with an empty team.
-    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, 6 against 6 with bots');
-    expect(botTeams({ bots: 0, players: 1, gametype: 'tdm' })).toEqual({ friends: 6, enemies: 6, people: 1 });
+    // The game fills the teams when it gets no number, so the page must not promise a match without bots.
+    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, with bots');
   });
 
   it('loads the map last, after ranked play is on', () => {
@@ -364,12 +357,15 @@ describe('Black Ops match start', () => {
   });
 
   it('restores saved progress, then saves it again when the game changes it', async () => {
+    const [before, after] = [{ xp: 100 }, { xp: 700 }].map((values) => savedBytes(savedGame(values)));
     const storage = memoryStorage();
-    writeProgress(storage, Uint8Array.from([1, 2, 200, 4]));
-    const game = fakeGame();
-    const sleep = vi.fn(async () => { if (game.version === 1) { game.block[2] = 201; game.version = 2; } });
+    writeProgress(storage, before);
+    const game = fakeGame({ size: before.length });
+    let loaded = null;
+    const sleep = vi.fn(async () => { if (game.version === 1) { loaded = Uint8Array.from(game.block); after.forEach((byte, i) => { game.block[i] = byte; }); game.version = 2; } });
     await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage }), sleep, running: forChecks(1) });
-    expect([...readProgress(storage)]).toEqual([1, 2, 201, 4]);
+    expect(loaded).toEqual(before);
+    expect(readProgress(storage)).toEqual(after);
   });
 
   it('ignores saved progress of the wrong size', async () => {
@@ -495,27 +491,33 @@ describe('Black Ops match start', () => {
     return { account, request };
   }
 
-  it('carries rank to another device through the account, and back', async () => {
-    const { request } = fakeAccount();
-    const [home, laptop] = [memoryStorage(), memoryStorage()];
-    const open = (storage) => openProgress({ storage, token: 'wp.x', request });
+  const RANK_50 = 1262500;
+  const save = (values) => savedBytes(savedGame({ wins: 5, losses: 4, ties: 1, completed: 10, xp: 5000, ...values }));
+  const textOf = (bytes) => { const kept = memoryStorage(); writeProgress(kept, bytes, 'x'); return kept.getItem('x'); };
+  async function session({ from = save(), account = fakeAccount(), storage = memoryStorage() } = {}) {
+    if (from) Object.assign(account.account, { rev: 1, files: { 'save/progress.bin': textOf(from) } });
+    const [say, report] = [vi.fn(), vi.fn()];
+    const open = () => openProgress({ storage, token: 'wp.x', request: account.request, say, report });
+    return { progress: await open(), open, say, report, storage, account: account.account };
+  }
 
-    const first = await open(home);
-    first.write(Uint8Array.from([1]));
-    await first.upload();
-    const second = await open(laptop);
-    expect([...second.read()]).toEqual([1]);
-    second.write(Uint8Array.from([2]));
-    await second.upload();
-    expect([...(await open(home)).read()]).toEqual([2]);
+  it('carries rank to another device through the account, and back', async () => {
+    const account = fakeAccount();
+    const home = await session({ from: null, account });
+    home.progress.write(save());
+    await home.progress.upload();
+    const laptop = await session({ from: null, account });
+    expect(laptop.progress.read()).toEqual(save());
+    laptop.progress.write(save({ xp: 6000 }));
+    await laptop.progress.upload();
+    expect((await home.open()).read()).toEqual(save({ xp: 6000 }));
   });
 
   it('keeps browser progress that never reached the account, and uploads it later', async () => {
-    const { account, request } = fakeAccount();
-    const storage = memoryStorage();
-    (await openProgress({ storage, token: 'wp.x', request })).write(Uint8Array.from([7]));
-    const next = await openProgress({ storage, token: 'wp.x', request });
-    expect([...next.read()]).toEqual([7]);
+    const { progress, open, account } = await session({ from: null });
+    progress.write(save());
+    const next = await open();
+    expect(next.read()).toEqual(save());
     await next.upload();
     expect(account.rev).toBe(1);
     await next.upload();
@@ -523,24 +525,120 @@ describe('Black Ops match start', () => {
   });
 
   it('does not overwrite the account when two devices play at once', async () => {
-    const { account, request } = fakeAccount();
-    const say = vi.fn();
-    const one = await openProgress({ storage: memoryStorage(), token: 'wp.x', request });
-    const two = await openProgress({ storage: memoryStorage(), token: 'wp.x', request, say });
-    one.write(Uint8Array.from([1]));
-    two.write(Uint8Array.from([2]));
-    await one.upload();
-    await two.upload();
-    expect(atob(account.files['save/progress.bin'])).toBe('\u0001');
-    expect(say).toHaveBeenCalledOnce();
+    const account = fakeAccount();
+    const [one, two] = [await session({ from: null, account }), await session({ from: null, account })];
+    one.progress.write(save({ xp: 100 }));
+    two.progress.write(save({ xp: 200 }));
+    await one.progress.upload();
+    await two.progress.upload();
+    expect(savedBytes(account.account.files)).toEqual(save({ xp: 100 }));
+    expect(two.say).toHaveBeenCalledOnce();
   });
 
   it('still plays when the account cannot be reached', async () => {
     const say = vi.fn();
     const progress = await openProgress({ storage: memoryStorage(), token: 'wp.x', say, request: async () => { throw new Error('offline'); } });
-    progress.write(Uint8Array.from([3]));
+    progress.write(save());
     await progress.upload();
-    expect([...progress.read()]).toEqual([3]);
+    expect(progress.read()).toEqual(save());
     expect(say).toHaveBeenCalledOnce();
+  });
+
+  it('saves what the game does in a win, a loss, a draw, a match left halfway and a Prestige', async () => {
+    const { progress, account, say, report } = await session();
+    const steps = [
+      { losses: 5 }, { losses: 4, wins: 6, completed: 11, xp: 6000 },
+      { losses: 5, wins: 6, completed: 11, xp: 6000 }, { losses: 5, wins: 6, completed: 12, xp: 6200 },
+      { losses: 6, wins: 6, completed: 12, xp: 6200 }, { losses: 5, wins: 6, ties: 2, completed: 13, xp: 6500 },
+      { losses: 6, wins: 6, ties: 2, completed: 13, xp: 6700 },
+      { losses: 7, wins: 6, ties: 2, completed: 13, xp: 6700 }, { losses: 6, wins: 7, ties: 2, completed: 14, xp: RANK_50 },
+      { losses: 6, wins: 7, ties: 2, completed: 14, xp: 0, prestige: 1 }, { losses: 6, wins: 8, ties: 2, completed: 15, xp: 900, prestige: 1 },
+    ];
+    for (const step of steps) {
+      progress.write(save(step));
+      expect(progress.read()).toEqual(save(step));
+      await progress.upload();
+      expect(savedBytes(account.files)).toEqual(save(step));
+    }
+    expect([progress.stopped(), say.mock.calls, report.mock.calls]).toEqual([false, [], []]);
+  });
+
+  it.each([
+    ['a record that started over', { wins: 0, losses: 1, ties: 1, completed: 1 }],
+    ['fewer wins', { wins: 4 }], ['fewer draws', { ties: 0 }], ['fewer finished matches', { completed: 9 }], ['less XP', { xp: 4999 }],
+    ['two losses gone', { losses: 2 }], ['a lower Prestige', { prestige: 1 }, { prestige: 2, xp: 0 }],
+    ['two Prestiges at once', { xp: 0, prestige: 2 }, { xp: RANK_50 }], ['a Prestige before level 50', { xp: 0, prestige: 1 }],
+    ['a Prestige that keeps its XP', { xp: RANK_50, prestige: 1 }, { xp: RANK_50 }],
+    ['a Prestige that loses wins', { xp: 0, prestige: 1, wins: 0 }, { xp: RANK_50 }],
+  ])('keeps the last good save after %s, says so once and stops saving', async (_, bad, before = {}) => {
+    const { progress, account, say, report } = await session({ from: save(before) });
+    progress.write(save(bad));
+    progress.write(save({ ...before, wins: 9 }));
+    await progress.upload();
+    expect(progress.read()).toEqual(save(before));
+    expect([account.rev, progress.stopped()]).toEqual([1, true]);
+    expect(say.mock.calls).toEqual([[expect.stringMatching(/^This session is not being saved\./)]]);
+    expect(report).toHaveBeenCalledOnce();
+    expect(report.mock.calls[0][0]).toMatch(/^save refused \(\w+\): won \d+ lost \d+ .*, then won \d+ /);
+    expect(report.mock.calls[0][0].length).toBeLessThan(160);
+  });
+
+  it('does not let losses drain away one match at a time', async () => {
+    const { progress, storage } = await session();
+    progress.write(save({ losses: 3 }));
+    await progress.upload();
+    progress.write(save({ losses: 2 }));
+    expect(progress.stopped()).toBe(true);
+    expect(savedBytes({ 'save/progress.bin': storage.getItem('cozy-bo1-progress:abc') })).toEqual(save({ losses: 3 }));
+  });
+
+  it('keeps a save it cannot read, wherever it is, and one the game could not write', async () => {
+    const broken = await session();
+    broken.progress.write(new Uint8Array(39272));
+    expect([broken.progress.stopped(), broken.progress.read()]).toEqual([true, save()]);
+
+    const account = fakeAccount();
+    Object.assign(account.account, { rev: 4, files: { 'save/progress.bin': 'AAAA' } });
+    const unread = await session({ from: null, account });
+    unread.progress.write(save());
+    await unread.progress.upload();
+    expect([unread.progress.stopped(), account.account.rev, account.account.files]).toEqual([true, 4, { 'save/progress.bin': 'AAAA' }]);
+
+    const storage = memoryStorage();
+    storage.setItem('cozy-bo1-progress:abc', 'AAAA');
+    const local = await session({ from: null, storage });
+    local.progress.write(save());
+    expect([local.progress.stopped(), storage.getItem('cozy-bo1-progress:abc')]).toEqual([true, 'AAAA']);
+
+    const fresh = await session({ from: null });
+    fresh.progress.write(new Uint8Array(39272));
+    fresh.progress.write(save({ wins: 0, losses: 1, ties: 0, completed: 0, xp: 0 }));
+    expect(fresh.progress.stopped()).toBe(false);
+    expect(fresh.progress.read()).toHaveLength(39272);
+  });
+
+  it('goes back to the account save when the browser holds a damaged one', async () => {
+    const { open, storage, report } = await session();
+    const damaged = textOf(save({ wins: 0, losses: 1, completed: 1 }));
+    storage.setItem('cozy-bo1-progress:abc', damaged);
+    const next = await open();
+    expect([next.read(), next.stopped()]).toEqual([save(), false]);
+    expect(storage.getItem('cozy-bo1-progress:abc:refused')).toBe(damaged);
+    expect(report).toHaveBeenCalledOnce();
+    next.write(save({ wins: 6 }));
+    expect(next.read()).toEqual(save({ wins: 6 }));
+  });
+
+  it('plays on after it stopped saving, and says so with each result', async () => {
+    const game = fakeGame({ states: [0, 10, 10, 0, 0] });
+    const [show, end, say] = [vi.fn(), vi.fn(), vi.fn()];
+    const progress = { read: () => new Uint8Array(0), write() {}, upload() {}, stopped: () => true };
+    const after = { open() {}, close() {}, skipped: () => false, show };
+    await runMatch(game, params('mode=mp&match=host&bots=3'), {
+      progress, after, results: { start: () => ({ end }) }, say, sleep: async () => {}, running: forChecks(8),
+    });
+    expect(say).toHaveBeenCalledWith(expect.stringMatching(/not being saved/));
+    expect(show).toHaveBeenCalledWith(null, null, { seen: null, saved: expect.stringMatching(/not being saved/) });
+    expect(end).not.toHaveBeenCalled();
   });
 });

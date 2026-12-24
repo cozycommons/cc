@@ -1,9 +1,10 @@
 import { mapName, modeName, readBoard } from './board.mjs';
-import { matchResult } from './progress.mjs';
+import { asSave, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
+const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
 const STEP_MS = 250;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
@@ -151,12 +152,21 @@ export function writeProgress(storage, bytes, key = PROGRESS_KEY) {
 }
 
 // The browser copy is newer only while it still carries the account's revision. Otherwise another device played since.
-export async function openProgress({ storage, token = '', say = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
+// A save the game cannot have reached from the last good ones by playing is never written.
+export async function openProgress({ storage, token = '', say = () => {}, report = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
   const headers = { 'x-profile-token': token };
   let key = PROGRESS_KEY;
   let rev = null;
   let uploaded = '';
+  let inAccount = null;
   let busy = false;
+  let stopped = false;
+  const refuse = (problem, kept, next) => report(`save refused (${problem}): ${saveTotals(kept)}, then ${saveTotals(next)}`);
+  const stop = (...facts) => {
+    stopped = true;
+    say(NOT_SAVED);
+    refuse(...facts);
+  };
   if (token) {
     try {
       const reply = await request({ headers });
@@ -165,18 +175,48 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
       key = `${PROGRESS_KEY}:${saved.user_key}`;
       rev = saved.rev;
       uploaded = saved.files?.[PROGRESS_FILE] || '';
-      if (uploaded && storage.getItem(`${key}:rev`) !== String(rev)) storage.setItem(key, uploaded);
-      storage.setItem(`${key}:rev`, String(rev));
+      inAccount = readSave({ [PROGRESS_FILE]: uploaded });
+      if (inAccount && storage.getItem(`${key}:rev`) !== String(rev)) storage.setItem(key, uploaded);
+      if (inAccount || !uploaded) storage.setItem(`${key}:rev`, String(rev));
     } catch {
       say('could not reach your account, so this rank stays in this browser');
     }
   }
+  const inBrowser = readSave({ [PROGRESS_FILE]: storage.getItem(key) });
+  let first = inBrowser;
+  let last = inBrowser;
+  if ((uploaded && !inAccount) || (!uploaded && storage.getItem(key) && !inBrowser)) {
+    stop('unreadable', inAccount, inBrowser);
+  } else if (inAccount) {
+    const problem = saveProblem(inAccount, inBrowser);
+    if (problem) {
+      refuse(problem, inAccount, inBrowser);
+      storage.setItem(`${key}:refused`, storage.getItem(key) || '');
+      storage.setItem(key, uploaded);
+      first = inAccount;
+      last = inAccount;
+    }
+  }
   return {
     read: () => readProgress(storage, key),
-    write: (bytes) => writeProgress(storage, bytes, key),
+    stopped: () => stopped,
+    write(bytes) {
+      if (stopped) return;
+      const next = asSave(bytes);
+      const older = [first, inAccount].find((save) => save && recordProblem(save, next));
+      const problem = (last && saveProblem(last, next)) || (older && recordProblem(older, next));
+      if (problem) {
+        stop(problem, older || last, next);
+        return;
+      }
+      if (!next) return;
+      first ??= next;
+      last = next;
+      writeProgress(storage, next, key);
+    },
     async upload(keepalive = false) {
       const text = storage.getItem(key) || '';
-      if (rev === null || busy || text === uploaded) return;
+      if (stopped || rev === null || busy || text === uploaded) return;
       busy = true;
       try {
         const reply = await request({
@@ -191,6 +231,7 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
         } else if (reply.ok) {
           rev = (await reply.json()).rev;
           uploaded = text;
+          inAccount = readSave({ [PROGRESS_FILE]: text });
           storage.setItem(`${key}:rev`, String(rev));
         }
       } catch {
@@ -437,6 +478,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   if (match.kind === 'classes') CLASSES.forEach(run);
   else if (match.kind === 'host') host();
   else join('looking for the host');
+  if (progress.stopped?.()) say(NOT_SAVED);
 
   const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
   let drawn = 0;
@@ -447,6 +489,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let result = null;
   let seen = null;
   const report = () => {
+    if (progress.stopped?.()) {
+      after.show(null, null, { seen, saved: NOT_SAVED });
+      return;
+    }
     const facts = before && latest ? matchResult(before, latest) : null;
     const sending = facts && result?.end(facts);
     const [ended, from, to] = [result, before, latest];

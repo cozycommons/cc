@@ -1315,7 +1315,7 @@
         note.textContent = text;
         note.hidden = /^in the (game|match)$/.test(text);
         clearTimeout(noteTimer);
-        if (/^(starting|this copy)| bots?$/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
+        if (/^(starting|this copy|This session)| bots?$/.test(text)) noteTimer = setTimeout(function() { note.hidden = !crashed; }, 8000);
       };
       if (!matches.supportsMatches(Module, match)) {
         say('this copy of the game cannot start matches by itself; use the menus: Local, then System Link');
@@ -1339,7 +1339,14 @@
         await matches.runMatch(Module, match, { score: score, say: say, running: running });
         return;
       }
-      var progress = await matches.openProgress({ storage: localStorage, token: profileToken, say: say });
+      var progress = await matches.openProgress({
+        storage: localStorage, token: profileToken, say: say,
+        report: async function(text) {
+          appendLog('[cozy] ' + text);
+          var reports = await import('/arcade/cozy-perf-report.mjs');
+          reports.createPerfReports({ game: 'bo1', token: profileToken }).send({ map: match.map, summary: {}, errors: [text] }, 'closed');
+        },
+      });
       window.addEventListener('pagehide', function() { progress.upload(true); });
       var after;
       var results;

@@ -208,10 +208,11 @@ function text(bytes, bit, size) {
   return value;
 }
 
+export const asSave = (bytes) => (bytes.length === SIZE && new DataView(bytes.buffer).getUint32(4) === VERSION ? bytes : null);
+
 export function readProgress(files) {
   try {
-    const bytes = Uint8Array.from(atob(files[PROGRESS_FILE]), (c) => c.charCodeAt(0));
-    return bytes.length === SIZE && new DataView(bytes.buffer).getUint32(4) === VERSION ? bytes : null;
+    return asSave(Uint8Array.from(atob(files[PROGRESS_FILE]), (c) => c.charCodeAt(0)));
   } catch {
     return null;
   }
@@ -240,6 +241,27 @@ export function rankOf(bytes) {
     fraction: top ? 1 : (xp - floor) / XP_PER_LEVEL[level - 1],
     next: nextUnlock(level),
   };
+}
+
+const TOTALS = { won: WINS, lost: LOSSES, drawn: TIES, finished: COMPLETED, xp: XP, prestige: PRESTIGE };
+
+export const saveTotals = (bytes) => (!bytes ? 'unreadable' : Object.entries(TOTALS).map(([name, bit]) => `${name} ${get(bytes, bit, 32)}`).join(' '));
+
+const gain = (kept, next, bit) => get(next, bit, 32) - get(kept, bit, 32);
+
+// The part of a save's record that playing cannot have taken away since an earlier one, or ''.
+export function recordProblem(kept, next) {
+  if (!next) return 'unreadable';
+  // The game counts a loss when a match starts, and takes it back after a win or a draw.
+  return ['won', 'drawn', 'finished'].find((name) => gain(kept, next, TOTALS[name]) < 0) || (gain(kept, next, LOSSES) < -1 ? 'lost' : '');
+}
+
+// The same for the save that directly follows another, with its level and Prestige.
+export function saveProblem(kept, next) {
+  const record = recordProblem(kept, next);
+  if (record) return record;
+  if (!gain(kept, next, PRESTIGE)) return gain(kept, next, XP) < 0 ? 'xp' : '';
+  return gain(kept, next, PRESTIGE) === 1 && rankOf(kept).level === MAX_LEVEL && !get(next, XP, 32) ? '' : 'prestige';
 }
 
 const REPORT_WEAPONS = [...GUNS, ...GEAR.lethal, ...STREAK_ITEMS];
