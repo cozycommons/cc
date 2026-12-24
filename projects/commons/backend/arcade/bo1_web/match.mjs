@@ -368,13 +368,17 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
 async function runZombiesAlone(game, match, { score, say, sleep, running }) {
   const run = commandRunner(game);
   const inMenus = () => game._rex_bo1_in_menus?.() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
+  const inGame = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
   let settled = 0;
+  let playing = 0;
   run(`map ${match.map}`);
   say('starting your map');
   while (running()) {
     await sleep(LOBBY_CHECK_MS);
     score.check();
     settled = inMenus() ? settled + 1 : 0;
+    playing = inGame() ? playing + 1 : 0;
+    if (playing === 2) say('in the game');
     if (settled > MENU_SETTLE_CHECKS) score.leave();
     if (!score.showing()) continue;
     if (!settled) score.hold(!score.pressed());
@@ -382,6 +386,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running }) {
     score.close();
     run(settled ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
+    playing = 0;
     await sleep(LOBBY_CHECK_MS * MENU_SETTLE_CHECKS);
   }
 }

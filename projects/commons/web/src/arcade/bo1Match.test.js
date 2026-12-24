@@ -184,8 +184,9 @@ describe('Black Ops match start', () => {
       check() { checks += 1; if (checks === 3) showing = true; if (checks === 6) pressed = true; },
       showing: () => showing, pressed: () => pressed, close() { showing = pressed = false; },
     });
-    const { game } = await playScored('match=host&players=1&map=zombie_moon', stretch(20, { state: 10, menus: 0 }), score);
+    const { game, said } = await playScored('match=host&players=1&map=zombie_moon', stretch(20, { state: 10, menus: 0 }), score);
     expect(game.ran).toEqual(['map zombie_moon', 'fast_restart']);
+    expect(said).toEqual(['starting your map', 'in the game', 'starting a new game', 'in the game']);
     expect(score.seen).toEqual([['hold', true], ['hold', true], ['hold', true], ['hold', false]]);
   });
 
