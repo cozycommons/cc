@@ -19,8 +19,9 @@ through that game's own lobby (OpenBF maps, MWR saves).
 
 | Route | Purpose | Guest | Signed in | Launch path |
 | --- | --- | --- | --- | --- |
-| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
+| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds a profile card, Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
+| `/arcade?game=<series>` | Choose a game in a `SERIES` (`boxhead`, `bejeweled`) | Same | Same | Card → the game |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
@@ -41,15 +42,44 @@ it takes to start one: Play now, With friends, Always-on worlds, Needs your PC
 and Kids. Add a game there and it appears on the home page, in search and in
 Continue playing.
 
-- A catalog game (Flash, Tetris) starts from its card and leaves the player on
-  its `?game=<id>` page. Games in a `SERIES` (Boxhead, Bejeweled) share a card.
-- A game in `MATCH_PATHS` starts through its page's `?play=1`. Details opens the
-  page without starting.
+- A card starts a game only when nothing is left to choose. A catalog game
+  starts from its card and leaves the player on its `?game=<id>` page. Tetris
+  opens on its own mode menu.
+- Games in a `SERIES` (Boxhead, Bejeweled) share a card, which opens
+  `?game=<series>` to pick one. Black Ops, Modern Warfare 3, Halo and Battlefront
+  open their lobby, where one Play button uses the last settings. Continue playing
+  goes straight back into the last Halo or Battlefront match.
+- The profile card shows up to two levels and the best Sprint time, and links to
+  `/arcade/profile`. Guests see a sign-in prompt there.
 - Continue playing comes from `arcade.recent` in this browser
   (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
   Ops and Modern Warfare 3 add the level from the account's save.
 - Open rooms are read every 20 seconds from the four room lists while the page is
   visible.
+
+### Checking every page
+
+`e2e/arcade-pages.mjs` opens the built site in Chrome, signed out and signed in,
+at desktop and phone size. It clicks each link and card, then every tab and
+button on each page, plus the ones those reveal. Phone size presses a button
+once per route. It fails on a crash, an error message, a failed request, a link
+that lands elsewhere, sideways scrolling, text that is hard to read, a covered
+button, or a card that starts a game it does not name. CI runs it when arcade
+code changes, with a separate job for each kind of visitor. A run stops after 10
+minutes and says how many clicks were left. It does not press Fullscreen, change
+dropdowns or type.
+
+```sh
+# From projects/commons/web, after a build with the three VITE_ values CI uses.
+npm run test:arcade-pages                                  # a few minutes
+npm run test:arcade-pages -- --visitor phone-signed-in      # one kind of visitor, as in one CI job
+npm run test:arcade-pages -- --shots /tmp/arcade           # keeps a picture of each page
+npm run test:arcade-pages -- --live https://cozycommons.dev  # signed out, links only
+```
+
+It never runs a real game or uses a real account: `e2e/arcade-pages-api.mjs`
+answers with made-up data. New links and pages are found by themselves. When a
+page calls a new endpoint, add a reply there; the run names the missing one.
 
 ### Signing in
 
@@ -817,9 +847,9 @@ players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bi
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
 `bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
-translate while you play. The page fetches the pack once per `shaderPackVersion` and starts without it after 12 seconds.
-The engine checks every entry and skips the ones it cannot use. Packs come from the player's game files, so they stay in
-Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+translate while you play. The page fetches the pack once per `shaderPackVersion` and gives up five seconds after the
+game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
+game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
@@ -842,6 +872,21 @@ applyToEngine(sens.set(slider.value) / 5); // the page's slider, or a change in 
 
 A change made in the game stays until the lobby sends a different number. `before` moves a game's older setting over and
 can go once players have moved. `createCarry` is only for an engine that takes whole counts.
+
+## Shared browser-game helpers (`game_web/`)
+
+Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `backend/arcade/game_web/` serves three
+zero-dependency helpers to every shooter:
+
+- `cozy-quality.mjs`: shared quality and scaling (`auto`, `performance`, `balanced`, `high`). `auto` picks `performance`
+  (downscaled up to 720p / 75% with sharpening) on laptops, 2x Retina Macs, iGPUs and phones, and `high` (native up to
+  4K `3840x2160` at up to 3x DPR) on high-end discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`,
+  `computeCanvasSize`, `detectGpuTier`, `CAS_WGSL`, and `createCasBlit` (5-tap spatial contrast-adaptive sharpening
+  pass, no frame interpolation).
+- `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with plain fallback,
+  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
+- `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
+  engine/worker-pushed frame deltas without fabricating missing metrics.
 
 ## Match results and the player profile
 

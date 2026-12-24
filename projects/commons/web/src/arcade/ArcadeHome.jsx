@@ -4,8 +4,8 @@ import {Input} from '@/components/ui/input';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
+import HomeProfile from './HomeProfile';
 import RecipesShelf from './RecipesShelf';
-import {SignInLink} from './ArcadeSignIn.jsx';
 import {FILTERS, findCard, gameLink, homeShelves, matchesSearch} from './games';
 import {playedWhen, recentGames} from './recentGames';
 import {SAVED_RANKS} from './savedRanks';
@@ -88,11 +88,11 @@ function ContinueCard({card, at, rank, ...launch}) {
       </>}
       <span>{playedWhen(at)}</span>
     </div>
-    <CardLink card={card} className="home-play" label={`Continue ${card.title}`} {...launch}>{card.action}</CardLink>
+    <CardLink card={card.resume ? {...card, to: card.resume} : card} className="home-play" label={`Continue ${card.title}`} {...launch}>Continue</CardLink>
   </li>;
 }
 
-function HomeCard({card, priority, ...launch}) {
+export function HomeCard({card, priority, ...launch}) {
   return <li className="home-card">
     <GameCover game={card.game} priority={priority} />
     <strong><CardLink card={card} className="home-card-link" {...launch}>{card.title}</CardLink></strong>
@@ -106,7 +106,7 @@ function HomeCard({card, priority, ...launch}) {
 }
 
 export default function ArcadeHome({
-  games, covers, hub, guest, ready = true, canSignIn, request, recipes = [], coopRooms = [], onPlayRecipe, launching, guestSeat,
+  games, covers, hub, guest, ready = true, canSignIn, request, identity, recipes = [], coopRooms = [], onPlayRecipe, launching, guestSeat,
   externalServices = [], launchingExternal = '', onLaunchExternal, children,
 }) {
   const [search, setSearch] = useSearchParams();
@@ -124,17 +124,17 @@ export default function ArcadeHome({
     .map(shelf => ({...shelf, cards: shelf.cards.filter(card => matchesSearch(card, text))}))
     .filter(shelf => shelf.cards.length > 0);
   const resume = recent.map(entry => ({...entry, card: findCard(shelves, entry.id)})).filter(entry => entry.card).slice(0, MAX_CONTINUE);
-  const ranked = resume.map(entry => entry.id).filter(id => SAVED_RANKS[id]).join();
+  const browsing = filter === 'all' && !text.trim();
   const launch = {opening: launchingExternal, onLaunchExternal};
 
   useEffect(() => {
-    if (!signedIn || !ranked) return undefined;
+    if (!signedIn) {setRanks({}); return undefined;}
     let live = true;
-    for (const id of ranked.split(',')) {
+    for (const id of Object.keys(SAVED_RANKS)) {
       SAVED_RANKS[id](request).then(rank => {if (live && rank) setRanks(known => ({...known, [id]: rank}));}).catch(() => {});
     }
     return () => {live = false;};
-  }, [request, signedIn, ranked]);
+  }, [request, signedIn]);
 
   function show(next) {
     setSearch(previous => {
@@ -149,14 +149,14 @@ export default function ArcadeHome({
     <div className="home">
       {guestSeat}
       {games.length === 0 && <div className="portal-panel portal-panel-body">{children}</div>}
-      {resume.length > 0 && filter === 'all' && !text.trim() && <section aria-labelledby="home-continue">
+      {browsing && !guestSeat && canSignIn && (guest || signedIn || identity) && <HomeProfile key={identity?.user_id} request={request} signedIn={!guest} identity={identity} ranks={ranks} />}
+      {resume.length > 0 && browsing && <section aria-labelledby="home-continue">
         <h2 id="home-continue">Continue playing</h2>
         <ul className="home-continue">
           {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.id] : null} {...launch} />)}
         </ul>
       </section>}
       <LiveRooms rooms={rooms} coopRooms={coopRooms} games={games} />
-      {guest && canSignIn && !guestSeat && <p className="home-guest"><SignInLink /> to keep your progress and play with friends.</p>}
       <div className="home-find">
         <Input type="search" className="home-search" aria-label="Search games" placeholder="Search games" value={text} onChange={event => setText(event.target.value)} />
         <SegmentedControl className="home-filters" aria-label="Show" value={filter} onValueChange={next => {if (next) show(next);}}>
