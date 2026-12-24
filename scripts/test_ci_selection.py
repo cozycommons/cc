@@ -58,6 +58,15 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["chat"])
 
+    def test_arcade_page_clicks_run_only_when_arcade_pages_can_change(self):
+        for path, selected in [
+            ("projects/commons/web/src/arcade/Arcade.jsx", True), ("projects/commons/web/e2e/arcade-pages.mjs", True),
+            ("projects/commons/web/src/components/ui/button.jsx", True), ("projects/commons/backend/arcade/game_web/frame.js", True),
+            ("projects/commons/web/src/dice/App.jsx", False), ("projects/commons/backend/arcade/routes.py", False),
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.select([path], TEST_FILES)["arcade-pages"], selected)
+
     def test_chat_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
             "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/components/ui/button.jsx",
@@ -621,7 +630,7 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(json.loads(outputs["frontend_files"]), ["src/dice/App.test.jsx"])
         self.assertIn("Frontend projects: dice", summary_path.read_text())
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
-                                      "frontend-tests": {"result": "success"}})
+                                      "frontend-tests": {"result": "success"}, "arcade-pages": {"result": "skipped"}})
         result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -656,7 +665,7 @@ class GateTests(unittest.TestCase):
         needs = {
             "changes": {"result": "success", "outputs": dict.fromkeys(ci.JOBS, "false")},
             "supply-chain": {"result": "success"},
-            **{job: {"result": "skipped"} for job in ci.JOBS[1:]},
+            **{job: {"result": "skipped"} for job in ci.JOBS if job not in ci.FRONTEND_JOBS},
         }
         script = str(Path(ci.__file__).resolve())
         for lint in ({"result": "success"}, {"result": "failure"}, {"result": "cancelled"}, {}, None):

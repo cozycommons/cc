@@ -19,8 +19,9 @@ through that game's own lobby (OpenBF maps, MWR saves).
 
 | Route | Purpose | Guest | Signed in | Launch path |
 | --- | --- | --- | --- | --- |
-| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
+| `/arcade` | Home: every game in shelves (`?show=<shelf>` picks one) | Classic Flash and Tetris play as guest | Adds a profile card, Continue playing, open rooms, hosted worlds, recipes | Card → the game or its page |
 | `/arcade?game=<id>` | One game's detail page | Play as guest | Play, saved runs | In-page player |
+| `/arcade?game=<series>` | Choose a game in a `SERIES` (`boxhead`, `bejeweled`) | Same | Same | Card → the game |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
@@ -42,15 +43,44 @@ it takes to start one: Play now, With friends, Always-on worlds, Needs your PC
 and Kids. Add a game there and it appears on the home page, in search and in
 Continue playing.
 
-- A catalog game (Flash, Tetris) starts from its card and leaves the player on
-  its `?game=<id>` page. Games in a `SERIES` (Boxhead, Bejeweled) share a card.
-- A game in `MATCH_PATHS` starts through its page's `?play=1`. Details opens the
-  page without starting.
+- A card starts a game only when nothing is left to choose. A catalog game
+  starts from its card and leaves the player on its `?game=<id>` page. Tetris
+  opens on its own mode menu.
+- Games in a `SERIES` (Boxhead, Bejeweled) share a card, which opens
+  `?game=<series>` to pick one. Black Ops, Modern Warfare 3, Halo and Battlefront
+  open their lobby, where one Play button uses the last settings. Continue playing
+  goes straight back into the last Halo or Battlefront match.
+- The profile card shows up to two levels and the best Sprint time, and links to
+  `/arcade/profile`. Guests see a sign-in prompt there.
 - Continue playing comes from `arcade.recent` in this browser
   (`arcade/recentGames.js`). Call `rememberGame(id)` where a game launches. Black
   Ops and Modern Warfare 3 add the level from the account's save.
 - Open rooms are read every 20 seconds from the four room lists while the page is
   visible.
+
+### Checking every page
+
+`e2e/arcade-pages.mjs` opens the built site in Chrome, signed out and signed in,
+at desktop and phone size. It clicks each link and card, then every tab and
+button on each page, plus the ones those reveal. Phone size presses a button
+once per route. It fails on a crash, an error message, a failed request, a link
+that lands elsewhere, sideways scrolling, text that is hard to read, a covered
+button, or a card that starts a game it does not name. CI runs it when arcade
+code changes, with a separate job for each kind of visitor. A run stops after 10
+minutes and says how many clicks were left. It does not press Fullscreen, change
+dropdowns or type.
+
+```sh
+# From projects/commons/web, after a build with the three VITE_ values CI uses.
+npm run test:arcade-pages                                  # a few minutes
+npm run test:arcade-pages -- --visitor phone-signed-in      # one kind of visitor, as in one CI job
+npm run test:arcade-pages -- --shots /tmp/arcade           # keeps a picture of each page
+npm run test:arcade-pages -- --live https://cozycommons.dev  # signed out, links only
+```
+
+It never runs a real game or uses a real account: `e2e/arcade-pages-api.mjs`
+answers with made-up data. New links and pages are found by themselves. When a
+page calls a new endpoint, add a reply there; the run names the missing one.
 
 ### Signing in
 

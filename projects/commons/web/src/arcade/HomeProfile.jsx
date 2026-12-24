@@ -1,0 +1,49 @@
+import React, {useEffect, useState} from 'react';
+import {Link} from 'react-router-dom';
+import {ChevronRight} from 'lucide-react';
+import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
+import {SignInLink} from './ArcadeSignIn.jsx';
+import {clock} from './RunHistory';
+
+const MAX_LEVELS = 2;
+
+function highlights(player, ranks) {
+  const levels = (player?.games || [])
+    .map(game => ({name: game.name, rank: game.rank || ranks[game.id], at: Date.parse(game.last_played_at) || 0}))
+    .filter(game => game.rank)
+    .sort((a, b) => b.at - a.at || (b.rank.prestige || 0) - (a.rank.prestige || 0) || b.rank.level - a.rank.level)
+    .slice(0, MAX_LEVELS)
+    .map(({name, rank}) => [name, `${rank.prestige > 0 ? `Prestige ${rank.prestige}, level` : 'Level'} ${rank.level}`]);
+  const sprint = player?.tetris?.standings?.sprint?.best_time_ms;
+  return sprint == null ? levels : [...levels, ['Tetris Sprint', clock(sprint)]];
+}
+
+export default function HomeProfile({request, signedIn, identity, ranks}) {
+  const [player, setPlayer] = useState(null);
+  useEffect(() => {
+    if (!signedIn) {setPlayer(null); return undefined;}
+    let live = true;
+    request('player').then(next => {if (live) setPlayer(next);}).catch(() => {});
+    return () => {live = false;};
+  }, [request, signedIn]);
+
+  if (!signedIn) return <section className="home-profile" aria-label="Your arcade profile">
+    <div>
+      <strong>Keep your levels and best scores</strong>
+      <span>Sign in for an arcade profile with your recent matches, and to play with friends.</span>
+    </div>
+    <SignInLink className="home-play">Sign in</SignInLink>
+  </section>;
+
+  const name = player?.name || identity?.display_name || 'Your profile';
+  const best = highlights(player, ranks);
+  return <section className="home-profile" aria-label="Your arcade profile">
+    <PlayerAvatar profile={{...identity, display_name: name}} size={48} linkToProfile={false} />
+    <div>
+      <strong>{name}</strong>
+      {best.length > 0 ? <ul>{best.map(([game, value]) => <li key={game}>{game} <b>{value}</b></li>)}</ul>
+        : <span>Levels, best scores and recent matches from every game</span>}
+    </div>
+    <Link className="home-profile-link" to="/arcade/profile">View profile<ChevronRight size={16} aria-hidden="true" /></Link>
+  </section>;
+}

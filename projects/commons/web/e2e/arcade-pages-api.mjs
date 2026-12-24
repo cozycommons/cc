@@ -1,0 +1,113 @@
+// Made-up replies for every arcade endpoint the pages read. No game files and no real people.
+const flash = (id, title, extra) => ({id, title, kind: 'flash', group: 'Classic Games', frame_rates: [0], aspect: '640/480', coop: false, thumb_url: `/art/${id}.svg`, ...extra});
+const bundle = (id, title, extra) => ({id, title, kind: 'web_bundle', frame_rates: [0], ...extra});
+const blocks = (id, title, extra) => ({id, title, shell: true, frame_rates: [0, 60], card_url: `/art/${id}.svg`, ...extra});
+
+export const GAMES = [
+  blocks('sprint', 'Sprint', {thumb_url: '/art/sprint.svg'}), blocks('marathon', 'Marathon'), blocks('battle', 'Battle'), blocks('shell-practice', 'Practice'),
+  {id: 'practice', title: 'Practice in Blocks', frame_rates: [0]}, {id: 'battle-practice', title: 'Battle Practice', frame_rates: [0]},
+  flash('armor-mayhem', 'Armor Mayhem'), flash('bejeweled-2', 'Bejeweled 2'), flash('bejeweled-blitz', 'Bejeweled Blitz'), flash('bejeweled-twist', 'Bejeweled Twist'),
+  flash('boxhead-2play', 'Boxhead 2Play Rooms', {coop: true}), flash('boxhead-halloween', 'Boxhead: Halloween Special'), flash('boxhead-more-rooms', 'Boxhead: More Rooms'),
+  flash('boxhead-rooms', 'Boxhead: The Rooms'), flash('boxhead-zombie-wars', 'Boxhead: The Zombie Wars'),
+  flash('plants-vs-zombies', 'Plants vs. Zombies'), flash('strike-force-heroes-2', 'Strike Force Heroes 2'),
+];
+const ACCOUNT_GAMES = [
+  bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
+  bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
+];
+const COVERS = Object.fromEntries(['bo1', 'mw2', 'h1', 'halo-ce', 'openbf', 'bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
+
+const options = entries => Object.entries(entries).map(([id, label]) => ({id, label}));
+const day = days => new Date(Date.now() - days * 86_400_000).toISOString();
+
+export const USER = {id: '10000000-0000-4000-8000-000000000001', email: 'ann@example.test', is_anonymous: false, user_metadata: {full_name: 'Ann Example'}};
+export function session() {
+  const expires = Math.floor(Date.now() / 1000) + 86_400;
+  const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return {access_token: `${part({alg: 'HS256', typ: 'JWT'})}.${part({sub: USER.id, role: 'authenticated', exp: expires})}.made-up`,
+    refresh_token: 'made-up', token_type: 'bearer', expires_in: 86_400, expires_at: expires, user: USER};
+}
+
+function room(game, code, settings, extra) {
+  return {code, game, status: 'waiting', is_host: false, host_user_id: 'u-2', match_seq: 0, max_players: 8, member_count: 1, peer_count: 1, compatible: true, settings,
+    members: [{user_id: 'u-2', name: 'Bo', is_host: true, ready: true, connected: true, peer_id: 0}],
+    relay: {url: 'wss://relay.example.test/', ticket: 'made-up', expires_at: 1, peer_id: 0}, launch_url: null, server: {online: true, tick_ms_avg: 0.7}, ...extra};
+}
+const ROOMS = {
+  bo1: room('bo1', 'zm-bo1234', {mode: 'zm', mode_label: 'Zombies', map: 'zombie_theater', map_label: 'Kino der Toten', gametype: 'zclassic', gametype_label: 'Classic Zombies'}, {mode: 'zm', mode_label: 'Zombies', max_players: 4}),
+  mw3: room('mw2', 'mw3-dome-bo1234', {map: 'mp_dome', map_label: 'Dome', mode: 'war', mode_label: 'Team Deathmatch', bots: 6, bot_skill: 'normal', bot_skill_label: 'Normal'}),
+  halo: room('halo-ce', 'blood-bo1234', {map: 'bloodgulch', map_label: 'Blood Gulch', gametype: 'slayer', gametype_label: 'Slayer', bots_count: 6, bots_skill: 'normal', bots_teams: 'even'}),
+  openbf: room('openbf', 'tat2-bo1234', {map: 'tat2', map_label: 'Tatooine: Mos Eisley', game: 'bf2', era: 'gcw', era_label: 'Galactic Civil War', mode: 'con', mode_label: 'Conquest', bots: 16, difficulty: 'normal', cheats: false, awards: true, build_id: null, protocol: 13}),
+};
+
+const H1_ROOM = {
+  code: 'h1-ann123', status: 'waiting', match_seq: 0, is_host: true, member_count: 1, all_ready: true, launch: null,
+  settings: {map: 'mp_crash', map_label: 'Crash', gametype: 'war', gametype_label: 'Team Deathmatch', bots_count: 10, bot_difficulty: 1, bot_difficulty_label: 'Regular', max_clients: 12, score_limit: 75, time_limit: 10, bots_autofill: true},
+  members: [{id: USER.id, name: 'Ann Example', is_host: true, ready: true, online: true}], fridge: {connected: true, files: []},
+};
+
+const META = {
+  bo1: {game: 'bo1', subnet: '10.36.0.0/24', frame_header_bytes: 12, max_datagram_bytes: 4096, max_rooms: 16,
+    modes: [{id: 'zm', label: 'Zombies', max_players: 4, default_map: 'zombie_theater'}, {id: 'mp', label: 'Multiplayer', max_players: 18, default_map: 'mp_nuked'}],
+    maps: [{id: 'zombie_theater', label: 'Kino der Toten', mode: 'zm', gametypes: ['zclassic']}, {id: 'zombietron', label: 'Dead Ops Arcade', mode: 'zm', gametypes: ['zdoa']}, {id: 'mp_nuked', label: 'Nuketown', mode: 'mp', gametypes: ['tdm', 'dom']}],
+    gametypes: options({zclassic: 'Classic Zombies', zdoa: 'Dead Ops Arcade', tdm: 'Team Deathmatch', dom: 'Domination'}), client_url: '/arcade/bo1/web/', client_urls: {zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/'}},
+  mw3: {maps: options({mp_dome: 'Dome', mp_seatown: 'Seatown'}), modes: options({dm: 'Free-for-all', war: 'Team Deathmatch'}), bot_skills: options({easy: 'Easy', normal: 'Normal', hard: 'Hard'}), max_bots: 10, max_players: 8},
+  halo: {maps: options({bloodgulch: 'Blood Gulch', hangemhigh: "Hang 'Em High"}), gametypes: options({slayer: 'Slayer', team_slayer: 'Team Slayer'}), bot_skills: ['recruit', 'easy', 'normal', 'heroic', 'veteran', 'legendary'], server: {online: true, tick_ms_avg: 0.7}},
+  openbf: {game: 'openbf', protocol: 13, games: options({bf2: 'Battlefront II', bf1: 'Battlefront I'}), eras: options({cw: 'Clone Wars', gcw: 'Galactic Civil War'}), modes: options({con: 'Conquest', ctf: 'Capture the Flag'}),
+    maps: [{id: 'tat2', label: 'Tatooine: Mos Eisley', game: 'bf2', eras: ['cw', 'gcw'], modes: ['con', 'ctf'], mode_eras: {con: ['gcw', 'cw'], ctf: ['gcw']}}, {id: 'bf1_bes2', label: 'Bespin: Cloud City', game: 'bf1', eras: ['cw', 'gcw'], modes: ['con'], mode_eras: {con: ['gcw', 'cw']}}],
+    difficulties: ['easy', 'normal', 'hard', 'elite'], max_bots: 32, max_players: 8},
+  h1: {game: 'h1', runtime: 'h1-mod', maps: options({mp_shipment: 'Shipment', mp_crash: 'Crash'}), gametypes: options({war: 'Team Deathmatch', dm: 'Free-for-All'}),
+    bot_difficulties: [{value: 0, label: 'Recruit'}, {value: 1, label: 'Regular'}],
+    presets: [{id: 'crash', name: 'Crash 6v6 TDM', description: 'Team Deathmatch on Crash.', map: 'mp_crash', gametype: 'war', bots_count: 10, bot_difficulty: 1, max_clients: 12, score_limit: 75, time_limit: 10}],
+    networking: {transport: 'cozy-tunnel', udp_port: 27016, tcp_ports: [], lan_only: true}},
+};
+
+const played = (id, game, name, extra) => ({id, game, name, matches: 0, won: 0, lost: 0, drawn: 0, kills: null, deaths: null, seconds: 0, best_score: null, best_kills: null, bests: {}, last_played_at: null, rank: null, ...extra});
+const PLAYER = {
+  name: 'Ann Example', avatar: null,
+  games: [
+    played('bo1-zm', 'bo1', 'Black Ops Zombies', {matches: 3, kills: 1204, deaths: 4, best_kills: 611, bests: {round: 14, points: 90000}, last_played_at: day(1), rank: {xp: 600, level: 2, prestige: 0, fraction: 0.1, left: 900}}),
+    played('bo1', 'bo1', 'Black Ops Multiplayer'), played('mw2', 'mw2', 'Modern Warfare 3'),
+    played('halo-ce', 'halo-ce', 'Halo: Combat Evolved', {matches: 2, won: 1, lost: 1, best_score: 25, last_played_at: day(2), rank: {xp: 250, level: 1, prestige: 0, fraction: 0.5, left: 250}}),
+    played('openbf', 'openbf', 'Star Wars: Battlefront'),
+  ],
+  recent: [{id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'}],
+  tetris: {standings: {sprint: {best_time_ms: 61234}}, runs: []},
+};
+const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
+
+const REPLIES = {
+  'GET guest/catalog': {installed: true, games: GAMES, covers: COVERS},
+  'GET package': {installed: true, can_install: false, games: [...GAMES, ...ACCOUNT_GAMES], covers: COVERS, recipes: [], coop_rooms: []},
+  'GET profile': {nickname: 'Ann', avatar: '', frame_rate: 0, das_ms: 133, arr_ms: 10, music: 50, effects: 50, controls: {}},
+  'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
+  'POST external/world-one/launch': {url: 'about:blank'},
+  'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
+  'GET player': PLAYER, 'GET matches': {recent: [], best_by_map: []},
+  'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
+  'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
+  'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
+  'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
+};
+
+export function reply(method, path, query, body, origin) {
+  const known = REPLIES[`${method} ${path}`];
+  if (known) return known;
+  const [game, area, code] = path.split('/');
+  if (method === 'GET' && area === 'meta' && META[game]) return META[game];
+  if (ROOMS[game] && area === 'rooms') return method === 'GET' && !code ? {rooms: [ROOMS[game]]} : ROOMS[game];
+  if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
+  if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
+  if (path === 'profile' || path === 'profile/kids') return {...REPLIES['GET profile'], ...body};
+  if (/^web-profiles\/[\w-]+$/.test(path)) return {rev: 1, files: {}};
+  if (/^web-profiles\/[\w-]+\/token$/.test(path)) return {token: 'wp.made-up'};
+  if (path === 'sessions' || path === 'guest/sessions') {
+    const wanted = [...GAMES, ...ACCOUNT_GAMES].find(entry => entry.id === body.game);
+    if (wanted?.kind === 'web_bundle') return {kind: 'web_bundle', game: wanted.id, launch_url: origin + '/arcade/w/made-up/', profile_token: 'wp.made-up'};
+    return wanted?.shell || body.game === 'rstris' ? {id: 's-1', game: 'blocks-shell', title: 'Blocks and Friends', shell_mode: wanted?.id || '', input: {targets: {}}}
+      : {id: 's-1', game: wanted?.id, kind: wanted?.kind, title: wanted?.title, coop: wanted?.coop, aspect: wanted?.aspect, input: {targets: {}}};
+  }
+  if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
+  if (path === 'coop/rooms') return {room: 'made-up-room'};
+  return null;
+}
