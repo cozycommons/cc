@@ -159,54 +159,93 @@ export function observePhysicalSize(element, onResize, {
   return () => observer.disconnect();
 }
 
-// Discrete-step Dynamic Resolution Scaling (DRS) controller with hysteresis.
-// Keeps the swapchain fixed at native physical pixels while stepping an offscreen 3D render target.
+// Discrete-step Dynamic Resolution Scaling (DRS) controller with hitch immunity, VSync-safe recovery, and backoff.
+// Uses a rolling median window so isolated loading hitches never trigger a scale drop, supports GPU work-time
+// when available, and probes one step up after steady at-budget VSync frames (backing off if a probe fails).
 export function createDrsController({
   targetFps = 60,
   steps = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
   initialScale = 1.0,
+  windowSize = 15,
   downFrames = 15,
-  upFrames = 90,
+  upFrames = 180,
+  maxUpFrames = 1800,
+  probeWindow = 60,
   downMargin = 1.15,
-  upMargin = 0.75,
-  alpha = 0.2,
+  upMargin = 1.05,
+  gpuUpMargin = 0.75,
 } = {}) {
   const ordered = [...steps].filter((s) => Number.isFinite(s) && s > 0).sort((a, b) => a - b);
   if (!ordered.length) ordered.push(1.0);
   const budgetMs = 1000 / Math.max(1, targetFps);
+  const winLen = Math.max(3, Math.floor(windowSize));
+  const ring = new Float64Array(winLen);
+  const scratch = new Float64Array(winLen);
+  let writeIdx = 0;
+  let fill = 0;
   let index = ordered.reduce(
     (best, val, i) => (Math.abs(val - initialScale) < Math.abs(ordered[best] - initialScale) ? i : best),
     ordered.length - 1,
   );
-  let emaMs = budgetMs;
   let slowStreak = 0;
-  let fastStreak = 0;
+  let stableStreak = 0;
+  let probeRemaining = 0;
+  let currentUpFrames = Math.max(1, Math.floor(upFrames));
+  let medianMs = budgetMs;
 
-  function sample(frameMs) {
-    if (!Number.isFinite(frameMs) || frameMs <= 0 || frameMs > 1000) return { scale: ordered[index], changed: false, emaMs };
-    emaMs = emaMs * (1 - alpha) + frameMs * alpha;
+  function median() {
+    const view = scratch.subarray(0, fill);
+    view.set(fill === winLen ? ring : ring.subarray(0, fill));
+    view.sort();
+    return view[Math.floor(fill / 2)];
+  }
+
+  // Pass frameMs (rAF/present interval) and optional gpuMs (measured GPU/frame work time when available).
+  function sample(frameMs, gpuMs = null) {
+    const hasGpu = Number.isFinite(gpuMs) && gpuMs > 0;
+    const raw = hasGpu ? gpuMs : frameMs;
+    if (!Number.isFinite(raw) || raw <= 0 || raw > 10000) {
+      return { scale: ordered[index], changed: false, medianMs: Number(medianMs.toFixed(2)) };
+    }
+    ring[writeIdx] = raw;
+    writeIdx = (writeIdx + 1) % winLen;
+    if (fill < winLen) fill += 1;
+    medianMs = median();
+
+    if (probeRemaining > 0) probeRemaining -= 1;
     let changed = false;
-    if (emaMs > budgetMs * downMargin) {
+    const upLimit = budgetMs * (hasGpu ? gpuUpMargin : upMargin);
+
+    if (fill >= Math.min(winLen, 5) && medianMs > budgetMs * downMargin) {
       slowStreak += 1;
-      fastStreak = 0;
+      stableStreak = 0;
       if (slowStreak >= downFrames && index > 0) {
         index -= 1;
         slowStreak = 0;
+        writeIdx = 0;
+        fill = 0;
         changed = true;
+        if (probeRemaining > 0) {
+          currentUpFrames = Math.min(maxUpFrames, currentUpFrames * 2);
+          probeRemaining = 0;
+        }
       }
-    } else if (emaMs < budgetMs * upMargin) {
-      fastStreak += 1;
+    } else if (medianMs <= upLimit) {
+      stableStreak += 1;
       slowStreak = 0;
-      if (fastStreak >= upFrames && index < ordered.length - 1) {
+      if (probeRemaining === 0 && stableStreak >= currentUpFrames && index < ordered.length - 1) {
         index += 1;
-        fastStreak = 0;
+        stableStreak = 0;
+        writeIdx = 0;
+        fill = 0;
+        probeRemaining = probeWindow;
         changed = true;
       }
     } else {
       slowStreak = 0;
-      fastStreak = 0;
+      stableStreak = 0;
     }
-    return { scale: ordered[index], changed, emaMs: Number(emaMs.toFixed(2)) };
+    return { scale: ordered[index], changed, medianMs: Number(medianMs.toFixed(2)) };
   }
 
   function reset(nextScale = ordered[ordered.length - 1]) {
@@ -214,15 +253,20 @@ export function createDrsController({
       (best, val, i) => (Math.abs(val - nextScale) < Math.abs(ordered[best] - nextScale) ? i : best),
       ordered.length - 1,
     );
-    emaMs = budgetMs;
+    writeIdx = 0;
+    fill = 0;
+    medianMs = budgetMs;
     slowStreak = 0;
-    fastStreak = 0;
+    stableStreak = 0;
+    probeRemaining = 0;
+    currentUpFrames = Math.max(1, Math.floor(upFrames));
     return ordered[index];
   }
 
   return {
     get scale() { return ordered[index]; },
-    get emaMs() { return Number(emaMs.toFixed(2)); },
+    get medianMs() { return Number(medianMs.toFixed(2)); },
+    get upFrames() { return currentUpFrames; },
     sample,
     reset,
   };
@@ -287,10 +331,43 @@ export function createQuality({
   return { get, set, resolved, sizeFor };
 }
 
+/*
+ * Qualcomm Snapdragon Game Super Resolution (SGSR v1) WGSL fragment port.
+ * Ported from https://github.com/SnapdragonGameStudios/snapdragon-gsr
+ * file sgsr/v1/include/glsl/sgsr1_shader_mobile_edge_direction.frag
+ * commit d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e
+ *
+ * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * 3. Neither the name of the copyright holder nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
 export const SGSR1_WGSL = /* wgsl */ `
-// 1-pass Qualcomm Snapdragon Game Super Resolution (SGSR v1) WGSL fragment port (edge-directed 12-tap FastLanczos).
-// Copyright (c) 2025, Qualcomm Innovation Center, Inc. All rights reserved.
-// SPDX-License-Identifier: BSD-3-Clause
+// 1-pass Qualcomm SGSR v1 WGSL fragment port (BSD-3-Clause, Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc.)
 struct SgsrParams { edgeThreshold: f32, edgeSharpness: f32, useEdgeDirection: f32, _pad: f32 };
 @group(0) @binding(0) var srcTex: texture_2d<f32>;
 @group(0) @binding(1) var srcSamp: sampler;

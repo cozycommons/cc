@@ -85,17 +85,26 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
   expect(CAS_WGSL).toContain('vec3(1.0) - mx');
   expect(CAS_WGSL).not.toContain('2.0 - mx');
 
-  // Discrete-step DRS steps down under sustained slow frames and recovers with hysteresis
-  const drs = createDrsController({ targetFps: 60, steps: [0.5, 0.75, 1.0], downFrames: 5, upFrames: 10 });
+  // Discrete-step DRS: ignores a single 900 ms loading hitch at 60 Hz VSync, drops on sustained slow frames,
+  // recovers at steady 16.67 ms VSync frames, and backs off if a step-up probe fails immediately.
+  const drs = createDrsController({ targetFps: 60, steps: [0.8, 0.9, 1.0], downFrames: 5, upFrames: 20, probeWindow: 20 });
+  for (let i = 0; i < 30; i += 1) drs.sample(16.67);
   expect(drs.scale).toBe(1.0);
-  let steppedDown = false;
-  for (let i = 0; i < 15; i += 1) {
-    if (drs.sample(30).changed) steppedDown = true;
-  }
-  expect(steppedDown).toBe(true);
-  expect(drs.scale).toBeLessThan(1.0);
-  for (let i = 0; i < 40; i += 1) drs.sample(8);
+  // Single 900 ms hitch must NOT drop scale
+  drs.sample(900);
+  for (let i = 0; i < 30; i += 1) drs.sample(16.67);
   expect(drs.scale).toBe(1.0);
+  // Sustained 25 ms frames drop cleanly one step to 0.9 (fresh window prevents stale double-drop)
+  for (let i = 0; i < 14; i += 1) drs.sample(25);
+  expect(drs.scale).toBe(0.9);
+  // Steady 60 Hz VSync (16.67 ms) recovers back to 1.0
+  for (let i = 0; i < 40 && drs.scale < 1.0; i += 1) drs.sample(16.67);
+  expect(drs.scale).toBe(1.0);
+  // Immediate failure during probeWindow drops back to 0.9 and doubles upFrames backoff
+  const beforeBackoff = drs.upFrames;
+  for (let i = 0; i < 12; i += 1) drs.sample(25);
+  expect(drs.scale).toBe(0.9);
+  expect(drs.upFrames).toBe(beforeBackoff * 2);
 
   // observePhysicalSize uses devicePixelContentBoxSize and falls back cleanly on Safari
   const sizes = [];
@@ -154,7 +163,7 @@ it('caches unsupported unadjustedMovement for Safari, tracks Esc cooldown, filte
   expect(canvas.requestPointerLock).toHaveBeenCalledWith();
 
   expect(await pl.lockKeyboard()).toBe(true);
-  expect(lockFn).toHaveBeenCalled();
+  expect(lockFn).toHaveBeenCalledWith(['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
   pl.destroy();
   expect(unlockFn).toHaveBeenCalled();
 

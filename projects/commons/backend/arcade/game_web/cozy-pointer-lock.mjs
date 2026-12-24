@@ -2,7 +2,8 @@
 // Handles unadjustedMovement fallback without losing Safari user activation, Chromium's ~1.3 s post-Esc cooldown,
 // first-frame post-lock mouse spike filtering, refusal-safe click suppression, and fullscreen keyboard.lock().
 
-const DEFAULT_LOCK_KEYS = Object.freeze(['Escape', 'Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
+// Never capture Escape by default so fullscreen Esc exits immediately unless a game opts in.
+const DEFAULT_LOCK_KEYS = Object.freeze(['Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
 export function createPointerLock(canvas, {
   doc = globalThis.document,

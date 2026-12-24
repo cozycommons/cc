@@ -882,13 +882,14 @@ zero-dependency helpers to every shooter:
   `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
   masked Safari `"Apple GPU"` / mid-range GPUs, and `high` (native up to 4K `3840x2160` at up to 3x DPR) on high-end
   discrete GPUs such as RTX 4090 on a 4K TV. Exports `createQuality`, `computeCanvasSize`, `detectGpuTier`,
-  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (discrete-step
-  frame-time DRS with hysteresis), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 edge-directed FastLanczos fragment shader,
-  BSD-3-Clause), `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
+  `observePhysicalSize` (`devicePixelContentBoxSize` with Safari fallback), `createDrsController` (hitch-immune,
+  VSync-safe discrete-step DRS with exponential backoff), `SGSR1_WGSL` (1-pass Qualcomm SGSR v1 WGSL port,
+  BSD-3-Clause; verify on a real WebGPU device with off/CAS/SGSR shots and GPU timing before enabling in a game),
+  `CAS_WGSL`, and `createUpscaleBlit` / `createCasBlit`.
 - `cozy-pointer-lock.mjs`: `createPointerLock(canvas)` requests `{ unadjustedMovement: true }` with Safari-safe cached
   fallback, tracks Chromium's ~1.3 s post-Esc cooldown (`cooldownRemainingMs`), drops first-frame post-lock mouse
-  spikes (`filterDelta`), exposes fullscreen `lockKeyboard`/`unlockKeyboard`, patches `canvas.requestPointerLock`, and
-  suppresses the acquiring click only when lock actually succeeded.
+  spikes (`filterDelta`), exposes opt-in fullscreen `lockKeyboard`/`unlockKeyboard` (never locks `Escape` by default),
+  patches `canvas.requestPointerLock`, and suppresses the acquiring click only when lock actually succeeded.
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract for both rAF and
   engine/worker-pushed frame deltas without fabricating missing metrics.
 
