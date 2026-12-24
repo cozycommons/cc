@@ -843,6 +843,14 @@ This needs a `bo1mp` build with the exports that `supportsMatches` checks. With 
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
+`bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
+translate while you play. The page fetches the pack once per `shaderPackVersion` and starts without it after 12 seconds.
+The engine checks every entry and skips the ones it cannot use. Packs come from the player's game files, so they stay in
+Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+
+Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
+if the game writes its numbers late. A match that ended before anyone scored is not saved.
+
 ## Mouse sensitivity
 
 Every shooter uses Counter-Strike's numbers: at 1.0, one raw mouse count turns the view 0.022 degrees from the hip. The
@@ -923,6 +931,40 @@ after.show(facts, { saved });       // adds the level and where it was saved; pa
 The panel goes into `root` (the page body by default), or into the full-screen element while there is one. It takes the
 focus and keeps new key presses from the game. Key releases still reach the page, but a game that ignores keys while its
 canvas has no focus must let go of held keys itself.
+
+What the panel does is the same in every game. How it looks belongs to the game, which passes a `theme` from its own page:
+
+```js
+createAfterMatch({ ...options, theme: { css: MY_LOOK, art: myCanvas } });
+```
+
+- `css` comes after the shared rules. Set the `--after-*` properties on `.cozy-after` first (accent, box, text, line,
+  button, radius, fonts); `[data-result="won"]`, `"lost"` and `"draw"` give each ending its own look.
+- `art` is one element behind the panel, such as a canvas the game draws from files the player already loaded.
+- `show(facts, { rows, title, news, saved })` chooses the numbers and the words. `news` is a line under the title, and `saved`
+  may be a sentence that says why a match was not saved.
+- `show(facts, { board })` lists every player by team: `{ title, line, columns, teams: [{ name, note, ours, players: [{ name,
+  tag, me, cells }] }] }`. A cell is a number, a text, or `{ value, best }` to light up the best in its column.
+- `onLeave` adds a third button, and `offer({ note, again, lobby })` changes the line and the labels while the panel is up.
+
+Kills, deaths and score fit any shooter, so they should not be the main thing a player reads. `show` takes what made this
+match this game's own:
+
+```js
+after.show(facts, {
+  news: 'You took the last command post with 12 reinforcements left.',
+  highlights: [{ label: 'Command posts taken', value: 4, best: true }], // three or four; `best` marks a personal best
+  feature: battleGraph,                                                 // one element, such as a canvas
+  rows: [['Kills / deaths', '14 / 9']],                                 // the ordinary numbers, small and below
+});
+```
+
+`show(facts, { awards: [{ label, winner, mine }] })` lists the match's own prizes, such as the original game's end-of-round
+awards, with who won each. `mine` marks the player's own.
+
+Show only what the engine recorded in that match. Leave out a highlight that is zero or unknown.
+
+Keep game names and game art out of the shared file.
 
 ## Modern Warfare 3 rooms
 

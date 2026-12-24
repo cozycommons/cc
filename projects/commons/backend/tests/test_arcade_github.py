@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -103,16 +104,18 @@ def test_persistent_disk_cache_survives_restart_without_refetch_and_bounds_versi
 
     # Add a stray temp dir and extra old version dirs to verify startup sweep bounds disk usage.
     (cache_dir / "tmp-abandoned").mkdir()
+    os.utime(cache_dir / "tmp-abandoned", (0, 0))
+    (cache_dir / "tmp-in-use").mkdir()
     for i in range(CACHED_VERSIONS + 2):
         old_dir = cache_dir / f"v-{i:064x}"
         old_dir.mkdir()
         # Make synthetic old dirs older than the active bundle.
-        import os
         os.utime(old_dir, (1000 + i, 1000 + i))
 
     calls.clear()
     restarted = PackageStore(db, cache_dir=cache_dir)
     assert not (cache_dir / "tmp-abandoned").exists()
+    assert (cache_dir / "tmp-in-use").exists()
     remaining_v = [p for p in cache_dir.iterdir() if p.name.startswith("v-")]
     assert len(remaining_v) <= CACHED_VERSIONS
 
