@@ -447,3 +447,6 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0122: The save each phone last sent or loaded, so one that missed a newer save cannot replace it.
 -- arcade_readiness() above now attests the table and function grants.
+
+-- 0123: Progress of a web game with its own save format, on arcade_vault_games.
+-- arcade_readiness() above now attests the platform.

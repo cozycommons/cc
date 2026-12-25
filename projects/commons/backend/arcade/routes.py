@@ -69,6 +69,7 @@ from .handheld import router as handheld_router
 from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .pokemon_saves import router as pokemon_saves_router
 from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
@@ -95,6 +96,7 @@ router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
 router.include_router(handheld_router)
+router.include_router(pokemon_saves_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.

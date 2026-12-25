@@ -2,12 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 import type { FridgeLibraryItem, Lane } from "../api";
 import type { CourseModel } from "../original/courses";
 import { findCatalogLibrary } from "../roadmapModel";
-import type { CourseTarget } from "../shell";
+import type { CourseTarget, ShellProps } from "../shell";
 import { EmptyShelf } from "./EmptyShelf";
 import { FridgeCourses } from "./FridgeCourses";
 import { FridgeCourseStudio } from "./FridgeCourseStudio";
 
-const CATALOG_PACK_RE = /^sprout-(catalog(-v\d+)?$|pdfs|extra-videos|videos|canto-mando-|cantonese-)/;
+const CATALOG_PACK_RE = /^sprout-(catalog(-v\d+)?$|lessons|pdfs|extra-videos|videos|canto-mando-|cantonese-)/;
 
 export interface CoursesViewProps {
   lane: Lane;
@@ -19,6 +19,7 @@ export interface CoursesViewProps {
   onOpenShow?: (showId: string) => void;
   onCatalogModels?: (models: CourseModel[]) => void;
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
+  onShadow: ShellProps["onShadow"];
   onJumpSpeak: () => void;
   onJumpReview?: () => void;
 }
