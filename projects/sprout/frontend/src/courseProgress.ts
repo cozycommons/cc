@@ -5,7 +5,7 @@ import { asCourse, courseModel, teachesLanguage, type CourseModel } from "./orig
 import { prefetchUpcomingLessons } from "./prefetch";
 import { findCatalogLibrary, type CatalogCourse, type SproutFridgeCatalog } from "./roadmapModel";
 
-function readStored(userId: string | null, name: string): unknown {
+export function readStored(userId: string | null, name: string): unknown {
   try {
     const raw = window.localStorage.getItem(`sprout:${userId ?? "local"}:${name}`);
     return raw ? JSON.parse(raw) : null;

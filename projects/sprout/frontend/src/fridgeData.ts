@@ -1,6 +1,7 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
 import type {
   CatalogCourse,
+  CatalogDrill,
   CatalogLesson,
   CatalogPdf,
   CatalogVideo,
@@ -351,6 +352,17 @@ function normalizeCatalogPdf(raw: unknown): CatalogPdf | null {
   };
 }
 
+function normalizeCatalogDrill(raw: unknown): CatalogDrill | null {
+  if (!isRecord(raw) || (raw.kind !== "listen" && raw.kind !== "say" && raw.kind !== "write")) return null;
+  if (typeof raw.fridgeLabel !== "string" || !raw.fridgeLabel.trim() || !isSafeFridgeMemberPath(raw.fridgePath)) return null;
+  return {
+    kind: raw.kind,
+    fridgeLabel: raw.fridgeLabel.trim(),
+    fridgePath: raw.fridgePath.trim(),
+    items: typeof raw.items === "number" && Number.isInteger(raw.items) && raw.items > 0 ? raw.items : 0,
+  };
+}
+
 function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.id !== "string" || !raw.id.trim()) return null;
@@ -364,6 +376,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
   const notes = Array.isArray(raw.notes)
     ? raw.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "").map((note) => note.trim())
     : [];
+  const drill = normalizeCatalogDrill(raw.drill);
   return {
     id: raw.id.trim(),
     title: raw.title.trim(),
@@ -376,6 +389,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
     videos,
     pdfs,
     ...(notes.length > 0 ? { notes } : {}),
+    ...(drill ? { drill } : {}),
   };
 }
 

@@ -8,7 +8,7 @@ import { ScreeningLibrary } from "../components/ScreeningLibrary";
 import { librarySections, type LibrarySection } from "../navigation";
 import type { CourseModel, Lesson } from "../original/courses";
 import { findCatalogLibrary } from "../roadmapModel";
-import type { CourseTarget } from "../shell";
+import type { CourseTarget, ShellProps } from "../shell";
 import { sectionNames } from "./sections";
 
 export interface LibraryHubProps {
@@ -25,6 +25,7 @@ export interface LibraryHubProps {
   practice: ReactNode;
   onToggleLessonDone: (lessonId: string, courseId: string, completed: boolean) => Promise<void>;
   onOpenWords: () => void;
+  onShadow: ShellProps["onShadow"];
   onRefreshState: () => Promise<void>;
 }
 
@@ -42,6 +43,7 @@ export function LibraryHub({
   practice,
   onToggleLessonDone,
   onOpenWords,
+  onShadow,
   onRefreshState,
 }: LibraryHubProps) {
   const [localCourseTarget, setLocalCourseTarget] = useState<CourseTarget | null>(null);
@@ -109,6 +111,7 @@ export function LibraryHub({
             onOpenShow={openShow}
             onCatalogModels={setCatalogModels}
             onToggleLessonDone={onToggleLessonDone}
+            onShadow={onShadow}
             onJumpSpeak={() => onSectionChange("practice")}
             onJumpReview={onOpenWords}
           />
