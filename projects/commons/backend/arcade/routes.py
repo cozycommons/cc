@@ -66,6 +66,7 @@ from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .handheld import router as handheld_router
+from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
 from .performance import router as performance_router
@@ -85,6 +86,7 @@ router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
+router.include_router(openbf_daily_router)
 router.include_router(mw3_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
@@ -1016,7 +1018,7 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
-from .room_base import wt_relay_csp_origins
+from .room_base import wt_relay_csp_origins, wt_relay_note_join
 
 
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
@@ -1748,4 +1750,8 @@ def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
         return {"allow": False, "code": 4404, "reason": "not a member of this room"}
     if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
         return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    if not hub.on_wt_relay(room):
+        return {"allow": False, "code": 4401, "reason": "this room is on the other relay"}
+    hub.wt_joined(member)
+    wt_relay_note_join(payload.room, payload.user_id)
     return {"allow": True, "code": 0, "reason": ""}

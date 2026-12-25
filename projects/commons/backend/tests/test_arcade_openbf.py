@@ -1,8 +1,11 @@
 import asyncio
 import base64
+import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,8 +14,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from arcade import room_base
 from arcade.bo1_relay import Bo1Peer, Bo1RelayLimits
 from arcade.bo1_rooms import Bo1RelaySeat
+from arcade.mw3_rooms import Mw3RoomHub, Mw3Settings
 from arcade.openbf_relay import OpenbfRelay, Peer, RelayLimits
 from arcade.openbf_relay import router as relay_router
 from arcade.openbf_rooms import (
@@ -27,7 +32,7 @@ from arcade.openbf_rooms import (
 from arcade.openbf_rooms import router as rooms_router
 from arcade.origin import PLAYER_PATH, PlayerOriginGuard
 from arcade.package_store import PackageStore
-from arcade.routes import current_user, router as arcade_router
+from arcade.routes import RelayAuthorizeRequest, current_user, internal_relay_authorize, router as arcade_router
 from arcade.web_profiles import ProfileConflict, TooManySaves, WebProfileStore, issue_launch_ticket, issue_profile_token, user_key
 from tests.test_arcade_agent_tools import Client
 from tests.test_arcade_web_shares import API, PLAYER, _make_app, web_bundle_package_bytes
@@ -277,6 +282,20 @@ def test_openbf_room_lifecycle_rejects_campaign_and_xl_and_bans(openbf):
     assert env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").status_code == 404
 
 
+def test_openbf_rooms_play_a_conquest_or_the_story(openbf):
+    alice = openbf().as_user("alice")
+    room = alice.post("/arcade/openbf/rooms", json={"kind": "galactic", "scenario": "imp"}).json()
+    assert ROOM_CODE_RE.fullmatch(room["code"]) and room["code"].startswith("conquest-")
+    assert (room["settings"]["kind"], room["settings"]["scenario"]) == ("galactic", "imp")
+    url = f"/arcade/openbf/rooms/{room['code']}"
+    story = alice.patch(url, json={"kind": "story", "mission": 17}).json()["settings"]
+    assert (story["kind"], story["mission"], story["scenario"]) == ("story", 17, "imp")
+    for wrong in ({"kind": "tournament"}, {"scenario": "hutts"}):
+        assert alice.patch(url, json=wrong).status_code == 400
+    assert alice.patch(url, json={"mission": 34}).status_code == 422
+    assert alice.patch(url, json={"mission": 33}).json()["settings"]["mission"] == 33
+
+
 BF1_MAPS = {
     "tat1", "bf1_tat2", "bf1_bes1", "bf1_bes2", "bf1_end1", "bf1_geo1", "bf1_hot1", "bf1_kam1",
     "bf1_kas1", "bf1_kas2", "bf1_nab1", "bf1_nab2", "bf1_rhn1", "bf1_rhn2", "bf1_yav1", "bf1_yav2",
@@ -298,9 +317,12 @@ def test_openbf_meta_lists_every_stock_bf1_and_bf2_map_with_valid_modes(openbf):
     assert by_id["tat2"]["mode_eras"]["eli"] == ["gcw"]
     assert by_id["tat2"]["mode_eras"]["con"] == ["gcw", "cw"]
     assert by_id["tat2"]["modes"][0] == "con"
-    assert by_id["bf1_bes2"]["modes"] == ["con"] and by_id["bf1_bes2"]["eras"] == ["cw", "gcw"]
+    assert by_id["bf1_bes2"]["modes"] == ["con", "eli", "survival"] and by_id["bf1_bes2"]["eras"] == ["cw", "gcw"]
+    heroes = {key for key, entry in by_id.items() if "eli" in entry["modes"]}
+    assert heroes == {key for key, entry in by_id.items() if "con" in entry["modes"]}
+    assert all(by_id[key]["mode_eras"]["eli"] == ["gcw"] for key in heroes)
     assert by_id["bf2_kas2"]["mode_eras"]["hunt"] == ["cw"]
-    assert by_id["bf1_geo1"]["eras"] == ["cw"]
+    assert by_id["bf1_geo1"]["mode_eras"] == {"con": ["cw"], "hunt": ["cw"], "eli": ["gcw"], "survival": ["cw"]}
     assert [g["id"] for g in meta["games"]] == ["bf2", "bf1"]
 
 
@@ -325,7 +347,9 @@ def test_openbf_room_on_underscored_map_gets_hyphenated_code_and_relay_ticket(op
 @pytest.mark.parametrize("body", [
     {"map": "bf2_spa1", "mode": "con", "era": "gcw"},
     {"map": "bf2_spa1", "mode": "ass", "era": "cw"},
-    {"map": "bf1_bes2", "mode": "eli", "era": "gcw"},
+    {"map": "bf2_spa1", "mode": "eli", "era": "gcw"},
+    {"map": "bf2_spa1", "mode": "survival", "era": "gcw"},
+    {"map": "bf1_geo1", "mode": "con", "era": "gcw"},
     {"map": "tat2", "mode": "eli", "era": "cw"},
     {"map": "bf2_kas2", "mode": "hunt", "era": "gcw"},
     {"map": "bf1_hot1", "mode": "con", "era": "cw"},
@@ -547,6 +571,262 @@ def test_room_requests_never_wait_for_the_package_store(openbf, monkeypatch):
     assert env.as_user("alice").post(f"{path}/launch").status_code == 200
     assert env.hub.rooms[code].engine == engine
     assert waits == []
+
+
+def test_openbf_wt_ticket_sets_host_claim_and_refreshes_on_player_origin(monkeypatch):
+    import json
+    from arcade import openbf_rooms
+
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
+    monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.cozycommons.dev:4433")
+    monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "openbf-wt-test-secret-0123456789")
+    secret = "s" * 24
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
+    monkeypatch.setattr(openbf_rooms, "wt_relay_ready", lambda: True)
+
+    hub = OpenbfRoomHub(max_rooms=4, max_players=8)
+    hub.engine_has_wt = True
+    app = FastAPI()
+    app.include_router(arcade_router, prefix="/arcade")
+    app.state.arcade_openbf_rooms = hub
+    app.state.arcade_packages = PackageStore(Client())
+    active = {"user": SimpleNamespace(id="alice")}
+    app.dependency_overrides[current_user] = lambda: active["user"]
+    app.dependency_overrides[room_store] = Names
+    app.add_middleware(PlayerOriginGuard, origin=PLAYER)
+
+    api = TestClient(app, base_url=API)
+    player = TestClient(app, base_url=PLAYER)
+
+    def decode_wt(ticket: str) -> dict:
+        payload = ticket.removeprefix("wt2.").split(".", 1)[0]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
+
+    code = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    host_room = api.get(f"/arcade/openbf/rooms/{code}").json()
+    host_wt = host_room["relay"]["wt"]
+    assert host_wt["wt_url"] == f"https://relay.cozycommons.dev:4433/wt/peer16/{code}"
+    assert host_wt["ws_url"] == f"wss://relay.cozycommons.dev:4433/ws/peer16/{code}"
+    host_claims = decode_wt(host_wt["ticket"])
+    assert host_claims["h"] is True and host_claims["id"] == 0 and host_claims["r"] == code
+
+    active["user"] = SimpleNamespace(id="bob")
+    guest_room = api.get(f"/arcade/openbf/rooms/{code}").json()
+    guest_claims = decode_wt(guest_room["relay"]["wt"]["ticket"])
+    assert guest_claims["h"] is False and guest_claims["id"] == 1 and guest_claims["r"] == code
+
+    # Player-origin refresh endpoint works with launch ticket and keeps seat_id / host stable.
+    digest = "a" * 64
+    bob_launch = issue_launch_ticket("bob", "openbf", digest)["ticket"]
+    refreshed = player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code})
+    assert refreshed.status_code == 200
+    assert refreshed.headers["cross-origin-resource-policy"] == "same-origin"
+    refreshed_body = refreshed.json()
+    assert refreshed_body["wt_url"] == host_wt["wt_url"]
+    assert refreshed_body["ws_url"] == host_wt["ws_url"]
+    refreshed_claims = decode_wt(refreshed_body["ticket"])
+    assert refreshed_claims["id"] == 1 and refreshed_claims["h"] is False and refreshed_claims["u"] == "bob"
+
+    # Wrong game launch ticket is rejected with 404.
+    other_game = issue_launch_ticket("bob", "bo1", digest)["ticket"]
+    assert player.post(f"/arcade/w/{other_game}/relay-ticket", json={"room": code}).status_code == 404
+
+    # A guest waits on the room page for the host: they see them in as soon as the sidecar lets them in, not a
+    # peer snapshot (30 s) later.
+    room_base._wt_peers_cache[code] = (time.monotonic(), set())
+    active["user"] = SimpleNamespace(id="bob")
+    connected = lambda: {m["user_id"]: m["connected"] for m in api.get(f"/arcade/openbf/rooms/{code}").json()["members"]}
+    assert connected() == {"alice": False, "bob": False}
+    joins = {"room": code, "user_id": "alice", "profile": "peer16", "seat_id": 0}
+    assert api.post("/arcade/internal/relay/authorize", json=joins, headers={"Authorization": f"Bearer {secret}"}).json()["allow"] is True
+    assert connected() == {"alice": True, "bob": False}
+
+    # Kicked player cannot refresh a wt2 ticket.
+    active["user"] = SimpleNamespace(id="alice")
+    assert api.post(f"/arcade/openbf/rooms/{code}/kick", json={"user_id": "bob"}).status_code == 200
+    assert player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code}).status_code == 403
+
+    # Closed room returns 404 on refresh.
+    alice_launch = issue_launch_ticket("alice", "openbf", digest)["ticket"]
+    assert api.post(f"/arcade/openbf/rooms/{code}/close").status_code == 200
+    assert player.post(f"/arcade/w/{alice_launch}/relay-ticket", json={"room": code}).status_code == 404
+
+
+@pytest.fixture
+def sidecar(monkeypatch):
+    """The Go relay's private side: says who is in a room, and can stop answering."""
+    relay = SimpleNamespace(peers={}, asked=[], up=True)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            relay.asked.append(self.path)
+            body = json.dumps({"ok": True, "user_ids": relay.peers.get(self.path.split("/")[-2], [])}).encode()
+            self.send_response(200 if relay.up else 503)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            self.send_response(200)
+            self.end_headers()
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.example.test")
+    monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "t" * 24)
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "s" * 24)
+    relay.clock = 5000.0
+    monkeypatch.setattr(room_base.time, "monotonic", lambda: relay.clock)
+    monkeypatch.setattr(room_base, "_wt_health", None)
+
+    def let_in(env, code, user_id):
+        request = SimpleNamespace(headers={"authorization": "Bearer " + "s" * 24}, app=env.client.app)
+        return internal_relay_authorize(RelayAuthorizeRequest(room=code, user_id=user_id, profile="peer16", seat_id=0), request)
+
+    relay.let_in = let_in
+    yield relay
+    server.shutdown()
+    server.server_close()
+    for known in (room_base._wt_peers_cache, room_base._wt_peers_inflight, room_base._wt_peers_backoff_until, room_base._wt_peers_failures):
+        known.clear()
+
+
+def test_a_room_stays_on_the_relay_it_was_made_on(openbf, sidecar):
+    env = openbf()
+    env.hub.engine_has_wt = True
+    api = env.as_user("alice")
+    code = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    assert api.get(f"/arcade/openbf/rooms/{code}").json()["relay"]["wt"]["wt_url"] == f"https://relay.example.test/wt/peer16/{code}"
+
+    # An older tab or the desktop game would play alone on the relay in this process.
+    ticket = env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").json()["relay"]["ticket"]
+    with pytest.raises(WebSocketDisconnect) as refused:
+        connect(env, ticket).receive_json()
+    assert (refused.value.code, refused.value.reason) == (4401, "Reload the page to join")
+    assert sidecar.let_in(env, code, "bob")["allow"] is True
+
+    # The Go relay goes away: this room keeps it, and the next one is on the other relay from the start.
+    sidecar.up = False
+    sidecar.clock += 60
+    assert "wt" in env.as_user("alice").get(f"/arcade/openbf/rooms/{code}").json()["relay"]
+    api = env.as_user("cara")
+    other = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    sidecar.up = True
+    sidecar.clock += 60
+    relay = api.get(f"/arcade/openbf/rooms/{other}").json()["relay"]
+    assert "wt" not in relay
+    expect(connect(env, relay["ticket"]), "hello")
+    assert sidecar.let_in(env, other, "cara")["allow"] is False
+
+
+@pytest.mark.parametrize("missing", ["ARCADE_WT_RELAY_URL", "ARCADE_RELAY_TICKET_SECRET", "ARCADE_RELAY_ADMIN_URL", "ARCADE_RELAY_ADMIN_SECRET", "page"])
+def test_a_room_needs_all_of_the_go_relay_to_go_there(openbf, sidecar, monkeypatch, missing):
+    env = openbf()
+    env.hub.engine_has_wt = missing != "page"
+    if missing != "page":
+        monkeypatch.delenv(missing)
+    api = env.as_user("alice")
+    code = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    assert "wt" not in api.get(f"/arcade/openbf/rooms/{code}").json()["relay"]
+    assert sidecar.asked == []
+
+
+def test_the_active_package_says_whether_its_page_can_use_the_go_relay(openbf):
+    env = openbf()
+    packages = env.client.app.state.arcade_packages = PackageStore(Client())
+    for page, able in (({}, False), ({"web/openbf/wt-relay.json": (b"{}", "application/json")}, True)):
+        raw = web_bundle_package_bytes(game_id="openbf", extra_assets=page, include_flash=False)
+        packages.publish(raw, "admin")
+        packages.current()
+        env.as_user("alice").get("/arcade/openbf/rooms")
+        assert env.hub.engine_has_wt is able
+
+
+def test_the_room_list_asks_who_is_in_and_keeps_the_last_answer_for_a_while(openbf, sidecar):
+    env = openbf()
+    env.hub.engine_has_wt = True
+    code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    host_in = lambda: env.as_user("bob").get("/arcade/openbf/rooms").json()["rooms"][0]["members"][0]["connected"]
+    assert host_in() is False
+    sidecar.peers[code] = ["alice"]
+    # Nobody looked for ten minutes: a friend's running battle still shows at the first look.
+    for _ in range(20):
+        sidecar.clock += 31
+        assert host_in() is True
+    sidecar.up = False
+    sidecar.clock += 31
+    assert host_in() is True
+    sidecar.clock += 31
+    assert host_in() is True
+    sidecar.clock += 31
+    assert host_in() is False
+
+
+def test_a_host_who_loaded_and_closed_the_tab_does_not_hold_the_room(openbf, sidecar):
+    now = [1000.0]
+    env = openbf(OpenbfRoomHub(max_rooms=4, max_players=8, clock=lambda: now[0]))
+    env.hub.engine_has_wt = True
+    api = env.as_user("alice")
+    code = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    api.post(f"/arcade/openbf/rooms/{code}/launch")
+    now[0] += 400
+    sidecar.clock += 400
+    assert code in [r["code"] for r in api.get("/arcade/openbf/rooms").json()["rooms"]], "a long first download"
+    assert sidecar.let_in(env, code, "alice")["allow"] is True
+    for listed in (True, False):
+        now[0] += 200
+        sidecar.clock += 200
+        assert bool(api.get("/arcade/openbf/rooms").json()["rooms"]) is listed
+
+
+def test_a_relay_restart_in_a_long_battle_nobody_looked_at_closes_nothing(openbf, sidecar):
+    now = [1000.0]
+    env = openbf(OpenbfRoomHub(max_rooms=4, max_players=8, clock=lambda: now[0]))
+    env.hub.engine_has_wt = True
+    code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    env.as_user("bob").post(f"/arcade/openbf/rooms/{code}/join")
+    for user in ("alice", "bob"):
+        assert sidecar.let_in(env, code, user)["allow"] is True
+    sidecar.peers[code] = ["alice", "bob"]
+    env.as_user("cara").get("/arcade/openbf/rooms")
+
+    def wait(seconds):
+        now[0] += seconds
+        sidecar.clock += seconds
+
+    # Both players drop at once and ask for new tickets; the relay knows nobody yet.
+    wait(3600)
+    sidecar.peers[code] = []
+    player = TestClient(env.client.app, base_url=PLAYER)
+    for user in ("bob", "alice", "bob", "alice"):
+        launch = issue_launch_ticket(user, "openbf", "a" * 64)["ticket"]
+        assert player.post(f"/arcade/w/{launch}/relay-ticket", json={"room": code}).status_code == 200, user
+        wait(0.5)
+    for user in ("alice", "bob"):
+        assert sidecar.let_in(env, code, user)["allow"] is True
+
+    # Later the friend goes for good: their place is kept for three minutes from the first look without them.
+    sidecar.peers[code] = ["alice"]
+    members = lambda: [m["user_id"] for m in env.as_user("cara").get("/arcade/openbf/rooms").json()["rooms"][0]["members"]]
+    wait(3600)
+    assert members() == ["alice", "bob"]
+    wait(100)
+    assert members() == ["alice", "bob"]
+    wait(100)
+    assert members() == ["alice"]
+
+
+def test_games_on_the_relay_in_this_process_never_ask_the_go_relay(sidecar):
+    hub = Mw3RoomHub()
+    code = hub.create(user_id="alice", name="Alice", settings=Mw3Settings())["code"]
+    hub.sweep()
+    assert hub.wt_rooms() == []
+    assert hub.serialize(hub.rooms[code])["members"][0]["connected"] is False
+    assert sidecar.asked == []
 
 
 def test_relay_answers_pings_but_closes_a_flood(openbf):

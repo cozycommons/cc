@@ -679,6 +679,9 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
         ],
         hot=False,
     )
+    # The battle music is a library of its own beside the packs.
+    track = "music-0a1b2c3d-00000007.ogg"
+    ctx.fridge.add_library(ctx.owner_id, "openbf-music", "arcade", [(track, b"OggS-A-TRACK", "audio/ogg")])
     # Mark paks.json and kas2 hot while keeping core + music cold.
     ctx.fridge.set_item_state(lib_id, ctx.owner_id, "paks.json", paks_bytes, state="hot", bytes_ready=len(paks_bytes))
     ctx.fridge.set_item_state(
@@ -702,6 +705,7 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
         "core-shell-0123456789abcdef.pak",
         "bf2_kas2-fedcba9876543210.pak",
         "music-bf2-aaaaaaaaaaaaaaaa.pak",
+        track,
     }
     assert by_name["paks.json"]["category"] == "manifest"
     assert by_name["paks.json"]["sha256"] == hashlib.sha256(paks_bytes).hexdigest()
@@ -737,6 +741,7 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
     )
     assert got_range.status_code == 206
     assert got_range.content == kas2_bytes[:12]
+    assert ctx.player.get(f"/arcade/w/{openbf_ticket}/data/maps/{track}").content == b"OggS-A-TRACK"
 
     # Per-game allowlist isolation: Halo rejects openbf files, openbf rejects Halo .map files.
     assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/paks.json").status_code == 404

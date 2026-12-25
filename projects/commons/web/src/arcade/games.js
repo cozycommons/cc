@@ -82,7 +82,8 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    input: 'Keyboard, gamepad or touch',
+    summary: 'The stories of both Battlefront games, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves. Up to 4 people can share one screen.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
@@ -224,21 +225,21 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
   const claimed = new Set(Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id));
   const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
-    {id: 'play', title: 'Play now', note: 'Opens in your browser. No setup.', cards: [
+    {id: 'play', title: 'Play now', cards: [
       ...(hub ? [{...playCard(hub, `Puzzle · ${hubModes} ${hubModes === 1 ? 'mode' : 'modes'}`), autoplay: Boolean(hub.shell)}] : []),
       ...classics,
     ]},
-    {id: 'friends', title: 'With friends', note: 'Play bots on your own, or send a link and play together.', cards: [
+    {id: 'friends', title: 'With friends', note: 'Play bots, or send a friend the link.', cards: [
       ...known.map(id => lobbyCard({id, ...FRIENDS_CARDS[id]})),
       ...xbox.filter(game => !claimed.has(game.id)).map(game => ({...playCard(game), autoplay: false})),
     ]},
-    {id: 'worlds', title: 'Always-on worlds', note: 'Your place is saved between visits.', cards: [
+    {id: 'worlds', title: 'Always-on worlds', cards: [
       ...services.map(service => ({id: service.id, title: service.title, game: service, external: true, action: 'Open',
         tag: service.sso_enabled ? 'Your account' : 'Hosted', line: service.description || service.group})),
       lobbyCard(MINECRAFT),
     ]},
-    {id: 'pc', title: 'Needs your PC', note: 'Runs from your own Steam copy with Cozy Launcher.', cards: [lobbyCard(REMASTERED)]},
-    {id: 'kids', title: 'Kids', note: 'Big buttons, no reading, and a grown-up lock.', cards: [{
+    {id: 'pc', title: 'Needs your PC', note: 'Uses your own Steam copy.', cards: [lobbyCard(REMASTERED)]},
+    {id: 'kids', title: 'Kids', cards: [{
       id: 'kids', title: 'Cozy Kids', tag: 'Touch', line: 'Bath time, snacks and peekaboo', action: 'Open', to: '/arcade/kids',
       game: KIDS_ART.map(art).find(entry => entry.thumb_url) || art(KIDS_ART[0]),
     }]},
