@@ -375,6 +375,26 @@ describe('Bo1Lobby', () => {
     expect(timers.mock.calls.some(([, ms]) => ms === 1500)).toBe(false);
   });
 
+  it('offers Play again as soon as the browser goes back to the lobby', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
+      return { ok: true, json: async () => room };
+    }));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+    await screen.findByText('Mason');
+    await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(screen.getByRole('button', { name: 'Opening Black Ops…' }).disabled).toBe(true);
+
+    fireEvent(window, new Event('pageshow'));
+    expect((await screen.findByRole('button', { name: 'Play Zombies' })).disabled).toBe(false);
+  });
+
   it('overlaps profile token, warm, start, and launch requests on solo Play without duplicating warm', async () => {
     signIn('u-host');
     const own = makeRoom({ code: 'zm-fast11', members: [makeRoom().members[0]] });

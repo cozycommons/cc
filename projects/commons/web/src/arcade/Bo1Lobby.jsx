@@ -418,11 +418,13 @@ export default function Bo1Lobby({
 
   useEffect(() => {
     if (!leaving) return undefined;
-    const id = setTimeout(() => {
+    const unlock = () => {
       setLeaving(false);
       setLaunching(false);
-    }, LEAVE_MS);
-    return () => clearTimeout(id);
+    };
+    const id = setTimeout(unlock, LEAVE_MS);
+    window.addEventListener('pageshow', unlock);
+    return () => { clearTimeout(id); window.removeEventListener('pageshow', unlock); };
   }, [leaving]);
 
   const loseRoom = useCallback((err) => {
