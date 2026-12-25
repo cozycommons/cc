@@ -945,6 +945,12 @@ with `Cross-Origin-Resource-Policy: same-origin`):
 - `cozy-perf.mjs`: `createCozyPerf(game)` implements the canonical `window.__cozyPerf` contract (`avgMs`, `onePctLowMs`,
   `workP50Ms`, `workP99Ms`, `map`, `engine`, `recordWork(ms)` O(1) ring buffer, and `resetWindow()` resetting `frames`
   to `0`) for both rAF and engine/worker-pushed frame deltas without fabricating missing metrics.
+- `cozy-hud.mjs`: `createCozyHud({ perf, quality, relay, hotkey = 'F3', position = 'top-right', initialVisible = false })`
+  mounts a non-blocking, Shadow DOM–isolated Cozy Wabi telemetry overlay that does zero work while hidden (no DOM
+  writes, canvas draws, or `rAF` loop). Pressing `F3` cycles hidden → compact pill (FPS, 1% low, frame ms, active
+  resolution + `SGSR`/`DRS` scale badge, `WT`/`WS` transport + RTT) → expanded (adds a 160×36 frame-time sparkline with
+  16.7/33.3 ms reference lines and hitch spike highlights, GPU tier, optional shader cache status, and `cozy-relay`
+  counters) → hidden, omitting any unmeasured metric instead of fabricating `0`.
 - `cozy-frame-drops.mjs`: `createFrameDrops({ columns, judge })` keeps a match's worst 20 slow frames (over 25 ms and
   well over the recent median, or over twice it) with the 30 frames before and 10 after each, and totals the time lost by
   cause for the whole match. A PC that is always slow shows as `steadySlowSeconds`, not as drops. The game names its columns and judges each cause; what it could not measure is `NaN` and reads back as `null`.

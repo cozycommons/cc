@@ -48,6 +48,7 @@ PAGE_FILES = {
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
+        "cozy-hud.mjs",
         "cozy-frame-drops.mjs",
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",

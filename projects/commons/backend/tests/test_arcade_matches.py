@@ -292,6 +292,7 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
+        "cozy-hud.mjs",
         "cozy-frame-drops.mjs",
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
