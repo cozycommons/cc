@@ -336,7 +336,12 @@
       status.dataset.state = state;
       document.title = 'Cozy BO1 - ' + text;
       var splashStatus = $('splash-status');
-      if (splashStatus) splashStatus.textContent = text;
+      if (splashStatus) splashStatus.textContent = splashText(text);
+    }
+    function splashText(text) {
+      if (/^thawing /.test(text)) return 'Your Cozy Fridge is getting the game ready';
+      if (/^retrying /.test(text)) return 'The connection is slow. Trying again';
+      return 'Loading the game';
     }
     var splashRaf = 0;
     var splashStartedAt = 0;
@@ -352,7 +357,7 @@
       var el = $('boot-splash');
       if (el) el.hidden = true;
     }
-    function startBootSplash(initialText) {
+    function startBootSplash() {
       var el = $('boot-splash');
       var fill = $('splash-fill');
       var label = $('splash-status');
@@ -360,7 +365,7 @@
       stopBootSplash();
       splashStartedAt = performance.now();
       splashLastDraw = 0;
-      if (label && initialText) label.textContent = initialText;
+      if (label) label.textContent = splashText('');
       el.hidden = false;
       function frame(now) {
         if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
@@ -375,7 +380,7 @@
           var elapsed = (now - splashStartedAt) / 1000;
           var phase = ((elapsed * 0.85) % 1.6) - 0.3;
           fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
-          if (label) label.textContent = (status.textContent || 'loading') + ' · ' + elapsed.toFixed(1) + 's';
+          if (label) label.textContent = splashText(status.textContent) + ' · ' + Math.floor(elapsed) + ' s';
         }
         splashRaf = requestAnimationFrame(frame);
       }
@@ -1679,7 +1684,7 @@
       var wasmUrl = fridgeBinBase + binName + '.wasm';
       var sharedDeadline = performance.now() + 90000;
 
-      startBootSplash('fetching & compiling ' + binName + '.{js,wasm}');
+      startBootSplash();
       setStatus('fetching ' + binName + '.js + compiling wasm', 'loading');
       bootMark('start', binName);
       appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm} (parallel streaming compile)');

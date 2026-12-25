@@ -133,6 +133,15 @@ describe('Black Ops shell boot', () => {
     expect(listeners).toEqual([['pagehide', kept]]);
   });
 
+  it.each([
+    ['fetching bo1zm.js + compiling wasm', 'Loading the game'],
+    ['thawing bo1zm.js (2)', 'Your Cozy Fridge is getting the game ready'],
+    ['retrying bo1zm.wasm (1)', 'The connection is slow. Trying again'],
+  ])('says "%s" in plain words on the loading screen', (status, shown) => {
+    const splashText = new Function(`${shellSlice('function splashText(text)', 'var splashRaf = 0;')}; return splashText;`)();
+    expect(splashText(status)).toBe(shown);
+  });
+
   it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
     const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
     const events = [];
