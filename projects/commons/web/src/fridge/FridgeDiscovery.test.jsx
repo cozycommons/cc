@@ -342,8 +342,8 @@ describe('Continue Watching, multi-title resume, and watched toggle', () => {
     // OMG TBA is newest -> hero slide 0; both Bluey and Cars from SPR appear in Continue Watching rail
     await screen.findByRole('region', { name: 'OMG TBA' });
     const cw = await screen.findByRole('region', { name: 'Continue Watching' });
-    expect(within(cw).getByRole('button', { name: /Resume Bluey.*from 1:30/ })).toBeInTheDocument();
-    expect(within(cw).getByRole('button', { name: /Resume Cars.*from 5:00/ })).toBeInTheDocument();
+    expect(await within(cw).findByRole('button', { name: /Resume Bluey.*from 1:30/ })).toBeInTheDocument();
+    expect(await within(cw).findByRole('button', { name: /Resume Cars.*from 5:00/ })).toBeInTheDocument();
 
     // Dismiss Cars immediately
     fireEvent.click(within(cw).getByRole('button', { name: 'Remove Cars from Continue Watching' }));
