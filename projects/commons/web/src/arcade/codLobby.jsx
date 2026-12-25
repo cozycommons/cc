@@ -185,7 +185,7 @@ export function ControlsPanel({ mouse, keys, children }) {
 }
 
 export function PartyPanel({
-  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, leaveLabel, busy, onInvite, onKick, onLeave, children,
+  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, wholeMap = true, leaveLabel, busy, onInvite, onKick, onLeave, children,
 }) {
   return (
     <section className="halo-card" aria-label="Party">
@@ -199,7 +199,9 @@ export function PartyPanel({
                 {m.is_host && <span className="halo-tag host">Host</span>}
                 {m.local_players > 1 && <span className="halo-tag">{m.local_players} on one screen</span>}
                 {m.files != null && !m.connected && (
-                  <span className={`halo-tag ${m.files === 100 ? 'ready' : ''}`}>{m.files === 100 ? 'Map ready' : `Getting map ${m.files}%`}</span>
+                  <span className={`halo-tag ${m.files === 100 && wholeMap ? 'ready' : ''}`}>
+                    {m.files < 100 ? `Getting map ${m.files}%` : wholeMap ? 'Map ready' : 'Main files ready'}
+                  </span>
                 )}
                 {m.connected != null && (m.connected || m.files == null) && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
                 {onKick && room.is_host && !m.is_host && (

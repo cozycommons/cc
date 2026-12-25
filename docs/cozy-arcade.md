@@ -899,10 +899,12 @@ game reads its files from a browser store that belongs to the API address. `keep
 is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
 found in the store afterwards. The host can always start.
 
-- The lists are recorded from first visits. A map without its own picture list gets the shared files and the map file, and the
-  game loads the rest. Zombies has no list yet.
+- The lists are recorded from first visits. A map without its own picture list gets the shared files and the map file, the
+  game loads the rest, and the lobby says "Main files ready" instead of "Map ready". Zombies has no list yet.
+- Phones, mobile data and data saving get no early download. After a failure the lobby tries again after 5 seconds, 30
+  seconds and then every 2 minutes. When the browser has no room it stops for that map.
 - Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.
-- The store is trimmed to 1.5 GB: files of older versions first, then the oldest. Nothing is dropped while a game is open
+- The store is trimmed to 1.5 GB: files of older versions first, then the parts downloaded longest ago, even if that map was played recently. Nothing is dropped while a game is open
   (the game page holds the `cozy-bo1-playing` lock). Saves and settings are kept elsewhere and never touched.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again

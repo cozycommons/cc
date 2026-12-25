@@ -34,6 +34,9 @@ const expand = (ranges) => ranges.split(' ').flatMap((range) => {
 
 export const knows = (mode, map) => mode === 'mp' && /^mp_[a-z]+$/.test(map || '');
 
+// Without a picture list the game still loads that map's pictures itself.
+export const knowsPictures = (map) => Object.hasOwn(MAP_IMAGES, map);
+
 export const nameOf = (sha256, start, length) => `https://bo1-range-cache.local/${encodeURIComponent(sha256)}/${start}-${length}`;
 
 export function readName(url) {
@@ -63,7 +66,7 @@ export function partsFor(manifests, mode, map) {
   });
 }
 
-// Oldest first, files from an earlier version of the game before that, and never a part this map needs.
+// Oldest download first, files from an earlier version of the game before that, and never a part this map needs.
 export function partsToDrop(names, parts, manifests, limit = KEEP_BYTES) {
   const needed = new Set(parts.map((p) => p.name));
   const current = new Set(Object.values(manifests).flat().map((f) => f.sha256));

@@ -45,11 +45,17 @@ const namesIn = async (store) => (await store.keys()).map((request) => request.u
 // A running game may read any of its parts at any time, so nothing is dropped while one is open.
 const whileNobodyPlays = (work) => navigator.locks.request(PLAYING_LOCK, { ifAvailable: true }, (lock) => (lock ? work() : null));
 
+async function hasAll(store, parts) {
+  const names = new Set(await namesIn(store));
+  return parts.every((p) => names.has(p.name));
+}
+
+// Resolves with the store and parts once every part is in it, and with nothing when the browser has no room for them.
 export async function keepFiles({ token, mode, map }, signal, tell) {
   const store = await caches.open(STORE);
   const manifests = await manifestsOf(token, signal);
   const parts = partsFor(manifests, mode, map);
-  if (!parts.length) return false;
+  if (!parts.length) throw new Error(`no file list for ${map}`);
   const total = parts.reduce((sum, p) => sum + p.length, 0);
   let names = await namesIn(store);
   const drop = partsToDrop(names, parts, manifests);
@@ -63,9 +69,9 @@ export async function keepFiles({ token, mode, map }, signal, tell) {
   let done = total - missingBytes;
   const percent = () => Math.min(99, Math.floor((done / total) * 100));
   if (missing.length) {
-    tell(percent());
     const { quota = Infinity, usage = 0 } = await navigator.storage.estimate();
-    if (quota - usage < missingBytes + SPARE_BYTES) return false;
+    if (quota - usage < missingBytes + SPARE_BYTES) return null;
+    tell(percent());
     const queue = [...missing];
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let part = queue.shift(); part; part = queue.shift()) {
@@ -76,26 +82,29 @@ export async function keepFiles({ token, mode, map }, signal, tell) {
       }
     }));
   }
-  const now = new Set(await namesIn(store));
-  const complete = parts.every((p) => now.has(p.name));
   signal.throwIfAborted();
-  if (complete) tell(100);
-  return complete;
+  if (!await hasAll(store, parts)) throw new Error('the browser dropped a part');
+  tell(100);
+  return { store, parts };
 }
 
 let running = null;
 
-function start(wanted, tell) {
+// tell(percent), or tell(null) once when this attempt is over. The lobby decides when to try again, unless full.
+export function start(wanted, tell) {
   running?.abort();
   const run = new AbortController();
   running = run;
-  const say = (percent) => { if (!run.signal.aborted) tell(percent); };
-  (async () => {
-    while (!run.signal.aborted) {
-      if (!await keepFiles(wanted, run.signal, say)) say(null);
+  const say = (percent, full) => { if (!run.signal.aborted) tell(percent, full); };
+  const attempt = async () => {
+    const kept = await keepFiles(wanted, run.signal, say);
+    if (!kept) { say(null, true); return; }
+    do {
       await wait(LOOK_AGAIN_MS, run.signal);
-    }
-  })().catch(() => { say(null); run.abort(); });
+    } while (!run.signal.aborted && await hasAll(kept.store, kept.parts));
+    say(null);
+  };
+  return attempt().catch(() => say(null)).finally(() => run.abort());
 }
 
 if (typeof window !== 'undefined' && window.parent !== window) {
@@ -103,7 +112,7 @@ if (typeof window !== 'undefined' && window.parent !== window) {
     if (source !== window.parent || data?.type !== 'bo1-keep') return;
     const { token, mode, map } = data;
     if (typeof token !== 'string' || !knows(mode, map)) { running?.abort(); return; }
-    start({ token, mode, map }, (percent) => source.postMessage({ type: 'bo1-kept', map, percent }, origin));
+    start({ token, mode, map }, (percent, full = false) => source.postMessage({ type: 'bo1-kept', map, percent, full }, origin));
   });
   window.parent.postMessage({ type: 'bo1-keep-open' }, '*');
 }

@@ -529,8 +529,8 @@ describe('Bo1Lobby', () => {
 describe('Black Ops files in a room', () => {
   const settings = { mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', map_label: 'Nuketown', gametype: 'tdm', gametype_label: 'Team Deathmatch', max_players: 18, bots: 9 };
   const member = (over) => ({ ready: false, is_host: false, connected: false, files: null, ip: null, ...over });
-  const roomFor = (isHost, files) => makeRoom({
-    code: 'mp-1a2b3c', mode: 'mp', is_host: isHost, settings,
+  const roomFor = (isHost, files, over = {}) => makeRoom({
+    code: 'mp-1a2b3c', mode: 'mp', is_host: isHost, settings: { ...settings, ...over },
     fridge: { token: 'bf.x', game_url: '/arcade/bo1/fridge/game/' },
     members: [member({ user_id: 'u-host', name: 'Mason', is_host: true }), member({ user_id: 'u-guest', name: 'Woods', files })],
   });
@@ -553,7 +553,7 @@ describe('Black Ops files in a room', () => {
   const chromium = (brands) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: brands });
 
   beforeEach(() => { localStorage.clear(); chromium({ brands: [] }); });
-  afterEach(() => { cleanup(); delete navigator.userAgentData; });
+  afterEach(() => { cleanup(); delete navigator.userAgentData; delete navigator.connection; });
 
   it('gets the map in the background, and tells the room how far it is', async () => {
     signIn('u-guest');
@@ -593,7 +593,46 @@ describe('Black Ops files in a room', () => {
     expect(screen.queryByText(/still getting the map/)).toBeNull();
   });
 
+  it('promises only the main files for a map without a picture list', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, 100, { map: 'mp_villa', map_label: 'Villa' }));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect((await screen.findByText('Main files ready')).className).not.toContain('ready');
+    tell({ type: 'bo1-kept', map: 'mp_villa', percent: 100 });
+    expect(await screen.findByText('The main files for Villa are on this computer. The rest loads when you play.')).toBeTruthy();
+    expect(screen.queryByText(/Map ready|is ready on this computer/)).toBeNull();
+  });
+
+  it('tries again more and more slowly, and not at all when the browser is full', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    vi.useFakeTimers();
+    try {
+      for (const wait of [5000, 30000, 120000, 120000]) {
+        const before = sent.mock.calls.length;
+        tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 12 });
+        tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null });
+        vi.advanceTimersByTime(wait - 1);
+        expect(sent.mock.calls.length).toBe(before);
+        vi.advanceTimersByTime(1);
+        expect(sent.mock.calls.length).toBe(before + 1);
+      }
+      const before = sent.mock.calls.length;
+      tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null, full: true });
+      vi.advanceTimersByTime(600000);
+      expect(sent.mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
+    ['a phone', () => chromium({ mobile: true })],
+    ['mobile data', () => { navigator.connection = { type: 'cellular' }; }],
+    ['data saving', () => { navigator.connection = { saveData: true }; }],
     ['a browser that keeps a separate store', () => { delete navigator.userAgentData; }, undefined],
     ['a game page somewhere else', () => {}, META],
   ])('downloads nothing for %s', async (_, prepare, meta) => {

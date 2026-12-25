@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PLAYING_LOCK, keepFiles } from '../../../backend/arcade/bo1_web/keep.mjs';
-import { KEEP_BYTES, PART_BYTES, knows, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { PLAYING_LOCK, keepFiles, start } from '../../../backend/arcade/bo1_web/keep.mjs';
+import { KEEP_BYTES, PART_BYTES, knows, knowsPictures, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
@@ -62,6 +62,7 @@ describe('Black Ops files kept from the lobby', () => {
   it('knows Multiplayer maps only, and nothing when a file is missing', () => {
     expect([knows('mp', 'mp_nuked'), knows('zm', 'zombie_theater'), knows('mp', '../x'), knows('mp', undefined)]).toEqual([true, false, false, false]);
     expect(partsFor(manifests(), 'mp', 'mp_villa').some((p) => p.path === 'images.pak')).toBe(false);
+    expect([knowsPictures('mp_nuked'), knowsPictures('mp_villa'), knowsPictures('toString')]).toEqual([true, false, false]);
     expect(partsFor(manifests(), 'mp', 'mp_cairo')).toEqual([]);
     expect(partsFor({ ...manifests(), update: [] }, 'mp', 'mp_nuked')).toEqual([]);
   });
@@ -70,13 +71,13 @@ describe('Black Ops files kept from the lobby', () => {
     const kept = browser();
     const asked = server();
     const told = [];
-    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(true);
+    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBeTruthy();
     const parts = partsFor(manifests(), 'mp', 'mp_nuked');
     expect([...kept.keys()].sort()).toEqual(parts.map((p) => p.name).sort());
     expect(asked).toHaveLength(parts.length);
     expect(told.at(-1)).toBe(100);
     expect(told.slice(0, -1).every((p) => p < 100)).toBe(true);
-    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(true);
+    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBeTruthy();
     expect(asked).toHaveLength(parts.length);
     expect(kept.get(parts[0].name).headers.get('X-Total-Size')).toBe(String(parts[0].total));
   });
@@ -86,7 +87,7 @@ describe('Black Ops files kept from the lobby', () => {
     const [first] = partsFor(manifests(), 'mp', 'mp_nuked');
     server(manifests(), (reply) => { kept.delete(first.name); return reply; });
     const told = [];
-    expect(await keepFiles(want, signal(), (p) => told.push(p))).toBe(false);
+    await expect(keepFiles(want, signal(), (p) => told.push(p))).rejects.toThrow('dropped');
     expect(told).not.toContain(100);
   });
 
@@ -104,8 +105,38 @@ describe('Black Ops files kept from the lobby', () => {
   it('downloads nothing when the browser has no room for it', async () => {
     browser({ quota: 1e6 });
     const asked = server();
-    expect(await keepFiles(want, signal(), () => {})).toBe(false);
+    const told = [];
+    await start(want, (...args) => told.push(args));
     expect(asked).toEqual([]);
+    expect(told).toEqual([[null, true]]);
+  });
+
+  it('gives up once on a refused token, and leaves trying again to the lobby', async () => {
+    server(manifests(), () => new Response('', { status: 401 }));
+    const told = [];
+    await start(want, (...args) => told.push(args));
+    expect(told.at(-1)).toEqual([null, undefined]);
+    expect(told.filter(([p]) => p === null)).toHaveLength(1);
+    const calls = fetch.mock.calls.length;
+    await new Promise((done) => { setTimeout(done, 20); });
+    expect(fetch.mock.calls.length).toBe(calls);
+  });
+
+  it('looks again without the server, and says so when a part is gone', async () => {
+    vi.useFakeTimers();
+    const kept = browser();
+    server();
+    const told = [];
+    const over = start(want, (p) => told.push(p));
+    await vi.waitFor(() => expect(told.at(-1)).toBe(100));
+    const calls = fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(65000);
+    expect([told.at(-1), fetch.mock.calls.length]).toEqual([100, calls]);
+    kept.delete([...kept.keys()][3]);
+    await vi.advanceTimersByTimeAsync(30000);
+    await over;
+    expect(told.at(-1)).toBe(null);
+    vi.useRealTimers();
   });
 
   it('drops older versions first, then the oldest, and only as much as it must', () => {

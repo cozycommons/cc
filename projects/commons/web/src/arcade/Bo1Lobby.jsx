@@ -17,6 +17,7 @@ import {
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import { useBo1Files, useShareFiles } from './bo1Files.js';
+import { knowsPictures } from '../../../backend/arcade/bo1_web/parts.mjs';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -279,6 +280,7 @@ function ZombiesNote({ room }) {
 
 function MapFiles({ room, userId, percent }) {
   const map = room.settings.map_label;
+  const whole = knowsPictures(room.settings.map);
   const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
   return (
     <>
@@ -287,10 +289,11 @@ function MapFiles({ room, userId, percent }) {
       ))}
       {percent != null && (
         <p>
-          {percent === 100 && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
-          {percent === 100
+          {percent === 100 && whole && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
+          {percent < 100 && `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it just takes longer to load.`}
+          {percent === 100 && (whole
             ? `${map} is ready on this computer.`
-            : `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it only takes longer to load.`}
+            : `The main files for ${map} are on this computer. The rest loads when you play.`)}
         </p>
       )}
     </>
@@ -654,7 +657,7 @@ export default function Bo1Lobby({
                   : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
-              <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsPictures(settings.map)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                 {!room && (
                   <OpenRooms
                     base="/arcade/bo1"
