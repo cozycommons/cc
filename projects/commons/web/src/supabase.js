@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { noteAuthClientCreated } from './auth/authHint.js';
 import { startGoogleSignIn } from './auth/googleSignIn.js';
 import { resolveRuntimeServiceUrl } from './runtimeConfig.js';
 
@@ -32,6 +33,7 @@ function getSupabaseClient() {
             detectSessionInUrl: true,
         },
     });
+    noteAuthClientCreated();
 
     return supabaseClient;
 }
