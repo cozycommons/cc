@@ -234,3 +234,135 @@ fn test_jsn_counter_stack_and_tough_luck() {
     assert!(!s.players[1].hand.contains(&prop));
     s.verify_invariants().unwrap();
 }
+
+#[test]
+fn test_super_sly_deal_generates_off_color_wild_sweep() {
+    let mut s = GameState::new(Ruleset::NoMercy, 2, 11);
+    let ssd = find_card(&s, CardKind::SuperSlyDeal);
+    let dual_po = find_card(&s, CardKind::DualWild(Color::Pink, Color::Orange));
+    let orange = find_card(&s, CardKind::Property(Color::Orange));
+
+    let mut all: Vec<u16> = (0..s.catalog.len() as u16).collect();
+    for &rm in &[ssd, dual_po, orange] {
+        all.retain(|&x| x != rm);
+    }
+    s.draw_pile = all;
+    s.discard_pile.clear();
+    for p in &mut s.players {
+        p.hand.clear();
+        p.bank.clear();
+        for c in 0..10 {
+            p.sets[c].clear();
+            p.buildings[c].clear();
+        }
+    }
+    // Opponent has Pink/Orange DualWild sitting on Orange and zero cards on Pink.
+    s.players[0].hand.push(ssd);
+    s.players[1].sets[Color::Orange.idx()].push(orange);
+    s.players[1].sets[Color::Orange.idx()].push(dual_po);
+
+    let legal = s.legal_actions();
+    assert!(
+        legal.contains(&Action::PlaySuperSlyDeal {
+            hand_idx: 0,
+            color: Color::Pink,
+        }),
+        "SuperSlyDeal(Pink) must be legal when opponent has Pink/Orange DualWild on Orange"
+    );
+    s.step(Action::PlaySuperSlyDeal {
+        hand_idx: 0,
+        color: Color::Pink,
+    });
+    assert!(s.players[0].sets[Color::Pink.idx()].contains(&dual_po));
+    assert!(!s.players[1].sets[Color::Orange.idx()].contains(&dual_po));
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_go_again_enforces_seven_card_discard_first() {
+    let mut s = GameState::new(Ruleset::NoMercy, 2, 12);
+    let ga = find_card(&s, CardKind::GoAgain);
+    let mut all: Vec<u16> = (0..s.catalog.len() as u16).collect();
+    all.retain(|&x| x != ga);
+    let extras: Vec<u16> = all.drain(0..8).collect();
+    s.draw_pile = all;
+    s.discard_pile.clear();
+    for p in &mut s.players {
+        p.hand.clear();
+        p.bank.clear();
+        for c in 0..10 {
+            p.sets[c].clear();
+            p.buildings[c].clear();
+        }
+    }
+    // P0 has 9 cards (GoAgain + 8 others) -> after playing GoAgain, 8 cards remain -> must discard 1 first.
+    s.players[0].hand.push(ga);
+    s.players[0].hand.extend(extras);
+    let turn_before = s.turn_number;
+
+    s.step(Action::PlayGoAgain { hand_idx: 0 });
+    assert!(
+        matches!(s.decision, PendingDecision::Discard { player: 0 }),
+        "expected Discard before GoAgain extra turn, got {:?}",
+        s.decision
+    );
+    s.step(Action::DiscardCard { hand_idx: 0 });
+    assert_eq!(s.active_player, 0, "extra turn must still belong to Seat 0");
+    assert_eq!(s.turn_number, turn_before + 1);
+    assert_eq!(s.plays_left, 3);
+    assert_eq!(s.players[0].hand.len(), 9, "7 kept + 2 drawn for extra turn");
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_classic_hotel_prevents_house_payment_and_dealbreaker_no_dup_buildings() {
+    let mut s = GameState::new(Ruleset::Classic, 2, 13);
+    let db_cards: Vec<u16> = s
+        .catalog
+        .iter()
+        .filter(|d| d.kind == CardKind::Property(Color::DarkBlue))
+        .map(|d| d.id)
+        .take(2)
+        .collect();
+    let house = find_card(&s, CardKind::House);
+    let hotel = find_card(&s, CardKind::Hotel);
+    let debt_col = find_card(&s, CardKind::DebtCollector);
+
+    let mut all: Vec<u16> = (0..s.catalog.len() as u16).collect();
+    for &rm in &[db_cards[0], db_cards[1], house, hotel, debt_col] {
+        all.retain(|&x| x != rm);
+    }
+    s.draw_pile = all;
+    s.discard_pile.clear();
+    for p in &mut s.players {
+        p.hand.clear();
+        p.bank.clear();
+        for c in 0..10 {
+            p.sets[c].clear();
+            p.buildings[c].clear();
+        }
+    }
+    s.players[0].hand.push(debt_col);
+    s.players[1].sets[Color::DarkBlue.idx()].extend(&db_cards);
+    s.players[1].buildings[Color::DarkBlue.idx()].push(house);
+    s.players[1].buildings[Color::DarkBlue.idx()].push(hotel);
+
+    s.step(Action::PlayDebtCollector {
+        hand_idx: 0,
+        target: 1,
+    });
+    let legal = s.legal_actions();
+    // House is at bld_idx=0, Hotel is at bld_idx=1: House must be blocked while Hotel is attached.
+    assert!(
+        !legal.contains(&Action::PayBuilding {
+            color: Color::DarkBlue,
+            bld_idx: 0,
+        }),
+        "cannot pay House while Hotel is attached"
+    );
+    assert!(legal.contains(&Action::PayBuilding {
+        color: Color::DarkBlue,
+        bld_idx: 1,
+    }));
+    s.verify_invariants().unwrap();
+}

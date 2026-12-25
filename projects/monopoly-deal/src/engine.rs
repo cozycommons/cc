@@ -40,7 +40,12 @@ impl GameState {
                             });
                         }
                     }
-                    for (i, _) in ps.buildings[c.idx()].iter().enumerate() {
+                    let has_hotel = self.ruleset == Ruleset::Classic
+                        && ps.has_hotel(c, &self.catalog);
+                    for (i, &bid) in ps.buildings[c.idx()].iter().enumerate() {
+                        if has_hotel && self.catalog[bid as usize].kind == CardKind::House {
+                            continue;
+                        }
                         out.push(Action::PayBuilding {
                             color: c,
                             bld_idx: i as u8,
@@ -509,7 +514,7 @@ impl GameState {
             CardKind::SuperSlyDeal => {
                 for c in Color::ALL {
                     let any_opp_has = (0..self.num_players)
-                        .any(|t| t != p && !self.players[t].sets[c.idx()].is_empty());
+                        .any(|t| t != p && self.player_has_super_sly_match(t, c));
                     if any_opp_has {
                         out.push(Action::PlaySuperSlyDeal { hand_idx, color: c });
                     }
@@ -697,7 +702,18 @@ impl GameState {
                     self.public_memory.forget_card(player, id);
                     self.discard_pile.push(id);
                     if self.players[player].hand.len() <= 7 {
-                        self.advance_to_next_player();
+                        if matches!(
+                            self.continuations.last(),
+                            Some(Continuation::GoAgain { .. })
+                        ) {
+                            if let Some(Continuation::GoAgain { player: next_p }) =
+                                self.continuations.pop()
+                            {
+                                self.start_turn_for(next_p);
+                            }
+                        } else {
+                            self.advance_to_next_player();
+                        }
                     } else {
                         self.decision = PendingDecision::Discard { player };
                     }
@@ -802,18 +818,15 @@ impl GameState {
             Action::PlayGoAgain { .. } => {
                 self.discard_pile.push(card_id);
                 self.telemetry.go_again_played += 1;
-                // Starts a fresh turn immediately for `p`!
+                // Ends current turn (discarding down to 7 first if needed), then starts a fresh turn for `p`.
                 if !is_debt_gift {
-                    self.turn_number += 1;
-                    if self.turn_number > MAX_TURNS {
-                        self.is_draw = true;
-                        return;
+                    if self.players[p].hand.len() > 7 {
+                        self.continuations
+                            .push(Continuation::GoAgain { player: p });
+                        self.decision = PendingDecision::Discard { player: p };
+                    } else {
+                        self.start_turn_for(p);
                     }
-                    let draw_n = if self.players[p].hand.is_empty() { 5 } else { 2 };
-                    self.draw_cards(p, draw_n);
-                    self.plays_left = 3;
-                    self.flips_left = MAX_FLIPS_PER_TURN;
-                    self.decision = PendingDecision::MainTurn;
                 } else {
                     self.check_win_and_continue();
                 }
@@ -1180,10 +1193,22 @@ impl GameState {
                 if self.players[defender].is_complete_set(color, &self.catalog) {
                     let mut stolen_props =
                         std::mem::take(&mut self.players[defender].sets[color.idx()]);
-                    let mut stolen_blds =
+                    let stolen_blds =
                         std::mem::take(&mut self.players[defender].buildings[color.idx()]);
                     self.players[attacker].sets[color.idx()].append(&mut stolen_props);
-                    self.players[attacker].buildings[color.idx()].append(&mut stolen_blds);
+                    for bid in stolen_blds {
+                        let duplicate = match self.catalog[bid as usize].kind {
+                            CardKind::House => self.players[attacker].has_house(color, &self.catalog),
+                            CardKind::Hotel => self.players[attacker].has_hotel(color, &self.catalog),
+                            CardKind::Shack => self.players[attacker].has_shack(color, &self.catalog),
+                            _ => true,
+                        };
+                        if duplicate {
+                            self.players[attacker].bank.push(bid);
+                        } else {
+                            self.players[attacker].buildings[color.idx()].push(bid);
+                        }
+                    }
                     self.telemetry.deal_breakers_landed += 1;
                 }
                 self.check_win_and_continue();
@@ -1543,24 +1568,32 @@ impl GameState {
                     self.decision = PendingDecision::MainTurn;
                     return;
                 }
+                Continuation::GoAgain { player } => {
+                    self.start_turn_for(player);
+                    return;
+                }
             }
         }
         self.decision = PendingDecision::MainTurn;
     }
 
-    fn advance_to_next_player(&mut self) {
-        self.active_player = (self.active_player + 1) % self.num_players;
+    fn start_turn_for(&mut self, p: usize) {
+        self.active_player = p;
         self.turn_number += 1;
         if self.turn_number > MAX_TURNS {
             self.is_draw = true;
             return;
         }
-        let p = self.active_player;
         let draw_n = if self.players[p].hand.is_empty() { 5 } else { 2 };
         self.draw_cards(p, draw_n);
         self.plays_left = 3;
         self.flips_left = MAX_FLIPS_PER_TURN;
         self.decision = PendingDecision::MainTurn;
+    }
+
+    fn advance_to_next_player(&mut self) {
+        let next = (self.active_player + 1) % self.num_players;
+        self.start_turn_for(next);
     }
 
     /// Creates a determinized clone of the game state from `observer`'s information set!
@@ -1588,6 +1621,7 @@ impl GameState {
                 clone.players[p].hand = pinned;
             }
         }
+        hidden_pool.sort_unstable();
         rng.shuffle(&mut hidden_pool);
         for p in 0..clone.num_players {
             if p != observer {

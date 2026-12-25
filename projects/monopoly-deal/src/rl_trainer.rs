@@ -1153,7 +1153,7 @@ fn accumulate_sample(
     net.forward_actor(store, row, n, s);
     log_softmax(&s.logits, &mut s.log_probs);
     let entropy = -s.log_probs.iter().map(|&lp| lp.exp() * lp).sum::<f32>();
-    let log_ratio = s.log_probs[chosen] - d.log_prob;
+    let log_ratio = (s.log_probs[chosen] - d.log_prob).clamp(-20.0, 20.0);
     let ratio = log_ratio.exp();
     let unclipped = ratio * d.advantage;
     let clipped = ratio.clamp(1.0 - clip, 1.0 + clip) * d.advantage;
@@ -2698,7 +2698,7 @@ mod tests {
                     .sum::<f64>()
                     .sqrt();
                 assert!(norm > 1e-6, "no gradient reached {block:?}");
-                let step = 2e-3;
+                let step = 5e-4;
                 let shifted = |sign: f64| {
                     let mut p = net.params.clone();
                     for i in block.clone() {

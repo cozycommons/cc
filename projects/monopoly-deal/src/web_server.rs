@@ -25,13 +25,16 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const INDEX_HTML: &str = include_str!("../web/index.html");
-const MAX_BODY_BYTES: usize = 512 * 1024;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_HEADERS: usize = 64;
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_CONCURRENT_CONNS: usize = 32;
 const MAX_SESSIONS: usize = 64;
 const MAX_LOG_ENTRIES: usize = 160;
 const MAX_AI_STEPS_PER_REQUEST: usize = 500;
@@ -364,21 +367,25 @@ impl GameSession {
 
     fn apply_action(&mut self, action: Action) {
         let seat = self.state.decision_player();
-        let meta = describe_action(&self.state, action);
-        let log_kind = match meta.category {
-            "jsn" => "jsn",
-            "property" => "property",
-            "bank" => "bank",
-            "pay" | "settle" => "debt",
-            "action" | "rent" => "attack",
-            _ => "turn",
-        };
-        let text = if meta.detail.is_empty() {
-            meta.label
-        } else {
-            format!("{} ({})", meta.label, meta.detail)
-        };
-        self.push_log(seat, text, log_kind);
+        // Never log `AcceptEffect`: the engine only prompts `RespondJsn` when a player holds
+        // Just Say No, so logging an AI's decline would leak its hidden JSN card to Seat 0.
+        if !matches!(action, Action::AcceptEffect) {
+            let meta = describe_action(&self.state, action);
+            let log_kind = match meta.category {
+                "jsn" => "jsn",
+                "property" => "property",
+                "bank" => "bank",
+                "pay" | "settle" => "debt",
+                "action" | "rent" => "attack",
+                _ => "turn",
+            };
+            let text = if meta.detail.is_empty() {
+                meta.label
+            } else {
+                format!("{} ({})", meta.label, meta.detail)
+            };
+            self.push_log(seat, text, log_kind);
+        }
         self.state.step(action);
         if let Some(w) = self.state.winner {
             let wname = self
@@ -417,20 +424,28 @@ impl GameSession {
     }
 }
 
+struct SessionStore {
+    sessions: HashMap<String, Arc<Mutex<GameSession>>>,
+    order: Vec<String>,
+}
+
 pub struct ServerState {
     pub checkpoints: CheckpointBank,
-    sessions: Mutex<HashMap<String, Arc<Mutex<GameSession>>>>,
-    session_order: Mutex<Vec<String>>,
+    store: Mutex<SessionStore>,
     next_id: AtomicU64,
+    active_conns: AtomicUsize,
 }
 
 impl ServerState {
     pub fn new(checkpoints_dir: Option<PathBuf>) -> Self {
         Self {
             checkpoints: CheckpointBank::discover(checkpoints_dir),
-            sessions: Mutex::new(HashMap::new()),
-            session_order: Mutex::new(Vec::new()),
+            store: Mutex::new(SessionStore {
+                sessions: HashMap::new(),
+                order: Vec::new(),
+            }),
             next_id: AtomicU64::new(1),
+            active_conns: AtomicUsize::new(0),
         }
     }
 
@@ -440,7 +455,7 @@ impl ServerState {
         num_players: usize,
         opponents: &[String],
         seed: u64,
-    ) -> Arc<Mutex<GameSession>> {
+    ) -> Result<Arc<Mutex<GameSession>>, &'static str> {
         let id_num = self.next_id.fetch_add(1, Ordering::Relaxed);
         let game_id = format!("g{id_num}-{:x}", seed & 0xffff_ffff);
         let mut seats = Vec::with_capacity(num_players);
@@ -489,20 +504,20 @@ impl ServerState {
 
         let arc = Arc::new(Mutex::new(session));
         {
-            let mut map = self.sessions.lock().unwrap();
-            let mut order = self.session_order.lock().unwrap();
-            map.insert(game_id.clone(), Arc::clone(&arc));
-            order.push(game_id);
-            while order.len() > MAX_SESSIONS {
-                let oldest = order.remove(0);
-                map.remove(&oldest);
+            let mut store = self.store.lock().map_err(|_| "session store unavailable")?;
+            store.sessions.insert(game_id.clone(), Arc::clone(&arc));
+            store.order.push(game_id);
+            while store.order.len() > MAX_SESSIONS {
+                let oldest = store.order.remove(0);
+                store.sessions.remove(&oldest);
             }
         }
-        arc
+        Ok(arc)
     }
 
-    fn get_session(&self, game_id: &str) -> Option<Arc<Mutex<GameSession>>> {
-        self.sessions.lock().unwrap().get(game_id).cloned()
+    fn get_session(&self, game_id: &str) -> Result<Option<Arc<Mutex<GameSession>>>, &'static str> {
+        let store = self.store.lock().map_err(|_| "session store unavailable")?;
+        Ok(store.sessions.get(game_id).cloned())
     }
 }
 
@@ -534,6 +549,33 @@ impl Drop for RunningServer {
     }
 }
 
+struct ConnGuard<'a>(&'a AtomicUsize);
+
+impl<'a> Drop for ConnGuard<'a> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn spawn_connection_handler(mut stream: TcpStream, state: &Arc<ServerState>) {
+    let prev = state.active_conns.fetch_add(1, Ordering::AcqRel);
+    if prev >= MAX_CONCURRENT_CONNS {
+        state.active_conns.fetch_sub(1, Ordering::AcqRel);
+        let _ = write_http(
+            &mut stream,
+            503,
+            "application/json; charset=utf-8",
+            r#"{"error":"server busy"}"#,
+        );
+        return;
+    }
+    let st = Arc::clone(state);
+    thread::spawn(move || {
+        let _guard = ConnGuard(&st.active_conns);
+        let _ = handle_connection(stream, &st);
+    });
+}
+
 /// Spawns the HTTP server on a background thread (used for tests and embedded runners).
 pub fn spawn_server(addr: &str, checkpoints_dir: Option<PathBuf>) -> io::Result<RunningServer> {
     let listener = TcpListener::bind(addr)?;
@@ -548,10 +590,7 @@ pub fn spawn_server(addr: &str, checkpoints_dir: Option<PathBuf>) -> io::Result<
             match listener.accept() {
                 Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
-                    let st = Arc::clone(&state);
-                    thread::spawn(move || {
-                        let _ = handle_connection(stream, &st);
-                    });
+                    spawn_connection_handler(stream, &state);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(8));
@@ -588,10 +627,7 @@ pub fn run_server(port: u16, checkpoints_dir: Option<PathBuf>) -> io::Result<()>
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
-                let st = Arc::clone(&state);
-                thread::spawn(move || {
-                    let _ = handle_connection(stream, &st);
-                });
+                spawn_connection_handler(stream, &state);
             }
             Err(e) => eprintln!("Accept error: {e}"),
         }
@@ -603,14 +639,47 @@ pub fn run_server(port: u16, checkpoints_dir: Option<PathBuf>) -> io::Result<()>
 // HTTP Parsing & Routing
 // ---------------------------------------------------------------------------
 
+fn read_bounded_line(
+    reader: &mut BufReader<TcpStream>,
+    remaining: &mut usize,
+    out: &mut String,
+) -> io::Result<Result<usize, ()>> {
+    out.clear();
+    if *remaining == 0 {
+        return Ok(Err(()));
+    }
+    let mut bytes = Vec::with_capacity(128);
+    let mut limited = reader.take((*remaining + 1) as u64);
+    let n = limited.read_until(b'\n', &mut bytes)?;
+    if n == 0 {
+        return Ok(Ok(0));
+    }
+    if n > *remaining || (bytes.last() != Some(&b'\n') && n == *remaining) {
+        return Ok(Err(()));
+    }
+    *remaining -= n;
+    *out = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(Ok(n))
+}
+
 fn handle_connection(mut stream: TcpStream, state: &Arc<ServerState>) -> io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
     let mut reader = BufReader::new(stream.try_clone()?);
+    let mut header_budget = MAX_HEADER_BYTES;
     let mut req_line = String::new();
-    if reader.read_line(&mut req_line)? == 0 {
-        return Ok(());
+    match read_bounded_line(&mut reader, &mut header_budget, &mut req_line)? {
+        Ok(0) => return Ok(()),
+        Ok(_) => {}
+        Err(()) => {
+            return write_http(
+                &mut stream,
+                431,
+                "application/json; charset=utf-8",
+                r#"{"error":"request headers too large"}"#,
+            );
+        }
     }
     let parts: Vec<&str> = req_line.split_whitespace().collect();
     if parts.len() < 2 {
@@ -627,21 +696,80 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<ServerState>) -> io::Res
         .split_once('?')
         .unwrap_or((raw_target, ""));
 
-    let mut content_len: usize = 0;
+    let mut content_len: Option<usize> = None;
     let mut header_line = String::new();
-    for _ in 0..64 {
-        header_line.clear();
-        let n = reader.read_line(&mut header_line)?;
-        if n == 0 || header_line == "\r\n" || header_line == "\n" {
+    let mut saw_end_of_headers = false;
+    for _ in 0..MAX_HEADERS {
+        match read_bounded_line(&mut reader, &mut header_budget, &mut header_line)? {
+            Ok(0) => {
+                saw_end_of_headers = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(()) => {
+                return write_http(
+                    &mut stream,
+                    431,
+                    "application/json; charset=utf-8",
+                    r#"{"error":"request headers too large"}"#,
+                );
+            }
+        }
+        if header_line == "\r\n" || header_line == "\n" {
+            saw_end_of_headers = true;
             break;
         }
-        if let Some((k, v)) = header_line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                content_len = v.trim().parse().unwrap_or(0);
+        let Some((k, v)) = header_line.split_once(':') else {
+            return write_http(
+                &mut stream,
+                400,
+                "application/json; charset=utf-8",
+                r#"{"error":"malformed header"}"#,
+            );
+        };
+        let key = k.trim();
+        let val = v.trim();
+        if key.eq_ignore_ascii_case("transfer-encoding") {
+            return write_http(
+                &mut stream,
+                501,
+                "application/json; charset=utf-8",
+                r#"{"error":"transfer-encoding not supported"}"#,
+            );
+        }
+        if key.eq_ignore_ascii_case("content-length") {
+            let Ok(parsed) = val.parse::<usize>() else {
+                return write_http(
+                    &mut stream,
+                    400,
+                    "application/json; charset=utf-8",
+                    r#"{"error":"invalid content-length"}"#,
+                );
+            };
+            if let Some(prev) = content_len {
+                if prev != parsed {
+                    return write_http(
+                        &mut stream,
+                        400,
+                        "application/json; charset=utf-8",
+                        r#"{"error":"conflicting content-length headers"}"#,
+                    );
+                }
+            } else {
+                content_len = Some(parsed);
             }
         }
     }
+    if !saw_end_of_headers {
+        return write_http(
+            &mut stream,
+            431,
+            "application/json; charset=utf-8",
+            r#"{"error":"too many headers"}"#,
+        );
+    }
 
+    let content_len = content_len.unwrap_or(0);
     if content_len > MAX_BODY_BYTES {
         return write_http(
             &mut stream,
@@ -651,9 +779,17 @@ fn handle_connection(mut stream: TcpStream, state: &Arc<ServerState>) -> io::Res
         );
     }
 
-    let mut body_bytes = vec![0u8; content_len];
+    let mut body_bytes = Vec::with_capacity(content_len.min(4096));
     if content_len > 0 {
-        reader.read_exact(&mut body_bytes)?;
+        reader.take(content_len as u64).read_to_end(&mut body_bytes)?;
+        if body_bytes.len() < content_len {
+            return write_http(
+                &mut stream,
+                400,
+                "application/json; charset=utf-8",
+                r#"{"error":"incomplete request body"}"#,
+            );
+        }
     }
     let body = String::from_utf8_lossy(&body_bytes);
 
@@ -674,10 +810,13 @@ fn write_http(
         404 => "Not Found",
         405 => "Method Not Allowed",
         413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
+        501 => "Not Implemented",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
     let header = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes())?;
@@ -727,10 +866,14 @@ pub fn dispatch(
             if game_id.is_empty() {
                 return err_json(400, "missing game_id query parameter");
             }
-            let Some(sess) = state.get_session(game_id) else {
-                return err_json(404, "unknown game_id");
+            let sess = match state.get_session(game_id) {
+                Ok(Some(s)) => s,
+                Ok(None) => return err_json(404, "unknown game_id"),
+                Err(msg) => return err_json(500, msg),
             };
-            let guard = sess.lock().unwrap();
+            let Ok(guard) = sess.lock() else {
+                return err_json(500, "session lock poisoned");
+            };
             (200, "application/json; charset=utf-8", serialize_session(&guard))
         }
         ("POST", "/api/new") => handle_new(state, body),
@@ -783,8 +926,13 @@ fn handle_new(state: &Arc<ServerState>, body: &str) -> (u16, &'static str, Strin
     }
 
     let seed = val.get_u64("seed").unwrap_or_else(default_seed);
-    let sess = state.create_session(ruleset, num_players, &opponents, seed);
-    let guard = sess.lock().unwrap();
+    let sess = match state.create_session(ruleset, num_players, &opponents, seed) {
+        Ok(s) => s,
+        Err(msg) => return err_json(500, msg),
+    };
+    let Ok(guard) = sess.lock() else {
+        return err_json(500, "session lock poisoned");
+    };
     (200, "application/json; charset=utf-8", serialize_session(&guard))
 }
 
@@ -799,11 +947,15 @@ fn handle_step(state: &Arc<ServerState>, body: &str) -> (u16, &'static str, Stri
     let Some(action_idx) = val.get_u64("action_idx").map(|n| n as usize) else {
         return err_json(400, "missing action_idx");
     };
-    let Some(sess) = state.get_session(game_id) else {
-        return err_json(404, "unknown game_id");
+    let sess = match state.get_session(game_id) {
+        Ok(Some(s)) => s,
+        Ok(None) => return err_json(404, "unknown game_id"),
+        Err(msg) => return err_json(500, msg),
     };
 
-    let mut guard = sess.lock().unwrap();
+    let Ok(mut guard) = sess.lock() else {
+        return err_json(500, "session lock poisoned");
+    };
     if guard.state.is_terminal() {
         return (200, "application/json; charset=utf-8", serialize_session(&guard));
     }
@@ -840,13 +992,20 @@ fn handle_advise(state: &Arc<ServerState>, body: &str) -> (u16, &'static str, St
         .map(|n| n as usize)
         .unwrap_or(32)
         .min(64);
-    let Some(sess) = state.get_session(game_id) else {
-        return err_json(404, "unknown game_id");
+    let sess = match state.get_session(game_id) {
+        Ok(Some(s)) => s,
+        Ok(None) => return err_json(404, "unknown game_id"),
+        Err(msg) => return err_json(500, msg),
     };
 
     // Clone the current GameState quickly so we don't hold the session lock during search.
     let (snapshot, seed) = {
-        let guard = sess.lock().unwrap();
+        let Ok(guard) = sess.lock() else {
+            return err_json(500, "session lock poisoned");
+        };
+        if !guard.state.is_terminal() && guard.state.decision_player() != 0 {
+            return err_json(400, "not human turn");
+        }
         let s = guard.state.clone();
         let seed = (guard.state.turn_number as u64)
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -2301,18 +2460,18 @@ fn card_hint(kind: CardKind) -> &'static str {
         CardKind::House => "+$3M rent on a complete set",
         CardKind::Hotel => "+$4M rent on a House set",
         CardKind::DoubleTheRent => "Double a rent charge",
-        CardKind::PassGoGoGo => "Draw 3 cards",
+        CardKind::PassGoGoGo => "Draw up to 7 cards in hand",
         CardKind::GoAgain => "End turn and take another turn",
         CardKind::Shack => "+$5M rent on any property set",
         CardKind::Yoink => "Charge 1 opponent $10M",
         CardKind::ForcedDebt => "Force 1 opponent to take a debt chip",
-        CardKind::Heist => "Steal $2M from every opponent's bank",
+        CardKind::Heist => "Steal the highest-value card from each opponent's bank",
         CardKind::UnfairTrade => "Swap banks with 1 opponent",
         CardKind::TaxCollector => "Opponent keeps 1 bank card, gives rest",
         CardKind::MarketCrash => "Take 1 property from every opponent",
         CardKind::SuperSlyDeal => "Sweep all matching-color props on table",
         CardKind::Repossession => "Opponent keeps 1 property, gives rest",
-        CardKind::ToughLuck => "Force opponent to discard 1 card type",
+        CardKind::ToughLuck => "Steal all cards of 1 type from opponent's hand",
     }
 }
 
@@ -2407,7 +2566,7 @@ fn describe_action(state: &GameState, action: Action) -> ActionMeta {
             meta.hand_idx = Some(hand_idx);
             meta.label = format!("Play {name}");
             meta.detail = if state.ruleset == Ruleset::NoMercy {
-                "Draw 3 cards".into()
+                "Draw up to 7 cards".into()
             } else {
                 "Draw 2 cards".into()
             };
@@ -2665,7 +2824,7 @@ fn describe_action(state: &GameState, action: Action) -> ActionMeta {
                 "Tough Luck ({cat_name}) -> {}",
                 seat_label(target as usize)
             );
-            meta.detail = format!("Discard all {cat_name} cards from hand");
+            meta.detail = format!("Steal all {cat_name} cards from hand");
         }
         Action::SettleDebt { hand_idx, debt_idx } => {
             let (id, name, _) = card_info(hand_idx);
@@ -3951,6 +4110,49 @@ mod tests {
             http_request(server.addr, "POST", "/api/advise-custom", Some(dup_req));
         assert_eq!(st_dup, 400);
         assert!(parse_json(&resp_dup).unwrap().get_str("error").is_some());
+
+        server.stop();
+    }
+
+    #[test]
+    fn web_server_hides_accept_effect_and_enforces_http_header_limits() {
+        // 1. Verify AcceptEffect is never logged (prevents hidden JSN oracle leak).
+        let state_arc = Arc::new(ServerState::new(None));
+        let sess = state_arc
+            .create_session(Ruleset::Classic, 2, &["greedy".into()], 42)
+            .unwrap();
+        {
+            let mut guard = sess.lock().unwrap();
+            let before_len = guard.log.len();
+            let before_id = guard.next_log_id;
+            // Construct a synthetic RespondJsn decision where Seat 1 accepts effect.
+            guard.state.decision = PendingDecision::RespondJsn {
+                attacker: 0,
+                defender: 1,
+                whose_turn: 1,
+                jsn_count: 0,
+                effect: PendingEffect::DebtCollector { amount: 5 },
+            };
+            guard.apply_action(Action::AcceptEffect);
+            assert_eq!(guard.log.len(), before_len, "AcceptEffect must not append to public log");
+            assert_eq!(guard.next_log_id, before_id, "AcceptEffect must not increment next_log_id");
+        }
+
+        // 2. Verify oversized headers and invalid Content-Length are rejected with 431 / 400.
+        let server = spawn_server("127.0.0.1:0", None).expect("spawn");
+        let mut s1 = TcpStream::connect(server.addr).unwrap();
+        let huge = format!("GET /api/health HTTP/1.1\r\nX-Pad: {}\r\n\r\n", "a".repeat(MAX_HEADER_BYTES + 256));
+        s1.write_all(huge.as_bytes()).unwrap();
+        let mut out1 = String::new();
+        let _ = s1.read_to_string(&mut out1);
+        assert!(out1.starts_with("HTTP/1.1 431 "), "expected 431, got: {out1}");
+
+        let mut s2 = TcpStream::connect(server.addr).unwrap();
+        s2.write_all(b"POST /api/new HTTP/1.1\r\nContent-Length: nope\r\n\r\n").unwrap();
+        let mut out2 = String::new();
+        let _ = s2.read_to_string(&mut out2);
+        assert!(out2.starts_with("HTTP/1.1 400 "), "expected 400, got: {out2}");
+        assert!(!out2.contains("Access-Control-Allow-Origin: *"));
 
         server.stop();
     }

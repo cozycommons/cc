@@ -221,6 +221,10 @@ pub enum Continuation {
         plays_left: u8,
         flips_left: u8,
     },
+    /// No Mercy: start an extra turn for `player` after mandatory >7-card discard.
+    GoAgain {
+        player: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

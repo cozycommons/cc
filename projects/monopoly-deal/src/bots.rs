@@ -427,8 +427,10 @@ pub struct GenomeBot {
 
 fn blind_copy(state: &GameState, observer: usize) -> GameState {
     let mut sim = state.clone();
-    // Strictly redact opponent hands and draw pile so 1-ply / beam lookahead never peeks at hidden cards!
+    // Strictly redact opponent hands, draw pile, discard pile, and RNG so lookahead never leaks hidden state.
     sim.draw_pile.clear();
+    sim.discard_pile.clear();
+    sim.rng = Rng::from_seed(1);
     for p in 0..sim.num_players {
         if p != observer {
             sim.players[p].hand.clear();
@@ -1015,8 +1017,29 @@ impl MlpPolicyBot {
             ));
         }
         let hidden = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        if hidden == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid MDN1 hidden size 0",
+            ));
+        }
         let b2 = f32::from_le_bytes(bytes[8..12].try_into().unwrap());
-        let expected = 12 + (hidden + hidden + hidden * Self::IN_DIM) * 4;
+        if !b2.is_finite() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "non-finite MDN1 bias",
+            ));
+        }
+        let expected = hidden
+            .checked_mul(Self::IN_DIM + 2)
+            .and_then(|n| n.checked_mul(4))
+            .and_then(|n| n.checked_add(12))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "MDN1 weight size overflow",
+                )
+            })?;
         if bytes.len() != expected {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1024,17 +1047,24 @@ impl MlpPolicyBot {
             ));
         }
         let mut off = 12;
-        let mut read_vec = |n: usize| -> Vec<f32> {
+        let mut read_vec = |n: usize| -> std::io::Result<Vec<f32>> {
             let mut v = Vec::with_capacity(n);
             for _ in 0..n {
-                v.push(f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap()));
+                let x = f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+                if !x.is_finite() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "non-finite MDN1 weight",
+                    ));
+                }
+                v.push(x);
                 off += 4;
             }
-            v
+            Ok(v)
         };
-        let b1 = read_vec(hidden);
-        let w2 = read_vec(hidden);
-        let w1 = read_vec(hidden * Self::IN_DIM);
+        let b1 = read_vec(hidden)?;
+        let w2 = read_vec(hidden)?;
+        let w1 = read_vec(hidden * Self::IN_DIM)?;
         Ok(Self {
             label: label.into(),
             hidden,

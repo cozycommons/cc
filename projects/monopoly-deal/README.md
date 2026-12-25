@@ -65,8 +65,12 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `rl_trainer.rs` | 2,900 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,492 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
-| `web_server.rs` | 2,342 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) and JSON gameplay/coaching endpoints (`/api/health`, `/api/new`, `/api/step`, `/api/advise`). |
-| `main.rs` | 1,077 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, and live web server. |
+| `web_server.rs` | 4,150 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
+| `cli_play.rs` | 1,532 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
+| `analyzer.rs` | 2,307 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
+| `main.rs` | 1,213 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
+
+Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), and [RULES_SPEC.md](RULES_SPEC.md).
 
 ### Python Tools (`python/`)
 
@@ -102,12 +106,18 @@ cargo build --release
 ./target/release/md-arena bench
 ```
 
-### 2. Play Live & Ask the Apex Grandmaster Coach
+### 2. Play Live, Ask the Tabletop Advisor, or Play in Terminal
 
 ```bash
-# Launch the local web table (auto-loads checkpoints/ for Apex Hybrid + PPO opponents & Coach)
+# Launch the local web table + Real-Tabletop Custom Position Advisor
 ./target/release/md-arena serve 8787
-# Open http://127.0.0.1:8787 — playable 2P-4P Classic & No Mercy + "Ask Apex Coach"
+# Open http://127.0.0.1:8787 — Play Table (2P-4P Classic & No Mercy) + Tabletop Advisor tab
+
+# Or play directly in your terminal with live [a] Apex Coach reads
+./target/release/md-arena play no_mercy 2 apex_rl
+
+# Run post-game blunder & bot-disagreement forensic analysis
+./target/release/md-arena analyze no_mercy 40 results/disagreements_nomercy.json --threads 4
 ```
 
 Optional flags: `md-arena serve --port 8787 --checkpoints checkpoints`.

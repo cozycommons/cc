@@ -1359,7 +1359,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function colorBg(colors) {
@@ -1520,20 +1521,30 @@
     }
   }
 
+  let adviceReqSeq = 0;
+
   async function requestAdvice() {
+    const seq = ++adviceReqSeq;
     if (!state || state.is_terminal) {
       renderCoach();
       return;
     }
+    const targetGameId = state.game_id;
+    const targetLogLen = (state.log || []).length;
     $('coach-body').innerHTML = '<div class="empty-note">Evaluating with Apex RL + Bayesian Belief...</div>';
     try {
-      advice = await apiPost('/api/advise', {
-        game_id: state.game_id,
+      const res = await apiPost('/api/advise', {
+        game_id: targetGameId,
         simulations: 32
       });
+      if (seq !== adviceReqSeq || !state || state.game_id !== targetGameId || (state.log || []).length !== targetLogLen) {
+        return;
+      }
+      advice = res;
       renderCoach();
       renderHandAndActions();
     } catch (err) {
+      if (seq !== adviceReqSeq) return;
       $('coach-body').innerHTML = `<div class="empty-note">Coach error: ${esc(err.message)}</div>`;
     }
   }
@@ -1763,7 +1774,8 @@
 
     const movesHtml = (advice.top_moves || []).map((m) => {
       const mWp = (m.win_prob * 100).toFixed(1);
-      const dStr = `${m.delta_vs_baseline >= 0 ? '+' : ''}${(m.delta_vs_baseline * 100).toFixed(1)}pt`;
+      const dWp = (m.delta_win_prob !== undefined ? m.delta_win_prob : m.delta_vs_baseline) * 100;
+      const dStr = `${dWp >= 0 ? '+' : ''}${dWp.toFixed(1)}pp`;
       const playBtn = m.action_idx !== null && m.action_idx !== undefined && !state.is_terminal
         ? `<button class="btn-play-rec" data-rec-idx="${m.action_idx}">Play</button>`
         : '';
@@ -2438,7 +2450,8 @@
 
     const movesHtml = (r.top_moves || []).map((m) => {
       const mWp = (m.win_prob * 100).toFixed(1);
-      const dStr = `${m.delta_vs_baseline >= 0 ? '+' : ''}${(m.delta_vs_baseline * 100).toFixed(1)}pt`;
+      const dWp = (m.delta_win_prob !== undefined ? m.delta_win_prob : m.delta_vs_baseline) * 100;
+      const dStr = `${dWp >= 0 ? '+' : ''}${dWp.toFixed(1)}pp`;
       return `
         <div class="coach-move rank-${m.rank}">
           <div class="coach-move-top">
