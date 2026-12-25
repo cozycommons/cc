@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
+from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -617,11 +618,6 @@ def _portal_extras(request: Request) -> dict:
 
 
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
-
-
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
 
 
 @router.get("/guest/catalog")
