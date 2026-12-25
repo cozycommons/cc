@@ -1139,8 +1139,8 @@ Keep game names and game art out of the shared file.
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
 routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
-`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql` and
-`0120_dice_arcade_save_carry_over.sql` the tables.
+`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql`,
+`0120_dice_arcade_save_carry_over.sql` and `0121_dice_arcade_device_saves.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
@@ -1157,12 +1157,16 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
   Only games downloaded from this server sync.
 - **History:** every battery save is its own file, apart from browser autosaves (below) and what a full vault drops. The game's *current* save is the one devices load.
   `GET .../api/saves` returns only that one.
-- **On hold:** a push does not become current when it is blank, or when the current save has a
-  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It goes into the history, and the page
-  asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
-  vault already has changes nothing. Other games have no counter, so their newest push is current.
+- **On hold:** a push does not become current when it is blank, when the current save has a
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter, or when the phone missed
+  the current save. It goes into the history, and the page asks the player. The counter covers FireRed, Emerald and hacks that
+  keep their save layout, such as Radical Red. Sending a save the vault already has changes nothing.
+- **What a phone has:** the vault remembers the save each device last sent or loaded, for each game. A push from a device
+  whose save is not the current one is held, until that device loads the current save or the player chooses the held one. The
+  first push from a device that never sent or loaded a save for that game is held only if the current save has no counter. A device that
+  loads a save and then loses it on the way counts as having it.
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
-- **Carry over:** `POST /arcade/vault/games/{id}/saves/carry-over` copies another same-platform game's current save to become this game's current save (leaving the old game untouched and keeping any previous current save in this game's history). Blank saves are refused and copying identical bytes twice adds nothing. Uploaded ROMs record their 4-character `cartridge_code` when present so the Saves page lists those games first. Hacks of one game share a code, so only a similar name is called a likely earlier version.
+- **Carry over:** `POST /arcade/vault/games/{id}/saves/carry-over` copies another same-platform game's current save to become this game's current save (leaving the old game untouched and keeping any previous current save in this game's history). Blank saves are refused and copying identical bytes twice adds nothing. The page sends the current save it showed, and if another has arrived since, that one stays current and the copy waits in the history. Uploaded ROMs record their 4-character `cartridge_code` when present so the Saves page lists those games first. Hacks of one game share a code, so only a similar name is called a likely earlier version.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day. Before
   compression there is 512 MiB for saves from phones and the Saves page (about 4,000 Game Boy Advance saves), 256 MiB for

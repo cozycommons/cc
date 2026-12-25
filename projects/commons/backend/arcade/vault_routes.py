@@ -14,6 +14,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import PurePosixPath
 from typing import IO
 from urllib.parse import quote
@@ -86,7 +87,8 @@ def device_user(request: Request) -> str:
     if not TOKEN.fullmatch(token):
         raise refused
     try:
-        return vault(request).device_user(token)
+        request.state.vault_device, user_id = vault(request).device_owner(token)
+        return user_id
     except UnknownDevice:
         raise refused from None
 
@@ -302,7 +304,7 @@ def vault_overview(request: Request, user=Depends(current_user)):
         "devices": state.devices(user_id),
         "games": [{
             "id": game["id"], "name": title(game), "platform": PLATFORMS[game["platform"]][1],
-            "cartridge_code": game.get("cartridge_code"),
+            "cartridge_code": game.get("cartridge_code"), "current_save_id": game["head_save_id"],
             "available": is_available, "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
             "held": waiting[game["id"]],
         } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting],
@@ -378,6 +380,8 @@ async def vault_upload(game_id: int, request: Request, user=Depends(current_user
 class CarryOver(BaseModel):
     model_config = ConfigDict(extra="forbid")
     from_game_id: int = Field(gt=0, le=MAX_ID)
+    # The save the player was shown as current, or 0. Pages from before 0121 leave it out.
+    current_save_id: int | None = Field(None, ge=0, le=MAX_ID)
 
 
 @router.post("/vault/games/{game_id}/saves/carry-over")
@@ -411,7 +415,9 @@ def vault_carry_over(game_id: int, body: CarryOver, request: Request, user=Depen
         raise HTTPException(422, "Blank saves cannot be copied", headers=HEADERS)
     if len(data) > save_limit(target["platform"]):
         raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
-    result = answer(state.copy_save, user_id, target["id"], f"{title(target)}.sav"[-255:], data)
+    shown = body.current_save_id if body.current_save_id is not None else target["head_save_id"] or 0
+    result = answer(partial(state.push, chosen=True, based_on=shown), user_id, target["id"], "save",
+                    f"{title(target)}.sav"[-255:], data, "web")
     return reply({"id": result["save"]["id"], "current": result["current"], "copied": result["stored"]})
 
 
@@ -621,7 +627,8 @@ async def romm_push(request: Request, user_id: str, rom_id: int, kind: str, limi
         game = await run_in_threadpool(answer, vault(request).game, user_id, checked(rom_id))
         if len(data) > save_limit(game["platform"]):
             raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
-    result = await run_in_threadpool(answer, vault(request).push, user_id, checked(rom_id), kind, name, data, "device")
+    push = partial(vault(request).push, device_id=request.state.vault_device)
+    result = await run_in_threadpool(answer, push, user_id, checked(rom_id), kind, name, data, "device")
     head = result["save"]["id"] if result["current"] else None
     return reply(romm_save(request, result["save"], head, result["head_at"]))
 
@@ -639,7 +646,10 @@ async def romm_push_state(rom_id: int, request: Request, user_id: str = Depends(
 def saved_file(request: Request, user_id: str, save_id: int, kind: str) -> Response:
     state = vault(request)
     row = answer(state.save, user_id, checked(save_id), kind)
-    return attachment(state.read(user_id, row), row["file_name"])
+    data = state.read(user_id, row)
+    if kind == "save":
+        state.device_has(user_id, request.state.vault_device, row)
+    return attachment(data, row["file_name"])
 
 
 @romm.get("/saves/{save_id}/content", name="romm_save_file")

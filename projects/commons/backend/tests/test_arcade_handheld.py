@@ -262,6 +262,7 @@ def test_autosaves_never_replace_a_save_from_somewhere_else(world, page):
 def test_an_unanswered_conflict_keeps_one_row_for_the_page(world, page, monkeypatch):
     rom = world.rom
     start, _ = page.saved(rom, b"start", 0)
+    assert world.phone.pull(rom) == b"start"
     world.phone.push(rom, b"phone")
     mine, _ = page.saved(rom, b"mine 0", start)
     for count in range(1, 6):
@@ -338,6 +339,7 @@ def test_current_junk_in_other_games_cannot_drop_or_block_a_phone(world, page, m
     for count in range(3, 8):
         assert phone.push(rom, b"real %d" % count).status_code == 200 and phone.pull(rom) == b"real %d" % count
     assert len(history(world)) == 3 and history(world)[-1]["id"] == real[0]
+    assert phone.push(games[0], b"held").status_code == 200 and phone.pull(games[0]) == b"junk 0"
     assert phone.push(games[0], b"mine").status_code == 200 and phone.pull(games[0]) == b"mine"
     assert page.saved(games[2], b"junk 2", 0)[1] is True
 

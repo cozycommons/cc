@@ -242,7 +242,7 @@ describe('Your saves', () => {
     expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
     expect(screen.getByText(/A save from an older version usually works, but check the hack's notes/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
-    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7}']));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7,"current_save_id":0}']));
     expect(await screen.findByText('Copied the current save from Patch Quest v4.1. Your devices load it next.')).toBeTruthy();
   });
 
@@ -256,7 +256,7 @@ describe('Your saves', () => {
     open();
     fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.2 from another game's save"}));
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
-    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
+    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7,"current_save_id":0}']]));
 
     fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
     fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
