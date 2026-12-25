@@ -67,7 +67,9 @@ def battle_of(day: date) -> dict[str, Any]:
     entry: OpenbfMap = MAPS[map_id]
     return {
         "title": title, "text": text, "map_label": entry.label, "mode_label": MODES.get(mode, "XL"),
-        "play": {"map": map_id, "mode": mode, "era": era, "difficulty": "normal", "time_limit": MINUTES, **rules,
+        "play": {"map": map_id, "mode": mode, "era": era, "difficulty": "normal", "time_limit": MINUTES,
+                 # The game would take these from each player's own settings.
+                 "team_size": 100, "reinforcements": 100, **rules,
                  "daily": day_number(day)},
     }
 

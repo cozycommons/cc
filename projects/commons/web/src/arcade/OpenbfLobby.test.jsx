@@ -20,6 +20,7 @@ vi.mock('../api', () => ({
   getUrl: () => 'https://api.example.test',
 }));
 
+import OpenbfDaily from './OpenbfDaily.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 import { STORIES } from './openbfStory.js';
 
@@ -385,6 +386,22 @@ describe('OpenbfLobby', () => {
     expect(query).toMatchObject({ play: '1', kind: 'instant', map: 'bf2_kas2', teams: 'rep,imp', time_limit: '10', daily: '20261221' });
   });
 
+  it('changes to the next battle of the day when the day ends, and asks once', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-25T09:59:00Z') });
+    try {
+      const day = (title) => ({ title, text: '', map_label: 'Hoth', mode_label: 'Conquest', minutes: 10, ends_at: '2026-12-25T10:00:00Z', players: 0, scores: [], play: {} });
+      const request = vi.fn(async () => day(request.mock.calls.length > 1 ? 'Hero night' : 'Flag day'));
+      render(<OpenbfDaily request={request} session={{ user: { id: 'me' } }} onPlay={() => {}} />);
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByText('Flag day')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByText('Hero night')).toBeTruthy();
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
     signIn('u-host');
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
@@ -626,7 +643,7 @@ describe('OpenbfLobby story', () => {
     await status('Your progress did not load, so no mission is marked. Play still goes on where you left off.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText('Next')).toBeNull();
-    expect(await launchedBy(navigateTo, 'Play')).toEqual({ play: '1', kind: 'campaign', difficulty: 'normal' });
+    expect(await launchedBy(navigateTo, 'Play')).toEqual({ play: '1', kind: 'campaign', story: 'rise', difficulty: 'normal' });
     fireEvent.click(mission(/Knightfall/));
     expect((await launchedBy(navigateTo, 'Play mission 7')).mission).toBe('7');
   });
@@ -1062,6 +1079,24 @@ describe('OpenbfLobby rooms', () => {
     const url = new URL(navigateTo.mock.calls[0][0]);
     expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
     expect(new URLSearchParams(url.hash.slice(1)).get('role')).toBe('host');
+  });
+
+  it('Continue on a story goes back into the player’s own running room, and not into anybody else’s', async () => {
+    localStorage.setItem('cozy.openbf.kind', JSON.stringify({ kind: 'story' }));
+    signIn('u-guest');
+    const live = guestRoom({ settings: { ...makeRoom().settings, kind: 'story', mission: 4 } });
+    server.room = live;
+    server.rooms = [live];
+    let navigateTo = renderAt('/arcade/openbf?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('room')).toBe('bf2-kas2-abc123');
+
+    cleanup();
+    localStorage.setItem('cozy.openbf.kind', JSON.stringify({ kind: 'story' }));
+    server.rooms = [{ ...live, members: live.members.filter((m) => m.user_id !== 'u-guest') }];
+    navigateTo = renderAt('/arcade/openbf?play=1');
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('kind')).toBe('campaign');
   });
 
   it('Quick Play passes over rooms it cannot join', async () => {

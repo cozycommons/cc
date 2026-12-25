@@ -421,12 +421,11 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const quickPlay = useCallback(async () => {
     setBusy(true); setQuickPlaying(true); setError('');
     try {
-      if (kind !== 'battle') {
-        await launchCampaign();
-        return;
-      }
-      const { rooms: open = [] } = await request('openbf/rooms');
-      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false && (r.is_host || hostOf(r)?.connected));
+      const battle = kind === 'battle';
+      // Without the list of rooms a story still goes on alone.
+      const { rooms: open = [] } = await request('openbf/rooms').catch((err) => { if (battle) throw err; return {}; });
+      const live = open.filter((r) => r.status === 'in_progress' && r.compatible !== false && (r.is_host || hostOf(r)?.connected)
+        && (battle || r.is_host || r.members.some((m) => m.user_id === userId)));
       for (const { code: id } of live) {
         try {
           await request(roomPath(id));
@@ -438,13 +437,13 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
         navigate(`/arcade/openbf/${id}`, { replace: true });
         return;
       }
-      await launchSoloDirect(draft);
+      await (battle ? launchSoloDirect(draft) : launchCampaign());
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false); setQuickPlaying(false);
     }
-  }, [request, navigate, launchSoloDirect, launchCampaign, kind, draft]);
+  }, [request, navigate, launchSoloDirect, launchCampaign, kind, draft, userId]);
 
   useEffect(() => {
     if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
@@ -583,7 +582,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const playLabel = room || !story || !mission ? 'Play' : mission === TRAINING.id ? 'Play training' : `Play ${saga.unit} ${missionNumber(mission)}`;
   function play() {
     if (room) run(() => launchRoomInBrowser(room));
-    else if (kind !== 'battle') run(() => launchCampaign(mission ? { [picked ? 'mission' : 'next']: missionIndex } : undefined));
+    else if (kind !== 'battle') run(() => launchCampaign(mission ? { [picked ? 'mission' : 'next']: missionIndex } : pickedSaga === STORIES[0] ? { story: 'rise' } : undefined));
     else run(() => launchSoloDirect(settings));
   }
 

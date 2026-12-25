@@ -20,7 +20,7 @@ def test_every_day_has_a_battle_the_game_can_play_and_the_week_keeps_its_order()
         assert battle["title"] == WEEK[n % 7][0]
         eras = (XL[play["map"]],) if play["mode"] == "xl" else MAPS[play["map"]].mode_eras[play["mode"]]
         assert play["era"] in eras
-        assert play["time_limit"] == 10
+        assert (play["time_limit"], play["team_size"], play["reinforcements"]) == (10, 100, 100)
         seen.add(play["map"])
     assert seen == set(MAPS)
     assert battle_of(date(2026, 12, 22))["play"]["daily"] == 20261222
