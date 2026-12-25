@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Link} from 'react-router-dom';
 import {Swords, Trophy} from 'lucide-react';
 import {otherName} from './ArcadeName.jsx';
 import PlayerCharacter from './PlayerCharacter.jsx';
@@ -32,8 +33,11 @@ function Avatar({base, player}) {
 function Name({player}) {
   const realName = otherName(player.real_name, player.name);
   const title = [realName, player.username && '@' + player.username].filter(Boolean).join(' ');
+  const content = <>{player.name}{realName && <>{' '}<small>{realName}</small></>}</>;
   return <span className="portal-board-name" title={title || undefined}>
-    {player.name}{realName && <>{' '}<small>{realName}</small></>}
+    {player.username
+      ? <Link className="portal-board-link" to={`/arcade/profile/${encodeURIComponent(player.username)}`}>{content}</Link>
+      : content}
   </span>;
 }
 
@@ -47,7 +51,7 @@ function Board({game, rows, size, scope, avatarBase}) {
         aria-current={row.me ? 'true' : undefined}>
         <span className="portal-board-place">{row.place}</span>
         <Avatar base={avatarBase} player={row} />
-        {row.me ? <span className="portal-board-name">You</span> : <Name player={row} />}
+        {row.me ? <span className="portal-board-name"><Link className="portal-board-link" to="/arcade/profile">You</Link></span> : <Name player={row} />}
         <strong>{score(game, row)}</strong>
       </li>)}
     </ol> : <p>{scope === 'friends' ? 'Play a friend in a 2P room to compare.' : empty}</p>}

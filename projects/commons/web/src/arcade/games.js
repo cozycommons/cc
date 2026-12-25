@@ -1,19 +1,9 @@
-import {playerAssetUrl} from './playerOrigin';
+import {LOBBY_PATHS, gameLink, resolveThumb} from './gameLinks.js';
 
-export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'mw2-maps': '/arcade/mw2', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+export {LOBBY_PATHS, gameLink, resolveThumb};
 
 // Continue goes back into the last match. The card on its shelf opens the lobby to choose one.
 const RESUME_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
-
-export function gameLink(id) {
-  return LOBBY_PATHS[id] || '/arcade?game=' + encodeURIComponent(id);
-}
-
-export function resolveThumb(game) {
-  const raw = game?.thumb_url;
-  if (!raw) return null;
-  return /^https?:\/\//i.test(raw) ? raw : playerAssetUrl(raw);
-}
 
 export function isKids(game) {
   return String(game?.group || '').trim().toLowerCase() === 'kids';
