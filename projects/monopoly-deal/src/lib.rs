@@ -2,6 +2,7 @@
 
 pub mod analytics;
 pub mod apex;
+pub mod apex_tune;
 pub mod arena;
 pub mod bots;
 pub mod cards;

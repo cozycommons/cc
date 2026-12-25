@@ -13,6 +13,8 @@ use crate::rng::Rng;
 use crate::search_pro::{public_memory_sampling_multiplier, Belief, GrandmasterBot};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
 
 const SCALE: f64 = 110.0;
 const WIN_POINTS: f64 = 1000.0;
@@ -49,6 +51,33 @@ impl BankCurve {
     }
 }
 
+/// Number of continuous evaluator weights encoded by `ApexProfile::to_vec`.
+pub const APEX_PROFILE_DIM: usize = 20;
+
+/// Names of `ApexProfile::to_vec` entries, in order.
+pub const APEX_PROFILE_FIELD_NAMES: [&str; APEX_PROFILE_DIM] = [
+    "bank_limit_0",
+    "bank_slope_0",
+    "bank_limit_1",
+    "bank_slope_1",
+    "bank_limit_2",
+    "bank_slope_2",
+    "bank_tail",
+    "jsn_hold",
+    "jsn_reserve",
+    "debt_held",
+    "debt_held_leader",
+    "debt_owed",
+    "second_set_exposure",
+    "duo_bonus",
+    "leader_focus",
+    "second_set_bonus",
+    "burst_bonus",
+    "opp_table_weight",
+    "opp_two_sets_alarm",
+    "hand_value_scale",
+];
+
 /// Table-dependent evaluation weights, in evaluator points unless noted.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApexProfile {
@@ -66,6 +95,16 @@ pub struct ApexProfile {
     pub duo_bonus: f64,
     /// Share of the opponent penalty charged to the single most threatening opponent.
     pub leader_focus: f64,
+    /// Bonus points for reaching two complete sets.
+    pub second_set_bonus: f64,
+    /// Bonus points when hand properties can burst-finish the third set in one future turn.
+    pub burst_bonus: f64,
+    /// Weight on opponent table progress in the relative evaluation.
+    pub opp_table_weight: f64,
+    /// Extra threat charged when an opponent already holds two complete sets.
+    pub opp_two_sets_alarm: f64,
+    /// Multiplier on end-of-turn hand utility versus table progress.
+    pub hand_value_scale: f64,
     pub rollout_turns: u32,
     /// Utility gain, beyond noise, needed to override the planner.
     pub override_margin: f64,
@@ -90,6 +129,11 @@ impl ApexProfile {
             second_set_exposure: 1.0,
             duo_bonus: 4.0,
             leader_focus: 0.72,
+            second_set_bonus: SECOND_SET_BONUS,
+            burst_bonus: 20.0,
+            opp_table_weight: 0.85,
+            opp_two_sets_alarm: 14.0,
+            hand_value_scale: 1.0,
             rollout_turns: 3,
             override_margin: 0.03,
             override_z: 1.5,
@@ -154,6 +198,151 @@ impl ApexProfile {
         }
     }
 
+    /// Serializes the 20 continuous evaluator weights in `APEX_PROFILE_FIELD_NAMES` order.
+    pub fn to_vec(&self) -> Vec<f64> {
+        vec![
+            self.bank.knots[0].0,
+            self.bank.knots[0].1,
+            self.bank.knots[1].0,
+            self.bank.knots[1].1,
+            self.bank.knots[2].0,
+            self.bank.knots[2].1,
+            self.bank.tail,
+            self.jsn_hold,
+            self.jsn_reserve,
+            self.debt_held,
+            self.debt_held_leader,
+            self.debt_owed,
+            self.second_set_exposure,
+            self.duo_bonus,
+            self.leader_focus,
+            self.second_set_bonus,
+            self.burst_bonus,
+            self.opp_table_weight,
+            self.opp_two_sets_alarm,
+            self.hand_value_scale,
+        ]
+    }
+
+    /// Reconstructs an `ApexProfile` from continuous weights, keeping search settings from `self`.
+    pub fn with_vec(&self, v: &[f64]) -> Self {
+        let get = |i: usize, fallback: f64| {
+            v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(fallback)
+        };
+        let k0_lim = get(0, self.bank.knots[0].0).clamp(1.0, 12.0);
+        let k0_slope = get(1, self.bank.knots[0].1).clamp(0.1, 4.5);
+        let k1_lim = get(2, self.bank.knots[1].0).clamp(k0_lim + 1.0, 28.0);
+        let k1_slope = get(3, self.bank.knots[1].1).clamp(0.05, k0_slope);
+        let k2_lim = get(4, self.bank.knots[2].0).clamp(k1_lim + 1.0, 42.0);
+        let k2_slope = get(5, self.bank.knots[2].1).clamp(0.02, k1_slope);
+        let tail = get(6, self.bank.tail).clamp(0.0, k2_slope);
+        Self {
+            bank: BankCurve {
+                knots: [(k0_lim, k0_slope), (k1_lim, k1_slope), (k2_lim, k2_slope)],
+                tail,
+            },
+            jsn_hold: get(7, self.jsn_hold).clamp(2.0, 30.0),
+            jsn_reserve: get(8, self.jsn_reserve).clamp(0.0, 28.0),
+            debt_held: get(9, self.debt_held).clamp(0.0, 30.0),
+            debt_held_leader: get(10, self.debt_held_leader).clamp(0.0, 32.0),
+            debt_owed: get(11, self.debt_owed).clamp(0.0, 32.0),
+            second_set_exposure: get(12, self.second_set_exposure).clamp(0.2, 3.0),
+            duo_bonus: get(13, self.duo_bonus).clamp(-2.0, 16.0),
+            leader_focus: get(14, self.leader_focus).clamp(0.0, 1.0),
+            second_set_bonus: get(15, self.second_set_bonus).clamp(4.0, 40.0),
+            burst_bonus: get(16, self.burst_bonus).clamp(0.0, 45.0),
+            opp_table_weight: get(17, self.opp_table_weight).clamp(0.3, 1.6),
+            opp_two_sets_alarm: get(18, self.opp_two_sets_alarm).clamp(0.0, 40.0),
+            hand_value_scale: get(19, self.hand_value_scale).clamp(0.4, 1.8),
+            rollout_turns: self.rollout_turns,
+            override_margin: self.override_margin,
+            override_z: self.override_z,
+            trust_planner: self.trust_planner,
+        }
+    }
+
+    /// Reconstructs an `ApexProfile` from a parameter vector using Classic 2P search defaults.
+    pub fn from_vec(v: &[f64]) -> Self {
+        Self::for_table(Ruleset::Classic, 2).with_vec(v)
+    }
+
+    /// Renders all profile fields (weights + search parameters) as JSON key-value lines.
+    pub fn to_json_fields(&self) -> String {
+        let round = |x: f64| (x * 1e5).round() / 1e5;
+        let mut lines: Vec<String> = APEX_PROFILE_FIELD_NAMES
+            .iter()
+            .zip(self.to_vec())
+            .map(|(name, val)| format!("  \"{name}\": {}", round(val)))
+            .collect();
+        lines.push(format!("  \"rollout_turns\": {}", self.rollout_turns));
+        lines.push(format!("  \"override_margin\": {}", round(self.override_margin)));
+        lines.push(format!("  \"override_z\": {}", round(self.override_z)));
+        lines.push(format!("  \"trust_planner\": {}", self.trust_planner));
+        lines.join(",\n")
+    }
+
+    /// Saves the profile as a JSON object (atomically via a sibling temp file).
+    pub fn save_json(&self, path: &Path) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = format!("{{\n{}\n}}\n", self.to_json_fields());
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        std::fs::write(&tmp, text.as_bytes())?;
+        std::fs::rename(&tmp, path)
+    }
+
+    /// Loads an `ApexProfile` from JSON (flat object, or a wrapper containing `"best"`/`"profile"`).
+    pub fn load_json(path: &Path) -> io::Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        let body = extract_json_object(&text, "best")
+            .or_else(|| extract_json_object(&text, "profile"))
+            .unwrap_or(&text);
+        let fields = parse_flat_json_fields(body)?;
+        let get_f64 = |key: &str| -> Option<f64> {
+            fields.get(key).and_then(|v| v.parse::<f64>().ok())
+        };
+        let req_f64 = |key: &str| -> io::Result<f64> {
+            get_f64(key).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("missing or invalid ApexProfile field {key:?} in {}", path.display()),
+                )
+            })
+        };
+        let mut vals = Vec::with_capacity(APEX_PROFILE_DIM);
+        for (i, &name) in APEX_PROFILE_FIELD_NAMES.iter().enumerate() {
+            let v = if i < 15 {
+                req_f64(name)?
+            } else {
+                get_f64(name).unwrap_or(match i {
+                    15 => SECOND_SET_BONUS,
+                    16 => 20.0,
+                    17 => 0.85,
+                    18 => 14.0,
+                    _ => 1.0,
+                })
+            };
+            vals.push(v);
+        }
+        let mut profile = Self::from_vec(&vals);
+        if let Some(v) = fields.get("rollout_turns").and_then(|s| s.parse::<u32>().ok()) {
+            profile.rollout_turns = v.clamp(1, 10);
+        }
+        if let Some(v) = get_f64("override_margin") {
+            profile.override_margin = v.clamp(0.0, 0.25);
+        }
+        if let Some(v) = get_f64("override_z") {
+            profile.override_z = v.clamp(0.0, 4.0);
+        }
+        if let Some(v) = fields.get("trust_planner").and_then(|s| s.parse::<bool>().ok()) {
+            profile.trust_planner = v;
+        }
+        Ok(profile)
+    }
+
     /// Set progress in points. The two-card colors win far more often than their size suggests.
     fn progress(&self, color: Color, count: usize) -> f64 {
         let size = color.set_size();
@@ -190,6 +379,151 @@ fn building_points(ruleset: Ruleset) -> f64 {
         Ruleset::Classic => 5.0,
         Ruleset::NoMercy => 7.0,
     }
+}
+
+/// Extracts the `{ ... }` slice for a named JSON object key if present.
+fn extract_json_object<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let mut rest = text;
+    while let Some(pos) = rest.find(&needle) {
+        let after = rest[pos + needle.len()..].trim_start();
+        if let Some(after_colon) = after.strip_prefix(':') {
+            let trimmed = after_colon.trim_start();
+            if trimmed.starts_with('{') {
+                let mut depth = 0usize;
+                let mut in_str = false;
+                let mut esc = false;
+                for (i, ch) in trimmed.char_indices() {
+                    if in_str {
+                        if esc {
+                            esc = false;
+                        } else if ch == '\\' {
+                            esc = true;
+                        } else if ch == '"' {
+                            in_str = false;
+                        }
+                        continue;
+                    }
+                    match ch {
+                        '"' => in_str = true,
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(&trimmed[..=i]);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        rest = &rest[pos + needle.len()..];
+    }
+    None
+}
+
+/// Parses scalar top-level `"key": value` pairs from a JSON object, skipping nested objects/arrays.
+fn parse_flat_json_fields(text: &str) -> io::Result<HashMap<String, String>> {
+    let start = text
+        .find('{')
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "expected JSON object"))?;
+    let mut map = HashMap::new();
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] == b'}' {
+            break;
+        }
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let k_start = i + 1;
+        i += 1;
+        while i < bytes.len() && bytes[i] != b'"' {
+            if bytes[i] == b'\\' {
+                i += 1;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key = text[k_start..i].to_string();
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b':' {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        if bytes[i] == b'{' || bytes[i] == b'[' {
+            let mut sub = 0usize;
+            let mut in_str = false;
+            let mut esc = false;
+            while i < bytes.len() {
+                let c = bytes[i];
+                if in_str {
+                    if esc {
+                        esc = false;
+                    } else if c == b'\\' {
+                        esc = true;
+                    } else if c == b'"' {
+                        in_str = false;
+                    }
+                } else {
+                    match c {
+                        b'"' => in_str = true,
+                        b'{' | b'[' => sub += 1,
+                        b'}' | b']' => {
+                            sub -= 1;
+                            if sub == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                i += 1;
+            }
+        } else if bytes[i] == b'"' {
+            let v_start = i + 1;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'"' {
+                if bytes[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            if i < bytes.len() {
+                map.insert(key, text[v_start..i].to_string());
+                i += 1;
+            }
+        } else {
+            let v_start = i;
+            while i < bytes.len() && bytes[i] != b',' && bytes[i] != b'}' {
+                i += 1;
+            }
+            map.insert(key, text[v_start..i].trim().to_string());
+            if i < bytes.len() && bytes[i] == b'}' {
+                depth -= 1;
+            }
+        }
+    }
+    Ok(map)
 }
 
 // ---------------------------------------------------------------------------
@@ -505,15 +839,15 @@ fn marginal(p: &ApexProfile, ps: &PlayerState, cat: &[CardDef], color: Color, ra
     }
     let mut v = p.progress(color, count + 1) - p.progress(color, count);
     if count + 1 == size {
-        v += completion_bonus(complete);
+        v += completion_bonus(p, complete);
     }
     v
 }
 
-fn completion_bonus(complete: u8) -> f64 {
+fn completion_bonus(p: &ApexProfile, complete: u8) -> f64 {
     match complete {
         0 => 0.0,
-        1 => SECOND_SET_BONUS,
+        1 => p.second_set_bonus,
         _ => WIN_POINTS,
     }
 }
@@ -556,7 +890,7 @@ fn remove_value(p: &ApexProfile, ps: &PlayerState, cat: &[CardDef], color: Color
     if count == size {
         v += ps.buildings[color.idx()].len() as f64 * 5.0;
         if ps.complete_sets_count(cat) >= 2 {
-            v += SECOND_SET_BONUS;
+            v += p.second_set_bonus;
         }
     }
     v
@@ -585,7 +919,7 @@ fn super_sly_swing(p: &ApexProfile, attacker: &PlayerState, victim: &PlayerState
     let before = attacker.sets[color.idx()].len();
     let mut gain = p.progress(color, before + taken) - p.progress(color, before);
     if taken > 0 && before < size && before + taken >= size {
-        gain += completion_bonus(attacker.complete_sets_count(cat));
+        gain += completion_bonus(p, attacker.complete_sets_count(cat));
     }
     (gain, harm, taken)
 }
@@ -749,7 +1083,7 @@ fn table_points(p: &ApexProfile, s: &GameState, q: usize, outs: &[usize; NUM_COL
         best_rent = best_rent.max(ps.rent_for_color(c, s.ruleset, cat));
     }
     if complete >= 2 {
-        pts += SECOND_SET_BONUS;
+        pts += p.second_set_bonus;
     }
     (pts + best_rent as f64 * 0.7 + p.bank.points(ps.bank_value(cat)), complete)
 }
@@ -776,14 +1110,14 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     let ps = &s.players[q];
     let (mut score, complete) = table_points(p, s, q, &read.outs);
     let view = HandView::new(p, s, q, read.unknown_value);
-    score += view.total();
+    score += p.hand_value_scale * view.total();
 
     let rival = top_rival(s, q);
     let jsn = ps.hand.iter().filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo).count();
     let unprotected = 0.3f64.powi(jsn.min(3) as i32);
     let burst = complete < 3 && view.burst_ready();
     if burst {
-        score += 20.0;
+        score += p.burst_bonus;
     }
     if complete > 0 {
         let mut loss = if complete >= 2 { 42.0 * p.second_set_exposure } else { 24.0 };
@@ -815,9 +1149,9 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     let mut sum = 0.0;
     for (o, os) in s.players.iter().enumerate().filter(|&(o, _)| o != q) {
         let (table, o_complete) = table_points(p, s, o, &read.outs);
-        let mut threat = table * 0.85 + os.hand.len() as f64 * 3.0;
+        let mut threat = table * p.opp_table_weight + os.hand.len() as f64 * 3.0;
         if o_complete >= 2 {
-            threat += 14.0;
+            threat += p.opp_two_sets_alarm;
         }
         for &creditor in &os.debt_owed_to {
             threat -= 5.0;
@@ -1125,10 +1459,10 @@ impl<'a> Tactics<'a> {
                 let gain = if ps.is_complete_set(color, cat) {
                     5.0
                 } else {
-                    set + completion_bonus(self.view.complete)
+                    set + completion_bonus(p, self.view.complete)
                 };
                 let breaks_second = vs.complete_sets_count(cat) >= 2;
-                let harm = set + if breaks_second { SECOND_SET_BONUS + 14.0 } else { 0.0 };
+                let harm = set + if breaks_second { p.second_set_bonus + p.opp_two_sets_alarm } else { 0.0 };
                 gain + harm * self.weight[target as usize]
                     + vs.buildings[color.idx()].len() as f64 * building_points(s.ruleset)
                     - cost
@@ -1345,7 +1679,7 @@ fn effect_severity(p: &ApexProfile, s: &GameState, attacker: usize, defender: us
                 - add_value(p, def, cat, cat[*my_card_id as usize].kind).min(25.0)
         }
         PendingEffect::DealBreaker { .. } => {
-            58.0 + if completes(def) >= 2 { SECOND_SET_BONUS } else { 0.0 }
+            58.0 + if completes(def) >= 2 { p.second_set_bonus } else { 0.0 }
                 + if completes(atk) >= 2 { WIN_POINTS } else { 0.0 }
         }
         PendingEffect::ForcedDebt => p.debt_owed,
@@ -1527,12 +1861,12 @@ impl<'a> PaymentSolver<'a> {
         let theirs = self.creditor.complete_sets_count(cat) as usize;
         let mut cost = 0.0;
         if mine >= 2 && mine - lost < 2 {
-            cost += SECOND_SET_BONUS;
+            cost += self.p.second_set_bonus;
         }
         if gained > 0 && theirs + gained >= 3 {
             cost += WIN_POINTS;
         } else if theirs < 2 && theirs + gained >= 2 {
-            cost += self.creditor_weight * SECOND_SET_BONUS;
+            cost += self.creditor_weight * self.p.second_set_bonus;
         }
         cost
     }
@@ -2372,6 +2706,11 @@ impl ApexBot {
     pub fn with_profile(mut self, profile: ApexProfile) -> Self {
         self.profile = Some(profile);
         self
+    }
+
+    pub fn with_profile_file(self, path: &Path) -> io::Result<Self> {
+        let profile = ApexProfile::load_json(path)?;
+        Ok(self.with_profile(profile))
     }
 
     /// `choose_action` plus the effort behind it.
@@ -3275,5 +3614,31 @@ mod tests {
             w.verify_invariants().unwrap();
             assert!(!w.players[1].has_jsn(&w.catalog));
         }
+    }
+
+    #[test]
+    fn apex_profile_vec_and_json_round_trip() {
+        let dir = std::env::temp_dir().join(format!("md_apex_profile_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (ruleset, players) in [
+            (Ruleset::Classic, 2),
+            (Ruleset::Classic, 4),
+            (Ruleset::NoMercy, 2),
+            (Ruleset::NoMercy, 4),
+        ] {
+            let p = ApexProfile::for_table(ruleset, players);
+            let v = p.to_vec();
+            assert_eq!(v.len(), APEX_PROFILE_DIM);
+            assert_eq!(p.with_vec(&v), p);
+
+            let path = dir.join(format!("p_{}_{}p.json", ruleset.name(), players));
+            p.save_json(&path).unwrap();
+            let loaded = ApexProfile::load_json(&path).unwrap();
+            assert_eq!(loaded, p);
+
+            let bot = ApexBot::new("loaded", 0).with_profile_file(&path).unwrap();
+            assert_eq!(bot.profile, Some(p));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
