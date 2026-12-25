@@ -4,10 +4,11 @@
 //! Every trainer is deterministic for a given seed, independent of `num_threads`.
 
 use crate::arena::play_game;
-use crate::bots::{eval_state, Bot, GenomeBot, GreedyBot, MlpPolicyBot, StrategyGenome};
+use crate::bots::{eval_state, Bot, GenomeBot, GreedyBot, MlpPolicyBot, StrategyGenome, TurnBeamBot};
 use crate::cards::Ruleset;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rng::Rng;
+use crate::search_pro::GrandmasterBot;
 use crate::state::{Action, GameState, PendingDecision};
 use std::io;
 use std::ops::Range;
@@ -649,11 +650,56 @@ pub fn fixed_opponents() -> Vec<(String, Arc<dyn Bot>)> {
     out
 }
 
+/// Fast `GrandmasterBot` configured for PFSP training and validation.
+pub fn fast_grandmaster() -> GrandmasterBot {
+    GrandmasterBot {
+        label: "grandmaster_fast".into(),
+        root_width: 6,
+        plan_budget: 120,
+        lethal_budget: 80,
+    }
+}
+
+/// Fixed archetypes, optionally augmented with `TurnBeamBot(beam=3)` and a fast `GrandmasterBot`.
+pub fn training_opponents(ruleset: Ruleset, strong_pool: bool) -> Vec<(String, Arc<dyn Bot>)> {
+    let mut out = fixed_opponents();
+    if strong_pool {
+        let beam_genome = match ruleset {
+            Ruleset::NoMercy => StrategyGenome::no_mercy_predator(),
+            Ruleset::Classic => StrategyGenome::balanced(),
+        };
+        out.push((
+            "turn_beam_3".into(),
+            Arc::new(TurnBeamBot::new("turn_beam_3", beam_genome, 3)),
+        ));
+        out.push(("grandmaster_fast".into(), Arc::new(fast_grandmaster())));
+    }
+    out
+}
+
+fn validation_score(scores: &[(String, f64)], strong_pool: bool) -> f64 {
+    if !strong_pool {
+        return mean_score(scores);
+    }
+    let (mut num, mut den) = (0.0, 0.0);
+    for (name, s) in scores {
+        let w = match name.as_str() {
+            "grandmaster_fast" => 3.0,
+            "turn_beam_3" => 2.0,
+            _ => 1.0,
+        };
+        num += w * s;
+        den += w;
+    }
+    num / den.max(1.0)
+}
+
 struct LeagueEntry {
     name: String,
     bot: Arc<dyn Bot>,
     /// Trainable parameters for snapshots, `None` for fixed opponents.
     params: Option<Vec<f32>>,
+    weight_mult: f64,
     wins: f64,
     games: f64,
 }
@@ -666,14 +712,30 @@ struct League {
 
 impl League {
     fn new(power: f64, max_snapshots: usize) -> Self {
-        let entries = fixed_opponents()
+        Self::new_with_opponents(fixed_opponents(), power, max_snapshots)
+    }
+
+    fn new_with_opponents(
+        opponents: Vec<(String, Arc<dyn Bot>)>,
+        power: f64,
+        max_snapshots: usize,
+    ) -> Self {
+        let entries = opponents
             .into_iter()
-            .map(|(name, bot)| LeagueEntry {
-                name,
-                bot,
-                params: None,
-                wins: 0.0,
-                games: 0.0,
+            .map(|(name, bot)| {
+                let weight_mult = match name.as_str() {
+                    "grandmaster_fast" => 2.5,
+                    "turn_beam_3" => 2.0,
+                    _ => 1.0,
+                };
+                LeagueEntry {
+                    name,
+                    bot,
+                    params: None,
+                    weight_mult,
+                    wins: 0.0,
+                    games: 0.0,
+                }
             })
             .collect();
         Self {
@@ -691,7 +753,9 @@ impl League {
     /// PFSP "hard" weighting `(1 - p)^power`; the floor keeps beaten opponents in rotation.
     fn sample(&self, rng: &mut Rng) -> usize {
         let weights: Vec<f64> = (0..self.entries.len())
-            .map(|i| 0.05 + (1.0 - self.win_rate(i)).powf(self.power))
+            .map(|i| {
+                self.entries[i].weight_mult * (0.05 + (1.0 - self.win_rate(i)).powf(self.power))
+            })
             .collect();
         let mut u = rng.next_f64() * weights.iter().sum::<f64>();
         for (i, w) in weights.iter().enumerate() {
@@ -745,6 +809,7 @@ impl League {
             name,
             bot,
             params: Some(params),
+            weight_mult: 1.0,
             wins: 0.0,
             games: 0.0,
         });
@@ -765,6 +830,32 @@ impl League {
     }
 }
 
+/// Win rate of `bot` against a table of each opponent in `pool`. A draw scores `1 / num_players`.
+/// Each deal is replayed with `bot` in every seat, so `games` rounds up to a full rotation.
+pub fn evaluate_vs_pool(
+    ruleset: Ruleset,
+    num_players: usize,
+    bot: &dyn Bot,
+    pool: &[(String, Arc<dyn Bot>)],
+    games: usize,
+    seed: u64,
+    num_threads: usize,
+) -> Vec<(String, f64)> {
+    let per = games.max(1).div_ceil(num_players) * num_players;
+    let scores = parallel_map(pool.len() * per, num_threads, |job| {
+        let (o, g) = (job / per, job % per);
+        let seat = g % num_players;
+        let mut table: Vec<&dyn Bot> = vec![pool[o].1.as_ref(); num_players];
+        table[seat] = bot;
+        let deal = mix_seed(seed, o as u64, (g / num_players) as u64);
+        match_score(play_game(ruleset, &table, deal).winner, seat, num_players)
+    });
+    pool.iter()
+        .zip(scores.chunks(per))
+        .map(|((name, _), s)| (name.clone(), s.iter().sum::<f64>() / per as f64))
+        .collect()
+}
+
 /// Win rate of `bot` against a table of each fixed opponent. A draw scores `1 / num_players`.
 /// Each deal is replayed with `bot` in every seat, so `games` rounds up to a full rotation.
 pub fn evaluate_vs_fixed(
@@ -776,19 +867,7 @@ pub fn evaluate_vs_fixed(
     num_threads: usize,
 ) -> Vec<(String, f64)> {
     let pool = fixed_opponents();
-    let per = games.max(1).div_ceil(num_players) * num_players;
-    let scores = parallel_map(pool.len() * per, num_threads, |job| {
-        let (o, g) = (job / per, job % per);
-        let seat = g % num_players;
-        let mut table: Vec<&dyn Bot> = vec![pool[o].1.as_ref(); num_players];
-        table[seat] = bot;
-        let deal = mix_seed(seed, o as u64, (g / num_players) as u64);
-        match_score(play_game(ruleset, &table, deal).winner, seat, num_players)
-    });
-    pool.into_iter()
-        .zip(scores.chunks(per))
-        .map(|((name, _), s)| (name, s.iter().sum::<f64>() / per as f64))
-        .collect()
+    evaluate_vs_pool(ruleset, num_players, bot, &pool, games, seed, num_threads)
 }
 
 fn match_score(winner: Option<usize>, seat: usize, num_players: usize) -> f64 {
@@ -841,6 +920,10 @@ pub struct PpoConfig {
     pub seed: u64,
     /// Optional `MDN1` actor to start from; its width overrides `hidden`.
     pub init_actor: Option<PathBuf>,
+    /// Include `TurnBeamBot(beam=3)` and fast `GrandmasterBot` in the PFSP and eval pools.
+    pub strong_pool: bool,
+    /// Number of initial iterations that update only the critic (useful when warm-starting).
+    pub critic_warmup_iters: usize,
     /// Continue from `<tag>_trainer.bin` when it exists.
     pub resume: bool,
     pub out_dir: PathBuf,
@@ -880,6 +963,8 @@ impl PpoConfig {
             num_threads: 4,
             seed: 42,
             init_actor: None,
+            strong_pool: false,
+            critic_warmup_iters: 0,
             resume: true,
             out_dir: out_dir.into(),
             tag: format!("ppo_{}_{}p", ruleset.name(), num_players),
@@ -1211,6 +1296,7 @@ fn ppo_update(
     cfg: &PpoConfig,
     lr: f64,
     entropy_coef: f64,
+    freeze_actor: bool,
     rng: &mut Rng,
 ) -> io::Result<UpdateReport> {
     let mut order: Vec<(u32, u32)> = episodes
@@ -1220,6 +1306,7 @@ fn ppo_update(
         .collect();
     let actor_len = net.layout.c_w1();
     let decayed = net.layout.decayed();
+    let active_decayed: &[Range<usize>] = if freeze_actor { &decayed[2..] } else { &decayed };
     let mut report = UpdateReport {
         loss: LossStats::default(),
         actor_grad_norm: 0.0,
@@ -1241,12 +1328,17 @@ fn ppo_update(
             );
             // Clip separately so a large value error cannot shrink the policy step.
             let (actor, critic) = grad.split_at_mut(actor_len);
-            let actor_norm = clip_grad_norm(actor, cfg.max_grad_norm);
+            let actor_norm = if freeze_actor {
+                actor.fill(0.0);
+                0.0
+            } else {
+                clip_grad_norm(actor, cfg.max_grad_norm)
+            };
             let critic_norm = clip_grad_norm(critic, cfg.max_grad_norm);
             if !(actor_norm.is_finite() && critic_norm.is_finite()) {
                 return Err(invalid("non-finite PPO gradient"));
             }
-            opt.step(&mut net.params, &grad, lr as f32, &decayed);
+            opt.step(&mut net.params, &grad, lr as f32, active_decayed);
             report.actor_grad_norm += actor_norm;
             report.critic_grad_norm += critic_norm;
             batches += 1.0;
@@ -1254,7 +1346,7 @@ fn ppo_update(
         }
         report.epochs_run += 1;
         report.loss = epoch;
-        if epoch.mean(epoch.kl) > 1.5 * cfg.target_kl {
+        if !freeze_actor && epoch.mean(epoch.kl) > 1.5 * cfg.target_kl {
             break;
         }
     }
@@ -1287,9 +1379,17 @@ impl PpoState {
             Some(p) => PolicyValueMlp::load_mdn1(p, cfg.critic_hidden, &mut rng)?,
             None => PolicyValueMlp::new_random(cfg.hidden, cfg.critic_hidden, &mut rng),
         };
+        let mut league = League::new_with_opponents(
+            training_opponents(cfg.ruleset, cfg.strong_pool),
+            cfg.pfsp_power,
+            cfg.max_snapshots,
+        );
+        if cfg.init_actor.is_some() {
+            add_net_snapshot(&mut league, "init_actor".into(), &net);
+        }
         Ok(Self {
             opt: AdamW::new(net.params.len(), cfg.weight_decay as f32),
-            league: League::new(cfg.pfsp_power, cfg.max_snapshots),
+            league,
             iteration: 0,
             best: net.clone(),
             best_score: f64::NEG_INFINITY,
@@ -1376,7 +1476,11 @@ impl PpoState {
         opt.t = t;
         opt.m = sized(r.f32s()?)?;
         opt.v = sized(r.f32s()?)?;
-        let mut league = League::new(cfg.pfsp_power, cfg.max_snapshots);
+        let mut league = League::new_with_opponents(
+            training_opponents(cfg.ruleset, cfg.strong_pool),
+            cfg.pfsp_power,
+            cfg.max_snapshots,
+        );
         for _ in 0..r.u64()? {
             let name = r.string()?;
             let (wins, games) = (r.f64()?, r.f64()?);
@@ -1464,12 +1568,34 @@ fn write_ppo_history(
 /// state `<tag>_trainer.bin` (critic, optimizer, league, best weights) into `out_dir`.
 pub fn train_ppo_rust(cfg: &PpoConfig) -> io::Result<PpoOutcome> {
     cfg.validate()?;
+    let eval_pool = training_opponents(cfg.ruleset, cfg.strong_pool);
     let state_path = cfg.path("trainer.bin");
     let mut st = if cfg.resume && state_path.exists() {
         PpoState::load(cfg, &state_path)?
     } else {
         PpoState::fresh(cfg)?
     };
+
+    if st.iteration == 0 && cfg.init_actor.is_some() {
+        let init_scores = evaluate_vs_pool(
+            cfg.ruleset,
+            cfg.num_players,
+            &st.net,
+            &eval_pool,
+            cfg.eval_games,
+            mix_seed(cfg.seed, VALIDATION_STREAM, 0),
+            cfg.num_threads,
+        );
+        st.best_score = validation_score(&init_scores, cfg.strong_pool);
+        st.best = st.net.clone();
+        st.best.save_mdn1(&cfg.path("best.mdn1"))?;
+        eprintln!(
+            "[PPO {}] init_baseline score={:.4} eval={}",
+            cfg.tag,
+            st.best_score,
+            json_scores(&init_scores)
+        );
+    }
 
     while st.iteration < cfg.iterations {
         let started = Instant::now();
@@ -1478,6 +1604,7 @@ pub fn train_ppo_rust(cfg: &PpoConfig) -> io::Result<PpoOutcome> {
         let lr = cosine(cfg.lr, cfg.lr_min, progress);
         let entropy_coef = cosine(cfg.entropy_start, cfg.entropy_end, progress);
         let shaping = cosine(cfg.shaping, 0.0, progress / cfg.shaping_anneal_frac);
+        let freeze_actor = it < cfg.critic_warmup_iters;
         let mut rng = Rng::from_seed(mix_seed(cfg.seed, 1, it as u64));
 
         let plans: Vec<GamePlan> = (0..cfg.episodes_per_iter)
@@ -1522,6 +1649,7 @@ pub fn train_ppo_rust(cfg: &PpoConfig) -> io::Result<PpoOutcome> {
             cfg,
             lr,
             entropy_coef,
+            freeze_actor,
             &mut rng,
         )?;
         drop(episodes);
@@ -1534,17 +1662,19 @@ pub fn train_ppo_rust(cfg: &PpoConfig) -> io::Result<PpoOutcome> {
         }
         let mut eval_json = "null".to_string();
         if last || st.iteration % cfg.eval_every.max(1) == 0 {
-            let scores = evaluate_vs_fixed(
+            let scores = evaluate_vs_pool(
                 cfg.ruleset,
                 cfg.num_players,
                 &st.net,
+                &eval_pool,
                 cfg.eval_games,
                 mix_seed(cfg.seed, VALIDATION_STREAM, 0),
                 cfg.num_threads,
             );
             eval_json = json_scores(&scores);
-            if mean_score(&scores) > st.best_score {
-                st.best_score = mean_score(&scores);
+            let score = validation_score(&scores, cfg.strong_pool);
+            if score > st.best_score {
+                st.best_score = score;
                 st.best = st.net.clone();
                 st.best.save_mdn1(&cfg.path("best.mdn1"))?;
             }
@@ -1592,10 +1722,11 @@ pub fn train_ppo_rust(cfg: &PpoConfig) -> io::Result<PpoOutcome> {
     }
 
     let heldout = |net: &PolicyValueMlp| {
-        evaluate_vs_fixed(
+        evaluate_vs_pool(
             cfg.ruleset,
             cfg.num_players,
             net,
+            &eval_pool,
             cfg.eval_games,
             mix_seed(cfg.seed, HELDOUT_STREAM, 0),
             cfg.num_threads,
@@ -2723,6 +2854,42 @@ mod tests {
         }
         let text = std::fs::read_to_string(cfg.path("genome.json")).unwrap();
         assert!(text.contains("\"name\": \"gen_2\""));
+    }
+
+    #[test]
+    fn ppo_strong_pool_and_warm_start_work_cleanly() {
+        let dir = TempDir::new("ppo_strong");
+        let init_path = dir.0.join("init_v1.mdn1");
+        let init_net = PolicyValueMlp::new_random(12, 12, &mut Rng::from_seed(99));
+        init_net.save_mdn1(&init_path).unwrap();
+
+        let cfg = PpoConfig {
+            iterations: 2,
+            episodes_per_iter: 4,
+            hidden: 12,
+            critic_hidden: 16,
+            epochs: 2,
+            minibatch: 128,
+            strong_pool: true,
+            init_actor: Some(init_path),
+            critic_warmup_iters: 1,
+            snapshot_every: 1,
+            eval_every: 1,
+            eval_games: 2,
+            checkpoint_every: 1,
+            num_threads: 2,
+            ..PpoConfig::new(Ruleset::NoMercy, 2, &dir.0)
+        };
+        let out = train_ppo_rust(&cfg).unwrap();
+        assert!(out.latest.params.iter().all(|p| p.is_finite()));
+        assert_eq!(out.latest.hidden(), 12);
+        assert_eq!(out.latest.critic_hidden(), 16);
+        assert!(out.best_heldout.iter().any(|(n, _)| n == "turn_beam_3"));
+        assert!(out.best_heldout.iter().any(|(n, _)| n == "grandmaster_fast"));
+        let log = std::fs::read_to_string(cfg.path("history.json")).unwrap();
+        assert!(log.contains("\"name\": \"turn_beam_3\""));
+        assert!(log.contains("\"name\": \"grandmaster_fast\""));
+        assert!(log.contains("\"name\": \"init_actor\""));
     }
 
     #[test]

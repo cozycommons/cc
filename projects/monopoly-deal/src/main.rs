@@ -33,7 +33,8 @@ fn main() {
         "matrix" => cmd_matrix(&args[2..]),
         "ablations" => cmd_ablations(&args[2..]),
         "train-es" => cmd_train_es(&args[2..]),
-        "train-ppo" => cmd_train_ppo(&args[2..]),
+        "train-ppo" => cmd_train_ppo(&args[2..], false),
+        "train-ppo-pro" => cmd_train_ppo(&args[2..], true),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
         _ => {
@@ -43,7 +44,8 @@ fn main() {
             eprintln!("  tournament <classic|no_mercy> <2..5> <games> [bot flags...]  Multi-bot league");
             eprintln!("  matrix <classic|no_mercy> <2..5> <pairs> <threads> <out.json> [bot flags...]");
             eprintln!("  ablations <pairs> <threads> <out.json> [players=2]");
-            eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag]");
+            eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--strong-pool] [--init <mdn1>]");
+            eprintln!("  train-ppo-pro <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--init <mdn1>]");
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
@@ -444,18 +446,103 @@ fn cmd_train_es(args: &[String]) {
     println!("EVOLVED GENOME ({:?} {}P): {:?}", ruleset, num_players, best.to_vec());
 }
 
-fn cmd_train_ppo(args: &[String]) {
-    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
-    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
-    let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(80);
-    let eps: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(128);
-    let hidden: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(128);
-    let threads: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(4);
-    let out_dir = PathBuf::from(args.get(6).map(|s| s.as_str()).unwrap_or("checkpoints"));
-    let tag = args
+fn cmd_train_ppo(args: &[String], pro_mode: bool) {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut strong_pool = pro_mode;
+    let mut init_actor: Option<PathBuf> = None;
+    let mut resume = true;
+    let mut lr_override: Option<f64> = None;
+    let mut lr_min_override: Option<f64> = None;
+    let mut shaping_override: Option<f64> = None;
+    let mut entropy_start_override: Option<f64> = None;
+    let mut entropy_end_override: Option<f64> = None;
+    let mut self_play_override: Option<f64> = None;
+    let mut critic_warmup_override: Option<usize> = None;
+    let mut eval_games_override: Option<usize> = None;
+    let mut eval_every_override: Option<usize> = None;
+    let mut seed_override: Option<u64> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--strong-pool" => {
+                strong_pool = true;
+                i += 1;
+            }
+            "--no-resume" => {
+                resume = false;
+                i += 1;
+            }
+            "--init" if i + 1 < args.len() => {
+                init_actor = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--lr" if i + 1 < args.len() => {
+                lr_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--lr-min" if i + 1 < args.len() => {
+                lr_min_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--shaping" if i + 1 < args.len() => {
+                shaping_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--entropy-start" if i + 1 < args.len() => {
+                entropy_start_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--entropy-end" if i + 1 < args.len() => {
+                entropy_end_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--self-play" if i + 1 < args.len() => {
+                self_play_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--critic-warmup" if i + 1 < args.len() => {
+                critic_warmup_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--eval-games" if i + 1 < args.len() => {
+                eval_games_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--eval-every" if i + 1 < args.len() => {
+                eval_every_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--seed" if i + 1 < args.len() => {
+                seed_override = args[i + 1].parse().ok();
+                i += 2;
+            }
+            other => {
+                positional.push(other);
+                i += 1;
+            }
+        }
+    }
+
+    let ruleset = positional
+        .first()
+        .and_then(|s| Ruleset::from_str(s))
+        .unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = positional.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let iters: usize = positional.get(2).and_then(|s| s.parse().ok()).unwrap_or(80);
+    let eps: usize = positional.get(3).and_then(|s| s.parse().ok()).unwrap_or(128);
+    let default_hidden = if pro_mode && init_actor.is_none() { 192 } else { 128 };
+    let hidden: usize = positional
+        .get(4)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default_hidden);
+    let threads: usize = positional.get(5).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_dir = PathBuf::from(positional.get(6).copied().unwrap_or("checkpoints"));
+    let default_prefix = if pro_mode { "ppo_v2" } else { "ppo" };
+    let tag = positional
         .get(7)
-        .cloned()
-        .unwrap_or_else(|| format!("ppo_{}_{}p", ruleset.name(), num_players));
+        .map(|s| (*s).to_string())
+        .unwrap_or_else(|| format!("{default_prefix}_{}_{}p", ruleset.name(), num_players));
 
     let mut cfg = PpoConfig::new(ruleset, num_players, out_dir);
     cfg.iterations = iters;
@@ -464,9 +551,61 @@ fn cmd_train_ppo(args: &[String]) {
     cfg.critic_hidden = hidden;
     cfg.num_threads = threads;
     cfg.tag = tag;
+    cfg.strong_pool = strong_pool;
+    cfg.init_actor = init_actor;
+    cfg.resume = resume;
     cfg.eval_every = (iters / 10).max(5);
     cfg.checkpoint_every = (iters / 10).max(5);
     cfg.eval_games = 40;
+
+    if strong_pool {
+        cfg.self_play_frac = 0.20;
+        cfg.pfsp_power = 3.0;
+        cfg.max_snapshots = 6;
+        if cfg.init_actor.is_some() {
+            cfg.lr = 1.5e-4;
+            cfg.lr_min = 1.5e-5;
+            cfg.entropy_start = 0.008;
+            cfg.entropy_end = 0.0015;
+            cfg.shaping = 0.05;
+            cfg.shaping_anneal_frac = 0.4;
+            cfg.critic_warmup_iters = 4;
+        } else {
+            cfg.shaping = 0.25;
+            cfg.shaping_anneal_frac = 0.6;
+        }
+    }
+
+    if let Some(v) = lr_override {
+        cfg.lr = v;
+    }
+    if let Some(v) = lr_min_override {
+        cfg.lr_min = v;
+    }
+    if let Some(v) = shaping_override {
+        cfg.shaping = v;
+    }
+    if let Some(v) = entropy_start_override {
+        cfg.entropy_start = v;
+    }
+    if let Some(v) = entropy_end_override {
+        cfg.entropy_end = v;
+    }
+    if let Some(v) = self_play_override {
+        cfg.self_play_frac = v;
+    }
+    if let Some(v) = critic_warmup_override {
+        cfg.critic_warmup_iters = v;
+    }
+    if let Some(v) = eval_games_override {
+        cfg.eval_games = v;
+    }
+    if let Some(v) = eval_every_override {
+        cfg.eval_every = v;
+    }
+    if let Some(v) = seed_override {
+        cfg.seed = v;
+    }
 
     let start = Instant::now();
     let res = train_ppo_rust(&cfg).expect("train_ppo_rust failed");
@@ -475,9 +614,11 @@ fn cmd_train_ppo(args: &[String]) {
     let mean_latest = res.latest_heldout.iter().map(|(_, v)| *v).sum::<f64>()
         / res.latest_heldout.len().max(1) as f64;
     println!(
-        "PPO DONE ({:?} {}P) in {:.1}s | heldout_best={:.1}% | heldout_latest={:.1}% | out_dir={}",
+        "PPO DONE ({:?} {}P strong_pool={} init={:?}) in {:.1}s | heldout_best={:.1}% | heldout_latest={:.1}% | out_dir={}",
         ruleset,
         num_players,
+        cfg.strong_pool,
+        cfg.init_actor,
         start.elapsed().as_secs_f64(),
         mean_best * 100.0,
         mean_latest * 100.0,
