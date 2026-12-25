@@ -582,6 +582,93 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('Mason')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
   });
+
+  it('explains missing Fridge parts instead of calling the Fridge ready', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    expect(await screen.findByText(/Your Cozy Fridge is missing title update 11/i)).toBeTruthy();
+    expect(screen.queryByText(/ready in your Cozy Fridge/i)).toBeNull();
+  });
+
+  it('handles an unreachable API cleanly across Play, Fridge, Join by code, and Loadouts', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    renderAt('/arcade/bo1');
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not reach Cozy Commons');
+    expect(await screen.findByText(/Could not check your Cozy Fridge right now/i)).toBeTruthy();
+    expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join by code' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('tab', { name: 'Loadouts' }));
+    expect(await screen.findByText(/Could not load your classes right now/i)).toBeTruthy();
+  });
+
+  it('disables Play and explains when no maps are available for the chosen mode', async () => {
+    signIn('u-host');
+    const mpOnlyMeta = { ...META, maps: META.maps.filter((m) => m.mode === 'mp') };
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => mpOnlyMeta };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-360' }] }) };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    expect(await screen.findByText(/No Zombies maps are available right now/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
+  });
+
+  it('warns in the lobby only when WebGPU is unavailable', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    const prevGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    try {
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
+      renderAt('/arcade/bo1');
+      expect(await screen.findByText(/WebGPU is unavailable/i)).toBeTruthy();
+      cleanup();
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+      renderAt('/arcade/bo1');
+      await screen.findByRole('radio', { name: 'Nuketown' });
+      expect(screen.queryByText(/WebGPU is unavailable/i)).toBeNull();
+    } finally {
+      if (prevGpu) Object.defineProperty(navigator, 'gpu', prevGpu);
+      else delete navigator.gpu;
+    }
+  });
+
+  it('hides Copy invite link in an unjoinable solo room and survives a missing host entry', async () => {
+    signIn('u-guest');
+    const room = makeRoom({ is_host: false, status: 'in_progress', alone: true, members: [] });
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      return { ok: true, json: async () => room };
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    expect(await screen.findByText(/The host is playing a solo game/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy invite link' })).toBeNull();
+  });
+
+  it('focuses the Room code field when Join by code is pressed with no code', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    await screen.findByRole('radio', { name: 'Nuketown' });
+    const join = screen.getByRole('button', { name: 'Join by code' });
+    await waitFor(() => expect(join).toBeEnabled());
+    fireEvent.click(join);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Room code' }));
+  });
 });
 
 describe('Black Ops files in a room', () => {

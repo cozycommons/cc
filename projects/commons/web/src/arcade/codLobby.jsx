@@ -14,14 +14,19 @@ export function useArcadeRequest(supabase, game) {
   return useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
     if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
-    const resp = await fetch(`${api}/arcade/${path}`, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + data.session.access_token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    let resp;
+    try {
+      resp = await fetch(`${api}/arcade/${path}`, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + data.session.access_token,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      throw new Error('Could not reach Cozy Commons. Check your connection and try again.');
+    }
     const payload = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const { detail } = payload;
@@ -219,9 +224,11 @@ export function PartyPanel({
         <p>Just you for now. Friends who open your link land in your match.</p>
       )}
       <div className="halo-lobby-actions">
-        <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
-          {room ? 'Copy invite link' : 'Invite friends'}
-        </button>
+        {onInvite && (
+          <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
+            {room ? 'Copy invite link' : 'Invite friends'}
+          </button>
+        )}
         {room && (
           <button type="button" className="halo-btn halo-btn-danger" onClick={onLeave} disabled={busy}>
             {leaveLabel || (room.is_host ? 'Close room' : 'Leave room')}
@@ -233,11 +240,12 @@ export function PartyPanel({
   );
 }
 
-export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoinCode }) {
+export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabled = false, onJoinCode }) {
   function submit(event) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
     if (code) onJoinCode(code);
+    else event.currentTarget.elements.code?.focus();
   }
   return (
     <>
@@ -258,8 +266,8 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoin
         </>
       )}
       <form className="halo-lobby-actions" onSubmit={submit}>
-        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" />
-        <button type="submit" className="halo-btn">Join by code</button>
+        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" disabled={disabled} />
+        <button type="submit" className="halo-btn" disabled={disabled}>Join by code</button>
       </form>
     </>
   );
