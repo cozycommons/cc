@@ -1,13 +1,23 @@
-//! CLI arena for verifying rules, benchmarking throughput, running leagues, and evolving bots.
+//! Unified CLI arena for Monopoly Deal (Classic "With Mercy" + No Mercy G3071):
+//! verification, benchmarking, pairwise matrix reports, strategy ablations,
+//! pure-Rust PPO/PFSP/Linear-ES/Genome-ES training, and Grand Championship evaluation.
 
+use monopoly_deal::analytics::{
+    run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
+};
 use monopoly_deal::arena::{play_game, run_league, train_genome_es};
 use monopoly_deal::bots::{
     Bot, GenomeBot, GreedyBot, IsMctsBot, MlpPolicyBot, RandomBot, StrategyGenome, TurnBeamBot,
 };
 use monopoly_deal::cards::{Color, Ruleset};
+use monopoly_deal::rl_trainer::{
+    load_genome_json, train_genome_league_es, train_linear_es, train_ppo_rust, EsConfig,
+    LinearPolicyBot, PpoConfig,
+};
 use monopoly_deal::rng::Rng;
+use monopoly_deal::search_pro::{AlphaDealMctsBot, GrandmasterBot};
 use monopoly_deal::state::GameState;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -19,15 +29,146 @@ fn main() {
         "verify" => cmd_verify(),
         "bench" => cmd_bench(),
         "tournament" => cmd_tournament(&args[2..]),
+        "matrix" => cmd_matrix(&args[2..]),
+        "ablations" => cmd_ablations(&args[2..]),
         "train-es" => cmd_train_es(&args[2..]),
+        "train-ppo" => cmd_train_ppo(&args[2..]),
+        "train-linear" => cmd_train_linear(&args[2..]),
+        "train-genome" => cmd_train_genome(&args[2..]),
         _ => {
-            eprintln!("Usage: md-arena <verify|bench|tournament|train-es> [options]");
-            eprintln!("  verify                                        Run exhaustive rule & invariant fuzzing");
-            eprintln!("  bench                                         Measure engine games/sec throughput");
-            eprintln!("  tournament <classic|no_mercy> <2..5> <games> [--mlp path]  Run multi-bot league");
-            eprintln!("  train-es <classic|no_mercy> <2..5> <gens> <pop> <eval_g>   Evolve StrategyGenome");
+            eprintln!("Usage: md-arena <command> [args]");
+            eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");
+            eprintln!("  bench                                                        Engine & GrandmasterBot speed benchmark");
+            eprintln!("  tournament <classic|no_mercy> <2..5> <games> [bot flags...]  Multi-bot league");
+            eprintln!("  matrix <classic|no_mercy> <2..5> <pairs> <threads> <out.json> [bot flags...]");
+            eprintln!("  ablations <pairs> <threads> <out.json> [players=2]");
+            eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag]");
+            eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
+            eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
+            eprintln!("\nOptional bot flags for tournament/matrix:");
+            eprintln!("  --no-base                 Skip default baseline bots");
+            eprintln!("  --gm                      Include GrandmasterBot");
+            eprintln!("  --alphadeal <sims>        Include AlphaDealMctsBot(sims, 3)");
+            eprintln!("  --alphadeal-mlp <sims>:<label>:<path>  AlphaDealMctsBot guided by MDN1 MLP");
+            eprintln!("  --mlp <label>:<path>      Load MlpPolicyBot (.mdn1)");
+            eprintln!("  --linear <label>:<path>   Load LinearPolicyBot (.mdl1)");
+            eprintln!("  --genome <label>:<path>   Load GenomeBot from genome.json (best)");
+            eprintln!("  --beam-genome <label>:<path>  TurnBeamBot using genome.json (best)");
         }
     }
+}
+
+fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
+    let skip_base = flags.iter().any(|f| f == "--no-base");
+    let mut bots: Vec<Arc<dyn Bot>> = Vec::new();
+    if !skip_base {
+        bots.push(Arc::new(GreedyBot));
+        bots.push(Arc::new(GenomeBot::new("balanced", StrategyGenome::balanced())));
+        bots.push(Arc::new(GenomeBot::new("rush_builder", StrategyGenome::rush_builder())));
+        bots.push(Arc::new(GenomeBot::new("fortress_banker", StrategyGenome::fortress_banker())));
+        bots.push(Arc::new(GenomeBot::new(
+            "no_mercy_predator",
+            StrategyGenome::no_mercy_predator(),
+        )));
+        bots.push(Arc::new(GenomeBot::new("stealth_ambush", StrategyGenome::stealth_ambush())));
+        bots.push(Arc::new(TurnBeamBot::new(
+            "turn_beam_4",
+            if ruleset == Ruleset::NoMercy {
+                StrategyGenome::no_mercy_predator()
+            } else {
+                StrategyGenome::balanced()
+            },
+            4,
+        )));
+    }
+
+    let mut i = 0;
+    while i < flags.len() {
+        match flags[i].as_str() {
+            "--random" => {
+                bots.push(Arc::new(RandomBot));
+                i += 1;
+            }
+            "--mcts" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(24);
+                bots.push(Arc::new(IsMctsBot::new(
+                    format!("is_mcts_{sims}"),
+                    if ruleset == Ruleset::NoMercy {
+                        StrategyGenome::no_mercy_predator()
+                    } else {
+                        StrategyGenome::balanced()
+                    },
+                    sims,
+                    16,
+                )));
+                i += 2;
+            }
+            "--gm" => {
+                bots.push(Arc::new(GrandmasterBot::new("grandmaster")));
+                i += 1;
+            }
+            "--alphadeal" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(64);
+                bots.push(Arc::new(AlphaDealMctsBot::new(
+                    format!("alphadeal_{sims}"),
+                    sims,
+                    3,
+                )));
+                i += 2;
+            }
+            "--alphadeal-mlp" if i + 1 < flags.len() => {
+                let parts: Vec<&str> = flags[i + 1].splitn(3, ':').collect();
+                if parts.len() == 3 {
+                    let sims: usize = parts[0].parse().unwrap_or(64);
+                    match MlpPolicyBot::load_bin(parts[1], Path::new(parts[2])) {
+                        Ok(mlp) => {
+                            bots.push(Arc::new(
+                                AlphaDealMctsBot::new(parts[1], sims, 3).with_policy(mlp),
+                            ));
+                        }
+                        Err(e) => eprintln!("Failed to load alphadeal-mlp {}: {e}", flags[i + 1]),
+                    }
+                }
+                i += 2;
+            }
+            "--mlp" if i + 1 < flags.len() => {
+                let (label, pstr) = flags[i + 1].split_once(':').unwrap_or(("mlp_rl", &flags[i + 1]));
+                match MlpPolicyBot::load_bin(label, Path::new(pstr)) {
+                    Ok(b) => bots.push(Arc::new(b)),
+                    Err(e) => eprintln!("Failed to load MLP {}: {e}", flags[i + 1]),
+                }
+                i += 2;
+            }
+            "--linear" if i + 1 < flags.len() => {
+                let (label, pstr) = flags[i + 1].split_once(':').unwrap_or(("linear_es", &flags[i + 1]));
+                match LinearPolicyBot::load_bin(label, Path::new(pstr)) {
+                    Ok(b) => bots.push(Arc::new(b)),
+                    Err(e) => eprintln!("Failed to load LinearPolicyBot {}: {e}", flags[i + 1]),
+                }
+                i += 2;
+            }
+            "--genome" if i + 1 < flags.len() => {
+                let (label, pstr) = flags[i + 1].split_once(':').unwrap_or(("evolved_genome", &flags[i + 1]));
+                match load_genome_json(Path::new(pstr), "best") {
+                    Ok(g) => bots.push(Arc::new(GenomeBot::new(label, g))),
+                    Err(e) => eprintln!("Failed to load genome {}: {e}", flags[i + 1]),
+                }
+                i += 2;
+            }
+            "--beam-genome" if i + 1 < flags.len() => {
+                let (label, pstr) = flags[i + 1].split_once(':').unwrap_or(("evolved_beam", &flags[i + 1]));
+                match load_genome_json(Path::new(pstr), "best") {
+                    Ok(g) => bots.push(Arc::new(TurnBeamBot::new(label, g, 4))),
+                    Err(e) => eprintln!("Failed to load beam-genome {}: {e}", flags[i + 1]),
+                }
+                i += 2;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    bots
 }
 
 fn cmd_verify() {
@@ -39,9 +180,9 @@ fn cmd_verify() {
             for seed in 0..250u64 {
                 let mut state = GameState::new(ruleset, num_players, seed * 37 + num_players as u64);
                 let mut rng = Rng::from_seed(seed ^ 0xDEAD_BEEF);
-                state
-                    .verify_invariants()
-                    .unwrap_or_else(|e| panic!("Initial invariant failed ({ruleset:?} {num_players}P seed={seed}): {e}"));
+                state.verify_invariants().unwrap_or_else(|e| {
+                    panic!("Initial invariant failed ({ruleset:?} {num_players}P seed={seed}): {e}")
+                });
                 let mut steps = 0u32;
                 while !state.is_terminal() && steps < 2500 {
                     let legal = state.legal_actions();
@@ -77,7 +218,7 @@ fn cmd_bench() {
         let b1 = GreedyBot;
         let b2 = GreedyBot;
         let start = Instant::now();
-        let n = 2000usize;
+        let n = 1000usize;
         let mut total_turns = 0u64;
         for i in 0..n {
             let mo = play_game(ruleset, &[&b1, &b2], 1000 + i as u64);
@@ -85,68 +226,48 @@ fn cmd_bench() {
         }
         let dt = start.elapsed().as_secs_f64();
         println!(
-            "BENCH {:?} 2P (Greedy vs Greedy, 1-thread): {} games in {:.2}s = {:.0} games/sec (avg {:.1} turns)",
+            "BENCH {:?} 2P Greedy: {} games in {:.2}s = {:.0} games/sec (avg {:.1} turns)",
             ruleset,
             n,
             dt,
             n as f64 / dt,
             total_turns as f64 / n as f64
         );
+
+        let gm = GrandmasterBot::new("gm");
+        let pred = GenomeBot::new("pred", StrategyGenome::no_mercy_predator());
+        let gstart = Instant::now();
+        let gn = 40usize;
+        let mut gm_wins = 0u32;
+        for i in 0..gn {
+            let mo = if i % 2 == 0 {
+                play_game(ruleset, &[&gm, &pred], 5000 + (i / 2) as u64)
+            } else {
+                play_game(ruleset, &[&pred, &gm], 5000 + (i / 2) as u64)
+            };
+            if mo.winner == Some(i % 2) {
+                gm_wins += 1;
+            }
+        }
+        let gdt = gstart.elapsed().as_secs_f64();
+        println!(
+            "BENCH {:?} 2P Grandmaster vs Predator: {gm_wins}/{gn} wins ({:.1}%) in {:.2}s ({:.1} ms/game)",
+            ruleset,
+            gm_wins as f64 * 100.0 / gn as f64,
+            gdt,
+            gdt * 1000.0 / gn as f64
+        );
     }
 }
 
 fn cmd_tournament(args: &[String]) {
     let ruleset = args
-        .get(0)
+        .first()
         .and_then(|s| Ruleset::from_str(s))
         .unwrap_or(Ruleset::NoMercy);
     let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
     let games: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(200);
-
-    let mut bots: Vec<Arc<dyn Bot>> = vec![
-        Arc::new(RandomBot),
-        Arc::new(GreedyBot),
-        Arc::new(GenomeBot::new("balanced", StrategyGenome::balanced())),
-        Arc::new(GenomeBot::new("rush_builder", StrategyGenome::rush_builder())),
-        Arc::new(GenomeBot::new("fortress_banker", StrategyGenome::fortress_banker())),
-        Arc::new(GenomeBot::new("no_mercy_predator", StrategyGenome::no_mercy_predator())),
-        Arc::new(GenomeBot::new("stealth_ambush", StrategyGenome::stealth_ambush())),
-        Arc::new(TurnBeamBot::new(
-            "turn_beam_4",
-            if ruleset == Ruleset::NoMercy {
-                StrategyGenome::no_mercy_predator()
-            } else {
-                StrategyGenome::balanced()
-            },
-            4,
-        )),
-        Arc::new(IsMctsBot::new(
-            "is_mcts_24",
-            if ruleset == Ruleset::NoMercy {
-                StrategyGenome::no_mercy_predator()
-            } else {
-                StrategyGenome::balanced()
-            },
-            24,
-            18,
-        )),
-    ];
-
-    // Optional --mlp <label>:<path> arguments
-    let mut i = 3;
-    while i + 1 < args.len() {
-        if args[i] == "--mlp" {
-            let spec = &args[i + 1];
-            let (label, pstr) = spec.split_once(':').unwrap_or(("mlp_rl", spec));
-            match MlpPolicyBot::load_bin(label, &PathBuf::from(pstr)) {
-                Ok(b) => bots.push(Arc::new(b)),
-                Err(e) => eprintln!("Failed to load MLP {spec}: {e}"),
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
+    let bots = parse_bots(ruleset, if args.len() > 3 { &args[3..] } else { &[] });
 
     let start = Instant::now();
     let (standings, _pairwise, tel) = run_league(ruleset, num_players, &bots, games, 20261225);
@@ -157,10 +278,10 @@ fn cmd_tournament(args: &[String]) {
         tel.total_games,
         start.elapsed().as_secs_f64()
     );
-    println!("{:<22} {:>7} {:>7} {:>8} {:>7}", "Bot", "Wins", "Games", "WinRate", "Elo");
+    println!("{:<24} {:>7} {:>7} {:>8} {:>7}", "Bot", "Wins", "Games", "WinRate", "Elo");
     for s in &standings {
         println!(
-            "{:<22} {:>7} {:>7} {:>7.1}% {:>7.1}",
+            "{:<24} {:>7} {:>7} {:>7.1}% {:>7.1}",
             s.name,
             s.wins,
             s.games,
@@ -177,31 +298,233 @@ fn cmd_tournament(args: &[String]) {
         tel.avg_winner_bank,
         tel.avg_loser_bank
     );
-    println!("Top Winning Set Colors:");
     let mut cv: Vec<(Color, u32)> = Color::ALL
         .iter()
         .map(|&c| (c, tel.color_win_counts[c.idx()]))
         .collect();
     cv.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("Top Winning Set Colors:");
     for (c, cnt) in cv.iter().take(6) {
         println!("  {:<12}: {}", c.name(), cnt);
     }
-    println!("Top Card Win-Rate Lift (played by winner vs baseline):");
-    for (name, lift, cnt) in tel.card_win_lift.iter().take(8) {
-        println!("  {:<14}: {:+.1}% (n={})", name, lift * 100.0, cnt);
+}
+
+fn cmd_matrix(args: &[String]) {
+    let ruleset = args
+        .first()
+        .and_then(|s| Ruleset::from_str(s))
+        .unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let pairs: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(60);
+    let num_threads: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_path = PathBuf::from(args.get(4).map(|s| s.as_str()).unwrap_or("results/matrix.json"));
+    let bots = parse_bots(ruleset, if args.len() > 5 { &args[5..] } else { &[] });
+
+    let start = Instant::now();
+    let report = run_full_matrix_report(
+        &bots,
+        MatrixConfig {
+            ruleset,
+            num_players,
+            pairs,
+            base_seed: 20_261_225,
+            num_threads,
+        },
+    );
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&out_path, report.to_json()).unwrap();
+    println!(
+        "\n=== MATRIX REPORT: {:?} ({}P, {} pairs/matchup, {} threads) in {:.2}s -> {} ===",
+        ruleset,
+        num_players,
+        pairs,
+        num_threads,
+        start.elapsed().as_secs_f64(),
+        out_path.display()
+    );
+    println!("{:<24} {:>7} {:>7} {:>8} {:>7}  95% CI", "Bot", "Wins", "Games", "WinRate", "BT-Elo");
+    for s in &report.standings {
+        println!(
+            "{:<24} {:>7} {:>7} {:>7.1}% {:>7.1}  [{:.1}%, {:.1}%]",
+            s.name,
+            s.wins,
+            s.games,
+            s.win_rate * 100.0,
+            s.elo,
+            s.ci95.0 * 100.0,
+            s.ci95.1 * 100.0
+        );
+    }
+}
+
+fn cmd_ablations(args: &[String]) {
+    let pairs: usize = args.first().and_then(|s| s.parse().ok()).unwrap_or(100);
+    let threads: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_path = PathBuf::from(args.get(2).map(|s| s.as_str()).unwrap_or("results/ablations.json"));
+    let num_players: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2);
+
+    let mut cfg = AblationConfig::new(pairs, threads);
+    cfg.num_players = num_players;
+    let start = Instant::now();
+    let report = run_strategy_ablations(&cfg);
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&out_path, report.to_json()).unwrap();
+    println!(
+        "ABLATIONS COMPLETE ({} pairs/arm, {}P, {} threads) in {:.2}s -> {}",
+        pairs,
+        num_players,
+        threads,
+        start.elapsed().as_secs_f64(),
+        out_path.display()
+    );
+    for c in &report.curves {
+        if let Some(best) = c.best() {
+            println!(
+                "  [{:<8}] {:<24} best={:<6} delta={:+.1}% (CI [{:+.1}%, {:+.1}%]) sig={}",
+                c.ruleset.name(),
+                c.id,
+                best.value,
+                best.delta * 100.0,
+                best.delta_ci95.map(|x| x.0 * 100.0).unwrap_or(0.0),
+                best.delta_ci95.map(|x| x.1 * 100.0).unwrap_or(0.0),
+                best.significant
+            );
+        }
     }
 }
 
 fn cmd_train_es(args: &[String]) {
-    let ruleset = args
-        .get(0)
-        .and_then(|s| Ruleset::from_str(s))
-        .unwrap_or(Ruleset::NoMercy);
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
     let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
     let gens: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(15);
-    let pop: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(24);
+    let pop: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(16);
     let eval_g: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(40);
-
     let best = train_genome_es(ruleset, num_players, gens, pop, eval_g, 424242);
     println!("EVOLVED GENOME ({:?} {}P): {:?}", ruleset, num_players, best.to_vec());
+}
+
+fn cmd_train_ppo(args: &[String]) {
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let iters: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(80);
+    let eps: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(128);
+    let hidden: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(128);
+    let threads: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_dir = PathBuf::from(args.get(6).map(|s| s.as_str()).unwrap_or("checkpoints"));
+    let tag = args
+        .get(7)
+        .cloned()
+        .unwrap_or_else(|| format!("ppo_{}_{}p", ruleset.name(), num_players));
+
+    let mut cfg = PpoConfig::new(ruleset, num_players, out_dir);
+    cfg.iterations = iters;
+    cfg.episodes_per_iter = eps;
+    cfg.hidden = hidden;
+    cfg.critic_hidden = hidden;
+    cfg.num_threads = threads;
+    cfg.tag = tag;
+    cfg.eval_every = (iters / 10).max(5);
+    cfg.checkpoint_every = (iters / 10).max(5);
+    cfg.eval_games = 40;
+
+    let start = Instant::now();
+    let res = train_ppo_rust(&cfg).expect("train_ppo_rust failed");
+    let mean_best = res.best_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+        / res.best_heldout.len().max(1) as f64;
+    let mean_latest = res.latest_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+        / res.latest_heldout.len().max(1) as f64;
+    println!(
+        "PPO DONE ({:?} {}P) in {:.1}s | heldout_best={:.1}% | heldout_latest={:.1}% | out_dir={}",
+        ruleset,
+        num_players,
+        start.elapsed().as_secs_f64(),
+        mean_best * 100.0,
+        mean_latest * 100.0,
+        cfg.out_dir.display()
+    );
+    for (opp, wr) in &res.best_heldout {
+        println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_train_linear(args: &[String]) {
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let gens: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(60);
+    let pop: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(48);
+    let games: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(48);
+    let threads: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_dir = PathBuf::from(args.get(6).map(|s| s.as_str()).unwrap_or("checkpoints"));
+    let tag = args
+        .get(7)
+        .cloned()
+        .unwrap_or_else(|| format!("linear_{}_{}p", ruleset.name(), num_players));
+
+    let mut cfg = EsConfig::linear(ruleset, num_players, out_dir);
+    cfg.generations = gens;
+    cfg.population = pop;
+    cfg.games_per_eval = games;
+    cfg.num_threads = threads;
+    cfg.tag = tag;
+    cfg.eval_every = (gens / 10).max(5);
+    cfg.checkpoint_every = (gens / 10).max(5);
+
+    let start = Instant::now();
+    let res = train_linear_es(&cfg, None).expect("train_linear_es failed");
+    let mean_best = res.best_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+        / res.best_heldout.len().max(1) as f64;
+    println!(
+        "LINEAR-ES DONE ({:?} {}P) in {:.1}s | heldout_best={:.1}% | out_dir={}",
+        ruleset,
+        num_players,
+        start.elapsed().as_secs_f64(),
+        mean_best * 100.0,
+        cfg.out_dir.display()
+    );
+    for (opp, wr) in &res.best_heldout {
+        println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_train_genome(args: &[String]) {
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let gens: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(40);
+    let pop: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(32);
+    let games: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(48);
+    let threads: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_dir = PathBuf::from(args.get(6).map(|s| s.as_str()).unwrap_or("checkpoints"));
+    let tag = args
+        .get(7)
+        .cloned()
+        .unwrap_or_else(|| format!("genome_{}_{}p", ruleset.name(), num_players));
+
+    let mut cfg = EsConfig::genome(ruleset, num_players, out_dir);
+    cfg.generations = gens;
+    cfg.population = pop;
+    cfg.games_per_eval = games;
+    cfg.num_threads = threads;
+    cfg.tag = tag;
+    cfg.eval_every = (gens / 8).max(4);
+    cfg.checkpoint_every = (gens / 8).max(4);
+
+    let start = Instant::now();
+    let res = train_genome_league_es(&cfg, None).expect("train_genome_league_es failed");
+    let mean_best = res.best_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+        / res.best_heldout.len().max(1) as f64;
+    println!(
+        "GENOME-ES DONE ({:?} {}P) in {:.1}s | heldout_best={:.1}% | out_dir={}",
+        ruleset,
+        num_players,
+        start.elapsed().as_secs_f64(),
+        mean_best * 100.0,
+        cfg.out_dir.display()
+    );
+    for (opp, wr) in &res.best_heldout {
+        println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
 }

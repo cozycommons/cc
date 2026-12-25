@@ -240,12 +240,15 @@ pub fn eval_state_with_genome(state: &GameState, player: usize, g: &StrategyGeno
     score += effective_bank * g.w_bank_value;
 
     // 3. My hand quality (strictly my own private hand!)
-    let mut jsn_cnt = 0usize;
+    let jsn_cnt = ps
+        .hand
+        .iter()
+        .filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo)
+        .count();
     for &id in &ps.hand {
         let k = cat[id as usize].kind;
         match k {
             CardKind::JustSayNo => {
-                jsn_cnt += 1;
                 score += g.w_jsn_in_hand;
             }
             CardKind::DealBreaker
@@ -422,6 +425,18 @@ pub struct GenomeBot {
     pub genome: StrategyGenome,
 }
 
+fn blind_copy(state: &GameState, observer: usize) -> GameState {
+    let mut sim = state.clone();
+    // Strictly redact opponent hands and draw pile so 1-ply / beam lookahead never peeks at hidden cards!
+    sim.draw_pile.clear();
+    for p in 0..sim.num_players {
+        if p != observer {
+            sim.players[p].hand.clear();
+        }
+    }
+    sim
+}
+
 impl GenomeBot {
     pub fn new(label: impl Into<String>, genome: StrategyGenome) -> Self {
         Self {
@@ -474,9 +489,8 @@ impl GenomeBot {
                 }
             }
             _ => {
-                // Use 1-step forward simulation on determinized-free copy (using no hidden info!)
-                // For actions with stochastic/hidden effects (PassGo, ToughLuck), add expected value bonus!
-                let mut sim = state.clone();
+                // Use 1-step forward simulation on strictly hidden-card-redacted copy!
+                let mut sim = blind_copy(state, p);
                 // Zero-out opponent JSN reactions during deterministic 1-step lookahead estimate
                 // by simulating the action and evaluating resulting position + immediate tactical bonus.
                 let mut feat = [0.0f32; ACT_DIM];
@@ -720,7 +734,7 @@ impl TurnBeamBot {
             if matches!(a, Action::EndTurn) {
                 continue;
             }
-            let mut next = state.clone();
+            let mut next = blind_copy(state, p);
             next.step(a);
             // Fast-forward non-chance opponent responses optimistically with JSN discount
             let mut guard = 0;
@@ -788,7 +802,7 @@ impl Bot for TurnBeamBot {
                 }
                 continue;
             }
-            let mut next = state.clone();
+            let mut next = blind_copy(state, p);
             next.step(a);
             let mut guard = 0;
             while !next.is_terminal() && next.decision_player() != p && guard < 8 {

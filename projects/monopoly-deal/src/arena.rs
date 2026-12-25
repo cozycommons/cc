@@ -241,9 +241,10 @@ pub fn run_league(
     base_seed: u64,
 ) -> (Vec<Standing>, Vec<PairwiseResult>, LeagueTelemetry) {
     let n_bots = bots.len();
-    let mut elo = vec![1500.0f64; n_bots];
     let mut wins = vec![0u32; n_bots];
     let mut games = vec![0u32; n_bots];
+    let mut pw_wins = vec![vec![0.0f64; n_bots]; n_bots];
+    let mut pw_games = vec![vec![0.0f64; n_bots]; n_bots];
     let mut pairwise = Vec::new();
 
     let mut total_games = 0u32;
@@ -278,17 +279,10 @@ pub fn run_league(
                 sum_s0 += pr.seat0_wins;
                 sum_debt += (pr.avg_debt_chips * g as f64) as u64;
 
-                // Iterative Elo update
-                for _ in 0..pr.wins_a {
-                    let ea = 1.0 / (1.0 + 10.0f64.powf((elo[j] - elo[i]) / 400.0));
-                    elo[i] += 12.0 * (1.0 - ea);
-                    elo[j] += 12.0 * (ea - 1.0);
-                }
-                for _ in 0..pr.wins_b {
-                    let ea = 1.0 / (1.0 + 10.0f64.powf((elo[j] - elo[i]) / 400.0));
-                    elo[i] += 12.0 * (0.0 - ea);
-                    elo[j] += 12.0 * (ea - 0.0);
-                }
+                pw_wins[i][j] += pr.wins_a as f64 + 0.5 * pr.draws as f64;
+                pw_wins[j][i] += pr.wins_b as f64 + 0.5 * pr.draws as f64;
+                pw_games[i][j] += g as f64;
+                pw_games[j][i] += g as f64;
                 pairwise.push(pr);
             }
         }
@@ -348,14 +342,14 @@ pub fn run_league(
                 }
                 let wi = seats[w_seat];
                 wins[wi] += 1;
-                // Multiplayer Elo update vs each table opponent
+                // Pairwise win record vs each table opponent for Bradley-Terry MLE
                 for (os, &oi) in seats.iter().enumerate() {
                     if os == w_seat || oi == wi {
                         continue;
                     }
-                    let ew = 1.0 / (1.0 + 10.0f64.powf((elo[oi] - elo[wi]) / 400.0));
-                    elo[wi] += 10.0 * (1.0 - ew);
-                    elo[oi] += 10.0 * (ew - 1.0);
+                    pw_wins[wi][oi] += 1.0;
+                    pw_games[wi][oi] += 1.0;
+                    pw_games[oi][wi] += 1.0;
                 }
             }
         }
@@ -372,6 +366,36 @@ pub fn run_league(
             *card_l_map.entry(k.short_name()).or_insert(0) += 1;
         }
     }
+
+    // Exact order-invariant Bradley-Terry MLE Elo ratings (with tiny Laplace smoothing 0.25)
+    let mut r = vec![1.0f64; n_bots];
+    for _ in 0..400 {
+        let mut next_r = r.clone();
+        for i in 0..n_bots {
+            let mut wi = 0.0;
+            let mut denom = 0.0;
+            for j in 0..n_bots {
+                if i == j {
+                    continue;
+                }
+                let gij = pw_games[i][j];
+                if gij > 0.0 {
+                    wi += pw_wins[i][j] + 0.25;
+                    denom += (gij + 0.5) / (r[i] + r[j]);
+                }
+            }
+            if denom > 0.0 {
+                next_r[i] = (wi / denom).clamp(1e-4, 1e4);
+            }
+        }
+        let log_mean: f64 = next_r.iter().map(|x| x.ln()).sum::<f64>() / n_bots as f64;
+        let norm = log_mean.exp();
+        for x in &mut next_r {
+            *x /= norm;
+        }
+        r = next_r;
+    }
+    let elo: Vec<f64> = r.iter().map(|&x| 1500.0 + 400.0 * x.log10()).collect();
 
     let mut standings: Vec<Standing> = (0..n_bots)
         .map(|i| Standing {
