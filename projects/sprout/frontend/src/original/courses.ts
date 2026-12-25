@@ -63,7 +63,8 @@ export function isListening(lesson: Lesson) {
   return /^Intensive Listening\b/i.test(lesson?.title || "");
 }
 
-export function teachesLanguage({ title, sourceModule = "", videos, pdfs = [], notes = [] }: CatalogLesson) {
+export function teachesLanguage({ title, sourceModule = "", videos, pdfs = [], notes = [], drill }: CatalogLesson) {
+  if (drill) return true;
   if (SETUP_MODULE.test(sourceModule) || STUDY_ADVICE.test(title)) return false;
   if (videos.length > 0 || pdfs.length > 0) return true;
   return (notes.join("").match(WRITTEN_CHINESE)?.length ?? 0) >= MIN_WRITTEN_CHINESE;
@@ -235,7 +236,7 @@ export function lessonKind(lesson: Lesson): { kind: LessonKind; label: string; i
   if (/vocal (messaging )?hacks?/i.test(title))
     return { kind: "vocal", label: "Vocal hack", icon: "mic" };
   if (/challenge|diary|checkpoint/i.test(title))
-    return { kind: "task", label: "Task", icon: "task" };
+    return { kind: "task", label: "Challenge", icon: "task" };
   if (BREAKDOWN.test(title)) return { kind: "breakdown", label: "Breakdown", icon: "video" };
   if (lesson.videos.length) return { kind: "video", label: "Video", icon: "video" };
   return { kind: "page", label: "Page", icon: "page" };

@@ -313,6 +313,7 @@ describe("shell", () => {
         libraries={[library("sprout-catalog"), library("sprout-videos")]}
         userId={USER}
         completedLessons={[]}
+        onShadow={vi.fn()}
         onJumpSpeak={vi.fn()}
         target={target}
       />,
@@ -329,6 +330,7 @@ describe("shell", () => {
       userId: USER,
       completedLessons: ["l-1"],
       onToggleLessonDone: vi.fn(),
+      onShadow: vi.fn(),
       onJumpSpeak: vi.fn(),
     };
     await act(async () => root.render(<CoursesView {...props} />));

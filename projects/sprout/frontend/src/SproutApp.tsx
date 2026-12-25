@@ -601,6 +601,7 @@ export default function SproutApp() {
                   corpusLibrary={libraryFor("sprout-corpus")}
                   courseTarget={courseTarget}
                   showId={showId}
+                  onShadow={setShadow}
                   practice={
                     <PracticeSection
                       lane={lane}

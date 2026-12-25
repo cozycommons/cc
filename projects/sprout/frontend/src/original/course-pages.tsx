@@ -554,7 +554,11 @@ export function CourseStop({ model, stop }: { model: CourseModel; stop: Stop }) 
               <span className="desk-part-type">{label.toUpperCase()}</span>
               <span className="desk-part-title">{lessonTitle}</span>
               <span className="desk-part-meta">
-                {length && <small>{length} min</small>}
+                {length ? (
+                  <small>{length} min</small>
+                ) : (
+                  lesson.drill && lesson.drill.items > 0 && <small>{count(lesson.drill.items, "sentence")}</small>
+                )}
                 {done ? (
                   <span className="desk-status desk-status-done">Done</span>
                 ) : current ? (

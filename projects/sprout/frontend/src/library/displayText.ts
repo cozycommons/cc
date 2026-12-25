@@ -9,6 +9,7 @@ const KNOWN_INTERNAL_LABELS = new Set([
   "course-layout",
   "sprout-catalog",
   "sprout-catalog-v2",
+  "sprout-lessons",
   "sprout-pdfs",
   "sprout-extra-videos",
   "sprout-videos",

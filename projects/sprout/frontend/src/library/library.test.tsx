@@ -397,6 +397,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           libraries={[]}
           userId="u-1303"
           completedLessons={[]}
+          onShadow={vi.fn()}
           onJumpSpeak={vi.fn()}
         />,
       );
@@ -425,6 +426,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           libraries={[lib("sprout-catalog")]}
           userId="u-1303"
           completedLessons={[]}
+          onShadow={vi.fn()}
           onJumpSpeak={vi.fn()}
         />,
       );
@@ -552,6 +554,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           practice={<div />}
           onToggleLessonDone={vi.fn(async () => undefined)}
           onOpenWords={vi.fn()}
+          onShadow={vi.fn()}
           onRefreshState={vi.fn(async () => undefined)}
         />,
       );
@@ -675,6 +678,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           completedLessons={[]}
           target={{ lessonId: "l-dirty" }}
           onToggleLessonDone={onToggleDone}
+          onShadow={vi.fn()}
           onJumpSpeak={vi.fn()}
         />,
       );
