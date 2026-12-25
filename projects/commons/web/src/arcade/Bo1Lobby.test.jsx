@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -300,7 +300,7 @@ describe('Bo1Lobby', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(new URLSearchParams(launched.hash.slice(1)).get('profile_token')).toBe('wp.zombies');
-    expect([launched.searchParams.get('players'), launched.searchParams.get('friends')]).toEqual(['1', null]);
+    expect([launched.searchParams.get('players'), launched.searchParams.get('friends'), launched.searchParams.get('skip_intro')]).toEqual(['1', null, '1']);
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/start?alone=1'))).toBe(true);
   });
 
@@ -378,9 +378,113 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
 
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     expect((await screen.findByRole('button', { name: 'Opening Black Ops…' })).disabled).toBe(true);
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(timers.mock.calls.some(([, ms]) => ms === 1500)).toBe(false);
+  });
+
+  it('sends custom rules with a game played alone, and offers none in a room', async () => {
+    signIn('u-host');
+    localStorage.setItem('arcade.bo1.match', JSON.stringify({ mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' }));
+    const own = makeRoom({ code: 'zm-own111', members: [makeRoom().members[0]] });
+    vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET' } = {}) => {
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/fridge/status')) return reply({ ready: true, libraries: [{ label: 'bo1-game' }] });
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') return reply({ rooms: [] });
+      return reply(own);
+    }));
+    const navigateTo = renderAt('/arcade/bo1');
+    const play = await screen.findByRole('button', { name: 'Play Zombies' });
+    await waitFor(() => expect(play.disabled).toBe(false));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Free doors' }));
+    expect(screen.getByText('Custom rules · 1 on')).toBeTruthy();
+    fireEvent.click(play);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('rules')).toBe('freeDoors');
+    cleanup();
+
+    renderAt('/arcade/bo1/zm-own111');
+    await screen.findByText('Mason');
+    expect(screen.queryByText(/Custom rules/)).toBeNull();
+  });
+
+  it('offers Play again as soon as the browser goes back to the lobby', async () => {
+    signIn('u-host');
+    const room = makeRoom();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
+      return { ok: true, json: async () => room };
+    }));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+    await screen.findByText('Mason');
+    await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(screen.getByRole('button', { name: 'Opening Black Ops…' }).disabled).toBe(true);
+
+    fireEvent(window, new Event('pageshow'));
+    expect((await screen.findByRole('button', { name: 'Play Zombies' })).disabled).toBe(false);
+  });
+
+  it('overlaps profile token, warm, start, and launch requests on solo Play without duplicating warm', async () => {
+    signIn('u-host');
+    const own = makeRoom({ code: 'zm-fast11', members: [makeRoom().members[0]] });
+    const inFlight = new Set();
+    let sawParallelStartLaunch = false;
+    let sawTokenWithRoomOpen = false;
+    let warmCount = 0;
+    const release = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/fridge/status')) return reply({ ready: true, libraries: [{ label: 'bo1-game' }] });
+      if (url.endsWith('/arcade/bo1/fridge/warm')) {
+        warmCount += 1;
+        return reply({ queued_members: 3 });
+      }
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') {
+        inFlight.add('rooms');
+        if (inFlight.has('token')) sawTokenWithRoomOpen = true;
+        await new Promise((done) => { setTimeout(done, 15); });
+        inFlight.delete('rooms');
+        return reply({ rooms: [] });
+      }
+      if (url.endsWith('/web-profiles/bo1/token')) {
+        inFlight.add('token');
+        if (inFlight.has('rooms')) sawTokenWithRoomOpen = true;
+        await new Promise((done) => { setTimeout(done, 15); });
+        inFlight.delete('token');
+        return reply({ token: 'wp.fast' });
+      }
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'POST') return reply(own);
+      if (url.endsWith('/start?alone=1') || url.endsWith('/launch')) {
+        const tag = url.endsWith('/launch') ? 'launch' : 'start';
+        inFlight.add(tag);
+        if (inFlight.has('start') && inFlight.has('launch')) {
+          sawParallelStartLaunch = true;
+          release.splice(0).forEach((fn) => fn());
+        } else {
+          await new Promise((done) => { release.push(done); setTimeout(done, 40); });
+        }
+        inFlight.delete(tag);
+        return reply(own);
+      }
+      return reply(own);
+    }));
+    const navigateTo = renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    await waitFor(() => expect(warmCount).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    expect(sawTokenWithRoomOpen).toBe(true);
+    expect(sawParallelStartLaunch).toBe(true);
+    expect(warmCount).toBe(1);
   });
 
   function stubRooms(answer) {
@@ -615,5 +719,239 @@ describe('Bo1Lobby', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Request failed.');
     expect(screen.getByText('Mason')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
+  });
+
+  it('explains missing Fridge parts instead of calling the Fridge ready', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-game' }] }) };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    expect(await screen.findByText(/Your Cozy Fridge is missing title update 11/i)).toBeTruthy();
+    expect(screen.queryByText(/ready in your Cozy Fridge/i)).toBeNull();
+  });
+
+  it('handles an unreachable API cleanly across Play, Fridge, Join by code, and Loadouts', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    renderAt('/arcade/bo1');
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not reach Cozy Commons');
+    expect(await screen.findByText(/Could not check your Cozy Fridge right now/i)).toBeTruthy();
+    expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join by code' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('tab', { name: 'Loadouts' }));
+    expect(await screen.findByText(/Could not load your classes right now/i)).toBeTruthy();
+  });
+
+  it('loads the classes by itself once the server answers again', async () => {
+    signIn('u-host');
+    let down = true;
+    const asked = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/web-profiles/bo1')) {
+        asked();
+        return down ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, json: async () => ({ rev: 1, files: {} }) };
+      }
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderAt('/arcade/bo1');
+      fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+      expect(await screen.findByText(/Could not load your classes right now/i)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      const tries = asked.mock.calls.length;
+      expect(tries).toBeGreaterThan(1);
+      expect(screen.getByText(/Could not load your classes right now/i)).toBeTruthy();
+      down = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+      expect(screen.queryByText(/Could not load your classes right now/i)).toBeNull();
+      const done = asked.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+      expect(asked.mock.calls.length).toBe(done);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('disables Play and explains when no maps are available for the chosen mode', async () => {
+    signIn('u-host');
+    const mpOnlyMeta = { ...META, maps: META.maps.filter((m) => m.mode === 'mp') };
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => mpOnlyMeta };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-360' }] }) };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    expect(await screen.findByText(/No Zombies maps are available right now/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
+  });
+
+  it('warns in the lobby only when WebGPU is unavailable', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    const prevGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    try {
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined });
+      renderAt('/arcade/bo1');
+      expect(await screen.findByText(/WebGPU is unavailable/i)).toBeTruthy();
+      cleanup();
+      Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
+      renderAt('/arcade/bo1');
+      await screen.findByRole('radio', { name: 'Nuketown' });
+      expect(screen.queryByText(/WebGPU is unavailable/i)).toBeNull();
+    } finally {
+      if (prevGpu) Object.defineProperty(navigator, 'gpu', prevGpu);
+      else delete navigator.gpu;
+    }
+  });
+
+  it('hides Copy invite link in an unjoinable solo room and survives a missing host entry', async () => {
+    signIn('u-guest');
+    const room = makeRoom({ is_host: false, status: 'in_progress', alone: true, members: [] });
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      return { ok: true, json: async () => room };
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    expect(await screen.findByText(/The host is playing a solo game/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy invite link' })).toBeNull();
+  });
+
+  it('focuses the Room code field when Join by code is pressed with no code', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    await screen.findByRole('radio', { name: 'Nuketown' });
+    const join = screen.getByRole('button', { name: 'Join by code' });
+    await waitFor(() => expect(join).toBeEnabled());
+    fireEvent.click(join);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Room code' }));
+  });
+
+  describe('when the connection is shaky', () => {
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const json = (body) => ({ ok: true, json: async () => body });
+    const refuse = (status, detail) => ({ ok: false, status, json: async () => ({ detail }) });
+    const answer = (route) => vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      const path = new URL(url).pathname.replace('/arcade/', '');
+      const reply = await route(path, init.method || 'GET');
+      if (reply) return reply;
+      if (path === 'bo1/meta') return json(META);
+      if (path === 'bo1/rooms') return json({ rooms: [] });
+      return json({});
+    }));
+    const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it('lets a friend on an invite link play after one failed request', async () => {
+      signIn('u-guest');
+      let failed = 0;
+      answer((path) => {
+        if (path === 'bo1/meta' && !failed) { failed += 1; throw new TypeError('Failed to fetch'); }
+        return path === 'bo1/rooms/zm-a1b2c3' ? json(makeRoom({ is_host: false })) : null;
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const play = await screen.findByRole('button', { name: 'Play Zombies' });
+      expect(play.disabled).toBe(true);
+      await pass(4500);
+      expect(play.disabled).toBe(false);
+    });
+
+    it('keeps the reason a click failed on screen while the room updates', async () => {
+      signIn('u-host');
+      answer((path, method) => {
+        if (path !== 'bo1/rooms/zm-a1b2c3') return null;
+        return method === 'PATCH' ? refuse(409, 'Cannot reduce room limit to 2 with 3 players present.') : json(makeRoom());
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const size = await screen.findByRole('combobox', { name: 'Room size' });
+      await waitFor(() => expect(size.disabled).toBe(false));
+      fireEvent.change(size, { target: { value: '2' } });
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Cannot reduce/);
+      await pass(6500);
+      expect(screen.getByRole('alert').textContent).toMatch(/Cannot reduce/);
+    });
+
+    it('drops the connection warning once the lobby answers again', async () => {
+      signIn('u-host');
+      let down = true;
+      answer(() => { if (down) throw new TypeError('Failed to fetch'); return null; });
+      renderAt('/arcade/bo1');
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Could not reach/);
+      down = false;
+      await pass(4500);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps the room and the open tab when the player comes back from another browser tab', async () => {
+      signIn('u-host');
+      answer((path) => (path === 'bo1/rooms/zm-a1b2c3' ? json(makeRoom()) : null));
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+      const [event] = mockOnAuthStateChange.mock.calls.at(-1);
+      act(() => event('SIGNED_IN', { access_token: 'newer', user: { id: 'u-host', is_anonymous: false } }));
+      expect(screen.queryByText(/Joining room/)).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Loadouts' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('does not walk back into a room the player just left', async () => {
+      signIn('u-guest');
+      const seen = [];
+      let slow = null;
+      answer((path, method) => {
+        if (!path.startsWith('bo1/rooms/')) return null;
+        seen.push(`${method} ${path.split('/').at(-1)}`);
+        if (method === 'POST') return json({});
+        const reply = json(makeRoom({ is_host: false }));
+        return seen.length > 1 ? new Promise((done) => { slow = () => { seen.push('answered'); done(reply); }; }) : reply;
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const leave = await screen.findByRole('button', { name: /Leave/ });
+      await waitFor(() => expect(leave.disabled).toBe(false));
+      await pass(2100);
+      fireEvent.click(leave);
+      await pass(3000);
+      slow();
+      await pass(3000);
+      expect(seen).toEqual(['GET zm-a1b2c3', 'GET zm-a1b2c3', 'answered', 'POST leave']);
+    });
+  });
+});
+
+describe('Black Ops custom rules', () => {
+  it('passes Zombies custom rules only for Classic Zombies host launches and hides them on Dead Ops Arcade', () => {
+    const hostUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5', 'freeDoors'],
+    }));
+    expect(hostUrl.searchParams.get('rules')).toBe('round5,freeDoors');
+
+    const guestUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: false,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5'],
+    }));
+    expect(guestUrl.searchParams.get('rules')).toBeNull();
+
+    const doaUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombietron', gametype: 'zdoa' },
+      rules: ['round5'],
+    }));
+    expect(doaUrl.searchParams.get('rules')).toBeNull();
   });
 });

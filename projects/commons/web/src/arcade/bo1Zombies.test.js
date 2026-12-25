@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { followZombies, holdGame, openScore, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
+import { followZombies, holdGame, openScore, pauseWhenAway, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { createMatches } from '../../../backend/arcade/game_web/cozy-match.mjs';
 
@@ -127,6 +127,106 @@ describe('Black Ops Zombies numbers', () => {
     holdGame(game.engine, true, () => game.bytes);
     holdGame({}, true, () => game.bytes);
     expect(game.bytes.every((byte, i) => byte === before[i])).toBe(true);
+  });
+
+  describe('for a player alone', () => {
+    const start = ({ taken = null } = {}) => {
+      const memory = fakeMemory();
+      const doc = Object.assign(new EventTarget(), { pointerLockElement: taken, hidden: false });
+      const state = { menus: 0, client: 10, busy: false, shown: false };
+      const canvas = {};
+      const game = { ...memory.engine, canvas, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
+      const away = pauseWhenAway({ game, doc, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
+      const mouse = (taken) => { doc.pointerLockElement = taken ? {} : null; doc.dispatchEvent(new Event('pointerlockchange')); };
+      const seen = () => [memory.paused(), state.shown];
+      return { memory, doc, state, game, away, mouse, seen, click: (target = canvas) => doc.dispatchEvent(Object.defineProperty(new Event('mousedown'), 'target', { value: target })) };
+    };
+
+    it('waits when Esc frees the mouse and goes on when the game has it again', () => {
+      const { mouse, seen, click } = start();
+      mouse(true);
+      expect(seen()).toEqual([0, false]);
+      mouse(false);
+      expect(seen()).toEqual([1, true]);
+      click();
+      expect(seen()).toEqual([1, true]);
+      mouse(true);
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('waits in a hidden tab, and a controller or a click brings it back', () => {
+      const { doc, away, seen, click } = start();
+      doc.hidden = true;
+      away.check();
+      expect(seen()).toEqual([1, true]);
+      doc.hidden = false;
+      away.back();
+      expect(seen()).toEqual([0, false]);
+      doc.hidden = true;
+      away.check();
+      click();
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('waits at once when the tab is hidden, and stays so when it is shown again', () => {
+      const { doc, seen } = start();
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([1, true]);
+      doc.hidden = false;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('stays waiting while the player uses a button or the settings', () => {
+      const { doc, away, seen, click } = start();
+      doc.hidden = true;
+      away.check();
+      click({});
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('knows the game took the mouse while it was loading', () => {
+      const { mouse, seen, click } = start({ taken: {} });
+      mouse(false);
+      click();
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('says nothing in an older copy of the game that cannot wait', () => {
+      const { memory, mouse, seen } = start();
+      memory.unready();
+      mouse(false);
+      expect(seen()[1]).toBe(false);
+    });
+
+    it('keeps the pause when the game lifts it', () => {
+      const { memory, away, mouse, seen } = start();
+      mouse(false);
+      holdGame(memory.engine, false, () => memory.bytes);
+      away.check();
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('leaves the menus, the results and the pause menu of the game alone', () => {
+      const { memory, state, away, mouse, seen } = start();
+      for (const change of [{ menus: 1 }, { client: 7 }, { busy: true }]) {
+        Object.assign(state, { menus: 0, client: 10, busy: false }, change);
+        mouse(false);
+        expect(seen()).toEqual([0, false]);
+      }
+      Object.assign(state, { menus: 0, client: 10, busy: false });
+      holdGame(memory.engine, true, () => memory.bytes);
+      mouse(false);
+      expect(seen()).toEqual([1, false]);
+      mouse(true);
+      expect(seen()).toEqual([1, false]);
+      holdGame(memory.engine, false, () => memory.bytes);
+      mouse(false);
+      state.busy = true;
+      away.check();
+      expect(seen()).toEqual([1, false]);
+    });
   });
 
   it('counts seats in Dead Ops Arcade without the fields that mean something else there', () => {
@@ -302,6 +402,38 @@ describe('Keys while a panel is open', () => {
 });
 
 describe('Black Ops Zombies results', () => {
+  it('sends a result that could not leave as soon as a later save works, and then knows the best round', async () => {
+    const kept = new Map();
+    const storage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+    const server = { up: false, saved: new Map(), asked: 0 };
+    const request = async (url, { method = 'GET', body } = {}) => {
+      server.asked += 1;
+      if (!server.up) throw new TypeError('Failed to fetch');
+      if (method === 'PUT') server.saved.set(url.split('/').at(-1), JSON.parse(body));
+      const rounds = [...server.saved.values()].map((match) => match.extras.round || 0);
+      return { ok: true, json: async () => (method === 'PUT' ? { match: {} } : { best_by_map: rounds.length ? [{ map: 'zombie_theater', extras: { round: Math.max(...rounds) } }] : [] }) };
+    };
+    const game = fakeMemory();
+    const shown = [];
+    const panel = { show: (facts, view) => shown.push(view.note), open: () => {}, close: () => {} };
+    const token = `wp.v1.${btoa(JSON.stringify({ sub: 'u-1' }))}.x`;
+    const score = followZombies({ read: game.read, matches: createMatches({ game: 'bo1', token, storage, url: 'https://api.test/matches', request }), panel });
+    const see = async (state) => { game.show(state); score.check(); score.check(); await settled(); await settled(); };
+    await see({ time: 1000, round: 1 });
+    await see({ time: 2000, round: 9 });
+    await see({ time: 3000, over: 9, totals: true });
+    expect(server.saved.size).toBe(0);
+    await see({ time: 100, round: 1, restart: 4 });
+    server.up = true;
+    await see({ time: 200, round: 2, restart: 4 });
+    expect([...server.saved.values()].map((match) => match.extras.round).sort()).toEqual([2, 9]);
+    const { asked } = server;
+    await see({ time: 300, round: 2, restart: 4 });
+    expect(server.asked).toBe(asked);
+    await see({ time: 400, over: 2, totals: true, restart: 4 });
+    expect(shown.at(-1)).toContain('Your best on this map is round 9.');
+  });
+
   it('saves each round and the end of the game under one match, then shows it with the best round', async () => {
     const { saves, panel, score, see, matches } = follow({ best: 2 });
     await settled();
@@ -534,6 +666,47 @@ describe('Black Ops Zombies results', () => {
     score.wait('Waiting for your friends', 'Keep this page open.');
     expect(shown().querySelector('.cozy-after-box').textContent).not.toMatch(/Saving|Saved|Kills/);
     expect(shown().querySelector('.cozy-after-board').hidden).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it('decides custom games from live dvars, excludes them from best rounds, and notes it in the panel', async () => {
+    document.body.replaceChildren();
+    const game = fakeMemory();
+    let buf = '';
+    let lastVal = '';
+    const dvars = { mutator_quickStart: '1', mutator_headshotsOnly: '1' };
+    Object.assign(game.engine, {
+      _rex_bo1_cmd_char(code) { buf = code === 0 ? '' : buf + String.fromCharCode(code); },
+      _rex_bo1_dvar_query() { lastVal = String(dvars[buf] ?? ''); buf = ''; return lastVal.length; },
+      _rex_bo1_dvar_char(i) { return lastVal.charCodeAt(i) || 0; },
+    });
+    vi.stubGlobal('HEAPU8', game.bytes);
+    const sent = [];
+    const matches = {
+      signedIn: true,
+      flush: vi.fn(async () => {}),
+      history: vi.fn(async () => ({ best_by_map: [{ map: 'zombie_theater', extras: { round: 4 } }] })),
+      start: () => ({ update: async () => null, end: async (facts) => { sent.push(facts); return { ok: true }; } }),
+    };
+    const score = openScore(game.engine, { solo: true }, { matches, createPanel: createAfterMatch, onLobby: () => {} });
+    await settled();
+    const play = (state) => { game.show(state); score.check(); score.check(); };
+    play({ time: 1000, round: 5, seats: [{ points: 500 }] });
+    play({ time: 2000, over: 12, totals: true, seats: [{ points: 3200, kills: 40, headshots: 40 }] });
+    await settled();
+    expect(document.querySelector('.cozy-after').textContent).toContain('Custom game (Start at round 5, Headshots only), so this game is not counted as a best round.');
+    expect(document.querySelector('.cozy-after').textContent).not.toContain('You joined in round 5');
+    expect(sent[0].extras).toMatchObject({ custom: true, last_round: 12, custom_rules: 'Start at round 5, Headshots only' });
+    expect(sent[0].extras.round).toBeUndefined();
+
+    dvars.mutator_quickStart = '0';
+    dvars.mutator_headshotsOnly = '0';
+    play({ time: 1000, restart: 4, round: 1, seats: [{ points: 500 }] });
+    play({ time: 2000, restart: 4, over: 3, totals: true, seats: [{ points: 900, kills: 8 }] });
+    await settled();
+    expect(sent[1].extras.round).toBe(3);
+    expect(sent[1].extras.custom).toBeUndefined();
+    expect(document.querySelector('.cozy-after').textContent).toContain('Your best on this map is round 4.');
     vi.unstubAllGlobals();
   });
 });

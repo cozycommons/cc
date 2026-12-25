@@ -415,6 +415,9 @@ whole API like `api.cozycommons.dev`, so do steps 2 to 4 together.
    `ARCADE_PLAYER_ORIGIN=https://play.cozycommons.dev` and redeploy. Check
    `/arcade/frame` is 404 on `api.cozycommons.dev`, `/health` is 404 on
    `play.cozycommons.dev`, and Sprint plays to its finished-run overlay.
+   Black Ops is not ready for this step: its page stays on the API host, but
+   `/launch` then sends it to the player host for its files, where
+   `PLAYER_PATH` in `origin.py` does not allow `/arcade/bo1/fridge/`.
 
 Rollback is removing `ARCADE_PLAYER_ORIGIN` from the backend. A sibling
 subdomain is same-site with Commons; Commons cookies are host-only today, so
@@ -840,6 +843,20 @@ through `/arcade/cozy-match.mjs` at each new round and at the end, under one mat
 Best rounds come from `best_by_map`; a game joined late is saved but never counts as a best round. The end panel is the
 shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
 pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
+
+**Custom rules** (`zombies-options.mjs`) are six of the game's own settings, offered only for games played alone. The lobby
+passes them as `rules=`, and the page sets all six, on or off, before every map, because the game program can stay open
+between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
+`last_round` but without `round`, so it never becomes a best round.
+
+**Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
+the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
+mouse back and goes on. A game with friends never pauses.
+
+**Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
+on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
+a setting changed in the lobby since the last game wins. The engine rebinds the keys itself. The game's scripts set the view
+back to 65 at every spawn and use others for camera shots, so the page only ever replaces 65 or the view it set before.
 
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.

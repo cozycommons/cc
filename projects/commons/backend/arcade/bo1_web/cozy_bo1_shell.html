@@ -17,10 +17,14 @@
   #match-note[hidden] { display: none; }
   #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
   #stopped[hidden], #stopped button[hidden] { display: none; }
-  #stopped .splash-title { font-size: clamp(38px, 8vw, 72px); }
+  #stopped .splash-title, #paused .splash-title { font-size: clamp(38px, 8vw, 72px); }
   #stopped p { margin: 0; }
-  #stopped button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
-  #stopped button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  #stopped button, #paused button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
+  #stopped button.primary, #paused button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  /* A click anywhere goes to the game, which takes the mouse back. */
+  #paused { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; background: rgba(6, 5, 5, 0.6); color: #f7f1e6; font-size: 15px; pointer-events: none; }
+  #paused[hidden] { display: none; }
+  #paused #paused-lobby { pointer-events: auto; }
   .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
   .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
   .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
@@ -78,6 +82,15 @@
 <div id="stage">
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="match-note" role="status" hidden></div>
+  <div id="paused" role="status" hidden>
+    <div class="splash-card">
+      <div class="splash-title">Paused</div>
+      <div class="row">
+        <button type="button" class="primary" id="paused-on">Keep playing</button>
+        <button type="button" id="paused-lobby">Back to the lobby</button>
+      </div>
+    </div>
+  </div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-over">Call of Duty</div>
@@ -150,6 +163,10 @@
       <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard (click the game to lock the pointer, Esc releases)</label>
       <label class="inline"><input type="checkbox" id="ads-toggle"> Toggle ADS (right-click toggles aim down sights)</label>
       <label>Mouse sensitivity (same as Counter-Strike) <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
+      <label>Sensitivity while aiming <span id="aim-value">100%</span><input type="range" id="aim" min="40" max="150" step="10" value="100"></label>
+      <label>Field of view <span id="view-value">65</span><input type="range" id="view" min="65" max="100" step="5" value="65"></label>
+      <label class="inline"><input type="checkbox" id="invert"> Invert mouse look</label>
+      <p class="hint" id="own-keys" hidden></p>
       <p class="hint">Controls: <b>WASD</b> move · <b>Shift</b> sprint · <b>C</b> crouch/prone · <b>Space</b> jump · <b>R/F</b> reload/use · <b>V/E</b> melee · <b>G</b>/MMB lethal · <b>Q</b> tactical · <b>1/2</b>/Wheel swap · <b>Tab</b> scores · <b>P/Esc</b> pause</p>
     </section>
 
@@ -201,7 +218,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true, skip_intro: true, rules: true, controls: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -337,7 +354,12 @@
       status.dataset.state = state;
       document.title = 'Cozy BO1 - ' + text;
       var splashStatus = $('splash-status');
-      if (splashStatus) splashStatus.textContent = text;
+      if (splashStatus) splashStatus.textContent = splashText(text);
+    }
+    function splashText(text) {
+      if (/^thawing /.test(text)) return 'Your Cozy Fridge is getting the game ready';
+      if (/^retrying /.test(text)) return 'The connection is slow. Trying again';
+      return 'Loading the game';
     }
     var splashRaf = 0;
     var splashStartedAt = 0;
@@ -353,7 +375,7 @@
       var el = $('boot-splash');
       if (el) el.hidden = true;
     }
-    function startBootSplash(initialText) {
+    function startBootSplash() {
       var el = $('boot-splash');
       var fill = $('splash-fill');
       var label = $('splash-status');
@@ -361,12 +383,13 @@
       stopBootSplash();
       splashStartedAt = performance.now();
       splashLastDraw = 0;
-      if (label && initialText) label.textContent = initialText;
+      if (label) label.textContent = splashText('');
       el.hidden = false;
       function frame(now) {
         if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
           bootFirstFrameMs = Math.round(now - splashStartedAt);
           keepPackMarks();
+          bootMark('first-frame');
           stopBootSplash();
           return;
         }
@@ -376,7 +399,7 @@
           var elapsed = (now - splashStartedAt) / 1000;
           var phase = ((elapsed * 0.85) % 1.6) - 0.3;
           fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
-          if (label) label.textContent = (status.textContent || 'loading') + ' · ' + elapsed.toFixed(1) + 's';
+          if (label) label.textContent = splashText(status.textContent) + ' · ' + Math.floor(elapsed) + ' s';
         }
         splashRaf = requestAnimationFrame(frame);
       }
@@ -396,6 +419,10 @@
       hud.classList.toggle('collapsed', !open);
       toggle.textContent = open ? 'Hide' : 'Show';
       toggle.setAttribute('aria-expanded', String(open));
+      if (open && !storageRefreshed) {
+        storageRefreshed = true;
+        refreshStorage().catch(function() {});
+      }
       if (open && document.pointerLockElement) document.exitPointerLock();
       if (!open && started) canvas.focus();
     }
@@ -507,7 +534,7 @@
     // A key held since the match still releases into the game.
     var panelKeys = new Set();
     window.addEventListener('keydown', function(event) {
-      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden])')) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden]), #paused:not([hidden])')) {
         panelKeys.delete(event.code);
         return;
       }
@@ -517,6 +544,12 @@
     window.addEventListener('keyup', function(event) {
       if (panelKeys.delete(event.code)) event.stopImmediatePropagation();
     }, true);
+    window.addEventListener('gamepadconnected', function() {
+      import('./pad-menu.mjs').then(function(menu) {
+        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden]), #paused:not([hidden])'); };
+        setInterval(menu.createPadMenu({ panel: panel, pads: menu.keepPadsFromGame(panel) }), 30);
+      }).catch(function() {});
+    }, { once: true });
     $('fullscreen').addEventListener('click', function() {
       var stage = $('stage');
       if (document.fullscreenElement) document.exitFullscreen();
@@ -549,7 +582,6 @@
     var adsToggle = $('ads-toggle');
     var sensitivity = $('sensitivity');
     kbm.checked = saved.kbm !== false;
-    adsToggle.checked = saved.adsToggle === true;
     // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0.
     var CS_PER_ENGINE = 5;
     var mouse = { get: function() { return 1; }, set: function() {} };
@@ -558,21 +590,52 @@
       sensitivity.value = String(mouse.get());
       applyInputPrefs();
     }).catch(function(err) { appendLog('[cozy] mouse sensitivity stays at 1.0: ' + err); });
+    var controls = null;
+    var gameControls = null;
+    var startControls = function() {};
+    import('./controls.mjs').then(function(shared) {
+      controls = shared.createControls({ sent: paramOf('controls'), before: { adsToggle: saved.adsToggle === true } });
+      startControls = function() {
+        if (gameControls || !Module._rex_input_on_raw_mouse_move) return;
+        gameControls = shared.createGameControls({ game: Module, get: controls.get });
+        setInterval(gameControls.keepView, 500);
+      };
+      var own = shared.ACTIONS.filter(function(action) { return controls.get().keys[action.id]; });
+      $('own-keys').hidden = !own.length;
+      $('own-keys').textContent = 'Your own keys: ' + own.map(function(action) { return action.label + ' ' + shared.keyName(controls.get().keys[action.id]); }).join(' \u00b7 ') + '. Change them on the Black Ops page.';
+      applyInputPrefs();
+    }).catch(function(err) { appendLog('[cozy] own controls unavailable: ' + err); });
     function savePrefs() {
       saved.kbm = kbm.checked;
-      saved.adsToggle = adsToggle.checked;
       try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (e) {}
     }
     function applyInputPrefs() {
       $('sens-value').textContent = mouse.get().toFixed(2);
+      if (controls) {
+        var now = controls.get();
+        adsToggle.checked = now.adsToggle;
+        $('invert').checked = now.invert;
+        $('aim').value = String(now.aim);
+        $('aim-value').textContent = now.aim + '%';
+        $('view').value = String(now.view);
+        $('view-value').textContent = String(now.view);
+      }
       if (!window.Module) return;
       Module.rexPointerLockEnabled = kbm.checked;
       if (!kbm.checked && document.pointerLockElement) document.exitPointerLock();
       if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
-      if (Module._rex_input_set_ads_toggle) Module._rex_input_set_ads_toggle(adsToggle.checked ? 1 : 0);
+      startControls();
+      if (gameControls) gameControls.apply();
+    }
+    function setControl(change) {
+      if (controls) controls.set(change);
+      applyInputPrefs();
     }
     kbm.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
-    adsToggle.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
+    adsToggle.addEventListener('change', function() { setControl({ adsToggle: adsToggle.checked }); });
+    $('invert').addEventListener('change', function() { setControl({ invert: $('invert').checked }); });
+    $('aim').addEventListener('input', function() { setControl({ aim: $('aim').value }); });
+    $('view').addEventListener('input', function() { setControl({ view: $('view').value }); });
     sensitivity.addEventListener('input', function() { mouse.set(sensitivity.value); applyInputPrefs(); });
     applyInputPrefs();
 
@@ -644,7 +707,23 @@
       }
     }
 
+    var storageRefreshed = false;
+    async function checkOpfsDlcQuick() {
+      try {
+        var dir = await directory(contentDir + '/' + dlcDir, false);
+        for await (var entry of dir.entries()) {
+          if (entry) { opfsDlc = 1; break; }
+        }
+      } catch (e) {
+        opfsDlc = 0;
+      }
+      var url = form.elements.web_game_url.value.trim();
+      if (url) $('game-source').textContent = 'Game files: Cozy Fridge chunked streaming (' + url + ')';
+      return opfsGame;
+    }
+
     async function refreshStorage() {
+      storageRefreshed = true;
       var game = await listDir(gameDir);
       var dlc = await listDir(contentDir + '/' + dlcDir);
       var zmXex = game.some(function(f) { return /^default\.xex$/i.test(f.path); });
@@ -1165,6 +1244,13 @@
     }
 
     var pageStartMs = performance.now();
+    function bootMark(stage, detail) {
+      var ms = Math.round(performance.now() - pageStartMs);
+      var line = '[cozy-boot] +' + ms + 'ms ' + stage + (detail ? ' ' + detail : '');
+      appendLog(line);
+      console.log(line);
+      if (stage === 'in-game') stopSoloFilePrefetch();
+    }
     var perfErrors = [];
     function recordPerfError(msg) {
       var text = String(msg || 'unknown error');
@@ -1289,6 +1375,7 @@
           return compilePromise.then(function(mod) {
             wasmCompileMs = Math.round(performance.now() - compileStart);
             appendLog('[cozy] fetched ' + label + ' in ' + wasmFetchMs + ' ms, compiled in ' + wasmCompileMs + ' ms');
+            bootMark('wasm', 'fetch=' + wasmFetchMs + 'ms compile=' + wasmCompileMs + 'ms');
             return mod;
           });
         })
@@ -1300,6 +1387,144 @@
           throw err;
         });
       return precompiledWasmPromise;
+    }
+
+    var preloadedJsUrl = null;
+    var preloadedJsPromise = null;
+    function startJsPreload(jsUrl, label, deadlineMs) {
+      if (preloadedJsPromise && preloadedJsUrl === jsUrl) return preloadedJsPromise;
+      preloadedJsUrl = jsUrl;
+      preloadedJsPromise = fetchFridgeAsset(jsUrl, label, deadlineMs)
+        .then(function(resp) { return resp.text(); })
+        .then(function(text) {
+          bootMark('js', label);
+          return text;
+        })
+        .catch(function(err) {
+          if (preloadedJsUrl === jsUrl) {
+            preloadedJsPromise = null;
+            preloadedJsUrl = null;
+          }
+          throw err;
+        });
+      return preloadedJsPromise;
+    }
+
+    var shaderSeedKey = null;
+    var shaderSeedEntry = null;
+    function startShaderPackSeed(binName, fridgeBinBase) {
+      var map = packMap();
+      var key = binName + '|' + fridgeBinBase + '|' + map;
+      if (shaderSeedEntry && shaderSeedKey === key) return shaderSeedEntry;
+      shaderSeedKey = key;
+      var packStop = new AbortController();
+      var promise = (async function() {
+        if (typeof DecompressionStream !== 'function') return;
+        var d2 = null;
+        try {
+          var root = await opfsRoot();
+          var d1 = await root.getDirectoryHandle(shaderCacheDir, { create: true });
+          d2 = await d1.getDirectoryHandle('v1', { create: true });
+          var existingSize = 0;
+          try { existingSize = (await (await d2.getFileHandle('shaders.bin')).getFile()).size; } catch (e) {}
+          var savedPacks = {};
+          try { savedPacks = JSON.parse(localStorage.getItem(shaderPackMarkerKey) || '{}') || {}; } catch (e) {}
+          if (existingSize === 0) {
+            savedPacks = {};
+            try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
+          }
+          var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+          var stage = async function(pack, name, magic) {
+            var url = fridgeBinBase + pack + '.bin.gz';
+            if (savedPacks[pack] === shaderPackVersion || (fridgeToken && !isSameOriginFridgeUrl(url))) return;
+            try {
+              var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
+              if (!resp.ok || !resp.body) return;
+              var file = await d2.getFileHandle(name, { create: true });
+              await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
+              var staged = await file.getFile();
+              var head = new DataView(await staged.slice(0, 8).arrayBuffer());
+              if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
+              savedPacks[pack] = shaderPackVersion;
+              packMarks = savedPacks;
+              appendLog('[cozy] staged ' + pack + ' (' + formatBytes(staged.size) + ')');
+            } catch (e) {
+              await d2.removeEntry(name).catch(function() {});
+            }
+          };
+          // The engine checks every entry in these files and skips the ones it cannot use. A map without files
+          // of its own builds its lists as it is played.
+          await Promise.all([
+            stage('shader-pack-' + binName + '-common', 'seed-pack-common.bin', 0x31435352),
+            stage('shader-pack-' + map, 'seed-pack-map.bin', 0x31435352),
+            stage('pipeline-pack-' + map, 'seed-pipelines-' + map + '.bin', 0x31505352),
+          ]);
+        } catch (e) {}
+        bootMark('packs', map);
+      })();
+      shaderSeedEntry = { promise: promise, stop: packStop };
+      return shaderSeedEntry;
+    }
+
+    var matchModulePromise = null;
+    var zmModulesPromise = null;
+    var partsModulePromise = null;
+    var soloPrefetchStop = null;
+    function isSoloZombiesLaunch() {
+      return params.get('mode') === 'zm' && params.get('match') === 'host'
+        && params.get('players') === '1' && params.get('friends') !== '1';
+    }
+    function preloadMatchModules() {
+      if (!params.get('match')) return;
+      if (!matchModulePromise) matchModulePromise = import('./match.mjs');
+      if (params.get('mode') === 'zm' && !zmModulesPromise) {
+        zmModulesPromise = Promise.all([
+          import('./zombies.mjs'),
+          import('/arcade/cozy-match.mjs'),
+          import('/arcade/cozy-after-match.mjs'),
+        ]);
+      }
+      if (isSoloZombiesLaunch() && !partsModulePromise) {
+        partsModulePromise = import('./parts.mjs').catch(function() { return null; });
+      }
+    }
+    function startSoloFilePrefetch() {
+      if (crashed || soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
+      var gameUrl = form.elements.web_game_url.value.trim();
+      var updateUrl = form.elements.web_update_url.value.trim();
+      if (!gameUrl || !isSameOriginFridgeUrl(gameUrl) || (updateUrl && !isSameOriginFridgeUrl(updateUrl))) return;
+      var map = packMap();
+      if (!/^zombie[a-z0-9_]{1,25}$/.test(map)) return;
+      var skipIntro = params.get('skip_intro') === '1';
+      if (!skipIntro && params.get('skip_intro') !== '0') {
+        try {
+          var seen = JSON.parse(localStorage.getItem('cozy-bo1-seen-intros') || '[]');
+          skipIntro = Array.isArray(seen) && seen.indexOf(map) >= 0;
+        } catch (e) {}
+      }
+      soloPrefetchStop = new AbortController();
+      var signal = soloPrefetchStop.signal;
+      (partsModulePromise || import('./parts.mjs').catch(function() { return null; }))
+        .then(function(parts) {
+          if (!parts || !parts.prefetchSoloParts || signal.aborted) return null;
+          return parts.prefetchSoloParts({
+            token: fridgeToken,
+            map: map,
+            skipIntro: skipIntro,
+            gameUrl: gameUrl,
+            updateUrl: updateUrl || gameUrl.replace(/\/game\/?$/, '/update/'),
+          }, signal);
+        })
+        .then(function(res) {
+          if (res && res.fetched > 0) bootMark('prefetch', map + ' fetched=' + res.fetched + '/' + res.total);
+        })
+        .catch(function() {});
+    }
+    function stopSoloFilePrefetch() {
+      if (soloPrefetchStop) {
+        soloPrefetchStop.abort();
+        soloPrefetchStop = null;
+      }
     }
 
     var crashed = false;
@@ -1319,6 +1544,7 @@
     }
     function showStopped(why, canStart) {
       clearTimeout(restartTimer);
+      stopSoloFilePrefetch();
       stopBootSplash();
       setDrawer(false);
       $('match-note').hidden = true;
@@ -1373,13 +1599,72 @@
       else setDrawer(true);
     }
 
+    function waitForFirstFrame() {
+      return new Promise(function(done) {
+        function check() {
+          if (crashed || (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0)) {
+            done();
+            return;
+          }
+          setTimeout(check, 50);
+        }
+        check();
+      });
+    }
+
+    function openDeferredZombiesScore(modulesPromise, game, match, toLobby) {
+      var real = null;
+      modulesPromise.then(function(modules) {
+        real = modules[0].openScore(game, match, {
+          matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
+          createPanel: modules[2].createAfterMatch,
+          room: params.get('room') || '',
+          onLobby: toLobby,
+        });
+        window.addEventListener('pagehide', real.keep);
+      }).catch(function(err) {
+        appendLog('[cozy] results will not be saved: ' + err);
+      });
+      return {
+        check: function() { if (real) real.check(); },
+        leave: function(why) { if (real) real.leave(why); },
+        next: function(seconds) { if (real) real.next(seconds); },
+        wait: function(title, note) { if (real) real.wait(title, note); },
+        close: function() { if (real) real.close(); },
+        hold: function(held) { if (real) real.hold(held); },
+        showing: function() { return real ? real.showing() : false; },
+        pressed: function() { return real ? real.pressed() : false; },
+        waitingToSpawn: function() { return real ? real.waitingToSpawn() : false; },
+      };
+    }
+
+    function pressSkipKey() {
+      if (crashed || document.querySelector('.cozy-after:not([hidden])')) return Promise.resolve();
+      var active = document.activeElement;
+      var tag = active && active.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return Promise.resolve();
+      if (!hud.classList.contains('collapsed')) return Promise.resolve();
+      var jump = controls && controls.get().keys.Space || 'Space';
+      var opts = { key: ' ', code: jump, keyCode: 32, which: 32, bubbles: true, cancelable: true };
+      return new Promise(function(done) {
+        window.dispatchEvent(new KeyboardEvent('keydown', opts));
+        setTimeout(function() {
+          try {
+            window.dispatchEvent(new KeyboardEvent('keyup', opts));
+          } finally {
+            done();
+          }
+        }, 80);
+      });
+    }
+
     async function startMatch() {
-      var matches = await import('./match.mjs');
+      var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
       if (!match) return;
-      while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
-        await new Promise(function(done) { setTimeout(done, 250); });
-      }
+      await waitForFirstFrame();
+      if (crashed) return;
+      bootMark('match-ready', match.map || '');
       var note = $('match-note');
       var noteTimer = 0;
       var running = function() { return !crashed; };
@@ -1398,20 +1683,28 @@
       }
       var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
       if (params.get('mode') === 'zm') {
-        var score;
-        try {
-          var modules = await Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
-          score = modules[0].openScore(Module, match, {
-            matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
-            createPanel: modules[2].createAfterMatch,
-            room: params.get('room') || '',
-            onLobby: toLobby,
-          });
-          window.addEventListener('pagehide', score.keep);
-        } catch (err) {
-          appendLog('[cozy] results will not be saved: ' + err);
+        var modulesPromise = zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
+        var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby);
+        if (match.solo) {
+          modulesPromise.then(function(modules) {
+            var away = modules[0].pauseWhenAway({
+              game: Module,
+              busy: function() { return crashed || score.showing(); },
+              show: function(on) { $('paused').hidden = !on; },
+            });
+            $('paused-on').addEventListener('click', away.back);
+            $('paused-lobby').addEventListener('click', toLobby);
+            setInterval(away.check, 1000);
+          }).catch(function() {});
         }
-        await matches.runMatch(Module, match, { score: score, say: say, running: running });
+        await matches.runMatch(Module, match, {
+          score: score,
+          say: say,
+          running: running,
+          storage: localStorage,
+          pressSkip: pressSkipKey,
+          bootMark: bootMark,
+        });
         return;
       }
       var progress = await matches.openProgress({
@@ -1479,8 +1772,9 @@
       var wasmUrl = fridgeBinBase + binName + '.wasm';
       var sharedDeadline = performance.now() + 90000;
 
-      startBootSplash('fetching & compiling ' + binName + '.{js,wasm}');
+      startBootSplash();
       setStatus('fetching ' + binName + '.js + compiling wasm', 'loading');
+      bootMark('start', binName);
       appendLog('[cozy] loading owner WebGPU build from ' + fridgeBinBase + binName + '.{js,wasm} (parallel streaming compile)');
 
       try {
@@ -1492,58 +1786,25 @@
         // WebGpuShaderCache::Open() verifies checksums and merges/dedupes into shaders.bin via
         // SeedFromBytes (supporting both bo1zm & bo1mp and returning players). The game cannot start
         // before its wasm is ready, so the pack may take that long, plus a few seconds.
-        var after = function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); };
-        var packStop = new AbortController();
-        var seedPromise = (async function() {
-          if (typeof DecompressionStream !== 'function') return;
-          var d2 = null;
-          try {
-            var root = await opfsRoot();
-            var d1 = await root.getDirectoryHandle(shaderCacheDir, { create: true });
-            d2 = await d1.getDirectoryHandle('v1', { create: true });
-            var existingSize = 0;
-            try { existingSize = (await (await d2.getFileHandle('shaders.bin')).getFile()).size; } catch (e) {}
-            var savedPacks = {};
-            try { savedPacks = JSON.parse(localStorage.getItem(shaderPackMarkerKey) || '{}') || {}; } catch (e) {}
-            if (existingSize === 0) {
-              savedPacks = {};
-              try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
-            }
-            var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
-            var stage = async function(pack, name, magic) {
-              var url = fridgeBinBase + pack + '.bin.gz';
-              if (savedPacks[pack] === shaderPackVersion || (fridgeToken && !isSameOriginFridgeUrl(url))) return;
-              try {
-                var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
-                if (!resp.ok || !resp.body) return;
-                var file = await d2.getFileHandle(name, { create: true });
-                await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
-                var staged = await file.getFile();
-                var head = new DataView(await staged.slice(0, 8).arrayBuffer());
-                if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
-                savedPacks[pack] = shaderPackVersion;
-                packMarks = savedPacks;
-                appendLog('[cozy] staged ' + pack + ' (' + formatBytes(staged.size) + ')');
-              } catch (e) {
-                await d2.removeEntry(name).catch(function() {});
-              }
-            };
-            // The engine checks every entry in these files and skips the ones it cannot use. A map without files
-            // of its own builds its lists as it is played.
-            var map = packMap();
-            await Promise.all([
-              stage('shader-pack-' + binName + '-common', 'seed-pack-common.bin', 0x31435352),
-              stage('shader-pack-' + map, 'seed-pack-map.bin', 0x31435352),
-              stage('pipeline-pack-' + map, 'seed-pipelines-' + map + '.bin', 0x31505352),
-            ]);
-          } catch (e) {}
-        })();
+        var packTimers = [];
+        var after = function(ms) {
+          return new Promise(function(resolve) {
+            packTimers.push(setTimeout(resolve, ms));
+          });
+        };
+        var clearPackTimers = function() {
+          while (packTimers.length) clearTimeout(packTimers.pop());
+        };
+        var seed = startShaderPackSeed(binName, fridgeBinBase);
+        var packStop = seed.stop;
+        var seedPromise = seed.promise;
         // Overlap WebAssembly.compileStreaming of bo1zm.wasm with bo1zm.js fetch & parse.
         var wasmModPromise = startWasmPrecompile(wasmUrl, binName + '.wasm', sharedDeadline);
         var packTime = Promise.all([after(10000), wasmModPromise.catch(function() {}).then(function() { return after(5000); })])
           .then(function() { packStop.abort(); return after(2000); });
-        var jsResp = await fetchFridgeAsset(jsUrl, binName + '.js', sharedDeadline);
-        var jsText = await jsResp.text();
+        var jsText = await startJsPreload(jsUrl, binName + '.js', sharedDeadline);
+        // The shaders come first: the game waits for them, but not for the map.
+        seedPromise.then(function() { if (started) startSoloFilePrefetch(); });
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
         var jsBlobUrl = URL.createObjectURL(jsBlob);
 
@@ -1568,7 +1829,7 @@
           print: function(text) { appendLog(text); console.log(text); checkForCrash(text); },
           printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); checkForCrash(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
-          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
+          onRuntimeInitialized: function() { bootMark('runtime', binName); setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
           onExit: function(code) {
             setStatus('exited (' + code + ')', code ? 'error' : 'idle');
             if (code) afterCrash('The game stopped with an error.');
@@ -1594,7 +1855,14 @@
           setStatus('script error', 'error');
           resetStartState();
         };
-        await Promise.race([seedPromise, packTime]);
+        try {
+          await Promise.race([seedPromise, packTime]);
+        } finally {
+          clearPackTimers();
+        }
+        // Without these the game would run with no map to start, or no saved result.
+        await Promise.all([matchModulePromise, zmModulesPromise]);
+        bootMark('script', binName);
         document.body.appendChild(script);
         setDrawer(false);
         Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });
@@ -1610,10 +1878,17 @@
     form.addEventListener('submit', function(event) { event.preventDefault(); start(); });
     if (fromLobby) {
       setDrawer(false);
-      startWasmPrecompile(deriveFridgeBinBase() + targetBinName() + '.wasm', targetBinName() + '.wasm').catch(function() {});
+      var initBin = targetBinName();
+      var initBase = deriveFridgeBinBase();
+      startWasmPrecompile(initBase + initBin + '.wasm', initBin + '.wasm').catch(function() {});
+      startJsPreload(initBase + initBin + '.js', initBin + '.js').catch(function() {});
+      if (haveGame()) startShaderPackSeed(initBin, initBase).promise.catch(function() {});
+      preloadMatchModules();
     }
-    var storageCheck = refreshStorage().catch(function() { return opfsGame; });
+    var useQuickStorage = params.get('autostart') === '1' && !!form.elements.web_game_url.value.trim() && !!fridgeToken;
+    var storageCheck = (useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()).catch(function() { return opfsGame; });
     Promise.all([gpuCheck, storageCheck]).then(function() {
+      bootMark('ready');
       if (!blockers.length) setStatus('ready', 'idle');
       if (fromLobby && blockers.length) showStopped('This browser cannot run Black Ops. Try Chrome or Edge on a computer.', false);
       else if (fromLobby && haveGame()) start();
