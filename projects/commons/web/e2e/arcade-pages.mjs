@@ -77,6 +77,8 @@ function pages(apiOrigin) {
 
 async function openChrome() {
   const profile = await mkdtemp(join(tmpdir(), 'arcade-pages-'));
+  // Avoids a failed Windows sign-in for each fresh test profile.
+  if (process.platform === 'win32') await writeFile(join(profile, 'Local State'), '{"password_manager":{"os_password_blank":false,"os_password_last_changed":"15000000000000000"}}');
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-features=BackForwardCache,SpareRendererForSitePerProcess', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
   const address = await new Promise((resolve, reject) => {
     let log = '';

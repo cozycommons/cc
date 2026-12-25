@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
-import { findCatalogLibrary } from "./roadmapModel";
+import { courseModels } from "./courseProgress";
+import { findCatalogLibrary, type CatalogLesson } from "./roadmapModel";
 import { asCourse, courseModel, roadLayout, roadRows, structure } from "./original/courses";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearScreening } from "./screening";
@@ -926,7 +927,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-2",
               title: "Four Tones Overview",
-              notes: ["Tone one stays high.", "  "],
+              notes: ["Tone one stays high: 媽媽喝湯，貓也喝湯。", "  "],
               order: 2,
               week: 1,
               sourceModule: "Chapter 2: Tones",
@@ -937,6 +938,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-3",
               title: "Initials & Finals",
+              notes: ["爸爸怕胖，媽媽很忙。"],
               order: 3,
               week: 1,
               sourceModule: "Chapter 3: Initials",
@@ -1199,7 +1201,7 @@ describe("Sprout frontend", () => {
     expect(container.querySelector(".rl-card strong")?.textContent).toBe("Four Tones Overview");
     await act(async () => container.querySelector<HTMLElement>(".rl-card")?.click());
     expect(container.querySelector('[data-testid="sprout-lesson-notes"]')?.textContent).toBe(
-      "NOTESTone one stays high.",
+      "NOTESTone one stays high: 媽媽喝湯，貓也喝湯。",
     );
     expect(container.querySelector('[data-testid="sprout-studio-video"]')).toBeNull();
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -1209,32 +1211,30 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("mindset and setup chapters wait at the end and are never offered first", () => {
+  test("courses keep only lessons that teach the language", () => {
     const video = { id: "v", mediaId: "m", title: "v", seconds: 60, bytes: 1, fridgePath: "videos/m.mp4", thumbPath: "" };
-    const lesson = (id: string, order: number, week: number, sourceModule: string, videos = [video]) => ({
-      id, title: id, order, week, sourceModule, available: true, videos,
-    });
-    const course = asCourse({
-      id: "c", rank: 0, title: "Sample Course", fridgeLabel: "sprout-sample",
-      lessons: [
-        lesson("pep-talk", 1, 0, "Chapter 1: Mindset"),
-        lesson("keyboard", 2, 0, "Chapter 2: Tools"),
-        lesson("letter", 3, 0, "Chapter 3: Head Start", []),
-        lesson("starting-point", 4, 0, "Chapter 3: Head Start"),
-        lesson("pronouns", 5, 1, "Lesson 1: Pronouns", []),
-      ],
-    });
-    const next = (done: string[], touched: [string, string][] = []) =>
-      courseModel(course, { done: new Set(done), touchedAt: new Map(touched) }).next?.id;
+    const pdf = { id: "p", title: "Word list", bytes: 1, fridgePath: "pdfs/p.pdf" };
+    const lesson = (title: string, extra: Partial<CatalogLesson> = {}): CatalogLesson => ({ id: title, title, order: 0, videos: [], ...extra });
+    const kept = (...lessons: CatalogLesson[]) =>
+      courseModels(
+        { version: 1, courses: [{ id: "c", rank: 0, title: "Sample", fridgeLabel: "sprout-sample", lessons }] },
+        new Set(), new Map(),
+      )[0].stops.flatMap((stop) => stop.lessons.map(({ title }) => title));
 
-    const { groups } = structure(course);
-    expect(groups.map((group) => group.label)).toEqual(["Day 1–3", "Week 1", "Extras"]);
-    expect(groups.at(-1)?.stops.map((stop) => stop.title)).toEqual(["Chapter 1: Mindset", "Chapter 2: Tools", "Welcome notes"]);
-    expect(next([])).toBe("starting-point");
-    expect(next([], [["pep-talk", "2026-12-25T09:00:00Z"]])).toBe("starting-point");
-    expect(next(["starting-point"], [["starting-point", "2026-12-25T08:00:00Z"], ["pep-talk", "2026-12-25T09:00:00Z"]])).toBe("pronouns");
-    expect(next(["pronouns"], [["pronouns", "2026-12-25T08:00:00Z"]])).toBe("starting-point");
-    expect(next(["starting-point", "pronouns"])).toBe("pep-talk");
+    expect(kept(
+      lesson("Pep talk", { sourceModule: "Chapter 1: Mindset", videos: [video] }),
+      lesson("Phone keyboard", { sourceModule: "Chapter 2: Tools", videos: [video] }),
+      lesson("How to Practice Speaking", { videos: [video] }),
+      lesson("Congrats on finishing!", { videos: [video] }),
+      lesson("Challenge 1"),
+      lesson("Rate this course", { notes: ["Tell your friends. 加油"] }),
+    )).toEqual([]);
+    const real = [
+      lesson("How to Use This and That", { videos: [video] }),
+      lesson("Lesson 1 Vocabulary List", { pdfs: [pdf] }),
+      lesson("Sentence cards", { notes: ["我想飲水。", "我想食飯。"] }),
+    ];
+    expect(kept(...real)).toEqual(real.map(({ title }) => title));
   });
 
   test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
