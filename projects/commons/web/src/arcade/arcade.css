@@ -1016,3 +1016,7 @@
   .home-continue-card{grid-template-columns:84px minmax(0,1fr) auto;gap:10px}
   .home .home-search-wrap{flex-basis:100%}
 }
+@media(pointer:coarse){
+  .arcade .home .home-search-clear{width:44px;height:44px;min-height:44px;right:0}
+  .arcade .controls-reset-btn,.arcade .controls-confirm button,.arcade .arcade-bind-row button{min-height:44px}
+}

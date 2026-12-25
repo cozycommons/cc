@@ -13,7 +13,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
 }));
 
-import ArcadeSaves, {formatBytes, relativeWhen} from './ArcadeSaves.jsx';
+import ArcadeSaves, {formatBytes, inlineRelative, relativeWhen} from './ArcadeSaves.jsx';
 
 // jsdom has no Blob.arrayBuffer.
 File.prototype.arrayBuffer ??= function read() {
@@ -59,6 +59,19 @@ function open() {
     }
     if (path === '/games/7/saves?before=1') return Response.json({saves: [save(0, {info: {blank: true}, created_at: '2026-12-01T18:00:00+00:00'})], more: false});
     if (path === '/games/7/saves' && method === 'GET') return Response.json({saves, more: true});
+    if (path === '/games' && method === 'POST') {
+      const {name} = JSON.parse(body);
+      const id = 20;
+      const platform = name.endsWith('.nds') ? 'Nintendo DS' : 'Game Boy Advance';
+      vault = {...vault, games: [...vault.games, {id, name: name.replace(/\.[^.]*$/, ''), platform, cartridge_code: 'HB01',
+        available: true, uploaded: true, saved_at: null, play_ms: 0, held: 0}]};
+      return Response.json({id}, {status: 201});
+    }
+    if (path.endsWith('/saves/carry-over') && method === 'POST') {
+      const targetId = Number(path.split('/')[2]);
+      vault = {...vault, games: vault.games.map(item => (item.id === targetId ? {...item, saved_at: '2026-12-24T18:00:00+00:00'} : item))};
+      return Response.json({id: 99, current: true, copied: true});
+    }
     return Response.json({ok: true, current: true});
   }));
   return render(<MemoryRouter initialEntries={['/arcade/saves']}><ArcadeSaves /></MemoryRouter>);
@@ -177,13 +190,17 @@ describe('Your saves', () => {
     expect(rows()[1].getByText('Current')).toBeTruthy();
     expect(rows()[1].queryByRole('button', {name: /^Use/})).toBeNull();
 
-    // First click opens inline confirmation guard (data-agent-confirm) without overwriting
+    // First click opens inline confirmation; data-agent-confirm sits only on the confirm button (#3)
     fireEvent.click(rows()[2].getByRole('button', {name: /^Use/}));
     expect(sent).toEqual([]);
-    const guard = rows()[2].getByText('Use this save instead? Your current save stays in the list.').closest('[data-agent-confirm]');
-    expect(guard).toBeTruthy();
-    fireEvent.click(rows()[2].getByRole('button', {name: 'Cancel'}));
+    const confirmUse = rows()[2].getByRole('button', {name: /^Confirm using/});
+    const cancelUse = rows()[2].getByRole('button', {name: 'Cancel'});
+    expect(confirmUse.getAttribute('data-agent-confirm')).toBeTruthy();
+    expect(cancelUse.closest('[data-agent-confirm]')).toBeNull();
+    expect(document.activeElement).toBe(cancelUse);
+    fireEvent.click(cancelUse);
     expect(sent).toEqual([]);
+    expect(document.activeElement).toBe(rows()[2].getByRole('button', {name: /^Use/}));
 
     // Confirming switches to the selected save
     fireEvent.click(rows()[2].getByRole('button', {name: /^Use/}));
@@ -224,12 +241,23 @@ describe('Your saves', () => {
   it('filters saved games by search text and platform, and formats bytes and relative times', async () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(131072)).toBe('128 KB');
+    expect(formatBytes(1048500)).toBe('1 MB');
     expect(formatBytes(1572864)).toBe('1.5 MB');
-    const now = Date.parse('2026-12-25T18:00:00Z');
-    expect(relativeWhen('2026-12-25T17:59:30Z', now)).toBe('Just now');
-    expect(relativeWhen('2026-12-25T15:00:00Z', now)).toBe('3 hours ago');
-    expect(relativeWhen('2026-12-24T12:00:00Z', now)).toBe('Yesterday');
-    expect(relativeWhen('2026-12-20T18:00:00Z', now)).toBe('5 days ago');
+    const now = new Date(2026, 11, 25, 9, 0, 0).getTime();
+    expect(relativeWhen(new Date(2026, 11, 25, 8, 59, 30).toISOString(), now)).toBe('Just now');
+    expect(relativeWhen(new Date(2026, 11, 25, 6, 0, 0).toISOString(), now)).toBe('3 hours ago');
+    expect(relativeWhen(new Date(2026, 11, 24, 22, 0, 0).toISOString(), now)).toBe('Yesterday');
+    // #17: 34 hours ago across two local calendar days must NOT say "Yesterday"
+    expect(relativeWhen(new Date(2026, 11, 23, 23, 0, 0).toISOString(), now)).toBe('2 days ago');
+    expect(relativeWhen(new Date(2026, 11, 20, 9, 0, 0).toISOString(), now)).toBe('5 days ago');
+    // #17: Prior-year save 60-299 days old keeps its year, and inlineRelative keeps month capitalized
+    const marchNow = new Date(2026, 2, 15, 12, 0, 0).getTime();
+    const priorDec = relativeWhen(new Date(2025, 11, 20, 12, 0, 0).toISOString(), marchNow);
+    expect(priorDec).toMatch(/2025/);
+    expect(inlineRelative(new Date(2025, 11, 20, 12, 0, 0).toISOString(), marchNow)).toBe(priorDec);
+    // #17: Future timestamp (>60s clock skew) is not masked as "Just now"
+    expect(relativeWhen(new Date(2026, 11, 27, 12, 0, 0).toISOString(), now)).not.toBe('Just now');
+    expect(relativeWhen('not-a-date', now)).toBe('');
 
     vault = {
       ...vault,
@@ -283,7 +311,9 @@ describe('Your saves', () => {
   it('shows a new password once and removes a device after asking', async () => {
     open();
     fireEvent.change(await screen.findByLabelText('Device name'), {target: {value: ' iPhone '}});
-    fireEvent.click(screen.getByRole('button', {name: 'Add device'}));
+    const addDeviceBtn = screen.getByRole('button', {name: 'Add device'});
+    expect(addDeviceBtn.getAttribute('data-agent-confirm')).toBeTruthy();
+    fireEvent.click(addDeviceBtn);
     const password = await screen.findByText('cozysave_secret');
     expect(password.hasAttribute('data-agent-secret')).toBe(true);
     expect(screen.getByText('https://api.example.test/arcade/vault/romm')).toBeTruthy();
@@ -295,6 +325,40 @@ describe('Your saves', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Remove iPhone'}));
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/devices/d-1', undefined]));
     await waitFor(() => expect(screen.queryByText(/Not used yet/)).toBeNull());
+  });
+
+  it('suggests continuing from the likely earlier version right after adding a new game', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 8, name: 'Space Maze', platform: 'Game Boy Advance', cartridge_code: 'SP01', available: true, uploaded: true,
+        saved_at: '2026-12-23T18:00:00+00:00', play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['GBA'], 'Patch Quest v4.2.gba')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
+    expect(screen.getByText(/A save from an older version usually works, but check the hack's notes/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7}']));
+    expect(await screen.findByText('Copied the current save from Patch Quest v4.1. Your devices load it next.')).toBeTruthy();
+  });
+
+  it('offers carry-over on a game with no save and inside Show saves', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 9, name: 'Patch Quest v4.2', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: null, play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.2 from another game's save"}));
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
+    expect(screen.getByText(/Patch Quest v4.1's current save stays in its history/)).toBeTruthy();
   });
 
   it('says what went wrong and tries again', async () => {

@@ -91,10 +91,40 @@ export default function Controls({game, actions, binding, onChange}) {
   const [confirmingClear, setConfirmingClear] = useState(false);
   const latest = useRef(binding);
   latest.current = binding;
+  const clearTriggerRef = useRef(null);
+  const clearCancelRef = useRef(null);
+  const statusRef = useRef(null);
+  const restoreClearFocus = useRef(false);
   const gameKeys = Object.fromEntries(actions.filter(action => action.game_key).map(action => [action.game_key, action]));
   const extras = Object.fromEntries(actions.filter(action => binding.keys[action.id]).map(action => [binding.keys[action.id], action]));
   const hasCustom = Object.keys(binding.keys).length > 0 || actions.some(action => binding.pad[action.id] != null);
   const showClearConfirm = confirmingClear && hasCustom;
+
+  useEffect(() => {
+    if (!hasCustom && confirmingClear) setConfirmingClear(false);
+  }, [hasCustom, confirmingClear]);
+
+  useEffect(() => {
+    if (showClearConfirm) {
+      clearCancelRef.current?.focus();
+    } else if (restoreClearFocus.current) {
+      restoreClearFocus.current = false;
+      clearTriggerRef.current?.focus();
+    }
+  }, [showClearConfirm]);
+
+  useEffect(() => {
+    if (!showClearConfirm) return;
+    const onKeyDown = event => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      restoreClearFocus.current = true;
+      setConfirmingClear(false);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [showClearConfirm]);
 
   useEffect(() => {
     const syncPads = () => setPadCount(connectedGamepadCount());
@@ -108,6 +138,7 @@ export default function Controls({game, actions, binding, onChange}) {
   }, []);
 
   function bind(kind, action, value) {
+    setConfirmingClear(false);
     const current = {...latest.current[kind]};
     for (const [other, bound] of Object.entries(current)) if (bound === value) delete current[other];
     if (value == null) delete current[action]; else current[action] = value;
@@ -163,6 +194,7 @@ export default function Controls({game, actions, binding, onChange}) {
   }, [listening]);
 
   const start = (action, kind) => {
+    setConfirmingClear(false);
     setNote('');
     setListening(listening?.action === action && listening.kind === kind ? null : {action, kind});
   };
@@ -170,13 +202,14 @@ export default function Controls({game, actions, binding, onChange}) {
   return <section className="arcade-controls" aria-label="Controls">
     <div className="arcade-presets" role="group" aria-label="Keyboard presets">
       {Object.entries(presets).map(([name, value]) => <button type="button" key={name} aria-pressed={name === preset} onClick={() => {
+        setConfirmingClear(false);
         const collision = Object.keys(value.keys).find(action => gameKeys[value.keys[action]] && gameKeys[value.keys[action]].id !== action);
         if (collision) return setNote(keyLabel(value.keys[collision]) + " is already one of the game's controls.");
         setListening(null); setNote('');
         onChange({...binding, keys: Object.fromEntries(Object.entries(value.keys).filter(([, code]) => !gameKeys[code]))});
       }}>{value.label}</button>)}
     </div>
-    <div className="controls-legend-bar" aria-label="Keyboard and gamepad legend">
+    <div className="controls-legend-bar" role="group" aria-label="Keyboard and gamepad legend">
       <div className="controls-legend-items">
         <span className="controls-legend-item"><span className="controls-swatch controls-swatch--game" aria-hidden="true" />Game default</span>
         <span className="controls-legend-item"><span className="controls-swatch controls-swatch--extra" aria-hidden="true" />Extra key</span>
@@ -192,11 +225,12 @@ export default function Controls({game, actions, binding, onChange}) {
         {row.map(code => {
           const defaultOwner = gameKeys[code];
           const extraOwner = extras[code];
-          const owner = defaultOwner || extraOwner;
+          const owner = extraOwner || defaultOwner;
           const boundKind = extraOwner ? 'extra' : defaultOwner ? 'game' : undefined;
-          const title = owner ? `${owner.name} (${extraOwner ? 'Extra key' : 'Game default'})` : undefined;
+          const kindText = extraOwner ? 'Extra key' : 'Game default';
+          const title = owner ? `${owner.name} (${kindText})` : undefined;
           return listening?.kind === 'keys' ? <button type="button" key={code} data-code={code}
-            data-bound={boundKind} aria-label={code + (owner ? ', ' + owner.name : '')}
+            data-bound={boundKind} aria-label={keyLabel(code) + (owner ? `, ${owner.name} (${kindText})` : '')}
             title={title}
             onClick={() => pickKey(listening.action, code)}>{keyLabel(code)}</button>
             : <kbd key={code} data-code={code} data-bound={boundKind}
@@ -220,20 +254,24 @@ export default function Controls({game, actions, binding, onChange}) {
       </div>)}
     </div>
     <div className="controls-foot">
-      <p role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
+      <p ref={statusRef} tabIndex={-1} role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
       {hasCustom && (showClearConfirm ? (
-        <div className="controls-confirm" data-agent-confirm>
+        <div className="controls-confirm">
           <span>Clear all extra keys and gamepad buttons for this game?</span>
-          <button type="button" className="controls-confirm-danger" onClick={() => {
+          <button type="button" className="controls-confirm-danger" data-agent-confirm="Clear all extra keys and gamepad buttons for this game" onClick={() => {
             setListening(null);
             setConfirmingClear(false);
             setNote('Extra bindings cleared.');
             onChange({...binding, keys: {}, pad: {}});
+            statusRef.current?.focus();
           }}>Clear bindings</button>
-          <button type="button" onClick={() => setConfirmingClear(false)}>Cancel</button>
+          <button ref={clearCancelRef} type="button" onClick={() => {
+            restoreClearFocus.current = true;
+            setConfirmingClear(false);
+          }}>Cancel</button>
         </div>
       ) : (
-        <button type="button" className="controls-reset-btn" onClick={() => {
+        <button ref={clearTriggerRef} type="button" className="controls-reset-btn" onClick={() => {
           setListening(null);
           setConfirmingClear(true);
         }}>

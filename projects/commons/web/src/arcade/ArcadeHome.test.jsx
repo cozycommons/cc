@@ -3,6 +3,9 @@ import {MemoryRouter, useLocation} from 'react-router-dom';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+const registerPageAgentSpy = vi.fn(() => () => {});
+vi.mock('@/components/ui/agent', () => ({registerPageAgent: (...args) => registerPageAgentSpy(...args)}));
+
 import ArcadeHome from './ArcadeHome.jsx';
 import SeriesPage from './SeriesPage.jsx';
 import {SERIES, rstrisHubFor} from './games.js';
@@ -228,22 +231,58 @@ describe('Arcade home', () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it('marks the latest game in Continue playing and supports arrow-key navigation across cards', () => {
+  it('marks the latest game in Continue playing, avoids duplicate registerPageAgent, guards / in overlays, and handles grid keys cleanly', () => {
+    registerPageAgentSpy.mockClear();
     rememberGame('armor-mayhem');
     rememberGame('halo-ce');
     open();
+    // #4: Arcade.jsx owns registerPageAgent(); ArcadeHome must not call it again.
+    expect(registerPageAgentSpy).not.toHaveBeenCalled();
+
     const continueRegion = within(screen.getByRole('region', {name: 'Continue playing'}));
     expect(continueRegion.getByText('Last played')).toBeTruthy();
 
+    // #8: "/" must not steal focus when a drawer, dialog, or menu is open.
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    const drawer = document.createElement('aside');
+    drawer.className = 'arcade-drawer';
+    const drawerBtn = document.createElement('button');
+    drawer.appendChild(drawerBtn);
+    document.body.appendChild(drawer);
+    try {
+      drawerBtn.focus();
+      fireEvent.keyDown(drawerBtn, {key: '/'});
+      expect(document.activeElement).toBe(drawerBtn);
+      expect(document.activeElement).not.toBe(search);
+    } finally {
+      drawer.remove();
+    }
+
+    // #9: grid keys ignore modifiers, do not move sideways at vertical edges, and leave Home/End alone.
     const playNowLinks = within(screen.getByRole('region', {name: 'Play now'}))
       .getAllByRole('listitem')
       .map(item => item.querySelector('.home-card-link'));
-    playNowLinks[0].focus();
+    playNowLinks[1].focus();
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft', altKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowRight', ctrlKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowUp'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowDown'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const homeEvent = new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(homeEvent);
+    expect(homeEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const endEvent = new KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(endEvent);
+    expect(endEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+
     fireEvent.keyDown(playNowLinks[0], {key: 'ArrowRight'});
     expect(document.activeElement).toBe(playNowLinks[1]);
-    fireEvent.keyDown(playNowLinks[1], {key: 'End'});
-    expect(document.activeElement).toBe(playNowLinks.at(-1));
-    fireEvent.keyDown(playNowLinks.at(-1), {key: 'Home'});
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft'});
     expect(document.activeElement).toBe(playNowLinks[0]);
   });
 });

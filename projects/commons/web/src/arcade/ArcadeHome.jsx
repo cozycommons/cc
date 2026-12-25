@@ -3,7 +3,6 @@ import {Link, useSearchParams} from 'react-router-dom';
 import {Search, X} from 'lucide-react';
 import {Input} from '@/components/ui/input';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
-import {registerPageAgent} from '@/components/ui/agent';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import HomeProfile from './HomeProfile';
@@ -25,7 +24,14 @@ const MAX_CONTINUE = 2;
 function isEditableElement(target) {
   if (!target || typeof target !== 'object') return false;
   const tag = String(target.tagName || '').toUpperCase();
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable)) return true;
+  const role = String(target.getAttribute?.('role') || '').toLowerCase();
+  return role === 'textbox' || role === 'combobox' || role === 'searchbox';
+}
+
+function hasOpenOverlay(target) {
+  if (target?.closest?.('.arcade-drawer, [role="dialog"], [role="menu"]')) return true;
+  return Boolean(document.querySelector('.arcade-drawer, [role="dialog"], [role="menu"]'));
 }
 
 function gridColumnCount(list, items) {
@@ -140,12 +146,11 @@ export default function ArcadeHome({
   const signedIn = ready && !guest;
   const rooms = useLiveRooms(request, signedIn);
 
-  useEffect(() => registerPageAgent(), []);
-
   useEffect(() => {
     const onKeyDown = event => {
+      if (event.defaultPrevented) return;
       if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (isEditableElement(event.target)) return;
+      if (isEditableElement(event.target) || hasOpenOverlay(event.target)) return;
       if (!searchInputRef.current) return;
       event.preventDefault();
       searchInputRef.current.focus();
@@ -194,7 +199,8 @@ export default function ArcadeHome({
   }, [text]);
 
   const onGridKeyDown = useCallback(event => {
-    const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'];
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'];
     if (!keys.includes(event.key)) return;
     if (!event.target?.matches?.('.home-card-link')) return;
     const list = event.currentTarget;
@@ -205,10 +211,8 @@ export default function ArcadeHome({
     let nextIndex = index;
     if (event.key === 'ArrowRight') nextIndex = Math.min(links.length - 1, index + 1);
     else if (event.key === 'ArrowLeft') nextIndex = Math.max(0, index - 1);
-    else if (event.key === 'ArrowDown') nextIndex = Math.min(links.length - 1, index + cols);
-    else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - cols);
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = links.length - 1;
+    else if (event.key === 'ArrowDown' && index + cols < links.length) nextIndex = index + cols;
+    else if (event.key === 'ArrowUp' && index - cols >= 0) nextIndex = index - cols;
     if (nextIndex !== index) {
       event.preventDefault();
       links[nextIndex].focus();

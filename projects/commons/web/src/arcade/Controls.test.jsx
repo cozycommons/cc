@@ -36,7 +36,7 @@ it('shows conflicts without moving a binding and lets the player choose a free k
   expect(latest.keys).toEqual({left: 'KeyJ', right: 'KeyL'});
   expect(screen.getByRole('status')).toHaveTextContent('J is bound to Move left.');
   fireEvent.click(screen.getByRole('button', {name: 'Extra key for Move right'}));
-  fireEvent.click(screen.getByRole('button', {name: 'KeyD'}));
+  fireEvent.click(screen.getByRole('button', {name: 'D'}));
   expect(latest.keys).toEqual({left: 'KeyJ', right: 'KeyD'});
 });
 
@@ -107,16 +107,35 @@ it('distinguishes game defaults from extra keys, shows controller status, and co
   expect(document.querySelector('[data-code="KeyJ"]')).toHaveAttribute('data-bound', 'extra');
   expect(screen.queryByLabelText('Gamepad summary')).toBeNull();
 
-  // First click opens inline confirmation guard (data-agent-confirm) without clearing bindings
+  // First click opens inline confirmation; data-agent-confirm sits only on the confirm button
   fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
   expect(latest).toEqual({keys: {left: 'KeyJ'}, pad: {right: 15}});
-  const guard = screen.getByText('Clear all extra keys and gamepad buttons for this game?').closest('[data-agent-confirm]');
-  expect(guard).toBeTruthy();
+  const confirmBtn = screen.getByRole('button', {name: 'Clear bindings'});
+  const cancelBtn = screen.getByRole('button', {name: 'Cancel'});
+  expect(confirmBtn.getAttribute('data-agent-confirm')).toBeTruthy();
+  expect(cancelBtn.closest('[data-agent-confirm]')).toBeNull();
+  expect(document.activeElement).toBe(cancelBtn);
 
-  fireEvent.click(within(guard).getByRole('button', {name: 'Cancel'}));
-  expect(latest).toEqual({keys: {left: 'KeyJ'}, pad: {right: 15}});
-  expect(screen.getByRole('button', {name: 'Clear extra keys and buttons'})).toBeVisible();
+  // #12: Escape dismisses only the confirmation bar without bubbling to a parent drawer
+  const drawerEsc = vi.fn();
+  window.addEventListener('keydown', drawerEsc);
+  try {
+    fireEvent.keyDown(window, {key: 'Escape'});
+  } finally {
+    window.removeEventListener('keydown', drawerEsc);
+  }
+  expect(drawerEsc).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
 
+  // #12: Stale confirmingClear does not self-reopen after choosing Game defaults and rebinding
+  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Game defaults'}));
+  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'WASD'}));
+  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
+
+  // Confirming clears all extra bindings
   fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
   fireEvent.click(screen.getByRole('button', {name: 'Clear bindings'}));
   expect(latest).toEqual({keys: {}, pad: {}});
