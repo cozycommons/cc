@@ -1160,6 +1160,7 @@
       var line = '[cozy-boot] +' + ms + 'ms ' + stage + (detail ? ' ' + detail : '');
       appendLog(line);
       console.log(line);
+      if (stage === 'in-game') stopSoloFilePrefetch();
     }
     var perfErrors = [];
     function recordPerfError(msg) {
@@ -1378,6 +1379,12 @@
 
     var matchModulePromise = null;
     var zmModulesPromise = null;
+    var partsModulePromise = null;
+    var soloPrefetchStop = null;
+    function isSoloZombiesLaunch() {
+      return params.get('mode') === 'zm' && params.get('match') === 'host'
+        && params.get('players') === '1' && params.get('friends') !== '1';
+    }
     function preloadMatchModules() {
       if (!params.get('match')) return;
       if (!matchModulePromise) matchModulePromise = import('./match.mjs');
@@ -1387,6 +1394,47 @@
           import('/arcade/cozy-match.mjs'),
           import('/arcade/cozy-after-match.mjs'),
         ]);
+      }
+      if (isSoloZombiesLaunch() && !partsModulePromise) {
+        partsModulePromise = import('./parts.mjs').catch(function() { return null; });
+      }
+    }
+    function startSoloFilePrefetch() {
+      if (soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
+      var gameUrl = form.elements.web_game_url.value.trim();
+      var updateUrl = form.elements.web_update_url.value.trim();
+      if (!gameUrl || !isSameOriginFridgeUrl(gameUrl) || (updateUrl && !isSameOriginFridgeUrl(updateUrl))) return;
+      var map = packMap();
+      if (!/^zombie[a-z0-9_]{1,25}$/.test(map)) return;
+      var skipIntro = params.get('skip_intro') === '1';
+      if (!skipIntro && params.get('skip_intro') !== '0') {
+        try {
+          var seen = JSON.parse(localStorage.getItem('cozy-bo1-seen-intros') || '[]');
+          skipIntro = Array.isArray(seen) && seen.indexOf(map) >= 0;
+        } catch (e) {}
+      }
+      soloPrefetchStop = new AbortController();
+      var signal = soloPrefetchStop.signal;
+      (partsModulePromise || import('./parts.mjs').catch(function() { return null; }))
+        .then(function(parts) {
+          if (!parts || !parts.prefetchSoloParts || signal.aborted) return null;
+          return parts.prefetchSoloParts({
+            token: fridgeToken,
+            map: map,
+            skipIntro: skipIntro,
+            gameUrl: gameUrl,
+            updateUrl: updateUrl || gameUrl.replace(/\/game\/?$/, '/update/'),
+          }, signal);
+        })
+        .then(function(res) {
+          if (res && res.fetched > 0) bootMark('prefetch', map + ' fetched=' + res.fetched + '/' + res.total);
+        })
+        .catch(function() {});
+    }
+    function stopSoloFilePrefetch() {
+      if (soloPrefetchStop) {
+        soloPrefetchStop.abort();
+        soloPrefetchStop = null;
       }
     }
 
@@ -1611,6 +1659,7 @@
         var packTime = Promise.all([after(10000), wasmModPromise.catch(function() {}).then(function() { return after(5000); })])
           .then(function() { packStop.abort(); return after(2000); });
         var jsText = await startJsPreload(jsUrl, binName + '.js', sharedDeadline);
+        startSoloFilePrefetch();
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
         var jsBlobUrl = URL.createObjectURL(jsBlob);
 
@@ -1636,8 +1685,8 @@
           printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
           onRuntimeInitialized: function() { bootMark('runtime', binName); setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
-          onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
-          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
+          onExit: function(code) { stopSoloFilePrefetch(); stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
+          onAbort: function(what) { stopSoloFilePrefetch(); recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
         };
 
         setStatus('starting ' + binName, 'loading');

@@ -67,13 +67,18 @@ INDEX_MEMBER_PATH = "bo1-fridge-index.json"
 MAX_WARM_CHUNKS = 160
 ZOMBIES_BOOT_CHUNKS: dict[str, tuple[int, ...] | None] = {
     "images_low.pak": None,
-    "frontend.ff": None,
-    "treyarch.bik": None,
-    "snd.all.pak": (0, 2, 18, 19, 76),
-    "snd.english.pak": (0, 44),
     "snd_dev.all.pak": None,
     "snd_dev.english.pak": None,
+    "snd.all.pak": (0, 2, 18, 19, 76),
+    "snd.english.pak": (0, 44),
     "images.pak": (0, 17),
+    "treyarch.bik": None,
+    "frontend.ff": None,
+}
+SND_CHUNKS_READ_BY_MAP: dict[str, dict[str, tuple[int, ...]]] = {
+    "zombie_theater": {"snd.english.pak": (0, 44), "snd.all.pak": (0, 2, 18, 19, 76)},
+    "zombie_pentagon": {"snd.english.pak": (0, 34), "snd.all.pak": (0, 7, 76)},
+    "zombietron": {"snd.english.pak": (0,), "snd.all.pak": (0, 2, 75)},
 }
 IMAGE_CHUNKS_READ_BY_MAP: dict[str, tuple[int, ...]] = {
     "zombie_theater": (
@@ -81,6 +86,22 @@ IMAGE_CHUNKS_READ_BY_MAP: dict[str, tuple[int, ...]] = {
         226, 190, 112, 172, 132, 275, 93, 191, 274, 111, 32, 85, 115, 83, 193, 122, 134, 149, 139,
         140, 202, 107, 203, 131, 108, 146, 84, 250, 154, 90, 192, 189, 81, 128, 169, 86, 69, 29,
         201, 120, 246, 96, 245, 206, 105, 30, 260, 156,
+    ),
+    "zombie_pentagon": (
+        0, 5, 17, 25, 26, 27, 28, 29, 30, 31, 32, 61, 64, 65, 66, 68, 69, 70, 71, 79, 82, 83, 87,
+        88, 90, 93, 94, 96, 97, 105, 106, 108, 111, 112, 113, 114, 115, 117, 119, 120, 122, 123,
+        124, 128, 129, 130, 131, 132, 133, 134, 135, 138, 139, 140, 144, 146, 147, 149, 150, 155,
+        157, 158, 159, 160, 161, 162, 163, 164, 167, 168, 169, 170, 172, 173, 180, 183, 185, 187,
+        190, 194, 198, 199, 203, 205, 206, 209, 210, 211, 215, 222, 223, 224, 225, 230, 231, 234,
+        235, 236, 238, 244, 246, 254, 264, 269, 270, 271, 272, 273,
+    ),
+    "zombietron": (
+        0, 1, 2, 5, 6, 13, 14, 17, 28, 29, 31, 32, 33, 39, 44, 61, 62, 63, 64, 65, 66, 67, 69, 70,
+        71, 74, 79, 80, 81, 82, 83, 85, 87, 90, 92, 93, 94, 96, 98, 105, 106, 107, 108, 109, 111,
+        112, 113, 114, 115, 116, 117, 119, 120, 122, 127, 129, 130, 131, 132, 133, 136, 139, 140,
+        147, 148, 149, 150, 154, 155, 159, 173, 177, 183, 184, 187, 188, 189, 190, 191, 193, 194,
+        197, 199, 203, 204, 208, 209, 212, 213, 215, 218, 219, 220, 221, 225, 229, 239, 240, 247,
+        249, 250, 257, 259, 260, 270, 271, 272, 274, 277, 278, 279,
     ),
 }
 AREA_SOURCE_TTL_SECONDS = 30.0
@@ -372,22 +393,34 @@ def _warm_members_for_map(index: dict[str, Any], mode: str, map_name: str | None
     for entry in ((index.get("areas") or {}).get("update") or {}).get("files") or []:
         add_entry(entry)
 
-    core_names = (
-        {"default.xex", "code_post_gfx.ff", "common.ff", "common_zombie.ff"}
+    core_order = (
+        [
+            "default.xex",
+            "code_post_gfx.ff",
+            *([] if map_name == "zombietron" else ["common_zombie.ff"]),
+            *([f"{map_name}.ff", f"{map_name}_load.bik"] if map_name else []),
+        ]
         if mode == "zm"
-        else {"default_mp.xex", "code_post_gfx_mp.ff", "common_mp.ff", "ui_mp.ff", "ui_viewer_mp.ff"}
+        else [
+            "default_mp.xex",
+            "code_post_gfx_mp.ff",
+            "common_mp.ff",
+            "ui_mp.ff",
+            "ui_viewer_mp.ff",
+            *([f"{map_name}.ff", f"{map_name}_load.bik"] if map_name else []),
+        ]
     )
-    if map_name:
-        core_names.update({f"{map_name}.ff", f"{map_name}_load.bik"})
-    boot_chunks = ZOMBIES_BOOT_CHUNKS if mode == "zm" else {"images_low.pak": (0, 1)}
+    boot_chunks = dict(ZOMBIES_BOOT_CHUNKS) if mode == "zm" else {"images_low.pak": (0, 1)}
+    if mode == "zm" and map_name in SND_CHUNKS_READ_BY_MAP:
+        boot_chunks.update(SND_CHUNKS_READ_BY_MAP[map_name])
 
     game_files = {
         str(entry.get("path") or "").rsplit("/", 1)[-1].lower(): entry
         for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []
     }
-    for leaf, entry in game_files.items():
-        if leaf in core_names:
-            add_entry(entry)
+    for leaf in core_order:
+        if leaf in game_files:
+            add_entry(game_files[leaf])
     for leaf, only in boot_chunks.items():
         if leaf in game_files:
             add_entry(game_files[leaf], only)

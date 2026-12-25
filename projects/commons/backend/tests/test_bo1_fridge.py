@@ -433,6 +433,35 @@ def test_warming_kino_queues_the_image_blocks_it_reads():
     assert unmeasured == [INDEX_MEMBER_PATH, "images.c0", "images.c17"]
 
 
+def test_warming_zombies_skips_campaign_common_and_covers_five_and_dead_ops():
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(285)]}
+    snd_en = {"path": "snd.english.pak", "chunks": [{"path": f"snden.c{i}"} for i in range(60)]}
+    snd_all = {"path": "snd.all.pak", "chunks": [{"path": f"sndall.c{i}"} for i in range(90)]}
+    index = {"areas": {"game": {"files": [
+        images,
+        snd_en,
+        snd_all,
+        {"path": "common.ff", "member": "game/common.ff"},
+        {"path": "common_zombie.ff", "member": "game/common_zombie.ff"},
+        {"path": "frontend.ff", "member": "game/frontend.ff"},
+        {"path": "zombie_pentagon.ff", "member": "game/zombie_pentagon.ff"},
+        {"path": "zombietron.ff", "member": "game/zombietron.ff"},
+    ]}}}
+
+    five = _warm_members_for_map(index, "zm", "zombie_pentagon")
+    doa = _warm_members_for_map(index, "zm", "zombietron")
+
+    assert "game/common.ff" not in five
+    assert "game/common.ff" not in doa
+    assert "game/common_zombie.ff" in five
+    assert "game/common_zombie.ff" not in doa
+    assert five.index("game/zombie_pentagon.ff") < five.index("game/frontend.ff")
+    assert {"snden.c34", "sndall.c7", "images.c273"} <= set(five)
+    assert {"snden.c0", "sndall.c75", "images.c279"} <= set(doa)
+    assert len(five) == len(set(five)) <= 160
+    assert len(doa) == len(set(doa)) <= 160
+
+
 def _program_library(monkeypatch, tmp_path):
     builds = {
         f"lib-{name}": {

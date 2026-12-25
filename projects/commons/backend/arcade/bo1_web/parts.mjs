@@ -279,3 +279,89 @@ export function partsToDrop(names, parts, manifests, limit = KEEP_BYTES) {
   }
   return drop;
 }
+
+const SOLO_PREFETCH_AT_ONCE = 4;
+const SOLO_PREFETCH_SPARE_BYTES = 200e6;
+const SOLO_MAP_RE = /^zombie[a-z0-9_]{1,25}$/;
+
+// Critical boot + zone files a solo Zombies player reads before gameplay, ahead of frontend.ff and scenery pictures.
+export function soloBootParts(manifests, map, { skipIntro = false } = {}) {
+  if (!SOLO_MAP_RE.test(map || '')) return [];
+  const wanted = [
+    ['game', 'default.xex'],
+    ['update', 'default.xexp'],
+    ['update', 'patch.ff'],
+    ['game', 'code_post_gfx.ff'],
+    ['game', 'snd_dev.english.pak'],
+    ['game', 'snd_dev.all.pak'],
+    ...(map === 'zombietron' ? [] : [['update', 'img_patch.pak', '0-1'], ['update', 'common_zombie_patch.ff'], ['game', 'common_zombie.ff']]),
+    ['update', `${map}_patch.ff`],
+    ['game', `${map}.ff`],
+    ['game', `${map}_load.bik`, ...(skipIntro ? ['0-1'] : [])],
+    ...(knowsMap(map) ? MAP_PARTS[map] : NEW_MAP).slice(0, 3).map((ranges, i) => ['game', BIG_FILES[i], ranges]),
+  ];
+  const out = [];
+  for (const [area, path, ranges] of wanted) {
+    const file = manifests[area]?.find((f) => f.path === path && f.sha256);
+    if (!file) continue;
+    const count = Math.ceil(file.size / PART_BYTES);
+    const indexes = ranges ? expand(ranges).filter((i) => i < count) : Array.from({ length: count }, (_, i) => i);
+    for (const i of indexes) {
+      const start = i * PART_BYTES;
+      const length = Math.min(PART_BYTES, file.size - start);
+      out.push({ area, path, sha256: file.sha256, start, length, total: file.size, name: nameOf(file.sha256, start, length) });
+    }
+  }
+  return out;
+}
+
+// Prefetches missing solo boot + map blocks into the game's own Range Cache API store during WASM compile.
+export async function prefetchSoloParts(
+  { token, map, skipIntro = false, gameUrl = '/arcade/bo1/fridge/game/', updateUrl = '/arcade/bo1/fridge/update/' },
+  signal,
+) {
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  if (typeof caches === 'undefined' || !token || !SOLO_MAP_RE.test(map || '')) return { total: 0, fetched: 0 };
+  if (nav?.userAgentData?.mobile || nav?.connection?.saveData || nav?.connection?.type === 'cellular') return { total: 0, fetched: 0 };
+  const baseFor = (url) => (url.endsWith('/') ? url : `${url}/`);
+  const bases = { game: baseFor(gameUrl), update: baseFor(updateUrl) };
+  const headers = { 'X-Cozy-Fridge-Token': token };
+  const loadManifest = async (area) => {
+    const reply = await fetch(`${bases[area]}manifest.json`, { signal, headers, credentials: 'omit' });
+    if (!reply.ok) return [];
+    return (await reply.json()).files || [];
+  };
+  const [game, update] = await Promise.all([loadManifest('game'), loadManifest('update').catch(() => [])]);
+  const parts = soloBootParts({ game, update }, map, { skipIntro });
+  if (!parts.length || signal?.aborted) return { total: 0, fetched: 0 };
+  const store = await caches.open(STORE);
+  const have = new Set((await store.keys()).map((request) => request.url));
+  const missing = parts.filter((part) => !have.has(part.name));
+  if (!missing.length || signal?.aborted) return { total: parts.length, fetched: 0 };
+  if (nav?.storage?.estimate) {
+    const { quota = Infinity, usage = 0 } = await nav.storage.estimate();
+    const missingBytes = missing.reduce((sum, part) => sum + part.length, 0);
+    if (quota - usage < missingBytes + SOLO_PREFETCH_SPARE_BYTES) return { total: parts.length, fetched: 0 };
+  }
+  const queue = [...missing];
+  let fetched = 0;
+  await Promise.all(Array.from({ length: SOLO_PREFETCH_AT_ONCE }, async () => {
+    for (let part = queue.shift(); part && !signal?.aborted; part = queue.shift()) {
+      const encoded = part.path.split('/').map(encodeURIComponent).join('/');
+      const reply = await fetch(`${bases[part.area]}${encoded}`, {
+        signal,
+        credentials: 'omit',
+        headers: { ...headers, Range: `bytes=${part.start}-${part.start + part.length - 1}` },
+      }).catch(() => null);
+      if (!reply || reply.status !== 206) continue;
+      const bytes = await reply.arrayBuffer().catch(() => null);
+      const tag = (reply.headers.get('ETag') || '').replace(/^W\//, '').replaceAll('"', '');
+      if (!bytes || bytes.byteLength !== part.length || tag !== part.sha256) continue;
+      await store.put(part.name, new Response(bytes, {
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Total-Size': String(part.total) },
+      })).catch(() => {});
+      fetched += 1;
+    }
+  }));
+  return { total: parts.length, fetched };
+}

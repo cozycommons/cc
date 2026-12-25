@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PLAYING_LOCK, keepFiles, start } from '../../../backend/arcade/bo1_web/keep.mjs';
-import { KEEP_BYTES, PART_BYTES, knows, knowsMap, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { KEEP_BYTES, PART_BYTES, knows, knowsMap, nameOf, partsFor, partsToDrop, prefetchSoloParts, soloBootParts } from '../../../backend/arcade/bo1_web/parts.mjs';
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
@@ -196,5 +196,42 @@ describe('Black Ops files kept from the lobby', () => {
     expect(navigator.locks.request).toHaveBeenCalledWith(PLAYING_LOCK, { ifAvailable: true }, expect.any(Function));
     if (taken) expect(old).toBe(atLeast);
     else expect(old).toBeLessThan(atLeast);
+  });
+
+  it('orders solo Zombies boot and map files ahead of frontend and trims the film when skipping intros', () => {
+    const lists = {
+      game: [
+        'default.xex', 'code_post_gfx.ff', 'treyarch.bik', 'frontend.ff', 'snd_dev.english.pak', 'snd_dev.all.pak',
+        'common_zombie.ff', 'zombie_pentagon.ff', 'zombie_pentagon_load.bik', 'images_low.pak', 'snd.english.pak', 'snd.all.pak', 'images.pak',
+      ].map((p) => file(p, p.endsWith('_load.bik') ? 10 * MB : 2 * MB)),
+      update: ['default.xexp', 'patch.ff', 'img_patch.pak', 'common_zombie_patch.ff', 'zombie_pentagon_patch.ff'].map((p) => file(p, 500)),
+    };
+    const watching = soloBootParts(lists, 'zombie_pentagon', { skipIntro: false });
+    const skipping = soloBootParts(lists, 'zombie_pentagon', { skipIntro: true });
+    const paths = [...new Set(skipping.map((p) => p.path))];
+    expect(paths).not.toContain('frontend.ff');
+    expect(paths).not.toContain('treyarch.bik');
+    expect(paths).not.toContain('images.pak');
+    expect(paths.indexOf('zombie_pentagon.ff')).toBeLessThan(paths.indexOf('images_low.pak'));
+    expect(watching.filter((p) => p.path === 'zombie_pentagon_load.bik')).toHaveLength(10);
+    expect(skipping.filter((p) => p.path === 'zombie_pentagon_load.bik')).toHaveLength(2);
+  });
+
+  it('prefetches missing solo parts into the range cache once and skips when already warm or aborted', async () => {
+    const lists = {
+      game: ['default.xex', 'code_post_gfx.ff', 'snd_dev.english.pak', 'snd_dev.all.pak', 'common_zombie.ff', 'zombie_theater.ff', 'zombie_theater_load.bik', 'images_low.pak', 'snd.english.pak', 'snd.all.pak'].map((p) => file(p, MB)),
+      update: ['default.xexp', 'patch.ff', 'img_patch.pak', 'common_zombie_patch.ff', 'zombie_theater_patch.ff'].map((p) => file(p, 500)),
+    };
+    const kept = browser();
+    const asked = server(lists);
+    const first = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
+    expect(first.fetched).toBe(first.total);
+    expect(first.total).toBeGreaterThan(10);
+    expect(kept.size).toBe(first.total);
+
+    const askedBefore = asked.length;
+    const warm = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
+    expect(warm).toEqual({ total: first.total, fetched: 0 });
+    expect(asked).toHaveLength(askedBefore);
   });
 });
