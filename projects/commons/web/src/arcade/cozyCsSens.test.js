@@ -83,6 +83,11 @@ it('turns the same angle in one move and in a thousand small ones', () => {
   expect(Math.abs(turned + 80)).toBeLessThanOrEqual(1);
   expect(carry.move(0, 0)).toEqual([0, 0].map((n) => expect.closeTo(n)));
   carry.reset();
-  expect(carry.move(0.9, -0.9).map(Math.abs)).toEqual([0, 0]);
+  expect(carry.move(0.9, -0.9)).toEqual([0, 0]);
+  expect(Object.is(carry.move(0, -0.05)[1], -0)).toBe(false);
   expect(carry.move(0.2, -0.2)).toEqual([1, -1]);
+  // Non-finite deltas must not poison the fractional accumulator
+  expect(carry.move(NaN, undefined)).toEqual([0, 0]);
+  expect(carry.move(Infinity, -Infinity)).toEqual([0, 0]);
+  expect(carry.move(2.5, -1.5)).toEqual([2, -1]);
 });

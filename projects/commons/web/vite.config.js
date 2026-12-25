@@ -114,11 +114,13 @@ export default defineConfig(({ mode }) => {
     }],
     resolve: {
       // Use the web app’s React runtime for the shared design system.
-      dedupe: ['react', 'react-dom'],
+      // Recharts takes only identity helpers from immer, so it can share Redux Toolkit’s copy.
+      dedupe: ['react', 'react-dom', 'immer'],
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
         "@cozy/canvas": cozyCanvas,
+        "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
       },
     },
     test: {

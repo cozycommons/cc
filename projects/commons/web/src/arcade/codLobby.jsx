@@ -1,38 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Radio, RadioGroup } from '@/components/ui/radio';
-import { getUrl } from '../api';
 import MouseSetting from './MouseSetting.jsx';
 import { ACCOUNT_PATH, MOUSE_GAMES, accountMouse, loadMouse, saveMouse, withAccountMouse } from './mouse.js';
+
+export { useArcadeRequest, usePageTitle } from './arcadeRequest.js';
 
 export const MAP_SETTLE_MS = 1000;
 export const ROOM_LOST = new Set([403, 404, 409]);
 export const KICKED = 'arcade_room.kicked';
-
-export function useArcadeRequest(supabase, game) {
-  const api = getUrl().replace(/\/+$/, '');
-  return useCallback(async (path, method = 'GET', body) => {
-    const { data } = await supabase.auth.getSession();
-    if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
-    const resp = await fetch(`${api}/arcade/${path}`, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + data.session.access_token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const payload = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const { detail } = payload;
-      const failure = new Error(typeof detail === 'string' ? detail : detail?.message || 'Request failed.');
-      failure.status = resp.status;
-      failure.code = detail?.code;
-      throw failure;
-    }
-    return payload;
-  }, [api, supabase, game]);
-}
 
 // Loads now, and again when the player comes back to this tab from the game.
 export function useOnReturn(session, load) {
@@ -98,14 +74,6 @@ export function useMouse(request, session, game) {
   return on ? { mouse, change, keep } : null;
 }
 
-export function usePageTitle(title) {
-  useEffect(() => {
-    const before = document.title;
-    document.title = `${title} · Cozy Arcade`;
-    return () => { document.title = before; };
-  }, [title]);
-}
-
 export function loadMatch(key) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
@@ -117,6 +85,24 @@ export function loadMatch(key) {
 
 export function saveMatch(key, settings) {
   try { localStorage.setItem(key, JSON.stringify(settings)); } catch { /* private window */ }
+}
+
+// Checking a room also joins it, so wait for `stop()` before leaving.
+export function pollRoom(check, everyMs = 2000) {
+  let pending = null;
+  let id = null;
+  const polling = {
+    stopped: false,
+    stop() {
+      polling.stopped = true;
+      clearInterval(id);
+      return pending;
+    },
+  };
+  const tick = () => { pending ??= check(polling).finally(() => { pending = null; }); };
+  id = setInterval(tick, everyMs);
+  tick();
+  return polling.stop;
 }
 
 export async function hostRoom(request, game, settings) {

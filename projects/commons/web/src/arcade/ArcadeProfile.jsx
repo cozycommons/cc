@@ -1,182 +1,292 @@
-import React, {useCallback, useEffect, useState} from 'react';
-import {Link} from 'react-router-dom';
-import {House, Moon, Sun} from 'lucide-react';
-import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {Link, useParams} from 'react-router-dom';
+import {AlertCircle, House, Moon, Sun} from 'lucide-react';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {useSupabase} from '../contexts/SupabaseContext';
-import ArcadeName, {otherName} from './ArcadeName.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
-import GameCover from './GameCover';
-import PlayerCharacter from './PlayerCharacter.jsx';
 import PortalLogo from './PortalLogo';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
-import {useArcadeRequest, usePageTitle} from './codLobby.jsx';
-import {gameLink} from './games';
+import {useArcadeRequest, usePageTitle} from './arcadeRequest.js';
 import {useArcadeCovers} from './guestCatalog';
-import {TITLES as TETRIS_MODES, ago, clock, result as tetrisResult} from './RunHistory';
+import {playerBase} from './playerOrigin';
 import {SAVED_RANKS} from './savedRanks';
 import {useArcadeSession} from './useArcadeSession.js';
+import {
+  buildActivityRhythm,
+  buildFormPips,
+  buildGameCards,
+  buildMatchLines,
+  computeCareer,
+  pickSpotlight,
+} from './profile/profileData.js';
+import {fetchCached, getCached, invalidateUserCache, isCompleteProfile, prefetchCached, setCached} from './profile/profileCache.js';
+import {PlayersStrip, VsMeBanner} from './profile/PlayersStrip.jsx';
+import {PassportHero} from './profile/PassportHero.jsx';
+import {PeerComparison} from './profile/PeerComparison.jsx';
+import {GameDossiers} from './profile/GameDossiers.jsx';
+import {HandheldsSection, WorldsSection} from './profile/HandheldsAndWorlds.jsx';
+import {RecentActivity} from './profile/RecentActivity.jsx';
 import './arcade.css';
 import './arcade-profile.css';
 
-const SHOWN = 8;
-const OUTCOMES = {won: 'Won', lost: 'Lost', draw: 'Draw'};
-const count = (value, one) => `${value.toLocaleString('en-US')} ${one}${value === 1 ? '' : 's'}`;
+const EMPTY_ARRAY = [];
+const EMPTY_OBJ = {};
+const PLAYER_TTL = 45_000;
+const ROSTER_TTL = 60_000;
+const PACKAGE_TTL = 5 * 60_000;
 
-function gameCard(game, saved) {
-  const decided = game.won + game.lost + game.drawn > 0;
-  return {
-    id: game.id, art: game.game, name: game.name, to: gameLink(game.game), rank: saved || game.rank,
-    played: game.matches > 0 || Boolean(saved),
-    stats: [
-      ['Matches', game.matches || null],
-      ['Won', decided ? game.won : null],
-      ['Lost', decided ? game.lost : null],
-      ['Best round', game.bests.round],
-      ['Kills', saved?.kills ?? game.kills],
-      ['Deaths', saved?.deaths ?? game.deaths],
-      ['Most kills', game.best_kills],
-      ['Best score', game.best_score],
-    ].filter(([, value]) => value != null).map(([label, value]) => [label, value.toLocaleString('en-US')]),
-  };
+function needsClientRankFallback(player) {
+  if (!player || player.is_me === false) return false;
+  if (player.career) return false;
+  return !(player.games || []).some(game => game.rank || game.combat_record);
 }
 
-function tetrisCard({standings, runs}) {
-  const {sprint, marathon, battle} = standings;
-  return {
-    id: 'rstris', art: 'rstris', name: 'Tetris Friends', to: gameLink('sprint'), played: runs.length > 0 || Object.keys(standings).length > 0,
-    stats: [
-      ['Sprint', sprint?.best_time_ms != null ? clock(sprint.best_time_ms) : null],
-      ['Marathon', marathon?.best_score?.toLocaleString('en-US')],
-      ['Battle rank', battle?.rank],
-    ].filter(([, value]) => value != null),
-  };
-}
-
-function matchLine(match) {
-  const {round} = match.extras;
-  return {
-    id: match.id, at: Date.parse(match.ended_at) / 1000, result: match.result,
-    outcome: OUTCOMES[match.result] || (round ? `Round ${round}` : 'Played'),
-    name: match.name, where: `${match.map_label}, ${match.mode_label}`,
-    facts: [
-      match.kills != null && count(match.kills, 'kill'),
-      match.deaths != null && count(match.deaths, 'death'),
-      match.kills == null && match.score != null && count(match.score, 'point'),
-    ].filter(Boolean),
-  };
-}
-
-function tetrisLine(run) {
-  const {value, detail} = tetrisResult(run);
-  return {id: run.id, at: run.started_at, result: run.metrics.won ? 'won' : null, outcome: value, name: 'Tetris Friends',
-    where: TETRIS_MODES[run.game] || run.game, facts: [detail].filter(Boolean)};
-}
-
-function Rank({rank}) {
-  return <div className="profile-rank">
-    <strong>{rank.prestige > 0 && `Prestige ${rank.prestige}, `}Level {rank.level}</strong>
-    {rank.left > 0 && <span>{rank.left.toLocaleString('en-US')} XP to level {rank.level + 1}</span>}
-    <progress aria-label="Progress to the next level" max={1} value={rank.fraction} />
-  </div>;
-}
-
-function GameCard({card, cover}) {
-  return <li className="profile-game">
-    <GameCover game={{id: card.art, thumb_url: cover}} />
-    <div className="profile-game-head">
-      <h3><Link to={card.to}>{card.name}</Link></h3>
-      {card.rank && <Rank rank={card.rank} />}
-    </div>
-    {card.stats.length > 0 && <dl>{card.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-  </li>;
-}
-
-function RecentMatches({lines}) {
-  const [all, setAll] = useState(false);
-  const now = Date.now();
-  return <section aria-labelledby="profile-recent">
-    <h2 id="profile-recent">Recent matches</h2>
-    <ol className="profile-matches">
-      {(all ? lines : lines.slice(0, SHOWN)).map(line => <li key={line.id}>
-        <strong data-result={line.result || undefined}>{line.outcome}</strong>
-        <span><b>{line.name}</b><span>{line.where}</span></span>
-        <span>{line.facts.map(fact => <span key={fact}>{fact}</span>)}</span>
-        <time dateTime={new Date(line.at * 1000).toISOString()}>{ago(line.at, now)}</time>
-      </li>)}
-    </ol>
-    {!all && lines.length > SHOWN && <button type="button" onClick={() => setAll(true)}>Show more</button>}
-    <p className="profile-note">Results come from the game in your browser and are not verified.</p>
-  </section>;
-}
-
-function Who({player, request}) {
+function ProfileView({
+  player,
+  ranks,
+  roster,
+  handle,
+  covers,
+  avatarBase,
+  avatars,
+  handheldInstalled,
+  request,
+  switching,
+  onRetry,
+  onUpdated,
+  onPrefetchPeer,
+}) {
   const {profile} = useCommonsIdentity();
-  const [names, setNames] = useState({name: player.name, nickname: player.nickname || ''});
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState(null);
-  const realName = otherName(profile?.display_name, names.name);
-  return <section className="profile-who">
-    <PlayerCharacter url={player.character_url} size={72}>
-      <PlayerAvatar profile={{...profile, display_name: names.name}} size={56} linkToProfile={false} />
-    </PlayerCharacter>
-    <div>
-      <h2>{names.name}</h2>
-      {realName && <p>{realName}{profile.username && ` · @${profile.username}`}</p>}
-    </div>
-    <button type="button" aria-expanded={renaming} onClick={() => setRenaming(!renaming)}>
-      {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
-    </button>
-    {renaming && <ArcadeName request={request} value={names.nickname} draft={draft} onDraft={setDraft} onSaved={setNames} />}
-  </section>;
-}
+  const isMe = player?.is_me !== false;
+  const activeRanks = isMe ? ranks : EMPTY_OBJ;
+  const medals = player?.medals || EMPTY_ARRAY;
+  const now = useMemo(() => Date.now(), [player]);
 
-function Profile({player, ranks, covers, request}) {
-  const cards = [...player.games.map(game => gameCard(game, game.rank ? null : ranks[game.id])), tetrisCard(player.tetris)];
-  const played = cards.filter(card => card.played);
-  const unplayed = cards.filter(card => !card.played);
-  const lines = [...player.recent.map(matchLine), ...player.tetris.runs.map(tetrisLine)].sort((a, b) => b.at - a.at);
+  const derived = useMemo(() => {
+    const cards = buildGameCards(player, activeRanks);
+    const played = cards.filter(card => card.played);
+    const unplayed = cards.filter(card => !card.played && !card.hiddenWhenUnplayed);
+    const showcaseId = player?.card?.showcase ?? player?.card?.showcase_game ?? '';
+    const spotlight = pickSpotlight(played, showcaseId);
+    const career = computeCareer(player, played, activeRanks);
+    const lines = buildMatchLines(player);
+    const formPips = buildFormPips(lines, 10);
+    const rhythm = isMe ? buildActivityRhythm(player, lines, now) : null;
+    return {played, unplayed, spotlight, career, lines, formPips, rhythm};
+  }, [player, activeRanks, isMe, now]);
+
+  const {played, unplayed, spotlight, career, lines, formPips, rhythm} = derived;
+  const hasHandhelds = (player?.handhelds?.games?.length || 0) > 0;
+  const hasWorlds = Boolean(
+    player?.worlds?.minecraft?.linked
+    || (isMe && (player?.worlds?.has_character_service || player?.has_character_service)),
+  );
+  const hasSideUtility = hasHandhelds || hasWorlds;
+  const hasBottom = lines.length > 0 || hasSideUtility;
+  const hasUnavailable = Array.isArray(player?.unavailable) && player.unavailable.length > 0;
+
   return <>
-    <Who player={player} request={request} />
-    {played.length > 0 ? <section aria-labelledby="profile-games">
-      <h2 id="profile-games">Games</h2>
-      <ul className="profile-games">{played.map(card => <GameCard key={card.id} card={card} cover={covers(card.art === 'rstris' ? 'sprint' : card.art)} />)}</ul>
-      {unplayed.length > 0 && <p className="profile-unplayed">Not played yet: {unplayed.map(card => <Link key={card.id} to={card.to}>{card.name}</Link>)}</p>}
-    </section> : <section className="profile-empty">
-      <p>Finish a match in any game and it shows up here.</p>
-      <Link className="home-play" to="/arcade">Choose a game</Link>
-    </section>}
-    {lines.length > 0 && <RecentMatches lines={lines} />}
+    <div className="profile-top-bar">
+      <PlayersStrip
+        players={roster}
+        currentHandle={handle}
+        isMe={isMe}
+        avatarBase={avatarBase}
+        onPrefetchPeer={onPrefetchPeer}
+      />
+      <VsMeBanner player={player} />
+    </div>
+    {hasUnavailable && <div className="profile-partial-notice" role="status">
+      <AlertCircle size={15} aria-hidden="true" />
+      <span>Some stats didn’t load.</span>
+      <button type="button" className="profile-partial-retry" onClick={onRetry} disabled={switching}>
+        {switching ? 'Retrying…' : 'Try again'}
+      </button>
+    </div>}
+    <PassportHero
+      player={player}
+      career={career}
+      spotlight={spotlight}
+      played={played}
+      medals={medals}
+      formPips={formPips}
+      profile={profile}
+      request={request}
+      avatarBase={avatarBase}
+      avatars={avatars}
+      isMe={isMe}
+      onUpdated={onUpdated}
+    />
+    {!isMe && <PeerComparison player={player} />}
+    {played.length > 0
+      ? <GameDossiers
+        played={played}
+        spotlight={spotlight}
+        covers={covers}
+        unplayed={unplayed}
+        lines={lines}
+        isMe={isMe}
+        now={now}
+      />
+      : <section className="profile-empty">
+        <p>{isMe ? 'Finish a match in any game and it shows up here.' : `${player.name} has not logged any arcade matches yet.`}</p>
+        <Link className="home-play" to="/arcade">{isMe ? 'Choose a game' : 'Browse games'}</Link>
+      </section>}
+    {hasBottom && <div className="profile-bento-bottom" data-split={lines.length > 0 && hasSideUtility ? 'true' : 'false'}>
+      {lines.length > 0 && <RecentActivity lines={lines} rhythm={rhythm} now={now} />}
+      {hasSideUtility && <div className="profile-utility-col">
+        <HandheldsSection
+          handhelds={player?.handhelds}
+          isMe={isMe}
+          handheldInstalled={handheldInstalled}
+          request={request}
+        />
+        <WorldsSection player={player} isMe={isMe} />
+      </div>}
+    </div>}
   </>;
 }
 
 export default function ArcadeProfile() {
+  const {handle} = useParams();
   const {supabase} = useSupabase();
   const session = useArcadeSession(supabase);
   const request = useArcadeRequest(supabase, 'Cozy Arcade');
   const covers = useArcadeCovers();
   const [theme, setTheme] = useState(savedArcadeTheme);
-  const [loaded, setLoaded] = useState(null);
+  const userId = session?.user?.id || '';
+  const targetKey = handle ? `peer:${handle.toLowerCase()}` : 'player:me';
+
+  const [player, setPlayer] = useState(() => (userId ? getCached(userId, targetKey) ?? null : null));
+  const [ranks, setRanks] = useState(EMPTY_OBJ);
+  const [roster, setRoster] = useState(() => (userId ? getCached(userId, 'players') ?? EMPTY_ARRAY : EMPTY_ARRAY));
+  const [bundle, setBundle] = useState(() => (userId ? getCached(userId, 'package') ?? null : null));
   const [error, setError] = useState('');
-  const userId = session?.user?.id;
-  usePageTitle('Your arcade profile');
-
-  const load = useCallback(async () => {
-    const ranks = Object.keys(SAVED_RANKS).map(id => SAVED_RANKS[id](request).then(rank => [id, rank]).catch(() => [id, null]));
-    const [player, ...entries] = await Promise.all([request('player'), ...ranks]);
-    return {player, ranks: Object.fromEntries(entries)};
-  }, [request]);
-
+  const [switching, setSwitching] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  const prevUserIdRef = useRef(userId);
+  const activeUserIdRef = useRef(userId);
+  const activeTargetKeyRef = useRef(targetKey);
+  activeUserIdRef.current = userId;
+  activeTargetKeyRef.current = targetKey;
+
+  const pageTitle = userId && handle && player?.name ? player.name : 'Your arcade profile';
+  usePageTitle(pageTitle);
+
+  // Clear all in-memory state and previous user's cache whenever the signed-in account changes or signs out, before the next paint.
+  useLayoutEffect(() => {
+    const prevUserId = prevUserIdRef.current;
+    if (prevUserId === userId) return;
+    prevUserIdRef.current = userId;
+    if (prevUserId) invalidateUserCache(prevUserId);
+    const nextCachedPlayer = userId ? getCached(userId, targetKey) : undefined;
+    setPlayer(nextCachedPlayer !== undefined && isCompleteProfile(nextCachedPlayer) ? nextCachedPlayer : null);
+    setRanks(EMPTY_OBJ);
+    setRoster(userId ? getCached(userId, 'players') ?? EMPTY_ARRAY : EMPTY_ARRAY);
+    setBundle(userId ? getCached(userId, 'package') ?? null : null);
+    setError('');
+    setSwitching(false);
+  }, [userId, targetKey]);
+
+  // Load shared roster & package once per user session (cached across self <-> peer switches).
   useEffect(() => {
     if (!userId) return undefined;
     let live = true;
-    setLoaded(null);
-    setError('');
-    load().then(next => {if (live) setLoaded(next);}).catch(err => {if (live) setError(err.message);});
+    fetchCached(userId, 'players', () => request('players').then(r => (Array.isArray(r?.players) ? r.players : EMPTY_ARRAY)), ROSTER_TTL)
+      .then(list => {if (live) setRoster(list);})
+      .catch(() => {});
+    fetchCached(userId, 'package', () => request('package'), PACKAGE_TTL)
+      .then(pkg => {if (live) setBundle(pkg);})
+      .catch(() => {});
     return () => {live = false;};
-  }, [userId, load, attempt]);
+  }, [userId, request]);
+
+  // Load target player (instant from cache when available; never blanks PlayersStrip on same-user peer switch).
+  useEffect(() => {
+    if (!userId) return undefined;
+    let live = true;
+    const cached = getCached(userId, targetKey);
+    if (cached !== undefined && isCompleteProfile(cached)) {
+      setPlayer(cached);
+      setError('');
+      setSwitching(false);
+    } else {
+      setSwitching(true);
+      setError('');
+    }
+    const endpoint = handle ? `players/${encodeURIComponent(handle)}` : 'player';
+    fetchCached(userId, targetKey, () => request(endpoint), PLAYER_TTL, isCompleteProfile)
+      .then(next => {
+        if (!live) return;
+        setPlayer(next);
+        setSwitching(false);
+        if (next?.is_me !== false && needsClientRankFallback(next)) {
+          Promise.all(
+            Object.keys(SAVED_RANKS).map(id => SAVED_RANKS[id](request).then(r => [id, r]).catch(() => [id, null])),
+          ).then(entries => {
+            if (live) setRanks(Object.fromEntries(entries));
+          });
+        } else {
+          setRanks(EMPTY_OBJ);
+        }
+      })
+      .catch(err => {
+        if (!live) return;
+        setSwitching(false);
+        setPlayer(null);
+        setError(err.message);
+      });
+    return () => {live = false;};
+  }, [userId, handle, targetKey, request, attempt]);
+
+  const handleRetry = useCallback(() => {
+    if (userId) invalidateUserCache(userId, targetKey);
+    setAttempt(count => count + 1);
+  }, [userId, targetKey]);
+
+  const handlePrefetchPeer = useCallback(peerHandle => {
+    if (!userId) return;
+    if (!peerHandle) {
+      prefetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL, isCompleteProfile);
+      return;
+    }
+    const key = `peer:${peerHandle.toLowerCase()}`;
+    prefetchCached(userId, key, () => request(`players/${encodeURIComponent(peerHandle)}`), PLAYER_TTL, isCompleteProfile);
+  }, [userId, request]);
+
+  const handleUpdated = useCallback(nextPlayer => {
+    if (!userId || activeUserIdRef.current !== userId) return;
+    const ownKeys = new Set(['player:me', targetKey]);
+    if (nextPlayer?.username) ownKeys.add(`peer:${nextPlayer.username.toLowerCase()}`);
+    // Guard against an in-flight card/name save completing after switching to another player's page.
+    if (ownKeys.has(activeTargetKeyRef.current)) {
+      setPlayer(nextPlayer);
+    }
+    for (const key of ownKeys) {
+      if (isCompleteProfile(nextPlayer)) {
+        setCached(userId, key, nextPlayer, PLAYER_TTL);
+      } else {
+        invalidateUserCache(userId, key);
+      }
+    }
+    invalidateUserCache(userId, 'players');
+    setRoster(prev => prev.map(entry => (entry.is_me
+      ? {
+        ...entry,
+        name: nextPlayer.name,
+        avatar: nextPlayer.avatar ?? entry.avatar,
+        card: nextPlayer.card ? {...entry.card, ...nextPlayer.card} : entry.card,
+      }
+      : entry)));
+  }, [userId, targetKey]);
+
+  const avatarBase = bundle?.avatar_base ? playerBase() + bundle.avatar_base : null;
+  const avatars = Array.isArray(bundle?.avatars) ? bundle.avatars : EMPTY_ARRAY;
+  const handheldInstalled = Boolean(
+    Array.isArray(bundle?.games) && bundle.games.some(g => g.id === 'handheld' && g.kind === 'web_bundle'),
+  );
 
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -193,12 +303,30 @@ export default function ArcadeProfile() {
       </button>
       <ArcadeAccount />
     </header>
-    <div className="arcade-portal">
+    <div className="arcade-portal arcade-portal--profile">
       <ArcadeSubNav active="profile" />
-      <div className="arcade-profile">
-        {session === null ? <SignInGate title="Sign in to see your arcade profile">Your levels, best scores and recent matches are saved to your Cozy Commons account.</SignInGate>
-          : error ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
-            : loaded ? <Profile player={loaded.player} ranks={loaded.ranks} covers={covers} request={request} />
+      <div className="arcade-profile" data-switching={switching && player ? 'true' : undefined}>
+        {session === null
+          ? <SignInGate title="Sign in to see your arcade profile">Your levels, best scores and recent matches are saved to your Cozy Commons account.</SignInGate>
+          : error
+            ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={handleRetry}>Try again</button></div>
+            : player
+              ? <ProfileView
+                key={`${userId}:${targetKey}`}
+                player={player}
+                ranks={ranks}
+                roster={roster}
+                handle={handle}
+                covers={covers}
+                avatarBase={avatarBase}
+                avatars={avatars}
+                handheldInstalled={handheldInstalled}
+                request={request}
+                switching={switching}
+                onRetry={handleRetry}
+                onUpdated={handleUpdated}
+                onPrefetchPeer={handlePrefetchPeer}
+              />
               : <p className="profile-loading" role="status">Loading your profile…</p>}
       </div>
     </div>

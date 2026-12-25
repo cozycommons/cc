@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
@@ -9,6 +9,7 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
+import { KICKED, ROOM_LOST, pollRoom } from './codLobby.jsx';
 import {
   FPS_CONTROL_PRESETS,
   computeCmPer360,
@@ -174,6 +175,9 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const [presets, setPresets] = useState(DEFAULT_PRESETS);
   const [activePreset, setActivePreset] = useState('');
   const [room, setRoom] = useState(null);
+  const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
+  const stopPollingRef = useRef(() => null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState('');
@@ -210,7 +214,12 @@ export default function H1Lobby({ onLaunchUri } = {}) {
       });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        throw new Error(payload?.detail || payload?.error?.message || `Request failed (${resp.status})`);
+        const { detail } = payload;
+        const message = typeof detail === 'string' ? detail : detail?.message;
+        throw Object.assign(new Error(message || payload.error?.message || `Request failed (${resp.status})`), {
+          status: resp.status,
+          code: detail?.code,
+        });
       }
       return payload;
     },
@@ -246,28 +255,32 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   }, [token, apiFetch]);
 
   useEffect(() => {
+    setRoomProblem(null);
     if (!token || !code) {
       setRoom(null);
-      return;
+      return undefined;
     }
-    let active = true;
-    const load = () =>
-      apiFetch(`/arcade/h1/rooms/${encodeURIComponent(code)}`)
-        .then((data) => {
-          if (!active) return;
-          setRoom(data);
+    const stop = pollRoom(async (polling) => {
+      try {
+        const data = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(code)}`);
+        if (polling.stopped) return;
+        setRoom(data);
+        setError('');
+      } catch (err) {
+        if (polling.stopped) return;
+        if (ROOM_LOST.has(err.status)) {
+          polling.stop();
+          setRoom(null);
           setError('');
-        })
-        .catch((err) => {
-          if (active) setError(err.message);
-        });
-    load();
-    const timer = setInterval(load, 4000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [token, code, apiFetch]);
+          setRoomProblem(err);
+        } else {
+          setError(err.message);
+        }
+      }
+    }, 4000);
+    stopPollingRef.current = stop;
+    return () => { stop(); };
+  }, [token, code, apiFetch, rejoins]);
 
   const applyPresetToForm = (preset) => {
     setActivePreset(preset.id);
@@ -407,12 +420,19 @@ export default function H1Lobby({ onLaunchUri } = {}) {
     if (!room) return;
     setBusy(true);
     setError('');
+    await stopPollingRef.current();
+    await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/leave`, { method: 'POST' }).catch(() => {});
+    setRoom(null);
+    setBusy(false);
+    navigate('/arcade/h1');
+  };
+
+  const handleRejoin = async () => {
+    setBusy(true);
+    setError('');
     try {
-      await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/leave`, {
-        method: 'POST',
-      });
-      setRoom(null);
-      navigate('/arcade/h1');
+      await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(code)}/join`, { method: 'POST' });
+      setRejoins((n) => n + 1);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -524,7 +544,20 @@ export default function H1Lobby({ onLaunchUri } = {}) {
 
         {error && <p className="halo-error" role="alert">{error}</p>}
 
-        {!room ? (
+        {roomProblem ? (
+          <section className="halo-card">
+            <h2>{roomProblem.status === 404 ? 'This room closed' : 'You can’t join this room'}</h2>
+            <p>
+              {roomProblem.status === 404
+                ? 'Rooms close when everyone leaves or the server restarts. You can still open your own.'
+                : roomProblem.message}
+            </p>
+            <div className="halo-lobby-actions">
+              <Link to="/arcade/h1" className="halo-btn halo-btn-primary">Open your own room</Link>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={handleRejoin} disabled={busy}>Join again</button>}
+            </div>
+          </section>
+        ) : !room ? (
           <form className="halo-card" onSubmit={handleCreate}>
             <h2>Open a private room</h2>
 

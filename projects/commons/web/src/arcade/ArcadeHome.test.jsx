@@ -128,6 +128,23 @@ describe('Arcade home', () => {
     expect(card.getByRole('link', {name: 'View profile'}).getAttribute('href')).toBe('/arcade/profile');
   });
 
+  it('shows the player calling card banner, bio, and earned medal count on the passport', async () => {
+    const player = {
+      name: 'Ann',
+      card: {banner: 'emerald', bio: 'Chasing sub-50 sprint'},
+      medals: [{id: 'sprint-bronze'}, {id: 'first-win'}, {id: 'halo-slayer'}],
+      games: [{id: 'halo-ce', name: 'Halo', last_played_at: '2026-12-22T10:00:00Z', rank: {level: 5, prestige: 0}}],
+      tetris: {standings: {}, runs: []},
+    };
+    open({request: async path => (path === 'player' ? player : {rooms: []})});
+    const region = screen.getByRole('region', {name: 'Your arcade profile'});
+    const card = within(region);
+    expect(await card.findByText('Chasing sub-50 sprint')).toBeTruthy();
+    expect(region.getAttribute('data-banner')).toBe('emerald');
+    expect(card.getByText('3 medals')).toBeTruthy();
+    expect(card.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Halo Level 5']);
+  });
+
   it('still links to the profile when it cannot be read, and offers guests a sign-in', () => {
     const failed = open({identity: {display_name: 'Ann'}, request: async () => {throw new Error('down');}});
     const card = () => within(screen.getByRole('region', {name: 'Your arcade profile'}));
