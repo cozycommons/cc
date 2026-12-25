@@ -618,7 +618,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
             <h1>Battlefront</h1>
             <p className="cod-hero-lede">
               Forty maps from both classic Battlefront games, on the ground and in space. Play with bots, friends or both, or fight
-              through the whole Battlefront II story.
+              through the stories of both games.
             </p>
           </div>
           <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>
