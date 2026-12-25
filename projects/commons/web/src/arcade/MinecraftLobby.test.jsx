@@ -57,8 +57,9 @@ describe('MinecraftLobby', () => {
             me: { linked: true, username: 'Notch', verified: true },
             sync: { synced: true, reloaded: false },
             allowlist: [
-              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true },
-              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false },
+              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true, has_profile: true },
+              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false, has_profile: true },
+              { display_name: 'Steve', commons_username: 'steve', username: 'SteveMC', verified: true, is_me: false, has_profile: false },
             ],
           }),
         };
@@ -105,6 +106,9 @@ describe('MinecraftLobby', () => {
     expect(screen.getAllByText('Notch').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole('link', { name: 'Matthew' }).getAttribute('href')).toBe('/arcade/profile');
     expect(screen.getByRole('link', { name: 'Katherine' }).getAttribute('href')).toBe('/arcade/profile/katherine');
+    // Inactive Minecraft-only member must NOT be linked to a 404 profile page (#18)
+    expect(screen.queryByRole('link', { name: 'Steve' })).toBeNull();
+    expect(screen.getByText('Steve')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Wake Server/i }));
     await waitFor(() => {
@@ -130,8 +134,8 @@ describe('MinecraftLobby', () => {
             },
             me: { linked: true, username: 'Notch', verified: true },
             allowlist: [
-              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true },
-              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false },
+              { display_name: 'Matthew', username: 'Notch', verified: true, is_me: true, has_profile: true },
+              { display_name: 'Katherine', commons_username: 'katherine', username: 'Jeb_', verified: true, is_me: false, has_profile: true },
             ],
           }),
         };

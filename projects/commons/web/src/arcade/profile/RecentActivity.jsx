@@ -89,9 +89,11 @@ export const RecentActivity = memo(function RecentActivity({lines, rhythm, now})
 
   const activeFilter = filter === 'all' || gamesPresent.some(game => game.id === filter) ? filter : 'all';
 
+  const showToolbar = Array.isArray(lines) && lines.length >= 4;
+
   const filtered = useMemo(() => {
     if (!Array.isArray(lines)) return [];
-    const q = query.trim().toLowerCase();
+    const q = showToolbar ? query.trim().toLowerCase() : '';
     const list = lines.filter(line => {
       if (activeFilter !== 'all' && (line.titleId || line.gameId) !== activeFilter) return false;
       if (!q) return true;
@@ -107,12 +109,11 @@ export const RecentActivity = memo(function RecentActivity({lines, rhythm, now})
       });
     }
     return list;
-  }, [lines, activeFilter, query, sortBy]);
+  }, [lines, activeFilter, query, sortBy, showToolbar]);
 
   if (!Array.isArray(lines) || lines.length === 0) return null;
 
   const visible = showAll ? filtered : filtered.slice(0, SHOWN);
-  const showToolbar = lines.length >= 4;
 
   return <section className="profile-recent" aria-labelledby="profile-recent">
     <div className="profile-recent-head">

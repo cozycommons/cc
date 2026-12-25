@@ -55,7 +55,7 @@ function MapBestsList({maps, label = 'Best by map'}) {
       {maps.slice(0, 6).map((entry, index) => {
         const name = entry.map_label || entry.map || 'Map';
         const metric = formatMapMetric(entry);
-        return <div key={entry.map || `${name}-${index}`} className="profile-map-best">
+        return <div key={`${entry.mode || ''}:${entry.map || name}-${index}`} className="profile-map-best">
           <span>{name}</span>
           {metric && <strong>{metric}</strong>}
         </div>;
@@ -150,17 +150,18 @@ function ZombiesShowcase({card}) {
         {maps.map((entry, index) => {
           const round = entry.round ?? entry.best_round ?? entry.extras?.round;
           const label = entry.map_label || entry.map || 'Map';
-          return <div key={entry.map || `${label}-${index}`} className="profile-chalk-row">
+          const metric = round != null ? `Round ${round}` : formatMapMetric(entry);
+          return <div key={`${entry.mode || ''}:${entry.map || label}-${index}`} className="profile-chalk-row">
             <span>{label}</span>
-            {round != null && <strong className="profile-chalk-round">Round {round}</strong>}
+            {metric && <strong className="profile-chalk-round">{metric}</strong>}
           </div>;
         })}
       </div>
     </div>}
 
     {hasChips && <div className="profile-chalk-footer">
-      {headshots != null && <span>Headshots <strong>{headshots.toLocaleString('en-US')}</strong></span>}
-      {revives != null && <span>Revives <strong>{revives.toLocaleString('en-US')}</strong></span>}
+      {headshots != null && <span>Best headshots <strong>{headshots.toLocaleString('en-US')}</strong></span>}
+      {revives != null && <span>Best revives <strong>{revives.toLocaleString('en-US')}</strong></span>}
       {peakPoints != null && <span>Peak points <strong>{peakPoints.toLocaleString('en-US')}</strong></span>}
     </div>}
   </div>;

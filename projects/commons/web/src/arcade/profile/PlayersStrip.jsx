@@ -1,10 +1,13 @@
-import {memo, useState} from 'react';
+import {memo, useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowLeft, Swords} from 'lucide-react';
 import PlayerCharacter from '../PlayerCharacter.jsx';
 
 function StripAvatar({player, avatarBase}) {
   const [pixelMissing, setPixelMissing] = useState(false);
+  useEffect(() => {
+    setPixelMissing(false);
+  }, [avatarBase, player?.avatar]);
   const initial = (player?.name || player?.username || '?').trim().charAt(0).toUpperCase() || '?';
   const fallback = avatarBase && player?.avatar && !pixelMissing
     ? <img
@@ -30,7 +33,7 @@ export const PlayersStrip = memo(function PlayersStrip({players, currentHandle, 
   if (!Array.isArray(players) || players.length <= 1) return null;
 
   const meEntry = players.find(entry => entry.is_me) || null;
-  const others = players.filter(entry => !entry.is_me && entry.username);
+  const others = players.filter(entry => !entry.is_me && (entry.username || entry.handle));
   if (others.length === 0) return null;
 
   const activeHandle = (currentHandle || '').toLowerCase();
@@ -49,7 +52,7 @@ export const PlayersStrip = memo(function PlayersStrip({players, currentHandle, 
       {meGames > 0 && <span className="profile-player-count">{meGames} {meGames === 1 ? 'game' : 'games'}</span>}
     </Link>
     {others.map(entry => {
-      const handle = entry.username;
+      const handle = entry.username || entry.handle;
       const selected = !isMe && activeHandle === handle.toLowerCase();
       const gamesCount = entry.games_played ?? entry.active_games ?? entry.games_count ?? 0;
       return <Link

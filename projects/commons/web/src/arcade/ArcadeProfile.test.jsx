@@ -3,13 +3,14 @@ import {MemoryRouter, Route, Routes} from 'react-router-dom';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-const session = {user: {id: 'u-1'}, access_token: 'jwt'};
-const supabase = {auth: {getSession: async () => ({data: {session}})}};
+let currentSession = {user: {id: 'u-1'}, access_token: 'jwt'};
+let currentIdentity = {status: 'signed-in', user: {id: 'u-1'}, profile: {user_id: 'u-1', display_name: 'Ann', username: 'ann'}};
+const supabase = {auth: {getSession: async () => ({data: {session: currentSession}})}};
 vi.mock('../contexts/SupabaseContext', () => ({useSupabase: () => ({supabase})}));
-vi.mock('./useArcadeSession.js', () => ({useArcadeSession: () => session}));
+vi.mock('./useArcadeSession.js', () => ({useArcadeSession: () => currentSession}));
 vi.mock('../api', () => ({getUrl: () => 'https://api.example.test'}));
 vi.mock('../components/commonsIdentity.js', () => ({
-  useCommonsIdentity: () => ({status: 'signed-in', user: {id: 'u-1'}, profile: {user_id: 'u-1', display_name: 'Ann', username: 'ann'}}),
+  useCommonsIdentity: () => currentIdentity,
   signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
 }));
 
@@ -63,7 +64,16 @@ const stage = () => within(screen.getByRole('tabpanel'));
 const stats = () => Object.fromEntries(stage().getAllByRole('term').map(term => [term.textContent, term.nextElementSibling.textContent]));
 
 describe('Arcade profile', () => {
-  beforeEach(() => {localStorage.clear(); player = NOTHING; peer = null; roster = []; saves = {}; status = 200;});
+  beforeEach(() => {
+    localStorage.clear();
+    currentSession = {user: {id: 'u-1'}, access_token: 'jwt'};
+    currentIdentity = {status: 'signed-in', user: {id: 'u-1'}, profile: {user_id: 'u-1', display_name: 'Ann', username: 'ann'}};
+    player = NOTHING;
+    peer = null;
+    roster = [];
+    saves = {};
+    status = 200;
+  });
 
   it('shows a level and bests for each game in the interactive deck, and lists the rest', async () => {
     player = {...NOTHING, games: [
@@ -233,5 +243,150 @@ describe('Arcade profile', () => {
     expect(screen.queryByRole('button', {name: /Customize card/i})).toBeNull();
     expect(screen.queryByRole('button', {name: /Pick an arcade name/i})).toBeNull();
     expect(screen.getByRole('navigation', {name: 'Arcade players'})).toBeTruthy();
+    // Document title must not duplicate "Cozy Arcade" (#23)
+    expect(document.title).toBe('Bo · Cozy Arcade');
+  });
+
+  it('clears previous account private state and cache on sign-out and account switch (#1)', async () => {
+    player = {
+      ...NOTHING,
+      name: 'Alice Private',
+      username: 'alice',
+      handhelds: {total_play_ms: 60000, games: [{id: 1, name: 'Secret Emerald', platform: 'Game Boy Advance', play_ms: 60000}]},
+    };
+    roster = [
+      {username: 'alice', name: 'Alice Private', is_me: true, games_played: 1},
+      {username: 'bo', name: 'Bo', is_me: false, games_played: 1},
+    ];
+    let resolveUserB;
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const endpoint = String(url).replace('https://api.example.test/arcade/', '');
+      if (endpoint === 'player') {
+        if (currentSession?.user?.id === 'u-2') {
+          return new Promise(resolve => {resolveUserB = () => resolve(Response.json({...NOTHING, name: 'Bob Fresh', username: 'bob'}));});
+        }
+        return Response.json(player);
+      }
+      if (endpoint === 'players') return Response.json({players: currentSession?.user?.id === 'u-2' ? [] : roster});
+      if (endpoint === 'package') return Response.json({installed: true, games: [], covers: {}});
+      return Response.json({});
+    }));
+
+    const view = render(<MemoryRouter initialEntries={['/arcade/profile']}>
+      <Routes>
+        <Route path="/arcade/profile" element={<ArcadeProfile />} />
+        <Route path="/arcade/profile/:handle" element={<ArcadeProfile />} />
+      </Routes>
+    </MemoryRouter>);
+
+    expect(await screen.findByRole('heading', {name: 'Alice Private'})).toBeTruthy();
+    expect(screen.getByText('Secret Emerald')).toBeTruthy();
+    expect(getCached('u-1', 'player:me')).toBeTruthy();
+
+    // Sign out -> cache cleared, title reset, Alice's data gone
+    currentSession = null;
+    currentIdentity = {status: 'signed-out', user: null, profile: null};
+    view.rerender(<MemoryRouter initialEntries={['/arcade/profile']}>
+      <Routes>
+        <Route path="/arcade/profile" element={<ArcadeProfile />} />
+        <Route path="/arcade/profile/:handle" element={<ArcadeProfile />} />
+      </Routes>
+    </MemoryRouter>);
+    expect(getCached('u-1', 'player:me')).toBeUndefined();
+    expect(screen.queryByText('Secret Emerald')).toBeNull();
+    expect(document.title).not.toContain('Alice Private');
+
+    // Sign in as User B while fetch is still pending -> Alice's private data must NEVER flash
+    currentSession = {user: {id: 'u-2'}, access_token: 'jwt-2'};
+    currentIdentity = {status: 'signed-in', user: {id: 'u-2'}, profile: {user_id: 'u-2', display_name: 'Bob Fresh', username: 'bob'}};
+    view.rerender(<MemoryRouter initialEntries={['/arcade/profile']}>
+      <Routes>
+        <Route path="/arcade/profile" element={<ArcadeProfile />} />
+        <Route path="/arcade/profile/:handle" element={<ArcadeProfile />} />
+      </Routes>
+    </MemoryRouter>);
+    expect(screen.queryByText('Alice Private')).toBeNull();
+    expect(screen.queryByText('Secret Emerald')).toBeNull();
+
+    await vi.waitFor(() => expect(resolveUserB).toBeTypeOf('function'));
+    resolveUserB();
+    expect(await screen.findByRole('heading', {name: 'Bob Fresh'})).toBeTruthy();
+  });
+
+  it('refreshes PassportHero on Try again and switches cleanly between username-less peers (#7) and resets search (#9)', async () => {
+    const peersByHandle = {
+      'peer-one': {
+        ...NOTHING,
+        name: 'Peer One',
+        username: null,
+        is_me: false,
+        card: {bio: 'First bio', banner: 'crimson-ops', showcase: ''},
+        recent: Array.from({length: 5}, (_, i) => match(`p1-${i}`, new Date(Date.UTC(2026, 11, 20, 12, 10 - i)).toISOString(), {map_label: 'Nuketown'})),
+      },
+      'peer-two': {
+        ...NOTHING,
+        name: 'Peer Two',
+        username: null,
+        is_me: false,
+        card: {bio: 'Second bio', banner: 'covenant-cyan', showcase: ''},
+        recent: [match('p2-1', '2026-12-20T12:00:00Z', {map_label: 'Blood Gulch'})],
+      },
+    };
+    roster = [
+      {username: 'ann', name: 'Ann', is_me: true, games_played: 1},
+      {username: null, handle: 'peer-one', name: 'Peer One', is_me: false, games_played: 1},
+      {username: null, handle: 'peer-two', name: 'Peer Two', is_me: false, games_played: 1},
+    ];
+    let tryCount = 0;
+    vi.stubGlobal('fetch', vi.fn(async url => {
+      const endpoint = String(url).replace('https://api.example.test/arcade/', '');
+      if (endpoint === 'players') return Response.json({players: roster});
+      if (endpoint === 'package') return Response.json({installed: true, games: [], covers: {}});
+      if (endpoint === 'players/peer-one') {
+        tryCount += 1;
+        return Response.json(tryCount === 1
+          ? {...peersByHandle['peer-one'], unavailable: ['bo1_progress']}
+          : {...peersByHandle['peer-one'], card: {bio: 'Refreshed bio', banner: 'galactic-gold', showcase: ''}, unavailable: []});
+      }
+      if (endpoint === 'players/peer-two') return Response.json(peersByHandle['peer-two']);
+      return Response.json(player);
+    }));
+
+    render(<MemoryRouter initialEntries={['/arcade/profile/peer-one']}>
+      <Routes>
+        <Route path="/arcade/profile" element={<ArcadeProfile />} />
+        <Route path="/arcade/profile/:handle" element={<ArcadeProfile />} />
+      </Routes>
+    </MemoryRouter>);
+
+    expect(await screen.findByRole('heading', {name: 'Peer One'})).toBeTruthy();
+    expect(screen.getByText('First bio')).toBeTruthy();
+
+    // Try again refreshes PassportHero bio even with no user_id (#7)
+    fireEvent.click(within(screen.getByRole('status')).getByRole('button', {name: 'Try again'}));
+    expect(await screen.findByText('Refreshed bio')).toBeTruthy();
+
+    // Enter a search filter on Peer One (5 matches -> search bar visible), then switch to Peer Two (1 match -> no search bar)
+    const search = screen.getByLabelText('Search recent matches');
+    fireEvent.change(search, {target: {value: 'nuketown'}});
+    fireEvent.click(screen.getByRole('link', {name: /Peer Two/i}));
+
+    expect(await screen.findByRole('heading', {name: 'Peer Two'})).toBeTruthy();
+    expect(screen.getByText('Second bio')).toBeTruthy();
+    // Peer Two's match on Blood Gulch is visible (NOT trapped by stale "nuketown" search!) (#9)
+    expect(screen.getByText(/Blood Gulch/)).toBeTruthy();
+  });
+
+  it('updates both player:me and peer:<username> caches when editing own profile at /arcade/profile/<username> (#15)', async () => {
+    player = {...NOTHING, username: 'ann', is_me: true, card: {bio: 'Old', banner: 'starfall', showcase: ''}};
+    peer = player;
+    open('/arcade/profile/ann');
+    expect(await screen.findByRole('heading', {name: 'Ann'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: /Customize card/i}));
+    fireEvent.change(await screen.findByLabelText('Bio'), {target: {value: 'Fresh own bio'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Save card'}));
+    expect(await screen.findByRole('status')).toHaveTextContent('Card saved');
+    expect(getCached('u-1', 'peer:ann')?.card?.bio).toBe('Fresh own bio');
+    expect(getCached('u-1', 'player:me')?.card?.bio).toBe('Fresh own bio');
   });
 });

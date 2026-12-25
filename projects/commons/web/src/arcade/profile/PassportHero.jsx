@@ -47,7 +47,12 @@ function buildTopFlexes(player, played = [], career = null) {
 
   const zm = byId['bo1-zm'];
   if (zm?.bests?.round != null) {
-    const map = zm.mapBests?.[0]?.map_label || 'Black Ops Zombies';
+    const bestMap = (zm.mapBests || []).reduce((best, entry) => {
+      const r = entry?.round ?? entry?.best_round ?? entry?.extras?.round ?? -1;
+      const bestR = best?.round ?? best?.best_round ?? best?.extras?.round ?? -1;
+      return r > bestR ? entry : best;
+    }, null);
+    const map = bestMap?.map_label || bestMap?.map || 'Black Ops Zombies';
     flexes.push({
       id: 'bo1-zm',
       logo: 'bo1-zm',
@@ -202,24 +207,32 @@ export function PassportHero({
   const [badgeMissing, setBadgeMissing] = useState(false);
   const copyTimer = useRef(null);
 
-  const identityKey = `${player?.user_id ?? ''}:${player?.username ?? ''}:${isMe ? 'me' : 'other'}`;
-  const prevIdentity = useRef(identityKey);
+  const mountedRef = useRef(true);
+  const dirtyRef = useRef(false);
+
+  const dirty = cardDraft.bio.trim() !== savedCard.bio.trim()
+    || cardDraft.banner !== savedCard.banner
+    || cardDraft.showcase !== savedCard.showcase
+    || cardDraft.avatar !== savedCard.avatar;
+  dirtyRef.current = dirty;
+
+  // Sync hero identity & card whenever `player` refreshes (e.g. after Try again or navigating peers).
   useEffect(() => {
-    if (prevIdentity.current === identityKey) return;
-    prevIdentity.current = identityKey;
     setNames({name: player.name, nickname: player.nickname || ''});
     const nextCard = initialCard(player);
     setSavedCard(nextCard);
-    setCardDraft(nextCard);
-    setDrawer(null);
-    setNameDraft(null);
-    setCardStatus('');
-    setCardError('');
+    if (!dirtyRef.current) {
+      setCardDraft(nextCard);
+    }
     setBadgeMissing(false);
-  }, [identityKey, player]);
+  }, [player]);
 
-  useEffect(() => () => {
-    if (copyTimer.current) clearTimeout(copyTimer.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    };
   }, []);
 
   const customizing = drawer === 'studio';
@@ -244,11 +257,6 @@ export function PassportHero({
 
   useEffect(() => {setBadgeMissing(false);}, [avatarBase, activeAvatar]);
 
-  const dirty = cardDraft.bio.trim() !== savedCard.bio.trim()
-    || cardDraft.banner !== savedCard.banner
-    || cardDraft.showcase !== savedCard.showcase
-    || cardDraft.avatar !== savedCard.avatar;
-
   const minecraft = player?.worlds?.minecraft?.linked ? player.worlds.minecraft : null;
   const flexes = useMemo(() => buildTopFlexes(player, played, career), [player, played, career]);
   const medalProgress = useMemo(() => resolveMedalProgress(player), [player]);
@@ -256,15 +264,16 @@ export function PassportHero({
   const hasRibbon = medals.length > 0 || hasTrophyCase || formPips.length > 0 || career?.playtime || career?.arcadeLevel > 0;
 
   async function copyProfileLink() {
-    if (!username || typeof window === 'undefined') return;
+    if (!username || typeof window === 'undefined' || !navigator.clipboard?.writeText) return;
     const url = `${window.location.origin}/arcade/profile/${encodeURIComponent(username)}`;
     try {
-      await navigator.clipboard?.writeText(url);
+      await navigator.clipboard.writeText(url);
+      if (!mountedRef.current) return;
       setCopied(true);
       if (copyTimer.current) clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => setCopied(false), 2000);
+      copyTimer.current = setTimeout(() => {if (mountedRef.current) setCopied(false);}, 2000);
     } catch {
-      setCopied(false);
+      if (mountedRef.current) setCopied(false);
     }
   }
 
@@ -288,6 +297,7 @@ export function PassportHero({
         ...(cardDraft.avatar !== savedCard.avatar ? {avatar: cardDraft.avatar} : {}),
       };
       const next = await request('profile/card', 'PUT', payload);
+      if (!mountedRef.current) return;
       const nextCard = next?.card || next || {};
       const updated = {
         bio: nextCard.bio ?? payload.bio,
@@ -309,9 +319,9 @@ export function PassportHero({
         },
       });
     } catch (err) {
-      setCardError(err?.message || 'Could not save card.');
+      if (mountedRef.current) setCardError(err?.message || 'Could not save card.');
     } finally {
-      setSavingCard(false);
+      if (mountedRef.current) setSavingCard(false);
     }
   }
 

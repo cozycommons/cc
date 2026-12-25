@@ -79,6 +79,9 @@ class Results:
     def player_directory(self):
         return []
 
+    def tetris_totals(self, user_id):
+        return {"recorded_runs": 0, "lines": 0, "four_line_clears": 0, "max_combo": 0, "rival_wins": 0}
+
     def merge_profile_settings(self, user_id, patch, *, avatar=None):
         prof = self.profile(user_id)
         settings = dict(prof["settings"])

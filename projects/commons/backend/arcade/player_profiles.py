@@ -263,6 +263,7 @@ BO1_XP_PER_LEVEL = (
     44800, 46400, 48000, 49600, 51200, 52900, 54600, 56300, 58000,
 )
 BO1_MAX_LEVEL = len(BO1_XP_PER_LEVEL) + 1
+BO1_PRESTIGE_XP = sum(BO1_XP_PER_LEVEL)
 BO1_CLASS_LEVEL = 4
 BO1_STREAK_LEVEL = 10
 BO1_CAMO_LEVEL = 22
@@ -761,7 +762,7 @@ def _compute_medal_progress(
     games_by_id: dict[str, dict[str, Any]],
     career: dict[str, Any],
     standings: dict[str, dict[str, Any]],
-    rivals: list[dict[str, Any]],
+    rival_wins_total: int,
     handhelds: dict[str, Any] | None,
     worlds: dict[str, Any],
     *,
@@ -978,19 +979,19 @@ def _compute_medal_progress(
         criteria="Reach Prestige 1 in Black Ops Multiplayer",
     )
 
-    # 8. Black Ops Veteran
+    # 8. Black Ops Veteran (prestiging resets level to 1, so prestige >= 1 always earns it)
     bo1_level = _safe_nonneg_int(bo1_rec.get("level"))
     bo1_matches = _safe_nonneg_int(bo1.get("matches"))
-    bv_earned = bo1_level >= 10 or bo1_matches >= 5
-    if bo1_level >= 10 or (not bv_earned and bo1_level / 10.0 >= bo1_matches / 5.0):
+    bv_earned = bo1_prestige >= 1 or bo1_level >= 10 or bo1_matches >= 5
+    if bo1_prestige >= 1:
+        bv_cur, bv_tgt, bv_unit = bo1_prestige, 1, "prestige"
+        bv_detail = f"Prestige {bo1_prestige} in Black Ops"
+    elif bo1_level >= 10 or (not bv_earned and bo1_level / 10.0 >= bo1_matches / 5.0):
         bv_cur, bv_tgt, bv_unit = bo1_level, 10, "level"
+        bv_detail = f"Level {bo1_level} in Black Ops" if bv_earned else "Reach Level 10 or play 5 Black Ops MP matches"
     else:
         bv_cur, bv_tgt, bv_unit = bo1_matches, 5, "matches"
-    bv_detail = (
-        (f"Level {bo1_level} in Black Ops" if bo1_level >= 10 else f"{bo1_matches} MP matches")
-        if bv_earned
-        else "Reach Level 10 or play 5 Black Ops MP matches"
-    )
+        bv_detail = f"{bo1_matches} MP matches" if bv_earned else "Reach Level 10 or play 5 Black Ops MP matches"
     add(
         medal_id="bo1-veteran",
         label="Black Ops Veteran",
@@ -1186,8 +1187,8 @@ def _compute_medal_progress(
         criteria="Link your Minecraft account to Cozy Beta",
     )
 
-    # 16. Rival Victor
-    rival_wins = sum(_safe_nonneg_int(r.get("wins")) for r in rivals)
+    # 16. Rival Victor (all-time wins across all opponents, not capped at top 8)
+    rival_wins = _safe_nonneg_int(rival_wins_total)
     rv_earned = rival_wins >= 1
     rv_tier = "gold" if rival_wins >= 10 else ("silver" if rv_earned else None)
     rv_next = None if rv_tier == "gold" else ("gold" if rv_earned else "silver")
@@ -1218,7 +1219,7 @@ def _compute_medals(
     games_by_id: dict[str, dict[str, Any]],
     career: dict[str, Any],
     standings: dict[str, dict[str, Any]],
-    rivals: list[dict[str, Any]],
+    rival_wins_total: int,
     handhelds: dict[str, Any] | None,
     worlds: dict[str, Any],
     *,
@@ -1229,7 +1230,7 @@ def _compute_medals(
         games_by_id,
         career,
         standings,
-        rivals,
+        rival_wins_total,
         handhelds,
         worlds,
         include_handhelds=include_handhelds,
@@ -1420,6 +1421,7 @@ def _fetch_activity_matches(
         .select("game,mode,ended_at")
         .eq("user_id", target_id)
         .gte("ended_at", cutoff_iso)
+        .order("ended_at", desc=True)
         .limit(ACTIVITY_QUERY_LIMIT)
         .execute()
         .data
@@ -1441,6 +1443,7 @@ def _fetch_activity_runs(
         .eq("user_id", target_id)
         .eq("has_record", True)
         .gte("started_at", cutoff_epoch)
+        .order("started_at", desc=True)
         .limit(ACTIVITY_QUERY_LIMIT)
         .execute()
         .data
@@ -1529,6 +1532,42 @@ def _build_activity_summary(
     }
 
 
+def _reconcile_bo1_totals(base: dict[str, Any], combat_record: dict[str, Any] | None) -> None:
+    """Reconcile Black Ops MP stats once on the server so dossier, career, vs_me, and medals agree."""
+    if not combat_record:
+        return
+    rec_matches = (
+        _safe_nonneg_int(combat_record.get("wins"))
+        + _safe_nonneg_int(combat_record.get("losses"))
+        + _safe_nonneg_int(combat_record.get("ties"))
+    )
+    base["matches"] = max(_safe_nonneg_int(base.get("matches")), rec_matches)
+    base["won"] = max(_safe_nonneg_int(base.get("won")), _safe_nonneg_int(combat_record.get("wins")))
+    base["lost"] = max(_safe_nonneg_int(base.get("lost")), _safe_nonneg_int(combat_record.get("losses")))
+    base["drawn"] = max(_safe_nonneg_int(base.get("drawn")), _safe_nonneg_int(combat_record.get("ties")))
+    base_kills = _safe_optional_nonneg_int(base.get("kills"))
+    base_deaths = _safe_optional_nonneg_int(base.get("deaths"))
+    rec_kills = _safe_nonneg_int(combat_record.get("kills"))
+    rec_deaths = _safe_nonneg_int(combat_record.get("deaths"))
+    if base_kills is not None or rec_kills > 0 or rec_deaths > 0 or rec_matches > 0:
+        base["kills"] = max(base_kills or 0, rec_kills)
+    if base_deaths is not None or rec_kills > 0 or rec_deaths > 0 or rec_matches > 0:
+        base["deaths"] = max(base_deaths or 0, rec_deaths)
+
+
+def _map_best_sort_key(entry: dict[str, Any]) -> tuple[int, int, int, str]:
+    rnd = _safe_optional_nonneg_int(entry.get("round"))
+    score = entry.get("score")
+    score_val = int(score) if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score) else -10**12
+    kills = _safe_optional_nonneg_int(entry.get("kills"))
+    return (
+        rnd if rnd is not None else -1,
+        score_val,
+        kills if kills is not None else -1,
+        str(entry.get("ended_at") or ""),
+    )
+
+
 def _compute_career_snapshot(
     games: list[dict[str, Any]],
     standings: dict[str, dict[str, Any]],
@@ -1555,7 +1594,7 @@ def _compute_career_snapshot(
             g_wins = max(g_wins, rec["wins"])
             g_kills = max(g_kills, rec["kills"])
             g_deaths = max(g_deaths, rec["deaths"])
-            career_xp += rec["xp"]
+            career_xp += rec["xp"] + _safe_nonneg_int(rec.get("prestige")) * BO1_PRESTIGE_XP
         elif g["id"] == "mw2" and rec:
             career_xp += rec["xp"]
         elif g.get("rank") is not None:
@@ -1612,13 +1651,14 @@ def _build_vs_me(
         combat_record = None
         if title.id == "bo1":
             combat_record = viewer_bo1_record
+            _reconcile_bo1_totals(base, combat_record)
             if combat_record is not None and base["rank"] is None:
                 base["rank"] = {
                     "level": combat_record["level"],
                     "prestige": combat_record["prestige"],
                     "xp": combat_record["xp"],
-                    "kills": combat_record["kills"],
-                    "deaths": combat_record["deaths"],
+                    "kills": base["kills"],
+                    "deaths": base["deaths"],
                 }
         elif title.id == "mw2":
             combat_record = viewer_mw3_record
@@ -1974,6 +2014,9 @@ def build_player_passport(
     def _get_rivals():
         return state.rivals(target_id, MAX_RIVALS) or []
 
+    def _get_tetris_totals():
+        return state.tetris_totals(target_id) or {}
+
     def _get_h2h():
         if viewer_id is None:
             return None
@@ -1998,26 +2041,21 @@ def build_player_passport(
     cutoff_epoch = int(cutoff_dt.timestamp())
 
     with ThreadPoolExecutor(max_workers=6) as pool:
-        # Wave 1: independent top-level reads
+        # Wave 1: main reads (and owner-only optional reads).
+        # For peers (`not is_me`), wait to verify active status before downloading BO1/MW3 saves or viewer reads.
         f_profile = pool.submit(_get_profile)
         f_cp = pool.submit(_get_commons)
         f_totals = pool.submit(_get_totals, target_id)
         f_runs = pool.submit(_get_runs)
         f_standings = pool.submit(_get_standings, target_id)
-        f_bo1 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "bo1", parse_bo1_progress)
-        f_mw3 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "mw2", parse_mw3_progress)
-        f_rivals = pool.submit(_get_rivals)
+
+        f_bo1 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "bo1", parse_bo1_progress) if is_me else None
+        f_mw3 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "mw2", parse_mw3_progress) if is_me else None
+        f_rivals = pool.submit(_get_rivals) if is_me else None
         f_handhelds = pool.submit(_handhelds_summary, vault, target_id, is_me=True) if is_me else None
+        f_tetris_totals = pool.submit(_get_tetris_totals) if is_me else None
 
-        f_h2h = None
-        f_viewer_totals = None
-        f_viewer_standings = None
-        if not is_me and viewer_id:
-            f_h2h = pool.submit(_get_h2h)
-            f_viewer_totals = pool.submit(_get_totals, viewer_id)
-            f_viewer_standings = pool.submit(_get_standings, viewer_id)
-
-        # Resolve main reads first so errors fail fast and never produce an empty passport.
+        # Resolve main reads first so errors fail fast and inactive peers raise 404 before any save fetch.
         profile = f_profile.result()
         cp = f_cp.result()
         totals = f_totals.result()
@@ -2028,39 +2066,19 @@ def build_player_passport(
         if not is_me and not totals and not standings and not runs:
             raise PlayerInactive("Arcade player not found")
 
-        bo1_record = _optional(f_bo1, "bo1_progress", None)
-        mw3_record = _optional(f_mw3, "mw3_progress", None)
-        raw_rivals = _optional(f_rivals, "rivals", [])
-
-        handhelds: dict[str, Any] | None = None
-        if is_me:
-            handhelds = _optional(f_handhelds, "handhelds", None)
-
-        vs_me_core_failed = False
-        h2h = None
-        viewer_totals: list[dict[str, Any]] = []
-        viewer_standings: dict[str, Any] = {}
-        if not is_me and viewer_id:
-            h2h = _optional(f_h2h, "vs_me", None)
-            try:
-                viewer_totals = f_viewer_totals.result() if f_viewer_totals is not None else []
-                viewer_standings = f_viewer_standings.result() if f_viewer_standings is not None else {}
-            except Exception as exc:
-                _mark_unavailable("vs_me", exc)
-                vs_me_core_failed = True
-
         settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
         authoritative_nickname = str(profile.get("nickname") or "").strip()
         nickname = authoritative_nickname or str(settings.get("nickname") or "").strip()
 
         played_shooter_games = {row.get("game") for row in totals if row.get("game") in m.GAMES}
         played_campaign_games = [g for g in ("openbf", "halo-ce") if g in played_shooter_games]
-        bo1_mp_played = bo1_record is not None or any(
-            row.get("game") == "bo1" and row.get("mode") not in m.ZOMBIES for row in totals
-        )
-        mw2_played = mw3_record is not None or "mw2" in played_shooter_games
 
-        # Wave 2: gated reads based on Wave 1 results
+        # Wave 2: gated reads (plus peer saves & viewer comparison reads after confirming peer is active)
+        if not is_me:
+            f_bo1 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "bo1", parse_bo1_progress)
+            f_mw3 = pool.submit(_safe_parsed_progress, web_profiles, target_id, "mw2", parse_mw3_progress)
+            f_tetris_totals = pool.submit(_get_tetris_totals)
+
         f_display_name = pool.submit(_get_display_name) if not authoritative_nickname else None
         f_bests = {game_id: pool.submit(_get_bests, game_id) for game_id in sorted(played_shooter_games)}
         f_recent = pool.submit(_get_recent) if totals else None
@@ -2085,27 +2103,32 @@ def build_player_passport(
             else None
         )
 
-        # Peer comparison Wave 2: only fetch viewer snapshots for games target actually played
+        f_h2h = None
+        f_viewer_totals = None
+        f_viewer_standings = None
         f_viewer_bo1 = None
         f_viewer_mw3 = None
-        f_viewer_campaign = None
-        if not is_me and viewer_id and not vs_me_core_failed:
-            if bo1_mp_played:
-                f_viewer_bo1 = pool.submit(_safe_parsed_progress, web_profiles, viewer_id, "bo1", parse_bo1_progress)
-            if mw2_played:
-                f_viewer_mw3 = pool.submit(_safe_parsed_progress, web_profiles, viewer_id, "mw2", parse_mw3_progress)
-            viewer_played_campaign = [
-                g for g in played_campaign_games
-                if any(row.get("game") == g for row in viewer_totals)
-            ]
-            if viewer_played_campaign:
-                f_viewer_campaign = pool.submit(_fetch_campaign_rows, client, viewer_id, viewer_played_campaign)
+        if not is_me and viewer_id:
+            f_h2h = pool.submit(_get_h2h)
+            f_viewer_totals = pool.submit(_get_totals, viewer_id)
+            f_viewer_standings = pool.submit(_get_standings, viewer_id)
+            # Always include viewer's own BO1/MW3 saves (60s-cached) so `vs_me.career` is accurate.
+            f_viewer_bo1 = pool.submit(_safe_parsed_progress, web_profiles, viewer_id, "bo1", parse_bo1_progress)
+            f_viewer_mw3 = pool.submit(_safe_parsed_progress, web_profiles, viewer_id, "mw2", parse_mw3_progress)
 
-        # Wave 2 main reads
+        # Resolve Wave 2 main reads
         display_name = f_display_name.result() if f_display_name is not None else None
         raw_recent = f_recent.result() if f_recent is not None else []
 
-        # Wave 2 optional reads
+        # Resolve optional reads
+        bo1_record = _optional(f_bo1, "bo1_progress", None)
+        mw3_record = _optional(f_mw3, "mw3_progress", None)
+        raw_rivals = _optional(f_rivals, "rivals", []) if is_me else []
+        db_tetris_totals = _optional(f_tetris_totals, "tetris_totals", None)
+        handhelds: dict[str, Any] | None = _optional(f_handhelds, "handhelds", None) if is_me else None
+
+        mw2_played = mw3_record is not None or "mw2" in played_shooter_games
+
         bests_by_game: dict[str, list[dict[str, Any]]] = {game_id: [] for game_id in m.GAMES}
         for game_id, fut in f_bests.items():
             bests_by_game[game_id] = _optional(fut, "map_bests", [])
@@ -2132,9 +2155,33 @@ def build_player_passport(
                     _mark_unavailable("activity", exc)
                     activity_failed = True
 
-        viewer_bo1_record = _optional(f_viewer_bo1, "vs_me", None)
-        viewer_mw3_record = _optional(f_viewer_mw3, "vs_me", None)
-        viewer_campaign_rows = _optional(f_viewer_campaign, "vs_me", [])
+        vs_me_core_failed = False
+        h2h = None
+        viewer_totals: list[dict[str, Any]] = []
+        viewer_standings: dict[str, Any] = {}
+        viewer_bo1_record = None
+        viewer_mw3_record = None
+        viewer_campaign_rows: list[dict[str, Any]] = []
+        if not is_me and viewer_id:
+            h2h = _optional(f_h2h, "vs_me", None)
+            try:
+                viewer_totals = f_viewer_totals.result() if f_viewer_totals is not None else []
+                viewer_standings = f_viewer_standings.result() if f_viewer_standings is not None else {}
+            except Exception as exc:
+                _mark_unavailable("vs_me", exc)
+                vs_me_core_failed = True
+            if not vs_me_core_failed:
+                viewer_bo1_record = _optional(f_viewer_bo1, "vs_me", None)
+                viewer_mw3_record = _optional(f_viewer_mw3, "vs_me", None)
+                viewer_played_campaign = [
+                    g for g in played_campaign_games
+                    if any(row.get("game") == g for row in viewer_totals)
+                ]
+                if viewer_played_campaign:
+                    try:
+                        viewer_campaign_rows = _fetch_campaign_rows(client, viewer_id, viewer_played_campaign)
+                    except Exception as exc:
+                        _mark_unavailable("vs_me", exc)
 
     real_name = str(cp.get("display_name") or "").strip() or None if isinstance(cp, dict) else None
     username = str(cp.get("username") or "").strip() or None if isinstance(cp, dict) else None
@@ -2207,13 +2254,23 @@ def build_player_passport(
             })
 
         if title.id in ("openbf", "halo-ce"):
-            map_bests = [entry for entry in raw_map_bests if entry["mode"] != "campaign"][:MAX_MAP_BESTS]
+            candidate_bests = [entry for entry in raw_map_bests if entry["mode"] != "campaign"]
         else:
-            map_bests = raw_map_bests[:MAX_MAP_BESTS]
+            candidate_bests = raw_map_bests
+
+        # Keep one best row per map, ordered best-first before slicing.
+        best_per_map: dict[str, dict[str, Any]] = {}
+        for entry in candidate_bests:
+            key = entry["map"]
+            prev = best_per_map.get(key)
+            if prev is None or _map_best_sort_key(entry) > _map_best_sort_key(prev):
+                best_per_map[key] = entry
+        map_bests = sorted(best_per_map.values(), key=_map_best_sort_key, reverse=True)[:MAX_MAP_BESTS]
 
         combat_record = None
         if title.id == "bo1":
             combat_record = bo1_record
+            _reconcile_bo1_totals(base, combat_record)
             if combat_record is not None and base["rank"] is None:
                 base["rank"] = {
                     "level": combat_record["level"],
@@ -2221,8 +2278,8 @@ def build_player_passport(
                     "xp": combat_record["xp"],
                     "left": combat_record["left"],
                     "fraction": combat_record["fraction"],
-                    "kills": combat_record["kills"],
-                    "deaths": combat_record["deaths"],
+                    "kills": base["kills"],
+                    "deaths": base["deaths"],
                 }
         elif title.id == "mw2":
             combat_record = mw3_record
@@ -2250,33 +2307,43 @@ def build_player_passport(
         games.append(game_entry)
 
     rivals_out: list[dict[str, Any]] = []
-    for row in raw_rivals:
-        copied = dict(row)
-        rival_uid = copied.pop("user_id", None)
-        copied["avatar"] = copied.get("avatar") or wire.DEFAULT_AVATAR
-        copied["character_url"] = character_url(str(rival_uid)) if rival_uid else None
-        rivals_out.append(copied)
+    if is_me:
+        for row in raw_rivals:
+            copied = dict(row)
+            rival_uid = copied.pop("user_id", None)
+            copied["avatar"] = copied.get("avatar") or wire.DEFAULT_AVATAR
+            copied["character_url"] = character_url(str(rival_uid)) if rival_uid else None
+            rivals_out.append(copied)
 
     standings_runs = sum(
         _safe_nonneg_int(s.get("runs_recorded")) for s in standings.values() if isinstance(s, dict)
     )
-    total_lines = 0
-    total_four_clears = 0
-    max_combo: int | None = None
-    for run in runs:
-        metrics = run.get("metrics") if isinstance(run.get("metrics"), dict) else {}
-        lines = _safe_optional_nonneg_int(metrics.get("lines"))
-        if lines is not None:
-            total_lines += lines
-        fours = _safe_optional_nonneg_int(metrics.get("four_line_clears"))
-        if fours is not None:
-            total_four_clears += fours
-        combo = _safe_optional_nonneg_int(metrics.get("max_combo"))
-        if combo is not None:
-            max_combo = combo if max_combo is None else max(max_combo, combo)
+    if isinstance(db_tetris_totals, dict):
+        recorded_runs = _safe_nonneg_int(db_tetris_totals.get("recorded_runs"))
+        total_lines = _safe_nonneg_int(db_tetris_totals.get("lines"))
+        total_four_clears = _safe_nonneg_int(db_tetris_totals.get("four_line_clears"))
+        max_combo = _safe_optional_nonneg_int(db_tetris_totals.get("max_combo"))
+        rival_wins_total = _safe_nonneg_int(db_tetris_totals.get("rival_wins"))
+    else:
+        recorded_runs = len(runs)
+        total_lines = 0
+        total_four_clears = 0
+        max_combo = None
+        for run in runs:
+            metrics = run.get("metrics") if isinstance(run.get("metrics"), dict) else {}
+            lines = _safe_optional_nonneg_int(metrics.get("lines"))
+            if lines is not None:
+                total_lines += lines
+            fours = _safe_optional_nonneg_int(metrics.get("four_line_clears"))
+            if fours is not None:
+                total_four_clears += fours
+            combo = _safe_optional_nonneg_int(metrics.get("max_combo"))
+            if combo is not None:
+                max_combo = combo if max_combo is None else max(max_combo, combo)
+        rival_wins_total = sum(_safe_nonneg_int(r.get("wins")) for r in rivals_out)
 
     tetris_totals = {
-        "runs": standings_runs or len(runs),
+        "runs": max(standings_runs, recorded_runs),
         "lines": total_lines,
         "four_line_clears": total_four_clears,
         "max_combo": max_combo,
@@ -2304,7 +2371,7 @@ def build_player_passport(
         games_by_id,
         career,
         standings,
-        rivals_out,
+        rival_wins_total,
         handhelds,
         worlds,
         include_handhelds=is_me and handhelds is not None,
@@ -2337,6 +2404,15 @@ def build_player_passport(
             viewer_campaign_rows=viewer_campaign_rows,
         )
 
+    tetris_payload: dict[str, Any] = {
+        "standings": standings,
+        "runs": runs[:m.RECENT_SHOWN],
+        "ranks": tetris_ranks,
+        "totals": tetris_totals,
+    }
+    if is_me:
+        tetris_payload["rivals"] = rivals_out
+
     passport: dict[str, Any] = {
         "name": name,
         "nickname": nickname,
@@ -2349,13 +2425,7 @@ def build_player_passport(
         "career": career,
         "games": games,
         "recent": recent,
-        "tetris": {
-            "standings": standings,
-            "runs": runs[:m.RECENT_SHOWN],
-            "ranks": tetris_ranks,
-            "rivals": rivals_out,
-            "totals": tetris_totals,
-        },
+        "tetris": tetris_payload,
         "worlds": worlds,
         "medals": medals,
         "medal_progress": medal_progress,
@@ -2496,16 +2566,18 @@ def _fast_lookup_eq(client, table: str, select_cols: str, col: str, value: str) 
 
 
 def resolve_player_handle(state, handle: str) -> str | None:
-    """Resolve a Commons username, arcade handle, or normalized nickname to a `user_id`."""
+    """Resolve a Commons username, arcade handle, or exact/case-insensitive nickname to a `user_id`.
+
+    Avoids loose normalized-key matching across distinct usernames (e.g. `foo_bar` vs `foo-bar`).
+    """
     raw = str(handle or "").strip().lstrip("@").strip()
     if not raw or len(raw) > 64:
         return None
     raw_lower = raw.lower()
-    raw_key = arcade_name_key(raw)
 
     client = getattr(state, "client", None)
 
-    # Fast-path indexed lookups before any full table scan or members RPC.
+    # Fast-path indexed lookups before any scan or members RPC.
     hit = _fast_lookup_eq(client, "commons_profiles", "user_id,username", "username", raw_lower)
     if hit:
         return hit
@@ -2529,16 +2601,10 @@ def resolve_player_handle(state, handle: str) -> str | None:
         if mhandle and mhandle.lower() == raw_lower and member.get("sub"):
             return str(member["sub"])
 
-    if raw_key:
-        profile_rows = _table_rows(client, "arcade_profiles", "user_id,nickname")
-        for row in profile_rows:
-            nick = str(row.get("nickname") or "").strip()
-            if nick and arcade_name_key(nick) == raw_key and row.get("user_id"):
-                return str(row["user_id"])
-
-        for member in members:
-            mhandle = str(member.get("handle") or "").strip()
-            if mhandle and arcade_name_key(mhandle) == raw_key and member.get("sub"):
-                return str(member["sub"])
+    profile_rows = _table_rows(client, "arcade_profiles", "user_id,nickname")
+    for row in profile_rows:
+        nick = str(row.get("nickname") or "").strip()
+        if nick and nick.lower() == raw_lower and row.get("user_id"):
+            return str(row["user_id"])
 
     return None

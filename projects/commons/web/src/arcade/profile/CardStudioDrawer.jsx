@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Check, Copy, RotateCcw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
@@ -28,6 +28,11 @@ export function CardStudioDrawer({
   onSubmit,
 }) {
   const [summaryCopied, setSummaryCopied] = useState(false);
+  const copyTimer = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
 
   const previewGameId = cardDraft.showcase || played[0]?.id || '';
   const previewCard = played.find(c => c.id === previewGameId) || played[0] || null;
@@ -45,10 +50,15 @@ export function CardStudioDrawer({
       ? `${window.location.origin}/arcade/profile/${encodeURIComponent(username)}`
       : '';
     const text = url ? `${bits.join(' · ')} — ${url}` : bits.join(' · ');
+    if (!navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard?.writeText(text);
+      await navigator.clipboard.writeText(text);
       setSummaryCopied(true);
-      setTimeout(() => setSummaryCopied(false), 2000);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => {
+        copyTimer.current = null;
+        setSummaryCopied(false);
+      }, 2000);
     } catch {
       setSummaryCopied(false);
     }

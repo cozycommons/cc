@@ -18,6 +18,7 @@ CREATE FUNCTION public.arcade_player_directory() RETURNS jsonb
     ELSE NULL
    END), NULL) AS titles
   FROM public.arcade_match_results r
+  WHERE r.game IN ('bo1', 'mw2', 'halo-ce', 'openbf')
   GROUP BY r.user_id
  ),
  standing_agg AS (
@@ -98,15 +99,58 @@ $$;
 REVOKE ALL ON FUNCTION public.arcade_player_directory() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.arcade_player_directory() TO service_role;
 
-ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0119_readiness;
+-- True all-time Tetris run totals and total head-to-head wins for a single player.
+CREATE FUNCTION public.arcade_tetris_totals(p_user_id uuid) RETURNS jsonb
+ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
+ SELECT jsonb_build_object(
+  'recorded_runs', coalesce(rn.recorded_runs, 0),
+  'lines', coalesce(rn.lines, 0),
+  'four_line_clears', coalesce(rn.four_line_clears, 0),
+  'max_combo', coalesce(rn.max_combo, 0),
+  'rival_wins', coalesce(h2h.rival_wins, 0)
+ )
+ FROM (
+  SELECT
+   count(*)::bigint AS recorded_runs,
+   coalesce(sum(CASE
+    WHEN jsonb_typeof(r.metrics->'lines') = 'number'
+     AND (r.metrics->>'lines')::numeric BETWEEN 0 AND 1000000000
+    THEN trunc((r.metrics->>'lines')::numeric)::bigint ELSE 0 END), 0)::bigint AS lines,
+   coalesce(sum(CASE
+    WHEN jsonb_typeof(r.metrics->'four_line_clears') = 'number'
+     AND (r.metrics->>'four_line_clears')::numeric BETWEEN 0 AND 1000000000
+    THEN trunc((r.metrics->>'four_line_clears')::numeric)::bigint
+    WHEN jsonb_typeof(r.metrics->'tetrises') = 'number'
+     AND (r.metrics->>'tetrises')::numeric BETWEEN 0 AND 1000000000
+    THEN trunc((r.metrics->>'tetrises')::numeric)::bigint ELSE 0 END), 0)::bigint AS four_line_clears,
+   max(CASE
+    WHEN jsonb_typeof(r.metrics->'max_combo') = 'number'
+     AND (r.metrics->>'max_combo')::numeric BETWEEN 0 AND 1000000000
+    THEN trunc((r.metrics->>'max_combo')::numeric)::bigint END) AS max_combo
+  FROM public.arcade_runs r
+  WHERE r.user_id = p_user_id AND r.has_record
+ ) rn
+ CROSS JOIN (
+  SELECT coalesce(sum(h.wins), 0)::bigint AS rival_wins
+  FROM public.arcade_head_to_head h
+  WHERE h.user_id = p_user_id
+ ) h2h
+$$;
+REVOKE ALL ON FUNCTION public.arcade_tetris_totals(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.arcade_tetris_totals(uuid) TO service_role;
+
+ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0120_readiness;
 CREATE FUNCTION public.arcade_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
- PERFORM public.arcade_0119_readiness();
- IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=120)
+ PERFORM public.arcade_0120_readiness();
+ IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=121)
   OR NOT pg_catalog.has_function_privilege('service_role','public.arcade_player_directory()','EXECUTE')
   OR pg_catalog.has_function_privilege('anon','public.arcade_player_directory()','EXECUTE')
-  OR pg_catalog.has_function_privilege('authenticated','public.arcade_player_directory()','EXECUTE') THEN
+  OR pg_catalog.has_function_privilege('authenticated','public.arcade_player_directory()','EXECUTE')
+  OR NOT pg_catalog.has_function_privilege('service_role','public.arcade_tetris_totals(uuid)','EXECUTE')
+  OR pg_catalog.has_function_privilege('anon','public.arcade_tetris_totals(uuid)','EXECUTE')
+  OR pg_catalog.has_function_privilege('authenticated','public.arcade_tetris_totals(uuid)','EXECUTE') THEN
   RAISE EXCEPTION 'Arcade player directory schema contract changed';
  END IF;
  RETURN true;

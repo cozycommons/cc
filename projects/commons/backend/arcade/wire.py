@@ -227,9 +227,8 @@ def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings
     if game not in INITS:
         raise ValueError("This game has no protocol adapter")
     # Each database read is a network round trip; only login and settings need the profile.
-    if command in {"LoginOpenWebRQ", "UpdateUserOpenWebSettingsRQ"}:
-        profile = store.profile(user_id) if store is not None else {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
     if command == "LoginOpenWebRQ":
+        profile = store.profile(user_id) if store is not None else {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
         settings = set_handling(profile["legacy_settings"], profile["settings"])
         if store is None:
             # A guest has no account copy, so the movie always plays its browser copy.
@@ -257,16 +256,18 @@ def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings
         saved = parse_xml(root.findtext("Settings", ""))
         if saved.tag != "UserSettings":
             raise ValueError("Invalid settings")
-        values = dict(profile["settings"])
         das_id = int(saved.findtext("CurDas", "9001"))
         arr_id = int(saved.findtext("CurArr", "9007"))
         if not 9000 <= das_id <= 9004 or not 9006 <= arr_id <= 9010:
             raise ValueError("Unsupported handling level")
-        values["das_ms"] = DAS[das_id - 9000]
-        values["arr_ms"] = ARR[arr_id - 9006]
-        native_settings(saved, profile["legacy_settings"], shell_settings)
         if store is not None:
-            store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
+            with store.user_lock(user_id):
+                profile = store.profile(user_id)
+                values = dict(profile["settings"])
+                values["das_ms"] = DAS[das_id - 9000]
+                values["arr_ms"] = ARR[arr_id - 9006]
+                native_settings(saved, profile["legacy_settings"], shell_settings)
+                store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
         body = ""
     elif command in RECORDS.values():
         if command != RECORDS[game]:

@@ -327,7 +327,7 @@ export default function MinecraftLobby() {
                   {allowlist.map((entry) => {
                     const profileTo = entry.is_me
                       ? '/arcade/profile'
-                      : entry.commons_username
+                      : entry.commons_username && entry.has_profile
                         ? `/arcade/profile/${encodeURIComponent(entry.commons_username)}`
                         : null;
                     return (

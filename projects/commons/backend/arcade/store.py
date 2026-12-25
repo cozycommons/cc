@@ -164,14 +164,15 @@ class Store:
         return self.client.rpc("arcade_own_name", {"p_user_id": user_id}).execute().data
 
     def set_nickname(self, user_id: str, nickname: str) -> str:
-        try:
-            result = self.client.rpc("arcade_set_nickname", {
-                "p_user_id": user_id, "p_nickname": nickname,
-            }).execute().data or ""
-        except APIError as error:
-            if error.code == "P0001":
-                raise NameTaken from None
-            raise
+        with self.user_lock(user_id):
+            try:
+                result = self.client.rpc("arcade_set_nickname", {
+                    "p_user_id": user_id, "p_nickname": nickname,
+                }).execute().data or ""
+            except APIError as error:
+                if error.code == "P0001":
+                    raise NameTaken from None
+                raise
         _notify_mutated(self)
         return result
 
@@ -328,6 +329,10 @@ class Store:
     def player_directory(self) -> list[dict]:
         """Active Arcade players (with at least one saved match or Tetris run), aggregated in Postgres."""
         return self.client.rpc("arcade_player_directory", {}).execute().data or []
+
+    def tetris_totals(self, user_id: str) -> dict:
+        """All-time Tetris run totals and total rival wins across every rival, aggregated in Postgres."""
+        return self.client.rpc("arcade_tetris_totals", {"p_user_id": user_id}).execute().data or {}
 
     def standings(self, user_id: str) -> dict[str, dict]:
         rows = (self.client.table("arcade_standings")

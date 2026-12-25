@@ -663,9 +663,10 @@ def test_player_passport_directory_and_privacy_against_real_postgres(ladder):
     assert by_user["bob_db"]["sprint_best_ms"] == 58000
     assert by_user["bob_db"]["is_me"] is True
 
-    # 5. resolve_player_handle against real tables (username & normalized nickname).
+    # 5. resolve_player_handle against real tables (username & exact/case-insensitive nickname; no loose match).
     assert player_profiles.resolve_player_handle(state, "@ALICE_DB") == alice
-    assert player_profiles.resolve_player_handle(state, "alice ace") == alice
+    assert player_profiles.resolve_player_handle(state, "aliceace") == alice
+    assert player_profiles.resolve_player_handle(state, "alice ace") is None
     assert player_profiles.resolve_player_handle(state, "bob_db") == bob
 
     # 6. Own passport includes handhelds, 30-day activity, linked_at, and room; unavailable is empty.
@@ -678,11 +679,12 @@ def test_player_passport_directory_and_privacy_against_real_postgres(ladder):
     assert own["career"]["games_total"] == 5
     assert any(r.get("room") == "zm-secret1" for r in own["recent"])
 
-    # 7. Peer passport (Bob viewing Alice) omits handhelds, activity, linked_at, room, handheld-trainer medal, and keeps vs_me.
+    # 7. Peer passport (Bob viewing Alice) omits handhelds, activity, tetris.rivals, linked_at, room, handheld-trainer medal, and keeps vs_me.
     peer = player_profiles.build_player_passport(state, None, vault, alice, viewer_user_id=bob)
     assert peer["unavailable"] == []
     assert "handhelds" not in peer
     assert "activity" not in peer
+    assert "rivals" not in peer["tetris"]
     assert "linked_at" not in peer["worlds"]["minecraft"]
     assert peer["worlds"]["minecraft"] == {"linked": True, "username": "AliceMC", "verified": True}
     assert all("room" not in r for r in peer["recent"])
@@ -696,8 +698,22 @@ def test_player_passport_directory_and_privacy_against_real_postgres(ladder):
     carol_own = player_profiles.build_player_passport(state, None, vault, carol, viewer_user_id=carol)
     assert carol_own["is_me"] is True and carol_own["unavailable"] == []
 
-    # 9. Schema readiness & execute privileges for migration 0120.
+    # 9. Real Postgres arcade_tetris_totals() aggregates all-time runs and rival wins.
+    bob_totals = state.tetris_totals(bob)
+    assert bob_totals == {"recorded_runs": 1, "lines": 40, "four_line_clears": 0, "max_combo": 0, "rival_wins": 3}
+
+    # 10. arcade_player_directory() ignores non-canonical unknown game IDs in match_agg.
+    sql(
+        "INSERT INTO public.arcade_match_results(id, user_id, game, mode, map, started_at, ended_at, result, kills, reported_by) "
+        f"VALUES ('{uuid4()}', '{carol}', 'unknown-game', 'dm', 'm1', now() - interval '5 min', now(), 'won', 99, 'player');"
+    )
+    player_profiles.invalidate_players_cache(state)
+    dir_after = {p["username"]: p for p in player_profiles.list_arcade_players(state, bob)}
+    assert "carol_db" not in dir_after
+
+    # 11. Schema readiness & execute privileges for migration 0121.
     assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
-    assert sql("SELECT has_function_privilege('service_role','public.arcade_player_directory()','EXECUTE');") == "t"
-    for role in ("anon", "authenticated"):
-        assert sql(f"SELECT has_function_privilege('{role}','public.arcade_player_directory()','EXECUTE');") == "f"
+    for fn in ("arcade_player_directory()", "arcade_tetris_totals(uuid)"):
+        assert sql(f"SELECT has_function_privilege('service_role','public.{fn}','EXECUTE');") == "t"
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{fn}','EXECUTE');") == "f"

@@ -13,6 +13,7 @@ import {
   pickSpotlight,
   resolveMedalProgress,
 } from './profileData.js';
+import {fetchCached, getCached, invalidateUserCache, isCompleteProfile, setCached} from './profileCache.js';
 import {PlayersStrip, VsMeBanner} from './PlayersStrip.jsx';
 import {PassportHero} from './PassportHero.jsx';
 import {PeerComparison} from './PeerComparison.jsx';
@@ -408,5 +409,187 @@ describe('profile components', () => {
     const expandBtns = recentRegion.getAllByRole('button', {name: /Show details for/i});
     fireEvent.click(expandBtns[0]);
     expect(recentRegion.getByRole('link', {name: /Play /i})).toBeTruthy();
+  });
+
+  it('fixes Zombies top flex map selection (#4), BO1 totals reconciliation (#5), and lost Halo missions (#6)', () => {
+    const testPlayer = {
+      ...richPlayer,
+      games: [
+        {
+          id: 'bo1-zm',
+          game: 'bo1',
+          name: 'Black Ops Zombies',
+          matches: 3,
+          won: 0,
+          lost: 0,
+          drawn: 0,
+          kills: 500,
+          deaths: 2,
+          seconds: 1800,
+          best_score: 40000,
+          best_kills: 420,
+          bests: {round: 28, headshots: 88, revives: 4, points: 40000},
+          // Alphabetical order puts Ascension (R3) before Kino der Toten (R28), plus Dead Ops Arcade (no round)
+          map_bests: [
+            {map: 'zombie_cosmodrome', map_label: 'Ascension', mode: 'zclassic', round: 3},
+            {map: 'zombie_theater', map_label: 'Kino der Toten', mode: 'zclassic', round: 28},
+            {map: 'zombietron', map_label: 'Dead Ops Arcade', mode: 'zdoa', kills: 420},
+          ],
+          last_played_at: '2026-12-20T10:00:00Z',
+          rank: null,
+        },
+        {
+          id: 'bo1',
+          game: 'bo1',
+          name: 'Black Ops Multiplayer',
+          matches: 1,
+          won: 1,
+          lost: 0,
+          drawn: 0,
+          kills: 45,
+          deaths: 15,
+          seconds: 900,
+          best_score: 2000,
+          best_kills: 20,
+          bests: {},
+          // Fresh progress.bin has 0 kills/deaths while saved matches have 45/15 -> must keep 45/15 (#5)
+          combat_record: {kills: 0, deaths: 0, wins: 0, losses: 0, ties: 0},
+          last_played_at: '2026-12-20T10:00:00Z',
+          rank: {level: 4, prestige: 0, xp: 3000, fraction: 0.2, left: 1000},
+        },
+        {
+          id: 'halo-ce',
+          game: 'halo-ce',
+          name: 'Halo: Combat Evolved',
+          matches: 1,
+          won: 0,
+          lost: 1,
+          drawn: 0,
+          kills: 10,
+          deaths: 5,
+          seconds: 600,
+          best_score: 100,
+          best_kills: 10,
+          bests: {},
+          // Server says 0 completed missions despite lost a10 in map_bests & recent (#6)
+          campaign_missions: [],
+          map_bests: [{map: 'a10', map_label: 'The Pillar of Autumn', mode: 'campaign', result: 'lost', score: 100}],
+          last_played_at: '2026-12-20T10:00:00Z',
+          rank: null,
+        },
+      ],
+      recent: [
+        {
+          id: 'halo-lost',
+          game: 'halo-ce',
+          title: 'halo-ce',
+          name: 'Halo: Combat Evolved',
+          map: 'a10',
+          map_label: 'The Pillar of Autumn',
+          mode: 'campaign',
+          mode_label: 'Campaign',
+          ended_at: '2026-12-20T10:00:00Z',
+          result: 'lost',
+          kills: 10,
+          deaths: 5,
+          score: 100,
+          extras: {},
+        },
+      ],
+    };
+
+    const cards = buildGameCards(testPlayer);
+    const bo1Card = cards.find(c => c.id === 'bo1');
+    expect(bo1Card.kills).toBe(45);
+    expect(bo1Card.deaths).toBe(15);
+    expect(bo1Card.kd).toBe('3.00');
+
+    // Legacy fallback for Halo also ignores lost campaign attempts (#6)
+    const haloCard = cards.find(c => c.id === 'halo-ce');
+    expect(haloCard.haloMissions).toEqual([]);
+    const haloLegacy = buildGameCards({
+      ...testPlayer,
+      games: testPlayer.games.map(g => (g.id === 'halo-ce' ? {...g, campaign_missions: undefined} : g)),
+    }).find(c => c.id === 'halo-ce');
+    expect(haloLegacy.haloMissions).toEqual([]);
+
+    // PassportHero picks Kino der Toten (R28), NOT Ascension (R3) (#4)
+    const played = cards.filter(c => c.played);
+    const zmCard = played.find(c => c.id === 'bo1-zm');
+    render(<MemoryRouter>
+      <PassportHero
+        player={testPlayer}
+        career={computeCareer(testPlayer, played)}
+        spotlight={zmCard}
+        played={played}
+        profile={{user_id: 'u-1', display_name: 'Ann', username: 'ann'}}
+        request={vi.fn()}
+        onUpdated={vi.fn()}
+      />
+      <GameDossiers played={played} spotlight={zmCard} covers={() => null} unplayed={[]} lines={[]} />
+    </MemoryRouter>);
+
+    // Top flex inside PassportHero shows Kino der Toten for Round 28, NOT Ascension (#4)
+    const hero = screen.getByLabelText('Player passport');
+    expect(within(hero).getByText('Round 28')).toBeTruthy();
+    expect(within(hero).getByText('Kino der Toten')).toBeTruthy();
+    expect(within(hero).queryByText('Ascension')).toBeNull();
+    // Zombies single-match highs relabeled (#19) and Dead Ops Arcade falls back to kills (#21)
+    expect(screen.getByText(/Best headshots/i)).toBeTruthy();
+    expect(screen.getByText(/Best revives/i)).toBeTruthy();
+    expect(screen.getByText('Dead Ops Arcade')).toBeTruthy();
+    expect(screen.getByText('420 kills')).toBeTruthy();
+  });
+
+  it('guards PeerComparison lowerIsBetter with 0 and my_wins (#22), clipboard absence (#23), and partial cache (#17)', async () => {
+    const {container} = render(<MemoryRouter>
+      <PeerComparison
+        player={{
+          name: 'Bo',
+          is_me: false,
+          vs_me: {
+            tetris_h2h: {my_wins: 3, their_wins: 1, draws: 0},
+            metrics: [
+              {game: 'rstris', id: 'rstris:sprint', label: 'Tetris Sprint 40L', my_value: 0, their_value: 58410, my_display: '—', their_display: '0:58.41', lower_is_better: true, leader: 'them'},
+            ],
+          },
+        }}
+      />
+    </MemoryRouter>);
+
+    expect(screen.getByText('You · 3W')).toBeTruthy();
+    expect(screen.getByText('Bo · 1W')).toBeTruthy();
+    expect(container.innerHTML).not.toContain('NaN%');
+
+    // Clipboard unavailable must not falsely show "Copied" (#23)
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+    try {
+      render(<MemoryRouter>
+        <PassportHero
+          player={richPlayer}
+          career={computeCareer(richPlayer, [])}
+          spotlight={null}
+          cards={[]}
+          profile={{user_id: 'u-1', display_name: 'Ann', username: 'ann'}}
+          request={vi.fn()}
+          onUpdated={vi.fn()}
+        />
+      </MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', {name: /Copy link/i}));
+      expect(screen.queryByText('Copied')).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', {value: origClipboard, configurable: true});
+    }
+
+    // profileCache refuses partial profiles on both write and read (#17)
+    invalidateUserCache('u-cache-test');
+    const partial = {name: 'Ann', unavailable: ['bo1_progress']};
+    expect(isCompleteProfile(partial)).toBe(false);
+    setCached('u-cache-test', 'player:me', partial, 45_000);
+    const fresh = {name: 'Ann', unavailable: []};
+    const fetched = await fetchCached('u-cache-test', 'player:me', async () => fresh, 45_000, isCompleteProfile);
+    expect(fetched).toEqual(fresh);
+    expect(getCached('u-cache-test', 'player:me')).toEqual(fresh);
   });
 });

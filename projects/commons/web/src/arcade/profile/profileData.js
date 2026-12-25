@@ -103,8 +103,16 @@ export function formatWinRate(won, lost, drawn = 0) {
 }
 
 function extractHaloMissions(game, recent = []) {
+  if (Array.isArray(game.campaign_missions)) {
+    const done = new Set();
+    for (const item of game.campaign_missions) {
+      const id = typeof item === 'string' ? item : item?.map || item?.id;
+      if (id && HALO_MISSION_IDS.has(id)) done.add(id);
+    }
+    return HALO_MISSION_ORDER.filter(mission => done.has(mission.id)).map(mission => mission.id);
+  }
   const done = new Set();
-  const list = game.campaign_missions || game.halo_missions || [];
+  const list = game.halo_missions || [];
   for (const item of list) {
     const id = typeof item === 'string' ? item : item?.map || item?.id;
     if (id && HALO_MISSION_IDS.has(id)) done.add(id);
@@ -112,10 +120,11 @@ function extractHaloMissions(game, recent = []) {
   const mapBests = game.map_bests || game.best_by_map || [];
   for (const entry of mapBests) {
     const id = entry?.map;
-    if (id && HALO_MISSION_IDS.has(id)) done.add(id);
+    if (id && entry?.mode === 'campaign' && entry?.result !== 'lost' && HALO_MISSION_IDS.has(id)) done.add(id);
   }
   for (const match of recent) {
-    if (match?.game === 'halo-ce' && match?.map && HALO_MISSION_IDS.has(match.map)) {
+    if (match?.game === 'halo-ce' && match?.mode === 'campaign' && match?.result !== 'lost'
+        && match?.map && HALO_MISSION_IDS.has(match.map)) {
       done.add(match.map);
     }
   }
@@ -205,22 +214,41 @@ function buildStandardCard(game, saved, recent) {
   const lost = game.lost || 0;
   const drawn = game.drawn || 0;
   const decided = won + lost + drawn > 0;
+  const crWins = combatRecord?.wins || 0;
+  const crLosses = combatRecord?.losses || 0;
+  const crTies = combatRecord?.ties || 0;
+  const crMatches = crWins + crLosses + crTies;
+  const useCrWlt = crMatches > won + lost + drawn;
   const bests = game.bests || {};
-  const kills = fallbackRank?.kills ?? combatRecord?.kills ?? game.kills ?? null;
-  const deaths = fallbackRank?.deaths ?? combatRecord?.deaths ?? game.deaths ?? null;
+  const gameKills = game.kills ?? null;
+  const crKills = combatRecord?.kills ?? null;
+  const kills = fallbackRank?.kills ?? (
+    gameKills != null && crKills != null
+      ? Math.max(gameKills, crKills)
+      : (gameKills ?? crKills)
+  );
+  const gameDeaths = game.deaths ?? null;
+  const crDeaths = combatRecord?.deaths ?? null;
+  const deaths = fallbackRank?.deaths ?? (
+    gameDeaths != null && crDeaths != null
+      ? Math.max(gameDeaths, crDeaths)
+      : (gameDeaths ?? crDeaths)
+  );
   const mapBests = game.map_bests || game.best_by_map || [];
   const modes = game.modes || [];
   const haloMissions = game.id === 'halo-ce' ? extractHaloMissions(game, recent) : [];
   const openbfStory = game.id === 'openbf' ? extractOpenbfStory(game, recent) : null;
   const kd = formatKD(kills, deaths);
-  const wltWins = decided ? won : (combatRecord?.wins ?? 0);
-  const wltLosses = decided ? lost : (combatRecord?.losses ?? 0);
-  const wltTies = decided ? drawn : (combatRecord?.ties ?? 0);
+  const wltWins = useCrWlt ? crWins : (decided ? won : crWins);
+  const wltLosses = useCrWlt ? crLosses : (decided ? lost : crLosses);
+  const wltTies = useCrWlt ? crTies : (decided ? drawn : crTies);
+  const hasWlt = wltWins + wltLosses + wltTies > 0;
+  const totalMatches = Math.max(game.matches || 0, crMatches);
   const winRate = formatWinRate(wltWins, wltLosses, wltTies);
   const seconds = game.seconds || combatRecord?.seconds || 0;
   const playtime = formatPlaytime(seconds);
   const played = Boolean(
-    game.matches > 0
+    totalMatches > 0
     || rank
     || combatRecord
     || mapBests.length > 0
@@ -228,9 +256,9 @@ function buildStandardCard(game, saved, recent) {
     || (openbfStory && (openbfStory.completedCount > 0 || openbfStory.played.length > 0)),
   );
   const stats = [
-    ['Matches', game.matches || null],
-    ['Won', decided ? won : null],
-    ['Lost', decided ? lost : null],
+    ['Matches', totalMatches || null],
+    ['Won', hasWlt ? wltWins : null],
+    ['Lost', hasWlt ? wltLosses : null],
     ['Best round', bests.round],
     ['Kills', kills],
     ['Deaths', deaths],
@@ -248,7 +276,7 @@ function buildStandardCard(game, saved, recent) {
     rank,
     played,
     hiddenWhenUnplayed: game.id === 'mw2',
-    matches: game.matches || 0,
+    matches: totalMatches,
     won: wltWins,
     lost: wltLosses,
     drawn: wltTies,

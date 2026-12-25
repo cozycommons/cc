@@ -285,13 +285,47 @@ class _FakeClient:
             return _FakeRpcCall(self.totals_map.get(params["p_user_id"], []))
         if name == "arcade_match_bests":
             return _FakeRpcCall(self.bests_map.get((params["p_user_id"], params["p_game"]), []))
+        if name == "arcade_tetris_totals":
+            uid = params["p_user_id"]
+            recorded_runs = 0
+            lines = 0
+            four_line_clears = 0
+            max_combo = 0
+            for row in self.tables["arcade_runs"]:
+                if row.get("user_id") != uid or not row.get("has_record"):
+                    continue
+                recorded_runs += 1
+                met = row.get("metrics") if isinstance(row.get("metrics"), dict) else {}
+                lval = met.get("lines")
+                if isinstance(lval, int) and not isinstance(lval, bool) and lval > 0:
+                    lines += lval
+                fval = met.get("four_line_clears")
+                if fval is None:
+                    fval = met.get("tetrises")
+                if isinstance(fval, int) and not isinstance(fval, bool) and fval > 0:
+                    four_line_clears += fval
+                cval = met.get("max_combo")
+                if isinstance(cval, int) and not isinstance(cval, bool) and cval > max_combo:
+                    max_combo = cval
+            rival_wins = sum(
+                int(row.get("wins") or 0)
+                for row in self.tables["arcade_head_to_head"]
+                if row.get("user_id") == uid
+            )
+            return _FakeRpcCall({
+                "recorded_runs": recorded_runs,
+                "lines": lines,
+                "four_line_clears": four_line_clears,
+                "max_combo": max_combo,
+                "rival_wins": rival_wins,
+            })
         if name == "arcade_player_directory":
             from arcade import matches as m
             out = []
             match_by_uid: dict[str, list[dict]] = {}
             for row in self.tables["arcade_match_results"]:
                 uid = str(row.get("user_id") or "")
-                if uid:
+                if uid and row.get("game") in m.GAMES:
                     match_by_uid.setdefault(uid, []).append(row)
             standings_by_uid: dict[str, list[dict]] = {}
             for row in self.tables["arcade_standings"]:
@@ -656,6 +690,7 @@ def _build_rich_env(monkeypatch):
          "last_played_at": "2026-12-23T08:00:00+00:00", "real_name": "Bob Builder", "username": "bob_b"},
     ]
     db.tables["arcade_head_to_head"] = [
+        {"user_id": "alice", "opponent_id": "bob", "wins": 5, "losses": 2, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00"},
         {"user_id": "bob", "opponent_id": "alice", "wins": 2, "losses": 5, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00"},
     ]
 
@@ -831,8 +866,8 @@ def test_players_directory_handle_resolution_peer_vs_me_and_readonly(monkeypatch
         for forbidden in ("user_id", "sub", "email", "avatar_url", "venmo", "legacyUsername"):
             assert forbidden not in p
 
-    # Resolve by Commons username (with/without @, case-insensitive), handle, and normalized nickname
-    for handle in ("alice_dev", "@ALICE_DEV", "Soggy Noodle", "soggy_noodle", "SoggyNoodle"):
+    # Resolve by Commons username (with/without @, case-insensitive) and exact/case-insensitive nickname
+    for handle in ("alice_dev", "@ALICE_DEV", "Soggy Noodle", "soggy noodle"):
         peer = env.api.get(f"/arcade/players/{handle}")
         assert peer.status_code == 200, handle
         pbody = peer.json()
@@ -842,12 +877,17 @@ def test_players_directory_handle_resolution_peer_vs_me_and_readonly(monkeypatch
             "wins": 2, "losses": 5, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00",
         }
         assert set(pbody["vs_me"]) == {"tetris_h2h", "summary", "career", "metrics"}
-        # Peer privacy: handhelds, activity, handheld-trainer medal, linked_at, and room are omitted
+        # Peer privacy: handhelds, activity, handheld-trainer medal, linked_at, tetris.rivals, and room are omitted
         assert "handhelds" not in pbody
         assert "activity" not in pbody
+        assert "rivals" not in pbody["tetris"]
         assert "linked_at" not in pbody["worlds"]["minecraft"]
         assert all(m["id"] != "handheld-trainer" for m in pbody["medals"])
         assert all(m["id"] != "handheld-trainer" for m in pbody["medal_progress"])
+
+    # Loose punctuation/whitespace normalization must NOT misroute across handles
+    assert env.api.get("/arcade/players/soggy_noodle").status_code == 404
+    assert env.api.get("/arcade/players/SoggyNoodle").status_code == 404
 
     # Viewing inactive Carol (0 matches, 0 Tetris runs) returns 404 and never inserts an arcade_profiles row
     carol_resp = env.api.get("/arcade/players/carol_n")
@@ -903,7 +943,8 @@ def test_peer_exact_key_set_privacy_contract(monkeypatch):
     }
     assert set(peer["worlds"].keys()) == {"minecraft", "has_character_service"}
     assert set(peer["worlds"]["minecraft"].keys()) == {"linked", "username", "verified"}
-    assert set(peer["tetris"].keys()) == {"standings", "runs", "ranks", "rivals", "totals"}
+    assert set(peer["tetris"].keys()) == {"standings", "runs", "ranks", "totals"}
+    assert "rivals" not in peer["tetris"]
     assert peer["unavailable"] == []
 
     # No handhelds, no activity, no room codes, no trainer/ROM strings anywhere in peer response
@@ -1037,10 +1078,18 @@ def test_mc_beta_allowlist_includes_commons_username():
     assert status["allowlist"] == [{
         "display_name": "Alice Lovelace",
         "commons_username": "alice_dev",
+        "has_profile": False,
         "username": "Notch",
         "verified": True,
         "is_me": True,
     }]
+
+    # Once Alice has an active Arcade match, has_profile becomes True
+    db.tables["arcade_match_results"].append({
+        "id": "m1", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "result": "won", "kills": 10,
+    })
+    status_active = api.get("/arcade/minecraft/status").json()
+    assert status_active["allowlist"][0]["has_profile"] is True
 
 
 
@@ -1542,14 +1591,14 @@ def test_rich_multi_game_vs_me_and_gated_viewer_profile_fetches():
             return super().get(user_id, game)
 
     wp = _TrackingWebProfiles(None)
-    # Alice played BO1 MP, NOT MW3 -> Bob's MW3 must NOT be fetched!
+    # Alice played BO1 MP, NOT MW3 -> Bob's MW3 IS still fetched so vs_me.career includes his MW3 progress
     wp.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=5000, prestige=0, kills=200, deaths=100)}})
     wp.put("bob", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=12000, prestige=1, kills=300, deaths=100)}})
     wp.put("bob", "mw2", {"files": _make_mw3_files(2000)})
 
     passport = player_profiles.build_player_passport(Store(db), wp, None, "alice", viewer_user_id="bob")
     assert ("bob", "bo1") in fetched_profiles
-    assert ("bob", "mw2") not in fetched_profiles
+    assert ("bob", "mw2") in fetched_profiles
 
     vs = passport["vs_me"]
     assert vs["tetris_h2h"]["wins"] == 3
@@ -1571,7 +1620,7 @@ def test_rich_multi_game_vs_me_and_gated_viewer_profile_fetches():
     assert vs["summary"]["their_leads"] == 3
     assert vs["summary"]["ties"] == 2
     assert vs["career"]["their_games_played"] == 5
-    assert vs["career"]["my_games_played"] == 5
+    assert vs["career"]["my_games_played"] == 6
 
 
 def test_30_day_activity_summary_streaks_and_fallback():
@@ -1741,3 +1790,192 @@ def test_parsed_progress_cache_by_rev_and_store_isolation():
     r3 = player_profiles._safe_parsed_progress(store_a, "alice", "mw2", counting_mw3_parser)
     assert r3 is not None and r3["xp"] == 4000
     assert parse_calls == 3
+
+
+# ---------------------------------------------------------------------------
+# 9. Regression Tests for Bug-Hunt Pass (Items 2, 4, 5, 8, 10, 11, 12, 14, 20)
+# ---------------------------------------------------------------------------
+
+def test_resolve_handle_does_not_misroute_similar_usernames():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "u1", "display_name": "Foo Dash", "username": "foo-bar"},
+    ]
+    state = Store(db)
+    assert player_profiles.resolve_player_handle(state, "foo-bar") == "u1"
+    assert player_profiles.resolve_player_handle(state, "foo_bar") is None
+    assert player_profiles.resolve_player_handle(state, "foobar") is None
+
+
+def test_map_bests_sorted_best_first_and_deduplicated_per_map():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.totals_map["alice"] = [
+        {"game": "bo1", "mode": "zclassic", "matches": 2, "won": 0, "lost": 0, "drawn": 0,
+         "kills": 500, "deaths": 2, "seconds": 1800, "best_score": 50000, "best_kills": 450,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {"round": 28}},
+        {"game": "bo1", "mode": "tdm", "matches": 2, "won": 2, "lost": 0, "drawn": 0,
+         "kills": 40, "deaths": 10, "seconds": 600, "best_score": 2500, "best_kills": 25,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    # Returned alphabetically like Postgres DISTINCT ON (mode, map):
+    # zombie_cosmodrome (R3) comes BEFORE zombie_theater (R28), and mp_nuked appears in both dom and tdm!
+    db.bests_map[("alice", "bo1")] = [
+        {"id": "zm-low", "game": "bo1", "mode": "zclassic", "map": "zombie_cosmodrome",
+         "result": None, "score": 3000, "kills": 30, "deaths": 1, "extras": {"round": 3},
+         "ended_at": "2026-12-21T10:00:00+00:00"},
+        {"id": "zm-high", "game": "bo1", "mode": "zclassic", "map": "zombie_theater",
+         "result": None, "score": 50000, "kills": 450, "deaths": 1, "extras": {"round": 28},
+         "ended_at": "2026-12-23T10:00:00+00:00"},
+        {"id": "mp-dom", "game": "bo1", "mode": "dom", "map": "mp_nuked",
+         "result": "won", "score": 1200, "kills": 12, "deaths": 6, "extras": {},
+         "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "mp-tdm", "game": "bo1", "mode": "tdm", "map": "mp_nuked",
+         "result": "won", "score": 2500, "kills": 25, "deaths": 4, "extras": {},
+         "ended_at": "2026-12-23T10:00:00+00:00"},
+    ]
+
+    passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+    games = {g["id"]: g for g in passport["games"]}
+
+    zm_maps = games["bo1-zm"]["map_bests"]
+    assert [m["map"] for m in zm_maps] == ["zombie_theater", "zombie_cosmodrome"]
+    assert zm_maps[0]["round"] == 28
+
+    mp_maps = games["bo1"]["map_bests"]
+    assert len(mp_maps) == 1
+    assert mp_maps[0]["map"] == "mp_nuked"
+    assert mp_maps[0]["score"] == 2500
+    assert mp_maps[0]["kills"] == 25
+
+
+def test_bo1_totals_reconciled_across_dossier_career_and_veteran_medal():
+    # Case A: 1 saved match + progress.bin with 50W/30L/2T, 900K/600D, level 8
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.totals_map["alice"] = [
+        {"game": "bo1", "mode": "tdm", "matches": 1, "won": 1, "lost": 0, "drawn": 0,
+         "kills": 15, "deaths": 10, "seconds": 600, "best_score": 1500, "best_kills": 15,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    wp = WebProfileStore(None)
+    wp.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(
+        xp=12000, prestige=0, kills=900, deaths=600, wins=50, losses=30, ties=2,
+    )}})
+    p_a = player_profiles.build_player_passport(Store(db), wp, None, "alice", viewer_user_id="alice")
+    bo1_a = next(g for g in p_a["games"] if g["id"] == "bo1")
+    assert (bo1_a["matches"], bo1_a["won"], bo1_a["lost"], bo1_a["drawn"]) == (82, 50, 30, 2)
+    assert (bo1_a["kills"], bo1_a["deaths"]) == (900, 600)
+    assert p_a["career"]["total_matches"] == 82
+    assert p_a["career"]["total_kills"] == 900
+    assert "bo1-veteran" in {m["id"] for m in p_a["medals"]}
+
+    # Case B: 3 saved matches (45K/15D) + fresh progress.bin (0K/0D) keeps 45K/15D
+    db_b = _FakeClient()
+    db_b.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db_b.totals_map["alice"] = [
+        {"game": "bo1", "mode": "tdm", "matches": 3, "won": 2, "lost": 1, "drawn": 0,
+         "kills": 45, "deaths": 15, "seconds": 900, "best_score": 2000, "best_kills": 20,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    wp_b = WebProfileStore(None)
+    wp_b.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=500, prestige=0, kills=0, deaths=0)}})
+    p_b = player_profiles.build_player_passport(Store(db_b), wp_b, None, "alice", viewer_user_id="alice")
+    bo1_b = next(g for g in p_b["games"] if g["id"] == "bo1")
+    assert (bo1_b["matches"], bo1_b["kills"], bo1_b["deaths"]) == (3, 45, 15)
+
+    # Case C: Prestige 1 Level 1 with 0 saved matches still earns bo1-veteran AND does NOT drop Arcade Career Level vs Prestige 0 Lv 50 (#11)
+    db_c = _FakeClient()
+    db_c.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    wp_p0 = WebProfileStore(None)
+    wp_p0.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=player_profiles.BO1_PRESTIGE_XP, prestige=0)}})
+    p_lv50 = player_profiles.build_player_passport(Store(db_c), wp_p0, None, "alice", viewer_user_id="alice")
+    wp_c = WebProfileStore(None)
+    wp_c.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=0, prestige=1)}})
+    p_c = player_profiles.build_player_passport(Store(db_c), wp_c, None, "alice", viewer_user_id="alice")
+    assert "bo1-veteran" in {m["id"] for m in p_c["medals"]}
+    assert p_c["career"]["arcade_level"] >= p_lv50["career"]["arcade_level"]
+    assert p_c["career"]["arcade_level"] > 50
+
+
+def test_tetris_all_time_totals_and_rival_victor_beyond_limits():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.tables["arcade_standings"] = [
+        {"user_id": "alice", "game": "sprint", "runs_recorded": 30, "best_time_ms": 58_000,
+         "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+    ]
+    # 35 finished runs: oldest run (outside 30-run display slice) holds career max_combo=15
+    for idx in range(35):
+        db.tables["arcade_runs"].append({
+            "id": f"r-{idx:02d}",
+            "user_id": "alice",
+            "game": "sprint",
+            "started_at": f"2026-12-01T00:{idx:02d}:00+00:00",
+            "has_record": True,
+            "metrics": {"lines": 40, "four_line_clears": 4, "max_combo": 15 if idx == 0 else 2},
+        })
+    # 9 rivals: the 8 most recent have 0 wins (shown in display slice), while the 9th oldest has 10 wins!
+    db.rivals_map["alice"] = [
+        {"user_id": f"opp-{i}", "name": f"Opp {i}", "avatar": None, "wins": 0, "losses": 1, "draws": 0,
+         "last_played_at": f"2026-12-20T00:{10 - i:02d}:00+00:00", "real_name": f"Opp {i}", "username": f"opp_{i}"}
+        for i in range(8)
+    ]
+    for i in range(8):
+        db.tables["arcade_head_to_head"].append({
+            "user_id": "alice", "opponent_id": f"opp-{i}", "wins": 0, "losses": 1, "draws": 0,
+            "last_played_at": f"2026-12-20T00:{10 - i:02d}:00+00:00",
+        })
+    db.tables["arcade_head_to_head"].append({
+        "user_id": "alice", "opponent_id": "opp-old", "wins": 10, "losses": 0, "draws": 0,
+        "last_played_at": "2026-11-01T00:00:00+00:00",
+    })
+
+    passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+    # True all-time totals across all 35 runs (not capped at 30) and max(standings=30, recorded=35) == 35
+    assert passport["tetris"]["totals"] == {
+        "runs": 35,
+        "lines": 1400,
+        "four_line_clears": 140,
+        "max_combo": 15,
+    }
+    rival_medal = next(m for m in passport["medal_progress"] if m["id"] == "rival-victor")
+    assert rival_medal["earned"] is True
+    assert rival_medal["tier"] == "gold"
+    assert rival_medal["current"] == 10
+
+
+def test_inactive_peer_never_downloads_private_web_profiles():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "carol", "display_name": "Carol Quiet", "username": "carol_n"},
+        {"user_id": "bob", "display_name": "Bob", "username": "bob_b"},
+    ]
+    downloaded: list[tuple[str, str]] = []
+
+    class _SpyWebProfiles(WebProfileStore):
+        def get(self, user_id: str, game: str):
+            downloaded.append((user_id, game))
+            return super().get(user_id, game)
+
+    wp = _SpyWebProfiles(None)
+    wp.put("carol", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=5000)}})
+
+    with pytest.raises(player_profiles.PlayerInactive):
+        player_profiles.build_player_passport(Store(db), wp, None, "carol", viewer_user_id="bob")
+    assert downloaded == []

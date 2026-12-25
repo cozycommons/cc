@@ -52,6 +52,10 @@ export function setCached(userId, key, value, ttlMs = DEFAULT_TTL_MS) {
   writeEntry(bucket, userId, key, value, ttlMs);
 }
 
+export function isCompleteProfile(player) {
+  return !(Array.isArray(player?.unavailable) && player.unavailable.length > 0);
+}
+
 export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS, shouldCache = null) {
   if (!userId) {
     try {
@@ -61,7 +65,7 @@ export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS, should
     }
   }
   const cached = getCached(userId, key);
-  if (cached !== undefined) return Promise.resolve(cached);
+  if (cached !== undefined && (!shouldCache || shouldCache(cached))) return Promise.resolve(cached);
 
   const bucket = bucketFor(globalThis.fetch);
   const inflight = userMap(bucket.inflight, userId, true);

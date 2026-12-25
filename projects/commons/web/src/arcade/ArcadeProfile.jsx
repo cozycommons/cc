@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import {AlertCircle, Moon, Sun} from 'lucide-react';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
@@ -20,7 +20,7 @@ import {
   computeCareer,
   pickSpotlight,
 } from './profile/profileData.js';
-import {fetchCached, getCached, invalidateUserCache, prefetchCached, setCached} from './profile/profileCache.js';
+import {fetchCached, getCached, invalidateUserCache, isCompleteProfile, prefetchCached, setCached} from './profile/profileCache.js';
 import {PlayersStrip, VsMeBanner} from './profile/PlayersStrip.jsx';
 import {PassportHero} from './profile/PassportHero.jsx';
 import {PeerComparison} from './profile/PeerComparison.jsx';
@@ -35,10 +35,6 @@ const EMPTY_OBJ = {};
 const PLAYER_TTL = 45_000;
 const ROSTER_TTL = 60_000;
 const PACKAGE_TTL = 5 * 60_000;
-
-function isCompleteProfile(player) {
-  return !(Array.isArray(player?.unavailable) && player.unavailable.length > 0);
-}
 
 function needsClientRankFallback(player) {
   if (!player || player.is_me === false) return false;
@@ -170,8 +166,29 @@ export default function ArcadeProfile() {
   const [switching, setSwitching] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const pageTitle = handle && player?.name ? `${player.name} — Cozy Arcade` : 'Your arcade profile';
+  const prevUserIdRef = useRef(userId);
+  const activeUserIdRef = useRef(userId);
+  const activeTargetKeyRef = useRef(targetKey);
+  activeUserIdRef.current = userId;
+  activeTargetKeyRef.current = targetKey;
+
+  const pageTitle = userId && handle && player?.name ? player.name : 'Your arcade profile';
   usePageTitle(pageTitle);
+
+  // Clear all in-memory state and previous user's cache whenever the signed-in account changes or signs out.
+  useEffect(() => {
+    const prevUserId = prevUserIdRef.current;
+    if (prevUserId === userId) return;
+    prevUserIdRef.current = userId;
+    if (prevUserId) invalidateUserCache(prevUserId);
+    const nextCachedPlayer = userId ? getCached(userId, targetKey) : undefined;
+    setPlayer(nextCachedPlayer !== undefined && isCompleteProfile(nextCachedPlayer) ? nextCachedPlayer : null);
+    setRanks(EMPTY_OBJ);
+    setRoster(userId ? getCached(userId, 'players') ?? EMPTY_ARRAY : EMPTY_ARRAY);
+    setBundle(userId ? getCached(userId, 'package') ?? null : null);
+    setError('');
+    setSwitching(false);
+  }, [userId, targetKey]);
 
   // Load shared roster & package once per user session (cached across self <-> peer switches).
   useEffect(() => {
@@ -186,12 +203,12 @@ export default function ArcadeProfile() {
     return () => {live = false;};
   }, [userId, request]);
 
-  // Load target player (instant from cache when available; never blanks PlayersStrip on peer switch).
+  // Load target player (instant from cache when available; never blanks PlayersStrip on same-user peer switch).
   useEffect(() => {
     if (!userId) return undefined;
     let live = true;
     const cached = getCached(userId, targetKey);
-    if (cached) {
+    if (cached !== undefined && isCompleteProfile(cached)) {
       setPlayer(cached);
       setError('');
       setSwitching(false);
@@ -205,7 +222,7 @@ export default function ArcadeProfile() {
         if (!live) return;
         setPlayer(next);
         setSwitching(false);
-        if (!handle && needsClientRankFallback(next)) {
+        if (next?.is_me !== false && needsClientRankFallback(next)) {
           Promise.all(
             Object.keys(SAVED_RANKS).map(id => SAVED_RANKS[id](request).then(r => [id, r]).catch(() => [id, null])),
           ).then(entries => {
@@ -240,19 +257,30 @@ export default function ArcadeProfile() {
   }, [userId, request]);
 
   const handleUpdated = useCallback(nextPlayer => {
-    setPlayer(nextPlayer);
-    if (userId) {
-      if (isCompleteProfile(nextPlayer)) {
-        setCached(userId, 'player:me', nextPlayer, PLAYER_TTL);
-      } else {
-        invalidateUserCache(userId, 'player:me');
-      }
-      invalidateUserCache(userId, 'players');
+    if (!userId || activeUserIdRef.current !== userId) return;
+    const ownKeys = new Set(['player:me', targetKey]);
+    if (nextPlayer?.username) ownKeys.add(`peer:${nextPlayer.username.toLowerCase()}`);
+    // Guard against an in-flight card/name save completing after switching to another player's page.
+    if (ownKeys.has(activeTargetKeyRef.current)) {
+      setPlayer(nextPlayer);
     }
+    for (const key of ownKeys) {
+      if (isCompleteProfile(nextPlayer)) {
+        setCached(userId, key, nextPlayer, PLAYER_TTL);
+      } else {
+        invalidateUserCache(userId, key);
+      }
+    }
+    invalidateUserCache(userId, 'players');
     setRoster(prev => prev.map(entry => (entry.is_me
-      ? {...entry, name: nextPlayer.name, banner: nextPlayer.card?.banner || entry.banner}
+      ? {
+        ...entry,
+        name: nextPlayer.name,
+        avatar: nextPlayer.avatar ?? entry.avatar,
+        card: nextPlayer.card ? {...entry.card, ...nextPlayer.card} : entry.card,
+      }
       : entry)));
-  }, [userId]);
+  }, [userId, targetKey]);
 
   const avatarBase = bundle?.avatar_base ? playerBase() + bundle.avatar_base : null;
   const avatars = Array.isArray(bundle?.avatars) ? bundle.avatars : EMPTY_ARRAY;
@@ -284,6 +312,7 @@ export default function ArcadeProfile() {
             ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={handleRetry}>Try again</button></div>
             : player
               ? <ProfileView
+                key={`${userId}:${targetKey}`}
                 player={player}
                 ranks={ranks}
                 roster={roster}

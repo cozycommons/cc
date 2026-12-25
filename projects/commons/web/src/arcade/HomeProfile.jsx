@@ -6,7 +6,7 @@ import {otherName} from './ArcadeName.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import PlayerCharacter from './PlayerCharacter.jsx';
 import {clock} from './RunHistory';
-import {fetchCached, getCached, prefetchCached, prefetchProfilePage} from './profile/profileCache.js';
+import {fetchCached, getCached, isCompleteProfile, prefetchCached, prefetchProfilePage} from './profile/profileCache.js';
 
 const MAX_LEVELS = 2;
 const PLAYER_TTL_MS = 45_000;
@@ -29,12 +29,12 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
   useEffect(() => {
     if (!signedIn) {setPlayer(null); return undefined;}
     const cached = getCached(userId, 'player:me');
-    if (cached !== undefined) {
+    if (cached !== undefined && isCompleteProfile(cached)) {
       setPlayer(cached);
       return undefined;
     }
     let live = true;
-    fetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL_MS)
+    fetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL_MS, isCompleteProfile)
       .then(next => {if (live) setPlayer(next);})
       .catch(() => {});
     return () => {live = false;};

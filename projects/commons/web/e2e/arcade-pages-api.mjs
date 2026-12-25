@@ -143,11 +143,13 @@ const PLAYER = {
   },
   vs_me: null,
 };
+const {rivals: _peerRivals, ...peerTetris} = PLAYER.tetris;
 const PEER_PLAYER = {
   ...PLAYER,
   name: 'Bo', nickname: 'Bo', real_name: 'Bo Example', username: 'bo', is_me: false,
   card: {bio: 'Battlefront and Tetris Battle.', banner: 'covenant-cyan', showcase: 'openbf'},
   career: {...PLAYER.career, games_played: 5, games_total: 5},
+  tetris: peerTetris,
   games: [
     ...PLAYER.games.slice(0, 4),
     played('openbf', 'openbf', 'Star Wars: Battlefront', {

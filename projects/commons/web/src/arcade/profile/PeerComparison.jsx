@@ -8,6 +8,7 @@ function barWidths(myVal, theirVal, lowerIsBetter) {
   if (!Number.isFinite(a) || !Number.isFinite(b) || (a <= 0 && b <= 0)) return [50, 50];
   if (lowerIsBetter) {
     // Lower is better (e.g., Sprint time ms): faster time gets the fuller bar.
+    if (a <= 0 || b <= 0) return [50, 50];
     const best = Math.min(a, b);
     return [
       Math.max(18, Math.round((best / a) * 100)),
@@ -29,13 +30,12 @@ export const PeerComparison = memo(function PeerComparison({player}) {
   const h2h = vs.tetris_h2h || null;
   const metrics = Array.isArray(vs.metrics) ? vs.metrics : [];
   const summary = vs.summary || null;
-  const hasH2h = Boolean(h2h && ((h2h.wins || 0) + (h2h.losses || 0) + (h2h.draws || 0) > 0));
-  if (!hasH2h && metrics.length === 0) return null;
-
   const wins = h2h ? (h2h.my_wins ?? h2h.wins ?? 0) : 0;
   const losses = h2h ? (h2h.their_wins ?? h2h.losses ?? 0) : 0;
   const draws = h2h ? (h2h.draws ?? 0) : 0;
   const totalH2h = wins + losses + draws;
+  const hasH2h = totalH2h > 0;
+  if (!hasH2h && metrics.length === 0) return null;
 
   return <section className="profile-compare" aria-labelledby="profile-compare-head">
     <div className="profile-compare-head">
