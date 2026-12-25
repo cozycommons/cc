@@ -163,7 +163,7 @@ const LOOKS = {
     ...look(1, 250, [
       'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
     ]),
-    { id: 15, flag: 15, label: 'Gold', cost: 50000, prestige: 14 },
+    { id: 15, flag: 15, label: 'Gold', cost: 50000, prestige: 1 },
   ],
   lens: look(17, 500, ['Red', 'Blue', 'Green', 'Orange', 'Yellow']).map(tint),
   reticle: look(23, 500, [
