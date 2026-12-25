@@ -1474,6 +1474,81 @@ def test_an_owner_shares_and_unshares_several_libraries_with_one_person(tmp_path
                        json={'grantee_user_id': bob, 'shared': False}).status_code == 403
 
 
+def test_publishing_like_another_library_reaches_only_the_people_who_can_open_that_one(tmp_path):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    old, new, trips, foreign = (str(uuid4()) for _ in range(4))
+    apps = {old: 'sprout', trips: 'trips'}
+    ends = '2030-01-01T00:00:00+00:00'
+    held = {(old, bob): ends, (old, carol): None, (new, carol): ends}
+    published = []
+
+    class Shelf:
+        def library_entry(self, owner_id, library_id):
+            return {'id': library_id, 'app': apps[library_id]} if owner_id == alice and library_id in apps else None
+
+        def publish(self, owner_id, *_):
+            published.append(owner_id)
+            return new
+
+        def library_grants(self, owner_id, library_id):
+            return [{'grantee_user_id': person, 'expires_at': end}
+                    for (library, person), end in held.items() if owner_id == alice and library == library_id]
+
+        def grant_library(self, owner_id, library_id, person, expires_at):
+            held[library_id, person] = expires_at
+
+    application = app(None, config(tmp_path))
+    application.dependency_overrides[routes.store] = Shelf
+    application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': alice}
+    machine = TestClient(application)
+
+    def publish(**extra):
+        return machine.post('/fridge/node/library', json={
+            'object_sha256': 'a' * 64, 'label': 'pack-v2', 'kind': 'media', 'entry': '', 'app': 'sprout',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+
+    before = dict(held)
+    assert publish(share_like=foreign).status_code == 404
+    assert publish(share_like=trips).status_code == 422
+    assert published == []
+    assert publish().json() == {'library_id': new} and held == before
+    assert publish(share_like=old).json() == {'library_id': new}
+    assert held == {**before, (new, bob): ends}
+
+
+@needs_database
+def test_a_new_version_opens_for_the_same_people_until_they_are_removed(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+
+    def version(**extra):
+        sha256 = uuid4().hex * 2
+        assert lib.machine.post('/fridge/node/objects', headers=lib.auth, json={
+            'sha256': sha256, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1, 'packed': 1,
+            'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64},
+        }).status_code == 200
+        answer = lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+            'object_sha256': sha256, 'label': 'clips-v2', 'kind': 'media', 'entry': '',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+        assert answer.status_code == 200, answer.text
+        return answer.json()['library_id']
+
+    def bob_sees():
+        return {item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']}
+
+    share = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+    assert lib.browser.put('/fridge/grants', json=share).status_code == 200
+    version()
+    assert bob_sees() == {lib.library_id}
+    second = version(share_like=lib.library_id)
+    assert bob_sees() == {lib.library_id, second}
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
+    version(share_like=second)
+    assert bob_sees() == set()
+
+
 def test_sharing_stops_at_the_limit_of_people_for_one_library(tmp_path, monkeypatch):
     alice, bob, carol = (str(uuid4()) for _ in range(3))
     library_id = str(uuid4())

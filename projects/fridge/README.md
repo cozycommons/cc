@@ -102,6 +102,7 @@ fridge service install            # start serve at login: launchd, schtasks ONLO
 fridge add mini-box               # over ssh: install the release binary if missing, then enroll it
 fridge publish games/arcade/site --kind site --entry index.html
 fridge freeze ./clips --ns media --name clips --publish
+fridge publish media/clips-v2 --share-like media/clips   # open to the same people as clips
 fridge unpublish media/clips      # or a library_id
 ```
 

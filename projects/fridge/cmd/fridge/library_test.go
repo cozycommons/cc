@@ -53,6 +53,9 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s", code, raw)
 	}
+	if _, sent := published["share_like"]; sent {
+		t.Fatalf("published %v", published)
+	}
 	lib := doc["library"].(map[string]any)
 	object := doc["object"].(map[string]any)
 	if lib["library_id"] != "lib-42" || lib["members"] != float64(2) || lib["label"] != "site" || lib["app"] != "sprout" || published["app"] != "sprout" || published["object_sha256"] != object["content_sha256"] {
@@ -80,6 +83,13 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if _, code, raw := runCLI(t, "publish", "test/site", "--app", "BAD!"); code != 64 || !strings.Contains(raw, "bad_app") {
 		t.Fatalf("%d %s", code, raw)
 	}
+	for _, like := range []string{"test/site", "lib-7"} {
+		doc, code, raw = runCLI(t, "publish", "test/site", "--app", "sprout", "--share-like", like)
+		want := map[string]string{"test/site": "lib-42", "lib-7": "lib-7"}[like]
+		if code != 0 || doc["share_like"] != want || published["share_like"] != want {
+			t.Fatalf("%d %s / %v", code, raw, published)
+		}
+	}
 	doc, code, raw = runCLI(t, "unpublish", "test/site")
 	if code != 0 || doc["library_id"] != "lib-42" {
 		t.Fatalf("%d %s", code, raw)
@@ -87,7 +97,7 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if _, code, raw := runCLI(t, "unpublish", "test/site"); code != 2 || !strings.Contains(raw, "not_published") {
 		t.Fatalf("%d %s", code, raw)
 	}
-	if strings.Join(calls, ",") != "POST /fridge/node/objects,POST /fridge/node/library,DELETE /fridge/node/library/lib-42" {
+	if strings.Join(calls, ",") != strings.Repeat("POST /fridge/node/objects,POST /fridge/node/library,", 3)+"DELETE /fridge/node/library/lib-42" {
 		t.Fatalf("calls %v", calls)
 	}
 }
