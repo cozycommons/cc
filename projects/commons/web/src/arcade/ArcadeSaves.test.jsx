@@ -51,7 +51,11 @@ function open() {
     if (method === 'DELETE' && path.startsWith('/devices')) vault = {...vault, devices: []};
     if (path.endsWith('/use')) {
       saves = saves.map(row => ({...row, held: false, current: path.includes(`/${row.id}/`)}));
-      vault = {...vault, games: [{...vault.games[0], held: 0}]};
+      vault = {...vault, games: vault.games.map(game => (game.id === 7 ? {...game, held: 0} : game))};
+    }
+    if (path.endsWith('/dismiss')) {
+      saves = saves.map(row => (path.includes(`/${row.id}/`) ? {...row, held: false} : row));
+      vault = {...vault, games: vault.games.map(game => (game.id === 7 ? {...game, held: 0} : game))};
     }
     if (path === '/games/7/saves?before=1') return Response.json({saves: [save(0, {info: {blank: true}, created_at: '2026-12-01T18:00:00+00:00'})], more: false});
     if (path === '/games/7/saves' && method === 'GET') return Response.json({saves, more: true});
@@ -176,7 +180,7 @@ describe('Your saves', () => {
     // First click opens inline confirmation guard (data-agent-confirm) without overwriting
     fireEvent.click(rows()[2].getByRole('button', {name: /^Use/}));
     expect(sent).toEqual([]);
-    const guard = rows()[2].getByText('Replace your current save with this one?').closest('[data-agent-confirm]');
+    const guard = rows()[2].getByText('Use this save instead? Your current save stays in the list.').closest('[data-agent-confirm]');
     expect(guard).toBeTruthy();
     fireEvent.click(rows()[2].getByRole('button', {name: 'Cancel'}));
     expect(sent).toEqual([]);
@@ -187,6 +191,34 @@ describe('Your saves', () => {
     await waitFor(() => expect(rows()[2].getByText('Current')).toBeTruthy());
     expect(sent).toEqual([['POST', '/games/7/saves/1/use', undefined]]);
     await waitFor(() => expect(screen.queryByText('1 on hold')).toBeNull());
+  });
+
+  it('auto-resets the On hold filter back to All after ignoring the last held save', async () => {
+    vault = {
+      ...vault,
+      games: [
+        vault.games[0],
+        {id: 8, name: 'HeartGold', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: '2026-12-20T18:00:00Z', play_ms: 0, held: 0},
+      ],
+    };
+    open();
+    await screen.findByRole('heading', {name: 'Radical Red'});
+    const pills = () => within(screen.getByRole('group', {name: 'Filter saves by platform'}));
+    fireEvent.click(pills().getByRole('button', {name: 'On hold'}));
+    expect(pills().getByRole('button', {name: 'On hold'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('heading', {name: 'HeartGold'})).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Show saves for Radical Red'}));
+    const heldRow = () => within(screen.getAllByText('Trainer Red, 12 h 34 min played')[0].closest('li'));
+    await screen.findAllByText('Trainer Red, 12 h 34 min played');
+    fireEvent.click(heldRow().getByRole('button', {name: /^Ignore/}));
+    fireEvent.click(heldRow().getByRole('button', {name: /^Confirm ignoring/}));
+
+    await waitFor(() => expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy());
+    expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
+    expect(screen.queryByText('No saved games match your filter.')).toBeNull();
+    expect(pills().getByRole('button', {name: 'All'})).toHaveAttribute('aria-pressed', 'true');
+    expect(pills().queryByRole('button', {name: 'On hold'})).toBeNull();
   });
 
   it('filters saved games by search text and platform, and formats bytes and relative times', async () => {

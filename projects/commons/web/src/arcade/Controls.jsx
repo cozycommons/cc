@@ -88,12 +88,13 @@ export default function Controls({game, actions, binding, onChange}) {
   const [listening, setListening] = useState(null); // {action, kind: 'keys' | 'pad'}
   const [note, setNote] = useState('');
   const [padCount, setPadCount] = useState(connectedGamepadCount);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const latest = useRef(binding);
   latest.current = binding;
   const gameKeys = Object.fromEntries(actions.filter(action => action.game_key).map(action => [action.game_key, action]));
   const extras = Object.fromEntries(actions.filter(action => binding.keys[action.id]).map(action => [binding.keys[action.id], action]));
-  const boundPads = actions.filter(action => binding.pad[action.id] != null);
-  const hasCustom = Object.keys(binding.keys).length > 0 || boundPads.length > 0;
+  const hasCustom = Object.keys(binding.keys).length > 0 || actions.some(action => binding.pad[action.id] != null);
+  const showClearConfirm = confirmingClear && hasCustom;
 
   useEffect(() => {
     const syncPads = () => setPadCount(connectedGamepadCount());
@@ -203,15 +204,6 @@ export default function Controls({game, actions, binding, onChange}) {
         })}
       </div>)}
     </div>
-    {boundPads.length > 0 && <div className="controls-pad-summary" aria-label="Gamepad summary">
-      <span>Gamepad map</span>
-      {boundPads.map(action => (
-        <span className="controls-pad-chip" key={action.id}>
-          <kbd>{buttonLabel(binding.pad[action.id])}</kbd>
-          <span>{action.name}</span>
-        </span>
-      ))}
-    </div>}
     <div className="arcade-bind-list">
       <div className="arcade-bind-head" aria-hidden="true"><span>Action</span><span>Game key</span><span>Extra key</span><span>Gamepad</span></div>
       {actions.map(({id, name, game_key}) => <div className="arcade-bind-row" key={id}>
@@ -229,14 +221,26 @@ export default function Controls({game, actions, binding, onChange}) {
     </div>
     <div className="controls-foot">
       <p role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
-      {hasCustom && <button type="button" className="controls-reset-btn" onClick={() => {
-        setListening(null);
-        setNote('Extra bindings cleared.');
-        onChange({...binding, keys: {}, pad: {}});
-      }}>
-        <RotateCcw size={13} aria-hidden="true" />
-        Reset extra bindings
-      </button>}
+      {hasCustom && (showClearConfirm ? (
+        <div className="controls-confirm" data-agent-confirm>
+          <span>Clear all extra keys and gamepad buttons for this game?</span>
+          <button type="button" className="controls-confirm-danger" onClick={() => {
+            setListening(null);
+            setConfirmingClear(false);
+            setNote('Extra bindings cleared.');
+            onChange({...binding, keys: {}, pad: {}});
+          }}>Clear bindings</button>
+          <button type="button" onClick={() => setConfirmingClear(false)}>Cancel</button>
+        </div>
+      ) : (
+        <button type="button" className="controls-reset-btn" onClick={() => {
+          setListening(null);
+          setConfirmingClear(true);
+        }}>
+          <RotateCcw size={13} aria-hidden="true" />
+          Clear extra keys and buttons
+        </button>
+      ))}
     </div>
   </section>;
 }

@@ -156,11 +156,11 @@ function SaveRow({game, save, request, onChange}) {
     {sizeLabel && <span className="saves-size">{sizeLabel}</span>}
     {confirming ? (
       <span className="saves-confirm" data-agent-confirm>
-        <span>{confirming === 'use' ? 'Replace your current save with this one?' : 'Ignore this held save?'}</span>
+        <span>{confirming === 'use' ? 'Use this save instead? Your current save stays in the list.' : 'Ignore this held save?'}</span>
         <Button
           size="sm"
           variant="outline"
-          className="saves-danger"
+          className={confirming === 'dismiss' ? 'saves-danger' : 'saves-play'}
           disabled={busy}
           aria-label={confirming === 'use' ? `Confirm using the save from ${time}` : `Confirm ignoring the save from ${time}`}
           onClick={() => post(confirming)}
@@ -383,17 +383,26 @@ function Saves({vault, play, request, reload}) {
   );
   const hasHeld = useMemo(() => vault.games.some(game => game.held > 0), [vault.games]);
   const showPills = platforms.length > 1 || hasHeld;
+  const activeFilter = filter === 'all'
+    || (filter === 'held' && hasHeld)
+    || platforms.includes(filter)
+    ? filter
+    : 'all';
+
+  useEffect(() => {
+    if (activeFilter !== filter) setFilter('all');
+  }, [activeFilter, filter]);
 
   const filteredGames = useMemo(() => {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return vault.games.filter(game => {
-      if (filter === 'held' && !(game.held > 0)) return false;
-      if (filter !== 'all' && filter !== 'held' && game.platform !== filter) return false;
+      if (activeFilter === 'held' && !(game.held > 0)) return false;
+      if (activeFilter !== 'all' && activeFilter !== 'held' && game.platform !== activeFilter) return false;
       if (!terms.length) return true;
       const haystack = `${game.name} ${game.platform || ''}`.toLowerCase();
       return terms.every(term => haystack.includes(term));
     });
-  }, [vault.games, query, filter]);
+  }, [vault.games, query, activeFilter]);
 
   return <>
     <section aria-labelledby="saves-games">
@@ -430,11 +439,11 @@ function Saves({vault, play, request, reload}) {
           )}
         </div>
         {showPills && <div className="saves-filter-pills" role="group" aria-label="Filter saves by platform">
-          <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All</Button>
+          <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === 'all'} onClick={() => setFilter('all')}>All</Button>
           {platforms.map(platform => (
-            <Button key={platform} type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === platform} onClick={() => setFilter(platform)}>{platform}</Button>
+            <Button key={platform} type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === platform} onClick={() => setFilter(platform)}>{platform}</Button>
           ))}
-          {hasHeld && <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === 'held'} onClick={() => setFilter('held')}>On hold</Button>}
+          {hasHeld && <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === 'held'} onClick={() => setFilter('held')}>On hold</Button>}
         </div>}
       </div>}
       {vault.games.length > 0 ? (

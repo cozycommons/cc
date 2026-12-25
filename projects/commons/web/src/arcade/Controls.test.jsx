@@ -94,7 +94,7 @@ it('offers Boxhead solo WASD and classic 2P presets when editing Boxhead control
   expect(latest.keys).toEqual({});
 });
 
-it('distinguishes game defaults from extra keys, shows controller status, and resets custom bindings', () => {
+it('distinguishes game defaults from extra keys, shows controller status, and confirms before clearing custom bindings', () => {
   const pad = {index: 0, connected: true, buttons: Array.from({length: 17}, () => ({pressed: false})), axes: [0, 0]};
   vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
   render(<Harness initial={{keys: {left: 'KeyJ'}, pad: {right: 15}}}/>);
@@ -105,9 +105,20 @@ it('distinguishes game defaults from extra keys, shows controller status, and re
   expect(legend.getByText('Controller connected')).toBeVisible();
   expect(document.querySelector('[data-code="ArrowLeft"]')).toHaveAttribute('data-bound', 'game');
   expect(document.querySelector('[data-code="KeyJ"]')).toHaveAttribute('data-bound', 'extra');
-  expect(screen.getByLabelText('Gamepad summary')).toHaveTextContent('D-pad →Move right');
+  expect(screen.queryByLabelText('Gamepad summary')).toBeNull();
 
-  fireEvent.click(screen.getByRole('button', {name: 'Reset extra bindings'}));
+  // First click opens inline confirmation guard (data-agent-confirm) without clearing bindings
+  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  expect(latest).toEqual({keys: {left: 'KeyJ'}, pad: {right: 15}});
+  const guard = screen.getByText('Clear all extra keys and gamepad buttons for this game?').closest('[data-agent-confirm]');
+  expect(guard).toBeTruthy();
+
+  fireEvent.click(within(guard).getByRole('button', {name: 'Cancel'}));
+  expect(latest).toEqual({keys: {left: 'KeyJ'}, pad: {right: 15}});
+  expect(screen.getByRole('button', {name: 'Clear extra keys and buttons'})).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear bindings'}));
   expect(latest).toEqual({keys: {}, pad: {}});
-  expect(screen.queryByRole('button', {name: 'Reset extra bindings'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Clear extra keys and buttons'})).toBeNull();
 });

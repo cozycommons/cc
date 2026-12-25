@@ -1,6 +1,5 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Crosshair, Search, Swords, Trophy, UserCheck, X} from 'lucide-react';
-import {Input} from '@/components/ui/input';
+import React, {useEffect, useState} from 'react';
+import {Swords, Trophy} from 'lucide-react';
 import {otherName} from './ArcadeName.jsx';
 import PlayerCharacter from './PlayerCharacter.jsx';
 import {clock} from './RunHistory';
@@ -23,13 +22,6 @@ function score(game, row) {
   return <>Rank {row.rank} <small>{stars(row.half_stars)}</small></>;
 }
 
-function matchesPlayer(row, query) {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) return true;
-  const label = `${row.me ? 'you' : ''} ${row.name || ''} ${row.real_name || ''} ${row.username || ''}`.toLowerCase();
-  return terms.every(term => label.includes(term));
-}
-
 function Avatar({base, player}) {
   return <PlayerCharacter url={player.character_url} size={24}>
     {base ? <img className="portal-board-avatar" src={base + player.avatar} alt="" width="24" height="24" loading="lazy" />
@@ -45,31 +37,20 @@ function Name({player}) {
   </span>;
 }
 
-function Board({game, rows, size, scope, avatarBase, query, onlyMe, spotlight}) {
+function Board({game, rows, size, scope, avatarBase}) {
   const {title, goal, empty} = BOARDS[game];
-  const filtering = onlyMe || Boolean(query.trim());
-  const visible = rows.filter(row => (!onlyMe || row.me) && matchesPlayer(row, query));
-  const outside = !filtering && rows.length > size;
-  const emptyText = onlyMe
-    ? 'No rank recorded yet.'
-    : query.trim()
-      ? 'No matching players.'
-      : scope === 'friends'
-        ? 'Play a friend in a 2P room to compare.'
-        : empty;
+  const outside = rows.length > size;
   return <section className="portal-board" data-mode={game} aria-label={`${title} leaderboard`}>
     <h3>{title} <small>{goal}</small></h3>
-    {visible.length ? <ol>
-      {visible.map((row, index) => <li key={index} data-me={row.me || undefined}
-        data-spotlight={row.me && spotlight ? 'true' : undefined}
-        data-gap={outside && index === visible.length - 1 || undefined}
+    {rows.length ? <ol>
+      {rows.map((row, index) => <li key={index} data-me={row.me || undefined} data-gap={outside && index === rows.length - 1 || undefined}
         aria-current={row.me ? 'true' : undefined}>
         <span className="portal-board-place">{row.place}</span>
         <Avatar base={avatarBase} player={row} />
         {row.me ? <span className="portal-board-name">You</span> : <Name player={row} />}
         <strong>{score(game, row)}</strong>
       </li>)}
-    </ol> : <p>{emptyText}</p>}
+    </ol> : <p>{scope === 'friends' ? 'Play a friend in a 2P room to compare.' : empty}</p>}
   </section>;
 }
 
@@ -99,12 +80,6 @@ export default function Leaderboards({request, modes, avatarBase}) {
   const [boards, setBoards] = useState(null);
   const [rivals, setRivals] = useState(null);
   const [error, setError] = useState('');
-  const [query, setQuery] = useState('');
-  const [onlyMe, setOnlyMe] = useState(false);
-  const [spotlight, setSpotlight] = useState(false);
-  const panelRef = useRef(null);
-  const spotlightTimer = useRef(null);
-
   useEffect(() => {
     let cancelled = false;
     request('leaderboards?scope=' + scope).then(value => {if (!cancelled) setBoards(value);})
@@ -117,38 +92,8 @@ export default function Leaderboards({request, modes, avatarBase}) {
       .catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
   }, [request]);
-  useEffect(() => () => {if (spotlightTimer.current) clearTimeout(spotlightTimer.current);}, []);
-
-  const readyBoards = boards && boards.scope === scope ? boards : null;
-  const hasAnyRows = useMemo(
-    () => Boolean(readyBoards && modes.some(game => (readyBoards.boards[game] || []).length > 0)),
-    [readyBoards, modes],
-  );
-  const hasMe = useMemo(
-    () => Boolean(readyBoards && modes.some(game => (readyBoards.boards[game] || []).some(row => row.me))),
-    [readyBoards, modes],
-  );
-
-  const highlightMe = useCallback(() => {
-    setQuery('');
-    setSpotlight(true);
-    if (spotlightTimer.current) clearTimeout(spotlightTimer.current);
-    spotlightTimer.current = setTimeout(() => setSpotlight(false), 2000);
-    requestAnimationFrame(() => {
-      const target = panelRef.current?.querySelector('li[data-me]');
-      if (!target || typeof target.scrollIntoView !== 'function') return;
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-      target.scrollIntoView({block: 'nearest', behavior: reduced ? 'auto' : 'smooth'});
-    });
-  }, []);
-
-  const visibleRivals = useMemo(
-    () => (rivals && query.trim() ? rivals.filter(rival => matchesPlayer(rival, query)) : rivals),
-    [rivals, query],
-  );
-
   return <>
-    <section ref={panelRef} className="portal-panel" aria-labelledby="portal-leaderboards">
+    <section className="portal-panel" aria-labelledby="portal-leaderboards">
       <h2 id="portal-leaderboards"><Trophy />Leaderboards
         <span className="portal-scope" role="group" aria-label="Leaderboard players">
           {SCOPES.map(([id, label]) => <button key={id} type="button" aria-pressed={scope === id}
@@ -156,62 +101,12 @@ export default function Leaderboards({request, modes, avatarBase}) {
         </span>
       </h2>
       {error ? <div className="portal-panel-body"><p role="alert">{error}</p></div> :
-        !readyBoards ? <div className="portal-panel-body"><p role="status">Loading…</p></div> : <>
-          {hasAnyRows && <div className="leaderboard-toolbar">
-            <div className="leaderboard-search-wrap">
-              <Search size={14} className="leaderboard-search-icon" aria-hidden="true" />
-              <Input
-                type="search"
-                className="leaderboard-search"
-                aria-label="Filter players"
-                placeholder="Filter players"
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                onKeyDown={event => {
-                  if (event.key === 'Escape' && query) {
-                    event.preventDefault();
-                    setQuery('');
-                  }
-                }}
-              />
-              {query && (
-                <button
-                  type="button"
-                  className="leaderboard-clear"
-                  aria-label="Clear player filter"
-                  onClick={() => setQuery('')}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-            {hasMe && <>
-              <button
-                type="button"
-                className="leaderboard-tool-btn"
-                aria-pressed={onlyMe}
-                onClick={() => setOnlyMe(value => !value)}
-              >
-                <UserCheck size={14} aria-hidden="true" />
-                Only me
-              </button>
-              <button
-                type="button"
-                className="leaderboard-tool-btn"
-                aria-label="Highlight your row"
-                onClick={highlightMe}
-              >
-                <Crosshair size={14} aria-hidden="true" />
-                Find me
-              </button>
-            </>}
-          </div>}
+        !boards || boards.scope !== scope ? <div className="portal-panel-body"><p role="status">Loading…</p></div> :
           <div className="portal-boards">
-            {modes.map(game => <Board key={game} game={game} rows={readyBoards.boards[game] || []} size={readyBoards.size}
-              scope={scope} avatarBase={avatarBase} query={query} onlyMe={onlyMe} spotlight={spotlight} />)}
-          </div>
-        </>}
+            {modes.map(game => <Board key={game} game={game} rows={boards.boards[game] || []} size={boards.size}
+              scope={scope} avatarBase={avatarBase} />)}
+          </div>}
     </section>
-    {visibleRivals && <HeadToHead rivals={visibleRivals} avatarBase={avatarBase} />}
+    {rivals && <HeadToHead rivals={rivals} avatarBase={avatarBase} />}
   </>;
 }

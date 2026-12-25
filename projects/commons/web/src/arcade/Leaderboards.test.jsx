@@ -59,24 +59,3 @@ it('invites a first room match when there is no head-to-head yet', () => {
   render(<HeadToHead rivals={[]} avatarBase={null} />);
   expect(screen.getByText('Play a friend in a 2P room to start a record.')).toBeVisible();
 });
-
-it('filters players, toggles Only me, and spotlights the signed-in player row', async () => {
-  const request = requester();
-  render(<Leaderboards request={request} modes={['sprint', 'marathon', 'battle']} avatarBase={null} />);
-  await screen.findByRole('region', {name: 'Sprint leaderboard'});
-
-  const filter = screen.getByRole('searchbox', {name: 'Filter players'});
-  fireEvent.change(filter, {target: {value: 'katherine'}});
-  const sprint = () => within(screen.getByRole('region', {name: 'Sprint leaderboard'}));
-  expect(sprint().getAllByRole('listitem').map(item => item.textContent)).toEqual(['2kat the great Katherine0:52.00']);
-  fireEvent.keyDown(filter, {key: 'Escape'});
-  expect(filter.value).toBe('');
-
-  fireEvent.click(screen.getByRole('button', {name: 'Only me'}));
-  expect(screen.getByRole('button', {name: 'Only me'})).toHaveAttribute('aria-pressed', 'true');
-  expect(sprint().getAllByRole('listitem').map(item => item.textContent)).toEqual(['5You1:01.23']);
-  expect(within(screen.getByRole('region', {name: 'Battle leaderboard'})).getByText('No rank recorded yet.')).toBeVisible();
-
-  fireEvent.click(screen.getByRole('button', {name: 'Highlight your row'}));
-  expect(sprint().getByRole('listitem')).toHaveAttribute('data-spotlight', 'true');
-});
