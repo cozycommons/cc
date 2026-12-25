@@ -47,10 +47,10 @@ const ANY_WEAPON_ATTACHMENTS = 297512;
 const WEAPONS = 301982;
 const WEAPON_BITS = 143;
 const WEAPON_ATTACHMENTS = 35;
-const WEAPON_CAMOS = 71;
+const WEAPON_LOOKS = 71;
 
 const FIELDS = {
-  body: 0, equipment: 16, lethal: 112, tactical: 248, perk1: 256, perk2: 264, perk3: 272,
+  body: 0, equipment: 16, face_color: 24, face: 32, lethal: 112, tactical: 248, perk1: 256, perk2: 264, perk3: 272,
   primary: 48, primary_bottom: 64, primary_muzzle: 72, primary_top: 80, primary_trigger: 88, primary_camo: 96,
   primary_emblem: 104, primary_lens: 120, primary_reticle: 128, primary_reticle_color: 136, primary_tag: 144,
   secondary: 152, secondary_bottom: 168, secondary_muzzle: 176, secondary_top: 184, secondary_trigger: 192, secondary_camo: 200,
@@ -66,11 +66,10 @@ const XP_PER_LEVEL = [
 ];
 export const MAX_LEVEL = XP_PER_LEVEL.length + 1;
 const MAX_PRESTIGE = 15;
+const FULL_XP = 1262500;
 export const CLASS_LEVEL = 4;
 export const STREAK_LEVEL = 10;
-export const CAMO_LEVEL = 22;
 const PRO_COST = 3000;
-const CAMO_COST = 250;
 const WARLORD = 168;
 
 const SCOPED = 'extclip acog ir silencer vzoom';
@@ -153,9 +152,42 @@ const ATTACHMENT_FLAGS = [
   'reflex', 'rf', 'saddle', 'silencer', 'snub', 'speed', 'upgradesight', 'vzoom',
 ];
 
-const CAMOS = [
-  'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
-];
+const COLORS = {
+  Clear: '#ffffff', White: '#ffffff', Red: '#ff0000', Green: '#00ff00', Blue: '#0000ff', Pink: '#ff00ff', 'Light Blue': '#00ffff', Yellow: '#ffff00',
+  Orange: '#ff4b00', Black: '#000000', Slate: '#263b4f',
+};
+// Prices are the game's own. Its level needs for looks are left out on purpose: enough points buys them at any level.
+const look = (first, cost, labels) => labels.map((label, i) => ({ id: i + 1, flag: first + i, label, cost }));
+const tint = (item) => ({ ...item, color: COLORS[item.label] });
+const LOOKS = {
+  camo: [
+    ...look(1, 250, [
+      'Dusty', 'Ice', 'Red', 'Olive', 'Nevada', 'Sahara', 'ERDL', 'Tiger', 'Berlin', 'Warsaw', 'Siberia', 'Yukon', 'Woodland', 'Flora',
+    ]),
+    { id: 15, flag: 15, label: 'Gold', cost: 50000, prestige: 1 },
+  ],
+  lens: look(17, 500, ['Red', 'Blue', 'Green', 'Orange', 'Yellow']).map(tint),
+  reticle: look(23, 500, [
+    'Split Circle', 'Lines and Dots', 'Rings', 'Smiley', 'Arrows 1', 'Arrows 2', 'Arrows 3', 'Bones', 'Burst', 'Circles 1', 'Circles 2',
+    'Circles 3', 'Circles 4', 'Circles and Lines 1', 'Circles and Lines 2', 'Circles and Lines 3', 'Circles and Triangles 1',
+    'Circles and Triangles 2', 'Cross 1', 'Cross 2', 'Cross 3', 'Cross 4', 'Cross 5', 'Diamond 1', 'Diamond 2', 'Heart', 'Radiation',
+    'Skull', 'Square 1', 'Square 2', 'Squares and Cross', 'Star', 'Three Dots', 'Treyarch', 'Triangle 1', 'Triangle 2', 'X 1', 'X 2',
+    'Yin Yang',
+  ]),
+  reticle_color: look(66, 250, ['Green', 'Blue', 'Pink', 'Light Blue', 'Yellow', 'Orange']).map(tint),
+  tag: look(62, 1000, ['On the gun']),
+  emblem: look(63, 1000, ['On the gun']),
+};
+const PLAIN = { lens: 'Clear', reticle: 'Red Dot', reticle_color: 'Red' };
+const SIGHTS = new Set(['reflex', 'elbit']);
+const FACE = 106;
+const FACE_COLOR = 88;
+const FACES = [
+  ...['Stalker', 'Crom', 'Highlander', 'Sidewinder', 'Mantis', 'Militia', 'Apache', 'Sandman', 'Zulu', 'Blitz', 'Commando', 'Tundra',
+    'Banshee', 'Dutch', 'Ranger', 'Smoke'].map((label) => [label, 0]),
+  ['Black Widow', 4], ['Death', 8], ['Reaper', 12], ['Jester', 16],
+].map(([label, after], i) => ({ id: i + 1, label, cost: 500, after }));
+const FACE_COLORS = ['Red', 'Green', 'Blue', 'Yellow', 'Pink', 'Light Blue', 'Black', 'Slate'].map((label, i) => tint({ id: i + 1, label, cost: 100 }));
 const gear = (rows) => rows.map(([id, label, cost]) => ({ id, label, cost, level: CLASS_LEVEL }));
 const GEAR = {
   lethal: gear([[63, 'Frag', 0], [64, 'Semtex', 2000], [65, 'Tomahawk', 2000]]),
@@ -279,6 +311,12 @@ export function laterProblem(kept, next) {
   return !prestiges && gain(kept, next, XP) < 0 ? 'xp' : '';
 }
 
+// The game keeps counting after the last level, and offers the next Prestige only when the count is full.
+export const xpToPrestige = (bytes) => (bytes && rankOf(bytes).prestige < MAX_PRESTIGE ? Math.max(0, FULL_XP - get(bytes, XP, 32)) : null);
+export const canPrestige = (bytes) => xpToPrestige(bytes) === 0;
+
+export const hasPrestiged = (bytes, from) => rankOf(bytes).prestige === from + 1 && !get(bytes, XP, 32);
+
 // Everyone for themselves. The save does not say who lost these.
 export const FREE_FOR_ALL = new Set(['dm', 'gun', 'oic', 'shrp', 'hlnd']);
 
@@ -288,7 +326,6 @@ const UNLOCKS = [
   ...GUNS,
   { label: 'Create a Class', level: CLASS_LEVEL },
   { label: 'killstreak choice', level: STREAK_LEVEL },
-  { label: 'camo', level: CAMO_LEVEL },
 ];
 
 function nextUnlock(level) {
@@ -401,22 +438,40 @@ function attachmentOptions(bytes, index, side) {
   });
 }
 
-function camoOptions(bytes, index) {
-  const gun = field(bytes, index, 'primary');
-  const allowed = rankOf(bytes).level >= CAMO_LEVEL;
-  return [{ id: 0, label: 'None', ...owned }, ...CAMOS.map((label, i) => {
-    const id = i + 1;
-    if (get(bytes, weaponBit(gun) + WEAPON_CAMOS + id, 1)) return { id, label, ...owned };
-    return { id, label, ...(allowed ? forSale(bytes, CAMO_COST) : locked(`Level ${CAMO_LEVEL}`)) };
+const lookBit = (bytes, index, flag) => weaponBit(field(bytes, index, 'primary')) + WEAPON_LOOKS + flag;
+
+function lookOptions(bytes, index, kind) {
+  const plain = { id: 0, label: PLAIN[kind] || 'None', ...owned };
+  const { prestige } = rankOf(bytes);
+  return [COLORS[plain.label] ? tint(plain) : plain, ...LOOKS[kind].map((item) => {
+    if (get(bytes, lookBit(bytes, index, item.flag), 1)) return { ...item, ...owned };
+    return { ...item, ...(prestige < (item.prestige || 0) ? locked(`Prestige ${item.prestige}`) : forSale(bytes, item.cost)) };
   })];
 }
+
+function faceOptions(bytes) {
+  const has = (item) => get(bytes, itemBit(FACE + item.id) + OWNED, 1) === 1;
+  const count = FACES.filter(has).length;
+  return [{ id: 0, label: 'None', ...owned }, ...FACES.map((item) => {
+    if (has(item)) return { ...item, ...owned };
+    return { ...item, ...(count < item.after ? locked(`Buy ${item.after - count} more first`) : forSale(bytes, item.cost)) };
+  })];
+}
+
+const faceColorOptions = (bytes) => [tint({ id: 0, label: 'White', ...owned }), ...FACE_COLORS.map((item) => ({
+  ...item, ...(get(bytes, itemBit(FACE_COLOR + item.id) + OWNED, 1) ? owned : forSale(bytes, item.cost)),
+}))];
+
+const kindOf = (slot) => (slot.startsWith('primary_') && LOOKS[slot.slice(8)] ? slot.slice(8) : '');
 
 export function optionsFor(bytes, index, slot) {
   if (slot === 'primary_attachments') return attachmentOptions(bytes, index, 'primary');
   if (slot === 'secondary_attachments') return attachmentOptions(bytes, index, 'secondary');
   const current = field(bytes, index, slot);
   let options;
-  if (slot === 'primary_camo') options = camoOptions(bytes, index);
+  if (kindOf(slot)) options = lookOptions(bytes, index, kindOf(slot));
+  else if (slot === 'face') options = faceOptions(bytes);
+  else if (slot === 'face_color') options = faceColorOptions(bytes);
   else if (slot.startsWith('perk')) options = perkOptions(bytes, GEAR[slot], current);
   else if (GEAR[slot]) options = GEAR[slot].map((item) => ({ ...item, ...(owns(bytes, item) ? owned : forSale(bytes, item.cost)) }));
   else {
@@ -430,10 +485,16 @@ export function optionsFor(bytes, index, slot) {
 export function slotsOf(bytes, index) {
   const chosen = (slot) => optionsFor(bytes, index, slot).filter((option) => option.selected).map((option) => option.label).join(' + ') || 'None';
   const hasParts = (side) => gunIn(bytes, index, side)?.fits.length > 0;
+  const sight = fitted(bytes, index, 'primary').some((id) => SIGHTS.has(id));
   return [
     ['primary', 'Primary'],
     hasParts('primary') && ['primary_attachments', 'Attachments'],
     ['primary_camo', 'Camo'],
+    sight && ['primary_reticle', 'Reticle'],
+    sight && ['primary_reticle_color', 'Reticle color'],
+    sight && ['primary_lens', 'Lens'],
+    ['primary_tag', 'Clan tag'],
+    ['primary_emblem', 'Emblem'],
     ['secondary', 'Secondary'],
     hasParts('secondary') && ['secondary_attachments', 'Secondary attachment'],
     ['lethal', 'Lethal'],
@@ -442,6 +503,8 @@ export function slotsOf(bytes, index) {
     ['perk1', 'Perk 1'],
     ['perk2', 'Perk 2'],
     ['perk3', 'Perk 3'],
+    ['face', 'Face paint'],
+    field(bytes, index, 'face') > 0 && ['face_color', 'Face paint color'],
   ].filter(Boolean).map(([id, label]) => ({ id, label, value: chosen(id) }));
 }
 
@@ -481,8 +544,12 @@ export function equip(before, index, slot, id) {
   if (option.selected) return bytes;
   const bought = pay(bytes, option);
   setField(bytes, index, slot, id);
-  if (slot === 'primary_camo') {
-    if (bought) set(bytes, weaponBit(field(bytes, index, 'primary')) + WEAPON_CAMOS + id, 1, 1);
+  if (kindOf(slot)) {
+    if (bought) set(bytes, lookBit(bytes, index, option.flag), 1, 1);
+    return bytes;
+  }
+  if (slot === 'face' || slot === 'face_color') {
+    if (bought) set(bytes, itemBit((slot === 'face' ? FACE : FACE_COLOR) + id) + OWNED, 1, 1);
     return bytes;
   }
   if (bought) set(bytes, itemBit(id) + OWNED, 1, 1);

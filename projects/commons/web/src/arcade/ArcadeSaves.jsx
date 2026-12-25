@@ -385,12 +385,43 @@ function AddGame({count, canPlay, games, request, reload}) {
   </section>;
 }
 
+const COVER_TRIES = 4;
+
+function Cover({game, request}) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    if (!game.cover) return undefined;
+    let gone = false;
+    let url = '';
+    let timer;
+    const load = async tries => {
+      try {
+        const picture = await (await request(`/games/${game.id}/cover`)).blob();
+        if (gone) return;
+        url = URL.createObjectURL(picture);
+        setSrc(url);
+      } catch (error) {
+        if (!gone && !error.refused && tries < COVER_TRIES) timer = setTimeout(load, 5000, tries + 1);
+      }
+    };
+    load(1);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+      setSrc('');
+    };
+  }, [request, game.id, game.cover]);
+  return <span className="saves-cover">{src && <img src={src} alt="" />}</span>;
+}
+
 function Game({game, games, play, request, reload}) {
   const [open, setOpen] = useState(false);
   const {busy, error, run} = useAction();
   const savedWhen = game.saved_at ? inlineRelative(game.saved_at) : '';
   const savedLabel = savedWhen ? `Saved ${savedWhen}` : 'No saves yet';
   return <li className="saves-game">
+    {games.some(item => item.cover) && <Cover {...{game, request}} />}
     <div>
       <h3>{game.name}</h3>
       <div className="saves-meta-row">

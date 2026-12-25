@@ -13,6 +13,7 @@ from supabase import Client, ClientOptions, create_client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
+from admin.factory import router as factory_admin_router
 from project_access import router as project_access_router
 from ig_logger.routes import router as ig_logger_router
 from ig_logger.sinks.beli.mcp_server import mcp as beli_mcp
@@ -30,11 +31,13 @@ from spotify.routes import router as spotify_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
 from floor_planner.scans import router as floor_planner_scans_router
+from smart_home.routes import router as smart_home_router
 from cc_mcp.server import create_agent_app
 from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
+from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
 from arcade.web_profiles import shared_web_profiles
@@ -133,11 +136,12 @@ app.state.analytics_supabase: Client = _service_supabase
 app.state.readiness_supabase: Client = readiness_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.trips_supabase: Client = _service_supabase
 app.state.floor_planner_supabase: Client = _service_supabase
-# Partiful, Maple, and Spotify credential/token reads must never be cached so
-# rotated refresh tokens and deleted accounts take effect on the next request.
+# Partiful, Maple, Spotify, and Smart Home credential/token reads must never be
+# cached so rotated/revoked tokens and deleted accounts take effect immediately.
 app.state.partiful_supabase: Client = _service_supabase
 app.state.maple_supabase: Client = _service_supabase
 app.state.spotify_supabase: Client = _service_supabase
+app.state.smart_home_supabase: Client = _service_supabase
 
 
 _ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
@@ -149,6 +153,7 @@ async def private_admin_responses(request, call_next):
     response = await call_next(request)
     if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
             or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
+            or request.url.path == '/smart-home' or request.url.path.startswith('/smart-home/')
             or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path)
                 and request.url.path not in _ARCADE_PUBLIC_PATHS)
             or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
@@ -183,6 +188,7 @@ def root():
 
 app.include_router(health_router)
 app.include_router(arcade_router, prefix="/arcade")
+app.include_router(manic_covers_router)
 from venmo.routes import router as venmo_router
 app.state.venmo_supabase = _service_supabase
 app.include_router(venmo_router, prefix="/venmo")
@@ -196,9 +202,11 @@ app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
+app.include_router(smart_home_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
+app.include_router(factory_admin_router, prefix="/admin")
 app.include_router(project_access_router)
 app.include_router(ig_logger_router, prefix="/ig-logger")
 app.include_router(beli_router, prefix="/beli")

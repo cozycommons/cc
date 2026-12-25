@@ -1,10 +1,13 @@
 import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
-import { asSave, finishedAnother, isBlank, laterProblem, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
+import {
+  asSave, canPrestige, finishedAnother, hasPrestiged, isBlank, laterProblem, matchResult, rankOf, readProgress as readSave, recordProblem, saveProblem, saveTotals,
+} from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
 const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
+const RANK_MOVED = 'Your rank changed in another tab or on another device. Go back to the lobby to see it.';
 const ELSEWHERE = 'You are also playing in another tab or on another device, so rank from here is not being saved.';
 const REPLY_MS = 15000;
 const STEP_MS = 250;
@@ -71,6 +74,11 @@ const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
 const LET_FRIENDS_IN = ['set party_joinInProgressAllowed 1', 'set sv_timeout 60'];
 const DEAD_OPS = 'zombietron';
 
+const PRESTIGE_MENU_MS = 4000;
+const PRESTIGE_WAIT_MS = 20_000;
+const PRESTIGE_STEADY_STEPS = 4;
+const PRESTIGE_SENDS = 4;
+
 const COMBAT_TRAINING = ['set onlinegame 1', 'set xblive_basictraining 1'];
 
 const CLASSES = [
@@ -82,8 +90,10 @@ const CLASSES = [
   'exec default_private.cfg',
   'xstartprivateparty',
   'xstartpartyhost',
-  'openmenu menu_xboxlive_basictraining',
 ];
+const EDITOR = [...CLASSES, 'openmenu menu_xboxlive_basictraining'];
+
+const wholeNumber = (text) => (/^\d+$/.test(text) ? Number(text) : NaN);
 
 export function matchFromParams(params) {
   const kind = params.get('match');
@@ -95,7 +105,8 @@ export function matchFromParams(params) {
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
     return alone ? { solo: true, map } : { zombies: true, kind, map, players };
   }
-  if (params.get('mode') !== 'mp' || !['host', 'join', 'classes'].includes(kind)) return null;
+  if (params.get('mode') !== 'mp' || !['host', 'join', 'classes', 'prestige'].includes(kind)) return null;
+  if (kind === 'prestige') return { kind, map: '', from: wholeNumber(params.get('from')), rev: wholeNumber(params.get('rev')) };
   const map = params.get('map') || 'mp_nuked';
   const gametype = params.get('gametype') || 'tdm';
   const difficulty = params.get('bot_difficulty') || 'normal';
@@ -269,6 +280,8 @@ export async function openProgress({ storage, token = '', say = () => {}, report
   return {
     read: () => readProgress({ getItem: () => own }),
     stopped: () => stopped,
+    reached: () => rev !== null,
+    inAccount: (at = rev) => rev === at && own === uploaded,
     elsewhere: () => elsewhere,
     // Calls this before each upload, to write what the game saved since the last look.
     follow(save) { newest = save; },
@@ -519,6 +532,37 @@ async function runZombiesAlone(game, match, { score, say, sleep, running }) {
   }
 }
 
+// The game's own reset takes the rank away at any level, so everything is checked before it runs.
+async function runPrestige({ game, match, progress, run, read, save, sleep }) {
+  const fail = (why) => ({ problem: `${why} Your rank is as it was.` });
+  const canSave = () => !progress.stopped() && !progress.elsewhere();
+  if (!progress.reached()) return fail('Your account could not be reached.');
+  if (!game._rex_bo1_progress_version() || !canSave()) return fail('Your rank could not be loaded.');
+  if (!hasPrestiged(read(), match.from)) {
+    if (!progress.inAccount(match.rev)) return { problem: RANK_MOVED };
+    if (!canPrestige(read()) || rankOf(read()).prestige !== match.from) return fail('This rank cannot enter the next Prestige.');
+    CLASSES.forEach(run);
+    await sleep(PRESTIGE_MENU_MS);
+    if (game._rex_bo1_client_state() >= CONNECTING) return fail('A match was starting.');
+    run('exec mp/prestige_reset.cfg');
+    let steady = 0;
+    for (let waited = 0; waited < PRESTIGE_WAIT_MS && steady < PRESTIGE_STEADY_STEPS; waited += STEP_MS) {
+      await sleep(STEP_MS);
+      steady = hasPrestiged(read(), match.from) ? steady + 1 : 0;
+    }
+    if (steady < PRESTIGE_STEADY_STEPS) return fail('The game did not start your next Prestige.');
+  }
+  save();
+  if (progress.stopped()) return fail('Your new rank could not be saved.');
+  for (let sends = 0; sends < PRESTIGE_SENDS && canSave() && !progress.inAccount(); sends += 1) {
+    if (sends) await sleep(PRESTIGE_MENU_MS);
+    await progress.upload();
+  }
+  if (progress.elsewhere()) return { problem: RANK_MOVED };
+  if (progress.inAccount()) return {};
+  return { problem: `You are Prestige ${match.from + 1} in this browser, but your account could not be reached. It is sent the next time you play here.` };
+}
+
 export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true }) {
   const run = commandRunner(game);
   if (match.solo) {
@@ -536,16 +580,20 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   game._rex_bo1_progress_begin();
   let version = 0;
   let latest = null;
+  const read = () => Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i));
   const save = () => {
     const now = game._rex_bo1_progress_version();
     if (now === version) return false;
-    latest = Uint8Array.from({ length: size }, (_, i) => game._rex_bo1_progress_get(i));
+    latest = read();
     progress.write(latest);
     version = now;
     return true;
   };
-  progress.follow?.(save);
+  if (match.kind !== 'prestige') progress.follow?.(save);
   for (let waited = 0; waited < LOAD_WAIT_MS && !game._rex_bo1_progress_version(); waited += STEP_MS) await sleep(STEP_MS);
+  if (match.kind === 'prestige') {
+    return runPrestige({ game, match, progress, run, read, save, sleep });
+  }
   if (!game._rex_bo1_progress_version()) say('your rank did not load, so this match will not count');
 
   const host = () => {
@@ -557,7 +605,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     game._rex_bo1_join_begin();
     say(text);
   };
-  if (match.kind === 'classes') CLASSES.forEach(run);
+  if (match.kind === 'classes') EDITOR.forEach(run);
   else if (match.kind === 'host') host();
   else join('looking for the host');
   if (progress.stopped?.()) say(NOT_SAVED);

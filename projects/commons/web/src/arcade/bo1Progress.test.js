@@ -102,6 +102,32 @@ describe('Black Ops saved progress', () => {
     expect(pick(optionsFor(equip(ready, 1, 'perk1', 152), 1, 'perk1'), 'Scavenger')).toMatchObject({ selected: true });
   });
 
+  it('sells looks at any level at the game’s own prices, once, and never below zero points', () => {
+    const before = load({ points: 3000 });
+    expect(rankOf(before).level).toBe(1);
+    let bytes = equip(before, 0, 'primary_camo', 3);
+    expect([stat(bytes, 'class1.camo'), stat(bytes, 'mp5k.camo3'), stat(bytes, 'points'), stat(bytes, 'spent')]).toEqual([3, 1, 2750, 250]);
+    expect(equip(bytes, 0, 'primary_camo', 3)).toEqual(bytes);
+    bytes = equip(equip(bytes, 0, 'primary_camo', 0), 0, 'primary_camo', 3);
+    expect(stat(bytes, 'points')).toBe(2750);
+    bytes = equip(equip(bytes, 0, 'face', 11), 0, 'primary_tag', 1);
+    expect([stat(bytes, 'class1.face'), stat(bytes, 'face11.owned'), stat(bytes, 'class1.tag'), stat(bytes, 'mp5k.tag'), stat(bytes, 'points')]).toEqual([11, 1, 1, 1, 1250]);
+    expect(() => equip(load({ points: 249 }), 0, 'primary_camo', 3)).toThrow('Red is locked: 250 points.');
+    expect(pick(optionsFor(load({ points: 60000 }), 0, 'primary_camo'), 'Gold')).toMatchObject({ state: 'locked', note: 'Prestige 1' });
+    expect(pick(optionsFor(load({ points: 60000, prestige: 1 }), 0, 'primary_camo'), 'Gold')).toMatchObject({ state: 'buy', cost: 50000 });
+    expect(pick(optionsFor(before, 0, 'face'), 'Black Widow')).toMatchObject({ state: 'locked', note: 'Buy 4 more first' });
+  });
+
+  it('offers reticles and lenses only for a sight that shows them', () => {
+    const names = (bytes) => slotsOf(bytes, 0).map((slot) => slot.id);
+    let bytes = load({ points: 5000 });
+    expect(names(bytes)).not.toContain('primary_reticle');
+    bytes = equip(bytes, 0, 'primary_attachments', 'reflex');
+    expect(names(bytes)).toEqual(expect.arrayContaining(['primary_reticle', 'primary_reticle_color', 'primary_lens']));
+    bytes = equip(equip(bytes, 0, 'primary_reticle', 26), 0, 'primary_lens', 3);
+    expect([stat(bytes, 'class1.reticle'), stat(bytes, 'mp5k.reticle26'), stat(bytes, 'class1.lens'), stat(bytes, 'mp5k.lens3'), stat(bytes, 'points')]).toEqual([26, 1, 3, 1, 3000]);
+  });
+
   it('keeps killstreaks in order with one per kill count', () => {
     let bytes = load({ xp: 163500, points: 60000 });
     expect(pick(streakOptions(bytes), 'Gunship')).toMatchObject({ state: 'locked', note: 'Take one off first' });

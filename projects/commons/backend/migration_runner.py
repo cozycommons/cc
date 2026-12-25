@@ -30,7 +30,7 @@ def render(families):
     chunks += [(ROOT / "schema_catalog_v1.sql").read_text()]
     application_chunks = []
     for family in families:
-        directory = ROOT / ("commons/migrations" if family == "commons" else "trips/migrations" if family == "trips" else "floor_planner/migrations" if family == "floor_planner" else "cc_mcp/migrations" if family == "cc_mcp" else "fridge/migrations" if family == "fridge" else "migrations")
+        directory = ROOT / ("commons/migrations" if family == "commons" else "trips/migrations" if family == "trips" else "floor_planner/migrations" if family == "floor_planner" else "smart_home/migrations" if family == "smart_home" else "cc_mcp/migrations" if family == "cc_mcp" else "fridge/migrations" if family == "fridge" else "migrations")
         patterns = (
             ["[0-9][0-9][0-9][0-9]_commons_*.sql"]
             if family == "commons"
@@ -44,6 +44,8 @@ def render(families):
             if family == "cc_mcp"
             else ["[0-9][0-9][0-9][0-9]_floor_planner_*.sql"]
             if family == "floor_planner"
+            else ["[0-9][0-9][0-9][0-9]_smart_home_*.sql"]
+            if family == "smart_home"
             else ["[0-9][0-9][0-9][0-9]_fridge_*.sql"]
             if family == "fridge"
             else ["[0-9][0-9][0-9][0-9]_dice_*.sql", "[0-9][0-9][0-9][0-9]_analytics_*.sql"]
@@ -67,6 +69,7 @@ def render(families):
                 "beli": "BELI_SCHEMA_CONTRACT_VERSION",
                 "trips": "TRIPS_SCHEMA_CONTRACT_VERSION",
                 "floor_planner": "FLOOR_PLANNER_SCHEMA_CONTRACT_VERSION",
+                "smart_home": "SMART_HOME_SCHEMA_CONTRACT_VERSION",
                 "cc_mcp": "CC_MCP_SCHEMA_CONTRACT_VERSION",
                 "venmo": "VENMO_SCHEMA_CONTRACT_VERSION",
                 "fridge": "FRIDGE_SCHEMA_CONTRACT_VERSION",
@@ -76,7 +79,7 @@ def render(families):
         if contract != max(versions):
             raise ValueError("Schema contract must equal latest migration")
         anchor = {"commons": "commons_scenes", "beli": "beli_accounts", "trips": "trips_groups",
-                  "floor_planner": "floor_plan_documents", "cc_mcp": "cc_mcp_oauth_state", "venmo": "venmo_profiles",
+                  "floor_planner": "floor_plan_documents", "smart_home": "smart_home_profiles", "cc_mcp": "cc_mcp_oauth_state", "venmo": "venmo_profiles",
                   "fridge": "fridge_nodes"}.get(
             family, "dice_profiles"
         )
@@ -148,7 +151,7 @@ END IF; END $$;""", contract_file.read_text()]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--family", choices=["dice", "commons", "beli", "trips", "floor_planner", "cc_mcp", "venmo", "fridge", "all"], default="all")
+    parser.add_argument("--family", choices=["dice", "commons", "beli", "trips", "floor_planner", "smart_home", "cc_mcp", "venmo", "fridge", "all"], default="all")
     args = parser.parse_args()
     try:
         url = normalize_url(os.environ.get("SUPABASE_DB_URL", ""), os.environ.get("SUPABASE_DB_POOLER_HOST", ""))
@@ -160,7 +163,7 @@ def main():
             actual = (parsed.username or "").removeprefix("postgres.") if ".pooler.supabase.com" in parsed.hostname else parsed.hostname.removeprefix("db.").removesuffix(".supabase.co")
             if not expected or expected != actual:
                 raise ValueError("EXPECTED_SUPABASE_PROJECT must match the hosted database")
-        script = render(["dice", "commons", "beli", "trips", "floor_planner", "cc_mcp", "venmo", "fridge"] if args.family == "all" else [args.family])
+        script = render(["dice", "commons", "beli", "trips", "floor_planner", "smart_home", "cc_mcp", "venmo", "fridge"] if args.family == "all" else [args.family])
     except ValueError as error:
         parser.error(str(error))
     # Keep passwords out of process arguments. psql inherits only the connection env.

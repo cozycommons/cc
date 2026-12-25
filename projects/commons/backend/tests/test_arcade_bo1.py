@@ -106,6 +106,7 @@ def test_bo1_meta_and_player_origin_guard(bo1, monkeypatch):
     assert modes["zm"]["max_players"] == 4
     assert modes["mp"]["max_players"] == 18
     assert meta["client_url"] == "https://bo1.cozycommons.dev/"
+    assert meta["prestige"] is True
     assert meta["client_urls"] == {
         "zm": "https://bo1.cozycommons.dev/",
         "mp": "https://bo1.cozycommons.dev/mp/",
