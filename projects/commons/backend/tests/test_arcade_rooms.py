@@ -243,6 +243,21 @@ def test_reconnect_replays_unacknowledged_messages(make_client):
     assert expect(a, "room.state")["members"][1]["connected"] is True
 
 
+def test_a_long_drop_replays_more_messages_than_a_live_socket_may_queue(make_client):
+    client = make_client(RoomHub(Limits(outbox=8, pending_messages=64)))
+    a, b, created, joined = pair(client)
+    b.close()
+    expect(a, "room.state")
+    for seq in range(1, 41):
+        a.send_json({"t": "room.send", "seq": seq, "data": b64(b"move")})
+        expect(a, "ack")
+    again = connect(client, "b")
+    again.send_json({"t": "room.join", "room": created["room"], "invite": created["invite"]})
+    assert expect(again, "room.joined")["you"] == joined["you"]
+    assert [expect(again, "room.message")["seq"] for _ in range(40)] == list(range(1, 41))
+    quiet(again)
+
+
 def test_a_reopened_page_reclaims_the_players_seat_within_grace(make_client):
     client = make_client(RoomHub(Limits(grace_s=5)))
     a, b, created, joined = pair(client)
