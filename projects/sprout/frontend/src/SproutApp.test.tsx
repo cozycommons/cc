@@ -307,6 +307,7 @@ describe("Sprout frontend", () => {
     const corpusLibId = "22222222-2222-4222-8222-222222222222";
     const packsTicketBase = "https://files.cozycommons.dev/fridge/c/packs_ticket/";
     const warmed: string[][] = [];
+    const cards: unknown[] = [];
 
     vi.stubGlobal(
       "fetch",
@@ -315,6 +316,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
+        if (url.endsWith("/api/sprout/cards")) cards.push(JSON.parse(String(init?.body)));
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
@@ -395,6 +397,10 @@ describe("Sprout frontend", () => {
     expect(container.textContent).toContain("Dim Sum Table");
     expect(container.textContent).toContain("Play clip");
     expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
+
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Review");
+    await act(async () => add?.click());
+    expect(cards).toMatchObject([{ source_kind: "phrase-pack", source_id: "fp-1", pack_id: "fridge-pack-1" }]);
 
     await openTab("Courses");
     expect(container.textContent).toContain("No courses here yet");

@@ -1,11 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { speechAgentPath } from "./routes/speech";
+import { agentIsLive, speechAgentPath } from "./routes/speech";
 import { json } from "./storage";
 
 export const SPEECH_TIMEOUT_MS = 6_000;
 export const SPEECH_JOBS_PER_MINUTE = 20;
 const MINUTE_MS = 60_000;
-const STALE_PING_MS = 90_000;
 const REPLY_MAX_BYTES = 64_000;
 
 interface Job {
@@ -75,6 +74,7 @@ export class SpeechBrokerDO extends DurableObject {
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
+    server.serializeAttachment(Date.now());
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -82,7 +82,7 @@ export class SpeechBrokerDO extends DurableObject {
     return this.ctx.getWebSockets().find((socket) => {
       if (socket.readyState !== WebSocket.OPEN) return false;
       const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(socket);
-      return lastPing === null || Date.now() - lastPing.getTime() < STALE_PING_MS;
+      return agentIsLive(socket.deserializeAttachment(), lastPing, Date.now());
     });
   }
 

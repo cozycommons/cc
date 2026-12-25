@@ -24,12 +24,20 @@ function toPcm16(pcm: Float32Array): Int16Array {
 }
 
 async function askCoach({ target, pcm, signal }: Turn): Promise<AsrScore | null> {
+  const wait = new AbortController();
+  const giveUp = () => wait.abort();
+  const timer = setTimeout(giveUp, COACH_WAIT_MS);
+  signal.addEventListener("abort", giveUp);
   try {
+    signal.throwIfAborted();
     const frame = encodeSpeechFrame(target, toPcm16(pcm));
-    const score = await speechApi.score(frame, AbortSignal.any([signal, AbortSignal.timeout(COACH_WAIT_MS)]));
+    const score = await speechApi.score(frame, wait.signal);
     return score.turnId === target.turnId ? score : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", giveUp);
   }
 }
 

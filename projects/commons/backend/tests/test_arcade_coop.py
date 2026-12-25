@@ -57,9 +57,9 @@ def test_coop_room_and_webrtc_signaling_exchange():
 
 
 def test_coop_hub_sweeps_idle_rooms():
-    hub = CoopHub(idle_ttl_s=0.0)
+    hub = CoopHub(idle_ttl_s=60)
     hub.create_room("boxhead-2play", "alice", "Alice", code="oldroom")
-    # Next call sweeps rooms older than 0s
+    hub._rooms["oldroom"].touched_at -= 61
     assert hub.list_rooms() == []
 
 

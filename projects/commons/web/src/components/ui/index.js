@@ -35,6 +35,13 @@ export {
 } from "./dialog"
 export { Field, FieldDescription, FieldError, FieldLabel } from "./field"
 export { Input } from "./input"
+export {
+  Progress,
+  ProgressIndicator,
+  ProgressLabel,
+  ProgressTrack,
+  ProgressValue,
+} from "./progress"
 export { Radio, RadioGroup } from "./radio"
 export { SegmentedControl, SegmentedControlItem } from "./segmented-control"
 export {

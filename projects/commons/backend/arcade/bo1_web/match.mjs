@@ -144,7 +144,9 @@ export function readProgress(storage, key = PROGRESS_KEY) {
 export function writeProgress(storage, bytes, key = PROGRESS_KEY) {
   let text = '';
   for (const byte of bytes) text += String.fromCharCode(byte);
-  storage.setItem(key, btoa(text));
+  const saved = btoa(text);
+  storage.setItem(key, saved);
+  return saved;
 }
 
 // The browser copy is newer only while it still carries the account's revision. Otherwise another device played since.
@@ -168,12 +170,24 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
       say('could not reach your account, so this rank stays in this browser');
     }
   }
+  // Every tab of this browser shares the stored save. The first tab to save goes on; a tab that finds a save it did not write stops.
+  let own = storage.getItem(key) || '';
+  let elsewhere = false;
+  const playedElsewhere = () => {
+    elsewhere = true;
+    say('you are also playing in another tab or on another device, so rank from here is not being saved');
+  };
   return {
-    read: () => readProgress(storage, key),
-    write: (bytes) => writeProgress(storage, bytes, key),
+    read: () => readProgress({ getItem: () => own }),
+    write(bytes) {
+      if (elsewhere) return;
+      const stored = storage.getItem(key);
+      if (stored && stored !== own) playedElsewhere();
+      else own = writeProgress(storage, bytes, key);
+    },
     async upload(keepalive = false) {
-      const text = storage.getItem(key) || '';
-      if (rev === null || busy || text === uploaded) return;
+      const text = own;
+      if (elsewhere || rev === null || busy || text === uploaded) return;
       busy = true;
       try {
         const reply = await request({
@@ -183,8 +197,7 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
           body: JSON.stringify({ base_rev: rev, files: { [PROGRESS_FILE]: text } }),
         });
         if (reply.status === 409) {
-          rev = null;
-          say('you are also playing on another device, so rank from here will not be saved to your account');
+          playedElsewhere();
         } else if (reply.ok) {
           rev = (await reply.json()).rev;
           uploaded = text;
