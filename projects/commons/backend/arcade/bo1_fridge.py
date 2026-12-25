@@ -115,6 +115,7 @@ BO1_WEB_ASSETS: dict[str, Path] = {
     for name in (
         "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
         "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+        "archivo-narrow.woff2", "quantico.woff2",
     )
 }
 BO1_WEB_HEADERS: dict[str, str] = {
@@ -477,7 +478,8 @@ def bo1_web_asset(asset: str) -> Response:
     path = BO1_WEB_ASSETS.get(asset)
     if path is None or not path.is_file():
         return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
-    return FileResponse(path, media_type="text/javascript; charset=utf-8", headers=BO1_WEB_HEADERS)
+    media_type = "font/woff2" if path.suffix == ".woff2" else "text/javascript; charset=utf-8"
+    return FileResponse(path, media_type=media_type, headers=BO1_WEB_HEADERS)
 
 
 @fridge_router.post("/token")

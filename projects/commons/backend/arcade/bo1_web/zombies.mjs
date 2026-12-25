@@ -211,8 +211,9 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
     const ended = run;
     const result = facts();
     const note = [why, standing()].filter(Boolean).join(' ');
-    const title = ended.round ? `Round ${ended.round}` : 'Game over';
-    const seen = { title, news: ended.round && ended.over ? 'Game over' : '', note, rows: [], highlights: highlights(), board: board() };
+    const title = ended.over || !ended.round ? 'Game over' : `Round ${ended.round}`;
+    const news = ended.over && ended.round ? `You survived ${ended.round} ${ended.round === 1 ? 'round' : 'rounds'}` : '';
+    const seen = { title, news, note, rows: [], highlights: highlights(), board: board() };
     const show = (saved) => panel.show(result, { ...seen, saved });
     ended.done = true;
     showing = true;

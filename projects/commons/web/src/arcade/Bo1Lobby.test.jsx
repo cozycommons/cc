@@ -160,14 +160,14 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', launch)).not.toContain('wp.secret');
   });
 
-  it('shows the big cover only once it knows the player is signed out', async () => {
+  it('shows the title only once it knows the player is signed out', async () => {
     let answer;
     mockGetSession.mockReturnValue(new Promise((done) => { answer = done; }));
     renderAt('/arcade/bo1');
     const header = screen.getByRole('heading', { name: 'Black Ops' }).closest('header');
-    expect(header.className).toContain('cod-hero-small');
+    expect(header.className).toContain('bo1-title-hidden');
     answer({ data: { session: null } });
-    await waitFor(() => expect(header.className).not.toContain('cod-hero-small'));
+    await waitFor(() => expect(header.className).not.toContain('bo1-title-hidden'));
   });
 
   it('starts on Multiplayer, switches to Zombies and back, and one Play opens the match', async () => {
@@ -198,12 +198,12 @@ describe('Bo1Lobby', () => {
 
     expect((await screen.findByText(/ready in your Cozy Fridge/i)).textContent).not.toMatch(/could not find/i);
     expect((await screen.findByRole('radio', { name: 'Nuketown' })).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('radio', { name: 'Zombies' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Zombies' }));
     expect(await screen.findByRole('button', { name: 'Play Zombies' })).toBeTruthy();
     expect(screen.getByText(/Goes straight into your map/)).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Kino der Toten' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.queryByRole('combobox', { name: 'Bots' })).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Multiplayer' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Multiplayer' }));
     expect((await screen.findByRole('combobox', { name: 'Bots' })).value).toBe('9');
     fireEvent.change(screen.getByRole('combobox', { name: 'Bots' }), { target: { value: '6' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Bot difficulty' }), { target: { value: 'hard' } });
@@ -293,7 +293,7 @@ describe('Bo1Lobby', () => {
       return reply(own);
     }));
     const navigateTo = renderAt('/arcade/bo1');
-    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     expect(await screen.findByRole('radio', { name: /Kino der Toten\s*Best round 24/ })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Dead Ops Arcade' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
@@ -478,7 +478,7 @@ describe('Bo1Lobby', () => {
       return reply(own);
     }));
     const navigateTo = renderAt('/arcade/bo1');
-    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     await waitFor(() => expect(warmCount).toBe(1), { timeout: 3000 });
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 2000 });
@@ -786,7 +786,7 @@ describe('Bo1Lobby', () => {
       return { ok: true, json: async () => ({ rooms: [] }) };
     }));
     renderAt('/arcade/bo1');
-    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     expect(await screen.findByText(/No Zombies maps are available right now/i)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
   });

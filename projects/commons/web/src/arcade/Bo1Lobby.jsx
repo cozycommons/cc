@@ -1,14 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
-import ModeArt from './ModeArt.jsx';
-import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
   KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
@@ -23,6 +20,7 @@ import { withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
+import './bo1-lobby.css';
 
 const MATCH_KEY = 'arcade.bo1.match';
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
@@ -196,24 +194,17 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, on
   const maps = mapsForMode(meta, settings.mode);
   return (
     <>
-      <SegmentedControl
-        className="cod-modes"
-        aria-label="Game"
-        value={settings.mode}
-        disabled={disabled}
-        onValueChange={(mode) => { if (mode) change({ mode }); }}
-      >
-        <SegmentedControlItem value="mp">Multiplayer</SegmentedControlItem>
-        <SegmentedControlItem value="zm">Zombies</SegmentedControlItem>
-      </SegmentedControl>
       {maps.length > 0 ? (
-        <Tiles
-          label="Map"
-          value={settings.map}
-          options={maps.map((map) => ({ ...map, note: bestRounds[map.id] && `Best round ${bestRounds[map.id]}` }))}
-          disabled={disabled}
-          onChange={(map) => change({ map })}
-        />
+        <div className="bo1-maps">
+          <Tiles
+            label="Map"
+            value={settings.map}
+            options={maps.map((map) => ({ ...map, note: bestRounds[map.id] && `Best round ${bestRounds[map.id]}` }))}
+            disabled={disabled}
+            onChange={(map) => change({ map })}
+          />
+          {settings.mode === 'zm' && <MapCard map={settings.map} label={maps.find((map) => map.id === settings.map)?.label} best={bestRounds[settings.map]} />}
+        </div>
       ) : (
         <p>No {modeInfo(meta, settings.mode).label} maps are available right now.</p>
       )}
@@ -246,6 +237,22 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, on
         <Bo1ZombiesOptions map={settings.map} value={rules} disabled={disabled} onChange={onRules} />
       )}
     </>
+  );
+}
+
+const MAP_NOTES = {
+  zombie_theater: 'An old German theater full of the undead. Turn on the power and find the way back to the lobby.',
+  zombie_pentagon: 'The Pentagon has fallen. Fight from the offices down to the labs, and watch out for the thief.',
+  zombietron: 'Twin sticks, seen from above. Clear each arena and pick up everything that glows.',
+};
+
+function MapCard({ map, label, best }) {
+  return (
+    <div className="bo1-map">
+      <h3>{label}</h3>
+      <p className="bo1-best">{best ? <><b>{best}</b><span>Your best round</span></> : <span>No round saved yet</span>}</p>
+      {MAP_NOTES[map] && <p>{MAP_NOTES[map]}</p>}
+    </div>
   );
 }
 
@@ -291,7 +298,6 @@ export default function Bo1Lobby({
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
   const session = useArcadeSession(supabase);
-  const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const mouse = useMouse(request, session, 'bo1');
   const [saved, updateSaved, savedFailed] = useSavedGame(request, 'web-profiles/bo1', session);
@@ -308,6 +314,7 @@ export default function Bo1Lobby({
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [zombiesRules, setZombiesRules] = useState(loadZombiesRules);
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
+  const [tab, setTab] = useState('play');
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -569,25 +576,23 @@ export default function Bo1Lobby({
   const modeMaps = mapsForMode(meta, settings.mode);
   const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
   const soloBlocked = Boolean(room?.alone && !room.is_host);
+  const modeLocked = !canEdit || busy || launching;
+  function openTab(next) {
+    if (next !== 'mp' && next !== 'zm') { setTab(next); return; }
+    setTab('play');
+    if (next !== settings.mode && !modeLocked) change(snapSettings(meta, settings, { mode: next }));
+  }
   const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || soloBlocked || (!room && modeMaps.length === 0);
 
   return (
-    <main className="halo-lobby-page cod-lobby-page bo1-lobby-page">
+    <main className="halo-lobby-page cod-lobby-page bo1-lobby-page" data-mode={settings.mode}>
+      <div className="bo1-room" aria-hidden="true" />
       <LobbyBar title="Black Ops" />
 
       <div className="halo-lobby-wrap">
-        <header className={`cod-hero ${session === null ? '' : 'cod-hero-small'}`}>
-          <div>
-            <p className="cod-hero-game">Call of Duty</p>
-            <h1>Black Ops</h1>
-            {saved && settings.mode === 'mp' ? <RankSummary bytes={progress} /> : (
-              <p className="cod-hero-lede">
-                Hold out in Kino der Toten or fight over Nuketown, right in your browser. Zombies takes up to 4 players and
-                Multiplayer up to 18.
-              </p>
-            )}
-          </div>
-          <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
+        <header className={session === null ? 'bo1-title' : 'bo1-title bo1-title-hidden'}>
+          <p>Call of Duty</p>
+          <h1>Black Ops</h1>
         </header>
 
         {(error || linkError) && <div className="halo-error" role="alert">{error || linkError}</div>}
@@ -619,15 +624,20 @@ export default function Bo1Lobby({
             <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
           </section>
         ) : (
-          <Tabs defaultValue="play" className="cod-tabs">
-            <TabsList aria-label="Black Ops">
-              <TabsTab value="play">Play</TabsTab>
-              <TabsTab value="loadouts">Loadouts</TabsTab>
-              <TabsTab value="controls">Controls</TabsTab>
-            </TabsList>
+          <Tabs value={tab === 'play' ? settings.mode : tab} onValueChange={openTab} orientation="vertical" className="bo1-menu">
+            <div className="bo1-tv">
+              <TabsList aria-label="Black Ops">
+                <TabsTab value="zm" disabled={modeLocked && settings.mode !== 'zm'}>Zombies</TabsTab>
+                <TabsTab value="mp" disabled={modeLocked && settings.mode !== 'mp'}>Multiplayer</TabsTab>
+                <TabsTab value="loadouts">Loadouts</TabsTab>
+                <TabsTab value="controls">Controls</TabsTab>
+              </TabsList>
+            </div>
 
-            <TabsPanel value="play" className="halo-grid">
-              <section className="halo-card halo-card-live" aria-label="Match">
+            <TabsPanel value={settings.mode} className="bo1-panel">
+              <section className="halo-card" aria-label="Match">
+                <h2>{canEdit ? 'Map select' : 'Lobby'}</h2>
+                {settings.mode === 'mp' && saved && <RankSummary bytes={progress} />}
                 {canEdit ? (
                   <MatchFields
                     meta={meta}
@@ -640,7 +650,7 @@ export default function Bo1Lobby({
                   />
                 ) : (
                   <>
-                    <h2>{settings.map_label} · {settings.gametype_label}</h2>
+                    <h3>{settings.map_label} · {settings.gametype_label}</h3>
                     {!room.alone && <p>{guestNote(room)}</p>}
                   </>
                 )}
@@ -669,51 +679,9 @@ export default function Bo1Lobby({
                   : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
-              <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
-                {!room && (
-                  <OpenRooms
-                    base="/arcade/bo1"
-                    rooms={rooms}
-                    disabled={busy || launching || !liveMeta}
-                    describe={(r) => `${r.settings.mode_label} · ${r.settings.map_label} · ${r.settings.gametype_label}`}
-                    onJoinCode={(id) => navigate(`/arcade/bo1/${encodeURIComponent(id)}`)}
-                  />
-                )}
-                {room && (
-                  <details className="cod-details">
-                    <summary>Room address and Windows setup</summary>
-                    {room.is_host && (
-                      <Pick
-                        label="Room size"
-                        value={settings.max_players}
-                        options={playerCountOptions(modeInfo(meta, settings.mode).max_players)}
-                        disabled={busy || launching}
-                        onChange={(n) => change(snapSettings(meta, settings, { max_players: Number(n) }))}
-                      />
-                    )}
-                    <ul className="cod-list">
-                      {room.members.filter((m) => m.ip).map((m) => (
-                        <li key={m.user_id} className="cod-row"><span>{m.name}’s address</span><code>{m.ip}</code></li>
-                      ))}
-                    </ul>
-                    <div className="halo-lobby-actions">
-                      {room.relay?.url && (
-                        <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'Room relay address copied.')}>
-                          Copy room relay address
-                        </button>
-                      )}
-                      {room.fridge?.token && (
-                        <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
-                          Copy Windows download command
-                        </button>
-                      )}
-                    </div>
-                  </details>
-                )}
-              </PartyPanel>
             </TabsPanel>
 
-            <TabsPanel value="loadouts" className="halo-grid cod-loadouts">
+            <TabsPanel value="loadouts" className="halo-grid cod-loadouts bo1-panel">
               {saved ? (
                 <Bo1Loadouts bytes={progress} busy={busy || launching} onEdit={editLoadout}>
                   {settings.mode === 'mp' && (
@@ -728,7 +696,49 @@ export default function Bo1Lobby({
               ) : <section className="halo-card"><p>{savedFailed ? 'Could not load your classes right now.' : 'Loading your classes…'}</p></section>}
             </TabsPanel>
 
-            <TabsPanel value="controls"><Bo1Controls mouse={mouse} /></TabsPanel>
+            <TabsPanel value="controls" className="bo1-panel"><Bo1Controls mouse={mouse} /></TabsPanel>
+            <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
+              {!room && (
+                <OpenRooms
+                  base="/arcade/bo1"
+                  rooms={rooms}
+                  disabled={busy || launching || !liveMeta}
+                  describe={(r) => `${r.settings.mode_label} · ${r.settings.map_label} · ${r.settings.gametype_label}`}
+                  onJoinCode={(id) => navigate(`/arcade/bo1/${encodeURIComponent(id)}`)}
+                />
+              )}
+              {room && (
+                <details className="cod-details">
+                  <summary>Room address and Windows setup</summary>
+                  {room.is_host && (
+                    <Pick
+                      label="Room size"
+                      value={settings.max_players}
+                      options={playerCountOptions(modeInfo(meta, settings.mode).max_players)}
+                      disabled={busy || launching}
+                      onChange={(n) => change(snapSettings(meta, settings, { max_players: Number(n) }))}
+                    />
+                  )}
+                  <ul className="cod-list">
+                    {room.members.filter((m) => m.ip).map((m) => (
+                      <li key={m.user_id} className="cod-row"><span>{m.name}’s address</span><code>{m.ip}</code></li>
+                    ))}
+                  </ul>
+                  <div className="halo-lobby-actions">
+                    {room.relay?.url && (
+                      <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'Room relay address copied.')}>
+                        Copy room relay address
+                      </button>
+                    )}
+                    {room.fridge?.token && (
+                      <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
+                        Copy Windows download command
+                      </button>
+                    )}
+                  </div>
+                </details>
+              )}
+            </PartyPanel>
           </Tabs>
         )}
         {session && <p className="cod-foot">Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>}

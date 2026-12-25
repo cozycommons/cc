@@ -336,6 +336,9 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
         assert res.headers["content-type"].startswith("text/javascript")
         assert res.headers["cross-origin-opener-policy"] == "same-origin"
         assert res.headers["cross-origin-embedder-policy"] == "require-corp"
+    for asset in ("archivo-narrow.woff2", "quantico.woff2"):
+        res = client.get(f"/arcade/bo1/web/{asset}")
+        assert (res.status_code, res.headers["content-type"], res.content[:4]) == (200, "font/woff2", b"wOF2")
     assert client.get("/arcade/bo1/web/bo1zm.wasm").status_code == 404
     assert client.get("/arcade/bo1/web/secret.txt").status_code == 404
 

@@ -6,33 +6,37 @@
 <title>Cozy BO1 · WebGPU</title>
 <script type="module" src="/arcade/cozy-perf-auto.mjs?game=bo1"></script>
 <style>
+  @font-face { font-family: "BO Narrow"; src: url("archivo-narrow.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: "BO Wide"; src: url("quantico.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
   :root { color-scheme: dark; --bg: #0b0c0f; --panel: rgba(20, 22, 28, 0.95); --line: #2a2e38; --text: #e6e8ee; --dim: #9aa1b2; --ok: #3ccf7a; --warn: #f2b84b; --bad: #f2555a; --accent: #2f5fd0; }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
   #stage { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
   #canvas { display: block; width: min(100vw, calc(100vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; background: #000; outline: none; }
-  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; place-items: center; background: repeating-linear-gradient(0deg, rgba(0,0,0,0.28) 0 1px, transparent 1px 3px), radial-gradient(ellipse 70% 60% at 50% 12%, #4a1a0c 0%, #140c09 48%, #060505 100%); pointer-events: none; transition: opacity 0.2s ease-out; }
+  #boot-splash { position: fixed; inset: 0; z-index: 1; display: grid; align-items: end; background: radial-gradient(ellipse 60% 50% at 84% 4%, rgba(214, 74, 14, 0.4), transparent 72%), radial-gradient(ellipse 18% 30% at 52% 30%, rgba(190, 12, 8, 0.3), transparent 76%), #050202; pointer-events: none; transition: opacity 0.2s ease-out; }
   #boot-splash[hidden] { display: none; }
-  #match-note { position: fixed; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, 88vw); padding: 8px 16px; border-radius: 999px; background: rgba(6, 5, 5, 0.82); color: #f7f1e6; font-size: 14px; text-align: center; pointer-events: none; }
+  #match-note { position: fixed; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, 88vw); padding: 6px 14px; background: rgba(0, 0, 0, 0.7); color: #fff; font: 600 17px/1.3 'BO Narrow', 'Arial Narrow', sans-serif; text-align: center; pointer-events: none; }
   #match-note[hidden] { display: none; }
-  #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
+  /* Like the game's own pause menu: black, a wide title, and a white bar on the chosen line. */
+  #stopped, #paused { inset: 0; background: rgba(0, 0, 0, 0.93); color: #fff; font: 600 clamp(17px, 2.1vh, 24px)/1.35 'BO Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif; }
+  #stopped { position: fixed; z-index: 2147483001; }
   #stopped[hidden], #stopped button[hidden] { display: none; }
-  #stopped .splash-title, #paused .splash-title { font-size: clamp(38px, 8vw, 72px); }
-  #stopped p { margin: 0; }
-  #stopped button, #paused button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
-  #stopped button.primary, #paused button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  #stopped p { margin: 0 0 18px; max-width: 34em; }
+  .menu-card { box-sizing: border-box; padding: 16vh 6vw 6vh 13vw; }
+  .menu-title { margin-bottom: 4.4vh; font: 400 clamp(24px, 4.6vh, 50px)/1 'BO Wide', 'BO Narrow', sans-serif; text-transform: uppercase; }
+  .menu-list { display: grid; width: min(20.5vw + 120px, 100%); }
+  .menu-list button { min-height: clamp(34px, 3.9vh, 46px); padding: 0 12px 0 clamp(14px, 2.4vw, 40px); border: 0; border-radius: 0; background: none; color: #fff; font: inherit; line-height: 1; text-transform: uppercase; text-align: left; }
+  .menu-list button:is(:hover, :focus-visible):not(:disabled), .menu-list:not(:has(button:is(:hover, :focus-visible))) button.primary { outline: none; background: #fff; color: #0c0606; }
   /* A click anywhere goes to the game, which takes the mouse back. */
-  #paused { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; background: rgba(6, 5, 5, 0.6); color: #f7f1e6; font-size: 15px; pointer-events: none; }
+  #paused { position: absolute; z-index: 1; pointer-events: none; }
   #paused[hidden] { display: none; }
   #paused #paused-lobby { pointer-events: auto; }
-  .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
-  .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
-  .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
-  .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 0; color: #c9bda9; font-size: 13px; }
-  .splash-keys b { color: #f7f1e6; font-weight: 600; }
-  .splash-sub { font: 13px ui-monospace, monospace; color: #c9bda9; }
-  .splash-track { height: 5px; background: #2b1d15; overflow: hidden; }
-  .splash-fill { height: 100%; width: 32%; background: #f08a24; transform: translateX(0%); }
+  .splash-card { display: grid; gap: 10px; padding: 0 6vw 7vh; color: #fff; font: 600 clamp(15px, 2vh, 21px)/1.3 'BO Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif; }
+  .splash-title { font: 400 clamp(28px, 6vh, 64px)/1 'BO Wide', 'BO Narrow', sans-serif; text-transform: uppercase; }
+  .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0 0; color: #d8ccc6; }
+  .splash-keys b { color: #fff; font-weight: 600; text-transform: uppercase; }
+  .splash-track { height: 6px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+  .splash-fill { height: 100%; width: 32%; background: #fff; transform: translateX(0%); }
   #banner { position: fixed; top: 0; left: 0; right: 0; padding: 10px 14px; background: var(--bad); color: #fff; font-weight: 600; z-index: 4; }
   #banner[hidden] { display: none; }
   #corner { position: fixed; left: 12px; bottom: 12px; z-index: 3; display: flex; gap: 6px; align-items: center; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 600 12px system-ui, sans-serif; cursor: pointer; }
@@ -83,17 +87,16 @@
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="match-note" role="status" hidden></div>
   <div id="paused" role="status" hidden>
-    <div class="splash-card">
-      <div class="splash-title">Paused</div>
-      <div class="row">
-        <button type="button" class="primary" id="paused-on">Keep playing</button>
+    <div class="menu-card">
+      <div class="menu-title">Paused</div>
+      <div class="menu-list">
+        <button type="button" class="primary" id="paused-on">Resume carnage</button>
         <button type="button" id="paused-lobby">Back to the lobby</button>
       </div>
     </div>
   </div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
-      <div class="splash-over">Call of Duty</div>
       <div class="splash-title">Black Ops</div>
       <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
       <div class="splash-sub" id="splash-status">Getting the game ready…</div>
@@ -102,11 +105,10 @@
   </div>
 </div>
 <div id="stopped" role="alertdialog" aria-labelledby="stopped-title" aria-describedby="stopped-why" hidden>
-  <div class="splash-card">
-    <div class="splash-over">Black Ops</div>
-    <div class="splash-title" id="stopped-title">Game stopped</div>
+  <div class="menu-card">
+    <div class="menu-title" id="stopped-title">Game stopped</div>
     <p id="stopped-why"></p>
-    <div class="row">
+    <div class="menu-list">
       <button type="button" class="primary" id="stopped-again">Start again</button>
       <button type="button" id="stopped-lobby">Back to the lobby</button>
     </div>
