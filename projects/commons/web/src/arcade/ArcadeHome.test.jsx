@@ -208,6 +208,55 @@ describe('Arcade home', () => {
     const drawn = ['mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
     expect(new Set(drawn).size).toBe(2);
   });
+
+  it('focuses search on / hotkey, clears on Escape, filters by category pills, and resets empty state', () => {
+    rememberGame('halo-ce');
+    open();
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, {key: '/'});
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, {target: {value: 'chess'}});
+    expect(screen.getByText('No games match “chess”.')).toBeTruthy();
+    fireEvent.keyDown(search, {key: 'Escape'});
+    expect(search.value).toBe('');
+
+    const categories = within(screen.getByRole('group', {name: 'Filter by category'}));
+    fireEvent.click(categories.getByRole('button', {name: 'Shooters'}));
+    expect(categories.getByRole('button', {name: 'Shooters'})).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('where').textContent).toBe('/arcade?cat=shooters');
+    expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
+    expect(titles('Play now')).toEqual(['Armor Mayhem', 'Boxhead']);
+
+    fireEvent.click(categories.getByRole('button', {name: 'Recent'}));
+    expect(titles('With friends')).toEqual(['Halo: Combat Evolved']);
+
+    fireEvent.change(search, {target: {value: 'nonexistent'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Reset filters'}));
+    expect(search.value).toBe('');
+    expect(screen.getByTestId('where').textContent).toBe('/arcade');
+    expect(titles('Play now')).toEqual(['Tetris Friends', 'Armor Mayhem', 'Boxhead', 'Bejeweled Blitz']);
+  });
+
+  it('marks the latest game in Continue playing and supports arrow-key navigation across cards', () => {
+    rememberGame('armor-mayhem');
+    rememberGame('halo-ce');
+    open();
+    const continueRegion = within(screen.getByRole('region', {name: 'Continue playing'}));
+    expect(continueRegion.getByText('Last played')).toBeTruthy();
+
+    const playNowLinks = within(screen.getByRole('region', {name: 'Play now'}))
+      .getAllByRole('listitem')
+      .map(item => item.querySelector('.home-card-link'));
+    playNowLinks[0].focus();
+    fireEvent.keyDown(playNowLinks[0], {key: 'ArrowRight'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'End'});
+    expect(document.activeElement).toBe(playNowLinks.at(-1));
+    fireEvent.keyDown(playNowLinks.at(-1), {key: 'Home'});
+    expect(document.activeElement).toBe(playNowLinks[0]);
+  });
 });
 
 describe('recent games', () => {

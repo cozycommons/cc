@@ -1,0 +1,985 @@
+@import "../design/commons-theme.css";
+
+/* Shared Cozy Wabi hub surface resets so embedded arcade panels stay compact
+   and inherit semantic tokens without forcing full-viewport height. */
+.arcade-hub-surface.commons-theme {
+  min-height: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-body);
+}
+
+.arcade-hub-surface :where(h2, h3) {
+  color: var(--commons-heading);
+  font-family: var(--serif);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+  text-wrap: balance;
+}
+
+.arcade-hub-surface :is(a, button, [role="radio"], input):focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ── Arcade Home Hub ──────────────────────────────────────────────────────── */
+
+.arcade-portal .home.arcade-hub-surface {
+  background: var(--background);
+  color: var(--foreground);
+  gap: 20px;
+  padding: 20px;
+}
+
+.arcade-portal .home.arcade-hub-surface h2 {
+  color: var(--commons-heading);
+  font-family: var(--serif);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.arcade-portal .home.arcade-hub-surface a {
+  color: var(--primary);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-profile {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--commons-paper-shadow);
+  color: var(--muted-foreground);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-profile strong,
+.arcade-portal .home.arcade-hub-surface .home-profile b {
+  color: var(--foreground);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-profile small {
+  color: var(--muted-foreground);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-profile:has(.home-profile-link:hover) {
+  border-color: var(--primary);
+  background: var(--card);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-rooms li {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  color: var(--foreground);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-rooms li::before {
+  background: var(--primary);
+}
+
+/* Search + Shelf + Category toolbar (zero layout shift) */
+.arcade-hub-toolbar {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.arcade-hub-toolbar .home-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.arcade-hub-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.arcade-hub-search-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--muted-foreground);
+  pointer-events: none;
+  flex: none;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-search-wrap [data-slot="input"].home-search {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 40px 8px 36px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-small);
+  background-color: var(--commons-well);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  box-shadow: var(--commons-well-shadow);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-search-wrap [data-slot="input"].home-search::placeholder {
+  color: var(--muted-foreground);
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-kbd {
+  position: absolute;
+  right: 10px;
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"] {
+  position: absolute;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  box-shadow: none;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"]:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade .home.arcade-hub-surface .home-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--muted);
+}
+
+.arcade .home.arcade-hub-surface .home-filters [data-slot="segmented-control-item"] {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.arcade .home.arcade-hub-surface .home-filters [data-slot="segmented-control-item"]:hover {
+  color: var(--foreground);
+}
+
+.arcade .home.arcade-hub-surface .home-filters [data-slot="segmented-control-item"][data-checked] {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--commons-key-shadow);
+}
+
+.arcade-hub-categories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-pill[data-slot="button"] {
+  min-height: 36px;
+  height: auto;
+  margin: 0;
+  padding: 6px 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  box-shadow: none;
+  text-shadow: none;
+  transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-pill[data-slot="button"]:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-pill[data-slot="button"][aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade-hub-result-meta {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Continue playing cards */
+.arcade-portal .home.arcade-hub-surface .home-continue-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--commons-paper-shadow);
+  color: var(--muted-foreground);
+  padding: 12px;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card:hover {
+  border-color: var(--primary);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card strong {
+  color: var(--commons-heading);
+  font-family: var(--serif);
+  font-size: 1.05rem;
+}
+
+.arcade-hub-continue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card progress {
+  height: 7px;
+  background: var(--commons-track);
+  accent-color: var(--primary);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card progress::-webkit-progress-bar {
+  background: var(--commons-track);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card progress::-webkit-progress-value {
+  background: var(--primary);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-continue-card progress::-moz-progress-bar {
+  background: var(--primary);
+}
+
+.arcade .home.arcade-hub-surface .home-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-button);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--commons-key-shadow);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.arcade .home.arcade-hub-surface .home-play:hover {
+  background: var(--commons-primary-hover);
+  color: var(--primary-foreground);
+  text-decoration: none;
+}
+
+.arcade .home.arcade-hub-surface .home-play--secondary {
+  border-color: var(--input);
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: none;
+}
+
+.arcade .home.arcade-hub-surface .home-play--secondary:hover {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* Game cards */
+.arcade-portal .home.arcade-hub-surface .home-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--commons-paper-shadow);
+  color: var(--muted-foreground);
+  padding: 10px;
+  gap: 6px;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card:hover {
+  border-color: var(--primary);
+  background: var(--card);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card:focus-within {
+  border-color: var(--primary);
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card strong {
+  font-family: var(--serif);
+  font-size: 1rem;
+  line-height: var(--leading-heading);
+}
+
+.arcade .home.arcade-hub-surface .home-card-link {
+  color: var(--commons-heading);
+  font-weight: 700;
+}
+
+.arcade[data-portal] .home.arcade-hub-surface .home-card-link:focus-visible::after {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card .portal-tag {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  padding: 2px 8px;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card-foot {
+  color: var(--primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card-foot a {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.arcade-portal .home.arcade-hub-surface .home-card-foot a:hover {
+  color: var(--foreground);
+}
+
+.arcade-hub-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--foreground);
+}
+
+.arcade-hub-empty p {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-reset-btn[data-slot="button"] {
+  min-height: 36px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-button);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.arcade .home.arcade-hub-surface .arcade-hub-reset-btn[data-slot="button"]:hover {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* ── Cloud Saves (ArcadeSaves.jsx) ────────────────────────────────────────── */
+
+.arcade-portal .arcade-saves.arcade-hub-surface {
+  background: var(--background);
+  color: var(--foreground);
+  padding: 20px;
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface h2,
+.arcade-portal .arcade-saves.arcade-hub-surface .saves-game h3 {
+  color: var(--commons-heading);
+  font-family: var(--serif);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface [role="alert"] {
+  color: var(--destructive);
+  font-weight: 600;
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface :is(.saves-games, .saves-devices, .saves-added, .saves-empty) {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  box-shadow: var(--commons-paper-shadow);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface .saves-history ol {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--background);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface li + li {
+  border-top: 1px solid var(--border);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface .saves-history li[data-held] {
+  background: var(--muted);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface .saves-notice {
+  border: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+}
+
+.saves-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.saves-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.arcade .arcade-saves.arcade-hub-surface .saves-search-wrap [data-slot="input"] {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 36px 8px 34px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-small);
+  background-color: var(--commons-well);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+}
+
+.saves-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.arcade .arcade-saves.arcade-hub-surface button.saves-pill[data-slot="button"] {
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.arcade .arcade-saves.arcade-hub-surface button.saves-pill[data-slot="button"][aria-pressed="true"],
+.arcade .arcade-saves.arcade-hub-surface button.saves-pill[data-slot="button"]:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.saves-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+
+.saves-when {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.saves-exact {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 400;
+}
+
+.saves-size {
+  color: var(--muted-foreground);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--card);
+}
+
+.saves-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--destructive);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+}
+
+.arcade .arcade-saves.arcade-hub-surface button[data-slot="button"] {
+  border-color: var(--input);
+  border-radius: var(--radius-button);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.arcade .arcade-saves.arcade-hub-surface button[data-slot="button"]:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade .arcade-saves.arcade-hub-surface button.saves-play[data-slot="button"] {
+  border-color: transparent;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--commons-key-shadow);
+}
+
+.arcade .arcade-saves.arcade-hub-surface button.saves-play[data-slot="button"]:hover:not(:disabled) {
+  background: var(--commons-primary-hover);
+  color: var(--primary-foreground);
+}
+
+.arcade .arcade-saves.arcade-hub-surface button[data-slot="button"][data-variant="destructive"] {
+  border-color: transparent;
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
+.arcade .arcade-saves.arcade-hub-surface button[data-slot="button"][data-variant="destructive"]:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface [data-slot="badge"] {
+  border-color: var(--border);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface [data-slot="field-label"] {
+  color: var(--foreground);
+  font-family: var(--sans);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface [data-slot="input"] {
+  border-color: var(--input);
+  background: var(--commons-well);
+  color: var(--foreground);
+}
+
+/* ── Controls (Controls.jsx, inside dark drawer) ──────────────────────────── */
+
+.arcade-controls.arcade-hub-surface {
+  gap: 12px;
+}
+
+.controls-legend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+}
+
+.controls-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.controls-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-weight: 600;
+}
+
+.controls-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--input);
+  background: var(--commons-well);
+}
+
+.controls-swatch--game {
+  background: var(--secondary);
+  border-color: var(--muted-foreground);
+}
+
+.controls-swatch--extra {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.controls-swatch--listen {
+  background: transparent;
+  border: 2px solid var(--ring);
+}
+
+.controls-pad-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--commons-well);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.controls-pad-status[data-connected="true"] {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-key-row [data-bound="game"] {
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border-color: var(--input);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-key-row [data-bound="extra"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.controls-pad-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--card);
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+.controls-pad-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--commons-well);
+  color: var(--foreground);
+}
+
+.controls-pad-chip kbd {
+  min-width: 0;
+  padding: 1px 5px;
+  border-bottom-width: 1px;
+  background: var(--accent);
+  border-color: var(--primary);
+  color: var(--accent-foreground);
+  font-size: var(--text-xs);
+}
+
+.controls-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.controls-foot [role="status"] {
+  flex: 1 1 180px;
+  color: var(--muted-foreground);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .controls-reset-btn[data-slot="button"] {
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-button);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.arcade .arcade-controls.arcade-hub-surface .controls-reset-btn[data-slot="button"]:hover {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* ── Leaderboards (Leaderboards.jsx) ──────────────────────────────────────── */
+
+.portal-panel--leaderboards.arcade-hub-surface {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--commons-paper-shadow);
+  color: var(--foreground);
+}
+
+.arcade-portal .portal-panel--leaderboards.arcade-hub-surface h2 {
+  background: var(--muted);
+  border-bottom: 1px solid var(--border);
+  box-shadow: none;
+  color: var(--commons-heading);
+  font-family: var(--serif);
+  font-size: 1.05rem;
+  text-shadow: none;
+}
+
+.arcade-portal .portal-panel--leaderboards.arcade-hub-surface .portal-scope button[data-slot="button"] {
+  min-height: 30px;
+  height: auto;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.arcade-portal .portal-panel--leaderboards.arcade-hub-surface .portal-scope button[data-slot="button"][aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.leaderboard-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 0;
+}
+
+.leaderboard-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.arcade .portal-panel--leaderboards.arcade-hub-surface .leaderboard-search-wrap [data-slot="input"] {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 32px 6px 32px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-small);
+  background-color: var(--commons-well);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+}
+
+.arcade .portal-panel--leaderboards.arcade-hub-surface .leaderboard-tool-btn[data-slot="button"] {
+  min-height: 36px;
+  height: auto;
+  padding: 4px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-button);
+  background: var(--card);
+  color: var(--foreground);
+  font-family: var(--sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.arcade .portal-panel--leaderboards.arcade-hub-surface .leaderboard-tool-btn[data-slot="button"]:hover:not(:disabled),
+.arcade .portal-panel--leaderboards.arcade-hub-surface .leaderboard-tool-btn[data-slot="button"][aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--background);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board h3 {
+  border-bottom: 1px solid var(--border);
+  color: var(--commons-heading);
+  font-family: var(--serif);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board h3 small,
+.portal-panel--leaderboards.arcade-hub-surface .portal-board > p,
+.portal-panel--leaderboards.arcade-hub-surface .portal-board-place,
+.portal-panel--leaderboards.arcade-hub-surface .portal-board-name small,
+.portal-panel--leaderboards.arcade-hub-surface .portal-board strong small {
+  color: var(--muted-foreground);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board strong {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li {
+  border-radius: 6px;
+  margin: 1px 4px;
+  padding: 4px 6px;
+  transition: background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li[data-me] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: inset 0 0 0 1px var(--primary);
+  font-weight: 600;
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li[data-me] .portal-board-place,
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li[data-me] strong {
+  color: var(--accent-foreground);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li[data-me][data-spotlight="true"] {
+  box-shadow: inset 0 0 0 2px var(--primary), 0 0 0 2px var(--ring);
+}
+
+.portal-panel--leaderboards.arcade-hub-surface .portal-board li[data-gap] {
+  border-top: 1px dashed var(--border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+/* ── Coarse pointers & small viewports ────────────────────────────────────── */
+
+@media (pointer: coarse) {
+  .arcade .home.arcade-hub-surface .arcade-hub-pill[data-slot="button"],
+  .arcade .home.arcade-hub-surface .home-filters [data-slot="segmented-control-item"],
+  .arcade .arcade-saves.arcade-hub-surface button.saves-pill[data-slot="button"],
+  .arcade .portal-panel--leaderboards.arcade-hub-surface .leaderboard-tool-btn[data-slot="button"] {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .arcade-portal .home.arcade-hub-surface,
+  .arcade-portal .arcade-saves.arcade-hub-surface {
+    padding: 12px 10px;
+  }
+
+  .arcade-hub-result-meta {
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+
+  .arcade .home.arcade-hub-surface .arcade-hub-kbd {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arcade-hub-surface *,
+  .arcade-hub-surface *::before,
+  .arcade-hub-surface *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

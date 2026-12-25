@@ -13,7 +13,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
 }));
 
-import ArcadeSaves from './ArcadeSaves.jsx';
+import ArcadeSaves, {formatBytes, relativeWhen} from './ArcadeSaves.jsx';
 
 // jsdom has no Blob.arrayBuffer.
 File.prototype.arrayBuffer ??= function read() {
@@ -160,7 +160,7 @@ describe('Your saves', () => {
     await waitFor(() => expect(sent).toEqual([['DELETE', '/games/7/rom', undefined]]));
   });
 
-  it('shows every save and lets the player choose the one their devices load', async () => {
+  it('shows every save with size and confirms before switching or ignoring a save', async () => {
     open();
     expect(await screen.findByText(/2 h 5 min on your devices/)).toBeTruthy();
     expect(screen.getByText('1 on hold')).toBeTruthy();
@@ -168,13 +168,62 @@ describe('Your saves', () => {
     const rows = () => screen.getAllByText('Trainer Red, 12 h 34 min played').map(text => within(text.closest('li')));
     await screen.findAllByText('Trainer Red, 12 h 34 min played');
     expect(rows()[0].getByText('On hold')).toBeTruthy();
+    expect(rows()[0].getByText('128 KB')).toBeTruthy();
     expect(rows()[0].getByRole('button', {name: /^Ignore/})).toBeTruthy();
     expect(rows()[1].getByText('Current')).toBeTruthy();
     expect(rows()[1].queryByRole('button', {name: /^Use/})).toBeNull();
+
+    // First click opens inline confirmation guard (data-agent-confirm) without overwriting
     fireEvent.click(rows()[2].getByRole('button', {name: /^Use/}));
+    expect(sent).toEqual([]);
+    const guard = rows()[2].getByText('Replace your current save with this one?').closest('[data-agent-confirm]');
+    expect(guard).toBeTruthy();
+    fireEvent.click(rows()[2].getByRole('button', {name: 'Cancel'}));
+    expect(sent).toEqual([]);
+
+    // Confirming switches to the selected save
+    fireEvent.click(rows()[2].getByRole('button', {name: /^Use/}));
+    fireEvent.click(rows()[2].getByRole('button', {name: /^Confirm using/}));
     await waitFor(() => expect(rows()[2].getByText('Current')).toBeTruthy());
     expect(sent).toEqual([['POST', '/games/7/saves/1/use', undefined]]);
     await waitFor(() => expect(screen.queryByText('1 on hold')).toBeNull());
+  });
+
+  it('filters saved games by search text and platform, and formats bytes and relative times', async () => {
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(131072)).toBe('128 KB');
+    expect(formatBytes(1572864)).toBe('1.5 MB');
+    const now = Date.parse('2026-12-25T18:00:00Z');
+    expect(relativeWhen('2026-12-25T17:59:30Z', now)).toBe('Just now');
+    expect(relativeWhen('2026-12-25T15:00:00Z', now)).toBe('3 hours ago');
+    expect(relativeWhen('2026-12-24T12:00:00Z', now)).toBe('Yesterday');
+    expect(relativeWhen('2026-12-20T18:00:00Z', now)).toBe('5 days ago');
+
+    vault = {
+      ...vault,
+      games: [
+        vault.games[0],
+        {id: 8, name: 'HeartGold', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: '2026-12-20T18:00:00Z', play_ms: 0, held: 0},
+      ],
+    };
+    open();
+    await screen.findByRole('heading', {name: 'Radical Red'});
+    expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy();
+
+    const search = screen.getByRole('searchbox', {name: 'Filter saved games'});
+    fireEvent.change(search, {target: {value: 'heart'}});
+    expect(screen.queryByRole('heading', {name: 'Radical Red'})).toBeNull();
+    expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy();
+
+    fireEvent.change(search, {target: {value: 'missing'}});
+    expect(screen.getByText('No saved games match your filter.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Clear filter'}));
+    expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
+
+    const platforms = within(screen.getByRole('group', {name: 'Filter saves by platform'}));
+    fireEvent.click(platforms.getByRole('button', {name: 'On hold'}));
+    expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
+    expect(screen.queryByRole('heading', {name: 'HeartGold'})).toBeNull();
   });
 
   it('reaches saves older than the first page', async () => {

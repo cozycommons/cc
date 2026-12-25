@@ -1,4 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {Gamepad2, RotateCcw} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import './arcade-hub-polish.css';
 
 // Extra inputs only: the game's own keys always keep working.
 export const PRESETS = {
@@ -73,15 +76,37 @@ function presetOf(keys, presets) {
   return Object.keys(presets).find(name => same(presets[name].keys, keys)) ?? 'custom';
 }
 
+function connectedGamepadCount() {
+  try {
+    return [...(navigator.getGamepads?.() ?? [])].filter(pad => pad && pad.connected !== false).length;
+  } catch {
+    return 0;
+  }
+}
+
 /** Click-to-bind table for one game's extra keys and gamepad buttons. */
 export default function Controls({game, actions, binding, onChange}) {
   const presets = presetsFor(game);
   const [listening, setListening] = useState(null); // {action, kind: 'keys' | 'pad'}
   const [note, setNote] = useState('');
+  const [padCount, setPadCount] = useState(connectedGamepadCount);
   const latest = useRef(binding);
   latest.current = binding;
   const gameKeys = Object.fromEntries(actions.filter(action => action.game_key).map(action => [action.game_key, action]));
   const extras = Object.fromEntries(actions.filter(action => binding.keys[action.id]).map(action => [binding.keys[action.id], action]));
+  const boundPads = actions.filter(action => binding.pad[action.id] != null);
+  const hasCustom = Object.keys(binding.keys).length > 0 || boundPads.length > 0;
+
+  useEffect(() => {
+    const syncPads = () => setPadCount(connectedGamepadCount());
+    syncPads();
+    window.addEventListener('gamepadconnected', syncPads);
+    window.addEventListener('gamepaddisconnected', syncPads);
+    return () => {
+      window.removeEventListener('gamepadconnected', syncPads);
+      window.removeEventListener('gamepaddisconnected', syncPads);
+    };
+  }, []);
 
   function bind(kind, action, value) {
     const current = {...latest.current[kind]};
@@ -143,7 +168,7 @@ export default function Controls({game, actions, binding, onChange}) {
     setListening(listening?.action === action && listening.kind === kind ? null : {action, kind});
   };
   const preset = presetOf(binding.keys, presets);
-  return <section className="arcade-controls" aria-label="Controls">
+  return <section className="arcade-controls commons-theme arcade-hub-surface" data-theme="dark" aria-label="Controls">
     <div className="arcade-presets" role="group" aria-label="Keyboard presets">
       {Object.entries(presets).map(([name, value]) => <button type="button" key={name} aria-pressed={name === preset} onClick={() => {
         const collision = Object.keys(value.keys).find(action => gameKeys[value.keys[action]] && gameKeys[value.keys[action]].id !== action);
@@ -152,22 +177,47 @@ export default function Controls({game, actions, binding, onChange}) {
         onChange({...binding, keys: Object.fromEntries(Object.entries(value.keys).filter(([, code]) => !gameKeys[code]))});
       }}>{value.label}</button>)}
     </div>
+    <div className="controls-legend-bar" aria-label="Keyboard and gamepad legend">
+      <div className="controls-legend-items">
+        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--game" aria-hidden="true" />Game default</span>
+        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--extra" aria-hidden="true" />Extra key</span>
+        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--listen" aria-hidden="true" />Listening</span>
+      </div>
+      <span className="controls-pad-status" data-connected={padCount > 0 ? 'true' : 'false'}>
+        <Gamepad2 size={14} aria-hidden="true" />
+        {padCount > 0 ? (padCount === 1 ? 'Controller connected' : `${padCount} controllers connected`) : 'No controller detected'}
+      </span>
+    </div>
     <div className="arcade-keyboard" role="group" aria-label="Keyboard map">
       {keyboardRows.map((row, index) => <div className="arcade-key-row" key={index}>
         {row.map(code => {
-          const owner = gameKeys[code] || extras[code];
+          const defaultOwner = gameKeys[code];
+          const extraOwner = extras[code];
+          const owner = defaultOwner || extraOwner;
+          const boundKind = extraOwner ? 'extra' : defaultOwner ? 'game' : undefined;
+          const title = owner ? `${owner.name} (${extraOwner ? 'Extra key' : 'Game default'})` : undefined;
           return listening?.kind === 'keys' ? <button type="button" key={code} data-code={code}
-            data-bound={owner ? '' : undefined} aria-label={code + (owner ? ', ' + owner.name : '')}
+            data-bound={boundKind} aria-label={code + (owner ? ', ' + owner.name : '')}
+            title={title}
             onClick={() => pickKey(listening.action, code)}>{keyLabel(code)}</button>
-            : <kbd key={code} data-code={code} data-bound={owner ? '' : undefined}
-              title={owner?.name}>{keyLabel(code)}</kbd>;
+            : <kbd key={code} data-code={code} data-bound={boundKind}
+              title={title}>{keyLabel(code)}</kbd>;
         })}
       </div>)}
     </div>
+    {boundPads.length > 0 && <div className="controls-pad-summary" aria-label="Gamepad summary">
+      <span>Gamepad map</span>
+      {boundPads.map(action => (
+        <span className="controls-pad-chip" key={action.id}>
+          <kbd>{buttonLabel(binding.pad[action.id])}</kbd>
+          <span>{action.name}</span>
+        </span>
+      ))}
+    </div>}
     <div className="arcade-bind-list">
       <div className="arcade-bind-head" aria-hidden="true"><span>Action</span><span>Game key</span><span>Extra key</span><span>Gamepad</span></div>
       {actions.map(({id, name, game_key}) => <div className="arcade-bind-row" key={id}>
-        <span>{name}</span><kbd>{keyLabel(game_key)}</kbd>
+        <span>{name}</span><kbd title={game_key ? `Game default: ${keyLabel(game_key)}` : undefined}>{keyLabel(game_key)}</kbd>
         {['keys', 'pad'].map(kind => {
           const active = listening?.action === id && listening.kind === kind;
           const value = binding[kind][id];
@@ -179,6 +229,16 @@ export default function Controls({game, actions, binding, onChange}) {
         })}
       </div>)}
     </div>
-    <p role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
+    <div className="controls-foot">
+      <p role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
+      {hasCustom && <Button type="button" variant="outline" size="sm" className="controls-reset-btn" onClick={() => {
+        setListening(null);
+        setNote('Extra bindings cleared.');
+        onChange({...binding, keys: {}, pad: {}});
+      }}>
+        <RotateCcw size={13} aria-hidden="true" />
+        Reset extra bindings
+      </Button>}
+    </div>
   </section>;
 }

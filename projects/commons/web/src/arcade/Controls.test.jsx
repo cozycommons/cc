@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {render, screen, fireEvent, cleanup, act} from '@testing-library/react';
+import {render, screen, fireEvent, cleanup, act, within} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import Controls, {keyLabel, buttonLabel} from './Controls';
 
@@ -92,4 +92,22 @@ it('offers Boxhead solo WASD and classic 2P presets when editing Boxhead control
   });
   fireEvent.click(screen.getByRole('button', {name: 'Classic 2P (Arrows)'}));
   expect(latest.keys).toEqual({});
+});
+
+it('distinguishes game defaults from extra keys, shows controller status, and resets custom bindings', () => {
+  const pad = {index: 0, connected: true, buttons: Array.from({length: 17}, () => ({pressed: false})), axes: [0, 0]};
+  vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
+  render(<Harness initial={{keys: {left: 'KeyJ'}, pad: {right: 15}}}/>);
+
+  const legend = within(screen.getByLabelText('Keyboard and gamepad legend'));
+  expect(legend.getByText('Game default')).toBeVisible();
+  expect(legend.getByText('Extra key')).toBeVisible();
+  expect(legend.getByText('Controller connected')).toBeVisible();
+  expect(document.querySelector('[data-code="ArrowLeft"]')).toHaveAttribute('data-bound', 'game');
+  expect(document.querySelector('[data-code="KeyJ"]')).toHaveAttribute('data-bound', 'extra');
+  expect(screen.getByLabelText('Gamepad summary')).toHaveTextContent('D-pad →Move right');
+
+  fireEvent.click(screen.getByRole('button', {name: 'Reset extra bindings'}));
+  expect(latest).toEqual({keys: {}, pad: {}});
+  expect(screen.queryByRole('button', {name: 'Reset extra bindings'})).toBeNull();
 });
