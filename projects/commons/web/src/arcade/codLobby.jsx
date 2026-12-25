@@ -119,6 +119,24 @@ export function saveMatch(key, settings) {
   try { localStorage.setItem(key, JSON.stringify(settings)); } catch { /* private window */ }
 }
 
+// Checking a room also joins it, so wait for `stop()` before leaving.
+export function pollRoom(check, everyMs = 2000) {
+  let pending = null;
+  let id = null;
+  const polling = {
+    stopped: false,
+    stop() {
+      polling.stopped = true;
+      clearInterval(id);
+      return pending;
+    },
+  };
+  const tick = () => { pending ??= check(polling).finally(() => { pending = null; }); };
+  id = setInterval(tick, everyMs);
+  tick();
+  return polling.stop;
+}
+
 export async function hostRoom(request, game, settings) {
   const { rooms = [] } = await request(`${game}/rooms`);
   const mine = rooms.find((room) => room.is_host);

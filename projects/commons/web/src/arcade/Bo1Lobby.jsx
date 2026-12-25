@@ -12,7 +12,7 @@ import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
   ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
+  hostRoom, loadMatch, pollRoom, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
@@ -375,32 +375,25 @@ export default function Bo1Lobby({
     setRoom(null);
     setRoomProblem(null);
     if (!session || !code) return undefined;
-    let cancelled = false;
-    let id = null;
-    let pending = null;
-    const poll = async () => {
+    const stop = pollRoom(async (polling) => {
       try {
         const state = await request(`bo1/rooms/${encodeURIComponent(code)}`);
-        if (cancelled) return;
+        if (polling.stopped) return;
         lastSettings.current = state.settings;
         setRoom(state);
         setError('');
       } catch (err) {
-        if (cancelled) return;
+        if (polling.stopped) return;
         if (ROOM_LOST.has(err.status)) {
-          clearInterval(id);
+          polling.stop();
           loseRoom(err);
         } else {
           setError(err.message);
         }
       }
-    };
-    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
-    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    });
     stopPollingRef.current = stop;
-    id = setInterval(tick, 2000);
-    tick();
-    return stop;
+    return () => { stop(); };
   }, [session, code, request, loseRoom, rejoins]);
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
