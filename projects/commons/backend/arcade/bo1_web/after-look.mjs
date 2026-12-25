@@ -62,10 +62,10 @@ const CSS = `
 // The game's own end screen: white lines over black, and a smear of blood behind every player.
 const SMEAR = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="900" height="34" preserveAspectRatio="none" viewBox="0 0 900 34"><defs><linearGradient id="g"><stop offset="0" stop-color="#7d0b08" stop-opacity=".95"/><stop offset=".6" stop-color="#6a0806" stop-opacity=".85"/><stop offset="1" stop-color="#4a0504" stop-opacity="0"/></linearGradient><filter id="f" x="-5%" y="-40%" width="110%" height="180%"><feTurbulence type="fractalNoise" baseFrequency=".012 .22" numOctaves="3" seed="7"/><feDisplacementMap in="SourceGraphic" scale="16" yChannelSelector="G"/></filter></defs><g filter="url(#f)" fill="url(#g)"><path d="M4 9h850l30 5-40 5 26 5H6z"/><path d="M60 5h420v2H60zM150 28h520v2H150z" opacity=".7"/></g></svg>')}")`;
 const ZOMBIES_CSS = `
-.cozy-after { --after-accent: #fff; --after-on-accent: #0c0606; --after-backdrop: radial-gradient(ellipse 70% 60% at 50% 105%, rgba(96, 8, 6, 0.42), transparent 72%), rgba(0, 0, 0, 0.93); --after-box: none; --after-text: #fff; --after-dim: #d2c8c4; --after-line: rgba(255, 226, 214, 0.2); --after-button: transparent; --after-radius: 0px; --after-font: "BO Narrow", "Arial Narrow", "Roboto Condensed", sans-serif; --after-title-font: var(--after-font); flex-flow: column nowrap; align-items: center; justify-content: safe center; gap: 14px; font-weight: 600; font-size: 17px; line-height: 1.3; text-align: center; }
+.cozy-after { --after-accent: #fff; --after-on-accent: #0c0606; --after-backdrop: radial-gradient(ellipse 70% 60% at 50% 105%, rgba(96, 8, 6, 0.42), transparent 72%), rgba(0, 0, 0, 0.88); --after-box: none; --after-text: #fff; --after-dim: #d2c8c4; --after-line: rgba(255, 226, 214, 0.2); --after-button: transparent; --after-radius: 0px; --after-font: "BO Narrow", "Arial Narrow", "Roboto Condensed", sans-serif; --after-title-font: var(--after-font); flex-flow: column nowrap; align-items: center; justify-content: safe center; gap: 14px; font-weight: 600; font-size: 17px; line-height: 1.3; text-align: center; }
 .cozy-after > .cozy-after-box { flex: none; max-width: none; padding: 0; border: 0; }
 .cozy-after > .cozy-after-box:first-of-type { display: contents; }
-.cozy-after h2 { font: 600 58px/1 var(--after-font); text-transform: uppercase; }
+.cozy-after h2 { color: #fff; font: 600 58px/1 var(--after-font); letter-spacing: 0; text-transform: uppercase; }
 .cozy-after-news { margin-top: -8px !important; font-size: 27px; }
 .cozy-after > .cozy-after-board { order: 1; width: min(760px, 100%); margin: 14px 0 6px; }
 .cozy-after :is(.cozy-after-highlights, .cozy-after-rank, .cozy-after-note, .cozy-after-dim) { order: 2; }
@@ -95,9 +95,10 @@ const ZOMBIES_CSS = `
   .cozy-after { padding: 18px 12px; gap: 10px; }
   .cozy-after h2 { font-size: 42px; }
   .cozy-after-news { font-size: 22px; }
-  .cozy-after table { font-size: 17px; }
-  .cozy-after :is(th, td) { width: 58px; padding: 4px 2px; }
-  .cozy-after th { font-size: 14px; }
+  .cozy-after table { font-size: 16px; }
+  .cozy-after :is(th, td) { width: 45px; padding: 4px 1px; }
+  .cozy-after :is(th, td):first-child { padding-left: 10px; }
+  .cozy-after th { font-size: 11px; }
   .cozy-after button { min-height: 46px; }
 }
 @media (max-height: 560px) {
