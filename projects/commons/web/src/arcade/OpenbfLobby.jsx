@@ -257,13 +257,27 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     launchingRef.current = true;
     try {
       const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
+      const relaySeat = {
+        relay: target.relay.url,
+        relay_ticket: target.relay.ticket,
+        role: target.is_host ? 'host' : 'guest',
+      };
+      if (target.relay.wt?.wt_url && target.relay.wt?.ws_url && target.relay.wt?.ticket) {
+        relaySeat.wt_relay = JSON.stringify({
+          profile: target.relay.wt.profile || 'peer16',
+          wt_url: target.relay.wt.wt_url,
+          ws_url: target.relay.wt.ws_url,
+          ticket: target.relay.wt.ticket,
+          expires_at: target.relay.wt.expires_at,
+        });
+      }
       const url = await gameUrl({
         play: 1, room: target.code, map, mode, era, difficulty, bots,
         awards: awards == null ? null : Number(awards),
         cheats: cheats == null ? null : cheats ? 'all' : 'none',
         players: target.is_host ? 1 : null,
         name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
-      }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
+      }, relaySeat);
       if (stopped()) return;
       if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
       const seat = await request(roomPath(target.code, '/launch'), 'POST').catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });

@@ -8,6 +8,7 @@ from typing import Any, Callable, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
@@ -28,8 +29,10 @@ from .room_base import (
     room_store,
     wt_relay_descriptor,
     wt_relay_notify_start,
+    wt_relay_sweep_state,
 )
 from .store import Store
+from .web_profiles import verify_launch_ticket
 
 GAME_ID = "openbf"
 PROTOCOL = 13
@@ -276,6 +279,7 @@ class OpenbfRoomHub(BaseRoomHub):
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
+        wt_peers, _ = wt_relay_sweep_state(room.code, need_fresh=False)
         return {
             "code": room.code,
             "game": self.game_id,
@@ -294,7 +298,7 @@ class OpenbfRoomHub(BaseRoomHub):
                     "peer_id": m.peer_id,
                     "ready": m.ready,
                     "is_host": m.user_id == room.host_user_id,
-                    "connected": m.relay_connected,
+                    "connected": m.relay_connected or (bool(wt_peers) and m.user_id in wt_peers),
                 }
                 for m in members
             ],
@@ -468,10 +472,15 @@ class UpdateOpenbfRoomRequest(BaseModel):
         return raw
 
 
-router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])
+class RefreshWtTicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    room: str = Field(min_length=4, max_length=32)
 
 
-@router.get("/meta")
+_openbf_router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])
+
+
+@_openbf_router.get("/meta")
 async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
     return {
         "game": GAME_ID,
@@ -498,7 +507,7 @@ async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(
     }
 
 
-@router.post("/rooms")
+@_openbf_router.post("/rooms")
 async def create_openbf_room(
     payload: CreateOpenbfRoomRequest | None = None,
     user=Depends(current_user),
@@ -509,7 +518,7 @@ async def create_openbf_room(
     return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings())
 
 
-@router.patch("/rooms/{code}")
+@_openbf_router.patch("/rooms/{code}")
 async def update_openbf_room(
     code: str,
     payload: UpdateOpenbfRoomRequest,
@@ -550,7 +559,7 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             user_id=str(user.id),
             profile="peer16",
             seat_id=int(me["peer_id"]),
-            is_host=bool(me.get("host")),
+            is_host=bool(me.get("is_host")),
             name=name,
             max_players=int(room.get("max_players") or 16),
             membership_seq=member_obj.membership_seq if member_obj is not None else 0,
@@ -610,4 +619,49 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
         return hub.close(checked_code(code, hub.label), user_id=str(user.id))
 
 
-add_member_routes(router, openbf_hub, fallback_name="Trooper")
+add_member_routes(_openbf_router, openbf_hub, fallback_name="Trooper")
+
+router = APIRouter(tags=["arcade-openbf"])
+router.include_router(_openbf_router)
+
+_WT_REFRESH_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+@router.post("/w/{launch_ticket}/relay-ticket", include_in_schema=False)
+async def refresh_openbf_wt_ticket(
+    launch_ticket: str,
+    payload: RefreshWtTicketRequest,
+    hub: OpenbfRoomHub = Depends(openbf_hub),
+):
+    claims = verify_launch_ticket(launch_ticket)
+    if claims is None or claims["game"] != GAME_ID:
+        raise HTTPException(404)
+    code = checked_code(payload.room, hub.label)
+    user_id = claims["user_id"]
+    hub.sweep()
+    room = hub.rooms.get(code)
+    if room is None:
+        raise HTTPException(404, f"{hub.label} room not found or closed.")
+    if user_id in room.banned:
+        raise HTTPException(403, "The host removed you from this room.")
+    member = room.members.get(user_id)
+    if member is None:
+        raise HTTPException(403, "You are no longer in this room.")
+    member.last_seen_at = hub.clock()
+    wt_info = wt_relay_descriptor(
+        code=code,
+        user_id=user_id,
+        profile="peer16",
+        seat_id=int(member.peer_id),
+        is_host=(user_id == room.host_user_id),
+        name=member.name,
+        max_players=hub.max_players,
+        membership_seq=member.membership_seq,
+    )
+    if wt_info is None:
+        raise HTTPException(404, "WebTransport relay is not configured.")
+    return JSONResponse(wt_info, headers=_WT_REFRESH_HEADERS)
