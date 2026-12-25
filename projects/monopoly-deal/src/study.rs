@@ -187,6 +187,8 @@ struct Game {
     winner_bank: u32,
     colors: Vec<Color>,
     cards_per_turn: f64,
+    /// Cards kept in hand each time a player chose to end a turn.
+    kept: Vec<usize>,
 }
 
 fn play(mut s: GameState, bots: &[&dyn Bot], seed: u64) -> Game {
@@ -217,6 +219,9 @@ fn play(mut s: GameState, bots: &[&dyn Bot], seed: u64) -> Game {
         let action = bots[p].choose_action(&s, &legal, &mut rngs[p]);
         if matches!(s.decision, PendingDecision::MainTurn) {
             last_main = action;
+            if action == Action::EndTurn {
+                game.kept.push(s.players[p].hand.len());
+            }
         }
         s.step(action);
     }
@@ -316,17 +321,21 @@ impl Study {
         let (turns, turns_se) = mean_se(&games.iter().map(|g| g.turns as f64).collect::<Vec<_>>());
         let led: Vec<&&Game> = won.iter().filter(|g| g.first_to_two.is_some()).collect();
         let held = led.iter().filter(|g| g.first_to_two == g.winner).count() as f64;
+        let kept: Vec<usize> = games.iter().flat_map(|g| g.kept.iter().copied()).collect();
+        let ends = kept.len().max(1) as f64;
         let named = |rows: Vec<(String, f64)>| {
             rows.iter().map(|(k, v)| format!("\"{k}\":{v:.2}")).collect::<Vec<_>>().join(",")
         };
         format!(
             "\"games\":{},\"turns\":{turns:.3},\"turns_se\":{turns_se:.3},\"draws\":{},\"seat_wins\":[{}],\
-             \"cards_per_turn\":{:.3},\"winner_bank\":{:.2},\"two_set_reached\":{:.2},\"two_set_leader_wins\":{:.2},\
+             \"cards_per_turn\":{:.3},\"cards_kept\":{:.3},\"ended_empty\":{:.2},\"winner_bank\":{:.2},\"two_set_reached\":{:.2},\"two_set_leader_wins\":{:.2},\
              \"sets_before_win\":[{}],\"finish\":{{{}}},\"winning_colors\":{{{}}}",
             games.len(),
             games.len() - won.len(),
             list(seats),
             games.iter().map(|g| g.cards_per_turn).sum::<f64>() / n,
+            kept.iter().sum::<usize>() as f64 / ends,
+            100.0 * kept.iter().filter(|&&k| k == 0).count() as f64 / ends,
             won.iter().map(|g| g.winner_bank as f64).sum::<f64>() / w,
             100.0 * led.len() as f64 / w,
             100.0 * held / led.len().max(1) as f64,
@@ -514,6 +523,28 @@ mod tests {
             Some(play(study.deal(d, &[]), &bots, study.seed(d)).winner)
         });
         assert_eq!((gain, se, used), (0.0, 0.0, 3));
+    }
+
+    #[test]
+    fn the_empty_hand_bonus_reaches_the_decision_under_tuned_weights() {
+        let mut s = GameState::new(Ruleset::Classic, 3, 5);
+        let jsn = s.catalog.iter().find(|d| d.kind == CardKind::JustSayNo).unwrap().id;
+        for ps in &mut s.players {
+            ps.hand.retain(|&id| id != jsn);
+        }
+        s.draw_pile.retain(|&id| id != jsn);
+        let spare = std::mem::replace(&mut s.players[0].hand, vec![jsn]);
+        s.draw_pile.extend(spare);
+        s.plays_left = 1;
+        let pick = |bonus: f64| {
+            let mut profile = crate::apex::ApexProfile::for_table(Ruleset::Classic, 3);
+            profile.hand_value_scale = 1.5;
+            profile.empty_hand_bonus = bonus;
+            let bot = ApexBot::new("apex", 0).with_profile(profile);
+            bot.choose_action(&s, &s.legal_actions(), &mut Rng::from_seed(1))
+        };
+        assert_eq!(pick(0.0), Action::EndTurn);
+        assert!(matches!(pick(40.0), Action::BankCard { .. }));
     }
 
     #[test]
