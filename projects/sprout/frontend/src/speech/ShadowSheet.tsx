@@ -136,6 +136,21 @@ function SpeechStage({ request, prefs, onPrefsChange, onOpenCourseLesson, onClos
         {(phase === "pass" || phase === "quiet" || !canSpeak) && <Button className="sf-btn" onClick={onClose}>Done</Button>}
       </div>
 
+      {shown && loop.canReplay && (
+        <div className="sh-replay">
+          {loop.replaying ? (
+            <Button className="sh-link" onClick={loop.stopReplay}>
+              Stop {loop.replaying === "line" ? "the line" : "your voice"}
+            </Button>
+          ) : (
+            <>
+              {loop.hasLine && <Button className="sh-link" onClick={() => loop.replay(true)}>Compare with the line</Button>}
+              <Button className="sh-link" onClick={() => loop.replay(false)}>Hear yourself</Button>
+            </>
+          )}
+        </div>
+      )}
+
       {shown && <ToneCoachCard outcome={shown} onHold={loop.hold} />}
 
       {finished && visible && (request.courseRefs?.length ?? 0) > 0 && (

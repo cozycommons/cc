@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
-import { findCatalogLibrary } from "./roadmapModel";
+import { courseModels } from "./courseProgress";
+import { findCatalogLibrary, type CatalogLesson } from "./roadmapModel";
 import { asCourse, courseModel, roadLayout, roadRows, structure } from "./original/courses";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearScreening } from "./screening";
@@ -889,7 +890,7 @@ describe("Sprout frontend", () => {
               title: "The Best Decision of Your Life",
               order: 1,
               week: 0,
-              sourceModule: "Chapter 1: Mindset",
+              sourceModule: "Chapter 1: First Words",
               available: true,
               videos: [
                 {
@@ -926,7 +927,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-2",
               title: "Four Tones Overview",
-              notes: ["Tone one stays high.", "  "],
+              notes: ["Tone one stays high: 媽媽喝湯，貓也喝湯。", "  "],
               order: 2,
               week: 1,
               sourceModule: "Chapter 2: Tones",
@@ -937,6 +938,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-3",
               title: "Initials & Finals",
+              notes: ["爸爸怕胖，媽媽很忙。"],
               order: 3,
               week: 1,
               sourceModule: "Chapter 3: Initials",
@@ -1127,7 +1129,7 @@ describe("Sprout frontend", () => {
     await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');
     expect(container.querySelector('[data-testid="sprout-original-roadmap"]')).toBeTruthy();
     expect(container.textContent).toContain("COURSE ROADMAP");
-    expect(container.textContent).toContain("Chapter 1: Mindset");
+    expect(container.textContent).toContain("Chapter 1: First Words");
     expect(container.textContent).toContain("WEEK");
     expect(container.textContent).toContain("CONTINUE");
     expect(container.querySelector(".desk-road-row")).toBeTruthy();
@@ -1199,7 +1201,7 @@ describe("Sprout frontend", () => {
     expect(container.querySelector(".rl-card strong")?.textContent).toBe("Four Tones Overview");
     await act(async () => container.querySelector<HTMLElement>(".rl-card")?.click());
     expect(container.querySelector('[data-testid="sprout-lesson-notes"]')?.textContent).toBe(
-      "NOTESTone one stays high.",
+      "NOTESTone one stays high: 媽媽喝湯，貓也喝湯。",
     );
     expect(container.querySelector('[data-testid="sprout-studio-video"]')).toBeNull();
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -1207,6 +1209,32 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("courses keep only lessons that teach the language", () => {
+    const video = { id: "v", mediaId: "m", title: "v", seconds: 60, bytes: 1, fridgePath: "videos/m.mp4", thumbPath: "" };
+    const pdf = { id: "p", title: "Word list", bytes: 1, fridgePath: "pdfs/p.pdf" };
+    const lesson = (title: string, extra: Partial<CatalogLesson> = {}): CatalogLesson => ({ id: title, title, order: 0, videos: [], ...extra });
+    const kept = (...lessons: CatalogLesson[]) =>
+      courseModels(
+        { version: 1, courses: [{ id: "c", rank: 0, title: "Sample", fridgeLabel: "sprout-sample", lessons }] },
+        new Set(), new Map(),
+      )[0].stops.flatMap((stop) => stop.lessons.map(({ title }) => title));
+
+    expect(kept(
+      lesson("Pep talk", { sourceModule: "Chapter 1: Mindset", videos: [video] }),
+      lesson("Phone keyboard", { sourceModule: "Chapter 2: Tools", videos: [video] }),
+      lesson("How to Practice Speaking", { videos: [video] }),
+      lesson("Congrats on finishing!", { videos: [video] }),
+      lesson("Challenge 1"),
+      lesson("Rate this course", { notes: ["Tell your friends. 加油"] }),
+    )).toEqual([]);
+    const real = [
+      lesson("How to Use This and That", { videos: [video] }),
+      lesson("Lesson 1 Vocabulary List", { pdfs: [pdf] }),
+      lesson("Sentence cards", { notes: ["我想飲水。", "我想食飯。"] }),
+    ];
+    expect(kept(...real)).toEqual(real.map(({ title }) => title));
   });
 
   test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {

@@ -21,7 +21,10 @@ const (
 	DefaultControlQueueCap     = 64
 	DefaultRatePerSec          = 500.0
 	DefaultRateBurst           = 1000.0
+	DefaultHostRatePerGuest    = 150.0
+	DefaultHostBurstPerGuest   = 300.0
 	DefaultMaxRateDrops        = 2000
+	DefaultRateDropWindow      = 30 * time.Second
 	DefaultControlRatePerSec   = 20.0
 	DefaultControlRateBurst    = 40.0
 	DefaultMaxControlRateDrops = 100
@@ -38,7 +41,10 @@ type RelayLimits struct {
 	ControlQueueCap     int
 	RatePerSec          float64
 	RateBurst           float64
+	HostRatePerGuest    float64
+	HostBurstPerGuest   float64
 	MaxRateDrops        int
+	RateDropWindow      time.Duration
 	ControlRatePerSec   float64
 	ControlRateBurst    float64
 	MaxControlRateDrops int
@@ -54,13 +60,133 @@ func DefaultLimits() RelayLimits {
 		ControlQueueCap:     DefaultControlQueueCap,
 		RatePerSec:          DefaultRatePerSec,
 		RateBurst:           DefaultRateBurst,
+		HostRatePerGuest:    DefaultHostRatePerGuest,
+		HostBurstPerGuest:   DefaultHostBurstPerGuest,
 		MaxRateDrops:        DefaultMaxRateDrops,
+		RateDropWindow:      DefaultRateDropWindow,
 		ControlRatePerSec:   DefaultControlRatePerSec,
 		ControlRateBurst:    DefaultControlRateBurst,
 		MaxControlRateDrops: DefaultMaxControlRateDrops,
 		HelloTimeout:        DefaultHelloTimeout,
 		IdleTimeout:         DefaultIdleTimeout,
 	}
+}
+
+const windowBuckets = 30
+
+// windowCounter counts events over an exact recent sliding window using a fixed
+// ring of buckets so isolated bursts older than window decay completely to zero.
+type windowCounter struct {
+	window     time.Duration
+	step       time.Duration
+	lastBucket int64
+	hasBucket  bool
+	buckets    [windowBuckets]int
+	total      int
+}
+
+func newWindowCounter(window time.Duration, now time.Time) windowCounter {
+	if window <= 0 {
+		window = DefaultRateDropWindow
+	}
+	step := window / windowBuckets
+	if step <= 0 {
+		step = time.Millisecond
+	}
+	return windowCounter{
+		window:     window,
+		step:       step,
+		lastBucket: now.UnixNano() / step.Nanoseconds(),
+		hasBucket:  true,
+	}
+}
+
+func (w *windowCounter) advance(now time.Time) {
+	if w.window <= 0 {
+		w.window = DefaultRateDropWindow
+	}
+	if w.step <= 0 {
+		w.step = w.window / windowBuckets
+		if w.step <= 0 {
+			w.step = time.Millisecond
+		}
+	}
+	b := now.UnixNano() / w.step.Nanoseconds()
+	if !w.hasBucket {
+		w.lastBucket = b
+		w.hasBucket = true
+		return
+	}
+	delta := b - w.lastBucket
+	if delta <= 0 {
+		return
+	}
+	if delta >= windowBuckets {
+		w.buckets = [windowBuckets]int{}
+		w.total = 0
+		w.lastBucket = b
+		return
+	}
+	for i := int64(1); i <= delta; i++ {
+		idx := (w.lastBucket + i) % windowBuckets
+		if idx < 0 {
+			idx += windowBuckets
+		}
+		w.total -= w.buckets[idx]
+		w.buckets[idx] = 0
+	}
+	w.lastBucket = b
+}
+
+func (w *windowCounter) add(now time.Time) int {
+	w.advance(now)
+	idx := w.lastBucket % windowBuckets
+	if idx < 0 {
+		idx += windowBuckets
+	}
+	w.buckets[idx]++
+	w.total++
+	return w.total
+}
+
+func effectiveDatagramRate(claims TicketClaims, roomMaxPlayers int, limits RelayLimits) (ratePerSec, rateBurst float64) {
+	ratePerSec = limits.RatePerSec
+	if ratePerSec <= 0 {
+		ratePerSec = DefaultRatePerSec
+	}
+	rateBurst = limits.RateBurst
+	if rateBurst <= 0 {
+		rateBurst = DefaultRateBurst
+	}
+	if !claims.Host || limits.HostRatePerGuest <= 0 {
+		return ratePerSec, rateBurst
+	}
+	maxCap := limits.MaxPeersPerRoom
+	if maxCap <= 0 {
+		maxCap = MaxPeersPerRoom
+	}
+	players := roomMaxPlayers
+	if players <= 0 {
+		players = claims.MaxPlayers
+	}
+	if players < 2 {
+		players = 2
+	}
+	if players > maxCap {
+		players = maxCap
+	}
+	guests := float64(players - 1)
+	if hr := guests * limits.HostRatePerGuest; hr > ratePerSec {
+		ratePerSec = hr
+	}
+	burstPerGuest := limits.HostBurstPerGuest
+	if burstPerGuest <= 0 {
+		burstPerGuest = limits.HostRatePerGuest * 2
+	}
+	if hb := guests * burstPerGuest; hb > rateBurst {
+		rateBurst = hb
+	}
+	return ratePerSec, rateBurst
 }
 
 type CloseSignal struct {
@@ -76,17 +202,20 @@ type Peer struct {
 	IPText    string
 
 	lastActivity atomic.Int64
+	closedFlag   atomic.Bool
 
 	mu             sync.Mutex
 	closed         bool
 	closeSig       CloseSignal
 	warnedPeer     bool
+	ratePerSec     float64
+	rateBurst      float64
 	tokens         float64
 	lastRefill     time.Time
-	rateDrops      int
+	rateDrops      windowCounter
 	ctrlTokens     float64
 	lastCtrlRefill time.Time
-	ctrlRateDrops  int
+	ctrlRateDrops  windowCounter
 	dropped        int
 	controlQueue   [][]byte
 	datagramQueue  [][]byte
@@ -111,6 +240,9 @@ func NewPeer(claims TicketClaims, transport string, limits RelayLimits) *Peer {
 	if limits.MaxRateDrops <= 0 {
 		limits.MaxRateDrops = DefaultMaxRateDrops
 	}
+	if limits.RateDropWindow <= 0 {
+		limits.RateDropWindow = DefaultRateDropWindow
+	}
 	if limits.ControlRatePerSec <= 0 {
 		limits.ControlRatePerSec = DefaultControlRatePerSec
 	}
@@ -120,14 +252,19 @@ func NewPeer(claims TicketClaims, transport string, limits RelayLimits) *Peer {
 	if limits.MaxControlRateDrops <= 0 {
 		limits.MaxControlRateDrops = DefaultMaxControlRateDrops
 	}
+	ratePerSec, rateBurst := effectiveDatagramRate(claims, claims.MaxPlayers, limits)
 	now := time.Now()
 	p := &Peer{
 		Claims:         claims,
 		Transport:      transport,
-		tokens:         limits.RateBurst,
+		ratePerSec:     ratePerSec,
+		rateBurst:      rateBurst,
+		tokens:         rateBurst,
 		lastRefill:     now,
+		rateDrops:      newWindowCounter(limits.RateDropWindow, now),
 		ctrlTokens:     limits.ControlRateBurst,
 		lastCtrlRefill: now,
+		ctrlRateDrops:  newWindowCounter(limits.RateDropWindow, now),
 		notifyCh:       make(chan struct{}, 1),
 		closeCh:        make(chan struct{}),
 		limits:         limits,
@@ -139,6 +276,32 @@ func NewPeer(claims TicketClaims, transport string, limits RelayLimits) *Peer {
 		p.IPText = claims.IPv4Text()
 	}
 	return p
+}
+
+func (p *Peer) UpdateDatagramRate(ratePerSec, rateBurst float64) {
+	if ratePerSec <= 0 || rateBurst <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if rateBurst > p.rateBurst {
+		p.tokens += rateBurst - p.rateBurst
+	}
+	p.ratePerSec = ratePerSec
+	p.rateBurst = rateBurst
+	if p.tokens > p.rateBurst {
+		p.tokens = p.rateBurst
+	}
+}
+
+func (p *Peer) DatagramRate() (ratePerSec, rateBurst float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.ratePerSec, p.rateBurst
+}
+
+func (p *Peer) IsClosed() bool {
+	return p.closedFlag.Load()
 }
 
 func (p *Peer) Touch() {
@@ -157,16 +320,16 @@ func (p *Peer) AllowDatagram(now time.Time) (allowed bool, kick bool) {
 		elapsed = 0
 	}
 	p.lastRefill = now
-	p.tokens += elapsed * p.limits.RatePerSec
-	if p.tokens > p.limits.RateBurst {
-		p.tokens = p.limits.RateBurst
+	p.tokens += elapsed * p.ratePerSec
+	if p.tokens > p.rateBurst {
+		p.tokens = p.rateBurst
 	}
 	if p.tokens >= 1.0 {
 		p.tokens -= 1.0
 		return true, false
 	}
-	p.rateDrops++
-	return false, p.rateDrops > p.limits.MaxRateDrops
+	recentDrops := p.rateDrops.add(now)
+	return false, recentDrops > p.limits.MaxRateDrops
 }
 
 func (p *Peer) AllowControl(now time.Time) (allowed bool, kick bool) {
@@ -185,8 +348,8 @@ func (p *Peer) AllowControl(now time.Time) (allowed bool, kick bool) {
 		p.ctrlTokens -= 1.0
 		return true, false
 	}
-	p.ctrlRateDrops++
-	return false, p.ctrlRateDrops > p.limits.MaxControlRateDrops
+	recentDrops := p.ctrlRateDrops.add(now)
+	return false, recentDrops > p.limits.MaxControlRateDrops
 }
 
 func (p *Peer) EnqueueControl(msg any) {
@@ -201,6 +364,7 @@ func (p *Peer) EnqueueControl(msg any) {
 	}
 	if len(p.controlQueue) >= p.limits.ControlQueueCap {
 		p.closed = true
+		p.closedFlag.Store(true)
 		p.closeSig = CloseSignal{Code: 4429, Reason: "control queue overflow"}
 		p.datagramQueue = nil
 		close(p.closeCh)
@@ -213,20 +377,24 @@ func (p *Peer) EnqueueControl(msg any) {
 	p.signal()
 }
 
-func (p *Peer) EnqueueDatagram(frame []byte) {
+func (p *Peer) EnqueueDatagram(frame []byte) (dropped bool) {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false
 	}
 	if len(p.datagramQueue) >= p.limits.QueueCap {
-		// Drop oldest datagram on backpressure so gameplay stays low-latency.
+		// Drop oldest datagram on backpressure so gameplay stays low-latency,
+		// and clear the evicted slot so the backing array does not pin dropped buffers.
+		p.datagramQueue[0] = nil
 		p.datagramQueue = p.datagramQueue[1:]
 		p.dropped++
+		dropped = true
 	}
 	p.datagramQueue = append(p.datagramQueue, frame)
 	p.mu.Unlock()
 	p.signal()
+	return dropped
 }
 
 func (p *Peer) Close(code int, reason string) {
@@ -236,6 +404,7 @@ func (p *Peer) Close(code int, reason string) {
 		return
 	}
 	p.closed = true
+	p.closedFlag.Store(true)
 	p.closeSig = CloseSignal{Code: code, Reason: reason}
 	p.datagramQueue = nil
 	close(p.closeCh)
@@ -299,6 +468,17 @@ type persistedRevocations struct {
 
 type JoinAuthorizer func(claims TicketClaims) (allow bool, rejectCode int, rejectReason string)
 
+type HubMetrics struct {
+	ActiveRooms      int
+	ActivePeers      int
+	WTPeers          int
+	WSPeers          int
+	DatagramsRouted  uint64
+	DroppedSends     uint64
+	RateLimitedDrops uint64
+	AuthRejections   uint64
+}
+
 type Hub struct {
 	mu          sync.RWMutex
 	limits      RelayLimits
@@ -311,6 +491,11 @@ type Hub struct {
 	total       int
 	lastEmpty   time.Time
 	now         func() time.Time
+
+	datagramsRouted  atomic.Uint64
+	droppedSends     atomic.Uint64
+	rateLimitedDrops atomic.Uint64
+	authRejections   atomic.Uint64
 }
 
 func NewHub(limits RelayLimits) *Hub {
@@ -425,6 +610,34 @@ func (h *Hub) Stats() (rooms int, peers int, idleSince time.Time) {
 	return len(h.rooms), h.total, h.lastEmpty
 }
 
+func (h *Hub) Metrics() HubMetrics {
+	h.mu.RLock()
+	activeRooms := len(h.rooms)
+	activePeers := h.total
+	wtPeers := 0
+	wsPeers := 0
+	for _, room := range h.rooms {
+		for _, peer := range room.byUser {
+			if peer.Transport == "wt" {
+				wtPeers++
+			} else if peer.Transport == "ws" {
+				wsPeers++
+			}
+		}
+	}
+	h.mu.RUnlock()
+	return HubMetrics{
+		ActiveRooms:      activeRooms,
+		ActivePeers:      activePeers,
+		WTPeers:          wtPeers,
+		WSPeers:          wsPeers,
+		DatagramsRouted:  h.datagramsRouted.Load(),
+		DroppedSends:     h.droppedSends.Load(),
+		RateLimitedDrops: h.rateLimitedDrops.Load(),
+		AuthRejections:   h.authRejections.Load(),
+	}
+}
+
 func (h *Hub) RoomPeerUserIDs(code string) []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -439,11 +652,45 @@ func (h *Hub) RoomPeerUserIDs(code string) []string {
 	return ids
 }
 
+func (h *Hub) checkLocalRevocationLocked(c TicketClaims, now time.Time) (rejected bool, code int, reason string) {
+	h.pruneRevocationsLocked(now)
+	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
+		return true, 4410, "room is closed"
+	}
+	if bans := h.bannedUsers[c.Room]; bans != nil {
+		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
+			return true, 4403, "banned from room"
+		}
+	}
+	if kicks := h.kickedUsers[c.Room]; kicks != nil {
+		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.Expires) {
+			if rec.Seq > 0 {
+				if c.MembershipSeq <= rec.Seq {
+					return true, 4403, "removed from room"
+				}
+			} else if c.IssuedAt <= rec.AtUnix {
+				return true, 4403, "removed from room"
+			}
+		}
+	}
+	return false, 0, ""
+}
+
 func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string) {
 	c := peer.Claims
-	h.mu.RLock()
+	now := h.now()
+
+	// Check locally cached revocations BEFORE invoking any blocking external authorizer
+	// so revoked tickets cannot trigger FastAPI fan-out.
+	h.mu.Lock()
+	if rejected, code, reason := h.checkLocalRevocationLocked(c, now); rejected {
+		h.mu.Unlock()
+		h.authRejections.Add(1)
+		return false, code, reason
+	}
 	auth := h.authorizer
-	h.mu.RUnlock()
+	h.mu.Unlock()
+
 	if auth != nil {
 		if allow, code, reason := auth(c); !allow {
 			if code == 0 {
@@ -452,36 +699,17 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 			if reason == "" {
 				reason = "not a member of this room"
 			}
+			h.authRejections.Add(1)
 			return false, code, reason
 		}
 	}
 
-	now := h.now()
+	now = h.now()
 	h.mu.Lock()
-	h.pruneRevocationsLocked(now)
-
-	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
+	if rejected, code, reason := h.checkLocalRevocationLocked(c, now); rejected {
 		h.mu.Unlock()
-		return false, 4410, "room is closed"
-	}
-	if bans := h.bannedUsers[c.Room]; bans != nil {
-		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
-			h.mu.Unlock()
-			return false, 4403, "banned from room"
-		}
-	}
-	if kicks := h.kickedUsers[c.Room]; kicks != nil {
-		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.Expires) {
-			if rec.Seq > 0 {
-				if c.MembershipSeq <= rec.Seq {
-					h.mu.Unlock()
-					return false, 4403, "removed from room"
-				}
-			} else if c.IssuedAt <= rec.AtUnix {
-				h.mu.Unlock()
-				return false, 4403, "removed from room"
-			}
-		}
+		h.authRejections.Add(1)
+		return false, code, reason
 	}
 
 	room := h.rooms[c.Room]
@@ -501,7 +729,7 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		h.rooms[c.Room] = room
 	} else if room.profile != c.Profile {
 		h.mu.Unlock()
-		return false, 4409, "room profile mismatch"
+		return false, 4414, "room profile mismatch"
 	} else if c.MaxPlayers > room.maxPlayers {
 		// Allow host-raised player limits on newer tickets without restarting the room.
 		room.maxPlayers = c.MaxPlayers
@@ -510,12 +738,12 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 	// Refuse seat/IP collisions with a different user so an active player can never be silently shadowed.
 	if holder := room.bySeat[c.SeatID]; holder != nil && holder.Claims.UserID != c.UserID {
 		h.mu.Unlock()
-		return false, 4409, "seat already in use"
+		return false, 4412, "seat already in use"
 	}
 	if room.profile == ProfileIPv412 {
 		if holder := room.byIP[peer.IP]; holder != nil && holder.Claims.UserID != c.UserID {
 			h.mu.Unlock()
-			return false, 4409, "seat already in use"
+			return false, 4412, "seat already in use"
 		}
 	}
 
@@ -524,6 +752,7 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		// Refuse an older membership ticket from displacing a newer active membership.
 		if prev.Claims.MembershipSeq > 0 && c.MembershipSeq > 0 && c.MembershipSeq < prev.Claims.MembershipSeq {
 			h.mu.Unlock()
+			h.authRejections.Add(1)
 			return false, 4403, "stale membership ticket"
 		}
 		replaced = prev
@@ -547,7 +776,7 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		if replaced != nil {
 			h.notifyReplaced(replaced)
 		}
-		return false, 4409, "room is full"
+		return false, 4411, "room is full"
 	}
 
 	room.byUser[c.UserID] = peer
@@ -556,6 +785,14 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		room.byIP[peer.IP] = peer
 	}
 	h.total++
+
+	// Keep host datagram limits synced with room maxPlayers (including dynamic raises).
+	for _, member := range room.byUser {
+		if member.Claims.Host {
+			rRate, rBurst := effectiveDatagramRate(member.Claims, capLimit, h.limits)
+			member.UpdateDatagramRate(rRate, rBurst)
+		}
+	}
 
 	otherPeers := make([]*Peer, 0, len(room.byUser))
 	peerInfos := make([]map[string]any, 0, len(room.byUser))
@@ -661,15 +898,38 @@ func (h *Hub) Unregister(peer *Peer) {
 	}
 }
 
+func (h *Hub) isRegistered(peer *Peer) bool {
+	if peer == nil || peer.IsClosed() {
+		return false
+	}
+	h.mu.RLock()
+	room := h.rooms[peer.Claims.Room]
+	ok := room != nil && room.byUser[peer.Claims.UserID] == peer
+	h.mu.RUnlock()
+	return ok
+}
+
 func (h *Hub) RouteDatagram(sender *Peer, data []byte) {
+	if sender == nil || sender.IsClosed() {
+		return
+	}
 	sender.Touch()
 	allowed, kick := sender.AllowDatagram(h.now())
 	if !allowed {
+		h.rateLimitedDrops.Add(1)
 		if kick {
 			sender.Close(4429, "rate limit exceeded")
 		}
 		return
 	}
+	h.routePrecheckedDatagram(sender, data)
+}
+
+func (h *Hub) routePrecheckedDatagram(sender *Peer, data []byte) {
+	if sender == nil || sender.IsClosed() {
+		return
+	}
+	sender.Touch()
 	if sender.Claims.Profile == ProfilePeer16 {
 		h.routePeer16(sender, data)
 		return
@@ -688,6 +948,9 @@ func (h *Hub) routePeer16(sender *Peer, data []byte) {
 	}
 	dst := binary.BigEndian.Uint16(data[:2])
 	if !sender.Claims.Host && dst != HostPeerID {
+		if !h.isRegistered(sender) {
+			return
+		}
 		sender.mu.Lock()
 		warn := !sender.warnedPeer
 		sender.warnedPeer = true
@@ -708,7 +971,7 @@ func (h *Hub) routePeer16(sender *Peer, data []byte) {
 	h.mu.RLock()
 	room := h.rooms[sender.Claims.Room]
 	var target *Peer
-	if room != nil {
+	if room != nil && room.byUser[sender.Claims.UserID] == sender && !sender.IsClosed() {
 		target = room.bySeat[dst]
 	}
 	h.mu.RUnlock()
@@ -718,7 +981,10 @@ func (h *Hub) routePeer16(sender *Peer, data []byte) {
 	stamped := make([]byte, len(data))
 	binary.BigEndian.PutUint16(stamped[:2], sender.Claims.SeatID)
 	copy(stamped[2:], data[2:])
-	target.EnqueueDatagram(stamped)
+	h.datagramsRouted.Add(1)
+	if target.EnqueueDatagram(stamped) {
+		h.droppedSends.Add(1)
+	}
 }
 
 func (h *Hub) routeIPv412(sender *Peer, data []byte) {
@@ -739,7 +1005,7 @@ func (h *Hub) routeIPv412(sender *Peer, data []byte) {
 		h.mu.RLock()
 		room := h.rooms[sender.Claims.Room]
 		var targets []*Peer
-		if room != nil {
+		if room != nil && room.byUser[sender.Claims.UserID] == sender && !sender.IsClosed() {
 			targets = make([]*Peer, 0, len(room.byUser))
 			for _, other := range room.byUser {
 				if other != sender {
@@ -749,7 +1015,10 @@ func (h *Hub) routeIPv412(sender *Peer, data []byte) {
 		}
 		h.mu.RUnlock()
 		for _, other := range targets {
-			other.EnqueueDatagram(stamped)
+			h.datagramsRouted.Add(1)
+			if other.EnqueueDatagram(stamped) {
+				h.droppedSends.Add(1)
+			}
 		}
 		return
 	}
@@ -759,16 +1028,22 @@ func (h *Hub) routeIPv412(sender *Peer, data []byte) {
 	h.mu.RLock()
 	room := h.rooms[sender.Claims.Room]
 	var target *Peer
-	if room != nil {
+	if room != nil && room.byUser[sender.Claims.UserID] == sender && !sender.IsClosed() {
 		target = room.byIP[dstIP]
 	}
 	h.mu.RUnlock()
 	if target != nil && target != sender {
-		target.EnqueueDatagram(stamped)
+		h.datagramsRouted.Add(1)
+		if target.EnqueueDatagram(stamped) {
+			h.droppedSends.Add(1)
+		}
 	}
 }
 
 func (h *Hub) HandleControl(sender *Peer, raw []byte) {
+	if !h.isRegistered(sender) {
+		return
+	}
 	sender.Touch()
 	if len(raw) > MaxControlFrameBytes {
 		sender.Close(4400, "control frame too large")
@@ -776,6 +1051,7 @@ func (h *Hub) HandleControl(sender *Peer, raw []byte) {
 	}
 	allowed, kick := sender.AllowControl(h.now())
 	if !allowed {
+		h.rateLimitedDrops.Add(1)
 		if kick {
 			sender.Close(4429, "control rate limit exceeded")
 		}

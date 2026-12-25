@@ -12,6 +12,19 @@ above the fold on a 14-inch laptop, and carry that hierarchy through to a 360px
 viewport. Apply every shared improvement across all sibling pages. See also the
 [Crowdset copy guidance](../../../docs/crowdset/DESIGN.md).
 
+## Choose the style
+
+- **New apps and pages use Quiet:** add `commons-quiet` beside `commons-theme`
+  and import [quiet.css](../../../packages/design-system/cozy-wabi/quiet.css)
+  after `commons-theme.css`. `npm run cozy:create` sets this up. Quiet uses
+  near-neutral surfaces, one sans font (Geist), 12px corners, one soft card
+  shadow, and green for interaction. Separate content with space and surface
+  shifts, and let the content bring the color.
+- **Existing apps keep Cozy Wabi** (`commons-theme` alone). Do not restyle one as
+  a side effect of other work. Move a whole app to Quiet in its own PR.
+- Everything below applies to both, except the paper colors and the Georgia,
+  Trebuchet MS and Courier New fonts, which are Cozy Wabi only.
+
 ## Text and copy
 
 - Delete all text the user can act without. Do not over-explain, especially with

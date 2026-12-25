@@ -137,7 +137,8 @@ follow [connectors](docs/connectors.md).
 
 - Follow [Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and Jason's
   preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
-  Crowdset's current scope. Use `.commons-theme` and its semantic tokens from
+  Crowdset's current scope. New apps use the Quiet style (`commons-theme commons-quiet`);
+  existing apps keep theirs. Use `.commons-theme` and its semantic tokens from
   `projects/commons/web/src/design/commons-theme.css`.
 - Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not
   cover in the project's directory, styled with semantic tokens.

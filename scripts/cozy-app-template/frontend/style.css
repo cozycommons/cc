@@ -1,12 +1,13 @@
 @layer ui-sdk;
 @import "../../commons/web/src/design/commons-theme.css";
+@import "../../../packages/design-system/cozy-wabi/quiet.css";
 
 body {
   margin: 0;
   padding: 2rem 1rem;
   background: var(--background);
   color: var(--foreground);
-  font: 1rem/1.55 "Trebuchet MS", sans-serif;
+  font: 1rem/1.55 var(--sans);
 }
 
 main {
@@ -14,18 +15,18 @@ main {
   margin: 8vh auto;
   padding: clamp(1.25rem, 5vw, 2rem);
   background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
+  box-shadow: var(--commons-paper-shadow);
   overflow-wrap: anywhere;
 }
 
-h1 { margin: 0; font: 2rem/1.18 Georgia, serif; }
-output { display: block; margin: 1.5rem 0; font: 3rem/1.1 Georgia, serif; }
+h1 { margin: 0; font: 600 2rem/1.18 var(--sans); }
+output { display: block; margin: 1.5rem 0; font: 600 3rem/1.1 var(--sans); font-variant-numeric: tabular-nums; }
 button {
   background: var(--primary);
   color: var(--primary-foreground);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-button);
   min-height: 2.75rem;
   padding: 0.5rem 1.25rem;
   font: inherit;

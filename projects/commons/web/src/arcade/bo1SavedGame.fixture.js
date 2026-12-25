@@ -5,7 +5,7 @@ const OFFSETS = {
   streak1: [7117, 8], streak2: [7125, 8], streak3: [7133, 8],
   'item29.owned': [89995, 1], 'weapon29.attachment4': [306168, 1], anyElbit: [297517, 1],
   kills: [290824, 32], deaths: [288360, 32], wins: [297384, 32], losses: [292264, 32], ties: [296872, 32],
-  matchStreak: [288, 16], matchGun: [881, 8], matchGunKills: [889, 16],
+  completed: [292520, 32], matchStreak: [288, 16], matchGun: [881, 8], matchGunKills: [889, 16],
 };
 const CLASS_FIELDS = [[0, 98], [8, 188], [40, 97], [112, 63], [248, 67], [256, 150], [264, 164], [272, 178]];
 const GUNS = [[15, 1], [49, 3], [35, 1], [37, 53], [42, 4]];
