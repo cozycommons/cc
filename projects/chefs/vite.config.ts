@@ -15,6 +15,9 @@ export default defineConfig({
     resolveId(source, importer) {
       if (!importer || !importer.startsWith(commons) || !source.startsWith('.')) return;
       const target = fileURLToPath(new URL(source, `file://${importer}`));
+      if (importer === `${commons}sousvide/SousVideApp.jsx` && target === `${commons}api.js`) {
+        return path('./frontend/src/sousvideApi.js');
+      }
       const adapters: Record<string, string> = {
         'api.js': 'api.js', 'components/commonsIdentity.js': 'identity.js',
         'chefs/cooks.js': 'cooks.js', 'chefs/calculations.js': 'calculations.js',
