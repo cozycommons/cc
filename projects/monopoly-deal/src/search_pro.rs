@@ -1365,15 +1365,16 @@ fn payment_choice(s: &GameState, payer: usize, creditor: usize, due: usize) -> O
         for (i, &id) in ps.sets[c.idx()].iter().enumerate() {
             let v = cat[id as usize].bank_value as usize;
             if v > 0 {
-                let shack = if ps.has_shack(c, cat) { 1.7 * building_points(s.ruleset) } else { 0.0 };
+                let shack = if ps.has_shack(c, cat) && ps.sets[c.idx()].len() == 1 {
+                    1.7 * building_points(s.ruleset)
+                } else {
+                    0.0
+                };
                 let cost = remove_value(ps, cat, c, id) + 0.7 * add_value(cs, cat, cat[id as usize].kind) + shack;
                 items.push((Action::PayProp { color: c, prop_idx: i as u8 }, v, cost));
             }
         }
         for (i, &id) in ps.buildings[c.idx()].iter().enumerate() {
-            if cat[id as usize].kind == CardKind::Shack {
-                continue;
-            }
             let v = cat[id as usize].bank_value as usize;
             items.push((
                 Action::PayBuilding { color: c, bld_idx: i as u8 },
@@ -1427,7 +1428,7 @@ fn reply_policy(s: &GameState, legal: &[Action], unknown_value: f64) -> Action {
     let choice = match &s.decision {
         PendingDecision::RespondJsn { attacker, defender, jsn_count, effect, .. } => {
             let threshold = if jsn_count % 2 == 0 { 12.0 } else { 14.0 };
-            let severe = effect_severity(s, *attacker, *defender, effect) > threshold;
+            let severe = !s.is_jsn_bystander() && effect_severity(s, *attacker, *defender, effect) > threshold;
             best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == severe) as u8 as f64)
         }
         PendingDecision::PayDebt { payer, creditor, amount, paid } => {
@@ -1663,6 +1664,7 @@ impl<'a> Planner<'a> {
                 .iter()
                 .filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo)
                 .count()
+                .min(if s.active_player == self.me { landed.plays_left as usize } else { usize::MAX })
         } else {
             0
         };
@@ -2080,8 +2082,8 @@ impl GrandmasterBot {
                 planner.settle_debt(&blind, legal)
             }
             PendingDecision::MainTurn => Some(self.main_turn(&mut planner, &blind, legal).0),
-            PendingDecision::RespondJsn { attacker, defender, .. } => {
-                let opponent = if *defender == belief.me { *attacker } else { *defender };
+            PendingDecision::RespondJsn { attacker, defender, jsn_count, .. } => {
+                let opponent = if jsn_count % 2 == 1 { *defender } else { *attacker };
                 planner.respond_jsn(&blind, legal, opponent)
             }
             PendingDecision::DebtCardPlay { .. }
@@ -2237,7 +2239,9 @@ impl AlphaDealMctsBot {
                 None => {
                     let score = match &world.decision {
                         PendingDecision::RespondJsn { attacker, defender, effect, .. } => {
-                            if matches!(a, Action::PlayJsn { .. }) {
+                            if world.is_jsn_bystander() {
+                                if matches!(a, Action::PlayJsn { .. }) { -14.0 } else { 0.0 }
+                            } else if matches!(a, Action::PlayJsn { .. }) {
                                 effect_severity(world, *attacker, *defender, effect) - 12.0
                             } else {
                                 0.0

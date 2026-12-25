@@ -46,9 +46,6 @@ impl GameState {
                         if has_hotel && self.catalog[bid as usize].kind == CardKind::House {
                             continue;
                         }
-                        if self.catalog[bid as usize].kind == CardKind::Shack {
-                            continue;
-                        }
                         out.push(Action::PayBuilding {
                             color: c,
                             bld_idx: i as u8,
@@ -394,8 +391,7 @@ impl GameState {
                 let mut my_props: Vec<(Color, u8, CardKind)> = Vec::new();
                 for mc in Color::ALL {
                     let mut seen_kind: Vec<CardKind> = Vec::new();
-                    for mi in ps.loose_indices(mc, &self.catalog) {
-                        let id = ps.sets[mc.idx()][mi];
+                    for (mi, &id) in ps.sets[mc.idx()].iter().enumerate() {
                         let k = self.catalog[id as usize].kind;
                         if !seen_kind.contains(&k) {
                             seen_kind.push(k);
@@ -562,8 +558,19 @@ impl GameState {
                 defender,
                 whose_turn,
                 jsn_count,
+                passed,
                 effect,
-            } => self.step_respond_jsn(attacker, defender, whose_turn, jsn_count, effect, action),
+            } => match action {
+                Action::PlayJsn { hand_idx } => {
+                    let id = self.players[whose_turn].hand.remove(hand_idx as usize);
+                    self.public_memory.record_jsn_played(whose_turn, id);
+                    self.discard_pile.push(id);
+                    self.telemetry.jsn_played += 1;
+                    self.charge_jsn_play(whose_turn);
+                    self.offer_jsn(attacker, defender, jsn_count + 1, 1 << whose_turn, effect);
+                }
+                _ => self.offer_jsn(attacker, defender, jsn_count, passed | 1 << whose_turn, effect),
+            },
             PendingDecision::PayDebt {
                 payer,
                 creditor,
@@ -673,10 +680,7 @@ impl GameState {
                 if let Action::DiscardCard { hand_idx } = action {
                     let id = self.players[player].hand.remove(hand_idx as usize);
                     self.public_memory.forget_card(player, id);
-                    match self.ruleset {
-                        Ruleset::Classic => self.draw_pile.insert(0, id),
-                        Ruleset::NoMercy => self.discard_pile.push(id),
-                    }
+                    self.discard_pile.push(id);
                     if self.players[player].hand.len() <= 7 {
                         if matches!(
                             self.continuations.last(),
@@ -715,7 +719,7 @@ impl GameState {
             } => {
                 let id = self.players[p].sets[from_color.idx()].remove(card_idx as usize);
                 self.players[p].sets[to_color.idx()].push(id);
-                self.reattach_buildings(p);
+                self.discard_stranded_buildings();
                 self.flips_left = self.flips_left.saturating_sub(1);
                 self.check_immediate_win();
             }
@@ -1020,64 +1024,52 @@ impl GameState {
     }
 
     fn begin_single_target(&mut self, attacker: usize, defender: usize, effect: PendingEffect) {
-        if self.players[defender].has_jsn(&self.catalog) {
+        self.offer_jsn(attacker, defender, 0, 0, effect);
+    }
+
+    /// Asks the next player who can answer the top of the stack, or resolves it if nobody is left.
+    fn offer_jsn(
+        &mut self,
+        attacker: usize,
+        defender: usize,
+        jsn_count: u8,
+        passed: u8,
+        effect: PendingEffect,
+    ) {
+        let blocked = jsn_count % 2 == 1;
+        let first = if blocked { attacker } else { defender };
+        let seats = if jsn_count == 0 { 1 } else { self.num_players };
+        let next = std::iter::once(first)
+            .chain((1..seats).map(|offset| (first + offset) % self.num_players))
+            .find(|&p| passed >> p & 1 == 0 && self.can_play_jsn(p));
+        if let Some(whose_turn) = next {
             self.decision = PendingDecision::RespondJsn {
                 attacker,
                 defender,
-                whose_turn: defender,
-                jsn_count: 0,
+                whose_turn,
+                jsn_count,
+                passed,
                 effect,
             };
+        } else if blocked {
+            self.check_win_and_continue();
         } else {
             self.resolve_unblocked_effect(attacker, defender, effect);
         }
     }
 
-    fn step_respond_jsn(
-        &mut self,
-        attacker: usize,
-        defender: usize,
-        whose_turn: usize,
-        jsn_count: u8,
-        effect: PendingEffect,
-        action: Action,
-    ) {
-        match action {
-            Action::AcceptEffect => {
-                if jsn_count % 2 == 0 {
-                    // Effect proceeds!
-                    self.resolve_unblocked_effect(attacker, defender, effect);
-                } else {
-                    // Effect blocked by JSN!
-                    self.check_win_and_continue();
+    fn charge_jsn_play(&mut self, p: usize) {
+        if p != self.active_player {
+            return;
+        }
+        self.plays_left = self.plays_left.saturating_sub(1);
+        // While a creditor plays a debt card, the debtor's play count is parked here.
+        for cont in &mut self.continuations {
+            if let Continuation::ResumeMainTurn { active_player, plays_left, .. } = cont {
+                if *active_player == p {
+                    *plays_left = plays_left.saturating_sub(1);
                 }
             }
-            Action::PlayJsn { hand_idx } => {
-                let id = self.players[whose_turn].hand.remove(hand_idx as usize);
-                self.public_memory.record_jsn_played(whose_turn, id);
-                self.discard_pile.push(id);
-                self.telemetry.jsn_played += 1;
-                let next_count = jsn_count + 1;
-                let other = if whose_turn == defender {
-                    attacker
-                } else {
-                    defender
-                };
-                if self.players[other].has_jsn(&self.catalog) {
-                    self.decision = PendingDecision::RespondJsn {
-                        attacker,
-                        defender,
-                        whose_turn: other,
-                        jsn_count: next_count,
-                        effect,
-                    };
-                } else if next_count % 2 == 0 {
-                    self.resolve_unblocked_effect(attacker, defender, effect);
-                } else {
-                    self.check_win_and_continue();
-                }
-            }
-            _ => {}
         }
     }
 
@@ -1118,7 +1110,8 @@ impl GameState {
         defender: usize,
         effect: PendingEffect,
     ) {
-        if self.is_catastrophic_bomb(defender, &effect) {
+        let could_answer = defender != self.active_player || self.plays_left > 0;
+        if could_answer && self.is_catastrophic_bomb(defender, &effect) {
             self.public_memory.record_no_jsn(defender, false);
         }
         match effect {
@@ -1342,14 +1335,14 @@ impl GameState {
             let mut bank_cards = std::mem::take(&mut self.players[payer].bank);
             self.players[creditor].bank.append(&mut bank_cards);
             for c in Color::ALL {
+                let mut blds = std::mem::take(&mut self.players[payer].buildings[c.idx()]);
+                self.players[creditor].bank.append(&mut blds);
                 for i in (0..self.players[payer].sets[c.idx()].len()).rev() {
                     let id = self.players[payer].sets[c.idx()][i];
                     if self.catalog[id as usize].bank_value > 0 {
                         self.transfer_property(payer, c, i, creditor);
                     }
                 }
-                let mut blds = std::mem::take(&mut self.players[payer].buildings[c.idx()]);
-                self.players[creditor].bank.append(&mut blds);
             }
             if avail < amount as u32
                 && self.ruleset == Ruleset::NoMercy
@@ -1477,7 +1470,7 @@ impl GameState {
         color
     }
 
-    /// Moves one table property to `to`. In No Mercy the group's Shack goes with it.
+    /// Moves one table property to `to`. A Shack goes with the last property under it.
     fn transfer_property(&mut self, from: usize, color: Color, idx: usize, to: usize) {
         let id = self.players[from].sets[color.idx()].remove(idx);
         let landed = self.place_property_for(to, id, Some(color));
@@ -1485,7 +1478,7 @@ impl GameState {
     }
 
     fn move_shack(&mut self, from: usize, color: Color, to: usize, landed: Color) {
-        if self.ruleset == Ruleset::NoMercy {
+        if self.ruleset == Ruleset::NoMercy && self.players[from].sets[color.idx()].is_empty() {
             for id in std::mem::take(&mut self.players[from].buildings[color.idx()]) {
                 self.attach_shack(to, landed, id);
             }
@@ -1532,36 +1525,15 @@ impl GameState {
             .unwrap_or(Color::DarkBlue)
     }
 
-    /// Classic: buildings left on a broken set earn nothing and move to the owner's next full set.
-    fn reattach_buildings(&mut self, p: usize) {
+    /// Classic: a House or Hotel is discarded once its set is no longer complete.
+    fn discard_stranded_buildings(&mut self) {
         if self.ruleset != Ruleset::Classic {
             return;
         }
-        for kind in [CardKind::House, CardKind::Hotel] {
-            for from in Color::ALL {
-                let ps = &self.players[p];
-                if ps.is_complete_set(from, &self.catalog) {
-                    continue;
-                }
-                let Some(i) = ps.buildings[from.idx()]
-                    .iter()
-                    .position(|&id| self.catalog[id as usize].kind == kind)
-                else {
-                    continue;
-                };
-                let host = Color::ALL.into_iter().filter(|&c| {
-                    let has_house = ps.has_house(c, &self.catalog);
-                    c.allows_classic_buildings()
-                        && ps.is_complete_set(c, &self.catalog)
-                        && if kind == CardKind::House {
-                            !has_house
-                        } else {
-                            has_house && !ps.has_hotel(c, &self.catalog)
-                        }
-                });
-                if let Some(to) = host.max_by_key(|c| c.base_rent(c.set_size())) {
-                    let id = self.players[p].buildings[from.idx()].remove(i);
-                    self.players[p].buildings[to.idx()].push(id);
+        for ps in &mut self.players {
+            for c in Color::ALL {
+                if !ps.buildings[c.idx()].is_empty() && !ps.is_complete_set(c, &self.catalog) {
+                    self.discard_pile.append(&mut ps.buildings[c.idx()]);
                 }
             }
         }
@@ -1571,12 +1543,7 @@ impl GameState {
         if self.winner.is_some() {
             return true;
         }
-        // Classic wins only count on your own turn; No Mercy ends the moment anyone has three.
-        let claimants = match self.ruleset {
-            Ruleset::Classic => 1,
-            Ruleset::NoMercy => self.num_players,
-        };
-        for offset in 0..claimants {
+        for offset in 0..self.num_players {
             let p = (self.active_player + offset) % self.num_players;
             if self.players[p].complete_sets_count(&self.catalog) >= 3 {
                 self.winner = Some(p);
@@ -1587,7 +1554,7 @@ impl GameState {
     }
 
     fn check_win_and_continue(&mut self) {
-        self.reattach_buildings(self.active_player);
+        self.discard_stranded_buildings();
         if self.check_immediate_win() {
             return;
         }
@@ -1634,7 +1601,6 @@ impl GameState {
 
     fn start_turn_for(&mut self, p: usize) {
         self.active_player = p;
-        self.reattach_buildings(p);
         if self.check_immediate_win() {
             return;
         }

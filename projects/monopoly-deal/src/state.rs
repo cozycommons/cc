@@ -149,9 +149,7 @@ impl PlayerState {
                 total += catalog[id as usize].bank_value as u32;
             }
             for &id in &self.buildings[c.idx()] {
-                if catalog[id as usize].kind != CardKind::Shack {
-                    total += catalog[id as usize].bank_value as u32;
-                }
+                total += catalog[id as usize].bank_value as u32;
             }
         }
         total
@@ -193,12 +191,14 @@ pub enum PendingDecision {
     MainTurn,
     /// Pending JSN response stack.
     /// `whose_turn` can either Accept (if `jsn_count % 2 == 0` -> effect proceeds; if odd -> effect blocked)
-    /// or PlayJsn (flips `jsn_count`, switches `whose_turn` between attacker and defender).
+    /// or PlayJsn (flips `jsn_count`). Only the defender may answer the action itself, but any other
+    /// player may cancel a JSN. `passed` is a seat bitmask of who can no longer answer the top card.
     RespondJsn {
         attacker: usize,
         defender: usize,
         whose_turn: usize,
         jsn_count: u8,
+        passed: u8,
         effect: PendingEffect,
     },
     /// `payer` owes `amount` to `creditor` and has paid `paid` so far.
@@ -512,6 +512,17 @@ impl GameState {
     #[inline]
     pub fn is_terminal(&self) -> bool {
         self.winner.is_some() || self.is_draw
+    }
+
+    /// A Just Say No played on your own turn uses one of your three plays.
+    pub fn can_play_jsn(&self, p: usize) -> bool {
+        (p != self.active_player || self.plays_left > 0) && self.players[p].has_jsn(&self.catalog)
+    }
+
+    /// Whether the player answering a Just Say No is neither the attacker nor the defender.
+    pub fn is_jsn_bystander(&self) -> bool {
+        matches!(&self.decision, PendingDecision::RespondJsn { attacker, defender, whose_turn, .. }
+            if whose_turn != attacker && whose_turn != defender)
     }
 
     pub fn decision_player(&self) -> usize {

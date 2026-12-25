@@ -1,6 +1,6 @@
 # Monopoly Deal Mastery: Classic ("With Mercy") vs. No Mercy (G3071)
 
-> **These results are out of date.** Every game here was played before the December 25 rule fixes (Unfair Trade, Shack, any-color rent, Classic win timing and others; see [RULES_SPEC.md](RULES_SPEC.md#5-sources-and-open-questions)). Treat the numbers as provisional until the bots are retrained and the tournaments rerun.
+> **These results are out of date.** Every game here was played before the December 25 rule fixes (card values, Shack, Just Say No, Classic House and Hotel, any-color rent and others; see [RULES_SPEC.md](RULES_SPEC.md#5-sources-and-open-questions)). Treat the numbers as provisional until the bots are retrained and the tournaments rerun.
 
 *Empirical strategy playbook & bot benchmark report synthesized from **2+ million self-play RL/evolution training games**, **30,000+ controlled A/B ablation games**, and **24,288 zero-leak Grand Championship games** across 15 distinct AI architectures.*
 

@@ -1695,6 +1695,11 @@ fn build_custom_state(val: &JsonVal) -> Result<GameState, String> {
                             defender,
                             whose_turn: 0,
                             jsn_count,
+                            passed: match jsn_count {
+                                0 => 0,
+                                n if n % 2 == 1 => 1 << defender,
+                                _ => 1 << attacker,
+                            },
                             effect,
                         };
                     }
@@ -4131,6 +4136,7 @@ mod tests {
                 defender: 1,
                 whose_turn: 1,
                 jsn_count: 0,
+                passed: 0,
                 effect: PendingEffect::DebtCollector { amount: 5 },
             };
             guard.apply_action(Action::AcceptEffect);

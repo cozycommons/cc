@@ -2119,6 +2119,7 @@ impl<B: Bot> CfrReactionBot<B> {
             whose_turn,
             jsn_count,
             effect,
+            ..
         } = &state.decision
         else {
             return base_choice;
@@ -2132,6 +2133,9 @@ impl<B: Bot> CfrReactionBot<B> {
         }
 
         let me = *whose_turn;
+        if state.is_jsn_bystander() {
+            return base_choice;
+        }
         let my_jsn = Self::count_my_jsn(state, me);
         if my_jsn == 0 {
             return base_choice;

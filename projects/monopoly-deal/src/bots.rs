@@ -485,6 +485,7 @@ impl GenomeBot {
                     big.max(sev * 0.85)
                 };
                 match a {
+                    Action::PlayJsn { .. } if state.is_jsn_bystander() => -1.0,
                     Action::PlayJsn { .. } => urgency - thresh,
                     Action::AcceptEffect => 0.0,
                     _ => 0.0,

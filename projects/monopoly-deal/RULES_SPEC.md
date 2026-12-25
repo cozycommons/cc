@@ -8,7 +8,7 @@ This document specifies the exact rules implemented by the `monopoly-deal` engin
 
 ## 1. Shared Core Mechanics
 
-- **Win Condition:** First player to have **3 complete property sets of distinct colors** on the table. In No Mercy the game ends the moment anyone has them. In Classic you can only win on your own turn, so a third set gained on someone else's turn can still be broken up before yours starts.
+- **Win Condition:** First player to have **3 complete property sets of distinct colors** on the table. The game ends the moment anyone has them, on any player's turn.
 - **Extra cards:** A set never holds more than its set size. Extra cards of that color form a second, separate set: Sly Deal and Forced Deal can take them, and Deal Breaker leaves them behind.
 - **Color Groups (10 colors, 28 standard property cards):**
 
@@ -23,7 +23,7 @@ This document specifies the exact rules implemented by the `monopoly-deal` engin
 | Green | 3 | 4 | 2 / 4 / 7 |
 | Dark Blue | 2 | 4 | 3 / 8 |
 | Railroad | 4 | 2 | 1 / 2 / 3 / 4 |
-| Utility | 2 | 1 | 1 / 2 |
+| Utility | 2 | 2 | 1 / 2 |
 
 - **Property Wildcards (11 cards total in both editions):**
   - Dual-color wilds (9 cards):
@@ -41,18 +41,18 @@ This document specifies the exact rules implemented by the `monopoly-deal` engin
   1. **Draw Phase:** If hand is empty (0 cards), draw **5** cards; otherwise draw **2** cards. (If the draw pile empties, shuffle the discard pile into a fresh draw pile.)
   2. **Play Phase:** Play up to **3 cards** from hand (bank money/action/rent cards, lay down property/wildcards, or play action/rent cards).
      - **No Mercy Debt Settlement:** Before playing normal cards, if any opponent holds your Debt Chip(s), you **must** settle debt first (each debt settlement gives 1 card from your hand to a creditor holding your chip, the creditor immediately plays that card as if it were their turn, you reclaim the chip, and this costs 1 of your 3 turn plays).
-  3. **Discard Phase:** If ending turn with > 7 cards in hand, discard down to 7. Classic puts the extras under the draw pile; No Mercy uses the discard pile.
+  3. **Discard Phase:** If ending turn with > 7 cards in hand, discard down to 7.
 - **Payment Rules:**
   - Payments come ONLY from cards on the table (**Bank** and/or **Properties/Buildings**), never from hand.
   - **No change is given** for overpayment.
-  - Cards received as payment go to the recipient's Bank (if Money/Action/Rent) or Property collection (if Property/Wildcard/Building).
+  - Cards received as payment go to the recipient's Bank (if Money/Action/Rent) or Property collection (if Property/Wildcard). A House, Hotel or Shack used to pay goes to the recipient's Bank.
   - You cannot pay with $0M Rainbow Wilds.
   - If your total table assets (Bank + payable Properties/Buildings) are less than the amount owed:
     - **Classic ("With Mercy"):** Pay everything you have on the table; any remaining shortfall is forgiven ("mercy").
     - **No Mercy:** Pay everything you have on the table AND hand **1 Debt Chip** (if you have any remaining of your 3) to the creditor. You cannot voluntarily go into debt if you have table assets to pay, and you cannot Just Say No the debt chip itself (though you *could* have Just Say No'd the triggering action/rent before paying).
 - **Just Say No (JSN) Stack:**
-  - Whenever an action or rent targets a player, that player may play `Just Say No` from hand (costs 0 plays on their turn) to cancel the effect against themselves.
-  - The attacker (or affected opponent) may respond with their own `Just Say No` to cancel the `Just Say No`, forming a stack of arbitrary depth. Odd JSN count = action blocked; even JSN count = action proceeds.
+  - Whenever an action or rent targets a player, that player may play `Just Say No` from hand to cancel the effect against themselves. It is free on someone else's turn. On your own turn it uses one of your 3 plays, so you cannot counter with no plays left.
+  - Any other player may cancel a `Just Say No` with their own, forming a stack of arbitrary depth. Odd JSN count = action blocked; even JSN count = action proceeds. The engine asks the attacker or defender first, then goes clockwise.
   - Multi-target actions (It's My Birthday, Dual-Color Rent, Market Crash, Heist, Super Sly Deal): each opponent independently decides whether to JSN their own portion.
 
 ---
@@ -70,11 +70,11 @@ This document specifies the exact rules implemented by the `monopoly-deal` engin
   - `Debt Collector` ($3M): Choose 1 opponent; they pay you $5M.
   - `It's My Birthday` ($2M): All opponents pay you $2M.
   - `Sly Deal` ($3M): Steal 1 property from 1 opponent **not** in a complete set.
-  - `Forced Deal` ($3M): Swap 1 of your properties with 1 opponent property. Neither may be in a complete set. Same-color swaps are allowed when the cards differ.
+  - `Forced Deal` ($3M): Swap 1 of your properties with 1 opponent property. Theirs may not be in a complete set; yours may. Same-color swaps are allowed when the cards differ.
   - `Deal Breaker` ($5M): Steal 1 **complete** property set (including attached House/Hotel) from 1 opponent.
   - `House` ($3M): Place on a complete set (not Railroad/Utility) to add +$3M rent.
   - `Hotel` ($4M): Place on a complete set that already has a House (not Railroad/Utility) to add +$4M rent.
-  - Buildings on a set that gets broken stay with their owner, earn nothing, can still be used to pay, and move to the owner's next complete set on their turn.
+  - Buildings are discarded when their set becomes incomplete. During a payment this happens once the whole bill is settled, so they can still be used to pay it.
   - `Double The Rent` ($1M): Played together with a Rent card (counts as 2 of your 3 plays; can play two Double The Rent with one Rent for 4× using all 3 plays!).
   - `Just Say No` ($4M): Negate an action targeting you (or negate a Just Say No).
 
@@ -86,24 +86,24 @@ This document specifies the exact rules implemented by the `monopoly-deal` engin
 - **Properties (28) + Wilds (11) = 39.**
 - **Rent (16):**
   - Dual-color Standard Rent ($1M, charges ALL opponents): 5 cards (1 each of the 5 color pairs).
-  - Dual-color Double Rent ($1M?, charges ALL opponents 2× rent in a single action!): 5 cards (1 each of the 5 color pairs).
+  - Dual-color Double Rent ($1M, charges ALL opponents 2× rent in a single action!): 5 cards (1 each of the 5 color pairs).
   - Any-Color Rent ($3M, charges ALL opponents): 3 cards.
-  - Any-Color Double Rent ($3M?, charges ALL opponents 2× rent in a single action!): 3 cards.
+  - Any-Color Double Rent ($3M, charges ALL opponents 2× rent in a single action!): 3 cards.
 - **Action Cards (42):**
-  - `Deal Breaker` ($5M) ×3: Steal 1 complete property set (including Shack) from 1 opponent.
+  - `Deal Breaker` ($3M) ×3: Steal 1 complete property set (including Shack) from 1 opponent.
   - `Just Say No` ($4M) ×5: Cancel an action targeting you (or cancel a JSN). Cannot cancel debt chip penalty after failing to pay.
   - `Pass Go, Go Go!` ($1M) ×4: Draw cards until you have **7 cards** in hand (if already ≥7, draw 0).
   - `Go Again` ($1M) ×3: Play as your **last** play of the turn (e.g. 3rd play, or voluntarily ending plays): immediately take a fresh turn (draw 2, up to 3 plays, settle debts first if any).
-  - `Shack` ($3M) ×3: Place on any property set (even incomplete, max 1 per set, including Railroad/Utility in No Mercy) to add **+$5M** rent (added *before* Double Rent multiplier). It cannot be moved or paid on its own. Whenever a property leaves the group to another player, the Shack goes with it (to the recipient's bank if that color already has one).
-  - `Yoink!` ($3M) ×3: Choose 1 opponent; they must pay you **$10M**.
-  - `Forced Debt` ($3M) ×3: Choose 1 opponent; they immediately give you 1 of their Debt Chips (if they have one remaining).
-  - `Heist` ($3M) ×3: Take the highest-value card from **every** opponent's Bank (if tied, attacker chooses or deterministic highest). Each opponent may JSN.
-  - `Unfair Trade` ($2M) ×2: Swap your **entire Bank** with 1 opponent's entire Bank. You need at least 1 card in your own Bank.
-  - `Tax Collector` ($3M) ×2: Choose 1 opponent; they keep **1 card** of their choice in their Bank and distribute all remaining Bank cards to the other players (in 2P, all remaining Bank cards go to the attacker; in 3P+, target chooses distribution).
+  - `Shack` ($3M) ×3: Place on any property set (even incomplete, max 1 per set, including Railroad/Utility in No Mercy) to add **+$5M** rent (added *before* Double Rent multiplier). It cannot be moved, but it can be used to pay ($3M, to the recipient's Bank). If it is on a single property that goes to another player, it goes along (to their Bank if that color already has one). Otherwise it stays with the remaining set.
+  - `Yoink!` ($2M) ×3: Choose 1 opponent; they must pay you **$10M**.
+  - `Forced Debt` ($2M) ×3: Choose 1 opponent; they immediately give you 1 of their Debt Chips (if they have one remaining).
+  - `Heist` ($4M) ×3: Take a card of your choice from **every** opponent's Bank. The engine always takes the highest value. Each opponent may JSN.
+  - `Unfair Trade` ($4M) ×2: Swap your **entire Bank** with 1 opponent's entire Bank. You need at least 1 card in your own Bank.
+  - `Tax Collector` ($5M) ×2: Choose 1 opponent; they keep **1 card** of their choice in their Bank and distribute all remaining Bank cards to the other players (in 2P, all remaining Bank cards go to the attacker; in 3P+, target chooses distribution).
   - `Market Crash` ($4M) ×3: Steal **1 property of your choice** from **every** opponent — **can break complete sets!** Each opponent may JSN.
-  - `Super Sly Deal` ($3M?) ×3: Choose 1 color; steal **all** properties of that color from **every** opponent — **including complete sets and matching wildcards!** Each opponent may JSN.
-  - `Repossession` ($4M) ×2: Choose 1 opponent; they keep **only 1 property** of their choice and distribute all other properties (including breaking complete sets; a Shack goes with the first property given from its group) to other players (in 2P, all go to attacker; in 3P+, victim chooses who gets each).
-  - `Tough Luck` ($3M) ×3: Choose 1 opponent and 1 card category (`Property`, `Money`, or `Action/Rent`); steal **all** cards of that category from their **hand** into your hand!
+  - `Super Sly Deal` ($3M) ×3: Choose 1 color; steal **all** properties of that color from **every** opponent — **including complete sets and matching wildcards!** Each opponent may JSN.
+  - `Repossession` ($5M) ×2: Choose 1 opponent; they keep **only 1 property** of their choice and distribute all other properties (including breaking complete sets; a Shack goes with the first property given from its group) to other players (in 2P, all go to attacker; in 3P+, victim chooses who gets each).
+  - `Tough Luck` ($5M) ×3: Choose 1 opponent and 1 card category (`Property`, `Money`, or `Action/Rent`); steal **all** cards of that category from their **hand** into your hand!
 - **Total Playable Cards:** 18 + 39 + 16 + 42 = **115 playable cards** (+ 5 rules reference cards = 120 box cards).
 
 ---
@@ -125,21 +125,20 @@ For RL / ML / IS-MCTS bots, a player's observation at any decision point MUST NE
 
 ## 5. Sources and Open Questions
 
-Checked on December 25, 2026 against third-party copies, not a Hasbro rule sheet or the physical cards:
+Checked on December 25, 2026.
 
-- No Mercy: [Geeky Hobbies](https://www.geekyhobbies.com/monopoly-deal-no-mercy-rules/) and [Official Game Rules](https://officialgamerules.org/game-rules/monopoly-deal-no-mercy/).
-- Classic: [transcribed instruction leaflet](https://cdn.shopify.com/s/files/1/1144/4282/files/Monopoly_Deal_Game_Instructions_PDF.pdf) and the fan FAQ at [monopolydealrules.com](https://www.monopolydealrules.com).
+- No Mercy: the printed Hasbro G3071 rule sheet and reference card, printed card faces in the [Geeky Hobbies](https://www.geekyhobbies.com/monopoly-deal-no-mercy-rules/) photos, and Hasbro's [how-to-play video](https://www.youtube.com/watch?v=6e-7H_dULok).
+- Classic: Hasbro's current [G0351 rule sheet (2024)](https://consumercare.hasbro.com/api/download/G0351_en-in), with action card values from the [B0965 sheet (2014)](https://consumercare.hasbro.com/api/download/B0965_en-hk).
 
-Still to confirm from a physical copy:
+Classic follows the 2024 sheet. The [2008 sheet](https://www.buffalolib.org/sites/default/files/gaming-unplugged/inst/Monopoly%20Deal%20Card%20Game%20Instructions.pdf) differs: you had to wait for your own turn to claim a win, and extra cards went under the draw pile.
+
+Not settled by those sources:
 
 | Question | What the engine does |
 | --- | --- |
-| No Mercy action and rent card values | Unconfirmed. `?` marks values where this document and the engine used to disagree; the engine's value is shown. Go Again's $1M comes from an example in both guides. |
-| Does No Mercy any-color rent charge everyone? | Yes, following the Geeky Hobbies rent section. |
-| Can Market Crash break a complete set? | Yes. Neither guide settles it. |
-| If one property leaves a Shacked group as payment or by theft, does the Shack go too? | Yes. The guides only say so explicitly for Repossession. |
-| Does a Shack count toward a payment? | No. |
-| Go Again with more than 7 cards in hand | Discard to 7 first. |
-| Can Classic Forced Deal give a card from your own complete set? | No. The fan FAQ suggests it might be allowed. |
-| Classic: does a Just Say No cancel only Double The Rent? | No, it cancels the whole rent. The fan FAQ is ambiguous. |
-| Who picks the Heist card? | The engine always takes the highest value. |
+| Light Blue/Brown ($1M) and Railroad/Utility ($2M) wild values | Not seen on a printed card. |
+| Classic any-color Rent in the 2024 edition | Charges one player, as printed on the 2014 card. The 2024 card face was not seen. |
+| Shack when one property leaves a larger group | The Shack stays. The sheet only covers single properties and Repossession. |
+| Repossession when the kept property is alone under a Shack | The victim keeps the Shack too. |
+| Go Again with more than 7 cards in hand | Discard to 7 first, because the card says to end your turn. |
+| Classic: does a Just Say No cancel only Double The Rent? | No, it cancels the whole rent. |

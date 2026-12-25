@@ -2100,6 +2100,7 @@ mod tests {
             defender: 0,
             whose_turn: 0,
             jsn_count: 0,
+            passed: 0,
             effect: PendingEffect::DealBreaker {
                 color: Color::Brown,
             },

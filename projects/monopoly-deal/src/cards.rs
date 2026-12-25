@@ -101,8 +101,8 @@ impl Color {
     #[inline]
     pub fn prop_value(self) -> u8 {
         match self {
-            Color::Brown | Color::LightBlue | Color::Utility => 1,
-            Color::Pink | Color::Orange | Color::Railroad => 2,
+            Color::Brown | Color::LightBlue => 1,
+            Color::Pink | Color::Orange | Color::Railroad | Color::Utility => 2,
             Color::Red | Color::Yellow => 3,
             Color::Green | Color::DarkBlue => 4,
         }
@@ -409,20 +409,20 @@ pub fn build_catalog(ruleset: Ruleset) -> Vec<CardDef> {
             push(CardKind::WildDoubleRent, 3, 3);
 
             // 5. Action cards (42 cards)
-            push(CardKind::DealBreaker, 5, 3);
+            push(CardKind::DealBreaker, 3, 3);
             push(CardKind::JustSayNo, 4, 5);
             push(CardKind::PassGoGoGo, 1, 4);
             push(CardKind::GoAgain, 1, 3);
             push(CardKind::Shack, 3, 3);
-            push(CardKind::Yoink, 3, 3);
-            push(CardKind::ForcedDebt, 3, 3);
-            push(CardKind::Heist, 3, 3);
-            push(CardKind::UnfairTrade, 2, 2);
-            push(CardKind::TaxCollector, 3, 2);
+            push(CardKind::Yoink, 2, 3);
+            push(CardKind::ForcedDebt, 2, 3);
+            push(CardKind::Heist, 4, 3);
+            push(CardKind::UnfairTrade, 4, 2);
+            push(CardKind::TaxCollector, 5, 2);
             push(CardKind::MarketCrash, 4, 3);
             push(CardKind::SuperSlyDeal, 3, 3);
-            push(CardKind::Repossession, 4, 2);
-            push(CardKind::ToughLuck, 3, 3);
+            push(CardKind::Repossession, 5, 2);
+            push(CardKind::ToughLuck, 5, 3);
             debug_assert_eq!(cards.len(), 115);
         }
     }

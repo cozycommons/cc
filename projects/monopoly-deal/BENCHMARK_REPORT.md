@@ -1,6 +1,6 @@
 # Monopoly Deal Quantitative Benchmark & Card-Science Reference
 
-> **These results are out of date.** Every game here was played before the December 25 rule fixes (Unfair Trade, Shack, any-color rent, Classic win timing and others; see [RULES_SPEC.md](RULES_SPEC.md#5-sources-and-open-questions)). Treat the numbers as provisional until the bots are retrained and the tournaments rerun.
+> **These results are out of date.** Every game here was played before the December 25 rule fixes (card values, Shack, Just Say No, Classic House and Hotel, any-color rent and others; see [RULES_SPEC.md](RULES_SPEC.md#5-sources-and-open-questions)). Treat the numbers as provisional until the bots are retrained and the tournaments rerun.
 
 *A publication-grade empirical synthesis of all committed evaluation artifacts under `projects/monopoly-deal/results/` (**97,728 zero-leak games** across 21 JSON datasets + **20,000-iteration CFR+ equilibria**) and training checkpoints under `projects/monopoly-deal/checkpoints/` (**55.2M PPO/distillation environment steps**, **921,600 state-gated Linear-ES games**, **4 co-evolved StrategyGenomes**, and **2 evolved `ApexProfile` tables**).*
 

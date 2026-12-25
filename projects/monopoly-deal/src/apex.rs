@@ -1760,7 +1760,6 @@ impl<'a> PaymentSolver<'a> {
         let buildings = self.payer.buildings[color.idx()]
             .iter()
             .enumerate()
-            .filter(|_| self.s.ruleset == Ruleset::Classic)
             .map(|(i, &id)| (Action::PayBuilding { color, bld_idx: i as u8 }, id));
         props.chain(buildings).take(12).collect()
     }
@@ -1828,7 +1827,7 @@ impl<'a> PaymentSolver<'a> {
         let complete = naturals > 0 && left >= size;
         match self.s.ruleset {
             Ruleset::Classic if !complete => kept_buildings = 0,
-            Ruleset::NoMercy if left < count => {
+            Ruleset::NoMercy if left == 0 => {
                 cost += self.creditor_weight * kept_buildings as f64 * building_points(self.s.ruleset);
                 kept_buildings = 0;
             }
@@ -2000,7 +1999,7 @@ impl<'a> PaymentSolver<'a> {
                 chosen.push((false, cat[id as usize].bank_value, Action::PayBank { bank_idx: i as u8 }));
             }
         }
-        // Buildings go first: once their set breaks, the engine moves them to the bank.
+        // Buildings go first: a Shack left on its last property would leave with it, unpaid.
         chosen.sort_by_key(|&(building, value, _)| std::cmp::Reverse((building, value)));
         Some(chosen.into_iter().map(|(_, _, a)| a).collect())
     }
@@ -2023,7 +2022,7 @@ fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
     let cat = &s.catalog;
     let choice = match &s.decision {
         PendingDecision::RespondJsn { attacker, defender, effect, .. } => {
-            let severe = effect_severity(p, s, *attacker, *defender, effect)
+            let severe = !s.is_jsn_bystander() && effect_severity(p, s, *attacker, *defender, effect)
                 > p.jsn_threshold(is_bomb(s, *defender, effect));
             best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == severe) as u8 as f64)
         }
@@ -2199,6 +2198,11 @@ impl<'a> Planner<'a> {
         next
     }
 
+    /// Just Say Nos `me` could still afford after the play that led to `landed`.
+    fn jsn_plays(&self, s: &GameState, landed: &GameState) -> usize {
+        if s.active_player == self.me { landed.plays_left as usize } else { usize::MAX }
+    }
+
     /// Splits `a` into its landed and Just-Say-No'd branches and updates the JSN belief in each.
     fn outcome(&mut self, s: &GameState, a: Action, beliefs: &JsnBeliefs) -> Outcome {
         let targets = attack_targets(s, a);
@@ -2283,6 +2287,7 @@ impl<'a> Planner<'a> {
                 .iter()
                 .filter(|&&id| s.catalog[id as usize].kind == CardKind::JustSayNo)
                 .count()
+                .min(self.jsn_plays(s, &landed))
         } else {
             0
         };
@@ -2443,10 +2448,10 @@ impl<'a> Planner<'a> {
 
     /// Values of accepting and of saying no, with the profile's reserve charged to the latter.
     fn respond_jsn(&mut self, s: &GameState, legal: &[Action]) -> Option<JsnReply> {
-        let PendingDecision::RespondJsn { attacker, defender, effect, .. } = &s.decision else {
+        let PendingDecision::RespondJsn { attacker, defender, jsn_count, effect, .. } = &s.decision else {
             return None;
         };
-        let opponent = if *defender == self.me { *attacker } else { *defender };
+        let opponent = if jsn_count % 2 == 1 { *defender } else { *attacker };
         let jsn = legal.iter().copied().find(|a| matches!(a, Action::PlayJsn { .. }))?;
         let accepted = self.simulate(s, Action::AcceptEffect);
         let refused = self.simulate(s, jsn);
@@ -2954,7 +2959,9 @@ impl ApexBot {
             let index = known.unwrap_or_else(|| {
                 let score = match &world.decision {
                     PendingDecision::RespondJsn { attacker, defender, effect, .. } => {
-                        if matches!(a, Action::PlayJsn { .. }) {
+                        if world.is_jsn_bystander() {
+                            if matches!(a, Action::PlayJsn { .. }) { -14.0 } else { 0.0 }
+                        } else if matches!(a, Action::PlayJsn { .. }) {
                             effect_severity(&read.profile, world, *attacker, *defender, effect)
                                 - read.profile.jsn_threshold(is_bomb(world, *defender, effect))
                         } else {
@@ -3609,6 +3616,7 @@ mod tests {
                 defender,
                 whose_turn: defender,
                 jsn_count: 0,
+                passed: 0,
                 effect,
             };
             self.done()
