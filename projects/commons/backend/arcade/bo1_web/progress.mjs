@@ -253,6 +253,8 @@ export const saveTotals = (bytes) => (!bytes ? 'unreadable' : Object.entries(TOT
 
 const gain = (kept, next, bit) => get(next, bit, 32) - get(kept, bit, 32);
 
+export const finishedAnother = (before, after) => Boolean(before && after) && gain(before, after, COMPLETED) > 0;
+
 // The part of a save's record that playing cannot have taken away since an earlier one, or ''.
 export function recordProblem(kept, next) {
   if (!next) return 'unreadable';

@@ -77,7 +77,7 @@ Use [`projects/workout`](../../projects/workout/) as the template.
   - Keep `/_admin/import` and `/_admin/export` gated behind a Worker secret (`MIGRATION_TOKEN`) and returning `404` when unset or invalid; they are only used locally or over a temporary private entry point during migrations.
   - Use `crypto.randomUUID()` (never `Math.random()`) for IDs so CodeQL stays green.
 - **`frontend/`:**
-  - Standard Vite + React app following [Cozy Wabi design](../../.agents/skills/cozy-wabi-design/SKILL.md) and [`@ui-sdk/react`](../../.agents/skills/ui-sdk/SKILL.md).
+  - Standard Vite + React app following the [design guide](../../.agents/skills/cozy-wabi-design/SKILL.md) (new apps use its Quiet style) and [`@ui-sdk/react`](../../.agents/skills/ui-sdk/SKILL.md).
   - Scope any browser `localStorage` / cached state by the signed-in user ID returned from a lightweight `/api/<slug>/health` (or `/<slug>/health`) check so switching accounts on a shared browser cannot leak or overwrite data.
 - **Tests:**
   - Worker & DO integration tests in Vitest + Miniflare (`tests/`), covering auth headers, member writes, DO isolation, and rollback.

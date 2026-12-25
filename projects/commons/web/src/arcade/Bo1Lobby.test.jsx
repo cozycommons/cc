@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -508,6 +508,88 @@ describe('Bo1Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open a new room' }));
     expect(await screen.findByText('Mason')).toBeTruthy();
     expect(posts).toEqual([{ mode: 'zm', map: 'zombietron', gametype: 'zdoa', max_players: 2 }]);
+  });
+
+  it('asks for the match list again when the first try on an invite link fails', async () => {
+    signIn('u-host');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let down = true;
+      let asked = 0;
+      stubRooms(() => ({ ok: true, json: async () => makeRoom() }));
+      const rest = fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/arcade/bo1/meta')) {
+          asked += 1;
+          if (down) return { ok: false, status: 502, json: async () => ({}) };
+        }
+        return rest(url, options);
+      }));
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      await screen.findByText('Mason');
+      expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
+      down = false;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(false));
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts a kicked player back only when they ask', async () => {
+    signIn('u-guest');
+    let kicked = true;
+    const joins = [];
+    stubRooms(() => (kicked
+      ? { ok: false, status: 403, json: async () => ({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }) }
+      : { ok: true, json: async () => makeRoom({ is_host: false }) }));
+    const rest = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (!url.endsWith('/zm-a1b2c3/join')) return rest(url, options);
+      joins.push(options.method);
+      kicked = false;
+      return { ok: true, json: async () => makeRoom({ is_host: false }) };
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+    expect(joins).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+    expect(await screen.findByText('Mason')).toBeTruthy();
+    expect(joins).toEqual(['POST']);
+  });
+
+  it('leaves only after the room check under way has ended, so it cannot put you back', async () => {
+    signIn('u-guest');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const calls = [];
+      let answer = null;
+      let hold = false;
+      stubRooms(() => ({ ok: true, json: async () => makeRoom({ is_host: false }) }));
+      const rest = fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/zm-a1b2c3')) {
+          calls.push('check');
+          if (hold) await new Promise((resolve) => { answer = resolve; });
+        }
+        if (url.endsWith('/zm-a1b2c3/leave')) calls.push('leave');
+        return rest(url, options);
+      }));
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const leave = await screen.findByRole('button', { name: 'Leave room' });
+      hold = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      calls.length = 0;
+      fireEvent.click(leave);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(calls).toEqual([]);
+      await act(async () => answer());
+      await waitFor(() => expect(calls).toEqual(['leave']));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps the room on screen through a server hiccup', async () => {

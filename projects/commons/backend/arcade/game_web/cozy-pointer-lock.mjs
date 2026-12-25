@@ -27,28 +27,45 @@ export function createPointerLock(canvas, {
   let cooldownUntil = 0;
   let remainingDrop = 0;
   let wasLocked = Boolean(doc && doc.pointerLockElement === canvas);
+  let promiseRequestsInFlight = 0;
+  let ignoreErrorEventsUntil = -Infinity;
+  let destroyed = false;
 
   const locked = () => Boolean(doc && canvas && doc.pointerLockElement === canvas);
 
-  const handleChange = () => {
+  const syncLockState = () => {
     const isLocked = locked();
+    if (destroyed) return isLocked;
     if (isLocked && !wasLocked) {
       suppressUntil = now() + suppressClickMs;
       cooldownUntil = 0;
       remainingDrop = Math.max(0, dropInitialMoves);
-    }
-    if (!isLocked && wasLocked) {
+      wasLocked = true;
+      onChange?.(true);
+    } else if (!isLocked && wasLocked) {
       suppressUntil = 0;
       cooldownUntil = now() + escCooldownMs;
       remainingDrop = 0;
+      wasLocked = false;
+      onChange?.(false);
     }
-    wasLocked = isLocked;
-    onChange?.(isLocked);
+    return isLocked;
   };
 
+  const handleChange = () => {
+    syncLockState();
+  };
+
+  const reportError = (error) => {
+    if (destroyed) return;
+    if (!locked()) suppressUntil = 0;
+    onError?.(error);
+  };
+
+  // A promise-returning browser also fires pointerlockerror, before or just after it rejects. The rejection is what gets reported.
   const handleError = (event) => {
-    suppressUntil = 0;
-    onError?.(event);
+    if (promiseRequestsInFlight > 0 || now() <= ignoreErrorEventsUntil) return;
+    reportError(event);
   };
 
   doc?.addEventListener?.('pointerlockchange', handleChange);
@@ -57,45 +74,43 @@ export function createPointerLock(canvas, {
   function invokeLock(options) {
     lastOptions = options ?? {};
     if (!doc?.addEventListener) {
-      return Promise.resolve(options ? nativeLock(options) : nativeLock()).then(() => locked());
+      return Promise.resolve(options ? nativeLock(options) : nativeLock()).then(() => syncLockState());
     }
     return new Promise((resolve, reject) => {
       let settled = false;
-      const cleanup = () => {
-        clearTimeout(timer);
-        doc.removeEventListener('pointerlockchange', onDoneChange);
-        doc.removeEventListener('pointerlockerror', onDoneError);
-      };
-      const finish = (ok) => {
+      let inFlight = false;
+      const settle = (done) => {
         if (settled) return;
         settled = true;
-        cleanup();
-        resolve(ok);
+        clearTimeout(timer);
+        doc.removeEventListener('pointerlockchange', finish);
+        doc.removeEventListener('pointerlockerror', finish);
+        if (inFlight) promiseRequestsInFlight -= 1;
+        done();
       };
-      const onDoneChange = () => finish(locked());
-      const onDoneError = () => finish(false);
-      const timer = setTimeout(() => finish(locked()), eventWaitMs);
-      doc.addEventListener('pointerlockchange', onDoneChange);
-      doc.addEventListener('pointerlockerror', onDoneError);
+      const finish = () => settle(() => resolve(syncLockState()));
+      const fail = (err) => settle(() => reject(err));
+      const timer = setTimeout(finish, eventWaitMs);
+      let res;
       try {
-        const res = options ? nativeLock(options) : nativeLock();
-        if (res && typeof res.then === 'function') {
-          res.then(
-            () => finish(locked()),
-            (err) => {
-              if (settled) return;
-              settled = true;
-              cleanup();
-              reject(err);
-            },
-          );
-        }
+        res = options ? nativeLock(options) : nativeLock();
       } catch (err) {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          reject(err);
-        }
+        fail(err);
+        return;
+      }
+      if (typeof res?.then === 'function') {
+        // Only the promise decides here: an event could settle first and hide NotSupportedError.
+        inFlight = true;
+        promiseRequestsInFlight += 1;
+        res.then(finish, (err) => {
+          ignoreErrorEventsUntil = now() + 50;
+          fail(err);
+        });
+      } else if (locked()) {
+        finish();
+      } else {
+        doc.addEventListener('pointerlockchange', finish);
+        doc.addEventListener('pointerlockerror', finish);
       }
     });
   }
@@ -112,8 +127,7 @@ export function createPointerLock(canvas, {
             return ok || locked();
           } catch (err) {
             if (!err || err.name !== 'NotSupportedError') {
-              suppressUntil = 0;
-              onError?.(err);
+              reportError(err);
               return false;
             }
             // Cache unsupported so subsequent user gestures invoke plain requestPointerLock() synchronously on Safari.
@@ -124,8 +138,7 @@ export function createPointerLock(canvas, {
         try {
           return await invokeLock(null);
         } catch (err) {
-          suppressUntil = 0;
-          onError?.(err);
+          reportError(err);
           return false;
         }
       } finally {
@@ -194,6 +207,7 @@ export function createPointerLock(canvas, {
   }
 
   function destroy() {
+    destroyed = true;
     unlockKeyboard();
     doc?.removeEventListener?.('pointerlockchange', handleChange);
     doc?.removeEventListener?.('pointerlockerror', handleError);

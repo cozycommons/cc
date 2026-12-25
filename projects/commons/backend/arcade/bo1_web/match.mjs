@@ -1,5 +1,5 @@
-import { mapName, modeName, readBoard } from './board.mjs';
-import { asSave, isBlank, laterProblem, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
+import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
+import { asSave, finishedAnother, isBlank, laterProblem, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const PROGRESS_FILE = 'save/progress.bin';
@@ -10,6 +10,8 @@ const REPLY_MS = 15000;
 const STEP_MS = 250;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
+// The host sends about 20 updates a second, also while the final scores are up.
+const HOST_GONE_STEPS = 8;
 const RETRY_CHECKS = 3;
 const NEXT_MATCH_CHECKS = 10;
 const UPLOAD_CHECKS = 10;
@@ -353,7 +355,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     for (const char of 'com_errorMessage') game._rex_bo1_cmd_char(char.charCodeAt(0));
     return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
   };
-  // The game stays on an error notice until its text is gone, then returns to the menus by itself.
+  // The game stays on an error notice until its text is gone, then returns to the menus by itself. A map that starts loading
+  // on top of a notice stops the game, and the host can start the next one at any moment, so the notice goes at once.
   // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
   const settledInMenus = async (started) => {
     let settled = 0;
@@ -361,9 +364,11 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return until(() => {
       const text = notice();
       if (text) {
-        if (!noticed) say(`${text}. Going back to the menus`);
+        if (!noticed) {
+          say(`${text}. Going back to the menus`);
+          run('set com_errorMessage ""');
+        }
         noticed = (noticed + 1) % NOTICE_CHECKS;
-        if (!noticed) run('set com_errorMessage ""');
       }
       settled = !text && inMenus() ? settled + 1 : 0;
       return settled > MENU_SETTLE_CHECKS || (started && inGame());
@@ -421,9 +426,10 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         const count = game._rex_bo1_party_count();
         if (count !== shown && count < match.players) say(`waiting for friends: ${friends(count)}`);
         shown = count;
-        return count >= match.players || (count > 0 && score.pressed());
+        return count >= match.players || (count > 0 && score.pressed()) || notice();
       }, kept ? SEARCH_CHECKS : patience);
       if (!running()) return;
+      if (notice()) continue;
       const count = game._rex_bo1_party_count();
       if (!count) {
         say('the room did not open, trying again');
@@ -436,13 +442,26 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         ZOMBIES_LINK.forEach(run);
         say('looking for the host');
       }
-      for (let search = 0; running() && !game._rex_bo1_party_count(); search += 1) {
-        game._rex_bo1_join_begin();
-        if (await until(() => game._rex_bo1_party_count() > 0, SEARCH_CHECKS)) break;
+      let refused = false;
+      let answering = false;
+      for (let search = 0; running() && !refused && !game._rex_bo1_party_count(); search += 1) {
+        if (!answering) game._rex_bo1_join_begin();
+        await until(() => game._rex_bo1_party_count() > 0 || notice(), SEARCH_CHECKS);
+        refused = Boolean(notice());
+        // A search that has found the host waits for its answer. Another search on top would join again during the game.
+        answering = !answering && !game._rex_bo1_join_searching();
+        if (!refused && game._rex_bo1_party_count() > 0) break;
         say('no open game yet. You join as soon as the host opens one');
         if (!search && !score.showing()) score.wait('Waiting for your friends', 'You get in as soon as the host has a game open for you. Keep this page open.');
       }
       if (!running()) return;
+      // The host was just starting. The refusal leaves a notice, and joining on top of it stops the game: the join closes the
+      // notice, and the game then goes back to its menus while the map is loading.
+      if (refused) {
+        run('set com_errorMessage ""');
+        await until(() => !notice(), NOTICE_CHECKS);
+        continue;
+      }
       say('in the room, waiting for the host to start');
       if (!score.showing()) score.close();
       await until(() => !inMenus() || !game._rex_bo1_party_count(), Infinity);
@@ -566,10 +585,24 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       if (resting && ended === result && to === latest) after.show(from, to, { seen, saved });
     });
   };
+  let ending = null;
+  // Without this the game waits for a host who has left a finished match, and then says the connection was lost.
+  const leftFinished = () => {
+    if (!ending) return false;
+    if (ending.left) return game._rex_bo1_client_state() < CONNECTING;
+    const heard = lastUpdate(game);
+    ending.quiet = heard && heard === ending.heard ? ending.quiet + 1 : 0;
+    ending.heard = heard;
+    if (ending.quiet >= HOST_GONE_STEPS) {
+      ending.left = true;
+      run('disconnect');
+    }
+    return false;
+  };
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) await sleep(STEP_MS);
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
@@ -594,8 +627,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       }
       drawn = frames();
       if (state >= IN_MATCH) seen = readBoard(game) || seen;
+      if (match.kind === 'join' && finishedAnother(before, latest)) ending ??= { heard: 0, quiet: 0 };
       continue;
     }
+    ending = null;
     if (playing && !resting) {
       resting = true;
       report();

@@ -59,6 +59,7 @@ describe('Black Ops match start', () => {
       _rex_bo1_client_state: () => now().state ?? 10,
       _rex_bo1_in_menus: () => now().menus ?? 1,
       _rex_bo1_party_count: () => now().party ?? 0,
+      _rex_bo1_join_searching: () => 1,
       _rex_webgpu_presented_frames: () => frames,
       next: () => { at += 1; frames += now().frames ?? 60; },
     });
@@ -103,6 +104,27 @@ describe('Black Ops match start', () => {
     ]);
     expect(game.joins).toBeGreaterThan(2);
     expect(game.ran).not.toContain('xpartygo');
+  });
+
+  it('does not search again while the host it found is still answering', async () => {
+    const play = async (answerAt) => {
+      let time = 0;
+      let searching = false;
+      const joins = [];
+      const game = fakeRoom([{}]);
+      Object.assign(game, {
+        _rex_bo1_party_count: () => (time >= answerAt ? 2 : 0),
+        _rex_bo1_join_searching: () => Number(searching),
+        _rex_bo1_join_begin: () => { joins.push(time); searching = true; },
+      });
+      await runMatch(game, params('mode=zm&match=join&players=2'), {
+        sleep: async () => { time += 1; if (time === 22) searching = false; },
+        running: () => time < 90,
+      });
+      return joins;
+    };
+    expect(await play(27)).toEqual([3]);
+    expect(await play(80)).toEqual([3, 43, 63]);
   });
 
   it('starts the next Zombies game from the same room, without the friends who left', async () => {
@@ -156,6 +178,66 @@ describe('Black Ops match start', () => {
     expect(said.lastIndexOf('looking for the host')).toBeGreaterThan(said.indexOf('Server Disconnected. Going back to the menus'));
     expect(game.ran.filter((line) => line === 'set com_errorMessage ""')).toHaveLength(1);
     expect(game.joins).toBeGreaterThan(0);
+  });
+
+  it('closes the notice of a refused join and waits for the menus before it tries again', async () => {
+    let text = '';
+    let time = 0;
+    let menusAt = 0;
+    let party = 0;
+    const joins = [];
+    const said = [];
+    const game = fakeRoom([{}]);
+    Object.assign(game, {
+      _rex_bo1_client_state: () => (time < menusAt ? 0 : 10),
+      _rex_bo1_in_menus: () => (time < menusAt ? 0 : 1),
+      _rex_bo1_party_count: () => party,
+      _rex_bo1_dvar_query: () => (game.typed() === 'com_errorMessage' ? text.length : 0),
+      _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+      _rex_bo1_join_begin: () => { joins.push({ time, text, inMenus: time >= menusAt }); },
+    });
+    await runMatch(game, params('mode=zm&match=join&players=2'), {
+      say: (line) => said.push(line),
+      sleep: async () => {
+        time += 1;
+        if (joins.length === 1 && time === joins[0].time + 9) { text = 'The game is already running'; menusAt = Infinity; }
+        if (menusAt === Infinity && game.ran.includes('set com_errorMessage ""')) { text = ''; menusAt = time + 8; }
+        if (joins.length === 2 && time === joins[1].time + 4) party = 2;
+      },
+      running: () => time < 60,
+    });
+    expect(joins).toHaveLength(2);
+    expect(joins[1]).toMatchObject({ text: '', inMenus: true });
+    expect(joins[1].time).toBeLessThan(joins[0].time + 9 + 16);
+    expect(said.slice(0, 4)).toEqual([
+      'looking for the host', 'no open game yet. You join as soon as the host opens one',
+      'looking for the host', 'in the room, waiting for the host to start',
+    ]);
+  });
+
+  it('does not start the host\'s map on top of an error notice', async () => {
+    let text = '';
+    let time = 0;
+    const starts = [];
+    const game = fakeRoom([{ party: 1 }]);
+    Object.assign(game, {
+      _rex_bo1_party_count: () => 1,
+      _rex_bo1_late_join: () => 1,
+      _rex_bo1_dvar_query: () => (game.typed() === 'com_errorMessage' ? text.length : 0),
+      _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+    });
+    const starting = () => game.ran.filter((line) => line === 'xpartygo').length;
+    await runMatch(game, params('mode=zm&match=host&players=2'), {
+      sleep: async () => {
+        time += 1;
+        if (starting() > starts.length) starts.push({ time, text });
+        if (time === 30) text = 'Server Disconnected';
+        if (time > 30 && game.ran.includes('set com_errorMessage ""')) text = '';
+      },
+      running: () => time < 120,
+    });
+    expect(starts[0].text).toBe('');
+    expect(starts[0].time).toBeGreaterThan(30 + 60);
   });
 
   function fakeScore(overrides = {}) {
@@ -467,6 +549,59 @@ describe('Black Ops match start', () => {
     await runMatch(game, params('mode=mp&match=host'), { progress: await openProgress({ storage: memoryStorage() }), after, results, sleep: async () => {}, running });
     expect(results.start).toHaveBeenCalledTimes(2);
     expect(ends).toEqual([[1, { result: 'won', kills: 5, deaths: 2, extras: { streak: 3, xp: 600 } }]]);
+  });
+
+  describe('when the host leaves a finished match', () => {
+    const [base, client, updates] = [0x82900000, 0x82970000, 0x82970000 + 36];
+    const running = [...savedBytes(savedGame({ losses: 1, completed: 3 }))];
+    const finished = [...savedBytes(savedGame({ losses: 1, completed: 4 }))];
+
+    async function play({ kind = 'join', finishAt = 8, silentFrom = 20, seconds = 60, hiccup = [] }) {
+      const heap = new Uint8Array(1 << 20);
+      const view = new DataView(heap.buffer);
+      view.setUint32(0x82964ea0 - base, client);
+      vi.stubGlobal('HEAPU8', heap);
+      const game = Object.assign(fakeGame({ size: running.length }), {
+        _rex_bo1_guest_ptr: (address) => address - base,
+        _rex_bo1_client_state: () => (game.ran.includes('disconnect') ? 0 : 10),
+      });
+      const after = fakePanel();
+      let now = 0;
+      let leftAt = null;
+      const sleep = async (ms) => {
+        now += ms / 1000;
+        const alive = now < silentFrom && !(now >= hiccup[0] && now < hiccup[1]);
+        if (alive) view.setInt32(updates - base, Math.round(now * 1000));
+        if (now === finishAt) { game.block.splice(0, finished.length, ...finished); game.version += 1; }
+        if (leftAt === null && game.ran.includes('disconnect')) leftAt = now;
+      };
+      const storage = memoryStorage();
+      writeProgress(storage, Uint8Array.from(running));
+      await runMatch(game, params(`mode=mp&match=${kind}`), { progress: await openProgress({ storage }), after, sleep, running: () => now < seconds });
+      vi.unstubAllGlobals();
+      return { leaves: game.ran.filter((line) => line === 'disconnect').length, leftAt, seen: after.seen.map(([what]) => what) };
+    }
+
+    it('takes the friend straight to the results, once', async () => {
+      const { leaves, leftAt, seen } = await play({ silentFrom: 20, seconds: 27 });
+      expect(leaves).toBe(1);
+      expect(leftAt).toBeGreaterThan(21);
+      expect(leftAt).toBeLessThan(23);
+      expect(seen).toContain('open');
+    });
+
+    it('stays while the host still sends, and through a short hiccup', async () => {
+      expect((await play({ silentFrom: Infinity })).leaves).toBe(0);
+      expect((await play({ silentFrom: Infinity, hiccup: [20, 21.5] })).leaves).toBe(0);
+    });
+
+    it('leaves a dropped connection in a running match to the game', async () => {
+      expect((await play({ finishAt: Infinity })).leaves).toBe(0);
+    });
+
+    it('never makes the host leave', async () => {
+      expect((await play({ kind: 'host' })).leaves).toBe(0);
+    });
   });
 
   it('knows an older copy of the game cannot do this', () => {
