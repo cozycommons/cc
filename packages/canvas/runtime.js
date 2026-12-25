@@ -151,7 +151,8 @@ export function createFixtureFetch(fixture, fallbackFetch = globalThis.fetch?.bi
     }
 
     // Fall back to real fetch for same-origin static assets, otherwise return clean 404 JSON
-    if (urlObj.origin === (typeof window !== 'undefined' ? window.location.origin : '') && !urlObj.pathname.startsWith('/dice')) {
+    const isApiPath = urlObj.pathname.startsWith('/dice') || urlObj.pathname.startsWith('/api/') || urlObj.pathname.startsWith('/workout/');
+    if (urlObj.origin === (typeof window !== 'undefined' ? window.location.origin : '') && !isApiPath) {
       return fallbackFetch(input, init);
     }
 
