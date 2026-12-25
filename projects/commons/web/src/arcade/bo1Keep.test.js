@@ -21,6 +21,7 @@ function browser({ taken = false, quota = 11e9 } = {}) {
     keys: async () => [...kept.keys()].map((url) => ({ url })),
     put: async (url, reply) => { kept.set(url, reply); },
     delete: async (url) => kept.delete(url),
+    match: async (url) => kept.get(url),
   };
   vi.stubGlobal('caches', { open: async () => store });
   vi.stubGlobal('navigator', {
@@ -233,5 +234,18 @@ describe('Black Ops files kept from the lobby', () => {
     const warm = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
     expect(warm).toEqual({ total: first.total, fetched: 0 });
     expect(asked).toHaveLength(askedBefore);
+  });
+
+  it('leaves out a part the game stored itself in the meantime', async () => {
+    const lists = {
+      game: ['default.xex', 'code_post_gfx.ff', 'common_zombie.ff', 'zombie_theater.ff', 'zombie_theater_load.bik', 'images_low.pak'].map((p) => file(p, MB)),
+      update: ['patch.ff'].map((p) => file(p, 500)),
+    };
+    const kept = browser();
+    const last = soloBootParts(lists, 'zombie_theater', { skipIntro: true }).at(-1);
+    const asked = server(lists, (reply) => { kept.set(last.name, reply.clone()); return reply; });
+    const got = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
+    expect(got.fetched).toBe(got.total - 1);
+    expect(asked.some((line) => line.includes(last.path))).toBe(false);
   });
 });

@@ -347,6 +347,8 @@ export async function prefetchSoloParts(
   let fetched = 0;
   await Promise.all(Array.from({ length: SOLO_PREFETCH_AT_ONCE }, async () => {
     for (let part = queue.shift(); part && !signal?.aborted; part = queue.shift()) {
+      // The game stores what it reads itself.
+      if (await store.match(part.name)) continue;
       const encoded = part.path.split('/').map(encodeURIComponent).join('/');
       const reply = await fetch(`${bases[part.area]}${encoded}`, {
         signal,

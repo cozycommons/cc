@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createPadMenu } from '../../../backend/arcade/bo1_web/pad-menu.mjs';
+import { createPadMenu, keepPadsFromGame } from '../../../backend/arcade/bo1_web/pad-menu.mjs';
 
 const pad = (pressed = [], axes = [0, 0]) => ({
   connected: true, axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i) })),
@@ -69,5 +69,39 @@ describe('A controller on the panels over the game', () => {
     menu.wait(500);
     menu.wait(500);
     expect(menu.pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not leave the game on a stray A while the panel only waits', () => {
+    const menu = openMenu('<section tabindex="-1"><button class="cozy-after-play" hidden>Play again</button><button>Back to the lobby</button></section>');
+    document.querySelector('section').focus();
+    menu.wait(0);
+    menu.wait(1500);
+    menu.tap(pad([0]));
+    menu.tap(pad([0]));
+    expect(menu.pressed).not.toHaveBeenCalled();
+    menu.tap(pad([13]));
+    menu.tap(pad([0]));
+    expect(menu.pressed.mock.calls).toEqual([['Back to the lobby']]);
+  });
+
+  it('gives the game a controller at rest while a panel is open, and until the last button is up', () => {
+    let open = null;
+    let real = [null, { ...pad([0], [0.8, 0]), id: 'Pad', index: 1, mapping: 'standard' }];
+    const nav = { getGamepads() { return this === nav ? real : []; } };
+    const read = keepPadsFromGame(() => open, nav);
+    const seen = () => nav.getGamepads()[1];
+    expect(seen().buttons[0].pressed).toBe(true);
+    open = {};
+    expect(seen()).toMatchObject({ connected: true, id: 'Pad', index: 1, axes: [0, 0] });
+    expect(seen().buttons).toHaveLength(17);
+    expect(seen().buttons[0].pressed).toBe(false);
+    expect(read()[1].buttons[0].pressed).toBe(true);
+    open = null;
+    expect(seen().buttons[0].pressed).toBe(false);
+    real = [null, pad()];
+    seen();
+    real = [null, pad([0])];
+    expect(seen().buttons[0].pressed).toBe(true);
+    expect(nav.getGamepads()[0]).toBe(null);
   });
 });

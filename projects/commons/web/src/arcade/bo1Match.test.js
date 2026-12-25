@@ -59,6 +59,7 @@ describe('Black Ops match start', () => {
       _rex_bo1_client_state: () => now().state ?? 10,
       _rex_bo1_in_menus: () => now().menus ?? 1,
       _rex_bo1_party_count: () => now().party ?? 0,
+      _rex_bo1_join_searching: () => 1,
       _rex_webgpu_presented_frames: () => frames,
       next: () => { at += 1; frames += now().frames ?? 60; },
     });
@@ -103,6 +104,27 @@ describe('Black Ops match start', () => {
     ]);
     expect(game.joins).toBeGreaterThan(2);
     expect(game.ran).not.toContain('xpartygo');
+  });
+
+  it('does not search again while the host it found is still answering', async () => {
+    const play = async (answerAt) => {
+      let time = 0;
+      let searching = false;
+      const joins = [];
+      const game = fakeRoom([{}]);
+      Object.assign(game, {
+        _rex_bo1_party_count: () => (time >= answerAt ? 2 : 0),
+        _rex_bo1_join_searching: () => Number(searching),
+        _rex_bo1_join_begin: () => { joins.push(time); searching = true; },
+      });
+      await runMatch(game, params('mode=zm&match=join&players=2'), {
+        sleep: async () => { time += 1; if (time === 22) searching = false; },
+        running: () => time < 90,
+      });
+      return joins;
+    };
+    expect(await play(27)).toEqual([3]);
+    expect(await play(80)).toEqual([3, 43, 63]);
   });
 
   it('starts the next Zombies game from the same room, without the friends who left', async () => {

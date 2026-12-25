@@ -16,6 +16,30 @@ function wanted(pad) {
   return '';
 }
 
+// The game reads the controller all the time, so an open panel would share every press with the menu behind it. The game gets
+// controllers at rest until the panel is gone and the last button is up. Returns the way to read the real ones.
+export function keepPadsFromGame(panel, nav = navigator) {
+  const original = nav.getGamepads.bind(nav);
+  const read = () => [...original()];
+  let quiet = false;
+  const resting = (pad) => pad && {
+    id: pad.id,
+    index: pad.index,
+    connected: pad.connected,
+    mapping: pad.mapping,
+    timestamp: pad.timestamp,
+    vibrationActuator: pad.vibrationActuator,
+    axes: pad.axes.map(() => 0),
+    buttons: pad.buttons.map(() => ({ pressed: false, touched: false, value: 0 })),
+  };
+  nav.getGamepads = () => {
+    const pads = read();
+    quiet = Boolean(panel()) || (quiet && pads.some((pad) => pad?.buttons.some((button) => button.pressed)));
+    return quiet ? pads.map(resting) : pads;
+  };
+  return read;
+}
+
 export function createPadMenu({ panel, pads = () => navigator.getGamepads?.() ?? [], now = () => performance.now() }) {
   let shown = null;
   let since = 0;
@@ -40,10 +64,11 @@ export function createPadMenu({ panel, pads = () => navigator.getGamepads?.() ??
     held = true;
     const buttons = [...open.querySelectorAll('button')].filter((button) => !button.disabled && !button.closest('[hidden]'));
     if (!buttons.length) return;
-    const main = buttons.find((button) => button.matches('.cozy-after-play, .primary')) || buttons[0];
+    // While a panel only waits, its one button leaves the game. That takes a move first, so a stray press cannot do it.
+    const main = buttons.find((button) => button.matches('.cozy-after-play, .primary'));
     const at = buttons.indexOf(document.activeElement);
-    if (want === 'press') (at < 0 ? main : buttons[at]).click();
-    else if (at < 0) main.focus();
+    if (want === 'press') (at < 0 ? main : buttons[at])?.click();
+    else if (at < 0) (main || buttons[0]).focus();
     else buttons[(at + (want === 'back' ? buttons.length - 1 : 1)) % buttons.length].focus();
   };
 }

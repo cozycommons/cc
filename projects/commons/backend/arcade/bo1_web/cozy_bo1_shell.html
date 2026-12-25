@@ -480,6 +480,12 @@
 
     if (!window.crossOriginIsolated) {
       block('Not cross-origin isolated: serve this page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.');
+    } else {
+      try {
+        new WebAssembly.Memory({ initial: BigInt(1), maximum: BigInt(1), shared: true, address: 'i64' });
+      } catch (e) {
+        block('This browser has no 64-bit WebAssembly memory.');
+      }
     }
     var gpuCheck = !navigator.gpu
         ? Promise.resolve(block('WebGPU is unavailable in this browser.'))
@@ -521,9 +527,8 @@
     }, true);
     window.addEventListener('gamepadconnected', function() {
       import('./pad-menu.mjs').then(function(menu) {
-        setInterval(menu.createPadMenu({
-          panel: function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden])'); },
-        }), 100);
+        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden])'); };
+        setInterval(menu.createPadMenu({ panel: panel, pads: menu.keepPadsFromGame(panel) }), 30);
       }).catch(function() {});
     }, { once: true });
     $('fullscreen').addEventListener('click', function() {
@@ -1471,8 +1476,15 @@
     var CRASHED = 'The game crashed.';
     var NOT_LOADED = 'The game could not load. Check your connection, then try again.';
     var fromLobby = Boolean(fridgeToken) && params.get('autostart') === '1';
+    // The launch token lasts two hours. After that, a page opened without one goes to the lobby for a new one.
+    function launchExpired() {
+      try {
+        return JSON.parse(atob(fridgeToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).e * 1000 < Date.now() + 600000;
+      } catch (e) { return false; }
+    }
+    var restartTimer = 0;
     function reloadGame() {
-      history.replaceState(null, '', window.location.pathname + window.location.search + launchHash);
+      history.replaceState(null, '', window.location.pathname + window.location.search + (launchExpired() ? '' : launchHash));
       window.location.reload();
     }
     function showStopped(why, canStart) {
@@ -1489,7 +1501,10 @@
       $(canStart ? 'stopped-again' : 'stopped-lobby').focus();
     }
     $('stopped-again').addEventListener('click', reloadGame);
-    $('stopped-lobby').addEventListener('click', function() { window.location.assign(lobbyUrl()); });
+    $('stopped-lobby').addEventListener('click', function() {
+      clearTimeout(restartTimer);
+      window.location.assign(lobbyUrl());
+    });
 
     // A crashed game cannot go on. The page starts it again by itself, but not twice within five minutes.
     function afterCrash(why) {
@@ -1501,7 +1516,7 @@
         sessionStorage.setItem('cozy-bo1-crash', String(Date.now()));
       } catch (e) { again = false; }
       showStopped(again ? why + ' Starting it again.' : why, true);
-      if (again) setTimeout(reloadGame, 2000);
+      if (again) restartTimer = setTimeout(reloadGame, 2000);
     }
     // Most crashes never reach onAbort: the last picture stays up, and all the page gets is an uncaught error or a line in the log.
     function crashIn(text) {
@@ -1722,7 +1737,8 @@
         var packTime = Promise.all([after(10000), wasmModPromise.catch(function() {}).then(function() { return after(5000); })])
           .then(function() { packStop.abort(); return after(2000); });
         var jsText = await startJsPreload(jsUrl, binName + '.js', sharedDeadline);
-        startSoloFilePrefetch();
+        // The shaders come first: the game waits for them, but not for the map.
+        seedPromise.then(function() { if (started) startSoloFilePrefetch(); });
         var jsBlob = new Blob([jsText], { type: 'text/javascript' });
         var jsBlobUrl = URL.createObjectURL(jsBlob);
 
@@ -1760,7 +1776,13 @@
         var script = document.createElement('script');
         script.src = jsBlobUrl;
         script.async = true;
-        script.onload = function() { URL.revokeObjectURL(jsBlobUrl); };
+        // A program that stops on its first lines, such as when there is no room for its memory, still counts as loaded.
+        var stoppedEarly = function(event) { if (event.filename === jsBlobUrl) resetStartState(); };
+        window.addEventListener('error', stoppedEarly);
+        script.onload = function() {
+          window.removeEventListener('error', stoppedEarly);
+          URL.revokeObjectURL(jsBlobUrl);
+        };
         script.onerror = function() {
           URL.revokeObjectURL(jsBlobUrl);
           recordPerfError('failed to execute ' + binName + '.js');
@@ -1772,6 +1794,8 @@
         } finally {
           clearPackTimers();
         }
+        // Without these the game would run with no map to start, or no saved result.
+        await Promise.all([matchModulePromise, zmModulesPromise]);
         bootMark('script', binName);
         document.body.appendChild(script);
         setDrawer(false);

@@ -408,10 +408,13 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         say('looking for the host');
       }
       let refused = false;
+      let answering = false;
       for (let search = 0; running() && !refused && !game._rex_bo1_party_count(); search += 1) {
-        game._rex_bo1_join_begin();
+        if (!answering) game._rex_bo1_join_begin();
         await until(() => game._rex_bo1_party_count() > 0 || notice(), SEARCH_CHECKS);
         refused = Boolean(notice());
+        // A search that has found the host waits for its answer. Another search on top would join again during the game.
+        answering = !answering && !game._rex_bo1_join_searching();
         if (!refused && game._rex_bo1_party_count() > 0) break;
         say('no open game yet. You join as soon as the host opens one');
         if (!search && !score.showing()) score.wait('Waiting for your friends', 'You get in as soon as the host has a game open for you. Keep this page open.');
