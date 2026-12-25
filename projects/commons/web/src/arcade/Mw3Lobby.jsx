@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
@@ -14,7 +14,7 @@ import { webBundleHash } from './playerOrigin.js';
 import { STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
 import {
   ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle, useSavedGame,
+  hostRoom, loadMatch, pollRoom, saveMatch, useArcadeRequest, useMouse, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -123,6 +123,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+  const stopPollingRef = useRef(() => null);
   usePageTitle(title);
   useEffect(() => registerPageAgent(), []);
 
@@ -137,18 +138,20 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
       try {
         const [m, list] = await Promise.all([request('mw3/meta'), request('mw3/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        if (code) clearInterval(id);
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
     };
+    id = setInterval(refresh, 4000);
     refresh();
-    const id = code ? null : setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
 
@@ -163,28 +166,25 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
     setRoom(null);
     setRoomProblem(null);
     if (!session || !code) return undefined;
-    let cancelled = false;
-    let id = null;
-    const poll = async () => {
+    const stop = pollRoom(async (polling) => {
       try {
         const next = await request(`mw3/rooms/${encodeURIComponent(code)}`);
-        if (cancelled) return;
+        if (polling.stopped) return;
         setRoom(next);
         setError('');
       } catch (err) {
-        if (cancelled) return;
+        if (polling.stopped) return;
         if (ROOM_LOST.has(err.status)) {
-          clearInterval(id);
+          polling.stop();
           setRoom(null);
           setRoomProblem(err);
         } else {
           setError(err.message);
         }
       }
-    };
-    id = setInterval(poll, 2000);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
+    });
+    stopPollingRef.current = stop;
+    return () => { stop(); };
   }, [session, code, request, rejoins]);
 
   const wantedMap = session && meta && (!code || room) ? settings.map : '';
@@ -246,6 +246,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
   });
 
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate(base);
   });

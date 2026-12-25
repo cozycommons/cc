@@ -898,6 +898,7 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   Quick Play joins only a battle whose host is connected, or your own.
 - **Kick and ban:** opening or polling a room does not bring a kicked player back. **Join again** (`POST /rooms/{code}/join`)
   does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 and Black Ops rooms work the same way.
+  Modern Warfare Remastered rooms do too, but have no ban.
 - **Versions:** players on different engine builds cannot play together. The host's `/launch` stores the SHA-256 of
   `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now, as far
   as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play
