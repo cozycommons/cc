@@ -79,7 +79,7 @@ describe('Arcade profile', () => {
     fireEvent.click(screen.getByRole('tab', {name: /Halo: Combat Evolved/i}));
     expect(stats()).toEqual({Matches: '2', Won: '1', Lost: '1', 'Best score': '25'});
     const rest = within(screen.getByText(/^Not played yet/));
-    expect(rest.getAllByRole('link').map(link => link.textContent)).toEqual(['Black Ops Multiplayer', 'Modern Warfare 3', 'Star Wars: Battlefront', 'Tetris Friends']);
+    expect(rest.getAllByRole('link').map(link => link.textContent)).toEqual(['Black Ops Multiplayer', 'Star Wars: Battlefront', 'Tetris Friends']);
   });
 
   it('changes the arcade name, keeps the real name beside it, and says when a name is taken', async () => {

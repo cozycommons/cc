@@ -247,6 +247,7 @@ function buildStandardCard(game, saved, recent) {
     to: gameLink(game.game),
     rank,
     played,
+    hiddenWhenUnplayed: game.id === 'mw2',
     matches: game.matches || 0,
     won: wltWins,
     lost: wltLosses,
@@ -492,6 +493,7 @@ function activityLevel(n) {
 }
 
 export function buildActivityRhythm(player, lines = [], now = Date.now()) {
+  if (player?.is_me === false) return null;
   const server = player?.activity;
   if (server && Array.isArray(server.days) && server.days.length > 0) {
     return {
@@ -585,7 +587,9 @@ export function resolveMedalProgress(player) {
 
 export function computeCareer(player, playedCards = [], clientRanks = {}) {
   const server = player?.career || null;
-  const totalGames = server?.games_total ?? server?.total_games ?? ((player?.games?.length || 0) + 1);
+  const mw2Played = playedCards.some(card => card.id === 'mw2');
+  const visibleGamesCount = (player?.games || []).filter(g => g.id !== 'mw2' || mw2Played).length + 1;
+  const totalGames = server?.games_total ?? server?.total_games ?? visibleGamesCount;
   const gamesPlayed = server?.games_played ?? playedCards.length;
 
   let combinedLevel = 0;

@@ -231,6 +231,20 @@ describe('profileData helpers', () => {
     const lines = buildMatchLines(richPlayer);
     expect(lines).toHaveLength(3);
     expect(buildFormPips(lines).map(pip => pip.label)).toEqual(['R14', 'M', 'W']);
+
+    // Unplayed MW3 is hidden from unplayed tray and excluded from totalGames (5 instead of 6)
+    const withoutMw3 = {
+      ...richPlayer,
+      games: richPlayer.games.map(g => (g.id === 'mw2' ? {...g, matches: 0, won: 0, lost: 0, kills: null, deaths: null, seconds: 0} : g)),
+    };
+    const noMw3Cards = buildGameCards(withoutMw3);
+    const mw3Card = noMw3Cards.find(c => c.id === 'mw2');
+    expect(mw3Card.played).toBe(false);
+    expect(mw3Card.hiddenWhenUnplayed).toBe(true);
+    expect(computeCareer(withoutMw3, noMw3Cards.filter(c => c.played)).totalGames).toBe(5);
+
+    // Peer profiles never synthesize a day-by-day activity calendar
+    expect(buildActivityRhythm({...richPlayer, is_me: false}, lines)).toBeNull();
   });
 });
 

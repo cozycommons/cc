@@ -32,6 +32,8 @@ export function CardStudioDrawer({
   const previewGameId = cardDraft.showcase || played[0]?.id || '';
   const previewCard = played.find(c => c.id === previewGameId) || played[0] || null;
   const previewAvatar = cardDraft.avatar || player?.avatar || '';
+  const showMw2Option = played.some(c => c.id === 'mw2') || cardDraft.showcase === 'mw2';
+  const showcaseOptions = showMw2Option ? SHOWCASE_OPTIONS : SHOWCASE_OPTIONS.filter(o => o.id !== 'mw2');
 
   async function copySummary() {
     const bits = [
@@ -99,7 +101,7 @@ export function CardStudioDrawer({
             value={cardDraft.showcase}
             onChange={event => onChange({showcase: event.target.value})}
           >
-            {SHOWCASE_OPTIONS.map(option => <option key={option.id || 'auto'} value={option.id}>{option.label}</option>)}
+            {showcaseOptions.map(option => <option key={option.id || 'auto'} value={option.id}>{option.label}</option>)}
           </select>
         </div>
       </div>

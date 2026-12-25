@@ -64,15 +64,15 @@ function ProfileView({
   const derived = useMemo(() => {
     const cards = buildGameCards(player, activeRanks);
     const played = cards.filter(card => card.played);
-    const unplayed = cards.filter(card => !card.played);
+    const unplayed = cards.filter(card => !card.played && !card.hiddenWhenUnplayed);
     const showcaseId = player?.card?.showcase ?? player?.card?.showcase_game ?? '';
     const spotlight = pickSpotlight(played, showcaseId);
     const career = computeCareer(player, played, activeRanks);
     const lines = buildMatchLines(player);
     const formPips = buildFormPips(lines, 10);
-    const rhythm = buildActivityRhythm(player, lines, now);
+    const rhythm = isMe ? buildActivityRhythm(player, lines, now) : null;
     return {played, unplayed, spotlight, career, lines, formPips, rhythm};
-  }, [player, activeRanks, now]);
+  }, [player, activeRanks, isMe, now]);
 
   const {played, unplayed, spotlight, career, lines, formPips, rhythm} = derived;
   const hasHandhelds = (player?.handhelds?.games?.length || 0) > 0;

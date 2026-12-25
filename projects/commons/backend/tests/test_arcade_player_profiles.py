@@ -285,6 +285,81 @@ class _FakeClient:
             return _FakeRpcCall(self.totals_map.get(params["p_user_id"], []))
         if name == "arcade_match_bests":
             return _FakeRpcCall(self.bests_map.get((params["p_user_id"], params["p_game"]), []))
+        if name == "arcade_player_directory":
+            from arcade import matches as m
+            out = []
+            match_by_uid: dict[str, list[dict]] = {}
+            for row in self.tables["arcade_match_results"]:
+                uid = str(row.get("user_id") or "")
+                if uid:
+                    match_by_uid.setdefault(uid, []).append(row)
+            standings_by_uid: dict[str, list[dict]] = {}
+            for row in self.tables["arcade_standings"]:
+                uid = str(row.get("user_id") or "")
+                if uid and (
+                    (row.get("runs_recorded") or 0) > 0
+                    or row.get("best_time_ms") is not None
+                    or row.get("best_score") is not None
+                    or row.get("rank") is not None
+                ):
+                    standings_by_uid.setdefault(uid, []).append(row)
+            runs_by_uid: dict[str, int] = {}
+            for row in self.tables["arcade_runs"]:
+                uid = str(row.get("user_id") or "")
+                if uid and row.get("has_record"):
+                    runs_by_uid[uid] = runs_by_uid.get(uid, 0) + 1
+            active_uids = set(match_by_uid) | set(standings_by_uid) | set(runs_by_uid)
+            for uid in sorted(active_uids):
+                cp = next((r for r in self.tables["commons_profiles"] if r["user_id"] == uid), {})
+                ap = next((r for r in self.tables["arcade_profiles"] if r["user_id"] == uid), {})
+                ap_settings = ap.get("settings") if isinstance(ap.get("settings"), dict) else {}
+                nickname = str(ap.get("nickname") or "").strip()
+                real_name = cp.get("display_name")
+                username = cp.get("username")
+                handle = nickname or username or ""
+                display = nickname or real_name or handle or "Player"
+                um = match_by_uid.get(uid, [])
+                us = standings_by_uid.get(uid, [])
+                ur = runs_by_uid.get(uid, 0)
+                titles: set[str] = set()
+                wins = 0
+                kills = 0
+                for r in um:
+                    g, mode = r.get("game"), r.get("mode")
+                    if g == "bo1" and mode in m.ZOMBIES:
+                        titles.add("bo1-zm")
+                    elif g in m.GAMES:
+                        titles.add(g)
+                    if r.get("result") == "won":
+                        wins += 1
+                    if isinstance(r.get("kills"), int):
+                        kills += r["kills"]
+                if us or ur > 0:
+                    titles.add("rstris")
+                tetris_runs = sum(int(s.get("runs_recorded") or 0) for s in us)
+                sprint_vals = [s["best_time_ms"] for s in us if s.get("game") == "sprint" and (s.get("best_time_ms") or 0) > 0]
+                battle_vals = [s["rank"] for s in us if s.get("game") == "battle" and (s.get("rank") or 0) > 0]
+                mc_raw = str(ap_settings.get("minecraft_username") or "")
+                mc_name = mc_raw if player_profiles.MC_USERNAME_RE.fullmatch(mc_raw) else None
+                out.append({
+                    "user_id": uid,
+                    "handle": handle,
+                    "username": username,
+                    "name": display,
+                    "nickname": nickname,
+                    "real_name": real_name,
+                    "avatar": ap.get("avatar"),
+                    "card_raw": ap_settings.get("profile") if isinstance(ap_settings.get("profile"), dict) else {},
+                    "minecraft_username": mc_name,
+                    "games_played": len(titles),
+                    "mw2_played": "mw2" in titles,
+                    "total_matches": len(um) + max(tetris_runs, ur),
+                    "total_wins": wins,
+                    "total_kills": kills,
+                    "sprint_best_ms": min(sprint_vals) if sprint_vals else None,
+                    "battle_rank": max(battle_vals) if battle_vals else None,
+                })
+            return _FakeRpcCall(out)
         raise AssertionError(f"Unexpected RPC: {name}")
 
 
@@ -745,11 +820,11 @@ def test_players_directory_handle_resolution_peer_vs_me_and_readonly(monkeypatch
     # Switch signed-in viewer to Bob
     env.active["user"] = SimpleNamespace(id="bob")
 
-    # Directory: viewer (Bob) first, then Alice (more games played), then Carol
+    # Directory: ONLY active players (Carol has 0 matches & 0 Tetris runs so she is omitted!)
     dir_resp = env.api.get("/arcade/players")
     assert dir_resp.status_code == 200
     players = dir_resp.json()["players"]
-    assert [p["username"] for p in players] == ["bob_b", "alice_dev", "carol_n"]
+    assert [p["username"] for p in players] == ["bob_b", "alice_dev"]
     assert players[0]["is_me"] is True
     assert players[1]["is_me"] is False
     for p in players:
@@ -767,28 +842,97 @@ def test_players_directory_handle_resolution_peer_vs_me_and_readonly(monkeypatch
             "wins": 2, "losses": 5, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00",
         }
         assert set(pbody["vs_me"]) == {"tetris_h2h", "summary", "career", "metrics"}
-        # Peer handheld view never leaks owner-only keys
-        for item in pbody["handhelds"]["games"]:
-            for forbidden in ("id", "uploaded", "playable", "rom_sha256", "rom_blob", "blob", "trainer_id", "file_name"):
-                assert forbidden not in item
+        # Peer privacy: handhelds, activity, handheld-trainer medal, linked_at, and room are omitted
+        assert "handhelds" not in pbody
+        assert "activity" not in pbody
+        assert "linked_at" not in pbody["worlds"]["minecraft"]
+        assert all(m["id"] != "handheld-trainer" for m in pbody["medals"])
+        assert all(m["id"] != "handheld-trainer" for m in pbody["medal_progress"])
 
-    # Viewing Carol (who has no arcade_profiles row) must NOT insert one
+    # Viewing inactive Carol (0 matches, 0 Tetris runs) returns 404 and never inserts an arcade_profiles row
     carol_resp = env.api.get("/arcade/players/carol_n")
-    assert carol_resp.status_code == 200
-    carol_body = carol_resp.json()
-    assert carol_body["medals"] == []
-    assert len(carol_body["medal_progress"]) == 16
-    assert all(not item["earned"] and item["tier"] is None for item in carol_body["medal_progress"])
-    assert carol_body["vs_me"]["tetris_h2h"] is None
-    assert carol_body["vs_me"]["summary"] == {"shared_games": 0, "my_leads": 0, "their_leads": 0, "ties": 0}
-    assert carol_body["vs_me"]["metrics"] == []
+    assert carol_resp.status_code == 404
     assert all(r["user_id"] != "carol" for r in env.db.tables["arcade_profiles"])
+
+    # Carol viewing HER OWN profile (via /player or /players/carol_n) still succeeds with 200!
+    env.active["user"] = SimpleNamespace(id="carol")
+    carol_self = env.api.get("/arcade/players/carol_n")
+    assert carol_self.status_code == 200
+    assert carol_self.json()["is_me"] is True
+    assert carol_self.json()["career"]["games_total"] == 5
 
     # Unknown handle returns 404
     assert env.api.get("/arcade/players/does_not_exist").status_code == 404
 
 
-def test_passport_degrades_gracefully_when_web_profiles_or_vault_fail(monkeypatch):
+def test_peer_exact_key_set_privacy_contract(monkeypatch):
+    """Exact-key-set guard so no private field can accidentally slip into peer responses."""
+    env = _build_rich_env(monkeypatch)
+    # Give Alice a recent match with a private room code to ensure room stays stripped on peer views
+    env.db.tables["arcade_match_results"][0]["room"] = "private-room-99"
+    env.active["user"] = SimpleNamespace(id="bob")
+
+    resp = env.api.get("/arcade/players/alice_dev")
+    assert resp.status_code == 200
+    peer = resp.json()
+
+    # Exact top-level keys allowed on peer passport (no handhelds, no activity, no user_id/email/etc.)
+    assert set(peer.keys()) == {
+        "name",
+        "nickname",
+        "real_name",
+        "username",
+        "is_me",
+        "avatar",
+        "character_url",
+        "card",
+        "career",
+        "games",
+        "recent",
+        "tetris",
+        "worlds",
+        "medals",
+        "medal_progress",
+        "vs_me",
+        "unavailable",
+    }
+    assert set(peer["card"].keys()) == {"bio", "banner", "showcase"}
+    assert set(peer["career"].keys()) == {
+        "arcade_level", "total_matches", "total_wins", "total_kills",
+        "total_deaths", "total_seconds", "games_played", "games_total",
+    }
+    assert set(peer["worlds"].keys()) == {"minecraft", "has_character_service"}
+    assert set(peer["worlds"]["minecraft"].keys()) == {"linked", "username", "verified"}
+    assert set(peer["tetris"].keys()) == {"standings", "runs", "ranks", "rivals", "totals"}
+    assert peer["unavailable"] == []
+
+    # No handhelds, no activity, no room codes, no trainer/ROM strings anywhere in peer response
+    assert "handhelds" not in peer
+    assert "activity" not in peer
+    assert peer["recent"]
+    for item in peer["recent"]:
+        assert "room" not in item
+    assert all(m["id"] != "handheld-trainer" for m in peer["medals"])
+    assert all(m["id"] != "handheld-trainer" for m in peer["medal_progress"])
+    serialized = json.dumps(peer)
+    assert "Pokemon Emerald" not in serialized
+    assert "MAY" not in serialized
+    assert "private-room-99" not in serialized
+    assert "1700001234" not in serialized
+
+    # Exact key set on GET /arcade/players directory items
+    dir_resp = env.api.get("/arcade/players")
+    assert dir_resp.status_code == 200
+    for entry in dir_resp.json()["players"]:
+        assert set(entry.keys()) == {
+            "handle", "username", "name", "nickname", "real_name", "avatar",
+            "character_url", "card", "games_played", "games_total",
+            "total_matches", "total_wins", "total_kills",
+            "minecraft_username", "sprint_best_ms", "battle_rank", "is_me",
+        }
+
+
+def test_passport_degrades_optional_reads_with_unavailable_and_logs(monkeypatch, caplog):
     env = _build_rich_env(monkeypatch)
 
     class _BrokenStore:
@@ -800,18 +944,64 @@ def test_passport_degrades_gracefully_when_web_profiles_or_vault_fail(monkeypatc
 
         client = object()
 
-    passport = player_profiles.build_player_passport(
-        Store(env.db),
-        _BrokenStore(),
-        _BrokenStore(),
-        "alice",
-        viewer_user_id="alice",
-    )
+    with caplog.at_level("WARNING", logger=player_profiles.logger.name):
+        passport = player_profiles.build_player_passport(
+            Store(env.db),
+            _BrokenStore(),
+            _BrokenStore(),
+            "alice",
+            viewer_user_id="alice",
+        )
     games = {g["id"]: g for g in passport["games"]}
     assert games["bo1"]["combat_record"] is None
     assert games["bo1"]["rank"] is None
     assert games["mw2"]["combat_record"] is None
-    assert passport["handhelds"] == {"total_play_ms": 0, "games": []}
+    assert "handhelds" not in passport
+    assert set(passport["unavailable"]) >= {"bo1_progress", "mw3_progress", "handhelds"}
+    assert all(m["id"] != "handheld-trainer" for m in passport["medal_progress"])
+    assert any("handhelds" in rec.message for rec in caplog.records)
+    assert any("bo1_progress" in rec.message for rec in caplog.records)
+
+
+def test_main_reads_fail_instead_of_empty_profile_and_directory_never_caches_errors(monkeypatch):
+    env = _build_rich_env(monkeypatch)
+    state = Store(env.db)
+
+    # 1. Failing match_totals must propagate instead of returning zero matches
+    def _boom_totals(*_args, **_kwargs):
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(state, "match_totals", _boom_totals)
+    with pytest.raises(RuntimeError, match="db down"):
+        player_profiles.build_player_passport(state, env.web_profiles, None, "alice", viewer_user_id="alice")
+
+    # 2. Failing standings must propagate
+    state2 = Store(env.db)
+    monkeypatch.setattr(state2, "standings", lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("standings down")))
+    with pytest.raises(RuntimeError, match="standings down"):
+        player_profiles.build_player_passport(state2, env.web_profiles, None, "alice", viewer_user_id="alice")
+
+    # 3. Failing player_directory must propagate AND must NOT cache an empty list
+    calls = {"n": 0}
+    state3 = Store(env.db)
+    orig_dir = state3.player_directory
+
+    def _flaky_dir():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("directory down")
+        return orig_dir()
+
+    monkeypatch.setattr(state3, "player_directory", _flaky_dir)
+    player_profiles.invalidate_players_cache(state3)
+    with pytest.raises(RuntimeError, match="directory down"):
+        player_profiles.list_arcade_players(state3, "alice")
+
+    # Next call immediately succeeds (nothing was cached on failure)
+    recovered = player_profiles.list_arcade_players(state3, "alice")
+    assert calls["n"] == 2
+    assert len(recovered) == 2
+    assert recovered[0]["username"] == "alice_dev"
 
 
 # ---------------------------------------------------------------------------
@@ -984,6 +1174,9 @@ def test_arcade_name_key_symbols_and_stale_settings_nickname_ignored():
         "legacy_launch_name": None,
         "settings": {**DEFAULTS, "nickname": "StaleOldNick"},
     })
+    db.tables["arcade_match_results"].append({
+        "id": "m1", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "result": "won", "kills": 10,
+    })
     players = player_profiles.list_arcade_players(Store(db), "alice")
     assert len(players) == 1
     assert players[0]["nickname"] == ""
@@ -1139,13 +1332,16 @@ def test_nds_browser_played_handhelds_sorting_filtering_and_owner_vs_peer_keys()
     assert mf["save_source"] == "device"
     assert mf["id"] == 3 and mf["uploaded"] is False and mf["playable"] is False
 
-    peer = player_profiles.build_player_passport(Store(db), None, vault, "alice", viewer_user_id="bob")["handhelds"]
-    assert len(peer["games"]) == 2
-    for item in peer["games"]:
-        assert set(item) == {
-            "name", "platform", "platform_slug", "play_ms", "last_played_at",
-            "saved_at", "save_source", "trainer", "save_play_seconds", "save_count",
-        }
+    # Add a saved match so Alice is an active peer; peer view MUST omit handhelds entirely
+    db.totals_map["alice"] = [
+        {"game": "halo-ce", "mode": "slayer", "matches": 1, "won": 1, "lost": 0, "drawn": 0,
+         "kills": 10, "deaths": 2, "seconds": 300, "best_score": 10, "best_kills": 10,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    peer = player_profiles.build_player_passport(Store(db), None, vault, "alice", viewer_user_id="bob")
+    assert "handhelds" not in peer
+    assert all(m["id"] != "handheld-trainer" for m in peer["medals"])
+    assert all(m["id"] != "handheld-trainer" for m in peer["medal_progress"])
 
 
 def test_battlefront_18_mission_story_and_halo_10_mission_campaign_no_truncation():
@@ -1268,7 +1464,10 @@ def test_medal_progress_partial_and_tier_progression():
     ]
     passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
     by_id = {item["id"]: item for item in passport["medal_progress"]}
-    assert len(by_id) == 16
+    # 15 active medals when MW3 is unplayed (MW3 Arsenal hidden until played)
+    assert len(by_id) == 15
+    assert "mw3-arsenal" not in by_id
+    assert passport["career"]["games_total"] == 5
     for item in by_id.values():
         assert set(item) == {
             "id", "label", "game", "earned", "tier", "next_tier",
@@ -1471,16 +1670,17 @@ def test_passport_query_gating_and_resolve_fast_path():
     assert db.queries[0][0] == "commons_profiles"
 
 
-def test_list_arcade_players_pagination_over_1000_rows_and_cache_invalidation():
+def test_list_arcade_players_uses_database_rpc_and_cache_invalidation():
     db = _FakeClient()
     db.tables["commons_profiles"] = [
         {"user_id": "alice", "display_name": "Alice", "username": "alice_dev"},
+        {"user_id": "bob", "display_name": "Bob", "username": "bob_inactive"},
     ]
     db.tables["arcade_profiles"] = [
         {"user_id": "alice", "nickname": "Ada", "avatar": "1.gif", "legacy_settings": None, "legacy_launch_name": None,
          "settings": {**DEFAULTS, "nickname": "Ada"}},
     ]
-    # 1,250 match rows -> requires 2 pages of 1,000!
+    # 1,250 match rows aggregated inside arcade_player_directory RPC (0 raw match table queries in Python!)
     db.tables["arcade_match_results"] = [
         {"id": f"m{i:04d}", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "result": "won", "kills": 1}
         for i in range(1250)
@@ -1488,25 +1688,27 @@ def test_list_arcade_players_pagination_over_1000_rows_and_cache_invalidation():
 
     state = Store(db)
     first = player_profiles.list_arcade_players(state, "alice")
+    assert [p["username"] for p in first] == ["alice_dev"]
     assert first[0]["total_matches"] == 1250
     assert first[0]["total_wins"] == 1250
     assert first[0]["total_kills"] == 1250
+    assert first[0]["games_total"] == 5
 
-    match_queries = [q for q in db.queries if q[0] == "arcade_match_results"]
-    assert len(match_queries) == 2
+    assert [name for name, _ in db.rpc_calls] == ["arcade_player_directory"]
+    assert all(q[0] != "arcade_match_results" for q in db.queries)
 
-    # Second call hits 30s cache (0 new queries!)
-    db.queries.clear()
+    # Second call hits 30s cache (0 new RPCs!)
+    db.rpc_calls.clear()
     second = player_profiles.list_arcade_players(Store(db), "alice")
     assert second[0]["total_matches"] == 1250
-    assert db.queries == []
+    assert db.rpc_calls == []
 
     # Updating profile card invalidates cache immediately
     player_profiles.update_profile_card(state, "alice", player_profiles.ProfileCardUpdate(bio="Updated bio"))
-    db.queries.clear()
+    db.rpc_calls.clear()
     third = player_profiles.list_arcade_players(Store(db), "alice")
     assert third[0]["card"]["bio"] == "Updated bio"
-    assert any(q[0] == "arcade_profiles" for q in db.queries)
+    assert [name for name, _ in db.rpc_calls] == ["arcade_player_directory"]
 
 
 def test_parsed_progress_cache_by_rev_and_store_isolation():

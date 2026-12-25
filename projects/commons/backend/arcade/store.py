@@ -325,6 +325,10 @@ class Store:
     def rivals(self, user_id: str, limit: int) -> list[dict]:
         return self.client.rpc("arcade_rivals", {"p_user_id": user_id, "p_limit": limit}).execute().data
 
+    def player_directory(self) -> list[dict]:
+        """Active Arcade players (with at least one saved match or Tetris run), aggregated in Postgres."""
+        return self.client.rpc("arcade_player_directory", {}).execute().data or []
+
     def standings(self, user_id: str) -> dict[str, dict]:
         rows = (self.client.table("arcade_standings")
                 .select("game,runs_recorded,best_time_ms,best_score,best_level,rank,half_stars")

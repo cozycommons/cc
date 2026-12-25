@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from commons_account.routes import bearer, current_user
 from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms
 from .player_profiles import (
+    PlayerInactive,
     ProfileCardUpdate,
     build_player_passport,
     invalidate_players_cache,
@@ -408,13 +409,16 @@ def get_player_by_handle(
     target_id = resolve_player_handle(state, handle)
     if target_id is None:
         raise HTTPException(404, "Arcade player not found")
-    passport = build_player_passport(
-        state,
-        web_profile_store(request),
-        save_vault_store(request),
-        target_id,
-        viewer_user_id=str(user.id),
-    )
+    try:
+        passport = build_player_passport(
+            state,
+            web_profile_store(request),
+            save_vault_store(request),
+            target_id,
+            viewer_user_id=str(user.id),
+        )
+    except PlayerInactive:
+        raise HTTPException(404, "Arcade player not found") from None
     return JSONResponse(passport, headers=HEADERS)
 
 

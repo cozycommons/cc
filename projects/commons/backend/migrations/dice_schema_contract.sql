@@ -438,3 +438,6 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0119: Browser play: Nintendo DS games, and vault saves pushed with the save they were played on from.
 -- arcade_readiness() above now attests the new save columns, the platforms, the save sources and the account check's grants.
+
+-- 0120: Active Arcade player directory aggregated in Postgres.
+-- arcade_readiness() above now attests arcade_player_directory() and its service_role-only execute grant.

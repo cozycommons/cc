@@ -68,7 +68,7 @@ const PLAYER = {
   name: 'Soggy Noodle', nickname: 'Soggy Noodle', real_name: 'Ann Example', username: 'ann', is_me: true,
   avatar: '1.gif', character_url: null,
   card: {bio: 'Late-night Kino runs and 40L Sprint.', banner: 'starfall', showcase: 'bo1-zm'},
-  career: {arcade_level: 15, total_matches: 17, total_wins: 8, total_kills: 1320, total_deaths: 55, total_seconds: 12600, games_played: 4, games_total: 6},
+  career: {arcade_level: 15, total_matches: 17, total_wins: 8, total_kills: 1320, total_deaths: 55, total_seconds: 12600, games_played: 4, games_total: 5},
   games: [
     played('bo1-zm', 'bo1', 'Black Ops Zombies', {
       matches: 3, kills: 1204, deaths: 4, seconds: 3600, best_kills: 611,
@@ -147,6 +147,7 @@ const PEER_PLAYER = {
   ...PLAYER,
   name: 'Bo', nickname: 'Bo', real_name: 'Bo Example', username: 'bo', is_me: false,
   card: {bio: 'Battlefront and Tetris Battle.', banner: 'covenant-cyan', showcase: 'openbf'},
+  career: {...PLAYER.career, games_played: 5, games_total: 5},
   games: [
     ...PLAYER.games.slice(0, 4),
     played('openbf', 'openbf', 'Star Wars: Battlefront', {
@@ -157,12 +158,12 @@ const PEER_PLAYER = {
       last_played_at: day(1), rank: {xp: 800, level: 3, prestige: 0, fraction: 0.3, left: 700},
     }),
   ],
-  handhelds: {
-    total_play_ms: 7_500_000,
-    games: [
-      {name: 'Homebrew Quest', platform: 'Game Boy Advance', platform_slug: 'gba', play_ms: 7_500_000, last_played_at: day(2), saved_at: day(2), save_source: 'device', trainer: 'Bo', save_play_seconds: 10800, save_count: 3},
-    ],
-  },
+  handhelds: undefined,
+  activity: undefined,
+  worlds: {minecraft: {linked: true, username: 'BoCraft', verified: true}, has_character_service: true},
+  medals: PLAYER.medals.filter(m => m.id !== 'handheld-trainer'),
+  medal_progress: PLAYER.medal_progress.filter(m => m.id !== 'handheld-trainer'),
+  unavailable: [],
   vs_me: {
     tetris_h2h: {wins: 4, losses: 2, draws: 0, last_played_at: day(2)},
     summary: {shared_games: 4, my_leads: 3, their_leads: 1, ties: 0},
