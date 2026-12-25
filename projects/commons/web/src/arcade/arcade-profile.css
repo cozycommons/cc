@@ -193,11 +193,6 @@
   color:#2b1702;font:900 12.5px/1.2 'Trebuchet MS',Arial,sans-serif;letter-spacing:.03em;
   text-transform:uppercase;box-shadow:0 3px 0 #8f5c06;font-variant-numeric:tabular-nums;
 }
-.arcade-portal a.profile-dress-cta{
-  display:inline-flex;align-items:center;min-height:28px;padding:0 6px;
-  color:#c8dff5;font:bold 12px/1.2 'Trebuchet MS',Arial,sans-serif;text-decoration:underline;
-}
-.arcade-portal a.profile-dress-cta:hover{color:#ffdd69}
 
 /* Identity + Actions + Unified Top Flex Plaques */
 .profile-card-main{display:grid;gap:14px;min-width:0}
@@ -935,6 +930,7 @@
   border:1px solid;border-color:var(--p-rule);border-radius:8px;background-color:var(--p-surface-soft);
   color:var(--p-muted);text-transform:none;letter-spacing:0;font-weight:normal;
 }
+.arcade .arcade-profile label.profile-log-search-wrap:focus-within{outline:3px solid #ffd447;outline-offset:2px}
 .arcade .arcade-profile input.profile-log-search{
   flex:1;width:100%;min-width:0;border:0;padding:0;background:transparent;color:var(--p-ink);
   font:13px/1.2 'Trebuchet MS',Arial,sans-serif;outline:none;box-shadow:none;

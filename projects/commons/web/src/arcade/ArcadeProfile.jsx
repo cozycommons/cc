@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import {AlertCircle, Moon, Sun} from 'lucide-react';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
@@ -175,8 +175,8 @@ export default function ArcadeProfile() {
   const pageTitle = userId && handle && player?.name ? player.name : 'Your arcade profile';
   usePageTitle(pageTitle);
 
-  // Clear all in-memory state and previous user's cache whenever the signed-in account changes or signs out.
-  useEffect(() => {
+  // Clear all in-memory state and previous user's cache whenever the signed-in account changes or signs out, before the next paint.
+  useLayoutEffect(() => {
     const prevUserId = prevUserIdRef.current;
     if (prevUserId === userId) return;
     prevUserIdRef.current = userId;

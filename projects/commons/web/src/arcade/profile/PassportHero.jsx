@@ -351,9 +351,6 @@ export function PassportHero({
         {career?.arcadeLevel > 0 && <span className="profile-level-stamp">
           Lv {career.arcadeLevel.toLocaleString('en-US')}
         </span>}
-        {!player.character_url && isMe && player?.worlds?.has_character_service && <Link className="profile-dress-cta" to="/arcade">
-          Dress character
-        </Link>}
       </div>
 
       <div className="profile-card-main">
