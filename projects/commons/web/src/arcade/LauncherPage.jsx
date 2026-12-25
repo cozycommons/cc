@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  House,
   Crosshair,
   ExternalLink,
   Lock,
@@ -150,9 +151,7 @@ export default function LauncherPage() {
   return (
     <main className="arcade" data-theme={theme} data-portal>
       <header className="arcade-bar">
-        <a className="arcade-home" href="/">
-          Cozy Commons
-        </a>
+        <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
         <h1>
           <Link to="/arcade">
             <PortalLogo />
@@ -168,12 +167,12 @@ export default function LauncherPage() {
           {theme === 'dark' ? (
             <>
               <Sun size={15} aria-hidden="true" />
-              Light
+              <span className="arcade-bar-label">Light</span>
             </>
           ) : (
             <>
               <Moon size={15} aria-hidden="true" />
-              Dark
+              <span className="arcade-bar-label">Dark</span>
             </>
           )}
         </button>

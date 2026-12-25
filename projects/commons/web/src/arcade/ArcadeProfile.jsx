@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Moon, Sun} from 'lucide-react';
+import {House, Moon, Sun} from 'lucide-react';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {useSupabase} from '../contexts/SupabaseContext';
@@ -186,10 +186,10 @@ export default function ArcadeProfile() {
 
   return <main className="arcade" data-theme={theme} data-portal>
     <header className="arcade-bar">
-      <a className="arcade-home" href="/">Cozy Commons</a>
+      <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
       <h1><Link to="/arcade"><PortalLogo /></Link></h1>
       <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'} onClick={toggleTheme}>
-        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
+        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" /><span className="arcade-bar-label">Light</span></> : <><Moon size={15} aria-hidden="true" /><span className="arcade-bar-label">Dark</span></>}
       </button>
       <ArcadeAccount />
     </header>

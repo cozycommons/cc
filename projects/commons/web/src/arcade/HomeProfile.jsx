@@ -49,6 +49,6 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
       {best.length > 0 ? <ul>{best.map(([game, value]) => <li key={game}>{game} <b>{value}</b></li>)}</ul>
         : <span>Levels, best scores and recent matches from every game</span>}
     </div>
-    <Link className="home-profile-link" to="/arcade/profile">View profile<ChevronRight size={16} aria-hidden="true" /></Link>
+    <Link className="home-profile-link" to="/arcade/profile"><span>View profile</span><ChevronRight size={16} aria-hidden="true" /></Link>
   </section>;
 }
