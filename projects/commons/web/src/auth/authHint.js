@@ -21,7 +21,7 @@ const waiting = new Set();
 
 export function noteAuthClientCreated() {
   clientCreated = true;
-  for (const check of [...waiting]) check();
+  for (const check of waiting) check();
 }
 
 // False only when this browser certainly has no session, so nothing needs Supabase yet.
