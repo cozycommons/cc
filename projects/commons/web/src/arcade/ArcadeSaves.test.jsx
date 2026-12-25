@@ -41,7 +41,7 @@ function open() {
     if (method !== 'GET') sent.push([method, path, body]);
     if (method === 'PUT' && dropped-- > 0) throw new TypeError('Load failed');
     if (path.endsWith('/arcade/sessions') && !refuse) return Response.json(
-      {kind: 'web_bundle', game: 'handheld', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
+      {kind: 'web_bundle', game: JSON.parse(body).game, launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
     if (path === '/devices') {
@@ -111,6 +111,23 @@ describe('Your saves', () => {
     expect(page).toBe('https://play.example.test/arcade/w/wl.tok/');
     expect(Object.fromEntries(new URLSearchParams(hash))).toEqual({profile: 'wp.tok', game: '7',
       fridge_api: '/arcade/w/wl.tok/arcade/handheld/fridge', vault_api: '/arcade/w/wl.tok/arcade/handheld/vault'});
+  });
+
+  it('opens Pokémon progress in its own game and never offers cartridge tools', async () => {
+    installed = [{id: 'pokemon-gen1', kind: 'web_bundle'}];
+    vault = {...vault, games: [vault.games[0], {...vault.games[0], name: 'Pokémon FireRed', platform: 'Cozy Arcade', player: 'pokemon-gen1', uploaded: false}]};
+    vault.games[0] = {...vault.games[0], id: 8};
+    const assign = vi.fn();
+    vi.stubGlobal('location', {...window.location, assign});
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Pokémon FireRed'}));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+    expect(screen.queryByRole('button', {name: 'Play Radical Red'})).toBeNull();
+    expect(sent).toEqual([['POST', 'https://api.example.test/arcade/sessions', '{"game":"pokemon-gen1"}']]);
+    const hash = new URLSearchParams(assign.mock.calls[0][0].split('#')[1]);
+    expect(hash.get('vault_api')).toBe('/arcade/w/wl.tok/arcade/pokemon-gen1/vault');
+    expect(hash.has('game')).toBe(false);
   });
 
   it('says so when the player cannot open', async () => {

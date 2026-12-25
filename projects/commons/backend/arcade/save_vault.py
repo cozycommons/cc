@@ -41,6 +41,7 @@ GAME_COLUMNS = "id,rom_sha256,file_name,platform,cartridge_code,head_save_id,hea
 SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held,created_at,content_sha256,file_sha256"
 MAX_DEVICES = 10
 MAX_GAMES = 500
+G1R = "g1r"
 MAX_ROMS = 10
 ROM_LINK_SECONDS = 60
 MAX_STATES_PER_GAME = 20
@@ -122,8 +123,25 @@ class SaveVault:
         return row["id"], row["user_id"]
 
     def games(self, user_id: str) -> list[dict]:
-        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id)
+        """The player's cartridge games."""
+        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).neq("platform", G1R)
                 .order("file_name").limit(MAX_GAMES).execute().data)
+
+    def pokemon(self, user_id: str) -> list[dict]:
+        """The slots of the Pokémon web game, which keeps saves in a format no emulator reads."""
+        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).eq("platform", G1R)
+                .order("file_name").execute().data)
+
+    def add_pokemon(self, user_id: str, slots: dict[str, str]) -> list[dict]:
+        """`slots` maps each slot's hash to its file name."""
+        known = self.pokemon(user_id)
+        new = [{"user_id": user_id, "rom_sha256": sha, "file_name": name, "platform": G1R}
+               for sha, name in slots.items() if sha not in {game["rom_sha256"] for game in known}]
+        if not new:
+            return known
+        self.client.table("arcade_vault_games").upsert(
+            new, on_conflict="user_id,rom_sha256", ignore_duplicates=True).execute()
+        return self.pokemon(user_id)
 
     def add_games(self, user_id: str, roms: list[dict]) -> list[dict]:
         """Returns the player's games after adding any of these ROMs that are new."""
@@ -137,6 +155,13 @@ class SaveVault:
         return self.games(user_id)
 
     def game(self, user_id: str, game_id: int) -> dict:
+        """A cartridge game. Nothing that expects a battery save may reach a Pokémon slot."""
+        game = self.any_game(user_id, game_id)
+        if game["platform"] == G1R:
+            raise VaultMissing
+        return game
+
+    def any_game(self, user_id: str, game_id: int) -> dict:
         rows = (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).eq("id", game_id)
                 .limit(1).execute().data)
         if not rows:
