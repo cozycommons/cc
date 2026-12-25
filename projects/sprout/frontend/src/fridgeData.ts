@@ -1,5 +1,5 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
-import { labelForOfflineLibrary, readOfflineJson } from "./offline/offlinePack";
+import { labelForOfflineLibrary } from "./offline/registry";
 import type {
   CatalogCourse,
   CatalogLesson,
@@ -183,6 +183,14 @@ export async function getFridgeTicket(libraryId: string, forceRefresh = false): 
   }
 }
 
+async function readCachedOfflineJson<T>(label: string, path: string): Promise<T | null> {
+  if (typeof globalThis === "undefined" || !("caches" in globalThis) || !globalThis.caches) {
+    return null;
+  }
+  const { readOfflineJson } = await import("./offline/offlinePack");
+  return readOfflineJson<T>({ label, path });
+}
+
 export async function fetchFridgeJson<T>(
   libraryId: string,
   memberPath: string,
@@ -202,7 +210,7 @@ export async function fetchFridgeJson<T>(
   if (!options?.bypassOfflineCache) {
     const label = options?.label ?? labelForOfflineLibrary(libraryId);
     if (label) {
-      const cached = await readOfflineJson<T>({ label, path: normalizedPath });
+      const cached = await readCachedOfflineJson<T>(label, normalizedPath);
       if (cached !== null) {
         return { data: cached, baseUrl: peekFridgeTicket(libraryId)?.base_url ?? "" };
       }
@@ -304,7 +312,7 @@ export async function fetchOptionalFridgeJson(
   if (!options?.bypassOfflineCache && isSafeFridgeMemberPath(memberPath)) {
     const label = options?.label ?? labelForOfflineLibrary(libraryId);
     if (label) {
-      const cached = await readOfflineJson<unknown>({ label, path: memberPath.trim() });
+      const cached = await readCachedOfflineJson<unknown>(label, memberPath.trim());
       if (cached !== null) return cached;
     }
   }

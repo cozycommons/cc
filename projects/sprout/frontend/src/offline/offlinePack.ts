@@ -1,13 +1,23 @@
-import {
-  BitesManifest,
+import type {
+  FeedCard,
   FeedManifest,
-  WatchClipV3,
-  type FeedCard,
-  type LaneType,
-  type MediaRef,
+  LaneType,
+  MediaRef,
 } from "../../../src/contracts/watch.ts";
-import { LearningGraph } from "../../../src/contracts/graph.ts";
 import { isSafeFridgeMemberPath } from "../fridgeData";
+import {
+  clearOfflineLibraryRegistry,
+  isValidOfflineLabel,
+  labelForOfflineLibrary,
+  registerOfflineLibrary,
+} from "./registry";
+
+export {
+  clearOfflineLibraryRegistry,
+  isValidOfflineLabel,
+  labelForOfflineLibrary,
+  registerOfflineLibrary,
+};
 
 export const OFFLINE_CACHE_NAME = "sprout-offline-v1";
 export const OFFLINE_KEY_ORIGIN = "https://sprout.offline";
@@ -77,37 +87,9 @@ export interface OfflinePackEnv {
   now?: () => number;
 }
 
-const libraryLabels = new Map<string, string>();
 const listeners = new Set<() => void>();
 let fallbackIndex: OfflineIndex | null = null;
 let fallbackPlayed: string[] | null = null;
-
-function hasControlChar(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
-
-export function isValidOfflineLabel(label: unknown): label is string {
-  if (typeof label !== "string") return false;
-  const trimmed = label.trim();
-  if (
-    !trimmed ||
-    trimmed.length > 120 ||
-    trimmed.includes("/") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("?") ||
-    trimmed.includes("#") ||
-    trimmed.includes("..") ||
-    trimmed.includes("://") ||
-    hasControlChar(trimmed)
-  ) {
-    return false;
-  }
-  return true;
-}
 
 export function isValidOfflinePath(memberPath: unknown): memberPath is string {
   if (!isSafeFridgeMemberPath(memberPath)) return false;
@@ -146,19 +128,6 @@ export function isLogicalOfflineKey(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function registerOfflineLibrary(libraryId: string, label: string): void {
-  if (!libraryId || !isValidOfflineLabel(label)) return;
-  libraryLabels.set(libraryId, label.trim());
-}
-
-export function labelForOfflineLibrary(libraryId: string): string | undefined {
-  return libraryLabels.get(libraryId);
-}
-
-export function clearOfflineLibraryRegistry(): void {
-  libraryLabels.clear();
 }
 
 export function subscribeOfflinePack(listener: () => void): () => void {
@@ -675,6 +644,11 @@ export async function saveOfflineClips(options: SaveOfflineClipsOptions): Promis
   };
 
   emit("manifests", 0);
+
+  const [{ BitesManifest, FeedManifest, WatchClipV3 }, { LearningGraph }] = await Promise.all([
+    import("../../../src/contracts/watch.ts"),
+    import("../../../src/contracts/graph.ts"),
+  ]);
 
   // Cache feed.json, graph.json, bites.json keyed strictly by logical MediaRef.
   const manifestTasks: { path: string; optional: boolean; validate: (data: unknown) => boolean }[] = [

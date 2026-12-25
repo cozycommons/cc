@@ -19,7 +19,7 @@ import {
 import { userPrefsApi } from "./clients/userPrefs";
 import { recordStudiedLane, syncStudiedLanes } from "./bridge/prefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
-import { registerOfflineLibrary } from "./offline/offlinePack";
+import { registerOfflineLibrary } from "./offline/registry";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";

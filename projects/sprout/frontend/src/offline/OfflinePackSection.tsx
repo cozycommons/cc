@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Download, Plane, Trash2, X } from "lucide-react";
-import { FeedManifest, type LaneType } from "../../../src/contracts/watch.ts";
+import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { FridgeLibraryItem } from "../api";
 import { fetchFridgeJson, fetchOptionalFridgeJson } from "../fridgeData";
 import { feedCards } from "../watch/feed";
@@ -61,11 +61,14 @@ export function OfflinePackSection({ feedLibrary, lane, kidsOnly, earBand }: Off
     });
 
     try {
-      const { data } = await fetchFridgeJson<unknown>(feedLibrary.library_id, "feed.json", {
-        signal: controller.signal,
-        label: feedLibrary.label,
-        bypassOfflineCache: true,
-      });
+      const [{ data }, { FeedManifest }] = await Promise.all([
+        fetchFridgeJson<unknown>(feedLibrary.library_id, "feed.json", {
+          signal: controller.signal,
+          label: feedLibrary.label,
+          bypassOfflineCache: true,
+        }),
+        import("../../../src/contracts/watch.ts"),
+      ]);
       const parsed = FeedManifest.safeParse(data);
       if (!parsed.success) {
         throw new Error("Could not read the clip list.");
