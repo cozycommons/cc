@@ -208,6 +208,44 @@ describe('Arcade home', () => {
     const drawn = ['mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
     expect(new Set(drawn).size).toBe(2);
   });
+
+  it('focuses search on / hotkey, clears on Escape or inline clear, and keeps the single shelf filter row', () => {
+    open();
+    expect(screen.queryByRole('group', {name: 'Filter by category'})).toBeNull();
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, {key: '/'});
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, {target: {value: 'chess'}});
+    expect(screen.getByText('No games match “chess”.')).toBeTruthy();
+    fireEvent.keyDown(search, {key: 'Escape'});
+    expect(search.value).toBe('');
+
+    fireEvent.change(search, {target: {value: 'halo'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Clear search'}));
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('marks the latest game in Continue playing and supports arrow-key navigation across cards', () => {
+    rememberGame('armor-mayhem');
+    rememberGame('halo-ce');
+    open();
+    const continueRegion = within(screen.getByRole('region', {name: 'Continue playing'}));
+    expect(continueRegion.getByText('Last played')).toBeTruthy();
+
+    const playNowLinks = within(screen.getByRole('region', {name: 'Play now'}))
+      .getAllByRole('listitem')
+      .map(item => item.querySelector('.home-card-link'));
+    playNowLinks[0].focus();
+    fireEvent.keyDown(playNowLinks[0], {key: 'ArrowRight'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'End'});
+    expect(document.activeElement).toBe(playNowLinks.at(-1));
+    fireEvent.keyDown(playNowLinks.at(-1), {key: 'Home'});
+    expect(document.activeElement).toBe(playNowLinks[0]);
+  });
 });
 
 describe('recent games', () => {

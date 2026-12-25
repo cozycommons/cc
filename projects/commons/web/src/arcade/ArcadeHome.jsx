@@ -1,7 +1,9 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link, useSearchParams} from 'react-router-dom';
+import {Search, X} from 'lucide-react';
 import {Input} from '@/components/ui/input';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
+import {registerPageAgent} from '@/components/ui/agent';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import HomeProfile from './HomeProfile';
@@ -19,6 +21,24 @@ const ROOM_GAMES = [
 ];
 const MAX_ROOMS = 3;
 const MAX_CONTINUE = 2;
+
+function isEditableElement(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable);
+}
+
+function gridColumnCount(list, items) {
+  if (!items.length) return 1;
+  const firstRect = items[0].getBoundingClientRect();
+  if (firstRect.width === 0 && firstRect.height === 0) return Number(list.dataset.cols) || 4;
+  let count = 0;
+  for (const item of items) {
+    if (Math.abs(item.getBoundingClientRect().top - firstRect.top) < 8) count += 1;
+    else break;
+  }
+  return Math.max(1, count);
+}
 
 function useLiveRooms(request, signedIn) {
   const [rooms, setRooms] = useState([]);
@@ -77,7 +97,7 @@ function CardLink({card, className, children, label, opening, onLaunchExternal})
   return <Link className={className} aria-label={label} to={card.to} state={card.autoplay ? {play: true} : undefined}>{children}</Link>;
 }
 
-function ContinueCard({card, at, rank, ...launch}) {
+function ContinueCard({card, at, rank, latest, ...launch}) {
   return <li className="home-continue-card">
     <GameCover game={card.game} priority />
     <div>
@@ -86,7 +106,10 @@ function ContinueCard({card, at, rank, ...launch}) {
         <span>Level {rank.level}{rank.left > 0 && ` · ${rank.left.toLocaleString('en-US')} XP to ${rank.level + 1}`}</span>
         <progress aria-label="Progress to the next level" max={1} value={rank.fraction} />
       </>}
-      <span>{playedWhen(at)}</span>
+      <span className="home-continue-meta">
+        <span>{playedWhen(at)}</span>
+        {latest && <span className="home-last-played">Last played</span>}
+      </span>
     </div>
     <CardLink card={card.resume ? {...card, to: card.resume} : card} className="home-play" label={`Continue ${card.title}`} {...launch}>Continue</CardLink>
   </li>;
@@ -113,8 +136,24 @@ export default function ArcadeHome({
   const [text, setText] = useState('');
   const [recent] = useState(recentGames);
   const [ranks, setRanks] = useState({});
+  const searchInputRef = useRef(null);
   const signedIn = ready && !guest;
   const rooms = useLiveRooms(request, signedIn);
+
+  useEffect(() => registerPageAgent(), []);
+
+  useEffect(() => {
+    const onKeyDown = event => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isEditableElement(event.target)) return;
+      if (!searchInputRef.current) return;
+      event.preventDefault();
+      searchInputRef.current.focus();
+      searchInputRef.current.select?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const shelves = useMemo(() => homeShelves({
     games, covers, hub, showAll: Boolean(canSignIn && (guest || !ready)), services: externalServices,
   }), [games, covers, hub, canSignIn, guest, ready, externalServices]);
@@ -144,6 +183,38 @@ export default function ArcadeHome({
     }, {replace: true});
   }
 
+  const onSearchKeyDown = useCallback(event => {
+    if (event.key !== 'Escape') return;
+    if (text) {
+      event.preventDefault();
+      setText('');
+    } else {
+      event.currentTarget.blur();
+    }
+  }, [text]);
+
+  const onGridKeyDown = useCallback(event => {
+    const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'];
+    if (!keys.includes(event.key)) return;
+    if (!event.target?.matches?.('.home-card-link')) return;
+    const list = event.currentTarget;
+    const links = [...list.querySelectorAll('.home-card-link')];
+    const index = links.indexOf(event.target);
+    if (index < 0) return;
+    const cols = gridColumnCount(list, links);
+    let nextIndex = index;
+    if (event.key === 'ArrowRight') nextIndex = Math.min(links.length - 1, index + 1);
+    else if (event.key === 'ArrowLeft') nextIndex = Math.max(0, index - 1);
+    else if (event.key === 'ArrowDown') nextIndex = Math.min(links.length - 1, index + cols);
+    else if (event.key === 'ArrowUp') nextIndex = Math.max(0, index - cols);
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = links.length - 1;
+    if (nextIndex !== index) {
+      event.preventDefault();
+      links[nextIndex].focus();
+    }
+  }, []);
+
   return <div className="arcade-portal">
     <ArcadeSubNav active="all" />
     <div className="home">
@@ -153,12 +224,36 @@ export default function ArcadeHome({
       {resume.length > 0 && browsing && <section aria-labelledby="home-continue">
         <h2 id="home-continue">Continue playing</h2>
         <ul className="home-continue">
-          {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
+          {resume.map((entry, index) => <ContinueCard key={entry.id} card={entry.card} at={entry.at} latest={index === 0} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
         </ul>
       </section>}
       <LiveRooms rooms={rooms} coopRooms={coopRooms} games={games} />
       <div className="home-find">
-        <Input type="search" className="home-search" aria-label="Search games" placeholder="Search games" value={text} onChange={event => setText(event.target.value)} />
+        <div className="home-search-wrap">
+          <Search size={15} className="home-search-icon" aria-hidden="true" />
+          <Input
+            ref={searchInputRef}
+            type="search"
+            className="home-search"
+            aria-label="Search games"
+            placeholder="Search games"
+            value={text}
+            onChange={event => setText(event.target.value)}
+            onKeyDown={onSearchKeyDown}
+          />
+          {text ? (
+            <button
+              type="button"
+              className="home-search-clear"
+              aria-label="Clear search"
+              onClick={() => {setText(''); searchInputRef.current?.focus();}}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          ) : (
+            <kbd className="home-search-kbd" aria-hidden="true">/</kbd>
+          )}
+        </div>
         <SegmentedControl className="home-filters" aria-label="Show" value={filter} onValueChange={next => {if (next) show(next);}}>
           {FILTERS.filter(entry => entry.id === 'all' || shelves.some(shelf => shelf.id === entry.id))
             .map(entry => <SegmentedControlItem key={entry.id} value={entry.id}>{entry.label}</SegmentedControlItem>)}
@@ -167,7 +262,7 @@ export default function ArcadeHome({
       {shown.map((shelf, index) => <section key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
         <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
         <p className="home-note">{shelf.note}{shelf.id === 'pc' && <> <Link to="/arcade/launcher">Set up Cozy Launcher</Link></>}</p>
-        <ul className="home-grid">
+        <ul className="home-grid" data-cols={4} onKeyDown={onGridKeyDown}>
           {shelf.cards.map((card, place) => <HomeCard key={card.id} card={card} priority={index === 0 && place < 4} {...launch} />)}
         </ul>
       </section>)}

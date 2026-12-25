@@ -1,10 +1,11 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Moon, Sun} from 'lucide-react';
+import {Moon, Search, Sun, X} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Field, FieldLabel} from '@/components/ui/field';
 import {Input} from '@/components/ui/input';
+import {registerPageAgent} from '@/components/ui/agent';
 import {getUrl} from '../api';
 import {useSupabase} from '../contexts/SupabaseContext';
 import ArcadeSubNav from './ArcadeSubNav';
@@ -15,7 +16,6 @@ import {usePageTitle} from './codLobby.jsx';
 import {webBundleHash} from './playerOrigin.js';
 import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
-import {ago} from './RunHistory';
 import {useArcadeSession} from './useArcadeSession.js';
 import './arcade.css';
 import './arcade-profile.css';
@@ -29,8 +29,38 @@ const MAX_GAME_BYTES = 32 * 1024 * 1024;
 const MAX_GAMES = 10;
 const PART_BYTES = 2 * 1024 * 1024;
 const PART_TRIES = 4;
-const when = iso => ago(Date.parse(iso) / 1000, Date.now());
 const exact = iso => new Date(iso).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${(kb < 10 ? kb.toFixed(1) : Math.round(kb).toString()).replace(/\.0$/, '')} KB`;
+  }
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1).replace(/\.0$/, '')} MB`;
+}
+
+export function relativeWhen(iso, now = Date.now()) {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return '';
+  const elapsed = Math.max(0, (now - stamp) / 1000);
+  if (elapsed < 60) return 'Just now';
+  if (elapsed < 3600) return `${Math.floor(elapsed / 60)} min ago`;
+  if (elapsed < 86400) {
+    const hours = Math.floor(elapsed / 3600);
+    return hours === 1 ? '1 hour ago' : `${hours} hours ago`;
+  }
+  const days = Math.floor(elapsed / 86400);
+  if (days === 1) return 'Yesterday';
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) {
+    const weeks = Math.floor(days / 7);
+    return weeks === 1 ? '1 week ago' : `${weeks} weeks ago`;
+  }
+  return new Date(stamp).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: days >= 300 ? 'numeric' : undefined});
+}
 
 function played(milliseconds) {
   const minutes = Math.floor(milliseconds / 60000);
@@ -95,28 +125,57 @@ function about(save) {
   const {trainer, play_seconds: seconds, blank} = save.info;
   if (blank) return 'Empty save';
   return [trainer && `Trainer ${trainer}`, seconds != null && `${played(seconds * 1000)} played`,
-    {web: 'Uploaded here', play: 'Played in the browser'}[save.source]].filter(Boolean).join(', ') || `${Math.ceil(save.bytes / 1024)} KB`;
+    {web: 'Uploaded here', play: 'Played in the browser'}[save.source]].filter(Boolean).join(', ') || formatBytes(save.bytes);
 }
 
 function SaveRow({game, save, request, onChange}) {
+  const [confirming, setConfirming] = useState(null);
   const {busy, error, run} = useAction();
   const path = `/games/${game.id}/saves/${save.id}`;
-  const post = action => run(async () => {await request(`${path}/${action}`, {method: 'POST'}); await onChange();});
+  const post = action => run(async () => {
+    await request(`${path}/${action}`, {method: 'POST'});
+    setConfirming(null);
+    await onChange();
+  });
   const download = () => run(async () => {
     const url = URL.createObjectURL(await (await request(`${path}/file`)).blob());
     Object.assign(document.createElement('a'), {href: url, download: `${game.name}.sav`}).click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
   const time = exact(save.created_at);
+  const relative = relativeWhen(save.created_at);
+  const sizeLabel = formatBytes(save.bytes);
   return <li data-held={save.held || undefined}>
-    <span className="saves-when"><time dateTime={save.created_at}>{time}</time>
-      {save.current && <Badge>Current</Badge>}{save.held && <Badge>On hold</Badge>}</span>
-    <span className="saves-about">{about(save)}</span>
-    <span className="saves-actions">
-      {!save.current && <Button size="sm" variant="outline" disabled={busy} aria-label={`Use the save from ${time}`} onClick={() => post('use')}>Use this save</Button>}
-      {save.held && <Button size="sm" variant="outline" disabled={busy} aria-label={`Ignore the save from ${time}`} onClick={() => post('dismiss')}>Ignore</Button>}
-      <Button size="sm" variant="outline" disabled={busy} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
+    <span className="saves-when">
+      <time dateTime={save.created_at} title={time}>{relative}</time>
+      <span className="saves-exact">{time}</span>
+      {save.current && <Badge className="saves-badge-current">Current</Badge>}
+      {save.held && <Badge>On hold</Badge>}
     </span>
+    <span className="saves-about">{about(save)}</span>
+    {sizeLabel && <span className="saves-size">{sizeLabel}</span>}
+    {confirming ? (
+      <span className="saves-confirm" data-agent-confirm>
+        <span>{confirming === 'use' ? 'Replace your current save with this one?' : 'Ignore this held save?'}</span>
+        <Button
+          size="sm"
+          variant="outline"
+          className="saves-danger"
+          disabled={busy}
+          aria-label={confirming === 'use' ? `Confirm using the save from ${time}` : `Confirm ignoring the save from ${time}`}
+          onClick={() => post(confirming)}
+        >
+          {confirming === 'use' ? 'Switch to this save' : 'Ignore save'}
+        </Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => setConfirming(null)}>Cancel</Button>
+      </span>
+    ) : (
+      <span className="saves-actions">
+        {!save.current && <Button size="sm" variant="outline" disabled={busy} aria-label={`Use the save from ${time}`} onClick={() => setConfirming('use')}>Use this save</Button>}
+        {save.held && <Button size="sm" variant="outline" disabled={busy} aria-label={`Ignore the save from ${time}`} onClick={() => setConfirming('dismiss')}>Ignore</Button>}
+        <Button size="sm" variant="outline" disabled={busy} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
+      </span>
+    )}
     {error && <p role="alert">{error}</p>}
   </li>;
 }
@@ -170,10 +229,10 @@ function RemoveGame({game, request, reload}) {
   const [asking, setAsking] = useState(false);
   const {busy, error, run} = useAction();
   const remove = () => run(async () => {await request(`/games/${game.id}/rom`, {method: 'DELETE'}); await reload();});
-  return <div className="saves-actions" data-agent-confirm={asking || undefined}>
+  return <div className={asking ? 'saves-confirm' : 'saves-actions'} data-agent-confirm={asking || undefined}>
     {asking ? <>
       <span>Remove the game file from Cozy Commons? Your saves stay.</span>
-      <Button size="sm" variant="outline" disabled={busy} onClick={remove}>Remove game file</Button>
+      <Button size="sm" variant="outline" className="saves-danger" disabled={busy} onClick={remove}>Remove game file</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
     </> : <Button size="sm" variant="outline" aria-label={`Remove the game file for ${game.name}`} onClick={() => setAsking(true)}>Remove game file</Button>}
     {error && <p role="alert">{error}</p>}
@@ -232,11 +291,16 @@ function AddGame({count, canPlay, request, reload}) {
 function Game({game, play, request, reload}) {
   const [open, setOpen] = useState(false);
   const {busy, error, run} = useAction();
+  const savedLabel = game.saved_at ? `Saved ${relativeWhen(game.saved_at).toLowerCase()}` : 'No saves yet';
   return <li className="saves-game">
     <div>
       <h3>{game.name}</h3>
-      <p>{[game.platform, game.saved_at ? `Saved ${when(game.saved_at).toLowerCase()}` : 'No saves yet',
-        game.play_ms >= 60000 && `${played(game.play_ms)} on your devices`, !game.available && 'Game file removed'].filter(Boolean).join(' · ')}</p>
+      <div className="saves-meta-row">
+        {game.platform && <span>{game.platform}</span>}
+        <span title={game.saved_at ? exact(game.saved_at) : undefined}>{savedLabel}</span>
+        {game.play_ms >= 60000 && <span className="saves-tabular">{played(game.play_ms)} on your devices</span>}
+        {!game.available && <span>Game file removed</span>}
+      </div>
     </div>
     {game.held > 0 && <Badge>{game.held} on hold</Badge>}
     <span className="saves-actions">
@@ -263,10 +327,10 @@ function Device({device, request, reload}) {
   const {busy, error, run} = useAction();
   const remove = () => run(async () => {await request(`/devices/${device.id}`, {method: 'DELETE'}); await reload();});
   return <li>
-    <span><b>{device.label}</b> Added {exact(device.created_at)}. {device.last_used_at ? `Last used ${when(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
-    {asking ? <span className="saves-actions" data-agent-confirm>
+    <span><b>{device.label}</b> Added {exact(device.created_at)}. {device.last_used_at ? `Last used ${relativeWhen(device.last_used_at).toLowerCase()}` : 'Not used yet'}</span>
+    {asking ? <span className="saves-confirm" data-agent-confirm>
       <span>Stop {device.label} from syncing?</span>
-      <Button size="sm" variant="outline" disabled={busy} onClick={remove}>Remove {device.label}</Button>
+      <Button size="sm" variant="outline" className="saves-danger" disabled={busy} onClick={remove}>Remove {device.label}</Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
     </span> : <Button size="sm" variant="outline" aria-label={`Remove ${device.label}`} onClick={() => setAsking(true)}>Remove</Button>}
     {error && <p role="alert">{error}</p>}
@@ -309,14 +373,84 @@ function Devices({devices, request, reload}) {
 }
 
 function Saves({vault, play, request, reload}) {
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const searchRef = useRef(null);
+
+  const platforms = useMemo(
+    () => [...new Set(vault.games.map(game => game.platform).filter(Boolean))],
+    [vault.games],
+  );
+  const hasHeld = useMemo(() => vault.games.some(game => game.held > 0), [vault.games]);
+  const showPills = platforms.length > 1 || hasHeld;
+
+  const filteredGames = useMemo(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return vault.games.filter(game => {
+      if (filter === 'held' && !(game.held > 0)) return false;
+      if (filter !== 'all' && filter !== 'held' && game.platform !== filter) return false;
+      if (!terms.length) return true;
+      const haystack = `${game.name} ${game.platform || ''}`.toLowerCase();
+      return terms.every(term => haystack.includes(term));
+    });
+  }, [vault.games, query, filter]);
+
   return <>
     <section aria-labelledby="saves-games">
       <h2 id="saves-games">Your saves</h2>
       {!vault.fridge && <p role="alert">Cozy Fridge is not answering, so new games may be missing. Your saves are still here.</p>}
-      {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, play, request, reload}} />)}</ul>
-        : <div className="saves-empty">
-          <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
+      {vault.games.length > 0 && <div className="saves-toolbar">
+        <div className="saves-search-wrap">
+          <Search size={15} className="saves-search-icon" aria-hidden="true" />
+          <Input
+            ref={searchRef}
+            type="search"
+            aria-label="Filter saved games"
+            placeholder="Filter games"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && query) {
+                event.preventDefault();
+                setQuery('');
+              }
+            }}
+          />
+          {query && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="saves-clear"
+              aria-label="Clear game filter"
+              onClick={() => {setQuery(''); searchRef.current?.focus();}}
+            >
+              <X size={14} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+        {showPills && <div className="saves-filter-pills" role="group" aria-label="Filter saves by platform">
+          <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All</Button>
+          {platforms.map(platform => (
+            <Button key={platform} type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === platform} onClick={() => setFilter(platform)}>{platform}</Button>
+          ))}
+          {hasHeld && <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={filter === 'held'} onClick={() => setFilter('held')}>On hold</Button>}
         </div>}
+      </div>}
+      {vault.games.length > 0 ? (
+        filteredGames.length > 0 ? (
+          <ul className="saves-games">{filteredGames.map(game => <Game key={game.id} {...{game, play, request, reload}} />)}</ul>
+        ) : (
+          <div className="saves-empty">
+            <p role="status">No saved games match your filter.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => {setQuery(''); setFilter('all');}}>Clear filter</Button>
+          </div>
+        )
+      ) : (
+        <div className="saves-empty">
+          <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
+        </div>
+      )}
     </section>
     <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={Boolean(play)} {...{request, reload}} />
     <Devices devices={vault.devices} {...{request, reload}} />
@@ -334,6 +468,7 @@ export default function ArcadeSaves() {
   const {error, run} = useAction();
   const userId = session?.user?.id;
   usePageTitle('Your saves');
+  useEffect(() => registerPageAgent(), []);
 
   const reload = useCallback(async () => setVault(await (await request('')).json()), [request]);
   useEffect(() => {
