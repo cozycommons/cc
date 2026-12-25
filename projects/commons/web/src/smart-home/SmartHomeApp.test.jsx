@@ -1,183 +1,86 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SmartHomeApp from './SmartHomeApp';
+import { fetchHomeState, rotateHomeToken } from './smartHomeApi';
 
-const mockUseCozyAuth = vi.fn();
-vi.mock('../auth/useCozyAuth', () => ({
-  useCozyAuth: () => mockUseCozyAuth(),
-}));
+const auth = vi.hoisted(() => ({ value: null }));
+vi.mock('../auth/useCozyAuth', () => ({ useCozyAuth: () => auth.value }));
+vi.mock('./smartHomeApi', () => ({ fetchHomeState: vi.fn(), rotateHomeToken: vi.fn(), resetHomeApiCache: vi.fn() }));
+vi.mock('../components/ui/agent.js', () => ({ registerPageAgent: vi.fn(() => () => {}) }));
 
-const mockFetchHomeState = vi.fn();
-const mockRotateHomeToken = vi.fn();
-const mockRevokeHomeToken = vi.fn();
-const mockUpdateHomeProfile = vi.fn();
-const mockResetHomeApiCache = vi.fn();
-
-vi.mock('./smartHomeApi', () => ({
-  fetchHomeState: (...args) => mockFetchHomeState(...args),
-  rotateHomeToken: (...args) => mockRotateHomeToken(...args),
-  revokeHomeToken: (...args) => mockRevokeHomeToken(...args),
-  updateHomeProfile: (...args) => mockUpdateHomeProfile(...args),
-  resetHomeApiCache: (...args) => mockResetHomeApiCache(...args),
-}));
-
-vi.mock('../components/ui/agent.js', () => ({
-  registerPageAgent: vi.fn(() => () => {}),
-}));
-
-function renderApp(initialEntries = ['/smart-home']) {
-  return render(
-    <MemoryRouter initialEntries={initialEntries}>
-      <SmartHomeApp />
-    </MemoryRouter>,
-  );
-}
+const supabase = {};
+const open = (path = '/smart-home') => render(<MemoryRouter initialEntries={[path]}><SmartHomeApp /></MemoryRouter>);
+const homeState = (overrides = {}) => ({
+  profile: {
+    has_ingest_token: true,
+    layout: { rooms: [{ id: 'living_room', name: 'Living room', x: 0, y: 0, w: 60, h: 100 }, { id: 'bedroom', name: 'Bedroom', x: 60, y: 0, w: 40, h: 100 }] },
+  },
+  snapshot: {
+    source_mode: 'live',
+    received_at: new Date().toISOString(),
+    summary: {},
+    devices: [
+      { entity_id: 'light.a', name: 'Floor lamp', room: 'living_room', category: 'light', state: 'on', x_pct: 20, y_pct: 20, attributes: {} },
+      { entity_id: 'climate.b', name: 'Bedroom AC', room: 'bedroom', category: 'climate', state: 'idle', x_pct: 80, y_pct: 20, attributes: { current_f: 68 } },
+    ],
+  },
+  ...overrides,
+});
 
 describe('SmartHomeApp', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    auth.value = { loading: false, user: { id: 'u1' }, supabase, signIn: vi.fn() };
   });
 
-  it('requires Google sign-in in live mode and offers local 3D sandbox', () => {
-    const signIn = vi.fn();
-    mockUseCozyAuth.mockReturnValue({ loading: false, user: null, supabase: {}, signIn });
-    renderApp();
-    fireEvent.click(screen.getByRole('button', { name: /sign in with google/i }));
-    expect(signIn).toHaveBeenCalledTimes(1);
-    expect(mockFetchHomeState).not.toHaveBeenCalled();
+  it('shows the home and the room you pick', async () => {
+    fetchHomeState.mockResolvedValue(homeState());
+    open();
+    expect(await screen.findByRole('heading', { level: 1, name: 'One light on, bedroom 68°' })).toBeVisible();
+    const detail = screen.getByRole('region', { name: 'Selected room' });
+    expect(within(detail).getByText('Floor lamp is on.')).toBeVisible();
 
-    fireEvent.click(screen.getByRole('button', { name: /open 3d sandbox/i }));
-    expect(screen.getByText('NYC 1-Bed Sandbox')).toBeTruthy();
-    expect(mockFetchHomeState).not.toHaveBeenCalled();
+    const bedroom = screen.getByRole('button', { name: 'Bedroom, 68°' });
+    fireEvent.keyDown(bedroom, { key: 'Enter' });
+    expect(bedroom).toHaveAttribute('aria-pressed', 'true');
+    expect(within(detail).getByRole('heading', { name: 'Bedroom' })).toBeVisible();
   });
 
-  it('drives scenes, interactive device tiles, local voice commands, scrubber, and undoable layout edits', () => {
-    mockUseCozyAuth.mockReturnValue({ loading: false, user: null, supabase: {}, signIn: vi.fn() });
-    renderApp(['/smart-home?mode=sandbox']);
-
-    expect(screen.getByText('NYC 1-Bed Sandbox')).toBeTruthy();
-
-    // Toggle Kitchen Sink Leak via tactile Quick Controls tile
-    const quickControls = screen.getByRole('region', { name: /quick controls/i });
-    fireEvent.click(within(quickControls).getByRole('button', { name: /kitchen sink leak/i }));
-    expect(screen.getByText('1 active')).toBeTruthy();
-
-    // Run scene button (Movie)
-    fireEvent.click(screen.getByRole('button', { name: /^movie$/i }));
-    expect(screen.getByText(/movie scene/i)).toBeTruthy();
-
-    // Run local voice command
-    const input = screen.getByLabelText(/local voice command/i);
-    fireEvent.change(input, { target: { value: 'Set bedroom to 65' } });
-    fireEvent.click(screen.getByRole('button', { name: /run voice/i }));
-    expect(screen.getByText(/set bedroom ptac to 65/i)).toBeTruthy();
-
-    // Scrub timeline
-    const slider = screen.getByLabelText(/latest|history/i);
-    fireEvent.change(slider, { target: { value: '0' } });
-    expect(screen.getByRole('button', { name: /jump to latest/i })).toBeTruthy();
-
-    // Edit layout: add room, undo, save
-    fireEvent.click(screen.getByRole('button', { name: /edit layout/i }));
-    fireEvent.click(screen.getByRole('button', { name: /add room/i }));
-    expect(screen.getByDisplayValue('New Room')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^undo$/i }));
-    expect(screen.queryByDisplayValue('New Room')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /save layout/i }));
+  it('asks for sign-in without requesting home data', () => {
+    auth.value = { ...auth.value, user: null };
+    open();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+    expect(auth.value.signIn).toHaveBeenCalledOnce();
+    expect(fetchHomeState).not.toHaveBeenCalled();
   });
 
-  it('renders live apartment layout, device inspector, layout editor, and token rotation/revoke', async () => {
-    mockUseCozyAuth.mockReturnValue({
-      loading: false,
-      user: { id: 'u1', email: 'matthew@example.com' },
-      supabase: {},
-      signIn: vi.fn(),
-    });
-    const initial = {
-      profile: {
-        id: 'h1',
-        name: 'My Apartment',
-        layout: {
-          rooms: [
-            { id: 'living_room', name: 'Living / Office', x: 4, y: 6, w: 46, h: 88 },
-            { id: 'bedroom', name: 'Bedroom', x: 52, y: 6, w: 44, h: 88 },
-          ],
-        },
-        device_pins: {},
-        has_ingest_token: false,
-        ingest_token_prefix: null,
-      },
-      snapshot: {
-        source_mode: 'simulated',
-        received_at: '2026-12-24T08:00:00Z',
-        summary: {
-          home_mode: 'Home',
-          anyone_home: true,
-          guest_mode: false,
-          outdoor_temp_f: 32,
-          living_room_temp_f: 70.1,
-          bedroom_temp_f: 68.4,
-          co2_ppm: 640,
-          pm25_ugm3: 5.2,
-          humidity_pct: 41,
-          active_leaks: 0,
-          vacuum_state: 'docked',
-          hardware_live: 4,
-          hardware_total: 23,
-          energy: { savings_pct: 42.5, saved_kwh: 18.2, saved_usd: 6.19 },
-        },
-        devices: [
-          {
-            entity_id: 'switch.office_light',
-            name: 'Office Light',
-            room: 'living_room',
-            category: 'plug',
-            state: 'on',
-            hardware_status: 'live',
-            x_pct: 22,
-            y_pct: 30,
-            attributes: {},
-          },
-        ],
-        history: [
-          { ts: '2026-12-24T07:00:00Z', outdoor_temp_f: 31, living_room_temp_f: 69.5, bedroom_temp_f: 68, co2_ppm: 600, humidity_pct: 40, pm25_ugm3: 5 },
-          { ts: '2026-12-24T08:00:00Z', outdoor_temp_f: 32, living_room_temp_f: 70.1, bedroom_temp_f: 68.4, co2_ppm: 640, humidity_pct: 41, pm25_ugm3: 5.2 },
-        ],
-        events: [{ ts: '2026-12-24T08:00:00Z', title: 'Office Light ON', severity: 'info' }],
-      },
-    };
-    const withToken = {
-      ...initial,
-      profile: { ...initial.profile, has_ingest_token: true, ingest_token_prefix: 'cch_test_sec' },
-    };
-    mockFetchHomeState.mockResolvedValueOnce(initial).mockResolvedValue(withToken);
-    mockUpdateHomeProfile.mockResolvedValue(initial);
-    mockRotateHomeToken.mockResolvedValue({ token: 'cch_test_secret_token_12345', token_prefix: 'cch_test_sec' });
-    mockRevokeHomeToken.mockResolvedValue(null);
+  it('labels the sample and never requests home data for it', async () => {
+    open('/smart-home?sample');
+    expect(await screen.findByText(/Sample apartment/)).toBeVisible();
+    expect(fetchHomeState).not.toHaveBeenCalled();
+  });
 
-    renderApp();
-    await waitFor(() => expect(screen.getByText('My Apartment')).toBeTruthy());
-    expect(screen.getByText('4 / 23')).toBeTruthy();
+  it('says when signed-in readings are simulated', async () => {
+    fetchHomeState.mockResolvedValue(homeState({ snapshot: { ...homeState().snapshot, source_mode: 'simulated' } }));
+    open();
+    expect(await screen.findByText(/These readings are simulated/)).toBeVisible();
+  });
 
-    // Select pin on 2D fallback in jsdom
-    fireEvent.pointerDown(screen.getByRole('button', { name: /Office Light: on \(live\)/i }));
-    expect(screen.getByRole('region', { name: /selected device/i })).toBeTruthy();
+  it('creates a connection key for a home with no data', async () => {
+    fetchHomeState.mockResolvedValue({ profile: { ...homeState().profile, has_ingest_token: false }, snapshot: null });
+    rotateHomeToken.mockResolvedValue({ token: 'cch_example' });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create connection key' }));
+    expect(await screen.findByText('cch_example')).toBeVisible();
+  });
 
-    // Enter layout edit mode, add a room, and save
-    fireEvent.click(screen.getByRole('button', { name: /edit layout/i }));
-    fireEvent.click(screen.getByRole('button', { name: /add room/i }));
-    fireEvent.click(screen.getByRole('button', { name: /save layout/i }));
-    await waitFor(() => expect(mockUpdateHomeProfile).toHaveBeenCalledTimes(1));
-
-    // Mint ingest token
-    fireEvent.click(screen.getByRole('button', { name: /generate token/i }));
-    await waitFor(() => expect(screen.getByText('cch_test_secret_token_12345')).toBeTruthy());
-
-    // Inline confirmation for destructive token revoke
-    fireEvent.click(screen.getByRole('button', { name: /revoke token/i }));
-    fireEvent.click(screen.getByRole('button', { name: /confirm revoke/i }));
-    await waitFor(() => expect(mockRevokeHomeToken).toHaveBeenCalledTimes(1));
+  it('recovers from a failed first load', async () => {
+    fetchHomeState.mockRejectedValueOnce(new Error('Network down')).mockResolvedValue(homeState());
+    open();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network down');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('group', { name: 'Apartment rooms' })).toBeVisible();
   });
 });

@@ -27,11 +27,11 @@ _ingest_timestamps: dict[str, deque[float]] = {}
 
 DEFAULT_LAYOUT: dict[str, Any] = {
     "rooms": [
-        {"id": "living_room", "name": "Living / Office", "x": 4, "y": 6, "w": 42, "h": 88},
-        {"id": "kitchen", "name": "Kitchen", "x": 46, "y": 6, "w": 22, "h": 42},
-        {"id": "entry", "name": "Entry", "x": 46, "y": 48, "w": 14, "h": 46},
-        {"id": "bathroom", "name": "Bathroom", "x": 60, "y": 48, "w": 16, "h": 46},
-        {"id": "bedroom", "name": "Bedroom", "x": 68, "y": 6, "w": 28, "h": 88},
+        {"id": "living_room", "name": "Living / Office", "x": 0, "y": 0, "w": 60, "h": 56},
+        {"id": "kitchen", "name": "Kitchen", "x": 0, "y": 56, "w": 35, "h": 44},
+        {"id": "entry", "name": "Entry", "x": 35, "y": 56, "w": 25, "h": 44},
+        {"id": "bathroom", "name": "Bathroom", "x": 60, "y": 56, "w": 40, "h": 44},
+        {"id": "bedroom", "name": "Bedroom", "x": 60, "y": 0, "w": 40, "h": 56},
     ]
 }
 
