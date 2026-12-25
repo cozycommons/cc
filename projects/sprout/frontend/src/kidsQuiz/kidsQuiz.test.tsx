@@ -171,6 +171,49 @@ describe("kidsQuiz model", () => {
     expect(familyRounds[0].choices).toHaveLength(3);
   });
 
+  test.each([
+    ["the feed has not loaded", null],
+    ["the clip left the feed", { ...sampleFeed, clips: [] }],
+  ])("keeps unverified saved clips out of kids mode when %s", (_case, feed) => {
+    const rounds = buildQuizRounds({
+      lane: "cantonese",
+      items: [studyItem(adultCard, adultSaved, "cantonese")],
+      feed,
+      feedLabel: feedLib.label,
+      kidsOnly: true,
+      choiceCount: 2,
+      companion: "bunny",
+    });
+    expect(rounds.flatMap((r) => r.choices).some((c) => c.text === "其實")).toBe(false);
+    expect(rounds.every((r) => r.audioRef === null)).toBe(true);
+  });
+
+  test("only pictures exact words and never offers two cards for one picture", () => {
+    const card = (id: string, canto_trad: string, canto_jyutping: string, english: string) =>
+      studyItem({ ...waffleCard, id, canto_trad, canto_jyutping, english }, null, "cantonese");
+    const rounds = buildQuizRounds({
+      lane: "cantonese",
+      items: [
+        card("everyone", "大家", "daai6 gaa1", "everyone"),
+        card("milk-tea", "奶茶", "naai5 caa4", "milk tea"),
+        card("red-tea", "紅茶", "hung4 caa4", "black tea"),
+      ],
+      feed: null,
+      feedLabel: null,
+      kidsOnly: false,
+      choiceCount: 3,
+      companion: "bunny",
+      limit: 20,
+    });
+    expect(rounds.some((r) => r.target.text === "大家")).toBe(false);
+    const teaRounds = rounds.filter((r) => r.media.kind === "picture" && r.media.pictureId === "tea");
+    expect(teaRounds.length).toBeGreaterThanOrEqual(2);
+    for (const round of teaRounds) {
+      expect(round.choices.filter((c) => c.text.includes("茶"))).toHaveLength(1);
+      expect(round.choices).toHaveLength(3);
+    }
+  });
+
   test.each(["cantonese", "mandarin"] as const)(
     "falls back to starter SVG pictures in %s when no saved clips exist",
     (lane) => {

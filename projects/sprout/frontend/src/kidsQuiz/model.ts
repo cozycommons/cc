@@ -52,7 +52,7 @@ const pictureMatchers: readonly { id: PictureId; words: readonly string[]; engli
   { id: "soup", words: ["湯"], english: ["soup"] },
   { id: "tea", words: ["茶", "奶茶", "紅茶"], english: ["tea"] },
   { id: "home", words: ["屋企", "家"], english: ["home", "house"] },
-  { id: "sugar", words: ["糖"], english: ["sugar", "candy", "sweet"] },
+  { id: "sugar", words: ["糖"], english: ["sugar", "candy"] },
 ];
 
 export function wordNodeId(lane: LaneType, word: string, reading: string): string | null {
@@ -70,12 +70,18 @@ export function quizGraphNodes(round: QuizRound): string[] {
 }
 
 function matchStarterPicture(text: string, english: string): PictureId | null {
-  const lower = english.toLowerCase();
-  for (const entry of pictureMatchers) {
-    if (entry.words.some((w) => text.includes(w))) return entry.id;
-    if (entry.english.some((kw) => new RegExp(`\\b${kw}\\b`).test(lower))) return entry.id;
-  }
-  return null;
+  const senses = english
+    .toLowerCase()
+    .split(/[,;/]/)
+    .map((sense) => sense.trim().replace(/^(?:an?|the) /, ""));
+  const match = pictureMatchers.find(
+    (entry) => entry.words.includes(text) || senses.some((sense) => entry.english.includes(sense)),
+  );
+  return match?.id ?? null;
+}
+
+function samePicture(a: QuizMedia, b: QuizMedia): boolean {
+  return a.kind === "picture" && b.kind === "picture" && a.pictureId === b.pictureId;
 }
 
 interface Candidate {
@@ -129,9 +135,8 @@ export function buildQuizRounds({
 
     const clipId = item.saved?.clip_id || "";
     const clip = clipId ? clipsById.get(clipId) : undefined;
-    if (kidsOnly && clip && !clip.kidSafe) continue;
-
     const audioRef = item.saved?.clip_audio_ref ?? null;
+    if (kidsOnly && (clipId || audioRef) && !clip?.kidSafe) continue;
     const matchedPicture = matchStarterPicture(text, item.card.english);
 
     let media: QuizMedia | null = null;
@@ -184,12 +189,11 @@ export function buildQuizRounds({
     combined.push(starter);
   }
 
-  const distractorPool: QuizWord[] = combined.map((entry) => entry.word);
   const selected = combined.slice(0, Math.max(1, limit));
 
   return selected.map((candidate, index) => {
     const others = shuffled(
-      distractorPool.filter(
+      combined.filter((entry) => !samePicture(entry.media, candidate.media)).map((entry) => entry.word).filter(
         (other) =>
           other.id !== candidate.word.id &&
           other.text !== candidate.word.text &&
