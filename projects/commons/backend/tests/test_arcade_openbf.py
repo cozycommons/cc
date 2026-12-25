@@ -777,9 +777,47 @@ def test_a_host_who_loaded_and_closed_the_tab_does_not_hold_the_room(openbf, sid
     sidecar.clock += 400
     assert code in [r["code"] for r in api.get("/arcade/openbf/rooms").json()["rooms"]], "a long first download"
     assert sidecar.let_in(env, code, "alice")["allow"] is True
-    now[0] += 200
-    sidecar.clock += 200
-    assert api.get("/arcade/openbf/rooms").json()["rooms"] == []
+    for listed in (True, False):
+        now[0] += 200
+        sidecar.clock += 200
+        assert bool(api.get("/arcade/openbf/rooms").json()["rooms"]) is listed
+
+
+def test_a_relay_restart_in_a_long_battle_nobody_looked_at_closes_nothing(openbf, sidecar):
+    now = [1000.0]
+    env = openbf(OpenbfRoomHub(max_rooms=4, max_players=8, clock=lambda: now[0]))
+    env.hub.engine_has_wt = True
+    code = env.as_user("alice").post("/arcade/openbf/rooms", json={}).json()["code"]
+    env.as_user("bob").post(f"/arcade/openbf/rooms/{code}/join")
+    for user in ("alice", "bob"):
+        assert sidecar.let_in(env, code, user)["allow"] is True
+    sidecar.peers[code] = ["alice", "bob"]
+    env.as_user("cara").get("/arcade/openbf/rooms")
+
+    def wait(seconds):
+        now[0] += seconds
+        sidecar.clock += seconds
+
+    # Both players drop at once and ask for new tickets; the relay knows nobody yet.
+    wait(3600)
+    sidecar.peers[code] = []
+    player = TestClient(env.client.app, base_url=PLAYER)
+    for user in ("bob", "alice", "bob", "alice"):
+        launch = issue_launch_ticket(user, "openbf", "a" * 64)["ticket"]
+        assert player.post(f"/arcade/w/{launch}/relay-ticket", json={"room": code}).status_code == 200, user
+        wait(0.5)
+    for user in ("alice", "bob"):
+        assert sidecar.let_in(env, code, user)["allow"] is True
+
+    # Later the friend goes for good: their place is kept for three minutes from the first look without them.
+    sidecar.peers[code] = ["alice"]
+    members = lambda: [m["user_id"] for m in env.as_user("cara").get("/arcade/openbf/rooms").json()["rooms"][0]["members"]]
+    wait(3600)
+    assert members() == ["alice", "bob"]
+    wait(100)
+    assert members() == ["alice", "bob"]
+    wait(100)
+    assert members() == ["alice"]
 
 
 def test_games_on_the_relay_in_this_process_never_ask_the_go_relay(sidecar):

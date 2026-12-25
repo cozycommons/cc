@@ -354,17 +354,19 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
             assert code in hub.rooms
             assert not any(path.endswith("/close") for path in calls)
 
-        # Case 3: relay explicitly answers nobody is connected -> room closes on sweep.
+        # Case 3: relay explicitly answers nobody is connected -> room closes once the host had its grace to come back.
         live_peers[:] = []
-        now[0] += 600.0
-        mono[0] += 600.0
-        hub.sweep()  # stale -> triggers refresh and holds off once
-        assert code in hub.rooms
-        deadline = real_monotonic() + 2.0
-        while (_wt_peers_cache.get(code) or (0.0, {"x"}))[1] != set() and real_monotonic() < deadline:
-            time.sleep(0.02)
-        hub.sweep()  # fresh empty answer -> closes immediately
-        assert code not in hub.rooms
+        for wait_s, kept in ((600.0, True), (200.0, False)):
+            now[0] += wait_s
+            mono[0] += wait_s
+            hub.sweep()  # stale -> triggers refresh and holds off once
+            assert code in hub.rooms
+            deadline = real_monotonic() + 2.0
+            while (_wt_peers_cache.get(code) or (0.0, set()))[0] < mono[0] and real_monotonic() < deadline:
+                time.sleep(0.02)
+            assert _wt_peers_cache[code][1] == set()
+            hub.sweep()
+            assert (code in hub.rooms) is kept
     finally:
         server.shutdown()
         server.server_close()

@@ -515,6 +515,15 @@ class BaseRoomHub:
         member.loading_until = 0.0
         member.last_seen_at = self.clock()
 
+    def wt_looked(self, room: Any, live: set[str], now: float) -> None:
+        """The Go relay said who is connected."""
+        for uid in live:
+            member = room.members.get(uid)
+            if member is not None:
+                member.last_seen_at = now
+        if live:
+            self._touch(room, now)
+
     def _relay_member_key(self, member: Any) -> Any:
         return member.user_id
 
@@ -541,12 +550,8 @@ class BaseRoomHub:
                 )
             )
             live_wt, hold_off = wt_relay_sweep_state(code, need_fresh=someone_absent) if self.on_wt_relay(room) else (None, False)
-            if live_wt:
-                for uid in live_wt:
-                    m = room.members.get(uid)
-                    if m is not None:
-                        m.last_seen_at = now
-                self._touch(room, now)
+            if live_wt is not None:
+                self.wt_looked(room, live_wt, now)
             if hold_off:
                 continue
             if host is None or not self._present(host, now, self.host_grace_s):

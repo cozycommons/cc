@@ -192,6 +192,7 @@ class OpenbfMember:
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
     loading_until: float = 0.0
+    wt_missed: bool = False
 
 
 @dataclass
@@ -278,6 +279,20 @@ class OpenbfRoomHub(BaseRoomHub):
 
     def on_wt_relay(self, room: OpenbfRoom) -> bool:
         return room.wt_relay
+
+    def wt_looked(self, room: OpenbfRoom, live: set[str], now: float) -> None:
+        # Nobody may have looked for an hour, and everyone drops for a moment when the relay restarts: the time
+        # a missing player has to come back starts at the first look that misses them.
+        super().wt_looked(room, live, now)
+        for member in room.members.values():
+            missed = member.user_id not in live
+            if missed and not member.wt_missed:
+                member.last_seen_at = now
+            member.wt_missed = missed
+
+    def wt_joined(self, member: OpenbfMember) -> None:
+        super().wt_joined(member)
+        member.wt_missed = False
 
     def wt_rooms(self) -> list[str]:
         return [code for code, room in self.rooms.items() if room.wt_relay]
@@ -695,6 +710,9 @@ async def refresh_openbf_wt_ticket(
         raise HTTPException(404)
     code = checked_code(payload.room, hub.label)
     user_id = claims["user_id"]
+    asking = code in hub.rooms and hub.rooms[code].members.get(user_id)
+    if asking:
+        asking.last_seen_at = hub.clock()
     hub.sweep()
     room = hub.rooms.get(code)
     if room is None:
@@ -704,7 +722,6 @@ async def refresh_openbf_wt_ticket(
     member = room.members.get(user_id)
     if member is None:
         raise HTTPException(403, "You are no longer in this room.")
-    member.last_seen_at = hub.clock()
     wt_info = wt_relay_descriptor(
         code=code,
         user_id=user_id,
