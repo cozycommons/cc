@@ -154,7 +154,7 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
   const usual = ERA_ARMIES[settings.era];
   const mixes = mixesArmies(settings);
   const armies = (mixes && rules.teams ? rules.teams.split(',') : usual).map((id) => ARMIES[id]);
-  const against = (pair) => pair.map((id) => ARMIES[id]).join(' against ');
+  const versus = (pair) => pair.map((id) => ARMIES[id]).join(' vs ');
   const changed = Object.values(rulesQuery(rules, settings)).filter(Boolean).length;
   const skills = [{ id: '', label: `Same (${capitalized(settings.difficulty)})` }, ...meta.difficulties.map((id) => ({ id, label: capitalized(id) }))];
   return (
@@ -165,7 +165,7 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
           <Pick
             label="Armies"
             value={rules.teams}
-            options={[{ id: '', label: against(usual) }, ...MIXED_ARMIES.map((id) => ({ id, label: against(id.split(',')) }))]}
+            options={[{ id: '', label: versus(usual) }, ...MIXED_ARMIES.map((id) => ({ id, label: versus(id.split(',')) }))]}
             disabled={disabled}
             onChange={(teams) => onChange({ teams })}
           />
