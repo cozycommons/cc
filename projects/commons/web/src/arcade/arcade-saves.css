@@ -3,7 +3,9 @@
 .arcade-saves :is(.saves-games,.saves-devices,.saves-history ol){display:grid;margin-top:9px;border:1px solid #a4bacd;border-radius:8px;background:#fff}
 .arcade-saves .saves-history ol{width:100%;margin:0;background:#f7fafc}
 .saves-game{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px}
-.saves-game>div:first-child{flex:1 1 200px;min-width:0}
+.saves-cover{flex:none;width:56px;height:56px;border-radius:6px;background:#e6edf4;overflow:hidden}
+.saves-cover img{display:block;width:100%;height:100%;object-fit:cover}
+.saves-game>div:first-of-type{flex:1 1 200px;min-width:0}
 .saves-game h3{margin:0;color:#14314b;font:bold 16px/1.3 Arial,sans-serif;overflow-wrap:anywhere}
 .saves-game p{font-size:14px}
 .saves-meta-row{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:2px;font-size:14px;color:#526574}
