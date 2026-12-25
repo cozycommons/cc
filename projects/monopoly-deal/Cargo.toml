@@ -1,0 +1,16 @@
+[package]
+name = "monopoly-deal"
+version = "0.1.0"
+edition = "2021"
+description = "High-speed dual-ruleset Monopoly Deal (Classic + No Mercy) engine, AI search, and RL arena"
+
+[lib]
+name = "monopoly_deal"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "md-arena"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
