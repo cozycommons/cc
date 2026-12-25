@@ -99,26 +99,30 @@ describe('Black Ops shell boot', () => {
     expect(tail).toContain('useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()');
   });
 
-  it('waits for the first real presented frame at 50ms cadence instead of 30 frames at 250ms', async () => {
-    const code = shellSlice('function waitForFirstFrame()', 'function openDeferredZombiesScore');
-    expect(shell()).not.toContain('_rex_webgpu_presented_frames() > 30');
+  it.each([
+    ['mode=zm&match=host&players=1', 1],
+    ['mode=zm&match=host&players=1&friends=1', 31],
+    ['mode=zm&match=host&players=2', 31],
+    ['mode=mp&match=host&players=1', 31],
+    ['mode=mp&match=classes&players=1', 31],
+  ])('starts the match of %s after %i frames', async (query, needed) => {
+    const wait = shellSlice('await waitForFrames(', ';').replace('await ', 'return ');
+    const code = shellSlice('function isSoloZombiesLaunch()', 'function preloadMatchModules()') + shellSlice('function waitForFrames(count)', 'function openDeferredZombiesScore');
     let frames = 0;
     const mod = { _rex_webgpu_presented_frames: () => frames };
     const timers = [];
-    const run = new Function(
-      'window', 'Module', 'crashed', 'setTimeout',
-      `${code}; return waitForFirstFrame();`,
-    );
     let done = false;
-    const promise = run({ Module: mod }, mod, false, (fn, ms) => { timers.push({ fn, ms }); });
+    const promise = new Function('params', 'window', 'Module', 'crashed', 'setTimeout', `${code}; ${wait};`)(
+      new URLSearchParams(query), { Module: mod }, mod, false, (fn, ms) => { timers.push({ fn, ms }); },
+    );
     promise.then(() => { done = true; });
-    await Promise.resolve();
-    expect(done).toBe(false);
-    expect(timers).toHaveLength(1);
+    const look = async () => { timers.shift().fn(); await Promise.resolve(); };
     expect(timers[0].ms).toBe(50);
-    frames = 1;
-    timers[0].fn();
-    await promise;
+    frames = needed - 1;
+    await look();
+    expect(done).toBe(false);
+    frames = needed;
+    await look();
     expect(done).toBe(true);
   });
 

@@ -100,6 +100,7 @@ def world(players, tmp_path):
     app.state.fridge_cache = fridge_cache.CacheConfig(
         directory=tmp_path, max_bytes=10 << 20, max_item_bytes=4 << 20, ticket_secret=b"test-secret-32-bytes-long-enough", content_origin=None)
     app.include_router(router, prefix="/arcade")
+    app.include_router(vault_routes.manic_covers)
     app.add_middleware(PlayerOriginGuard, origin="https://play.example.test")
     who = SimpleNamespace(id=alice)
     app.dependency_overrides[current_user] = app.dependency_overrides[current_user_live] = lambda: who
@@ -471,6 +472,50 @@ def test_what_a_phone_has_is_only_kept_for_its_own_player(world):
     assert world.sql(count) == "0"
 
 
+@pytest.mark.parametrize("picture, game", [
+    ("Radical Red.png", "Pokemon Radical Red (v4.1).gba"), ("Pokémon FireRed Version.jpg", "1636 - Pokemon FireRed (USA) [!].gba"),
+    ("red.webp", "Pokemon - Red Version (USA, Europe) (SGB Enhanced).gb"), ("RADICAL_RED 4.1.PNG", "radical-red.gba"),
+    ("ポケモン.png", "ポケモン.gb"),
+])
+def test_a_picture_finds_its_game_by_name(picture, game):
+    asset = SimpleNamespace(name=picture)
+    pictures = {name: asset for name in vault_routes.picture_names(picture) if name}
+    assert vault_routes.cover_of({"file_name": game}, pictures) is asset
+
+
+@pytest.mark.parametrize("picture, game", [("Red.png", "Radical Red.gba"), ("FireRed.png", "Red.gb"), ("(USA).png", "[!].gba"),
+                                           ("Pokemon.png", "Version.gba")])
+def test_a_picture_is_never_used_for_another_game(picture, game):
+    pictures = {name: picture for name in vault_routes.picture_names(picture) if name}
+    assert vault_routes.cover_of({"file_name": game}, pictures) is None
+
+
+@real_database
+def test_a_picture_in_fridge_shows_on_the_page_and_on_the_phone(world):
+    page, phone = world.http, world.phone
+    assert page.get("/arcade/vault").json()["games"][0]["cover"] is None
+    assert "path_cover_large" not in phone.get(f"/roms/{world.rom}").json()
+    assert page.get(f"/arcade/vault/games/{world.rom}/cover").status_code == 404
+    world.fridge.add_library(world.bob, "roms-shared", "arcade", [("Radical Red.png", b"BOBS", "image/png")], shared_with=[world.alice])
+    world.fridge.add_library(world.alice, "roms-covers", "arcade", [("Radical Red.png", b"PNG", "image/png"),
+                                                                     ("Radical Red (v4.1).svg", b"<svg/>", "image/svg+xml")])
+    page.app.state.arcade_fridge_listings = None
+    row = page.get("/arcade/vault").json()["games"]
+    assert len(row) == 1 and row[0]["cover"]
+    picture = page.get(f"/arcade/vault/games/{world.rom}/cover")
+    assert picture.content == b"PNG" and picture.headers["content-type"] == "image/png"
+    assert picture.headers["x-content-type-options"] == "nosniff" and "no-store" in picture.headers["cache-control"]
+
+    address = phone.get(f"/roms/{world.rom}").json()["path_cover_large"]
+    assert phone.get("/roms").json()["items"][0]["path_cover_large"] == address
+    assert page.get(address, headers=phone.headers).content == b"PNG"
+    assert page.get(address).status_code == 401
+    world.who.id = world.bob
+    other = page.post("/arcade/vault/devices", json={"label": "Bob"}).json()["token"]
+    assert page.get(address, headers=Phone(page, other).headers).status_code == 404
+    assert page.get(f"/arcade/vault/games/{world.rom}/cover").status_code == 404
+
+
 @real_database
 def test_saves_outlive_the_rom_and_a_fridge_outage(world, monkeypatch):
     phone, rom = world.phone, world.rom
@@ -488,6 +533,8 @@ def test_saves_outlive_the_rom_and_a_fridge_outage(world, monkeypatch):
     assert phone.get("/roms").status_code == 503
     overview = world.http.get("/arcade/vault").json()
     assert overview["fridge"] is False and overview["games"][0]["name"] == "Radical Red (v4.1)"
+    assert overview["games"][0]["cover"] is None
+    assert world.http.get(f"/arcade/vault/games/{rom}/cover").status_code == 404
 
 
 @real_database

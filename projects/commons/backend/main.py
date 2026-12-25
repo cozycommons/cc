@@ -13,6 +13,7 @@ from supabase import Client, ClientOptions, create_client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
+from admin.factory import router as factory_admin_router
 from project_access import router as project_access_router
 from ig_logger.routes import router as ig_logger_router
 from ig_logger.sinks.beli.mcp_server import mcp as beli_mcp
@@ -36,6 +37,7 @@ from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
+from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
 from arcade.web_profiles import shared_web_profiles
@@ -186,6 +188,7 @@ def root():
 
 app.include_router(health_router)
 app.include_router(arcade_router, prefix="/arcade")
+app.include_router(manic_covers_router)
 from venmo.routes import router as venmo_router
 app.state.venmo_supabase = _service_supabase
 app.include_router(venmo_router, prefix="/venmo")
@@ -203,6 +206,7 @@ app.include_router(smart_home_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
+app.include_router(factory_admin_router, prefix="/admin")
 app.include_router(project_access_router)
 app.include_router(ig_logger_router, prefix="/ig-logger")
 app.include_router(beli_router, prefix="/beli")

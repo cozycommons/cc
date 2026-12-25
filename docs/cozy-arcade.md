@@ -908,6 +908,13 @@ on a gun sell at the game's own prices at any level. Weapons and perks still unl
 points and needs Prestige 1, and the last four face paints need 4, 8, 12 or 16 others first, as in the game. The game's four
 hidden Prestige 11 paints are not offered.
 
+**Prestige.** The page offers the next Prestige once the save holds the game's full 1,262,500 XP, never while the player's game
+is connected to a room. After a confirmation the lobby copies the save to the player's own `web-profiles/bo1-before-prestige`
+(`save/prestige-<n>.bin`, one per Prestige), reads the copy back, and opens the game page with `match=prestige`, the Prestige
+the copy was made from and its revision. The game page checks all of that again, because the game's own
+`exec mp/prestige_reset.cfg` resets most of the rank at any level. It saves only a finished reset that kept the record, and
+otherwise leaves the old rank in place. To put a rank back, write the copy to `web-profiles/bo1` with the game closed.
+
 `progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
 must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
 that changes `progress.mjs` alone must touch the web app as well.
@@ -1199,6 +1206,10 @@ routes, `handheld.py` the browser player's routes, `pokemon_saves.py` the [Poké
   `.gb` or `.nds` files with `--app arcade --label roms` (or `roms-...`). Files can be up to 64 MiB, or 512 MiB for
   Nintendo DS, so a larger DS game plays from here. A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
+- **Pictures:** a `.png`, `.jpg` or `.webp` of up to 2 MiB in the same `roms` libraries, or in one of its own such as `roms-covers`, is the cover of the game with
+  the same name. Case, region tags in brackets, version numbers and the words Pokemon and Version do not count. The newest library wins. The Saves page, the
+  browser player and Manic EMU show it, and only the player can read it. Manic asks for it outside `/arcade`, at `/assets/romm/resources/cozy/`, with its device password.
+  Never put a publisher's art in Git or a package.
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
   Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
   Only games downloaded from this server sync.
@@ -1278,8 +1289,9 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 
 | Request under `vault_api` | Answer |
 | --- | --- |
-| `GET /games` | `{fridge, games: [{id, name, platform, sha256, bytes, playable, save}]}`. `platform` is `gb`, `gbc`, `gba` or `nds`. `save` is `{id, sha256, created_at}` or null. `fridge: false` means Cozy Fridge did not answer, so its games are not playable now |
+| `GET /games` | `{fridge, games: [{id, name, platform, sha256, bytes, playable, save, cover}]}`. `platform` is `gb`, `gbc`, `gba` or `nds`. `cover` is null, or changes with the picture. `save` is `{id, sha256, created_at}` or null. `fridge: false` means Cozy Fridge did not answer, so its games are not playable now |
 | `GET /games/{id}/rom` | The game file. `Range` works for a game in Fridge. A game added on the page ignores it and answers 200 with the whole file |
+| `GET /games/{id}/cover` | The player's own picture for the game. 404 when there is none, 503 while Fridge fetches it |
 | `GET /games/{id}/save` | The current save, with its id in `X-Cozy-Save`. 404 when there is none |
 | `PUT /games/{id}/save?based_on=<save id or 0>` | Raw save bytes. `{save, current}`. Add `&chosen=true` when the player picked this save |
 | `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |

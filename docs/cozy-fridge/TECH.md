@@ -318,7 +318,7 @@ holds plaintext.
 
 | Route | Caller | Body | Answer |
 | --- | --- | --- | --- |
-| `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry |
+| `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000), optional `app` and `share_like` (a `library_id` this owner published for the same `app`) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry. `share_like` copies that library's live read grants, end dates included; it never adds anyone else or changes a grant the new library already has |
 | `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
 | `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
@@ -520,6 +520,8 @@ service's `sso_secret_env`. The payload is `purpose` (`fridge-ticket`),
 
 - `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
   publishes an existing object's members from the local catalog.
+  `--share-like REF` (a published object or `library_id`) opens it to the people
+  who can open REF now. A node cannot share with anyone new.
 - `fridge freeze ... --publish` does both. Both commands reject expiring
   objects with `publish_ttl` (exit 64).
 - `fridge unpublish <object>` uses the `library_id` recorded locally when this

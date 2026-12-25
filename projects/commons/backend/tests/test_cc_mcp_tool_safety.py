@@ -184,6 +184,14 @@ def app_fixture(app, actions):
 
 
 FIXTURES = {
+    'factory-admin': Fixture(
+        args=lambda db: {'factory_admin_connection': {}, 'factory_admin_result': {'request_id': PLAN_ID},
+                         'factory_admin_prepare': {'operation': 'people_search', 'arguments': {}}},
+        foreign=lambda db, monkeypatch: {'factory_admin_result': {'request_id': PLAN_ID}},
+        no_resource={'factory_admin_connection': 'Returns only the calling OAuth connection identifier.',
+                     'factory_admin_prepare': 'Formats an unexecuted proposal for the calling connection only.'},
+        foreign_error='dedicated Commons OAuth installation',
+    ),
     **{app: app_fixture(app, actions) for app, actions in CATALOG.items()},
     'vital': Fixture(
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
@@ -397,6 +405,8 @@ def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
     monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    monkeypatch.setenv('CC_FACTORY_ADMIN_ACCOUNT_ID', db.user.id)
+    monkeypatch.setattr('cc_mcp.factory_admin.user_role', lambda *_: 'member')
     original_rpc = db.rpc
 
     def rpc(name, args):

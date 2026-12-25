@@ -217,6 +217,11 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if err != nil {
 		return nil, err
 	}
+	if like := a.one("share-like", ""); like != "" {
+		if entry.ShareLike, _, err = publishedLibrary(f, like); err != nil {
+			return nil, err
+		}
+	}
 	c, err := nodeClient(p)
 	if err != nil {
 		return nil, err
@@ -243,23 +248,32 @@ func publishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref 
 	if entry.App != "" {
 		out["app"] = entry.App
 	}
+	if entry.ShareLike != "" {
+		out["share_like"] = entry.ShareLike
+	}
 	return out, nil
 }
 
-func unpublishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref string) (any, error) {
-	var id, key string
+func publishedLibrary(f *freezer.Freezer, ref string) (id, key string, err error) {
 	o, err := f.Resolve(ref)
-	switch {
-	case err == nil:
-		key = catalog.LibraryKey(o.ID)
-		if ok, err := f.Catalog.State(key, &id); err != nil {
-			return nil, err
-		} else if !ok || id == "" {
-			return nil, node.ErrNotPublished
-		}
-	case errors.Is(err, freezer.ErrUnknownRef):
-		id = ref
-	default:
+	if errors.Is(err, freezer.ErrUnknownRef) {
+		return ref, "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	key = catalog.LibraryKey(o.ID)
+	if ok, err := f.Catalog.State(key, &id); err != nil {
+		return "", "", err
+	} else if !ok || id == "" {
+		return "", "", node.ErrNotPublished
+	}
+	return id, key, nil
+}
+
+func unpublishObject(ctx context.Context, p config.Paths, f *freezer.Freezer, ref string) (any, error) {
+	id, key, err := publishedLibrary(f, ref)
+	if err != nil {
 		return nil, err
 	}
 	c, err := nodeClient(p)

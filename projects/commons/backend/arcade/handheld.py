@@ -23,11 +23,14 @@ from .vault_routes import (
     attachment,
     available,
     checked,
+    cover_id,
+    covers,
     library_now,
     read_capped,
     reply,
     roms,
     save_limit,
+    send_cover,
     title,
     vault,
 )
@@ -93,6 +96,7 @@ def handheld_games(request: Request, claims: dict = Depends(launch)):
     user_id = claims["user_id"]
     games, found, fridge = library_now(request, user_id)
     heads = vault(request).heads(user_id, games)
+    pictures = covers(request, user_id) if fridge else {}
 
     def size(game: dict) -> int | None:
         rom = found.get(game["rom_sha256"])
@@ -101,6 +105,7 @@ def handheld_games(request: Request, claims: dict = Depends(launch)):
     return reply({"fridge": fridge, "games": [{
         "id": game["id"], "name": title(game), "platform": game["platform"], "sha256": game["rom_sha256"], "bytes": size(game),
         "playable": available(game, found), "save": shown(heads[game["id"]]) if game["id"] in heads else None,
+        "cover": cover_id(game, pictures),
     } for game in games if available(game, found) or game["head_save_id"]]})
 
 
@@ -118,6 +123,11 @@ def handheld_rom(game_id: int, request: Request, claims: dict = Depends(launch))
     if rom := found.get(game["rom_sha256"]):
         return stream_fridge_file(request, user_id, rom, HEADERS)
     raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)
+
+
+@router.get("/games/{game_id}/cover")
+def handheld_cover(game_id: int, request: Request, claims: dict = Depends(launch)):
+    return send_cover(request, claims["user_id"], game_id, HEADERS)
 
 
 @router.get("/games/{game_id}/save")

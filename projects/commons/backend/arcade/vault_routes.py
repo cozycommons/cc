@@ -10,6 +10,7 @@ import re
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -40,6 +41,8 @@ POKEMON = "pokemon-gen1"
 PLATFORMS = {"gba": (1, "Game Boy Advance"), "gbc": (2, "Game Boy Color"), "gb": (3, "Game Boy"),
              "nds": (4, "Nintendo DS")}
 PLATFORM_BY_ID = {number: platform for platform, (number, _) in PLATFORMS.items()}
+PICTURES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
+MAX_PICTURE_BYTES = 2 * 1024 * 1024
 MAX_ROM_BYTES = 64 * 1024 * 1024
 MAX_DS_ROM_BYTES = 512 * 1024 * 1024
 MAX_ADDED_ROM_BYTES = 32 * 1024 * 1024
@@ -107,9 +110,58 @@ def save_limit(platform: str) -> int:
     return MAX_DS_SAVE_BYTES if platform == "nds" else MAX_SAVE_BYTES
 
 
+def picture_type(file_name: str) -> str | None:
+    return PICTURES.get(PurePosixPath(file_name).suffix.lower().removeprefix("."))
+
+
+def fridge_files(request: Request, user_id: str) -> list[FridgeMapAsset]:
+    """Games and pictures in one listing, so a page that shows both asks Fridge once."""
+    return own_fridge_files(request, user_id, ROM_LABEL, lambda name, _label: bool(platform_of(name) or picture_type(name)))
+
+
 def roms(request: Request, user_id: str) -> dict[str, FridgeMapAsset]:
-    files = own_fridge_files(request, user_id, ROM_LABEL, lambda name, _label: platform_of(name) is not None)
-    return {file.sha256: file for file in reversed(files) if 0 < file.size <= rom_limit(platform_of(file.name)) and len(file.name) <= 255}
+    return {file.sha256: file for file in reversed(fridge_files(request, user_id))
+            if (platform := platform_of(file.name)) and 0 < file.size <= rom_limit(platform) and len(file.name) <= 255}
+
+
+def picture_names(file_name: str) -> tuple[str, str]:
+    """The name itself, then the name without what differs between dumps: region tags, versions and the word Pokemon."""
+    name = PurePosixPath(file_name).stem.casefold()
+    plain = "".join(char for char in unicodedata.normalize("NFKD", name) if not unicodedata.combining(char))
+    plain = re.sub(r"\([^)]*\)|\[[^\]]*\]|^\d{4} - |\bv?\d+(\.\d+)+\w*", " ", plain)
+    return name, re.sub(r"pokemon|version|[\W_]", "", plain)
+
+
+def covers(request: Request, user_id: str) -> dict[str, FridgeMapAsset]:
+    """The player's pictures by name, the newest library first. A missing picture never stops a game."""
+    try:
+        files = fridge_files(request, user_id)
+    except STORE_ERRORS:
+        logger.warning("arcade save vault could not read Fridge", exc_info=True)
+        return {}
+    return {name: file for file in reversed(files) if picture_type(file.name) and 0 < file.size <= MAX_PICTURE_BYTES
+            for name in picture_names(file.name) if name}
+
+
+def cover_of(game: dict, pictures: dict[str, FridgeMapAsset]) -> FridgeMapAsset | None:
+    exact, plain = picture_names(game["file_name"])
+    return pictures.get(exact) or pictures.get(plain)
+
+
+def cover_id(game: dict, pictures: dict[str, FridgeMapAsset]) -> str | None:
+    cover = cover_of(game, pictures)
+    return cover.sha256[:16] if cover else None
+
+
+def send_cover(request: Request, user_id: str, game_id: int, headers: dict[str, str]) -> Response:
+    game = answer(vault(request).game, user_id, checked(game_id))
+    cover = cover_of(game, covers(request, user_id))
+    if cover is None:
+        raise HTTPException(404, "No picture for that game", headers=headers)
+    response = stream_fridge_file(request, user_id, cover, headers)
+    if response.status_code in (200, 206):
+        response.headers["Content-Type"] = picture_type(cover.name)
+    return response
 
 
 def library(request: Request, user_id: str) -> tuple[list[dict], dict[str, FridgeMapAsset]]:
@@ -300,6 +352,7 @@ def vault_overview(request: Request, user=Depends(current_user)):
     user_id, state = str(user.id), vault(request)
     games, found, fridge = library_now(request, user_id)
     pokemon = [game for game in state.pokemon(user_id) if game["head_at"]]
+    pictures = covers(request, user_id) if fridge else {}
     waiting = Counter(row["game_id"] for row in state.held(user_id))
     return reply({
         "fridge": fridge,
@@ -308,7 +361,7 @@ def vault_overview(request: Request, user=Depends(current_user)):
             "id": game["id"], "name": title(game), "platform": PLATFORMS[game["platform"]][1],
             "cartridge_code": game.get("cartridge_code"), "current_save_id": game["head_save_id"],
             "available": is_available, "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
-            "held": waiting[game["id"]],
+            "held": waiting[game["id"]], "cover": cover_id(game, pictures),
         } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting] + [{
             "id": game["id"], "name": title(game), "platform": "Cozy Arcade", "player": POKEMON, "current_save_id": game["head_save_id"],
             "available": True, "uploaded": False, "saved_at": game["head_at"], "play_ms": 0, "held": waiting[game["id"]],
@@ -323,6 +376,11 @@ async def vault_upload_part(upload_id: UUID, request: Request, offset: int = Que
     if not part:
         raise HTTPException(422, "That file is empty", headers=HEADERS)
     return reply({"received": await run_in_threadpool(uploads.add, str(user.id), str(upload_id), offset, part)})
+
+
+@router.get("/vault/games/{game_id}/cover")
+def vault_cover(game_id: int, request: Request, user=Depends(current_user)):
+    return send_cover(request, str(user.id), game_id, HEADERS)
 
 
 class NewGame(BaseModel):
@@ -480,6 +538,9 @@ def vault_remove_device(device_id: UUID, request: Request, user=Depends(current_
 # ---- RomM, as Manic EMU calls it
 
 romm = APIRouter(prefix="/vault/romm/api")
+# Manic asks for a cover at this address on the server's host, whatever path its RomM address has.
+MANIC_COVERS = "/assets/romm/resources/cozy"
+manic_covers = APIRouter(prefix=MANIC_COVERS)
 
 
 def checked(number: int) -> int:
@@ -492,12 +553,13 @@ def romm_time(value: str | None) -> str | None:
     return datetime.fromisoformat(value).isoformat(timespec="microseconds") if value else None
 
 
-def romm_rom(game: dict, rom: FridgeMapAsset | None) -> dict:
+def romm_rom(game: dict, rom: FridgeMapAsset | None, cover: FridgeMapAsset | None = None) -> dict:
     number, name = PLATFORMS[game["platform"]]
     size = game["rom_bytes"] or (rom.size if rom else None)
     return {
         "id": game["id"], "name": title(game), "fs_name": game["file_name"], **({"fs_size_bytes": size} if size else {}),
         "platform_id": number, "platform_display_name": name, "has_manual": False,
+        **({"path_cover_large": f"{MANIC_COVERS}/{game['id']}/{cover.sha256[:16]}"} if cover else {}),
         "rom_user": {"last_played": romm_time(game["last_played_at"])},
     }
 
@@ -538,22 +600,32 @@ def romm_roms(request: Request, user_id: str = Depends(device_user), platform_id
     items = [game for game in games if available(game, found)
              and platform_id in (None, PLATFORMS[game["platform"]][0])
              and search_term.strip().lower() in game["file_name"].lower()]
-    return reply({"items": [romm_rom(game, found.get(game["rom_sha256"])) for game in items[offset:offset + limit]],
+    pictures = covers(request, user_id)
+    return reply({"items": [romm_rom(game, found.get(game["rom_sha256"]), cover_of(game, pictures))
+                            for game in items[offset:offset + limit]],
                   "total": len(items), "limit": limit, "offset": offset})
 
 
 @romm.get("/roms/{rom_id}")
 def romm_one_rom(rom_id: int, request: Request, user_id: str = Depends(device_user)):
     game = answer(vault(request).game, user_id, checked(rom_id))
+    cover = cover_of(game, covers(request, user_id))
+    if cover:
+        warm_fridge_file(request, user_id, cover)
     if game["rom_blob"]:
-        return reply(romm_rom(game, None))
+        return reply(romm_rom(game, None, cover))
     try:
         rom = roms(request, user_id).get(game["rom_sha256"])
     except STORE_ERRORS:
         rom = None
     if rom:
         warm_fridge_file(request, user_id, rom)
-    return reply(romm_rom(game, rom))
+    return reply(romm_rom(game, rom, cover))
+
+
+@manic_covers.get("/{rom_id}/{version}")
+def romm_cover(rom_id: int, version: str, request: Request, user_id: str = Depends(device_user)):
+    return send_cover(request, user_id, rom_id, HEADERS)
 
 
 def added_rom(request: Request, user_id: str, game: dict, headers: dict[str, str]) -> StreamingResponse:

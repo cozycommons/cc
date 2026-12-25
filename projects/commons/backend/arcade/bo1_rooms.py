@@ -644,6 +644,7 @@ async def bo1_meta(_user=Depends(current_user), hub: Bo1RoomHub = Depends(bo1_hu
         "bot_difficulties": [{"id": key, "label": label} for key, label in BOT_DIFFICULTIES.items()],
         "client_url": clients["default"],
         "client_urls": {"zm": clients["zm"], "mp": clients["mp"]},
+        "prestige": True,
     }
 
 

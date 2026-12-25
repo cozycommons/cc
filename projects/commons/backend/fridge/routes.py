@@ -545,6 +545,7 @@ class Publish(Strict):
     kind: Literal['media', 'site', 'game']
     entry: str = Field(max_length=1024)
     app: AppSlug | None = None
+    share_like: UUID | None = None
     members: list[Member] = Field(min_length=1, max_length=MAX_MEMBERS)
 
     @model_validator(mode='after')
@@ -931,16 +932,28 @@ def put_settings(user=Depends(current_user),
     return {'auto_approve_tailnet': saved['auto_approve_tailnet'], 'cache_ttl_hours': saved['cache_ttl_hours']}
 
 
+def share_like(fridge: Store, owner_id: str, source_id: str, library_id: str) -> None:
+    held = {row['grantee_user_id'] for row in fridge.library_grants(owner_id, library_id)}
+    for row in fridge.library_grants(owner_id, source_id):
+        if row['grantee_user_id'] not in held:
+            fridge.grant_library(owner_id, library_id, row['grantee_user_id'], row['expires_at'])
+
+
 @router.post('/node/library')
 def publish(request: Request, node=Depends(current_node),
             raw: bytes = Depends(library_body), fridge: Store = Depends(store)):
     form = parsed(raw, Publish)
-    outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
+    owner_id = node['owner_user_id']
+    if form.share_like and owned_library(fridge, owner_id, form.share_like).get('app') != form.app:
+        raise FridgeError(422, 'invalid_request')
+    outcome = fridge.publish(owner_id, form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
         raise FridgeError(404, 'not_found')
     if outcome == 'invalid_request':
         raise FridgeError(422, 'invalid_request')
+    if form.share_like:
+        share_like(fridge, owner_id, str(form.share_like), outcome)
     return {'library_id': outcome}
 
 

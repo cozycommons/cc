@@ -64,10 +64,11 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                             retrievals per object on every machine, largest first;
                             --unused-days keeps objects not stored or read in N days
   fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB] [--ttl DURATION] [--compression fast|default|better|best]
-                [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
+                [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG] [--share-like REF]]
   fridge prune [NAMESPACE] [--apply] [--gc-grace DURATION]
                             list (or with --apply, delete) expired regenerable/cited objects past their --ttl
-  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
+  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG] [--share-like REF]
+                            --share-like opens it to everyone who can open that published REF or library_id
   fridge unpublish REF
   fridge thaw REF DEST [--member PATH | --match GLOB]
                             restore an object, one file, or every file whose path
@@ -643,7 +644,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
-		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "block-size", "ttl", "compression")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "share-like", "block-size", "ttl", "compression")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
@@ -700,7 +701,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return f.Prune(ctx, opts)
 		})
 	case "publish":
-		a, err := parseArgs(args[1:], "label", "kind", "entry", "app")
+		a, err := parseArgs(args[1:], "label", "kind", "entry", "app", "share-like")
 		if err != nil || len(a.pos) != 1 {
 			return nil, errUsage
 		}
