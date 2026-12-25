@@ -81,7 +81,7 @@ export function extendFixture(base, id, overrides = {}) {
     label: overrides.label || id,
     auth: overrides.auth !== undefined ? overrides.auth : base.auth,
     handlers: [...(overrides.handlers || []), ...(base.handlers || [])],
-    storage: overrides.storage !== undefined ? { ...(base.storage || {}), ...overrides.storage } : base.storage,
+    storage: overrides.storage !== undefined ? { ...base.storage, ...overrides.storage } : base.storage,
   });
 }
 
