@@ -524,6 +524,8 @@ export function WatchFeed({
         <WordPopover
           target={target}
           opts={prefs.display_opts}
+          readingMode={prefs.reading_mode}
+          graph={graph}
           examples={examplesFor(examples, { feed, lexKey: target.word.lexKey, clipId: target.clip.id, kidsOnly })}
           course={coursesOf(graph, [`word:${target.word.lexKey}`])[0]}
           vocabulary={vocabulary}

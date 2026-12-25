@@ -1,0 +1,182 @@
+.ch-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ch-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 12px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.ch-list[data-variant="popover"] .ch-card {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #252528;
+  border-color: #323236;
+}
+
+.ch-glyph-col {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-width: 52px;
+}
+
+.ch-glyph {
+  color: var(--text);
+  font: 600 30px/1.1 "PingFang HK", "PingFang TC", "Hiragino Sans CNS", "Noto Sans HK", "Noto Sans TC", sans-serif;
+}
+
+.ch-list[data-variant="popover"] .ch-glyph {
+  font-size: 26px;
+}
+
+.ch-radical {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font: 600 11px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+
+.ch-list[data-variant="popover"] .ch-radical {
+  background: #333338;
+  color: #e4e4e7;
+}
+
+.ch-rad-char {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ch-body {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ch-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.ch-readings {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.ch-reading {
+  color: var(--ch-tone, var(--dim));
+  font: 700 14px/1.2 var(--font-ui);
+}
+
+.ch-reading--alt {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
+.ch-reading--alt small {
+  color: var(--dim);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.ch-gloss {
+  color: var(--text);
+  font: 600 14px/1.3 var(--font-ui);
+}
+
+.ch-hint {
+  margin: 0;
+  color: var(--dim);
+  font: 400 13px/1.4 var(--font-ui);
+  text-wrap: pretty;
+}
+
+.ch-list[data-variant="popover"] .ch-hint {
+  color: #b8b8be;
+  font-size: 12.5px;
+}
+
+.ch-also {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.ch-also-label {
+  color: var(--dim);
+  font-weight: 600;
+}
+
+.ch-list[data-variant="popover"] .ch-also-label {
+  color: #a5a5aa;
+}
+
+.ch-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ch-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.ch-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font: 600 12.5px/1.3 "PingFang HK", "PingFang TC", "Noto Sans TC", sans-serif;
+}
+
+.ch-list[data-variant="popover"] .ch-chip {
+  border-color: #3d3d42;
+  background: #1a1a1d;
+  color: #f4f4f6;
+}
+
+[data-surface] .ch-chip--link {
+  min-height: 28px;
+  padding: 2px 10px;
+  border-color: var(--accent-line, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+[data-surface] .ch-chip--link:hover {
+  border-color: var(--accent);
+}

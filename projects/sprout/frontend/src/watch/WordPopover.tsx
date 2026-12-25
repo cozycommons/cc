@@ -5,7 +5,9 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { BookOpen, Bookmark, Check, Mic, Pencil, Play, Volume2, X } from "lucide-react";
 import type { CourseRef } from "../../../src/contracts/watch.ts";
-import type { DisplayOpts } from "../../../src/contracts/words.ts";
+import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import { CharacterBreakdown } from "../characters/CharacterBreakdown";
+import type { Graph } from "../graph/model";
 import { RubyText, RubyWord } from "../tone/RubyText";
 import { hasCharacters } from "./cues";
 import type { ClipExamples, ExampleRef } from "./feed";
@@ -14,6 +16,8 @@ import type { Vocabulary, WordTarget } from "./useVocabulary";
 interface WordPopoverProps {
   target: WordTarget;
   opts: DisplayOpts;
+  readingMode?: ReadingMode;
+  graph?: Graph;
   examples: ClipExamples | null;
   course: CourseRef | undefined;
   vocabulary: Vocabulary;
@@ -84,6 +88,8 @@ function Meaning({ target, course, vocabulary, onOpenCourse }: Pick<WordPopoverP
 export function WordPopover({
   target,
   opts,
+  readingMode = "both",
+  graph,
   examples,
   course,
   vocabulary,
@@ -135,16 +141,16 @@ export function WordPopover({
           <Meaning key={word.id} target={target} course={course} vocabulary={vocabulary} onOpenCourse={onOpenCourse} />
         </TabsPanel>
         <TabsPanel value="characters" className="wt-pop-panel">
-          <ul className="wt-chars">
-            {entry.chars.map((part, index) => (
-              <li key={index}>
-                <span className="wt-char">{part.char}</span>
-                <span className="wt-char-reading">{part.reading}</span>
-                <span>{part.gloss}</span>
-                {part.alsoIn.length > 0 && <span className="wt-also">Also in {part.alsoIn.join(" ")}</span>}
-              </li>
-            ))}
-          </ul>
+          <CharacterBreakdown
+            text={word.text}
+            lane={clip.lane}
+            opts={opts}
+            readingMode={readingMode}
+            syllables={word.syllables}
+            lexChars={entry.chars}
+            graph={graph}
+            variant="popover"
+          />
         </TabsPanel>
         <TabsPanel value="examples" className="wt-pop-panel">
           {examples && (

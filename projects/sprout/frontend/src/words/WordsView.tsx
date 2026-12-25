@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Blocks } from "lucide-react";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
 import { usePublished } from "../graph/feed";
+import { LazyBoundary } from "../LazyBoundary";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -14,6 +16,10 @@ import { dueSession, matchSet, studyItem, type StudyItem } from "./session";
 import { StudySession } from "./StudySession";
 import { WordLists } from "./WordLists";
 import "./words.css";
+
+const SentenceBuilder = lazy(() =>
+  import("../play/SentenceBuilder").then((mod) => ({ default: mod.SentenceBuilder })),
+);
 
 export interface WordsViewProps extends ShellProps {
   bridgeVisible: boolean;
@@ -49,6 +55,7 @@ export function WordsView({
   onCreateCard,
   onOpenPractice,
   onOpenOnboarding,
+  onPrefsChange,
   onOpenClip,
   onOpenCourseLesson,
   onShadow,
@@ -62,6 +69,7 @@ export function WordsView({
   );
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
+  const [playing, setPlaying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(feedLibrary);
   const studied = useRef(false);
@@ -126,6 +134,29 @@ export function WordsView({
     void load();
   }
 
+  if (playing) {
+    return (
+      <LazyBoundary>
+        <SentenceBuilder
+          lane={lane}
+          prefs={prefs}
+          savedLines={data.lines}
+          bites={published.bites}
+          graph={published.graph}
+          audio={audio}
+          onPrefsChange={onPrefsChange}
+          onShadow={onShadow}
+          onStateChanged={onStateChanged}
+          onClose={() => {
+            setPlaying(false);
+            void refresh.current();
+            void load();
+          }}
+        />
+      </LazyBoundary>
+    );
+  }
+
   if (session) {
     return (
       <StudySession
@@ -159,17 +190,23 @@ export function WordsView({
         <div>
           <h1 id="words-hero">{headline}</h1>
           <p>{due.length > 0 ? "About 2 minutes" : "Save words while you watch, then come back."}</p>
-          {due.length > 0 && (
-            <Button
-              className="wd-study"
-              onClick={() => {
-                studied.current = true;
-                setSession({ items: due, matches: matchSet(due, items) });
-              }}
-            >
-              Study
+          <div className="wd-hero-actions">
+            {due.length > 0 && (
+              <Button
+                className="wd-study"
+                onClick={() => {
+                  studied.current = true;
+                  setSession({ items: due, matches: matchSet(due, items) });
+                }}
+              >
+                Study
+              </Button>
+            )}
+            <Button className="wd-play-btn" onClick={() => setPlaying(true)}>
+              <Blocks size={18} aria-hidden="true" />
+              Build sentences
             </Button>
-          )}
+          </div>
         </div>
         <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />
       </section>
@@ -197,6 +234,8 @@ export function WordsView({
         known={data.known}
         lines={data.lines}
         readingMode={prefs.reading_mode}
+        opts={prefs.display_opts}
+        graph={published.graph}
         courseRefs={courseRefs}
         onOpenClip={onOpenClip}
         onOpenCourseLesson={onOpenCourseLesson}
