@@ -403,13 +403,23 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         ZOMBIES_LINK.forEach(run);
         say('looking for the host');
       }
-      for (let search = 0; running() && !game._rex_bo1_party_count(); search += 1) {
+      let refused = false;
+      for (let search = 0; running() && !refused && !game._rex_bo1_party_count(); search += 1) {
         game._rex_bo1_join_begin();
-        if (await until(() => game._rex_bo1_party_count() > 0, SEARCH_CHECKS)) break;
+        await until(() => game._rex_bo1_party_count() > 0 || notice(), SEARCH_CHECKS);
+        refused = Boolean(notice());
+        if (!refused && game._rex_bo1_party_count() > 0) break;
         say('no open game yet. You join as soon as the host opens one');
         if (!search && !score.showing()) score.wait('Waiting for your friends', 'You get in as soon as the host has a game open for you. Keep this page open.');
       }
       if (!running()) return;
+      // The host was just starting. The refusal leaves a notice, and joining on top of it stops the game: the join closes the
+      // notice, and the game then goes back to its menus while the map is loading.
+      if (refused) {
+        run('set com_errorMessage ""');
+        await until(() => !notice(), NOTICE_CHECKS);
+        continue;
+      }
       say('in the room, waiting for the host to start');
       if (!score.showing()) score.close();
       await until(() => !inMenus() || !game._rex_bo1_party_count(), Infinity);

@@ -158,6 +158,41 @@ describe('Black Ops match start', () => {
     expect(game.joins).toBeGreaterThan(0);
   });
 
+  it('closes the notice of a refused join and waits for the menus before it tries again', async () => {
+    let text = '';
+    let time = 0;
+    let menusAt = 0;
+    let party = 0;
+    const joins = [];
+    const said = [];
+    const game = fakeRoom([{}]);
+    Object.assign(game, {
+      _rex_bo1_client_state: () => (time < menusAt ? 0 : 10),
+      _rex_bo1_in_menus: () => (time < menusAt ? 0 : 1),
+      _rex_bo1_party_count: () => party,
+      _rex_bo1_dvar_query: () => (game.typed() === 'com_errorMessage' ? text.length : 0),
+      _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+      _rex_bo1_join_begin: () => { joins.push({ time, text, inMenus: time >= menusAt }); },
+    });
+    await runMatch(game, params('mode=zm&match=join&players=2'), {
+      say: (line) => said.push(line),
+      sleep: async () => {
+        time += 1;
+        if (joins.length === 1 && time === joins[0].time + 9) { text = 'The game is already running'; menusAt = Infinity; }
+        if (menusAt === Infinity && game.ran.includes('set com_errorMessage ""')) { text = ''; menusAt = time + 8; }
+        if (joins.length === 2 && time === joins[1].time + 4) party = 2;
+      },
+      running: () => time < 60,
+    });
+    expect(joins).toHaveLength(2);
+    expect(joins[1]).toMatchObject({ text: '', inMenus: true });
+    expect(joins[1].time).toBeLessThan(joins[0].time + 9 + 16);
+    expect(said.slice(0, 4)).toEqual([
+      'looking for the host', 'no open game yet. You join as soon as the host opens one',
+      'looking for the host', 'in the room, waiting for the host to start',
+    ]);
+  });
+
   function fakeScore(overrides = {}) {
     const seen = [];
     const note = (what) => (...args) => { seen.push([what, ...args]); };
