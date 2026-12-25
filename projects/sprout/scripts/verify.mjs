@@ -17,6 +17,7 @@ export async function verify({ driver, request, capture }) {
   const tab = (name) => page.getByRole("tab", { name, exact: true });
   const settled = (dialog) =>
     dialog.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+  const loaded = () => page.waitForFunction(() => !document.querySelector(".sf-loading"), null, { timeout: 10_000 });
   await driver.goto("/");
   const setup = page.getByRole("dialog");
   await setup.waitFor();
@@ -28,16 +29,20 @@ export async function verify({ driver, request, capture }) {
 
   for (const main of ["Home", "Watch"]) {
     await tab(main).click();
+    await loaded();
     await page.waitForFunction(() => [...document.images].every((image) => image.complete), null, { timeout: 5000 });
     await capture(main.toLowerCase());
   }
   await page.getByRole("tablist", { name: "Sprout sections" }).getByRole("tab", { name: "Words" }).click();
+  await loaded();
   await capture("words");
   await tab("Graph").click();
+  await loaded();
   await capture("graph");
   await tab("Library").click();
   for (const section of sections) {
     await tab(section).or(page.locator(".sf-shelves").getByRole("button", { name: section, exact: true })).click();
+    await loaded();
     await capture(`library-${section.toLowerCase().replace(" ", "-")}`);
   }
   for (const surface of ["Library", "Watch"]) {

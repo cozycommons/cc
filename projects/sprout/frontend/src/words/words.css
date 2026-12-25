@@ -42,7 +42,7 @@
   border: 0;
   border-radius: 999px;
   background: #fffdf8;
-  color: #7c1f19;
+  color: var(--accent-deep);
   font: 700 17px/1 var(--font-ui);
   cursor: pointer;
 }

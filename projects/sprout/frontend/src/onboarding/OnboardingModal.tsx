@@ -128,6 +128,10 @@ function Flow({
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(null);
+  const hush = () => {
+    stopSpeaking();
+    audio.stop();
+  };
   const stage = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const mountedRef = useRef(false);
@@ -136,7 +140,7 @@ function Flow({
   const at = steps.indexOf(step);
   const set = (patch: Partial<Answers>) => setAnswers((current) => ({ ...current, ...patch }));
   const go = (next: Step) => {
-    stopSpeaking();
+    hush();
     setProblem(null);
     setStep(next);
   };
@@ -192,7 +196,7 @@ function Flow({
 
   function back() {
     if (step === "ear" && earIndex === 1) {
-      stopSpeaking();
+      hush();
       setProblem(null);
       setEarIndex(0);
       return;
@@ -338,7 +342,7 @@ function Flow({
                 else void playPhraseAudio(undefined, check.text, primary, check.rate);
               }}
               onPick={(choice) => {
-                stopSpeaking();
+                hush();
                 const nextPicks: [string | null, string | null] = [earPicks[0], earPicks[1]];
                 nextPicks[earIndex] = choice;
                 setEarPicks(nextPicks);
@@ -355,7 +359,7 @@ function Flow({
                 }
               }}
               onSkipCheck={() => {
-                stopSpeaking();
+                hush();
                 setEarPicks([null, null]);
                 setEarIndex(0);
                 set({ ear: null });
