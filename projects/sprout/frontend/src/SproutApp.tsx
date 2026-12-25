@@ -17,9 +17,7 @@ import {
   type SproutState,
 } from "./api";
 import { userPrefsApi } from "./clients/userPrefs";
-import { recordStudiedLane, syncStudiedLanes } from "./bridge/prefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
-import { registerOfflineLibrary } from "./offline/registry";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
@@ -162,13 +160,7 @@ export default function SproutApp() {
       fridgeApi.library().then(newestPerLabel),
     ]);
     setState(st);
-    const studied: Lane[] = [st.prefs.primary_lane];
-    for (const key of Object.keys(st.level_profiles)) {
-      if (key === "cantonese" || key === "mandarin") studied.push(key);
-    }
-    syncStudiedLanes(studied);
     setOpenBank(bank);
-    for (const item of libraries) registerOfflineLibrary(item.library_id, item.label);
     setFridgeItems(libraries);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
 
@@ -328,7 +320,6 @@ export default function SproutApp() {
     try {
       const nextPrefs = await sproutApi.updatePrefs({ primary_lane: nextLane });
       setState((prev) => (prev ? { ...prev, prefs: nextPrefs } : prev));
-      recordStudiedLane(nextLane);
     } catch (err) {
       show(before);
       setError(err instanceof Error ? err.message : "Could not update lane");
@@ -362,6 +353,9 @@ export default function SproutApp() {
     for (const item of targets) {
       if (item.in_review) continue;
       await sproutApi.createCard({
+        source_kind: "phrase-pack",
+        source_id: item.id,
+        pack_id: pack.id,
         canto_trad: item.canto_trad,
         canto_jyutping: item.canto_jyutping,
         mando_trad: item.mando_trad,
@@ -643,12 +637,6 @@ export default function SproutApp() {
             lane={lane}
             opts={prefs.display_opts}
             readingMode={prefs.reading_mode}
-            offline={{
-              feedLibrary,
-              lane,
-              kidsOnly: prefs.audience_preset === "kids",
-              earBand: level?.ear_band ?? null,
-            }}
             onOpenChange={setDisplayOpen}
             onOptsChange={(display_opts) => void handlePrefsChange({ display_opts })}
             onReadingModeChange={(reading_mode) => void handlePrefsChange({ reading_mode })}

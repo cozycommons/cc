@@ -6,8 +6,6 @@ export interface ClipFocus {
   clipId: string;
   lineId?: string;
   patternId?: string;
-  patternIds?: readonly string[];
-  filterLabel?: string;
 }
 
 export interface CourseTarget extends Partial<Pick<CourseRef, "lessonId" | "timestampSec">> {

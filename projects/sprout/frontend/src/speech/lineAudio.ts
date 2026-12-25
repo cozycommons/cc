@@ -2,7 +2,6 @@ import type { MediaRef } from "../../../src/contracts/watch.ts";
 import { fridgeApi } from "../api";
 import { getFridgeTicket, safeFridgeMemberUrl } from "../fridgeData";
 import { newestPerLabel } from "../libraries";
-import { readOfflineArrayBuffer } from "../offline/offlinePack";
 
 const ATTEMPTS = 6;
 const WAIT_MS = 1_200;
@@ -10,9 +9,6 @@ const EXPIRED = [401, 403, 410];
 
 export async function loadLineAudio({ label, path }: MediaRef, signal: AbortSignal): Promise<ArrayBuffer | null> {
   try {
-    const cached = await readOfflineArrayBuffer({ label, path });
-    if (signal.aborted) return null;
-    if (cached) return cached;
     const library = newestPerLabel(await fridgeApi.library()).find((item) => item.label === label);
     if (!library) return null;
     let renewTicket = false;

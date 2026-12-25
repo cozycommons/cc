@@ -1,15 +1,11 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { Blocks, Headphones } from "lucide-react";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
-import { CommutePlayer } from "../commute/CommutePlayer";
-import { buildCommuteQueue } from "../commute/queue";
 import { usePublished } from "../graph/feed";
-import { LazyBoundary } from "../LazyBoundary";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -18,10 +14,6 @@ import { dueSession, matchSet, studyItem, type StudyItem } from "./session";
 import { StudySession } from "./StudySession";
 import { WordLists } from "./WordLists";
 import "./words.css";
-
-const SentenceBuilder = lazy(() =>
-  import("../play/SentenceBuilder").then((mod) => ({ default: mod.SentenceBuilder })),
-);
 
 export interface WordsViewProps extends ShellProps {
   bridgeVisible: boolean;
@@ -57,7 +49,6 @@ export function WordsView({
   onCreateCard,
   onOpenPractice,
   onOpenOnboarding,
-  onPrefsChange,
   onOpenClip,
   onOpenCourseLesson,
   onShadow,
@@ -71,9 +62,8 @@ export function WordsView({
   );
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [commuting, setCommuting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [graded, setGraded] = useState<ReadonlyMap<string, EarCard>>(new Map());
   const audio = useClipAudio(feedLibrary);
   const studied = useRef(false);
   const refresh = useRef(onStateChanged);
@@ -106,12 +96,14 @@ export function WordsView({
 
   const items = useMemo(() => {
     const saved = new Map(data.words.map((word) => [word.card_id, word]));
-    return cards.map((card) => studyItem(card, saved.get(card.id) ?? null, lane));
-  }, [cards, data.words, lane]);
+    return cards.map((card) => {
+      const latest = graded.get(card.id);
+      const newer = latest && (latest.last_reviewed_at ?? "") > (card.last_reviewed_at ?? "");
+      return studyItem(newer ? latest : card, saved.get(card.id) ?? null, lane);
+    });
+  }, [cards, graded, data.words, lane]);
 
-  const commuteTracks = useMemo(() => buildCommuteQueue(items, data.lines), [items, data.lines]);
-
-  const due = dueSession(items, Date.now());
+  const due = dueSession(items, data.known, Date.now());
   const fresh = due.filter((item) => item.card.reps === 0).length;
   const headline =
     due.length === 0
@@ -139,40 +131,6 @@ export function WordsView({
     void load();
   }
 
-  if (playing) {
-    return (
-      <LazyBoundary>
-        <SentenceBuilder
-          lane={lane}
-          prefs={prefs}
-          savedLines={data.lines}
-          bites={published.bites}
-          graph={published.graph}
-          audio={audio}
-          onPrefsChange={onPrefsChange}
-          onShadow={onShadow}
-          onStateChanged={onStateChanged}
-          onClose={() => {
-            setPlaying(false);
-            void refresh.current();
-            void load();
-          }}
-        />
-      </LazyBoundary>
-    );
-  }
-
-  if (commuting) {
-    return (
-      <CommutePlayer
-        tracks={commuteTracks}
-        readingMode={prefs.reading_mode}
-        feedLibrary={feedLibrary}
-        onClose={() => setCommuting(false)}
-      />
-    );
-  }
-
   if (session) {
     return (
       <StudySession
@@ -193,6 +151,7 @@ export function WordsView({
             words: current.words.map((entry) => (entry.card_id === word.card_id ? word : entry)),
           }))
         }
+        onGraded={(card) => setGraded((current) => new Map(current).set(card.id, card))}
         onClose={closeSession}
       />
     );
@@ -206,28 +165,17 @@ export function WordsView({
         <div>
           <h1 id="words-hero">{headline}</h1>
           <p>{due.length > 0 ? "About 2 minutes" : "Save words while you watch, then come back."}</p>
-          <div className="wd-hero-actions">
-            {due.length > 0 && (
-              <Button
-                className="wd-study"
-                onClick={() => {
-                  studied.current = true;
-                  setSession({ items: due, matches: matchSet(due, items) });
-                }}
-              >
-                Study
-              </Button>
-            )}
-            <Button className="wd-play-btn" onClick={() => setPlaying(true)}>
-              <Blocks size={18} aria-hidden="true" />
-              Build sentences
+          {due.length > 0 && (
+            <Button
+              className="wd-study"
+              onClick={() => {
+                studied.current = true;
+                setSession({ items: due, matches: matchSet(due, items) });
+              }}
+            >
+              Study
             </Button>
-            {commuteTracks.length > 0 && (
-              <Button className="wd-commute" onClick={() => setCommuting(true)}>
-                <Headphones size={17} aria-hidden="true" /> Commute audio
-              </Button>
-            )}
-          </div>
+          )}
         </div>
         <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />
       </section>
@@ -255,8 +203,6 @@ export function WordsView({
         known={data.known}
         lines={data.lines}
         readingMode={prefs.reading_mode}
-        opts={prefs.display_opts}
-        graph={published.graph}
         courseRefs={courseRefs}
         onOpenClip={onOpenClip}
         onOpenCourseLesson={onOpenCourseLesson}
@@ -267,7 +213,10 @@ export function WordsView({
           }
         }}
         onKnow={({ lane: wordLane, word, reading }, known) =>
-          run(wordsApi.setKnown({ lane: wordLane, word, reading, known }), "Could not update that word.")
+          run(
+            wordsApi.setKnown({ lane: wordLane, word, reading, known }).then(() => void refresh.current()),
+            "Could not update that word.",
+          )
         }
         onDeleteCard={(cardId) => run(onDeleteCard(cardId), "Could not remove that word.")}
         onDeleteLine={(line) => run(wordsApi.deleteLine(line.clip_id, line.line_id), "Could not remove that sentence.")}

@@ -5,11 +5,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { BookOpen, Bookmark, Check, Mic, Pencil, Play, Volume2, X } from "lucide-react";
 import type { CourseRef } from "../../../src/contracts/watch.ts";
-import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
-import { BridgeCard } from "../bridge/BridgeCard";
-import { lookupBridgeByWord } from "../bridge/entries";
-import { CharacterBreakdown } from "../characters/CharacterBreakdown";
-import type { Graph } from "../graph/model";
+import type { DisplayOpts } from "../../../src/contracts/words.ts";
 import { RubyText, RubyWord } from "../tone/RubyText";
 import { hasCharacters } from "./cues";
 import type { ClipExamples, ExampleRef } from "./feed";
@@ -18,8 +14,6 @@ import type { Vocabulary, WordTarget } from "./useVocabulary";
 interface WordPopoverProps {
   target: WordTarget;
   opts: DisplayOpts;
-  readingMode?: ReadingMode;
-  graph?: Graph;
   examples: ClipExamples | null;
   course: CourseRef | undefined;
   vocabulary: Vocabulary;
@@ -35,20 +29,13 @@ type PanelKey = "meaning" | "characters" | "examples";
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function Meaning({
-  target,
-  opts,
-  course,
-  vocabulary,
-  onOpenCourse,
-}: Pick<WordPopoverProps, "target" | "opts" | "course" | "vocabulary" | "onOpenCourse">) {
-  const { clip, word, entry } = target;
+function Meaning({ target, course, vocabulary, onOpenCourse }: Pick<WordPopoverProps, "target" | "course" | "vocabulary" | "onOpenCourse">) {
+  const { word, entry } = target;
   const trick = vocabulary.savedCard(word)?.memory_trick ?? "";
   const [draft, setDraft] = useState<string | null>(null);
   const meaning = word.gloss || entry.senses[0];
   const others = entry.senses.filter((sense) => sense !== meaning);
   const tags = [entry.pos, entry.register === "neutral" ? null : entry.register].filter((tag) => tag !== null);
-  const bridge = lookupBridgeByWord({ lane: clip.lane, word: word.text, reading: entry.reading, lexKey: word.lexKey });
   return (
     <>
       <p className="wt-meaning">{meaning}</p>
@@ -58,7 +45,6 @@ function Meaning({
           {tags.map((tag) => <li key={tag}>{capital(tag)}</li>)}
         </ul>
       )}
-      {bridge && <BridgeCard entry={bridge} currentLane={clip.lane} opts={opts} variant="popover" />}
       <div className="wt-links">
         {draft === null ? (
           <Button className="wt-trick" onClick={() => setDraft(trick)}>
@@ -98,8 +84,6 @@ function Meaning({
 export function WordPopover({
   target,
   opts,
-  readingMode = "both",
-  graph,
   examples,
   course,
   vocabulary,
@@ -148,19 +132,19 @@ export function WordPopover({
           {panels.map(([key, name]) => <TabsTab key={key} value={key}>{name}</TabsTab>)}
         </TabsList>
         <TabsPanel value="meaning" className="wt-pop-panel">
-          <Meaning key={word.id} target={target} opts={opts} course={course} vocabulary={vocabulary} onOpenCourse={onOpenCourse} />
+          <Meaning key={word.id} target={target} course={course} vocabulary={vocabulary} onOpenCourse={onOpenCourse} />
         </TabsPanel>
         <TabsPanel value="characters" className="wt-pop-panel">
-          <CharacterBreakdown
-            text={word.text}
-            lane={clip.lane}
-            opts={opts}
-            readingMode={readingMode}
-            syllables={word.syllables}
-            lexChars={entry.chars}
-            graph={graph}
-            variant="popover"
-          />
+          <ul className="wt-chars">
+            {entry.chars.map((part, index) => (
+              <li key={index}>
+                <span className="wt-char">{part.char}</span>
+                <span className="wt-char-reading">{part.reading}</span>
+                <span>{part.gloss}</span>
+                {part.alsoIn.length > 0 && <span className="wt-also">Also in {part.alsoIn.join(" ")}</span>}
+              </li>
+            ))}
+          </ul>
         </TabsPanel>
         <TabsPanel value="examples" className="wt-pop-panel">
           {examples && (

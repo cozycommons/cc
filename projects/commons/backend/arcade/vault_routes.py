@@ -10,6 +10,7 @@ import re
 import tempfile
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -295,16 +296,16 @@ def web_save(row: dict, head_save_id: int | None) -> dict:
 def vault_overview(request: Request, user=Depends(current_user)):
     user_id, state = str(user.id), vault(request)
     games, found, fridge = library_now(request, user_id)
-    waiting = [row["game_id"] for row in state.held(user_id)]
+    waiting = Counter(row["game_id"] for row in state.held(user_id))
     return reply({
         "fridge": fridge,
         "devices": state.devices(user_id),
         "games": [{
             "id": game["id"], "name": title(game), "platform": PLATFORMS[game["platform"]][1],
             "cartridge_code": game.get("cartridge_code"),
-            "available": available(game, found), "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
-            "held": waiting.count(game["id"]),
-        } for game in games if available(game, found) or game["head_at"] or game["id"] in waiting],
+            "available": is_available, "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
+            "held": waiting[game["id"]],
+        } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting],
     })
 
 
@@ -558,7 +559,11 @@ def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = 
     game = answer(vault(request).game, user_id, checked(rom_id))
     if game["rom_blob"]:
         return added_rom(request, user_id, game, HEADERS)
-    _, found = romm_library(request, user_id)
+    try:
+        found = roms(request, user_id)
+    except STORE_ERRORS:
+        logger.warning("arcade save vault could not read Fridge", exc_info=True)
+        raise HTTPException(503, "Cozy Fridge is not answering", headers={**HEADERS, "Retry-After": "5"}) from None
     rom = found.get(game["rom_sha256"])
     if rom is None:
         raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)

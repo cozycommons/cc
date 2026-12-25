@@ -5,7 +5,6 @@ import type { FridgeLibraryItem, LevelProfile } from "../api";
 import { companionOf } from "../Avatar";
 import { Critter } from "../critters/Critter";
 import { fetchFridgeJson } from "../fridgeData";
-import { registerOfflineLibrary } from "../offline/offlinePack";
 import type { ClipFocus, ShellProps } from "../shell";
 import "./watch.css";
 import { WatchFeed } from "./WatchFeed";
@@ -28,14 +27,12 @@ export function WatchView({ feedLibrary, level, ...props }: WatchViewProps) {
   const [state, setState] = useState<FeedState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const libraryId = feedLibrary?.library_id;
-  const libraryLabel = feedLibrary?.label;
 
   useEffect(() => {
-    if (!libraryId || !libraryLabel) return;
-    registerOfflineLibrary(libraryId, libraryLabel);
+    if (!libraryId) return;
     const controller = new AbortController();
     setState({ kind: "loading" });
-    fetchFridgeJson<unknown>(libraryId, "feed.json", { signal: controller.signal, label: libraryLabel }).then(
+    fetchFridgeJson<unknown>(libraryId, "feed.json", { signal: controller.signal }).then(
       ({ data, baseUrl }) => {
         if (controller.signal.aborted) return;
         const feed = FeedManifest.safeParse(data);
@@ -46,7 +43,7 @@ export function WatchView({ feedLibrary, level, ...props }: WatchViewProps) {
       },
     );
     return () => controller.abort();
-  }, [libraryId, libraryLabel, attempt]);
+  }, [libraryId, attempt]);
 
   if (!feedLibrary) {
     return (

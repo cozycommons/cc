@@ -1,15 +1,12 @@
+import { openMic } from "../openMic";
 import { detectPitchHz } from "../pitch";
 
 export async function recordPitch(ms: number, signal: AbortSignal): Promise<number[]> {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
-  const context = new AudioContext();
+  const { context, analyser, close } = await openMic(
+    { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    signal,
+  );
   try {
-    await context.resume();
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 2048;
-    context.createMediaStreamSource(stream).connect(analyser);
     const frame = new Float32Array(analyser.fftSize);
     const samples: number[] = [];
     await new Promise<void>((resolve) => {
@@ -26,7 +23,6 @@ export async function recordPitch(ms: number, signal: AbortSignal): Promise<numb
     });
     return samples;
   } finally {
-    for (const track of stream.getTracks()) track.stop();
-    await context.close();
+    close();
   }
 }

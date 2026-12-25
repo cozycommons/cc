@@ -5,7 +5,6 @@ import { graphApi } from "../clients/graph";
 import { speechApi } from "../clients/speech";
 import type { ShadowRequest } from "../shell";
 import { playPhraseAudio, speakPhrase, stopSpeaking } from "../speech";
-import { AbReplayController, zeroPcm, type AbReplayState } from "./abReplay";
 import { checkTurn } from "./checkTurn";
 import { loadLineAudio } from "./lineAudio";
 import { captureFrom, longestTurnMs, loopReducer, newLoop, nextTimer, type LoopState } from "./machine";
@@ -25,16 +24,12 @@ export interface SpeechLoop {
   sent: boolean;
   opening: boolean;
   nativeMs: number;
-  hasActorAudio: boolean;
-  abReplay: AbReplayState;
   start: () => void;
   stopSpeaking: () => void;
   again: () => void;
   hold: () => void;
   cannotSpeak: () => void;
   playLine: () => void;
-  playActorThenMe: () => void;
-  playMe: () => void;
   reveal: () => void;
 }
 
@@ -55,15 +50,12 @@ export function useSpeechLoop(
   const [online, setOnline] = useState<boolean | null>(null);
   const [sent, setSent] = useState(true);
   const [opening, setOpening] = useState(false);
-  const [hasActorAudio, setHasActorAudio] = useState(false);
-  const [abReplay, setAbReplay] = useState<AbReplayState>({ phase: "idle", mode: null, hasTake: false });
   const { phase, turnId } = state;
   const prompted = !request.recall || state.revealed;
   const deviceVoice = request.deviceVoice ?? true;
   const nativeMs = request.audio?.durationMs ?? request.syllables.length * MS_PER_SYLLABLE;
 
   const mic = useRef<MicSession | null>(null);
-  const ab = useRef<AbReplayController | null>(null);
   const life = useRef(new AbortController());
   const audio = useRef<Promise<ArrayBuffer | null>>(Promise.resolve(null));
   const promptEnd = useRef<number | null>(null);
@@ -86,9 +78,8 @@ export function useSpeechLoop(
     dispatch({ type: "interrupted" });
   }, [closeMic]);
 
-  const start = useCallback(() => {
+  const openSession = useCallback((auto: boolean) => {
     const { signal } = life.current;
-    ab.current?.clearTake();
     closeMic();
     stopSpeaking();
     setOpening(true);
@@ -103,34 +94,25 @@ export function useSpeechLoop(
         dispatch({ type: "ready", turnId: crypto.randomUUID() });
       })
       .catch(() => {
-        if (!signal.aborted) dispatch({ type: "blocked" });
+        if (!signal.aborted && !auto) dispatch({ type: "blocked" });
       })
       .finally(() => {
         if (!signal.aborted) setOpening(false);
       });
   }, [closeMic, loseMic]);
+  const start = useCallback(() => openSession(false), [openSession]);
 
   useEffect(() => {
     const controller = new AbortController();
     life.current = controller;
-    const replay = new AbReplayController({ onStateChange: setAbReplay });
-    ab.current = replay;
-    setAbReplay(replay.state);
-    setHasActorAudio(false);
-    const loaded = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
-    audio.current = loaded;
-    void loaded.then((file) => {
-      if (!controller.signal.aborted) setHasActorAudio(file !== null);
-    });
-    if (micWorked && canSpeak) start();
+    audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
+    if (micWorked && canSpeak) openSession(true);
     return () => {
       controller.abort();
-      replay.dispose();
-      if (ab.current === replay) ab.current = null;
       closeMic();
       stopSpeaking();
     };
-  }, [request, canSpeak, start, closeMic]);
+  }, [request, canSpeak, openSession, closeMic]);
 
   useEffect(() => {
     const onHidden = () => {
@@ -154,7 +136,6 @@ export function useSpeechLoop(
     const session = mic.current;
     if (phase !== "listen" || !session || !turnId) return;
     let stale = false;
-    ab.current?.clearTake();
     session.discard();
     const play = async () => {
       if (!prompted) {
@@ -233,17 +214,8 @@ export function useSpeechLoop(
     recorded.current = new Float32Array();
     checkTurn({ target, pcm, nativeF0: f0, nativeSpans: timedSpans(syllables), voice: now.voice_ref, signal: controller.signal }, coachOnline !== false).then(
       (outcome) => {
-        if (controller.signal.aborted) {
-          zeroPcm(pcm);
-          return;
-        }
-        if (!outcome) {
-          zeroPcm(pcm);
-          ab.current?.clearTake();
-          return dispatch({ type: "notHeard", turnId });
-        }
-        ab.current?.setTake(pcm, MIC_RATE);
-        zeroPcm(pcm);
+        if (controller.signal.aborted) return;
+        if (!outcome) return dispatch({ type: "notHeard", turnId });
         setOnline(outcome.result.mode === "full");
         dispatch({ type: "scored", turnId, outcome });
         if (outcome.passed) mic.current?.chime();
@@ -251,15 +223,10 @@ export function useSpeechLoop(
         void recordTurn(request, outcome.passed);
       },
       () => {
-        zeroPcm(pcm);
-        ab.current?.clearTake();
         if (!controller.signal.aborted) dispatch({ type: "notHeard", turnId });
       },
     );
-    return () => {
-      controller.abort();
-      zeroPcm(pcm);
-    };
+    return () => controller.abort();
   }, [phase, turnId, request]);
 
   useEffect(() => {
@@ -276,44 +243,9 @@ export function useSpeechLoop(
   }, [state]);
 
   useEffect(() => {
-    if (phase === "quiet") {
-      ab.current?.clearTake();
-      closeMic();
-    }
-    if (phase === "done") {
-      ab.current?.clearTake();
-      latest.current.onDone();
-    }
+    if (phase === "quiet") closeMic();
+    if (phase === "done") latest.current.onDone();
   }, [phase, closeMic]);
-
-  const playActorThenMe = useCallback(() => {
-    const replay = ab.current;
-    if (!replay) return;
-    dispatch({ type: "hold" });
-    mic.current?.stopPlaying();
-    stopSpeaking();
-    if (replay.state.phase !== "idle" && replay.state.mode === "ab") {
-      replay.stop();
-      return;
-    }
-    void audio.current.then((file) => {
-      if (life.current.signal.aborted || ab.current !== replay) return;
-      void replay.playActorThenMe(file);
-    });
-  }, []);
-
-  const playMe = useCallback(() => {
-    const replay = ab.current;
-    if (!replay) return;
-    dispatch({ type: "hold" });
-    mic.current?.stopPlaying();
-    stopSpeaking();
-    if (replay.state.phase === "me" && replay.state.mode === "me") {
-      replay.stop();
-      return;
-    }
-    void replay.playMe();
-  }, []);
 
   const playLine = useCallback(() => {
     void audio.current.then((file) => {
@@ -332,8 +264,6 @@ export function useSpeechLoop(
     sent,
     opening,
     nativeMs,
-    hasActorAudio,
-    abReplay,
     start,
     stopSpeaking: () => {
       if (phase !== "speak" || !turnId || !mic.current) return;
@@ -342,18 +272,12 @@ export function useSpeechLoop(
       dispatch({ type: spoke ? "spoke" : "notHeard", turnId });
     },
     again: () => {
-      ab.current?.clearTake();
       if (mic.current) dispatch({ type: "again", turnId: crypto.randomUUID() });
       else start();
     },
     hold: () => dispatch({ type: "hold" }),
-    cannotSpeak: () => {
-      ab.current?.clearTake();
-      dispatch({ type: "cannotSpeak" });
-    },
+    cannotSpeak: () => dispatch({ type: "cannotSpeak" }),
     playLine,
-    playActorThenMe,
-    playMe,
     reveal: () => dispatch({ type: "reveal" }),
   };
 }

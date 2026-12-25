@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { BookOpen, CloudCheck, Play, VolumeX } from "lucide-react";
+import { BookOpen, Play, VolumeX } from "lucide-react";
 import type { CourseRef, FeedCard, WatchClipV3, WatchLineV3, WatchWordV3 } from "../../../src/contracts/watch.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import { cueAt, startCue, type Cue } from "./cues";
@@ -18,7 +18,6 @@ interface ClipSlideProps {
   paused: boolean;
   sound: boolean;
   failed: boolean;
-  offlineReady?: boolean;
   speed: Speed;
   prefs: UserPrefs;
   pickedId: string | null;
@@ -27,7 +26,6 @@ interface ClipSlideProps {
   onStage: () => void;
   onSound: () => void;
   onRetry: () => void;
-  onReplay?: () => void;
   onWord: (clip: WatchClipV3, active: WatchLineV3, tapped: WatchLineV3, word: WatchWordV3) => void;
   onDismiss: () => void;
   onReadings: () => void;
@@ -54,7 +52,6 @@ export function ClipSlide({
   paused,
   sound,
   failed,
-  offlineReady = false,
   speed,
   prefs,
   pickedId,
@@ -63,7 +60,6 @@ export function ClipSlide({
   onStage,
   onSound,
   onRetry,
-  onReplay,
   onWord,
   onDismiss,
   onReadings,
@@ -73,7 +69,6 @@ export function ClipSlide({
 }: ClipSlideProps) {
   const [liveCue, setLiveCue] = useState<Cue>(startCue);
   const [loopId, setLoopId] = useState<string | null>(null);
-  const prevMsRef = useRef<number | null>(null);
   const cue = current ? liveCue : startCue;
   const line = clip?.lines[cue.line];
   const loopLine = clip?.lines.find((candidate) => candidate.id === loopId);
@@ -81,11 +76,9 @@ export function ClipSlide({
 
   useEffect(() => {
     if (!current) return;
-    prevMsRef.current = null;
     return () => {
       setLiveCue(startCue);
       setLoopId(null);
-      prevMsRef.current = null;
     };
   }, [current]);
 
@@ -95,30 +88,17 @@ export function ClipSlide({
       const video = getVideo();
       if (video) {
         let ms = Math.round(video.currentTime * 1000);
-        const prevMs = prevMsRef.current;
         if (loopLine && (ms >= loopLine.endMs || ms < loopLine.startMs - LOOP_SLACK_MS)) {
-          if (prevMs !== null && ms >= loopLine.endMs && prevMs < loopLine.endMs) {
-            onReplay?.();
-          }
           ms = loopLine.startMs;
           video.currentTime = ms / 1000;
-        } else if (
-          !loopLine &&
-          prevMs !== null &&
-          prevMs - ms > 1500 &&
-          prevMs >= clip.durationMs * 0.7 &&
-          ms <= 1000
-        ) {
-          onReplay?.();
         }
-        prevMsRef.current = ms;
         const next = cueAt(clip.lines, ms);
         setLiveCue((now) => (now.line === next.line && now.word === next.word ? now : next));
       }
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);
-  }, [clip, playing, loopLine, getVideo, onReplay]);
+  }, [clip, playing, loopLine, getVideo]);
 
   return (
     <article
@@ -149,12 +129,6 @@ export function ClipSlide({
       <div className="wt-meta">
         {card.show.title !== card.title && <span className="wt-source">{card.show.title}</span>}
         <h2>{card.title}</h2>
-        {offlineReady && (
-          <span className="wt-offline-badge" data-testid="offline-ready-badge">
-            <CloudCheck size={13} aria-hidden="true" />
-            Offline ready
-          </span>
-        )}
         {courseRef && (
           <Button className="wt-course" title={courseRef.title} onClick={() => onOpenCourse(courseRef)}>
             <BookOpen size={15} aria-hidden="true" />

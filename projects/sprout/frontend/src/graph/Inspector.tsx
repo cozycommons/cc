@@ -3,16 +3,13 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { BookOpen, Mic, Play, Star, X } from "lucide-react";
 import { masteryNames, type GraphNode, type NodeMastery } from "../../../src/contracts/graph.ts";
-import { hanOf, type CourseRef, type FeedManifest, type LaneType } from "../../../src/contracts/watch.ts";
+import type { CourseRef, FeedManifest } from "../../../src/contracts/watch.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
-import { CharacterBreakdown } from "../characters/CharacterBreakdown";
 import type { ClipFocus, ShadowRequest } from "../shell";
-import { BridgeCard } from "../bridge/BridgeCard";
-import { lookupBridgeByNode } from "../bridge/entries";
 import { Surface } from "../theme/Surface";
 import { RubyText, RubyWord } from "../tone/RubyText";
 import { kindLabels, masteryLabels } from "./Canvas";
-import { patternNotes } from "./core";
+import { bridges, coreNode, patternNotes } from "./core";
 import { syllablesOf as spokenSyllables } from "../words/syllables";
 import { courseRefsOf, FOCUS_LIMIT, neighbors, syllablesOf, uniqueCourses, type ViewGraph } from "./model";
 
@@ -106,7 +103,7 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
   const note = patternNotes.get(node.id);
   const pattern = node.kind === "pattern" ? feed?.patterns.find((entry) => entry.id === node.patternId) : undefined;
   const template = pattern?.template ?? note?.template;
-  const bridge = lookupBridgeByNode(node);
+  const bridge = coreNode(bridges.get(node.id) ?? "");
   const before = view.edges.flatMap((edge) => (edge.kind === "builds_on" && edge.from === node.id ? [view.nodes.get(edge.to)!] : []));
   const after = view.edges.flatMap((edge) => (edge.kind === "builds_on" && edge.to === node.id ? [view.nodes.get(edge.from)!] : []));
   const characters = linked.filter((other) => other.kind === "char");
@@ -123,12 +120,6 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
   const say = sayRequest(node, lessons);
   const full = !focused && focusCount >= FOCUS_LIMIT;
   const learnable = node.kind !== "clip" && node.kind !== "course_lesson";
-  const viewLane: LaneType =
-    "lane" in node
-      ? node.lane
-      : ([...view.nodes.values()].find((entry): entry is Extract<GraphNode, { lane: LaneType }> => "lane" in entry)?.lane ?? "cantonese");
-  const showCharBreakdown =
-    (node.kind === "word" || node.kind === "pattern" || node.kind === "char") && hanOf(node.label).length > 0;
 
   return (
     <>
@@ -210,27 +201,18 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
         </section>
       )}
 
-      {bridge && "lane" in node && (
-        <BridgeCard entry={bridge} currentLane={node.lane} opts={prefs.display_opts} variant="inspector" />
+      {bridge && "lane" in bridge && "reading" in bridge && (
+        <section className="lg-section">
+          <h3>In {bridge.lane === "mandarin" ? "Mandarin" : "Cantonese"}</h3>
+          <p className="lg-bridge">
+            <strong lang={bridge.lane === "mandarin" ? "zh-TW" : "zh-HK"}>{bridge.label}</strong>
+            <span>{bridge.reading}</span>
+          </p>
+        </section>
       )}
 
       <Links title="Builds on" nodes={before} onSelect={onSelect} />
       <Links title="Leads to" nodes={after} onSelect={onSelect} />
-      {showCharBreakdown && (
-        <section className="lg-section">
-          <h3>Character breakdown</h3>
-          <CharacterBreakdown
-            text={node.label}
-            lane={viewLane}
-            opts={prefs.display_opts}
-            readingMode={prefs.reading_mode}
-            syllables={"reading" in node ? (syllablesOf(viewLane, node.label, node.reading) ?? undefined) : undefined}
-            graph={{ nodes: [...view.nodes.values()], edges: view.edges }}
-            variant="paper"
-            onSelectNode={onSelect}
-          />
-        </section>
-      )}
       <Links title="Characters" nodes={characters} onSelect={onSelect} />
       {pair.length === 0 && node.kind !== "clip" && node.kind !== "course_lesson" && (
         <Links title={node.kind === "char" ? "Words with this character" : "Connected"} nodes={related} onSelect={onSelect} />

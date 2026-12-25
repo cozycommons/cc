@@ -5,9 +5,7 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { X } from "lucide-react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
-import { OfflinePackSection, type OfflinePackSectionProps } from "../offline/OfflinePackSection";
 import { Surface } from "../theme/Surface";
-import { useBridgeVisible } from "../bridge/prefs";
 import type { SurfaceName } from "./palette";
 import { RubyText, RubyWord, type RubyWordData } from "./RubyText";
 import { ToneLegend } from "./ToneLegend";
@@ -18,7 +16,6 @@ export interface DisplaySheetProps {
   lane: LaneType;
   opts: DisplayOpts;
   readingMode: ReadingMode;
-  offline?: OfflinePackSectionProps;
   onOpenChange: (open: boolean) => void;
   onOptsChange: (patch: Partial<DisplayOpts>) => void;
   onReadingModeChange: (mode: ReadingMode) => void;
@@ -67,12 +64,10 @@ export function DisplaySheet({
   lane,
   opts,
   readingMode,
-  offline,
   onOpenChange,
   onOptsChange,
   onReadingModeChange,
 }: DisplaySheetProps) {
-  const [bridgeVisible, setBridgeVisible] = useBridgeVisible();
   const romanization = lane === "cantonese" ? "Jyutping" : "Pinyin";
   const readingNames: Record<ReadingMode, string> = { both: "Both", reading: romanization, hanzi: "Characters" };
   return (
@@ -131,13 +126,7 @@ export function DisplaySheet({
             {toggles.map(([key, label]) => (
               <Toggle key={key} label={label} checked={opts[key]} onChange={(checked) => onOptsChange({ [key]: checked })} />
             ))}
-            <Toggle
-              label="HK ↔ TW Bridge"
-              checked={bridgeVisible}
-              onChange={setBridgeVisible}
-            />
           </div>
-          {offline && <OfflinePackSection {...offline} />}
         </Surface>
       </DialogContent>
     </Dialog>

@@ -10,32 +10,15 @@ import {
   type WatchWordV3,
 } from "../../../src/contracts/watch.ts";
 import type { ReadingMode } from "../../../src/contracts/words.ts";
-import { EASIER_SPEED, type TunerNudge } from "../adaptive/tuner";
-import { TunerPill } from "../adaptive/TunerPill";
-import { useWatchTuner } from "../adaptive/useWatchTuner";
 import { fetchFridgeJson, fetchOptionalFridgeJson, peekFridgeTicket, prefetchFridgeFiles, safeFridgeMemberUrl } from "../fridgeData";
 import { spokenNodeIds } from "../graph/core";
 import { usePublished } from "../graph/feed";
 import { coursesOf } from "../graph/model";
-import {
-  isClipOffline,
-  markClipPlayed,
-  registerOfflineLibrary,
-  subscribeOfflinePack,
-} from "../offline/offlinePack";
 import type { ClipFocus, ShellProps } from "../shell";
 import { BlobPool } from "./blobPool";
 import { canShadow, ClipSlide } from "./ClipSlide";
 import { pageAt, resumeMs } from "./cues";
-import {
-  examplesFor,
-  feedCards,
-  filterOptions,
-  multiPatternFilter,
-  type CustomPatternFilter,
-  type ExampleRef,
-  type FeedFilter,
-} from "./feed";
+import { examplesFor, feedCards, filterOptions, type ExampleRef, type FeedFilter } from "./feed";
 import { fetchFridgeBlob } from "./fridgeBlob";
 import type { Speed } from "./Rail";
 import { createSnippetPlayer, type Snippet } from "./snippet";
@@ -99,7 +82,6 @@ export function WatchFeed({
 }: WatchFeedProps) {
   const kidsOnly = prefs.audience_preset === "kids";
   const [picked, setPicked] = useState<FeedFilter>("all");
-  const [customFilter, setCustomFilter] = useState<CustomPatternFilter | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [seenFocus, setSeenFocus] = useState<ClipFocus | null>(null);
@@ -112,53 +94,28 @@ export function WatchFeed({
   const [portraits, setPortraits] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [examples, setExamples] = useState<ExamplesIndex | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [, setOfflineRevision] = useState(0);
   const [, redraw] = useState(0);
   const { graph } = usePublished(libraryId).published;
 
-  const tuner = useWatchTuner({ lane, earBand, clips });
-  const options = useMemo(
-    () => filterOptions({ feed, lane, kidsOnly, customFilter }),
-    [feed, lane, kidsOnly, customFilter],
-  );
+  const options = useMemo(() => filterOptions({ feed, lane, kidsOnly }), [feed, lane, kidsOnly]);
   const filter = options.some((option) => option.value === picked) ? picked : options[0].value;
   const cards = useMemo(() => {
-    const listed = feedCards({
-      feed,
-      lane,
-      kidsOnly,
-      filter,
-      earBand: tuner.tunedBand,
-      adaptiveDirection: tuner.adaptiveDirection,
-    });
+    const listed = feedCards({ feed, lane, kidsOnly, filter, earBand });
     const pinned = feed.clips.find((card) => card.clipId === pinnedId);
     return pinned && !listed.includes(pinned) ? [pinned, ...listed] : listed;
-  }, [feed, lane, kidsOnly, filter, tuner.tunedBand, tuner.adaptiveDirection, pinnedId]);
+  }, [feed, lane, kidsOnly, filter, earBand, pinnedId]);
   const index = Math.max(0, cards.findIndex((card) => card.clipId === currentId));
   const card: FeedCard | undefined = cards[index];
-  const speed: Speed = chosenSpeed ?? (tuner.tunedBand === 1 ? 0.75 : 1);
+  const speed: Speed = chosenSpeed ?? (earBand === 1 ? 0.75 : 1);
 
   if (focus !== seenFocus) {
     setSeenFocus(focus);
     const target = focus && feed.clips.find((candidate) => candidate.clipId === focus.clipId);
     if (target && (!kidsOnly || target.kidSafe)) {
-      const multiIds = focus.patternIds?.filter(Boolean) ?? [];
-      if (multiIds.length > 0 && (multiIds.length > 1 || focus.filterLabel)) {
-        const nextCustom: CustomPatternFilter = {
-          patternIds: multiIds,
-          label: focus.filterLabel ?? `My Focus (${multiIds.length})`,
-        };
-        setCustomFilter(nextCustom);
-        setPicked(multiPatternFilter(multiIds));
-        setPinnedId(target.clipId);
-      } else {
-        setCustomFilter(null);
-        const singleId = multiIds[0] ?? focus.patternId;
-        const filtered = options.find((option) => option.value === `pattern:${singleId}`);
-        if (filtered) setPicked(filtered.value);
-        else if (!cards.includes(target)) setPicked("all");
-        if (filtered || !cards.includes(target)) setPinnedId(target.clipId);
-      }
+      const filtered = options.find((option) => option.value === `pattern:${focus.patternId}`);
+      if (filtered) setPicked(filtered.value);
+      else if (!cards.includes(target)) setPicked("all");
+      if (filtered || !cards.includes(target)) setPinnedId(target.clipId);
       setCurrentId(target.clipId);
       setLookup(null);
       setPaused(false);
@@ -177,23 +134,8 @@ export function WatchFeed({
   const [snippet] = useState(createSnippetPlayer);
   const [lifetime] = useState(() => new AbortController());
   const [pool] = useState(
-    () =>
-      new BlobPool(
-        (path, signal) => fetchFridgeBlob(libraryId, path, signal, { label: libraryLabel }),
-        () => redraw((count) => count + 1),
-      ),
+    () => new BlobPool((path, signal) => fetchFridgeBlob(libraryId, path, signal), () => redraw((count) => count + 1)),
   );
-
-  useEffect(() => {
-    registerOfflineLibrary(libraryId, libraryLabel);
-    return subscribeOfflinePack(() => setOfflineRevision((count) => count + 1));
-  }, [libraryId, libraryLabel]);
-
-  useEffect(() => {
-    if (active && card?.clipId) {
-      markClipPlayed(card.clipId);
-    }
-  }, [active, card?.clipId]);
 
   const vocabulary = useVocabulary(libraryLabel, { active, onChanged: onStateChanged, onError: setNotice });
   const urlFor = (path: string) => safeFridgeMemberUrl(peekFridgeTicket(libraryId)?.base_url ?? baseUrl, path);
@@ -231,14 +173,14 @@ export function WatchFeed({
       if (clip === "failed") requested.current.delete(target.clipId);
       setClips((now) => new Map(now).set(target.clipId, clip));
     };
-    fetchFridgeJson<unknown>(libraryId, target.clipPath, { signal, label: libraryLabel }).then(
+    fetchFridgeJson<unknown>(libraryId, target.clipPath, { signal }).then(
       ({ data }) => {
         const parsed = WatchClipV3.safeParse(data);
         settle(parsed.success && parsed.data.id === target.clipId ? parsed.data : "failed");
       },
       () => settle("failed"),
     );
-  }, [libraryId, libraryLabel, lifetime]);
+  }, [libraryId, lifetime]);
 
   useEffect(() => {
     const around = windowAround(index).flatMap((position) => cards[position] ?? []);
@@ -333,15 +275,12 @@ export function WatchFeed({
     if (!active || !scroller.current || height === 0) return;
     const next = Math.min(cards.length - 1, pageAt(scroller.current.scrollTop, height, indexRef.current));
     if (next === indexRef.current) return;
-    const outgoingCard = cards[indexRef.current];
-    tuner.commitClip(outgoingCard);
     const outgoing = currentVideo();
     silence(outgoing);
     if (outgoing) outgoing.currentTime = 0;
     snippet.stop();
     indexRef.current = next;
     setCurrentId(cards[next].clipId);
-    tuner.resetClip(cards[next].clipId);
     setLookup(null);
     setPaused(false);
   }
@@ -381,17 +320,14 @@ export function WatchFeed({
     if (lineUrl) playSnippet({ url: lineUrl, fromMs: word.startMs + shift, toMs: word.endMs + shift, rate: speed });
   }
 
-  const recordReplay = useCallback(() => tuner.recordReplay(card?.clipId), [tuner, card?.clipId]);
-
   function openWord(clip: WatchClipV3, activeLine: WatchLineV3, line: WatchLineV3, word: WatchWordV3) {
     unlock();
     currentVideo()?.pause();
-    tuner.recordWordTap(clip.id, word.lexKey);
     const target: WordTarget = { clip, line, word, entry: clip.lexicon[word.lexKey] };
     setLookup({ target, resumeAt: resumeMs(activeLine, line) });
     playWord(target);
     if (!examples) {
-      fetchOptionalFridgeJson(libraryId, "examples.json", { signal: lifetime.signal, label: libraryLabel }).then(
+      fetchOptionalFridgeJson(libraryId, "examples.json", { signal: lifetime.signal }).then(
         (data) => {
           const parsed = ExamplesIndex.safeParse(data);
           if (parsed.success) setExamples(parsed.data);
@@ -441,29 +377,13 @@ export function WatchFeed({
   }, [pickedWordId]);
 
   function choose(value: FeedFilter) {
-    tuner.commitClip(card);
-    if (!value.startsWith("patterns:")) setCustomFilter(null);
     setPicked(value);
     setPinnedId(null);
     setCurrentId(null);
-    tuner.resetClip("");
     setLookup(null);
     setPaused(false);
     snippet.stop();
     silence(currentVideo());
-  }
-
-  const activeNudge = tuner.nudgeFor(card, currentClip, speed);
-
-  function handleNudgeAction(action: "accept" | "dismiss", nudge: TunerNudge) {
-    tuner.actOnNudge(action, nudge, card, currentClip, speed);
-    if (action === "accept") {
-      if (nudge.direction === "easier" && nudge.suggestedSpeed === EASIER_SPEED) {
-        setChosenSpeed(EASIER_SPEED);
-      } else if (nudge.direction === "harder" && speed < 1) {
-        setChosenSpeed(1);
-      }
-    }
   }
 
   function openShadow(clip: WatchClipV3, line: WatchLineV3) {
@@ -536,7 +456,6 @@ export function WatchFeed({
               paused={current && paused}
               sound={sound}
               failed={clip === "failed" || pool.failed(item.videoPath)}
-              offlineReady={isClipOffline(libraryLabel, item.clipId)}
               speed={speed}
               prefs={prefs}
               pickedId={current ? pickedWordId : null}
@@ -545,7 +464,6 @@ export function WatchFeed({
               onStage={onStage}
               onSound={onSound}
               onRetry={() => retry(item)}
-              onReplay={current ? recordReplay : undefined}
               onWord={openWord}
               onDismiss={closeLookup}
               onReadings={() =>
@@ -606,8 +524,6 @@ export function WatchFeed({
         <WordPopover
           target={target}
           opts={prefs.display_opts}
-          readingMode={prefs.reading_mode}
-          graph={graph}
           examples={examplesFor(examples, { feed, lexKey: target.word.lexKey, clipId: target.clip.id, kidsOnly })}
           course={coursesOf(graph, [`word:${target.word.lexKey}`])[0]}
           vocabulary={vocabulary}
@@ -620,13 +536,6 @@ export function WatchFeed({
           onShadow={canShadow(target.line) ? () => openShadow(target.clip, target.line) : null}
           onOpenCourse={onOpenCourseLesson}
           onClose={closeLookup}
-        />
-      )}
-      {activeNudge && !lookup && (
-        <TunerPill
-          nudge={activeNudge}
-          onAccept={(nudge) => handleNudgeAction("accept", nudge)}
-          onDismiss={(nudge) => handleNudgeAction("dismiss", nudge)}
         />
       )}
       {notice && <div className="wt-notice" role="status">{notice}</div>}

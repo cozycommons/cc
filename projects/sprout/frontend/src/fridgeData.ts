@@ -1,5 +1,4 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
-import { labelForOfflineLibrary } from "./offline/registry";
 import type {
   CatalogCourse,
   CatalogLesson,
@@ -183,14 +182,6 @@ export async function getFridgeTicket(libraryId: string, forceRefresh = false): 
   }
 }
 
-async function readCachedOfflineJson<T>(label: string, path: string): Promise<T | null> {
-  if (typeof globalThis === "undefined" || !("caches" in globalThis) || !globalThis.caches) {
-    return null;
-  }
-  const { readOfflineJson } = await import("./offline/offlinePack");
-  return readOfflineJson<T>({ label, path });
-}
-
 export async function fetchFridgeJson<T>(
   libraryId: string,
   memberPath: string,
@@ -199,23 +190,12 @@ export async function fetchFridgeJson<T>(
     pollMs?: number;
     onThawing?: () => void;
     signal?: AbortSignal;
-    label?: string;
-    bypassOfflineCache?: boolean;
   },
 ): Promise<{ data: T; baseUrl: string }> {
   if (!isSafeFridgeMemberPath(memberPath)) {
     throw new Error(`Invalid Fridge member path: ${memberPath}`);
   }
   const normalizedPath = memberPath.trim();
-  if (!options?.bypassOfflineCache) {
-    const label = options?.label ?? labelForOfflineLibrary(libraryId);
-    if (label) {
-      const cached = await readCachedOfflineJson<T>(label, normalizedPath);
-      if (cached !== null) {
-        return { data: cached, baseUrl: peekFridgeTicket(libraryId)?.base_url ?? "" };
-      }
-    }
-  }
   const maxAttempts = Math.max(1, Math.min(options?.maxAttempts ?? 18, 60));
   const pollMs = Math.max(0, options?.pollMs ?? 2200);
 
@@ -307,15 +287,8 @@ export async function fetchFridgeJson<T>(
 export async function fetchOptionalFridgeJson(
   libraryId: string,
   memberPath: string,
-  options?: { maxAttempts?: number; signal?: AbortSignal; label?: string; bypassOfflineCache?: boolean },
+  options?: { maxAttempts?: number; signal?: AbortSignal },
 ): Promise<unknown> {
-  if (!options?.bypassOfflineCache && isSafeFridgeMemberPath(memberPath)) {
-    const label = options?.label ?? labelForOfflineLibrary(libraryId);
-    if (label) {
-      const cached = await readCachedOfflineJson<unknown>(label, memberPath.trim());
-      if (cached !== null) return cached;
-    }
-  }
   const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
     ({ members }) => members.some((member) => member.path === memberPath),
     () => true,

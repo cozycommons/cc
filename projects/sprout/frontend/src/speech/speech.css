@@ -477,74 +477,9 @@
   cursor: pointer;
 }
 
-.sh-ab {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-[data-surface] .sh-ab-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--card);
-  color: var(--text);
-  font: 600 15px/1.2 var(--font-ui);
-  cursor: pointer;
-  transition: background-color 140ms ease-out, border-color 140ms ease-out, color 140ms ease-out;
-}
-
-[data-surface] .sh-ab-primary {
-  border-color: var(--accent-line, var(--control-line));
-  background: var(--accent-soft);
-}
-
-[data-surface] .sh-ab-btn[data-active="true"] {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.sh-ab-pair {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sh-ab-who {
-  padding: 2px 6px;
-  border-radius: 999px;
-  transition: background-color 140ms ease-out, color 140ms ease-out;
-}
-
-.sh-ab-who[data-speaking="true"] {
-  background: rgb(255 255 255 / 0.22);
-  font-weight: 800;
-}
-
-[data-surface="theater"] .sh-ab-btn[data-active="true"] .sh-ab-who[data-speaking="true"] {
-  background: rgb(0 0 0 / 0.16);
-}
-
-.sh-ab-arrow {
-  opacity: 0.72;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .sh-line[data-sweep="true"] li,
   .sh-main[data-timed="true"]::after {
     animation-duration: 1ms;
-  }
-
-  [data-surface] .sh-ab-btn,
-  .sh-ab-who {
-    transition: none;
   }
 }
