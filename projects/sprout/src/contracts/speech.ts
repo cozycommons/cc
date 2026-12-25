@@ -134,9 +134,14 @@ export function encodeSpeechFrame(target: SpeechTarget, pcm: Int16Array): Uint8A
 export function decodeSpeechFrame(frame: Uint8Array): { target: SpeechTarget; pcm: Int16Array } {
   if (frame.length < 4 || frame.length > SPEECH_FRAME_MAX_BYTES) throw new Error("Invalid speech frame");
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  const start = 4 + view.getUint32(0, true);
-  if (start > frame.length || (frame.length - start) % 2 !== 0) throw new Error("Invalid speech frame");
-  const target = SpeechTarget.parse(JSON.parse(new TextDecoder().decode(frame.subarray(4, start))));
+  const headerLength = view.getUint32(0, true);
+  const start = 4 + headerLength;
+  if (headerLength === 0 || start > frame.length || (frame.length - start) % 2 !== 0) {
+    throw new Error("Invalid speech frame");
+  }
+  const target = SpeechTarget.parse(
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(frame.subarray(4, start))),
+  );
   const pcm = Int16Array.from({ length: (frame.length - start) / 2 }, (_, i) => view.getInt16(start + i * 2, true));
   return { target, pcm };
 }

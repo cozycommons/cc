@@ -61,6 +61,7 @@ export const speechRoutes: RouteHandler = async ({ request, path, method, userId
         method: "POST",
         headers: { "X-Sprout-User": userId, "X-Sprout-Turn": target.turnId },
         body: frame,
+        signal: AbortSignal.any([request.signal]),
       }),
     );
     if (!response.ok) return response;
