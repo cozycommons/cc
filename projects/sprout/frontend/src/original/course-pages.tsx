@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import {
   count,
+  isExtra,
   lessonKind,
   lessonPage,
   minutes,
@@ -105,7 +106,7 @@ export function CourseLibrary({
       let savedEntry: PlaybackEntry | null = null;
       for (const stop of model.stops) {
         for (const lesson of stop.lessons) {
-          if (!lesson.available) continue;
+          if (!lesson.available || isExtra(lesson)) continue;
           const entry = lessonPlaybackFor(lesson, playbackEntries);
           if (entry && (!savedEntry || entry.at > savedEntry.at)) {
             savedEntry = entry;
