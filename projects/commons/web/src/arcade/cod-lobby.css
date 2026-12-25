@@ -111,11 +111,12 @@
   background: rgba(0, 0, 0, 0.38);
 }
 .cod-lobby-page .halo-roster-name,
-.cod-lobby-page .halo-roster li > div {
+.cod-lobby-page .halo-roster li > div:not(.halo-lobby-actions) {
   min-width: 0;
   flex: 1 1 120px;
   overflow-wrap: anywhere;
 }
+.cod-lobby-page .halo-roster-name { flex-basis: auto; }
 .cod-lobby-page .halo-roster .halo-lobby-actions {
   flex-shrink: 0;
   margin-left: auto;
