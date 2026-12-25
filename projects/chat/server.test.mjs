@@ -227,6 +227,33 @@ test('bearer and browser compatibility aliases share the canonical route guards'
     assert.equal((await fetchChat('/board/messages', post({ ...browser, cookie, origin }, message))).status, 201);
 });
 
+test('browser uploads and API replies share private attachments', async () => {
+    const bytes = Buffer.from('cozy attachment');
+    const upload = await fetchChat('/chat/attachments', {
+        method: 'POST', body: bytes,
+        headers: { ...browser, origin, 'content-type': 'text/plain', 'x-board-filename': 'notes.txt' },
+    });
+    assert.equal(upload.status, 201);
+    const { attachment } = await upload.json();
+    const path = '/attachments/' + attachment.id;
+    assert.equal((await fetchChat('/api/chat' + path)).status, 401);
+    assert.equal((await fetchChat('/api/chat' + path, { headers: bearer(other) })).status, 403);
+    const root = await fetchChat('/api/chat/messages', post(bearer(member), { channel: 'general', text: 'Attachment test' }));
+    assert.equal(root.status, 201);
+    const { message } = await root.json();
+    const reply = await fetchChat('/api/chat/messages', post({ ...bearer(member), 'x-board-profile': 'codex' }, {
+        re: message.id, attachments: [attachment.id], text: '',
+    }));
+    assert.equal(reply.status, 201, await reply.clone().text());
+    const response = await fetchChat('/chat' + path, { headers: browser });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.match(response.headers.get('content-security-policy'), /sandbox/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+    const thread = await fetchChat(`/api/chat/messages/${message.id}`, { headers: bearer(member) });
+    assert.deepEqual((await thread.json()).replies[0].attachments, [attachment]);
+});
+
 test('Chat settings fall back to legacy configuration and honor explicit access clears', () => {
     const hash = 'a'.repeat(64);
     const legacy = {
