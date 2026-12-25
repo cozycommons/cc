@@ -44,6 +44,15 @@ pub const APEX_PARAM_SCALES: [f64; APEX_PROFILE_DIM] = [
     0.25, // opp_table_weight
     5.0,  // opp_two_sets_alarm
     0.25, // hand_value_scale
+    0.35, // hold_money
+    0.25, // hold_property
+    0.35, // hold_deal_breaker
+    0.35, // hold_steal
+    0.35, // hold_draw
+    0.35, // hold_color_rent
+    0.35, // hold_wild_rent
+    0.35, // hold_charge
+    0.35, // hold_booster
 ];
 
 #[derive(Clone, Debug)]
@@ -71,6 +80,8 @@ pub struct ApexTuneConfig {
     /// Validation / held-out games per opponent (rounded up to a multiple of `num_players`).
     pub eval_games: usize,
     pub num_threads: usize,
+    /// Simulated plays per decision for every `ApexBot` in training and evaluation.
+    pub plan_budget: usize,
     pub seed: u64,
     pub ppo_path: Option<PathBuf>,
     pub out_path: PathBuf,
@@ -96,6 +107,7 @@ impl ApexTuneConfig {
             eval_every: 4,
             eval_games: if num_players == 2 { 80 } else { 48 },
             num_threads: 2,
+            plan_budget: 40,
             seed: 20_261_225,
             ppo_path: None,
             out_path: out_path.into(),
@@ -145,7 +157,7 @@ fn active_mask(ruleset: Ruleset, num_players: usize) -> [f32; APEX_PROFILE_DIM] 
     mask
 }
 
-fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
+pub(crate) fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
     Rng::from_seed(
         seed ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ index.wrapping_mul(0xD1B5_4A32_D192_ED03).rotate_left(23),
@@ -153,7 +165,7 @@ fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
     .next_u64()
 }
 
-fn parallel_map<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn parallel_map<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = threads.clamp(1, n.max(1));
     if threads == 1 {
         return (0..n).map(f).collect();
@@ -215,13 +227,14 @@ fn centered_ranks(xs: &[f64]) -> Vec<f64> {
 fn build_strong_pool(
     ruleset: Ruleset,
     num_players: usize,
+    plan_budget: usize,
     ppo_path: Option<&Path>,
 ) -> Vec<(String, Arc<dyn Bot>)> {
     let baseline = ApexProfile::for_table(ruleset, num_players);
     let mut pool: Vec<(String, Arc<dyn Bot>)> = vec![
         (
             "apex_base_0".into(),
-            Arc::new(ApexBot::new("apex_base_0", 0).with_profile(baseline)),
+            Arc::new(ApexBot::new("apex_base_0", 0).with_plan_budget(plan_budget).with_profile(baseline)),
         ),
         (
             "grandmaster".into(),
@@ -381,16 +394,16 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
         }
     };
 
-    let pool = build_strong_pool(cfg.ruleset, n, cfg.ppo_path.as_deref());
+    let pool = build_strong_pool(cfg.ruleset, n, cfg.plan_budget, cfg.ppo_path.as_deref());
     let mut hof: Vec<Arc<dyn Bot>> = vec![Arc::new(
-        ApexBot::new("apex_gen_0", 0).with_profile(baseline.clone()),
+        ApexBot::new("apex_gen_0", 0).with_plan_budget(cfg.plan_budget).with_profile(baseline.clone()),
     )];
 
     let mut theta = vec![0.0f32; APEX_PROFILE_DIM];
     let mut velocity = vec![0.0f32; APEX_PROFILE_DIM];
 
     // Evaluate gen-0 baseline on the fixed validation stream so `best` never regresses.
-    let base_bot = ApexBot::new("apex_base_0", 0).with_profile(baseline.clone());
+    let base_bot = ApexBot::new("apex_base_0", 0).with_plan_budget(cfg.plan_budget).with_profile(baseline.clone());
     let base_val_scores = eval_against_pool(
         cfg.ruleset,
         n,
@@ -454,9 +467,9 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
             .collect();
         let candidates: Vec<ApexBot> = candidate_thetas
             .iter()
-            .map(|x| ApexBot::new("cand", 0).with_profile(decode(x)))
+            .map(|x| ApexBot::new("cand", 0).with_plan_budget(cfg.plan_budget).with_profile(decode(x)))
             .collect();
-        let mean_bot = ApexBot::new("mean", 0).with_profile(decode(&theta));
+        let mean_bot = ApexBot::new("mean", 0).with_plan_budget(cfg.plan_budget).with_profile(decode(&theta));
 
         // Common Random Numbers: every candidate in this generation plays the exact same
         // deals, opponent lineups, and seat rotations.
@@ -552,7 +565,7 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
         let done = gen + 1;
         let last = done == cfg.generations;
         if done % cfg.hall_of_fame_every.max(1) == 0 {
-            let snap = Arc::new(ApexBot::new(format!("apex_gen_{done}"), 0).with_profile(decode(&theta)));
+            let snap = Arc::new(ApexBot::new(format!("apex_gen_{done}"), 0).with_plan_budget(cfg.plan_budget).with_profile(decode(&theta)));
             if hof.len() >= cfg.hall_of_fame_size.max(1) {
                 hof.remove(0);
             }
@@ -561,7 +574,7 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
 
         let mut eval_json = "null".to_string();
         if last || done % cfg.eval_every.max(1) == 0 {
-            let eval_bot = ApexBot::new("eval", 0).with_profile(decode(&theta));
+            let eval_bot = ApexBot::new("eval", 0).with_plan_budget(cfg.plan_budget).with_profile(decode(&theta));
             let scores = eval_against_pool(
                 cfg.ruleset,
                 n,
@@ -576,7 +589,7 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
             eval_json = json_scores(&scores);
 
             // Also validate the generation's top candidate so sharp improvements are captured.
-            let elite_bot = ApexBot::new("elite", 0).with_profile(decode(&candidate_thetas[elite_idx]));
+            let elite_bot = ApexBot::new("elite", 0).with_plan_budget(cfg.plan_budget).with_profile(decode(&candidate_thetas[elite_idx]));
             let elite_scores = eval_against_pool(
                 cfg.ruleset,
                 n,
@@ -631,7 +644,7 @@ pub fn train_apex_es(cfg: &ApexTuneConfig) -> io::Result<ApexTuneOutcome> {
 
     let best = decode(&best_theta);
     let latest = decode(&theta);
-    let best_bot = ApexBot::new("apex_v2_0", 0).with_profile(best.clone());
+    let best_bot = ApexBot::new("apex_v2_0", 0).with_plan_budget(cfg.plan_budget).with_profile(best.clone());
     let baseline_heldout = eval_against_pool(
         cfg.ruleset,
         n,

@@ -53,7 +53,10 @@ impl BankCurve {
 }
 
 /// Number of continuous evaluator weights encoded by `ApexProfile::to_vec`.
-pub const APEX_PROFILE_DIM: usize = 20;
+pub const APEX_PROFILE_DIM: usize = 20 + HOLD_GROUPS;
+
+/// Card groups whose end-of-turn hold value is scaled separately. See `hold_group`.
+pub const HOLD_GROUPS: usize = 9;
 
 /// Names of `ApexProfile::to_vec` entries, in order.
 pub const APEX_PROFILE_FIELD_NAMES: [&str; APEX_PROFILE_DIM] = [
@@ -77,7 +80,42 @@ pub const APEX_PROFILE_FIELD_NAMES: [&str; APEX_PROFILE_DIM] = [
     "opp_table_weight",
     "opp_two_sets_alarm",
     "hand_value_scale",
+    "hold_money",
+    "hold_property",
+    "hold_deal_breaker",
+    "hold_steal",
+    "hold_draw",
+    "hold_color_rent",
+    "hold_wild_rent",
+    "hold_charge",
+    "hold_booster",
 ];
+
+fn hold_group(kind: CardKind) -> Option<usize> {
+    Some(match kind {
+        CardKind::Money(0) | CardKind::JustSayNo => return None,
+        CardKind::Money(_) => 0,
+        CardKind::Property(_) | CardKind::DualWild(_, _) | CardKind::RainbowWild => 1,
+        CardKind::DealBreaker => 2,
+        CardKind::SlyDeal
+        | CardKind::ForcedDeal
+        | CardKind::SuperSlyDeal
+        | CardKind::MarketCrash
+        | CardKind::Repossession
+        | CardKind::ToughLuck => 3,
+        CardKind::PassGo | CardKind::PassGoGoGo | CardKind::GoAgain => 4,
+        CardKind::DualRent(_, _) | CardKind::DualDoubleRent(_, _) => 5,
+        CardKind::WildRent | CardKind::WildDoubleRent => 6,
+        CardKind::DebtCollector
+        | CardKind::ItsMyBirthday
+        | CardKind::Yoink
+        | CardKind::ForcedDebt
+        | CardKind::Heist
+        | CardKind::UnfairTrade
+        | CardKind::TaxCollector => 7,
+        CardKind::DoubleTheRent | CardKind::House | CardKind::Hotel | CardKind::Shack => 8,
+    })
+}
 
 /// Table-dependent evaluation weights, in evaluator points unless noted.
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +144,8 @@ pub struct ApexProfile {
     pub opp_two_sets_alarm: f64,
     /// Multiplier on end-of-turn hand utility versus table progress.
     pub hand_value_scale: f64,
+    /// Multipliers on the value of ending a turn with each `hold_group` of cards in hand.
+    pub hold: [f64; HOLD_GROUPS],
     pub rollout_turns: u32,
     /// Utility gain, beyond noise, needed to override the planner.
     pub override_margin: f64,
@@ -135,6 +175,7 @@ impl ApexProfile {
             opp_table_weight: 0.85,
             opp_two_sets_alarm: 14.0,
             hand_value_scale: 1.0,
+            hold: [1.0; HOLD_GROUPS],
             rollout_turns: 3,
             override_margin: 0.03,
             override_z: 1.5,
@@ -199,9 +240,9 @@ impl ApexProfile {
         }
     }
 
-    /// Serializes the 20 continuous evaluator weights in `APEX_PROFILE_FIELD_NAMES` order.
+    /// Serializes the continuous evaluator weights in `APEX_PROFILE_FIELD_NAMES` order.
     pub fn to_vec(&self) -> Vec<f64> {
-        vec![
+        let mut v = vec![
             self.bank.knots[0].0,
             self.bank.knots[0].1,
             self.bank.knots[1].0,
@@ -222,7 +263,9 @@ impl ApexProfile {
             self.opp_table_weight,
             self.opp_two_sets_alarm,
             self.hand_value_scale,
-        ]
+        ];
+        v.extend(self.hold);
+        v
     }
 
     /// Reconstructs an `ApexProfile` from continuous weights, keeping search settings from `self`.
@@ -255,6 +298,7 @@ impl ApexProfile {
             opp_table_weight: get(17, self.opp_table_weight).clamp(0.3, 1.6),
             opp_two_sets_alarm: get(18, self.opp_two_sets_alarm).clamp(0.0, 40.0),
             hand_value_scale: get(19, self.hand_value_scale).clamp(0.4, 1.8),
+            hold: std::array::from_fn(|i| get(20 + i, self.hold[i]).clamp(0.0, 4.0)),
             rollout_turns: self.rollout_turns,
             override_margin: self.override_margin,
             override_z: self.override_z,
@@ -972,7 +1016,8 @@ impl<'a> HandView<'a> {
     fn value(&self, kind: CardKind) -> f64 {
         let spread = 1.0 + 0.3 * (self.opponents - 1.0);
         let pair_rent = |a: Color, b: Color| self.rents[a.idx()].max(self.rents[b.idx()]) as f64;
-        match kind {
+        let scale = hold_group(kind).map_or(1.0, |g| self.profile.hold[g]);
+        scale * match kind {
             CardKind::Money(0) => self.unknown_value,
             CardKind::Money(v) => match self.ruleset {
                 Ruleset::Classic => 0.3 + 0.35 * v as f64,
@@ -2705,6 +2750,11 @@ impl ApexBot {
 
     pub fn with_hybrid(self, mlp: MlpPolicyBot, linear: LinearPolicyBot) -> Self {
         self.with_mlp(mlp).with_linear(linear)
+    }
+
+    pub fn with_plan_budget(mut self, plays: usize) -> Self {
+        self.plan_budget = plays;
+        self
     }
 
     pub fn with_profile(mut self, profile: ApexProfile) -> Self {

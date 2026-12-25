@@ -468,11 +468,28 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(ruleset: Ruleset, num_players: usize, seed: u64) -> Self {
+        Self::new_without(ruleset, num_players, seed, &[])
+    }
+
+    /// Like `new`, minus one card for each entry in `removed`. The other cards keep the order
+    /// they have in the full deck for the same seed.
+    pub fn new_without(ruleset: Ruleset, num_players: usize, seed: u64, removed: &[CardKind]) -> Self {
         assert!((2..=MAX_PLAYERS).contains(&num_players));
-        let catalog = Arc::new(build_catalog(ruleset));
+        let mut catalog = build_catalog(ruleset);
         let mut draw_pile: Vec<u16> = (0..catalog.len() as u16).collect();
         let mut rng = Rng::from_seed(seed);
         rng.shuffle(&mut draw_pile);
+        for &kind in removed {
+            let gone = catalog
+                .iter()
+                .position(|def| def.kind == kind)
+                .unwrap_or_else(|| panic!("{kind:?} is not in the {} deck", ruleset.name()));
+            catalog.remove(gone);
+            catalog[gone..].iter_mut().for_each(|def| def.id -= 1);
+            draw_pile.retain(|&id| id != gone as u16);
+            draw_pile.iter_mut().filter(|id| **id > gone as u16).for_each(|id| *id -= 1);
+        }
+        let catalog = Arc::new(catalog);
 
         let mut players: Vec<PlayerState> = (0..num_players)
             .map(|_| PlayerState::new(ruleset))

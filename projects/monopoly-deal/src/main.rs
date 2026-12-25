@@ -45,6 +45,12 @@ fn main() {
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
         "train-apex" => cmd_train_apex(&args[2..]),
+        "study" => {
+            if let Err(message) = monopoly_deal::study::run_cli(&args[2..]) {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
         "play" => cmd_play(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "cfr-study" => cmd_cfr_study(&args[2..]),
@@ -66,6 +72,7 @@ fn main() {
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
+            eprintln!("  study <format|rules|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--without Kind,...] [--only name,...]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");
@@ -74,6 +81,7 @@ fn main() {
             eprintln!("  --alphadeal <sims>        Include AlphaDealMctsBot(sims, 3)");
             eprintln!("  --alphadeal-mlp <sims>:<label>:<path>  AlphaDealMctsBot guided by MDN1 MLP");
             eprintln!("  --apex <sims>             Include baseline ApexBot(sims)");
+            eprintln!("  --apex-budget <plays>     ApexBot(0) with this many simulated plays per decision (default 360)");
             eprintln!("  --apex-mlp <sims>:<label>:<path>  Baseline ApexBot guided by MDN1 MLP");
             eprintln!("  --apex-profile <path|sims:label:path>  ApexBot loaded with evolved profile JSON");
             eprintln!("  --apex-profile-mlp <sims>:<label>:<profile.json>:<mlp.mdn1>  Evolved ApexBot + MDN1 MLP");
@@ -203,6 +211,11 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
             "--apex" if i + 1 < flags.len() => {
                 let sims: usize = flags[i + 1].parse().unwrap_or(64);
                 bots.push(Arc::new(ApexBot::new(format!("apex_{sims}"), sims)));
+                i += 2;
+            }
+            "--apex-budget" if i + 1 < flags.len() => {
+                let budget: usize = flags[i + 1].parse().unwrap_or(360);
+                bots.push(Arc::new(ApexBot::new(format!("apex_b{budget}"), 0).with_plan_budget(budget)));
                 i += 2;
             }
             "--apex-v1" if i + 1 < flags.len() => {
