@@ -368,7 +368,7 @@ export default function Bo1Lobby({
       const status = await request('bo1/fridge/status').catch(() => ({ ready: false, reason: 'unavailable' }));
       if (cancelled) return;
       setFridgeStatus(status);
-      if (/unavailable$/.test(status?.reason || '')) id = setTimeout(check, 10000);
+      if (status?.reason?.endsWith('unavailable')) id = setTimeout(check, 10000);
     };
     check();
     return () => { cancelled = true; clearTimeout(id); };
