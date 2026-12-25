@@ -8,6 +8,14 @@ The `cozy-wabi/` folder remains the source reference for the shared tokens and
 CSS artwork. The Clay and Skeuo folders are retained as historical explorations;
 the comparison board is no longer part of the deployed app.
 
+## Styles
+
+New apps use **Quiet**: `class="commons-theme commons-quiet"` with
+`cozy-wabi/quiet.css` imported after `commons-theme.css`. It overrides the shared
+tokens, so the same components work in both styles. Existing apps keep Cozy Wabi
+with `commons-theme` alone. Compare the two at `/design`. Geist is bundled under
+its [OFL license](cozy-wabi/geist-LICENSE.txt).
+
 ## Preview
 
 To inspect the original static Wabi reference locally:

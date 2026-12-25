@@ -1,138 +1,4012 @@
-.cc-fridge-path { overflow-wrap: anywhere; font-family: var(--mono); font-size: 14px; }
-.cc-fridge-members { margin-top: 16px; }
-.cc-fridge-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 16px; }
-.cc-fridge-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; }
-.cc-fridge-table-wrap .cc-fridge-table { margin-top: 0; }
-.cc-fridge-table caption { text-align: left; padding-bottom: 8px; }
-.cc-fridge-table th, .cc-fridge-table td { text-align: left; padding: 8px 6px; border-top: var(--hairline); vertical-align: middle; }
-.cc-fridge-table tr[aria-current] { background: color-mix(in srgb, currentColor 6%, transparent); }
-.cc-fridge-table .cc-fridge-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cc-fridge-app-cell { overflow-wrap: anywhere; white-space: normal; }
-.cc-fridge-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.cc-fridge-player { margin: 16px 0; }
-.cc-fridge-player video, .cc-fridge-player img { display: block; max-width: 100%; max-height: 70vh; margin-top: 8px; }
-.cc-fridge-player audio { width: 100%; margin-top: 8px; }
-.cc-fridge-pdf { width: 100%; height: 70vh; border: var(--hairline); margin-top: 8px; }
-.cc-fridge-course { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
-.cc-fridge-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--surface-track); margin-top: 12px; }
-.cc-fridge-bar-used { background: var(--moss-dark); }
-.cc-fridge-bar-reserved { background: var(--moss-400); }
-.cc-fridge-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.cc-fridge-shares { margin-top: 16px; padding-top: 16px; border-top: var(--hairline); }
-.cc-fridge-share-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin: 12px 0; }
-.cc-fridge-share-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.cc-fridge-share-form input, .cc-fridge-share-form select { padding: 6px 8px; font: inherit; }
+.fridge-vod-surface {
+  --yt-bg: #ffffff;
+  --yt-raised: #ffffff;
+  --yt-panel: #ffffff;
+  --yt-surface: #f5f5f7;
+  --yt-soft: #f0f0f3;
+  --yt-soft-hover: #e3e3e8;
+  --yt-text: #111114;
+  --yt-muted: #5c5c66;
+  --yt-border: rgb(17 17 20 / 12%);
+  --yt-control-border: #85858f;
+  --yt-inverse: #111114;
+  --yt-inverse-hover: #2c2c33;
+  --yt-on-inverse: #ffffff;
+  --yt-accent: #be123c;
+  --yt-accent-bright: #be123c;
+  --yt-accent-soft: #ffe4e8;
+  --yt-accent-ink: #ffffff;
+  --yt-danger: #b3261e;
+  --yt-danger-soft: #fdeceb;
+  --yt-warm: #b45309;
+  --yt-shadow: 0 4px 32px rgb(0 0 0 / 12%);
+  --yt-font: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Roboto, sans-serif;
 
-.cc-fridge-metrics__head { border-top: 0; padding-top: 0; }
-.cc-fridge-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
-.cc-fridge-stat {
+  --sans: var(--yt-font);
+  --serif: var(--yt-font);
+  --mono: var(--yt-font);
+  --ink: var(--yt-text);
+  --ink-soft: var(--yt-muted);
+  --espresso: var(--yt-text);
+  --line: var(--yt-border);
+  --line-strong: var(--yt-control-border);
+  --hairline: 1px solid var(--yt-border);
+  --paper: var(--yt-soft);
+  --paper-light: var(--yt-raised);
+  --paper-bright: var(--yt-raised);
+  --paper-shadow: var(--yt-shadow);
+  --moss-dark: var(--yt-accent);
+  --radius-small: 8px;
+  --radius-card: 12px;
+  --radius-button: 9999px;
+  --focus-ring: 2px solid var(--yt-text);
+
+  --radius: 0.5rem;
+  --background: var(--yt-bg);
+  --foreground: var(--yt-text);
+  --card: var(--yt-raised);
+  --card-foreground: var(--yt-text);
+  --popover: var(--yt-raised);
+  --popover-foreground: var(--yt-text);
+  --primary: var(--yt-inverse);
+  --primary-foreground: var(--yt-on-inverse);
+  --secondary: var(--yt-soft);
+  --secondary-foreground: var(--yt-text);
+  --muted: var(--yt-soft);
+  --muted-foreground: var(--yt-muted);
+  --accent: var(--yt-soft);
+  --accent-foreground: var(--yt-text);
+  --destructive: var(--yt-danger);
+  --border: var(--yt-border);
+  --input: var(--yt-control-border);
+  --ring: var(--yt-text);
+
+  color-scheme: light;
+  color: var(--yt-text);
+  font-family: var(--yt-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+body.cc-account-body.fridge-body {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-fridge-theme="light"]) .fridge-vod-surface,
+  body:not([data-fridge-theme="light"]).fridge-vod-surface {
+    --yt-bg: #09090c;
+    --yt-raised: #1a1a22;
+    --yt-panel: #111116;
+    --yt-surface: #131319;
+    --yt-soft: #1a1a22;
+    --yt-soft-hover: #262632;
+    --yt-text: #f5f5f7;
+    --yt-muted: #9898a6;
+    --yt-border: rgb(255 255 255 / 8%);
+    --yt-control-border: #767682;
+    --yt-inverse: #f5f5f7;
+    --yt-inverse-hover: #dcdce2;
+    --yt-on-inverse: #09090c;
+    --yt-accent: #f43f5e;
+    --yt-accent-bright: #ff647c;
+    --yt-accent-soft: rgb(244 63 94 / 16%);
+    --yt-accent-ink: #ffffff;
+    --yt-danger: #ff8a80;
+    --yt-danger-soft: #3a1f1d;
+    --yt-warm: #f5a623;
+    --yt-shadow: 0 4px 32px rgb(0 0 0 / 50%);
+    color-scheme: dark;
+  }
+
+  body.cc-account-body.fridge-body:not([data-fridge-theme="light"]) {
+    background: #09090c;
+  }
+}
+
+body[data-fridge-theme="dark"] .fridge-vod-surface,
+body[data-fridge-theme="dark"].fridge-vod-surface {
+  --yt-bg: #09090c;
+  --yt-raised: #1a1a22;
+  --yt-panel: #111116;
+  --yt-surface: #131319;
+  --yt-soft: #1a1a22;
+  --yt-soft-hover: #262632;
+  --yt-text: #f5f5f7;
+  --yt-muted: #9898a6;
+  --yt-border: rgb(255 255 255 / 8%);
+  --yt-control-border: #767682;
+  --yt-inverse: #f5f5f7;
+  --yt-inverse-hover: #dcdce2;
+  --yt-on-inverse: #09090c;
+  --yt-accent: #f43f5e;
+  --yt-accent-bright: #ff647c;
+  --yt-accent-soft: rgb(244 63 94 / 16%);
+  --yt-accent-ink: #ffffff;
+  --yt-danger: #ff8a80;
+  --yt-danger-soft: #3a1f1d;
+  --yt-warm: #f5a623;
+  --yt-shadow: 0 4px 32px rgb(0 0 0 / 50%);
+  color-scheme: dark;
+}
+
+body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
+  background: #09090c;
+}
+
+/* Page shell */
+
+.fridge-page {
+  --gutter: 48px;
+  min-height: 100vh;
+  background: var(--yt-bg);
+  overflow-x: clip;
+}
+
+.fridge-topbar {
+  position: sticky;
+  z-index: 30;
+  top: 0;
+  background: var(--yt-bg);
+}
+
+.fridge-topbar .cc-sitebar,
+.fridge-shell {
+  width: min(1760px, calc(100% - 2 * var(--gutter)));
+  margin: 0 auto;
+}
+
+.fridge-topbar .cc-sitebar {
+  flex-wrap: nowrap;
+  gap: 8px 16px;
+  min-height: 64px;
+  border-bottom: 0;
+}
+
+.fridge-topbar .cc-sitebar-end {
+  display: contents;
+}
+
+.fridge-topbar .cc-sitebar-icon svg {
+  flex: none;
+}
+
+.fridge-nav {
   display: flex;
-  flex-direction: column;
+  flex: none;
   gap: 4px;
-  min-width: 0;
-  padding: 14px 16px;
-  border: var(--hairline);
-  border-radius: var(--radius-small);
-  background: var(--surface-raised);
-  color: var(--ink);
+  margin-left: 8px;
 }
-.cc-fridge-stat__label {
-  color: var(--ink-soft);
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: var(--tracking-caps);
-  line-height: 1.3;
-  text-transform: uppercase;
-}
-.cc-fridge-stat__value {
-  color: var(--espresso);
-  font-family: var(--serif);
-  font-size: 24px;
-  font-weight: 400;
-  line-height: var(--leading-heading);
-  font-variant-numeric: tabular-nums;
-}
-.cc-fridge-stat__meta { margin: 2px 0 0; color: var(--ink-soft); font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
-.cc-fridge-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.cc-fridge-pill {
+
+.fridge-nav a {
   display: inline-flex;
   align-items: center;
-  padding: 3px 8px;
-  border: var(--hairline);
-  border-radius: 999px;
-  background: var(--moss-50);
-  color: var(--moss-800);
-  font-family: var(--mono);
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.fridge-nav a:hover {
+  color: var(--yt-text);
+}
+
+.fridge-nav a[aria-current] {
+  background: var(--yt-soft);
+  color: var(--yt-text);
+  font-weight: 600;
+}
+
+.fridge-meter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  color: var(--yt-muted);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.fridge-topbar .fridge-meter {
+  color: var(--yt-muted);
+}
+
+.fridge-topbar .fridge-meter:hover {
+  color: var(--yt-text);
+}
+
+.fridge-meter__track {
+  width: 32px;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--yt-soft-hover);
+  overflow: hidden;
+}
+
+.fridge-meter__track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--yt-accent);
+}
+
+/* Search */
+
+.fridge-search {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 420px;
+  margin: 0 0 0 auto;
+}
+
+.fridge-vod-surface .fridge-search__input {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 44px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: var(--yt-soft);
+  box-shadow: none;
+  color: var(--yt-text);
+  font-family: var(--yt-font);
+  font-size: 15px;
+  text-overflow: ellipsis;
+}
+
+.fridge-vod-surface .fridge-search__input::placeholder {
+  color: var(--yt-muted);
+  opacity: 1;
+}
+
+.fridge-vod-surface .fridge-search__input:hover {
+  border-color: var(--yt-border);
+}
+
+.fridge-vod-surface .fridge-search__input:focus {
+  border-color: var(--yt-text);
+  outline: 1px solid var(--yt-text);
+  background: var(--yt-bg);
+}
+
+.fridge-search__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.fridge-search__icon {
+  position: absolute;
+  z-index: 1;
+  top: 11px;
+  left: 15px;
+  width: 18px;
+  height: 18px;
+  color: var(--yt-muted);
+  pointer-events: none;
+}
+
+.fridge-search__key {
+  position: absolute;
+  top: 9px;
+  right: 12px;
+  min-width: 22px;
+  height: 22px;
+  border: 1px solid var(--yt-border);
+  border-radius: 6px;
+  color: var(--yt-muted);
+  font-family: var(--yt-font);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.fridge-vod-surface .fridge-search .fridge-search__clear {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+}
+
+.fridge-shell {
+  padding: 8px 0 72px;
+  font-size: 14px;
+  line-height: 1.43;
+}
+
+.fridge-shell :is(h1, h2, h3, p),
+.fridge-dialog-content :is(h2, h3, p) {
+  margin: 0;
+  font-family: var(--yt-font);
+}
+
+.fridge-shell h1,
+.fridge-shell h2 {
+  color: var(--yt-text);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.fridge-shell h2 {
+  font-size: 18px;
+}
+
+.fridge-shell h3 {
+  color: var(--yt-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.fridge-shell a {
+  color: var(--yt-text);
+}
+
+.fridge-vod-surface code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--yt-soft);
+  font-size: 13px;
+}
+
+.fridge-vod-surface :is(button, a):focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.fridge-vod-surface .cc-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 0;
+  margin: 12px 0;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--yt-soft);
+  color: var(--yt-text);
+  font-size: 14px;
+}
+
+.fridge-vod-surface .cc-notice--error {
+  background: var(--yt-danger-soft);
+  color: var(--yt-danger);
+}
+
+/* Library header */
+
+.fridge-library {
+  scroll-margin-top: 16px;
+}
+
+.fridge-library--below {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--yt-border);
+}
+
+.fridge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  min-height: 36px;
+  margin-bottom: 16px;
+}
+
+.fridge-chips {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fridge-chip {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--yt-soft);
+  color: var(--yt-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.fridge-chip:hover {
+  background: var(--yt-soft-hover);
+}
+
+.fridge-chip[aria-pressed="true"] {
+  background: var(--yt-inverse);
+  color: var(--yt-on-inverse);
+}
+
+.fridge-vod-surface .fridge-chip:focus-visible {
+  outline-offset: -2px;
+}
+
+.fridge-group {
+  margin-top: 36px;
+}
+
+:is(.fridge-results, .fridge-browse__head) + .fridge-group {
+  margin-top: 0;
+}
+
+.fridge-shell .fridge-group > h3 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.fridge-group > h3 {
+  margin-bottom: 14px;
+}
+
+.fridge-results {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-height: 36px;
+  margin: 12px 0;
+  color: var(--yt-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Hero */
+
+.fridge-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: clamp(410px, 34vw, 540px);
+  border-radius: 16px;
+  background: #09090c;
+  color: #f5f5f7;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fridge-hero--pending {
+  background: var(--yt-soft);
+}
+
+.fridge-hero__backdrop {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  width: 72%;
+}
+
+.fridge-hero__backdrop > :is(img, video, .fridge-art, .fridge-duo) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fridge-hero__backdrop::after {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 0 -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, #09090c 0%, rgb(9 9 12 / 88%) 14%, rgb(9 9 12 / 45%) 32%, rgb(9 9 12 / 0%) 56%),
+    linear-gradient(to top, rgb(9 9 12 / 82%) 0%, rgb(9 9 12 / 0%) 38%);
+  content: "";
+}
+
+.fridge-hero__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 50%;
+  padding: 40px 0 40px 48px;
+}
+
+.fridge-shell .fridge-hero__eyebrow {
+  color: var(--yt-accent-bright);
   font-size: 11px;
-  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.fridge-shell .fridge-hero__title {
+  max-width: 15em;
+  margin-top: 10px;
+  color: #ffffff;
+  font-size: clamp(26px, 2.35vw, 38px);
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 2px 20px rgb(0 0 0 / 45%);
+}
+
+.fridge-hero__name {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.fridge-shell .fridge-hero__detail {
+  margin-top: 10px;
+  color: #dcdce4;
+  font-size: 14.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.fridge-shell .fridge-hero__facts {
+  margin-top: 6px;
+  color: #a8a8b6;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.cc-fridge-hitbar {
-  display: flex;
-  height: 10px;
-  margin-top: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface-track);
-}
-.cc-fridge-hitbar__hot { background: var(--moss-dark); transition: width var(--ease); }
-.cc-fridge-hitbar__cold { background: var(--clay); transition: width var(--ease); }
 
-.cc-fridge-apps { margin-top: 20px; }
-.cc-fridge-app-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+.fridge-hero__track {
+  width: min(100%, 280px);
+  height: 3px;
+  margin-top: 14px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 22%);
+  overflow: hidden;
+}
+
+.fridge-hero__track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--yt-accent);
+}
+
+.fridge-hero__actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
+  margin-top: 22px;
+}
+
+.fridge-vod-surface .fridge-hero__actions .fridge-pill {
+  height: 40px;
+  padding: 0 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fridge-vod-surface .fridge-hero__actions .fridge-pill--icon {
+  width: 40px;
+  padding: 0;
+}
+
+.fridge-vod-surface .fridge-pill.fridge-hero__play {
+  background: #ffffff;
+  color: #0a0a0d;
+}
+
+.fridge-vod-surface .fridge-pill.fridge-hero__play:hover {
+  background: #dcdce2;
+}
+
+.fridge-vod-surface .fridge-pill.fridge-glass {
+  background: rgb(60 60 70 / 62%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: #ffffff;
+}
+
+.fridge-vod-surface .fridge-pill.fridge-glass:hover {
+  background: rgb(84 84 96 / 78%);
+  color: #ffffff;
+}
+
+.fridge-vod-surface :is(.fridge-hero, .fridge-title__head) :is(button, a):focus-visible {
+  outline-color: #ffffff;
+}
+
+/* Rails */
+
+.fridge-page {
+  --poster: 180px;
+  --wide: 345px;
+  --gap: 16px;
+}
+
+.fridge-lane {
+  margin-top: 36px;
+}
+
+.fridge-library > .fridge-lane:first-of-type {
+  margin-top: 28px;
+}
+
+.fridge-lane__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.fridge-shell :is(.fridge-lane__head, .fridge-browse__head) h3 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.fridge-lane__count {
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-lane__all {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  margin-left: auto;
+  padding: 0 2px 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fridge-lane__all:hover {
+  color: var(--yt-text);
+}
+
+.fridge-lane__all svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fridge-lane__view {
+  position: relative;
+  margin-inline: calc(-1 * var(--gutter));
+}
+
+.fridge-lane__track {
+  display: grid;
+  grid-auto-columns: var(--poster);
+  grid-auto-flow: column;
+  gap: var(--gap);
+  margin: 0;
+  padding: 12px var(--gutter) 16px;
+  overflow-x: auto;
+  list-style: none;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--gutter);
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.fridge-lane__track::-webkit-scrollbar {
+  display: none;
+}
+
+.fridge-lane__track > li {
+  scroll-snap-align: start;
+}
+
+.fridge-lane[data-variant="wide"] .fridge-lane__track {
+  grid-auto-columns: var(--wide);
+}
+
+.fridge-lane__view::before,
+.fridge-lane__view::after {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--gutter) * 1.4);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  content: "";
+}
+
+.fridge-lane__view::before {
+  left: 0;
+  background: linear-gradient(to right, var(--yt-bg) 15%, transparent);
+}
+
+.fridge-lane__view::after {
+  right: 0;
+  background: linear-gradient(to left, var(--yt-bg) 15%, transparent);
+}
+
+.fridge-lane__view[data-start="false"]::before,
+.fridge-lane__view[data-end="false"]::after {
+  opacity: 1;
+}
+
+.fridge-lane:nth-of-type(n+3) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.fridge-lane__step {
+  position: absolute;
+  z-index: 4;
+  top: calc(12px + var(--poster) * 0.75);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--yt-border);
+  border-radius: 50%;
+  background: var(--yt-raised);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 32%);
+  color: var(--yt-text);
+  opacity: 0;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: opacity 150ms ease;
+}
+
+.fridge-lane[data-variant="wide"] .fridge-lane__step {
+  top: calc(12px + var(--wide) * 0.28125);
+}
+
+.fridge-lane__step[data-side="left"] { left: calc(var(--gutter) - 22px); }
+.fridge-lane__step[data-side="right"] { right: calc(var(--gutter) - 22px); }
+
+.fridge-lane:is(:hover, :focus-within) .fridge-lane__step {
+  opacity: 1;
+}
+
+.fridge-lane__step svg {
+  width: 22px;
+  height: 22px;
+}
+
+.fridge-lane--pending {
+  display: grid;
+  grid-auto-columns: var(--poster);
+  grid-auto-flow: column;
+  gap: var(--gap);
+  margin-top: 72px;
+  overflow: hidden;
+}
+
+.fridge-lane--pending > * {
+  height: auto;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+}
+
+/* Posters */
+
+.fridge-poster {
+  position: relative;
+  min-width: 0;
+}
+
+.fridge-wall > .fridge-poster {
+  content-visibility: auto;
+  contain-intrinsic-size: 180px 320px;
+}
+
+.fridge-poster__button {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--yt-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fridge-poster__art {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  background: var(--yt-surface);
+  overflow: hidden;
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.fridge-poster__art::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--yt-border);
+  content: "";
+}
+
+.fridge-poster__button:is(:hover, :focus-visible) .fridge-poster__art {
+  box-shadow: 0 12px 28px rgb(0 0 0 / 38%);
+  transform: scale(1.03);
+}
+
+.fridge-vod-surface .fridge-poster__button:focus-visible {
+  outline: 0;
+}
+
+.fridge-poster__button:focus-visible .fridge-poster__art {
+  outline: var(--focus-ring);
+  outline-offset: 3px;
+}
+
+:is(.fridge-poster__art, .fridge-title__poster) > :is(img, .fridge-poster__pending, .fridge-poster__plain) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  object-fit: cover;
+}
+
+.fridge-poster__badge {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: var(--yt-accent);
+  color: var(--yt-accent-ink);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.fridge-poster__plain {
+  background: linear-gradient(160deg, #381c29, #120e12 78%);
+  overflow: hidden;
+}
+
+.fridge-poster__plain[data-tint="1"] { background: linear-gradient(160deg, #263044, #0f1116 78%); }
+.fridge-poster__plain[data-tint="2"] { background: linear-gradient(160deg, #3d2b27, #151110 78%); }
+.fridge-poster__plain[data-tint="3"] { background: linear-gradient(160deg, #332a42, #121016 78%); }
+.fridge-poster__plain[data-tint="4"] { background: linear-gradient(160deg, #1c383d, #0e1314 78%); }
+.fridge-poster__plain[data-tint="5"] { background: linear-gradient(160deg, #3f321c, #15120e 78%); }
+
+.fridge-poster__plain img {
+  position: absolute;
+  inset: -20%;
+  width: 140%;
+  height: 140%;
+  max-width: none;
+  filter: blur(22px) brightness(0.42) saturate(1.3);
+  object-fit: cover;
+}
+
+.fridge-poster__name {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 16px 14px;
+}
+
+.fridge-poster__name::after {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  content: attr(data-title);
+}
+
+.fridge-poster__title,
+.fridge-poster__meta {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fridge-poster__title {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.38;
+}
+
+.fridge-poster__meta {
+  margin-top: 1px;
+  color: var(--yt-muted);
+  font-size: 12px;
+  line-height: 1.38;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-duo {
+  position: absolute;
+  inset: 0;
+  background: #141418;
+  overflow: hidden;
+}
+
+.fridge-duo .fridge-duo__wash {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  max-width: none;
+  filter: blur(24px) brightness(0.5);
+  object-fit: cover;
+}
+
+.fridge-duo .fridge-duo__poster {
+  position: absolute;
+  inset: 7% auto;
+  left: 50%;
+  width: auto;
+  height: 86%;
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
+  transform: translateX(-50%);
+}
+
+.fridge-hero .fridge-duo .fridge-duo__poster {
+  left: 64%;
+}
+
+.fridge-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.fridge-state::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--yt-control-border);
+  content: "";
+}
+
+.fridge-state:is([data-tone="ready"], [data-tone="pinned"], [data-tone="fridge"])::before { background: var(--yt-accent); }
+.fridge-state[data-tone="thawing"]::before { background: var(--yt-warm); }
+
+/* Browse */
+
+.fridge-browse__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 44px;
+  margin: 12px 0;
+}
+
+.fridge-shell .fridge-browse__head h3 {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+
+.fridge-browse__head h3:focus {
+  outline: 0;
+}
+
+.fridge-vod-surface .fridge-sort {
+  margin-left: auto;
+}
+
+.fridge-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 28px var(--gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-chips + .fridge-wall {
+  margin-top: 20px;
+}
+
+/* Title details */
+
+.fridge-title__scrim {
+  background: rgb(0 0 0 / 72%);
+}
+
+.fridge-vod-surface.fridge-title {
+  gap: 0;
+  max-width: 920px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--yt-panel);
+  box-shadow: 0 32px 96px rgb(0 0 0 / 60%);
+  overflow-x: hidden;
+}
+
+.fridge-title:focus {
+  outline: 0;
+}
+
+.fridge-title :is(h2, h3, p) {
+  margin: 0;
+  font-family: var(--yt-font);
+}
+
+.fridge-title__head {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 32px;
+  padding: 36px;
+  background: #141418;
+  color: #ffffff;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fridge-title__wash {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  contain: strict;
+}
+
+.fridge-title__wash img {
+  position: absolute;
+  inset: -10%;
+  width: 120%;
+  height: 120%;
+  max-width: none;
+  filter: blur(28px) brightness(0.45);
+  object-fit: cover;
+}
+
+.fridge-title__wash::after {
+  position: absolute;
+  inset: 0;
+  background: rgb(10 10 13 / 38%);
+  content: "";
+}
+
+.fridge-title__poster {
+  position: relative;
+  align-self: start;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 50%);
+  overflow: hidden;
+}
+
+.fridge-title__info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-width: 0;
+}
+
+.fridge-title__info [data-slot="dialog-title"] {
+  padding-right: 36px;
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+
+.fridge-title .fridge-title__alt {
+  margin-top: 5px;
+  color: #d4d4de;
+  font-size: 14.5px;
+}
+
+.fridge-title .fridge-title__facts {
+  margin-top: 10px;
+  color: #d4d4de;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-title__genres {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 4px 0 0;
+  padding: 0;
+  color: #c2c2cf;
+  font-size: 13px;
+  list-style: none;
+}
+
+.fridge-title__genres li:not(:last-child)::after {
+  margin: 0 6px;
+  content: "·";
+}
+
+.fridge-title .fridge-title__info [data-slot="dialog-description"] {
+  max-width: 60ch;
+  margin-top: 12px;
+  color: #e8e8f0;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.fridge-title__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fridge-title__actions:not(:empty) {
+  margin-top: 18px;
+}
+
+.fridge-vod-surface .fridge-title__actions .fridge-pill {
+  height: 38px;
+  padding: 0 18px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.fridge-vod-surface .fridge-title__close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+
+.fridge-title__body {
+  padding: 24px 36px 32px;
+}
+
+.fridge-title__body h3 {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.fridge-editions ul,
+.fridge-episodes__list {
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
 }
-.cc-fridge-app-card {
+
+.fridge-title__body li + li {
+  border-top: 1px solid var(--yt-border);
+}
+
+.fridge-episode {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--yt-text);
+  font-size: 15px;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.fridge-episode:hover {
+  background: var(--yt-soft);
+}
+
+.fridge-vod-surface .fridge-episode:focus-visible {
+  outline-offset: -2px;
+}
+
+.fridge-episode__number {
+  flex: none;
+  min-width: 26px;
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-episode__title {
+  flex: 1;
   min-width: 0;
-  padding: 12px 14px;
-  border: var(--hairline);
-  border-radius: var(--radius-small);
-  background: var(--surface-raised);
+  overflow-wrap: anywhere;
 }
-.cc-fridge-app-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cc-fridge-app-card__name { color: var(--espresso); font-size: 14px; overflow-wrap: anywhere; }
-.cc-fridge-app-card__stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  margin: 10px 0 0;
-}
-.cc-fridge-app-card__stats dt {
-  color: var(--ink-soft);
-  font-family: var(--mono);
-  font-size: 10px;
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-}
-.cc-fridge-app-card__stats dd {
-  margin: 2px 0 0;
-  color: var(--ink);
+
+.fridge-episode__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--yt-muted);
   font-size: 13px;
+}
+
+.fridge-episode[data-ready] :is(.fridge-episode__action, .fridge-episode__number) {
+  color: var(--yt-accent);
+  font-weight: 600;
+}
+
+.fridge-episode__action svg {
+  width: 15px;
+  height: 15px;
+}
+
+.fridge-episodes__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.fridge-vod-surface .fridge-season {
+  flex: 0 1 auto;
+}
+
+.fridge-episodes__filter {
+  flex: 0 1 240px;
+  margin: 0 0 0 auto;
+}
+
+.fridge-vod-surface .fridge-episodes__filter .fridge-search__input {
+  padding-right: 16px;
+}
+
+.fridge-title .fridge-episodes__status {
+  margin-top: 12px;
+  color: var(--yt-muted);
+  font-size: 14px;
+}
+
+/* Rows for search hits and the Drive catalog */
+
+.fridge-rows {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 4px 16px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-rows > li {
+  min-width: 0;
+}
+
+.fridge-shell .fridge-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--yt-text);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.fridge-shell .fridge-row:hover {
+  background: var(--yt-soft);
+}
+
+.fridge-row__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--yt-soft);
+  color: var(--yt-muted);
+}
+
+.fridge-row:hover .fridge-row__icon {
+  background: var(--yt-soft-hover);
+  color: var(--yt-text);
+}
+
+.fridge-row__icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.fridge-row__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fridge-row__title,
+.fridge-row__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fridge-row__title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fridge-row__sub {
+  color: var(--yt-muted);
+  font-size: 12.5px;
+}
+
+.fridge-show .fridge-card__poster > :is(img, .fridge-art) {
+  border-radius: 12px;
+}
+
+.fridge-show:hover .fridge-card__poster :is(img, .fridge-art) {
+  transform: none;
+}
+
+/* Series */
+
+.fridge-series__backdrop :is(img, .fridge-art) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fridge-vod-surface .fridge-more {
+  margin-top: 16px;
+}
+
+/* Sign-in */
+
+.fridge-shell .fridge-signin {
+  margin-top: 16px;
+}
+
+/* Buttons */
+
+.fridge-vod-surface .cc-button,
+.fridge-vod-surface .fridge-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--yt-soft);
+  box-shadow: none;
+  color: var(--yt-text);
+  font-family: var(--yt-font);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transform: none;
+  transition: background-color 150ms ease;
+}
+
+.fridge-vod-surface .cc-button:hover,
+.fridge-vod-surface .fridge-pill:hover {
+  background: var(--yt-soft-hover);
+  color: var(--yt-text);
+}
+
+.fridge-vod-surface .cc-button--primary,
+.fridge-vod-surface .fridge-pill--primary {
+  background: var(--yt-inverse);
+  color: var(--yt-on-inverse);
+}
+
+.fridge-vod-surface .cc-button--primary:hover,
+.fridge-vod-surface .fridge-pill--primary:hover {
+  background: var(--yt-inverse-hover);
+  color: var(--yt-on-inverse);
+}
+
+.fridge-vod-surface .cc-button--ghost,
+.fridge-vod-surface .fridge-pill--ghost {
+  background: transparent;
+}
+
+.fridge-vod-surface .fridge-pill:is([data-pressed]:not([data-pressed="false"]), [aria-pressed="true"]) {
+  background: var(--yt-accent-soft);
+  color: var(--yt-accent);
+}
+
+.fridge-vod-surface .fridge-pill--icon {
+  width: 36px;
+  padding: 0;
+}
+
+.fridge-vod-surface :is(.cc-button, .fridge-pill):is(:disabled, [aria-disabled="true"]) {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fridge-vod-surface .fridge-pill svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.fridge-segment {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: 9999px;
+  background: var(--yt-soft);
+}
+
+.fridge-vod-surface .fridge-segment .fridge-pill {
+  padding: 0 12px;
+}
+
+.fridge-vod-surface .fridge-segment .fridge-pill:first-child {
+  border-radius: 9999px 0 0 9999px;
+}
+
+.fridge-vod-surface .fridge-segment .fridge-pill:last-child {
+  border-radius: 0 9999px 9999px 0;
+}
+
+.fridge-segment__divider {
+  width: 1px;
+  height: 20px;
+  background: var(--yt-border);
+}
+
+/* Poster grid */
+
+.fridge-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 32px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-card {
+  position: relative;
+  min-width: 0;
+}
+
+.fridge-card__poster {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background: var(--yt-soft);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fridge-card__poster > :is(img, .fridge-art) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 200ms ease;
+}
+
+.fridge-card:hover .fridge-card__poster > :is(img, .fridge-art) {
+  transform: scale(1.02);
+}
+
+.fridge-card[data-active="true"] .fridge-card__poster {
+  box-shadow: 0 0 0 2px var(--yt-bg), 0 0 0 4px var(--yt-accent);
+}
+
+.fridge-progress {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: rgb(255 255 255 / 35%);
+}
+
+.fridge-progress__fill {
+  display: block;
+  height: 100%;
+  background: var(--yt-accent);
+}
+
+.fridge-card__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.fridge-card__trigger {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.fridge-card__trigger::after {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: 12px;
+  content: "";
+}
+
+.fridge-vod-surface .fridge-card__trigger:focus-visible {
+  outline: 0;
+}
+
+.fridge-card__trigger:focus-visible::after {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.fridge-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--yt-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fridge-card__subtitle,
+.fridge-card__meta {
+  color: var(--yt-muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.fridge-card__subtitle {
+  display: -webkit-box;
+  margin-top: 4px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fridge-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-vod-surface .fridge-card__share {
+  position: relative;
+  z-index: 3;
+  margin: -6px -8px 0 0;
+  color: var(--yt-muted);
+}
+
+.fridge-tile__play {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgb(15 15 15 / 72%);
+  color: #ffffff;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.9);
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.fridge-tile__play svg {
+  width: 22px;
+  height: 22px;
+  margin-left: 3px;
+}
+
+.fridge-tile:is(:hover, :focus-within) .fridge-tile__play {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+
+/* Generated artwork for videos without a poster */
+
+.fridge-art {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: linear-gradient(135deg, #3d1f2d, #130e12 70%);
+  color: #e29ab0;
+}
+
+.fridge-art[data-tint="1"] { background: linear-gradient(135deg, #2b3445, #111317 70%); color: #a6b8d8; }
+.fridge-art[data-tint="2"] { background: linear-gradient(135deg, #42302b, #161211 70%); color: #dcb5a4; }
+.fridge-art[data-tint="3"] { background: linear-gradient(135deg, #382f45, #141217 70%); color: #c3b2dc; }
+.fridge-art[data-tint="4"] { background: linear-gradient(135deg, #1f3d42, #101516 70%); color: #93d0d6; }
+.fridge-art[data-tint="5"] { background: linear-gradient(135deg, #45371f, #171410 70%); color: #e3c48a; }
+
+.fridge-art svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.fridge-art__title {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 24px 32% 20px 16px;
+}
+
+.fridge-art__title::after {
+  display: -webkit-box;
+  overflow: hidden;
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 12px rgb(0 0 0 / 45%);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  content: attr(data-title);
+}
+
+.fridge-stage__poster > :is(img, .fridge-art) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Watch page */
+
+.fridge-theater {
+  --stage-max: calc(100vh - 176px);
+  container-type: inline-size;
+  scroll-margin-top: 72px;
+}
+
+.fridge-theater__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 24px;
+  align-items: start;
+}
+
+.fridge-theater__grid[data-rail="false"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fridge-theater__main {
+  min-width: 0;
+}
+
+.fridge-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: var(--stage-max);
+  border-radius: 12px;
+  background: #000000;
+  color: #ffffff;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fridge-stage:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.fridge-stage--pending {
+  background: var(--yt-soft);
+}
+
+.fridge-vod-surface .fridge-stage :focus-visible {
+  outline-color: #ffffff;
+}
+
+.fridge-stage video,
+.fridge-stage__poster {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fridge-stage video {
+  background: #000000;
+  object-fit: contain;
+}
+
+.fridge-stage__idle {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(to top, rgb(0 0 0 / 78%), rgb(0 0 0 / 12%) 38%, rgb(0 0 0 / 12%));
+}
+
+.fridge-vod-surface .fridge-stage__play {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.fridge-stage__play::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  content: "";
+}
+
+.fridge-stage__play-disc {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 50%;
+  background: rgb(15 15 15 / 60%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+.fridge-vod-surface .fridge-stage__play-disc svg {
+  width: 30px;
+  height: 30px;
+  margin-left: 4px;
+  fill: currentColor;
+}
+
+.fridge-stage__play:hover .fridge-stage__play-disc {
+  background: rgb(15 15 15 / 82%);
+  transform: scale(1.08);
+}
+
+.fridge-vod-surface .fridge-stage__play:focus-visible {
+  outline: 0;
+}
+
+.fridge-stage__play:focus-visible .fridge-stage__play-disc {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.fridge-stage__play-label {
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgb(15 15 15 / 72%);
+}
+
+.fridge-shell .fridge-stage__facts {
+  position: absolute;
+  bottom: 16px;
+  left: 16px;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 60%);
+}
+
+.fridge-stage__scrim {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  background: rgb(0 0 0 / 82%);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  color: #ffffff;
+  font-size: 14px;
+  text-align: center;
+}
+
+.fridge-stage__scrim > p {
+  max-width: 52ch;
+}
+
+.fridge-stage__sub {
+  color: rgb(255 255 255 / 78%);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-stage__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.fridge-vod-surface .fridge-stage__actions .fridge-pill {
+  max-width: 100%;
+  background: rgb(255 255 255 / 18%);
+  color: #ffffff;
+}
+
+.fridge-vod-surface .fridge-stage__actions .fridge-pill:hover {
+  background: rgb(255 255 255 / 28%);
+}
+
+.fridge-vod-surface .fridge-stage__actions .fridge-pill--primary {
+  background: #ffffff;
+  color: #0f0f0f;
+}
+
+.fridge-vod-surface .fridge-stage__actions .fridge-pill--primary:hover {
+  background: #e5e5e5;
+}
+
+.fridge-pill__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fridge-spinner {
+  width: 40px;
+  height: 40px;
+  border: 3px solid rgb(255 255 255 / 25%);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: fridge-spin 900ms linear infinite;
+}
+
+@keyframes fridge-spin {
+  to { transform: rotate(360deg); }
+}
+
+.fridge-thaw-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(360px, 100%);
+}
+
+.fridge-thaw-progress__track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 25%);
+  overflow: hidden;
+}
+
+.fridge-thaw-progress__indicator {
+  height: 100%;
+  background: var(--yt-accent);
+  transition: width 250ms ease;
+}
+
+.fridge-thaw-progress__indicator[data-indeterminate] {
+  width: 35%;
+  animation: fridge-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes fridge-indeterminate {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+
+.fridge-shell .fridge-resume-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 12px;
+  background: var(--yt-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Watch info */
+
+.fridge-watch__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.fridge-shell .fridge-watch__title {
+  min-width: 0;
+  padding-top: 4px;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.fridge-watch__title:focus {
+  outline: 0;
+}
+
+.fridge-watch__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 8px;
+}
+
+.fridge-watch__byline {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fridge-watch__artist {
+  color: var(--yt-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.fridge-watch__event {
+  color: var(--yt-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fridge-vod-surface .fridge-speed-trigger {
+  gap: 4px;
+  padding: 0 12px;
+}
+
+.fridge-about {
+  margin-top: 16px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--yt-soft);
+}
+
+.fridge-about__facts {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.cc-fridge-empty { margin-top: 16px; }
-.cc-fridge-footnote {
-  margin: 16px 0 0;
-  padding-top: 10px;
-  border-top: var(--hairline);
-  color: var(--ink-soft);
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.45;
+.fridge-shell .fridge-about__venue {
+  margin-top: 4px;
 }
 
-@media (max-width: 560px) {
-  .cc-fridge-summary { grid-template-columns: minmax(0, 1fr); }
+.fridge-about__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 4px 0 0;
+  padding: 0;
+  color: var(--yt-accent);
+  font-weight: 500;
+  list-style: none;
+}
+
+.fridge-disclosure {
+  margin-top: 8px;
+}
+
+.fridge-disclosure + .fridge-disclosure {
+  margin-top: 0;
+}
+
+.fridge-vod-surface .fridge-disclosure > button {
+  display: inline-flex;
+  gap: 4px;
+  width: auto;
+  min-height: 32px;
+  margin-left: -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--yt-text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fridge-vod-surface .fridge-disclosure > button:hover {
+  background: var(--yt-soft-hover);
+}
+
+.fridge-disclosure > button svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 150ms ease;
+}
+
+.fridge-disclosure > button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.fridge-disclosure [data-slot="collapsible-panel"] {
+  padding: 4px 0 8px;
+  color: var(--yt-text);
+}
+
+.fridge-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.fridge-shortcuts-grid div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.fridge-shortcuts-grid dt {
+  min-width: 64px;
+  font-weight: 600;
+}
+
+.fridge-shortcuts-grid dd {
+  margin: 0;
+  color: var(--yt-muted);
+}
+
+/* Chapters and videos */
+
+.fridge-rail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: 560px;
+  max-height: min(calc((100cqw - 404px) * 9 / 16), var(--stage-max));
+  border: 1px solid var(--yt-border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.fridge-rail--pending {
+  height: 560px;
+  border: 0;
+  background: var(--yt-soft);
+}
+
+.fridge-rail__tabs {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fridge-rail__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 8px 8px 16px;
+  border-bottom: 1px solid var(--yt-border);
+}
+
+.fridge-rail__count {
+  margin-left: 6px;
+  color: var(--yt-muted);
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-rail__head [data-slot="tabs-list"] {
+  gap: 8px;
+  margin-left: -8px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.fridge-vod-surface .fridge-rail__head [data-slot="tabs-trigger"] {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--yt-soft);
+  box-shadow: none;
+  color: var(--yt-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.fridge-vod-surface .fridge-rail__head [data-slot="tabs-trigger"][aria-selected="true"] {
+  background: var(--yt-inverse);
+  color: var(--yt-on-inverse);
+}
+
+.fridge-rail [data-slot="tabs-panel"]:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+
+.fridge-stepper {
+  display: flex;
+  align-items: center;
+  color: var(--yt-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fridge-rail__scroll {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.fridge-rail__list {
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+
+.fridge-chapter-btn,
+.fridge-video-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--yt-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.fridge-chapter-btn:hover,
+.fridge-video-btn:hover,
+.fridge-chapter-btn[aria-current="true"],
+.fridge-video-btn[aria-current="true"] {
+  background: var(--yt-soft);
+}
+
+.fridge-vod-surface :is(.fridge-chapter-btn, .fridge-video-btn):focus-visible {
+  outline-offset: -2px;
+}
+
+.fridge-chapter__time {
+  flex: none;
+  min-width: 52px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--yt-accent-soft);
+  color: var(--yt-accent);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.fridge-video__num {
+  flex: none;
+  width: 24px;
+  color: var(--yt-muted);
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.fridge-chapter__text,
+.fridge-video__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fridge-rail__title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fridge-rail__sub {
+  color: var(--yt-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fridge-rail__check {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--yt-accent);
+}
+
+.fridge-now {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  width: 16px;
+  height: 14px;
+  margin-top: 3px;
+}
+
+.fridge-now i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--yt-accent);
+}
+
+.fridge-now i:nth-child(1) { height: 8px; }
+.fridge-now i:nth-child(2) { height: 14px; }
+.fridge-now i:nth-child(3) { height: 6px; }
+
+/* Storage, sharing and file tables */
+
+.fridge-storage {
+  margin-top: 40px;
+  padding-top: 8px;
+  border-top: 1px solid var(--yt-border);
+  scroll-margin-top: 80px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+
+.fridge-shell .cc-account-section {
+  padding: 24px 0;
+  border: 0;
+}
+
+.fridge-vod-surface .cc-account-muted {
+  color: var(--yt-muted);
+  font-size: 13px;
+}
+
+.fridge-vod-surface .cc-account-connections {
+  margin: 4px 0 0;
+}
+
+.fridge-shell .fridge-storage h2 + p {
+  margin-top: 4px;
+}
+
+.fridge-vod-surface .cc-account-connection {
+  padding: 12px 0;
+  border-top: 1px solid var(--yt-border);
+}
+
+.fridge-vod-surface .cc-account-connection:first-child {
+  border-top: 0;
+}
+
+.fridge-vod-surface .cc-account-connection strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cc-fridge-path { overflow-wrap: anywhere; }
+.cc-fridge-members { margin-top: 16px; }
+.cc-fridge-table-wrap { overflow-x: auto; margin-top: 12px; }
+.cc-fridge-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cc-fridge-table caption { padding-bottom: 8px; text-align: left; }
+.cc-fridge-table th { color: var(--yt-muted); font-size: 12px; font-weight: 500; }
+.cc-fridge-table th, .cc-fridge-table td { padding: 8px 12px 8px 0; border-top: 1px solid var(--yt-border); text-align: left; vertical-align: middle; }
+.cc-fridge-table tr[aria-current] td:first-child { color: var(--yt-accent); font-weight: 600; }
+.cc-fridge-table .cc-fridge-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cc-fridge-table td:last-child { padding-right: 0; text-align: right; }
+.cc-fridge-app-cell { overflow-wrap: anywhere; }
+.cc-fridge-metrics .cc-fridge-table { min-width: 680px; }
+.cc-fridge-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cc-fridge-player { padding: 16px; border-radius: 12px; background: var(--yt-soft); }
+.cc-fridge-player img { display: block; max-width: 100%; max-height: 70vh; margin: 12px auto 0; border-radius: 8px; }
+.cc-fridge-player audio { width: 100%; margin-top: 12px; }
+.cc-fridge-pdf { width: 100%; height: 70vh; margin-top: 12px; border: 0; border-radius: 8px; }
+.cc-fridge-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.cc-fridge-bar,
+.cc-fridge-hitbar { display: flex; height: 6px; margin-top: 12px; border-radius: 9999px; background: var(--yt-soft); overflow: hidden; }
+.cc-fridge-bar + p { margin-top: 8px; }
+.cc-fridge-bar-used, .cc-fridge-hitbar__hot { background: var(--yt-accent); }
+.cc-fridge-bar-reserved, .cc-fridge-hitbar__cold { background: var(--yt-warm); }
+.cc-fridge-stat .cc-fridge-hitbar { background: var(--yt-soft-hover); }
+
+.cc-fridge-metrics__head { padding-top: 0; }
+.cc-fridge-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.cc-fridge-stat, .cc-fridge-app-card { min-width: 0; padding: 16px; border-radius: 12px; background: var(--yt-soft); }
+.cc-fridge-stat { display: flex; flex-direction: column; gap: 4px; }
+.cc-fridge-stat__label { color: var(--yt-muted); font-size: 13px; }
+.cc-fridge-stat__value { font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.cc-fridge-stat__meta { color: var(--yt-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cc-fridge-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.cc-fridge-pill { padding: 3px 8px; border-radius: 9999px; background: var(--yt-soft-hover); font-size: 12px; font-variant-numeric: tabular-nums; }
+.cc-fridge-apps { margin-top: 24px; }
+.cc-fridge-app-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0 0; padding: 0; list-style: none; }
+.cc-fridge-app-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cc-fridge-app-card__name { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.cc-fridge-app-card__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; }
+.cc-fridge-app-card__stats dt { color: var(--yt-muted); font-size: 12px; }
+.cc-fridge-app-card__stats dd { margin: 2px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fridge-shell :is(.cc-fridge-empty, .cc-fridge-footnote) { margin-top: 16px; }
+.cc-fridge-footnote { color: var(--yt-muted); font-size: 12px; }
+
+.fridge-dialog-content { max-width: 560px; border: 0; border-radius: 12px; background: var(--yt-raised); box-shadow: var(--yt-shadow); }
+.fridge-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.fridge-dialog-content [data-slot="dialog-title"] { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.fridge-dialog-content .fridge-dialog-head p { margin-top: 6px; }
+.cc-fridge-share-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 0 0 16px; }
+.cc-fridge-share-form label { display: flex; flex: 1 1 180px; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; }
+.cc-fridge-share-form .cc-fridge-share-form__grantee { flex: 1 1 100%; min-width: 0; }
+.cc-fridge-share-form .cc-fridge-share-form__expiry { flex: 1 1 160px; min-width: 0; }
+.cc-fridge-share-form .cc-fridge-share-form__submit { flex: 0 0 auto; }
+.cc-fridge-share-form :is(input, select) { width: 100%; height: 40px; padding: 0 12px; border: 1px solid var(--yt-control-border); border-radius: 8px; background: var(--yt-raised); color: var(--yt-text); font-size: 14px; }
+
+.fridge-vod-surface .cc-fridge-share-form .cc-button { height: 40px; }
+
+.fridge-select-content { border: 0; border-radius: 12px; background: var(--yt-raised); box-shadow: var(--yt-shadow); font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1239px) {
+  .fridge-theater {
+    scroll-margin-top: 112px;
+  }
+  .fridge-topbar .cc-sitebar {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
+  .fridge-nav {
+    flex: 1 0 100%;
+    order: 4;
+    margin: 0 -12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .fridge-page {
+    --gutter: 32px;
+    --poster: 152px;
+    --wide: 300px;
+  }
+  .fridge-hero__backdrop::after {
+    background:
+      linear-gradient(to right, #0a0a0d 0%, rgb(10 10 13 / 88%) 24%, rgb(10 10 13 / 66%) 44%, rgb(10 10 13 / 0%) 72%),
+      linear-gradient(to top, rgb(10 10 13 / 82%) 0%, rgb(10 10 13 / 0%) 38%);
+  }
+  .fridge-hero .fridge-duo .fridge-duo__poster {
+    left: 72%;
+  }
+  .fridge-hero__body {
+    width: 58%;
+    padding: 40px 0 40px 40px;
+  }
+  .fridge-wall {
+    grid-template-columns: repeat(auto-fill, minmax(144px, 1fr));
+  }
+  .fridge-theater__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fridge-rail {
+    max-height: 420px;
+  }
+  .fridge-rail--pending {
+    height: 160px;
+  }
+  .cc-fridge-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .fridge-hero {
+    align-items: flex-end;
+  }
+  .fridge-hero__backdrop {
+    inset: 0 0 auto;
+    width: 100%;
+    height: 72%;
+  }
+  .fridge-hero__backdrop::after {
+    inset: 0 0 -1px;
+    background: linear-gradient(to top, #0a0a0d 0%, rgb(10 10 13 / 88%) 34%, rgb(10 10 13 / 62%) 56%, rgb(10 10 13 / 0%) 88%);
+  }
+  .fridge-hero .fridge-duo .fridge-duo__poster {
+    left: 50%;
+  }
+  .fridge-hero__body {
+    width: 100%;
+    padding: 0 24px 28px;
+  }
+}
+
+@media (max-width: 639px) {
+  .fridge-page {
+    --gutter: 16px;
+    --poster: 124px;
+    --wide: min(280px, 78vw);
+    --gap: 12px;
+  }
+  .fridge-topbar {
+    position: static;
+  }
+  .fridge-theater {
+    scroll-margin-top: 0;
+  }
+  .fridge-topbar .cc-sitebar-lockup {
+    margin-right: auto;
+  }
+  .fridge-meter__track {
+    display: none;
+  }
+  .fridge-hero {
+    min-height: 500px;
+  }
+  .fridge-hero__body {
+    padding: 0 16px 56px;
+  }
+  .fridge-shell .fridge-hero__title {
+    margin-top: 8px;
+    font-size: 24px;
+  }
+  .fridge-shell .fridge-hero__detail {
+    margin-top: 8px;
+    font-size: 13.5px;
+  }
+  .fridge-hero__actions {
+    gap: 8px;
+    width: 100%;
+    margin-top: 16px;
+  }
+  .fridge-vod-surface .fridge-hero__actions .fridge-pill {
+    flex: 1 1 auto;
+    padding: 0 12px;
+    font-size: 13.5px;
+  }
+  .fridge-lane {
+    margin-top: 28px;
+  }
+  .fridge-shell .fridge-lane__head h3 {
+    font-size: 16px;
+  }
+  .fridge-shell .fridge-browse__head h3 {
+    font-size: 21px;
+  }
+  .fridge-poster__title {
+    font-size: 13px;
+  }
+  .fridge-poster__meta {
+    font-size: 12px;
+  }
+  .fridge-poster__name {
+    padding: 12px 10px;
+  }
+  .fridge-poster__name::after {
+    font-size: 16px;
+  }
+  .fridge-wall {
+    grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+    gap: 20px 12px;
+  }
+  .fridge-title__head {
+    grid-template-columns: 108px minmax(0, 1fr);
+    gap: 16px;
+    padding: 20px 16px;
+  }
+  .fridge-title__info {
+    display: contents;
+  }
+  .fridge-title__poster {
+    grid-row: 1 / 6;
+  }
+  .fridge-title__info > * {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .fridge-title__head {
+    row-gap: 0;
+    grid-template-rows: auto auto auto auto 1fr;
+  }
+  .fridge-title__info [data-slot="dialog-title"] {
+    font-size: 22px;
+  }
+  .fridge-title .fridge-title__alt {
+    font-size: 14px;
+  }
+  .fridge-title .fridge-title__info :is([data-slot="dialog-description"], .fridge-title__actions) {
+    grid-column: 1 / -1;
+  }
+  .fridge-title__actions .fridge-pill {
+    flex: 1;
+  }
+  .fridge-title .fridge-title__info .fridge-title__actions {
+    justify-self: stretch;
+  }
+  .fridge-title__body {
+    padding: 16px 8px 20px;
+  }
+  .fridge-title__body h3,
+  .fridge-episodes__status {
+    padding-left: 8px;
+  }
+  .fridge-episode {
+    gap: 10px;
+    padding: 8px;
+    font-size: 14px;
+  }
+  .fridge-episode__action > span,
+  .fridge-episodes [data-ready] .fridge-episode__action {
+    font-size: 0;
+  }
+  .fridge-title .fridge-chips {
+    width: 100%;
+    margin-inline: 0;
+    padding-inline: 8px;
+  }
+  .fridge-episodes__filter {
+    flex: 1 1 100%;
+    order: 4;
+  }
+  .fridge-search {
+    flex: 1 0 100%;
+    order: 3;
+    max-width: none;
+    margin: 0 0 8px;
+  }
+  .fridge-search__key {
+    display: none;
+  }
+  .fridge-vod-surface .fridge-search__input {
+    height: 44px;
+    padding-right: 44px;
+    font-size: 16px;
+  }
+  .fridge-search__icon {
+    top: 13px;
+  }
+  .fridge-vod-surface .fridge-search .fridge-search__clear {
+    top: 4px;
+    right: 4px;
+  }
+  .fridge-chips {
+    width: calc(100% + 2 * var(--gutter));
+    max-width: none;
+    margin-inline: calc(-1 * var(--gutter));
+    padding-inline: var(--gutter);
+  }
+  .fridge-shell {
+    padding-top: 4px;
+  }
+  .fridge-shell h1 {
+    font-size: 20px;
+  }
+  .fridge-shelf {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .fridge-stage {
+    width: auto;
+    margin-inline: calc(-1 * var(--gutter));
+    border-radius: 0;
+  }
+  .fridge-stage__play::after {
+    border-radius: 0;
+  }
+  .fridge-stage__play-disc {
+    width: 60px;
+    height: 60px;
+  }
+  .fridge-shell .fridge-stage__facts {
+    bottom: 12px;
+    left: 12px;
+    font-size: 12px;
+  }
+  .fridge-stage__scrim {
+    gap: 10px;
+    padding: 12px;
+    font-size: 13px;
+  }
+  .fridge-shell .fridge-watch__title {
+    font-size: 18px;
+    line-height: 1.33;
+  }
+  .fridge-watch__row > .fridge-watch__actions {
+    width: calc(100% + 2 * var(--gutter));
+    margin-inline: calc(-1 * var(--gutter));
+  }
+  .fridge-toolbar {
+    flex-wrap: nowrap;
+    padding: 2px var(--gutter);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .fridge-toolbar > * {
+    flex: none;
+  }
+  .cc-fridge-stat,
+  .cc-fridge-app-card {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 639px) and (orientation: portrait) {
+  .fridge-theater__main {
+    display: contents;
+  }
+  .fridge-theater__grid {
+    gap: 16px;
+  }
+  .fridge-stage-slot {
+    position: sticky;
+    z-index: 20;
+    top: 0;
+  }
+  .fridge-watch {
+    min-width: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .fridge-vod-surface :is(.cc-button, .fridge-pill) {
+    height: 44px;
+    min-height: 44px;
+  }
+  .fridge-vod-surface .fridge-pill--icon {
+    width: 44px;
+  }
+  .fridge-lane__step {
+    display: none;
+  }
+  .fridge-chip,
+  .fridge-nav a,
+  .fridge-lane__all,
+  .fridge-vod-surface .fridge-rail__head [data-slot="tabs-trigger"],
+  .fridge-vod-surface .fridge-disclosure > button {
+    height: 40px;
+    min-height: 40px;
+  }
+  .fridge-chapter-btn,
+  .fridge-video-btn {
+    min-height: 48px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cc-fridge-hitbar__hot,
-  .cc-fridge-hitbar__cold { transition-duration: 0.01ms; }
+  .fridge-vod-surface *,
+  .fridge-vod-surface *::after {
+    transition-duration: 0.01ms !important;
+  }
+  .fridge-card:hover .fridge-card__poster > :is(img, .fridge-art),
+  .fridge-poster__button:is(:hover, :focus-visible) .fridge-poster__art,
+  .fridge-stage__play:hover .fridge-stage__play-disc {
+    transform: none;
+  }
+  .fridge-vod-surface [data-slot="skeleton"] {
+    animation: none;
+  }
+  .fridge-spinner {
+    animation-duration: 3s;
+  }
+  .fridge-thaw-progress__indicator[data-indeterminate] {
+    width: 100%;
+    opacity: 0.65;
+    animation: none;
+  }
+}
+
+
+/* Theme toggle & Surprise bar */
+
+.fridge-vod-surface .fridge-theme-toggle {
+  flex: none;
+  color: var(--yt-muted);
+}
+
+.fridge-vod-surface .fridge-theme-toggle:hover {
+  color: var(--yt-text);
+}
+
+.fridge-surprise-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* Hero Carousel */
+
+.fridge-shell .fridge-hero__synopsis {
+  display: -webkit-box;
+  max-width: 52ch;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fridge-hero__nav {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 50%;
+  background: rgb(15 15 18 / 65%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  opacity: 0;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: opacity 150ms ease, background-color 150ms ease;
+}
+
+.fridge-hero__nav[data-side="left"] { left: 16px; }
+.fridge-hero__nav[data-side="right"] { right: 16px; }
+
+.fridge-hero:is(:hover, :focus-within) .fridge-hero__nav {
+  opacity: 1;
+}
+
+.fridge-hero__nav:hover {
+  background: rgb(30 30 36 / 88%);
+}
+
+.fridge-hero__nav svg {
+  width: 22px;
+  height: 22px;
+}
+
+.fridge-hero__dots {
+  position: absolute;
+  z-index: 4;
+  right: 24px;
+  bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  background: rgb(10 10 13 / 52%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.fridge-hero__dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(255 255 255 / 42%);
+  cursor: pointer;
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.fridge-hero__dot:hover {
+  background: rgb(255 255 255 / 78%);
+}
+
+.fridge-hero__dot[aria-selected="true"] {
+  width: 24px;
+  background: #ffffff;
+}
+
+/* My List & Continue Watching micro-buttons */
+
+.fridge-poster__save,
+.fridge-tile__dismiss {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: rgb(12 12 16 / 74%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 150ms ease, background-color 150ms ease, transform 150ms ease;
+}
+
+.fridge-poster:is(:hover, :focus-within) .fridge-poster__save,
+.fridge-poster__save[data-saved="true"],
+.fridge-tile:is(:hover, :focus-within) .fridge-tile__dismiss {
+  opacity: 1;
+}
+
+.fridge-poster__save[data-saved="true"] {
+  background: var(--yt-accent);
+  border-color: transparent;
+  color: var(--yt-accent-ink);
+}
+
+.fridge-poster__save:hover,
+.fridge-tile__dismiss:hover {
+  transform: scale(1.06);
+}
+
+.fridge-poster__save svg,
+.fridge-tile__dismiss svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fridge-vod-surface .fridge-card__save {
+  position: relative;
+  z-index: 3;
+  margin: -6px 0 0;
+  color: var(--yt-muted);
+}
+
+.fridge-vod-surface .fridge-card__save[aria-pressed="true"] {
+  background: var(--yt-accent-soft);
+  color: var(--yt-accent);
+}
+
+/* Collection Header Banner & Browse Controls */
+
+.fridge-collection-banner {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 200px;
+  margin: 8px 0 20px;
+  padding: 28px 32px;
+  border-radius: 16px;
+  background: #141418;
+  color: #ffffff;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.fridge-collection-banner__wash {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  display: flex;
+  width: 65%;
+  contain: strict;
+}
+
+.fridge-collection-banner__wash img {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: brightness(0.65) saturate(1.1);
+}
+
+.fridge-collection-banner__wash::after {
+  position: absolute;
+  inset: 0 0 0 -1px;
+  background:
+    linear-gradient(to right, #141418 0%, rgb(20 20 24 / 86%) 28%, rgb(20 20 24 / 35%) 68%, rgb(20 20 24 / 15%) 100%),
+    linear-gradient(to top, rgb(20 20 24 / 75%) 0%, transparent 55%);
+  content: "";
+}
+
+.fridge-collection-banner__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: 62%;
+}
+
+.fridge-shell .fridge-collection-banner__body h3 {
+  color: #ffffff;
+  font-size: clamp(22px, 2vw, 30px);
+  font-weight: 650;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+.fridge-collection-banner__body h3:focus {
+  outline: 0;
+}
+
+.fridge-collection-banner__stats {
+  color: #d4d4dc;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-collection-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.fridge-browse__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.fridge-browse__controls .fridge-sort {
+  margin-left: 0;
+}
+
+.fridge-browse__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  margin-top: 32px;
+  padding: 40px 24px;
+  border-radius: 12px;
+  background: var(--yt-soft);
+  color: var(--yt-muted);
+  text-align: center;
+}
+
+/* TitleDialog More Like This & EpisodeList Watched Controls */
+
+.fridge-related {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--yt-border);
+}
+
+.fridge-related__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+  gap: 16px 12px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-title__body .fridge-related__grid li + li {
+  border-top: 0;
+}
+
+.fridge-episodes__list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 52px;
+}
+
+.fridge-episode-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fridge-episode-row .fridge-episode {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fridge-episode__watched {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--yt-muted);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.fridge-episode__watched:hover {
+  background: var(--yt-soft);
+  color: var(--yt-text);
+}
+
+.fridge-episode__watched[aria-pressed="true"] {
+  color: var(--yt-accent);
+}
+
+.fridge-episode__watched svg {
+  width: 17px;
+  height: 17px;
+}
+
+.fridge-episode__progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 9999px;
+  background: var(--yt-border);
+  overflow: hidden;
+}
+
+.fridge-episode__progress > span {
+  display: block;
+  height: 100%;
+  background: var(--yt-accent);
+}
+
+/* Search Recent Popover, Quick Filters & Highlight */
+
+.fridge-search__recent {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  padding: 8px;
+  border: 1px solid var(--yt-border);
+  border-radius: 14px;
+  background: var(--yt-raised);
+  box-shadow: var(--yt-shadow);
+}
+
+.fridge-search__recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  color: var(--yt-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fridge-search__recent-clear {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--yt-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fridge-search__recent-clear:hover {
+  background: var(--yt-soft);
+  color: var(--yt-text);
+}
+
+.fridge-search__recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-search__recent-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fridge-search__recent-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--yt-text);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fridge-search__recent-pick:hover {
+  background: var(--yt-soft);
+}
+
+.fridge-search__recent-pick svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--yt-muted);
+}
+
+.fridge-search__recent-pick span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fridge-search__recent-remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--yt-muted);
+  cursor: pointer;
+}
+
+.fridge-search__recent-remove:hover {
+  background: var(--yt-soft);
+  color: var(--yt-text);
+}
+
+.fridge-search__recent-remove svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fridge-search-filters {
+  margin-bottom: 18px;
+}
+
+.fridge-mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--yt-accent-soft);
+  color: var(--yt-accent);
+  font-weight: 700;
+}
+
+/* Watch Theater: Cinema / Wide Mode */
+
+.fridge-theater[data-wide="true"] {
+  --stage-max: calc(100vh - 120px);
+}
+
+.fridge-theater__grid[data-wide="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fridge-theater[data-wide="true"] .fridge-rail {
+  max-height: 380px;
+}
+
+.fridge-theater[data-wide="true"] .fridge-rail__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 2px 8px;
+}
+
+/* Watch Theater: Interactive ChapterBar */
+
+.fridge-chapterbar {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--yt-soft);
+}
+
+.fridge-chapterbar__track {
+  position: relative;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.fridge-chapterbar__track:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+
+.fridge-chapterbar__segments {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  width: 100%;
+  height: 8px;
+}
+
+.fridge-chapterbar__seg {
+  position: relative;
+  height: 6px;
+  min-width: 4px;
+  border-radius: 3px;
+  background: var(--yt-border);
+  overflow: hidden;
+  transition: height 120ms ease, background-color 120ms ease;
+}
+
+.fridge-chapterbar__track:hover .fridge-chapterbar__seg,
+.fridge-chapterbar__seg[data-active="true"] {
+  height: 8px;
+}
+
+.fridge-chapterbar__seg[data-past="true"] {
+  background: color-mix(in srgb, var(--yt-accent) 45%, transparent);
+}
+
+.fridge-chapterbar__seg[data-reachable="false"] {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--yt-border),
+    var(--yt-border) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+.fridge-chapterbar__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: inherit;
+  background: var(--yt-accent);
+}
+
+.fridge-chapterbar__pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.fridge-chapterbar__pin {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--yt-warm);
+  transform: translate(-50%, -50%);
+}
+
+.fridge-chapterbar__tooltip {
+  position: absolute;
+  z-index: 6;
+  bottom: calc(100% + 4px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(320px, 90%);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgb(15 15 18 / 92%);
+  color: #ffffff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.fridge-chapterbar__tooltip-time {
+  color: var(--yt-accent-bright);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-chapterbar__tooltip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fridge-chapterbar__now {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.fridge-chapterbar__current {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.fridge-chapterbar__index {
+  flex: none;
+  color: var(--yt-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-chapterbar__title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fridge-chapterbar__controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Watch Theater: Player HUD Toast */
+
+.fridge-hud {
+  position: absolute;
+  z-index: 6;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  animation: fridge-hud-fade 1100ms ease forwards;
+}
+
+.fridge-hud__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 9999px;
+  background: rgb(12 12 16 / 82%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fridge-hud__icon {
+  display: inline-flex;
+  color: var(--yt-accent-bright);
+}
+
+.fridge-hud__icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fridge-hud__detail {
+  color: rgb(255 255 255 / 76%);
+  font-weight: 500;
+}
+
+@keyframes fridge-hud-fade {
+  0% { opacity: 0; transform: translate(-50%, -6px); }
+  12% { opacity: 1; transform: translate(-50%, 0); }
+  80% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, -4px); }
+}
+
+/* Watch Theater: Up Next Auto-Play Countdown */
+
+.fridge-upnext {
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(10 10 13 / 86%);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+}
+
+.fridge-upnext__card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  width: min(440px, 100%);
+  padding: 24px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 16px;
+  background: rgb(24 24 30 / 88%);
+  text-align: left;
+}
+
+.fridge-upnext__top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+}
+
+.fridge-upnext__ring {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+}
+
+.fridge-upnext__ring svg {
+  width: 56px;
+  height: 56px;
+  transform: rotate(-90deg);
+}
+
+.fridge-upnext__ring-track {
+  fill: none;
+  stroke: rgb(255 255 255 / 20%);
+  stroke-width: 4;
+}
+
+.fridge-upnext__ring-fill {
+  fill: none;
+  stroke: var(--yt-accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 250ms linear;
+}
+
+.fridge-upnext__count {
+  position: absolute;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-upnext__meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fridge-upnext__eyebrow {
+  color: var(--yt-accent-bright);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fridge-upnext__title {
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.fridge-upnext__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(255 255 255 / 78%);
+  font-size: 12.5px;
+}
+
+.fridge-upnext__badge::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9a9aa6;
+  content: "";
+}
+
+.fridge-upnext__badge[data-state="hot"]::before { background: var(--yt-accent); }
+.fridge-upnext__badge[data-state="filling"]::before,
+.fridge-upnext__badge[data-state="queued"]::before { background: #e0b062; }
+
+/* Watch Theater: Rail Quick-Filter, Watched Video Rows & Bookmarks */
+
+.fridge-rail__summary {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--yt-border);
+  color: var(--yt-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fridge-rail__filter {
+  position: relative;
+  flex: none;
+  padding: 8px;
+  border-bottom: 1px solid var(--yt-border);
+}
+
+.fridge-rail__filter-icon {
+  position: absolute;
+  top: 50%;
+  left: 18px;
+  width: 15px;
+  height: 15px;
+  color: var(--yt-muted);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
+.fridge-vod-surface .fridge-rail__filter-input {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 34px;
+  font-size: 13px;
+}
+
+.fridge-rail__filter-clear {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--yt-muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.fridge-rail__filter-clear:hover {
+  background: var(--yt-soft-hover);
+  color: var(--yt-text);
+}
+
+.fridge-rail__filter-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+.fridge-rail__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 16px;
+  color: var(--yt-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.fridge-video-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fridge-video-row .fridge-video-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fridge-video__progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 9999px;
+  background: var(--yt-border);
+  overflow: hidden;
+}
+
+.fridge-video__progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--yt-accent);
+}
+
+.fridge-video__watched {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--yt-muted);
+  cursor: pointer;
+}
+
+.fridge-video__watched:hover {
+  background: var(--yt-soft);
+  color: var(--yt-text);
+}
+
+.fridge-video__watched[aria-pressed="true"] {
+  color: var(--yt-accent);
+}
+
+.fridge-video__watched svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fridge-bookmark-list {
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+
+.fridge-bookmark-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+}
+
+.fridge-bookmark-row:hover {
+  background: var(--yt-soft);
+}
+
+.fridge-bookmark-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--yt-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fridge-bookmark-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  opacity: 0.75;
+  transition: opacity 150ms ease;
+}
+
+.fridge-bookmark-row:is(:hover, :focus-within) .fridge-bookmark-actions {
+  opacity: 1;
+}
+
+.fridge-bookmark-edit {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.fridge-bookmark-edit__input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--yt-control-border);
+  border-radius: 8px;
+  background: var(--yt-raised);
+  color: var(--yt-text);
+  font-size: 13px;
+}
+
+@media (max-width: 1239px) {
+  .fridge-storage {
+    scroll-margin-top: 116px;
+  }
+}
+
+@media (max-width: 639px) {
+  .fridge-toolbar__wide {
+    display: none;
+  }
+  .fridge-watch__row > .fridge-watch__actions {
+    position: relative;
+  }
+  .fridge-watch__row > .fridge-watch__actions::after {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 28px;
+    background: linear-gradient(to left, var(--yt-bg) 15%, transparent);
+    pointer-events: none;
+    content: "";
+  }
+  .fridge-collection-banner {
+    min-height: 164px;
+    padding: 20px;
+  }
+  .fridge-collection-banner__body {
+    max-width: 100%;
+  }
+  .fridge-hero__dots {
+    right: 16px;
+    bottom: 12px;
+  }
+  .fridge-hero__nav {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .fridge-poster__save,
+  .fridge-tile__dismiss,
+  .fridge-bookmark-actions {
+    opacity: 1;
+  }
+  .fridge-poster__save,
+  .fridge-tile__dismiss,
+  .fridge-episode__watched,
+  .fridge-video__watched {
+    width: 40px;
+    height: 40px;
+  }
+  .fridge-vod-surface .fridge-rail__filter-input {
+    height: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fridge-hud {
+    animation: none;
+  }
+  .fridge-upnext__ring-fill {
+    transition: none;
+  }
+}
+
+
+/* Live Video Previews (Hero, Cards, TitleDialog) */
+
+.fridge-preview__video {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 420ms ease;
+}
+
+.fridge-preview__video[data-ready="true"] {
+  opacity: 1;
+}
+
+.fridge-title__preview {
+  filter: brightness(0.45) saturate(1.1);
+}
+
+.fridge-card__poster:has(.fridge-preview__video[data-ready="true"]) .fridge-tile__play {
+  opacity: 0;
+}
+
+.fridge-preview__pill {
+  position: absolute;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid rgb(255 255 255 / 16%);
+  border-radius: 9999px;
+  background: rgb(10 10 14 / 68%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.fridge-preview__pill::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--yt-accent);
+  content: "";
+}
+
+.fridge-hero__preview-pill {
+  top: 18px;
+  right: 20px;
+}
+
+.fridge-card__preview-pill {
+  bottom: 10px;
+  left: 8px;
+}
+
+.fridge-preview__mute {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 50%;
+  background: rgb(10 10 14 / 70%);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: #ffffff;
+  cursor: pointer;
+  transition: background-color 150ms ease, transform 150ms ease;
+}
+
+.fridge-preview__mute:hover {
+  background: rgb(26 26 34 / 90%);
+  transform: scale(1.06);
+}
+
+.fridge-preview__mute[aria-pressed="true"] {
+  border-color: var(--yt-accent);
+  background: var(--yt-accent);
+  color: var(--yt-accent-ink);
+}
+
+.fridge-preview__mute svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fridge-hero__mute {
+  right: 24px;
+  bottom: 58px;
+}
+
+.fridge-card__mute {
+  top: 8px;
+  left: 8px;
+}
+
+.fridge-title__mute {
+  right: 14px;
+  bottom: 14px;
+}
+
+.fridge-vod-surface .fridge-preview-toggle {
+  flex: none;
+  color: var(--yt-muted);
+}
+
+.fridge-vod-surface .fridge-preview-toggle:hover {
+  color: var(--yt-text);
+}
+
+.fridge-vod-surface .fridge-preview-toggle[aria-pressed="true"] {
+  color: var(--yt-accent);
+}
+
+@media (max-width: 639px) {
+  .fridge-hero__mute {
+    top: 14px;
+    left: 16px;
+    right: auto;
+    bottom: auto;
+  }
+  .fridge-topbar .cc-sitebar {
+    gap: 6px 8px;
+  }
+  .fridge-topbar .fridge-meter {
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fridge-preview__video {
+    display: none;
+  }
 }

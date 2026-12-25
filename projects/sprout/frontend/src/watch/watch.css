@@ -441,7 +441,7 @@ button.wt-rail-btn:not([aria-pressed]) {
 .wt-pills {
   position: fixed;
   top: var(--shell-top);
-  left: 50%;
+  left: calc(50% + var(--rail) / 2);
   z-index: 1;
   display: flex;
   gap: 6px;
@@ -494,11 +494,11 @@ button.wt-rail-btn:not([aria-pressed]) {
 .wt-pop {
   position: fixed;
   bottom: calc(8px + var(--safe-bottom));
-  left: 50%;
+  left: calc(50% + var(--rail) / 2);
   z-index: 32;
   display: flex;
   flex-direction: column;
-  width: min(480px, calc(100vw - 16px));
+  width: min(480px, calc(100vw - var(--rail) - 16px));
   height: var(--wt-pop-h);
   padding: 8px 12px 10px;
   border: 1px solid var(--line);
@@ -759,10 +759,10 @@ button.wt-rail-btn:not([aria-pressed]) {
 .wt-notice {
   position: fixed;
   top: calc(var(--wt-top) + 8px);
-  left: 50%;
+  left: calc(50% + var(--rail) / 2);
   z-index: 33;
   width: max-content;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - var(--rail) - 32px);
   padding: 10px 18px;
   border-radius: 999px;
   background: #fff;

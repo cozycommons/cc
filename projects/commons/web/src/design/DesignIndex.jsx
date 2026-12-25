@@ -31,6 +31,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@/components/ui/tabs"
 import { createToaster, ToastViewport } from "@/components/ui/toast"
 import { Toggle } from "@/components/ui/toggle"
 import "./commons-theme.css"
+import "@cozy/design-system/cozy-wabi/quiet.css"
 import DataShowcase from "./DataShowcase.jsx"
 import DesignForm from "./DesignForm.jsx"
 import Foundations, { COZY_WABI_PALETTE } from "./Foundations.jsx"
@@ -234,7 +235,7 @@ const CATEGORIES = [
     value: "core",
     label: "Core",
     title: "Actions and status",
-    description: "Cozy Wabi button hierarchy, an icon toggle, badges, and a paper card.",
+    description: "Button hierarchy, an icon toggle, badges, and a card.",
     render: CoreDemo,
     components: ["Button", "Toggle", "Badge", "Card"],
   },
@@ -266,6 +267,7 @@ const CATEGORIES = [
 
 export default function DesignIndex() {
   const [theme, setTheme] = useState(getInitialTheme)
+  const [style, setStyle] = useState("quiet")
   const [toaster] = useState(() => createToaster())
 
   useEffect(() => {
@@ -303,14 +305,14 @@ export default function DesignIndex() {
   useWebMCP(catalogTool)
 
   return (
-    <div className="commons-theme min-h-screen bg-background text-foreground" data-theme={theme}>
+    <div className={`commons-theme min-h-screen bg-background text-foreground${style === "quiet" ? " commons-quiet" : ""}`} data-theme={theme}>
       <SiteHeader />
 
       <main className="mx-auto max-w-5xl space-y-12 px-4 py-8 sm:px-6 md:py-12">
         <header className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-8">
           <div className="max-w-2xl space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="default">Cozy Wabi</Badge>
+              <Badge variant="default">{style === "quiet" ? "Quiet" : "Cozy Wabi"}</Badge>
               <Badge variant="muted">shadcn + Vercel UI SDK + WebMCP</Badge>
             </div>
             <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">
@@ -319,7 +321,7 @@ export default function DesignIndex() {
             <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
               Shared shadcn visual primitives and{" "}
               <code className="text-sm text-foreground">@ui-sdk/react</code> controls styled with
-              Cozy Wabi semantic tokens, keyboard accessible and operable via WebMCP.
+              shared semantic tokens, keyboard accessible and operable via WebMCP.
             </p>
             <div className="flex flex-wrap items-center gap-3 pt-1 text-sm">
               <a href="#components" className="font-semibold text-primary underline-offset-4 hover:underline">
@@ -339,6 +341,17 @@ export default function DesignIndex() {
 
           <div className="space-y-1.5">
             <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              Style
+            </p>
+            <SegmentedControl
+              aria-label="Commons style"
+              value={style}
+              onValueChange={setStyle}
+            >
+              <SegmentedControlItem value="quiet">Quiet</SegmentedControlItem>
+              <SegmentedControlItem value="wabi">Cozy Wabi</SegmentedControlItem>
+            </SegmentedControl>
+            <p className="pt-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
               Theme
             </p>
             <SegmentedControl

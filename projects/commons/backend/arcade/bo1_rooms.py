@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
 from .bo1_fridge import issue_bo1_fridge_token
-from .origin import public_origin, public_websocket_origin
+from .origin import public_websocket_origin, request_origin
 from .room_base import (
     HOST_GRACE_SECONDS,
     LOADING_GRACE_SECONDS,
@@ -43,6 +44,7 @@ SUBNET_BROADCAST_IP = SUBNET | (~SUBNET_MASK & 0xFFFFFFFF)  # 10.36.0.255
 MAX_SUBNET_OCTET = 254
 
 ROOM_IDLE_TTL_SECONDS = 30 * 60.0
+KICK_COOLDOWN_SECONDS = 60.0
 RELAY_TICKET_PREFIX = "br."
 _TICKET_SIGNER = RelayTicketSigner(
     prefix=RELAY_TICKET_PREFIX,
@@ -224,6 +226,7 @@ class Bo1Room:
     match_seq: int = 0
     next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
+    kicked: dict[str, float] = field(default_factory=dict)
     members: dict[str, Bo1Member] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
@@ -386,11 +389,20 @@ class Bo1RoomHub(BaseRoomHub):
                 return candidate
         raise HTTPException(409, "This Black Ops 1 room is full.")
 
-    def join(self, code: str, *, user_id: str, name: str) -> dict[str, Any]:
+    def join(self, code: str, *, user_id: str, name: str, rejoin: bool = False) -> dict[str, Any]:
         room = self._room(code)
         now = self.clock()
         if user_id in room.banned:
             raise HTTPException(403, "The host removed you from this room.")
+        if user_id in room.kicked:
+            if not rejoin:
+                raise HTTPException(403, detail={
+                    "code": "arcade_room.kicked",
+                    "message": "The host removed you from this room. You can join again after a short wait.",
+                })
+            wait = math.ceil(room.kicked[user_id] - now)
+            if wait > 0:
+                raise HTTPException(429, f"The host removed you a moment ago. Try again in {wait} s.")
         member = room.members.get(user_id)
         if member is None:
             if len(room.members) >= room.settings.max_players:
@@ -407,6 +419,7 @@ class Bo1RoomHub(BaseRoomHub):
                 last_seen_at=now,
             )
             room.members[user_id] = member
+            room.kicked.pop(user_id, None)
         member.name = name or member.name
         member.last_seen_at = now
         room.touched_at = now
@@ -446,8 +459,17 @@ class Bo1RoomHub(BaseRoomHub):
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
         room.settings = merged
+        if not room.members[user_id].relay_connected:
+            room.alone = False
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
+
+    def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
+        room = self._hosted_room(code, user_id)
+        payload = super().kick(code, user_id=user_id, target_user_id=target_user_id, ban=ban)
+        if not ban:
+            room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
+        return payload
 
     def start(self, code: str, *, user_id: str, alone: bool = False) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
@@ -659,7 +681,7 @@ async def get_bo1_room(
     room = hub.join(code, user_id=uid, name=name)
     ticket = issue_bo1_relay_ticket(code, uid)
     fridge_tok = issue_bo1_fridge_token(uid)
-    fridge_base = f"{public_origin(request)}/arcade/bo1/fridge"
+    fridge_base = f"{request_origin(request)}/arcade/bo1/fridge"
     ws_url = relay_url(request, code, ticket["ticket"])
     mode = room["mode"]
     room_obj = hub.rooms.get(code)
@@ -705,6 +727,18 @@ async def get_bo1_room(
             "fridge_token": fridge_tok["token"],
         },
     }
+
+
+@router.post("/rooms/{code}/join")
+async def rejoin_bo1_room(
+    code: str,
+    user=Depends(current_user),
+    state: Store = Depends(room_store),
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    _checked_code(code)
+    name = await display_name(state, str(user.id), "Operator")
+    return hub.join(code, user_id=str(user.id), name=name, rejoin=True)
 
 
 @router.get("/rooms/{code}/peers")

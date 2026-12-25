@@ -51,11 +51,22 @@ export type LessonKind =
   | "page";
 type KindIcon = "headphones" | "list" | "quiz" | "mic" | "task" | "video" | "page";
 
+const SETUP_MODULE = /\b(mindset|tools)\b/i;
+const STUDY_ADVICE =
+  /\bcongrats\b|\bnext step\b|^intro to the\b|\bhow to practice\b|\bto practice listening\b|\bwhen practicing\b|\bpractice tactics\b|\bmemoriz|\bimprove your\b/i;
+const WRITTEN_CHINESE = /\p{Script=Han}/gu;
+const MIN_WRITTEN_CHINESE = 8;
 const SCENE = /\s*\((Breakdown|Listening|Vocal Hacks?)\)\s*$/i;
 const BREAKDOWN = /\(Breakdown\)/i;
 
 export function isListening(lesson: Lesson) {
   return /^Intensive Listening\b/i.test(lesson?.title || "");
+}
+
+export function teachesLanguage({ title, sourceModule = "", videos, pdfs = [], notes = [] }: CatalogLesson) {
+  if (SETUP_MODULE.test(sourceModule) || STUDY_ADVICE.test(title)) return false;
+  if (videos.length > 0 || pdfs.length > 0) return true;
+  return (notes.join("").match(WRITTEN_CHINESE)?.length ?? 0) >= MIN_WRITTEN_CHINESE;
 }
 
 export function lessonNumber(title: string) {
