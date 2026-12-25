@@ -1,7 +1,7 @@
-import React from 'react';
+import React, {memo} from 'react';
 
 // Crisp geometric game emblems (zero external assets, instant visual recognition).
-export function GameLogo({game, size = 20, className = ''}) {
+export const GameLogo = memo(function GameLogo({game, size = 20, className = ''}) {
   const id = String(game || '').toLowerCase();
   const props = {
     width: size,
@@ -78,6 +78,16 @@ export function GameLogo({game, size = 20, className = ''}) {
     </svg>;
   }
 
+  if (id === 'nds' || id.includes('nintendo ds') || id === 'ds') {
+    // Nintendo DS dual-screen clamshell emblem
+    return <svg {...props}>
+      <rect x="3" y="2" width="18" height="20" rx="3" fill="#1e3154" stroke="#8aa8db" strokeWidth="1.5" />
+      <rect x="6" y="4.5" width="12" height="5.5" rx="1" fill="#85e4ff" />
+      <path d="M4.5 12h15" stroke="#8aa8db" strokeWidth="1.3" />
+      <rect x="6" y="14" width="12" height="5.5" rx="1" fill="#ffdd69" />
+    </svg>;
+  }
+
   if (id === 'handheld' || id.includes('game boy') || id.includes('gba') || id.includes('gbc') || id === 'gb') {
     // Classic GBA/GB handheld cartridge
     return <svg {...props}>
@@ -112,6 +122,6 @@ export function GameLogo({game, size = 20, className = ''}) {
     <circle cx="12" cy="12" r="9.5" fill="#1c3559" stroke="#ffdd69" strokeWidth="1.5" />
     <path d="M12 6.8l1.6 3.4 3.7.5-2.7 2.6.6 3.7L12 15.2 8.8 17l.6-3.7-2.7-2.6 3.7-.5z" fill="#ffdd69" />
   </svg>;
-}
+});
 
 export default GameLogo;

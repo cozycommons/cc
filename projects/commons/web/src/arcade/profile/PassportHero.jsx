@@ -1,53 +1,15 @@
-import {useEffect, useRef, useState} from 'react';
+import {Suspense, lazy, useEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Award, Check, Copy, Crosshair, Crown, Flame, Gamepad2, Shield, SlidersHorizontal, Swords, Timer, Trophy} from 'lucide-react';
-import {Button} from '@/components/ui/button';
-import {Input} from '@/components/ui/input';
+import {Check, ChevronDown, Copy, SlidersHorizontal, Trophy} from 'lucide-react';
 import PlayerAvatar from '../../dice/components/PlayerAvatar.jsx';
-import ArcadeName, {otherName} from '../ArcadeName.jsx';
 import PlayerCharacter from '../PlayerCharacter.jsx';
 import {clock} from '../RunHistory';
 import {GameLogo} from './GameLogo.jsx';
-import {BANNERS, SHOWCASE_OPTIONS, formatPlaytime} from './profileData.js';
+import {TrophyCaseDrawer, medalIcon} from './TrophyShelf.jsx';
+import {BANNERS, cleanRomTitle, formatPlaytime, resolveMedalProgress, shortPlatformLabel} from './profileData.js';
 
-const MEDAL_ICONS = {
-  award: Award,
-  battle: Swords,
-  campaign: Shield,
-  champion: Trophy,
-  crosshair: Crosshair,
-  crown: Crown,
-  flame: Flame,
-  gamepad: Gamepad2,
-  handheld: Gamepad2,
-  headshots: Crosshair,
-  kills: Crosshair,
-  medal: Award,
-  prestige: Crown,
-  rank: Trophy,
-  round: Flame,
-  shield: Shield,
-  sprint: Timer,
-  streak: Flame,
-  swords: Swords,
-  timer: Timer,
-  trophy: Trophy,
-  veteran: Shield,
-  zombies: Flame,
-};
-
-function medalIcon(medal) {
-  const keys = [medal?.icon, medal?.kind, medal?.id, medal?.game]
-    .filter(Boolean)
-    .map(value => String(value).toLowerCase());
-  for (const key of keys) {
-    if (MEDAL_ICONS[key]) return MEDAL_ICONS[key];
-    for (const [token, Icon] of Object.entries(MEDAL_ICONS)) {
-      if (key.includes(token)) return Icon;
-    }
-  }
-  return Award;
-}
+const ArcadeName = lazy(() => import('../ArcadeName.jsx'));
+const CardStudioDrawer = lazy(() => import('./CardStudioDrawer.jsx'));
 
 function initialCard(player) {
   const card = player?.card || {};
@@ -70,7 +32,7 @@ function PortraitFallback({avatarBase, avatar, profile, displayName}) {
       alt=""
       width={116}
       height={116}
-      loading="lazy"
+      loading="eager"
       decoding="async"
       onError={() => setPixelMissing(true)}
     />;
@@ -158,13 +120,15 @@ function buildTopFlexes(player, played = [], career = null) {
   if (trainerGame && flexes.length < 4) {
     const trainer = trainerGame.trainer || trainerGame.gen3?.trainer;
     const clockText = formatPlaytime(trainerGame.save_play_seconds ?? trainerGame.play_seconds ?? (trainerGame.play_ms ? Math.floor(trainerGame.play_ms / 1000) : 0));
+    const romName = cleanRomTitle(trainerGame.name || trainerGame.title);
+    const shortPlat = shortPlatformLabel(trainerGame.platform_slug || trainerGame.platform);
     flexes.push({
       id: 'handheld',
       logo: 'pokemon',
       tone: 'indigo',
-      tag: trainerGame.name || trainerGame.title || 'Handheld',
+      tag: `${shortPlat} Trainer`,
       value: `Trainer ${trainer}`,
-      detail: clockText || (trainerGame.platform || 'GBA'),
+      detail: clockText ? `${romName} · ${clockText}` : romName,
     });
   }
 
@@ -187,7 +151,13 @@ function buildTopFlexes(player, played = [], career = null) {
       logo: 'openbf',
       tone: 'gold',
       tag: 'Battlefront',
-      value: bf.winRate ? `${bf.winRate} WR` : bf.bests?.captures != null ? `${bf.bests.captures} caps` : `Level ${bf.rank?.level || 1}`,
+      value: bf.openbfStory?.completedCount > 0
+        ? `Story ${bf.openbfStory.completedCount}/${bf.openbfStory.total}`
+        : bf.winRate
+          ? `${bf.winRate} WR`
+          : bf.bests?.captures != null
+            ? `${bf.bests.captures} caps`
+            : `Level ${bf.rank?.level || 1}`,
       detail: `${bf.matches} battles`,
     });
   }
@@ -221,9 +191,8 @@ export function PassportHero({
 }) {
   const isMe = isMeProp ?? (player?.is_me !== false);
   const [names, setNames] = useState(() => ({name: player.name, nickname: player.nickname || ''}));
-  const [renaming, setRenaming] = useState(false);
+  const [drawer, setDrawer] = useState(null); // null | 'rename' | 'studio' | 'trophies'
   const [nameDraft, setNameDraft] = useState(null);
-  const [customizing, setCustomizing] = useState(false);
   const [savedCard, setSavedCard] = useState(() => initialCard(player));
   const [cardDraft, setCardDraft] = useState(() => initialCard(player));
   const [savingCard, setSavingCard] = useState(false);
@@ -242,27 +211,38 @@ export function PassportHero({
     const nextCard = initialCard(player);
     setSavedCard(nextCard);
     setCardDraft(nextCard);
-    setRenaming(false);
+    setDrawer(null);
     setNameDraft(null);
-    setCustomizing(false);
     setCardStatus('');
     setCardError('');
+    setBadgeMissing(false);
   }, [identityKey, player]);
 
   useEffect(() => () => {
     if (copyTimer.current) clearTimeout(copyTimer.current);
   }, []);
 
+  const customizing = drawer === 'studio';
+  const renaming = drawer === 'rename';
+  const trophyOpen = drawer === 'trophies';
+
   const username = player.username || (isMe ? profile?.username : null) || null;
   const realSource = isMe ? (player.real_name || profile?.display_name) : player.real_name;
-  const realName = otherName(realSource, names.name);
-  const avatarProfile = isMe
-    ? profile
-    : {user_id: player.user_id, display_name: names.name, avatar_url: player.avatar_url};
+  const realName = (realSource && realSource.trim().toLowerCase() !== (names.name || '').trim().toLowerCase())
+    ? realSource.trim()
+    : null;
+  const avatarProfile = useMemo(
+    () => (isMe
+      ? profile
+      : {user_id: player.user_id, display_name: names.name, avatar_url: player.avatar_url}),
+    [isMe, profile, player.user_id, player.avatar_url, names.name],
+  );
 
   const activeBanner = (customizing ? cardDraft.banner : savedCard.banner) || BANNERS[0].id;
   const activeAvatar = (customizing ? cardDraft.avatar : savedCard.avatar) || player.avatar || '';
-  const activeBio = savedCard.bio?.trim() || '';
+  const activeBio = (customizing ? cardDraft.bio : savedCard.bio)?.trim() || '';
+
+  useEffect(() => {setBadgeMissing(false);}, [avatarBase, activeAvatar]);
 
   const dirty = cardDraft.bio.trim() !== savedCard.bio.trim()
     || cardDraft.banner !== savedCard.banner
@@ -270,8 +250,10 @@ export function PassportHero({
     || cardDraft.avatar !== savedCard.avatar;
 
   const minecraft = player?.worlds?.minecraft?.linked ? player.worlds.minecraft : null;
-  const flexes = buildTopFlexes(player, played, career);
-  const hasRibbon = medals.length > 0 || formPips.length > 0 || career?.playtime || career?.arcadeLevel > 0;
+  const flexes = useMemo(() => buildTopFlexes(player, played, career), [player, played, career]);
+  const medalProgress = useMemo(() => resolveMedalProgress(player), [player]);
+  const hasTrophyCase = medalProgress.totalCount > 0;
+  const hasRibbon = medals.length > 0 || hasTrophyCase || formPips.length > 0 || career?.playtime || career?.arcadeLevel > 0;
 
   async function copyProfileLink() {
     if (!username || typeof window === 'undefined') return;
@@ -284,6 +266,12 @@ export function PassportHero({
     } catch {
       setCopied(false);
     }
+  }
+
+  function patchDraft(patch) {
+    setCardDraft(prev => ({...prev, ...patch}));
+    setCardStatus('');
+    setCardError('');
   }
 
   async function saveCard(event) {
@@ -331,7 +319,7 @@ export function PassportHero({
     <div className="profile-stage-grid">
       <div className="profile-pedestal">
         <div className="profile-pedestal-frame">
-          <PlayerCharacter url={player.character_url} size={156}>
+          <PlayerCharacter url={player.character_url} size={156} priority>
             <PortraitFallback
               avatarBase={avatarBase}
               avatar={activeAvatar}
@@ -376,15 +364,20 @@ export function PassportHero({
           </div>
 
           <div className="profile-hero-actions">
-            {username && <button type="button" className="profile-action-btn" onClick={copyProfileLink}>
-              {copied ? <><Check size={14} aria-hidden="true" />Copied</> : <><Copy size={14} aria-hidden="true" />Copy link</>}
+            {username && <button
+              type="button"
+              className="profile-action-btn"
+              data-copied={copied ? 'true' : undefined}
+              onClick={copyProfileLink}
+            >
+              {copied ? <><Check size={14} aria-hidden="true" />Copied!</> : <><Copy size={14} aria-hidden="true" />Copy link</>}
             </button>}
             {isMe && <>
               <button
                 type="button"
                 className="profile-action-btn"
                 aria-expanded={renaming}
-                onClick={() => {setRenaming(open => !open); setCustomizing(false);}}
+                onClick={() => setDrawer(cur => (cur === 'rename' ? null : 'rename'))}
               >
                 {names.nickname ? 'Change arcade name' : 'Pick an arcade name'}
               </button>
@@ -392,7 +385,7 @@ export function PassportHero({
                 type="button"
                 className="profile-action-btn"
                 aria-expanded={customizing}
-                onClick={() => {setCustomizing(open => !open); setRenaming(false);}}
+                onClick={() => setDrawer(cur => (cur === 'studio' ? null : 'studio'))}
               >
                 <SlidersHorizontal size={14} aria-hidden="true" />
                 Customize card
@@ -407,18 +400,18 @@ export function PassportHero({
           {flexes.map(item => <div key={item.id} className="profile-flex-plaque" data-tone={item.tone}>
             <div className="profile-flex-head">
               <GameLogo game={item.logo} size={18} />
-              <span className="profile-flex-tag">{item.tag}</span>
+              <span className="profile-flex-tag" title={item.tag}>{item.tag}</span>
             </div>
-            <strong>{item.value}</strong>
-            <span className="profile-flex-detail">{item.detail}</span>
+            <strong title={item.value}>{item.value}</strong>
+            <span className="profile-flex-detail" title={item.detail}>{item.detail}</span>
           </div>)}
         </div>}
       </div>
     </div>
 
     {hasRibbon && <div className="profile-stamp-ribbon">
-      {medals.length > 0 && <div className="profile-stamps" aria-label="Earned medals">
-        {medals.slice(0, 5).map((medal, index) => {
+      <div className="profile-stamps" aria-label="Earned medals">
+        {medals.slice(0, 4).map((medal, index) => {
           const Icon = medalIcon(medal);
           return <span
             key={medal.id || index}
@@ -430,7 +423,17 @@ export function PassportHero({
             <strong>{medal.label || medal.title}</strong>
           </span>;
         })}
-      </div>}
+        {hasTrophyCase && <button
+          type="button"
+          className="profile-stamp-trigger"
+          aria-expanded={trophyOpen}
+          onClick={() => setDrawer(cur => (cur === 'trophies' ? null : 'trophies'))}
+        >
+          <Trophy size={13} aria-hidden="true" />
+          <span>{medalProgress.earnedCount}/{medalProgress.totalCount} medals</span>
+          <ChevronDown size={13} aria-hidden="true" />
+        </button>}
+      </div>
 
       <div className="profile-ribbon-right">
         {career?.playtime && <span className="profile-ribbon-stat">{career.playtime} played</span>}
@@ -448,104 +451,49 @@ export function PassportHero({
       </div>
     </div>}
 
+    {trophyOpen && <TrophyCaseDrawer medalProgress={medalProgress} onClose={() => setDrawer(null)} />}
+
     {isMe && renaming && <div className="profile-drawer">
-      <ArcadeName
-        request={request}
-        value={names.nickname}
-        draft={nameDraft}
-        onDraft={setNameDraft}
-        onSaved={next => {
-          setNames(next);
-          onUpdated?.({...player, ...next});
+      <Suspense fallback={<p className="profile-drawer-loading">Loading…</p>}>
+        <ArcadeName
+          request={request}
+          value={names.nickname}
+          draft={nameDraft}
+          onDraft={setNameDraft}
+          onSaved={next => {
+            setNames(next);
+            onUpdated?.({...player, ...next});
+          }}
+        />
+      </Suspense>
+    </div>}
+
+    {isMe && customizing && <Suspense fallback={<div className="profile-drawer"><p className="profile-drawer-loading">Loading…</p></div>}>
+      <CardStudioDrawer
+        cardDraft={cardDraft}
+        savedCard={savedCard}
+        dirty={dirty}
+        savingCard={savingCard}
+        cardStatus={cardStatus}
+        cardError={cardError}
+        names={names}
+        username={username}
+        player={player}
+        avatarProfile={avatarProfile}
+        avatarBase={avatarBase}
+        avatars={avatars}
+        played={played}
+        flexes={flexes}
+        career={career}
+        onChange={patchDraft}
+        onReset={() => {
+          setCardDraft(savedCard);
+          setCardStatus('');
+          setCardError('');
         }}
+        onSubmit={saveCard}
       />
-    </div>}
-
-    {isMe && customizing && <div className="profile-drawer">
-      <form className="profile-studio" onSubmit={saveCard}>
-        <div className="profile-studio-row">
-          <div className="profile-studio-field">
-            <label htmlFor="profile-card-bio">Bio</label>
-            <Input
-              id="profile-card-bio"
-              type="text"
-              maxLength={120}
-              placeholder="Short note on your card"
-              value={cardDraft.bio}
-              onChange={event => {
-                setCardDraft(prev => ({...prev, bio: event.target.value}));
-                setCardStatus('');
-                setCardError('');
-              }}
-            />
-          </div>
-
-          <div className="profile-studio-field">
-            <label htmlFor="profile-card-showcase">Featured game</label>
-            <select
-              id="profile-card-showcase"
-              className="profile-studio-select"
-              value={cardDraft.showcase}
-              onChange={event => {
-                setCardDraft(prev => ({...prev, showcase: event.target.value}));
-                setCardStatus('');
-                setCardError('');
-              }}
-            >
-              {SHOWCASE_OPTIONS.map(option => <option key={option.id || 'auto'} value={option.id}>{option.label}</option>)}
-            </select>
-          </div>
-        </div>
-
-        <fieldset className="profile-studio-field">
-          <legend>Banner theme</legend>
-          <div className="profile-banner-grid" role="group" aria-label="Banner theme">
-            {BANNERS.map(banner => <button
-              key={banner.id}
-              type="button"
-              className="profile-banner-swatch"
-              data-banner={banner.id}
-              aria-pressed={cardDraft.banner === banner.id}
-              onClick={() => {
-                setCardDraft(prev => ({...prev, banner: banner.id}));
-                setCardStatus('');
-                setCardError('');
-              }}
-            >
-              <span>{banner.label}</span>
-            </button>)}
-          </div>
-        </fieldset>
-
-        {Array.isArray(avatars) && avatars.length > 0 && avatarBase && <fieldset className="profile-studio-field">
-          <legend>Pixel avatar</legend>
-          <div className="profile-avatar-grid" role="group" aria-label="Pixel avatar">
-            {avatars.map((item, index) => <button
-              key={item}
-              type="button"
-              className="profile-avatar-option"
-              aria-pressed={cardDraft.avatar === item}
-              aria-label={`Avatar ${index + 1}`}
-              onClick={() => {
-                setCardDraft(prev => ({...prev, avatar: item}));
-                setCardStatus('');
-                setCardError('');
-              }}
-            >
-              <img src={avatarBase + item} alt="" width={32} height={32} loading="lazy" decoding="async" />
-            </button>)}
-          </div>
-        </fieldset>}
-
-        <div className="profile-studio-footer">
-          <Button type="submit" disabled={!dirty || savingCard}>
-            {savingCard ? 'Saving…' : 'Save card'}
-          </Button>
-          {cardError && <p className="profile-studio-error" role="alert">{cardError}</p>}
-          {!cardError && cardStatus && <p className="profile-studio-status" role="status">{cardStatus}</p>}
-        </div>
-      </form>
-    </div>}
+    </Suspense>}
   </section>;
 }
 

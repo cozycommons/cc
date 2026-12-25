@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
@@ -7,19 +7,40 @@ import ArcadeSubNav from './ArcadeSubNav';
 import PortalLogo from './PortalLogo';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
-import {useArcadeRequest, usePageTitle} from './codLobby.jsx';
+import {useArcadeRequest, usePageTitle} from './arcadeRequest.js';
 import {useArcadeCovers} from './guestCatalog';
 import {playerBase} from './playerOrigin';
 import {SAVED_RANKS} from './savedRanks';
 import {useArcadeSession} from './useArcadeSession.js';
-import {buildFormPips, buildGameCards, buildMatchLines, computeCareer, pickSpotlight} from './profile/profileData.js';
+import {
+  buildActivityRhythm,
+  buildFormPips,
+  buildGameCards,
+  buildMatchLines,
+  computeCareer,
+  pickSpotlight,
+} from './profile/profileData.js';
+import {fetchCached, getCached, invalidateUserCache, prefetchCached, setCached} from './profile/profileCache.js';
 import {PlayersStrip, VsMeBanner} from './profile/PlayersStrip.jsx';
 import {PassportHero} from './profile/PassportHero.jsx';
+import {PeerComparison} from './profile/PeerComparison.jsx';
 import {GameDossiers} from './profile/GameDossiers.jsx';
 import {HandheldsSection, WorldsSection} from './profile/HandheldsAndWorlds.jsx';
 import {RecentActivity} from './profile/RecentActivity.jsx';
 import './arcade.css';
 import './arcade-profile.css';
+
+const EMPTY_ARRAY = [];
+const EMPTY_OBJ = {};
+const PLAYER_TTL = 45_000;
+const ROSTER_TTL = 60_000;
+const PACKAGE_TTL = 5 * 60_000;
+
+function needsClientRankFallback(player) {
+  if (!player || player.is_me === false) return false;
+  if (player.career) return false;
+  return !(player.games || []).some(game => game.rank || game.combat_record);
+}
 
 function ProfileView({
   player,
@@ -29,20 +50,31 @@ function ProfileView({
   covers,
   avatarBase,
   avatars,
+  handheldInstalled,
   request,
   onUpdated,
+  onPrefetchPeer,
 }) {
   const {profile} = useCommonsIdentity();
   const isMe = player?.is_me !== false;
-  const cards = buildGameCards(player, isMe ? ranks : {});
-  const played = cards.filter(card => card.played);
-  const unplayed = cards.filter(card => !card.played);
-  const showcaseId = player?.card?.showcase ?? player?.card?.showcase_game ?? '';
-  const spotlight = pickSpotlight(played, showcaseId);
-  const career = computeCareer(player, played, isMe ? ranks : {});
-  const lines = buildMatchLines(player);
-  const formPips = buildFormPips(lines, 10);
+  const activeRanks = isMe ? ranks : EMPTY_OBJ;
+  const medals = player?.medals || EMPTY_ARRAY;
+  const now = useMemo(() => Date.now(), [player]);
 
+  const derived = useMemo(() => {
+    const cards = buildGameCards(player, activeRanks);
+    const played = cards.filter(card => card.played);
+    const unplayed = cards.filter(card => !card.played);
+    const showcaseId = player?.card?.showcase ?? player?.card?.showcase_game ?? '';
+    const spotlight = pickSpotlight(played, showcaseId);
+    const career = computeCareer(player, played, activeRanks);
+    const lines = buildMatchLines(player);
+    const formPips = buildFormPips(lines, 10);
+    const rhythm = buildActivityRhythm(player, lines, now);
+    return {played, unplayed, spotlight, career, lines, formPips, rhythm};
+  }, [player, activeRanks, now]);
+
+  const {played, unplayed, spotlight, career, lines, formPips, rhythm} = derived;
   const hasHandhelds = (player?.handhelds?.games?.length || 0) > 0;
   const hasWorlds = Boolean(
     player?.worlds?.minecraft?.linked
@@ -53,7 +85,13 @@ function ProfileView({
 
   return <>
     <div className="profile-top-bar">
-      <PlayersStrip players={roster} currentHandle={handle} isMe={isMe} avatarBase={avatarBase} />
+      <PlayersStrip
+        players={roster}
+        currentHandle={handle}
+        isMe={isMe}
+        avatarBase={avatarBase}
+        onPrefetchPeer={onPrefetchPeer}
+      />
       <VsMeBanner player={player} />
     </div>
     <PassportHero
@@ -61,7 +99,7 @@ function ProfileView({
       career={career}
       spotlight={spotlight}
       played={played}
-      medals={player.medals || []}
+      medals={medals}
       formPips={formPips}
       profile={profile}
       request={request}
@@ -70,16 +108,30 @@ function ProfileView({
       isMe={isMe}
       onUpdated={onUpdated}
     />
+    {!isMe && <PeerComparison player={player} />}
     {played.length > 0
-      ? <GameDossiers played={played} spotlight={spotlight} covers={covers} unplayed={unplayed} lines={lines} />
+      ? <GameDossiers
+        played={played}
+        spotlight={spotlight}
+        covers={covers}
+        unplayed={unplayed}
+        lines={lines}
+        isMe={isMe}
+        now={now}
+      />
       : <section className="profile-empty">
         <p>{isMe ? 'Finish a match in any game and it shows up here.' : `${player.name} has not logged any arcade matches yet.`}</p>
         <Link className="home-play" to="/arcade">{isMe ? 'Choose a game' : 'Browse games'}</Link>
       </section>}
     {hasBottom && <div className="profile-bento-bottom" data-split={lines.length > 0 && hasSideUtility ? 'true' : 'false'}>
-      {lines.length > 0 && <RecentActivity lines={lines} />}
+      {lines.length > 0 && <RecentActivity lines={lines} rhythm={rhythm} now={now} />}
       {hasSideUtility && <div className="profile-utility-col">
-        <HandheldsSection handhelds={player?.handhelds} isMe={isMe} />
+        <HandheldsSection
+          handhelds={player?.handhelds}
+          isMe={isMe}
+          handheldInstalled={handheldInstalled}
+          request={request}
+        />
         <WorldsSection player={player} isMe={isMe} />
       </div>}
     </div>}
@@ -93,50 +145,97 @@ export default function ArcadeProfile() {
   const request = useArcadeRequest(supabase, 'Cozy Arcade');
   const covers = useArcadeCovers();
   const [theme, setTheme] = useState(savedArcadeTheme);
-  const [loaded, setLoaded] = useState(null);
+  const userId = session?.user?.id || '';
+  const targetKey = handle ? `peer:${handle.toLowerCase()}` : 'player:me';
+
+  const [player, setPlayer] = useState(() => (userId ? getCached(userId, targetKey) ?? null : null));
+  const [ranks, setRanks] = useState(EMPTY_OBJ);
+  const [roster, setRoster] = useState(() => (userId ? getCached(userId, 'players') ?? EMPTY_ARRAY : EMPTY_ARRAY));
+  const [bundle, setBundle] = useState(() => (userId ? getCached(userId, 'package') ?? null : null));
   const [error, setError] = useState('');
-  const userId = session?.user?.id;
-  const pageTitle = handle && loaded?.player?.name ? `${loaded.player.name} — Cozy Arcade` : 'Your arcade profile';
+  const [switching, setSwitching] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const pageTitle = handle && player?.name ? `${player.name} — Cozy Arcade` : 'Your arcade profile';
   usePageTitle(pageTitle);
 
-  const load = useCallback(async () => {
-    const endpoint = handle ? `players/${encodeURIComponent(handle)}` : 'player';
-    const rankRequests = handle
-      ? []
-      : Object.keys(SAVED_RANKS).map(id => SAVED_RANKS[id](request).then(rank => [id, rank]).catch(() => [id, null]));
-    const [player, rosterReply, bundle, ...entries] = await Promise.all([
-      request(endpoint),
-      request('players').catch(() => ({players: []})),
-      request('package').catch(() => null),
-      ...rankRequests,
-    ]);
-    const avatarBase = bundle?.avatar_base ? playerBase() + bundle.avatar_base : null;
-    const avatars = Array.isArray(bundle?.avatars) ? bundle.avatars : [];
-    const roster = Array.isArray(rosterReply?.players) ? rosterReply.players : [];
-    return {player, ranks: Object.fromEntries(entries), roster, avatarBase, avatars};
-  }, [request, handle]);
-
-  const [attempt, setAttempt] = useState(0);
+  // Load shared roster & package once per user session (cached across self <-> peer switches).
   useEffect(() => {
     if (!userId) return undefined;
     let live = true;
-    setLoaded(null);
-    setError('');
-    load()
-      .then(next => {if (live) setLoaded(next);})
-      .catch(err => {if (live) setError(err.message);});
+    fetchCached(userId, 'players', () => request('players').then(r => (Array.isArray(r?.players) ? r.players : EMPTY_ARRAY)), ROSTER_TTL)
+      .then(list => {if (live) setRoster(list);})
+      .catch(() => {});
+    fetchCached(userId, 'package', () => request('package'), PACKAGE_TTL)
+      .then(pkg => {if (live) setBundle(pkg);})
+      .catch(() => {});
     return () => {live = false;};
-  }, [userId, load, attempt]);
+  }, [userId, request]);
 
-  function handleUpdated(nextPlayer) {
-    setLoaded(prev => {
-      if (!prev) return prev;
-      const nextRoster = prev.roster.map(entry => (entry.is_me
-        ? {...entry, name: nextPlayer.name, banner: nextPlayer.card?.banner || entry.banner}
-        : entry));
-      return {...prev, player: nextPlayer, roster: nextRoster};
-    });
-  }
+  // Load target player (instant from cache when available; never blanks PlayersStrip on peer switch).
+  useEffect(() => {
+    if (!userId) return undefined;
+    let live = true;
+    const cached = getCached(userId, targetKey);
+    if (cached) {
+      setPlayer(cached);
+      setError('');
+      setSwitching(false);
+    } else {
+      setSwitching(true);
+      setError('');
+    }
+    const endpoint = handle ? `players/${encodeURIComponent(handle)}` : 'player';
+    fetchCached(userId, targetKey, () => request(endpoint), PLAYER_TTL)
+      .then(next => {
+        if (!live) return;
+        setPlayer(next);
+        setSwitching(false);
+        if (!handle && needsClientRankFallback(next)) {
+          Promise.all(
+            Object.keys(SAVED_RANKS).map(id => SAVED_RANKS[id](request).then(r => [id, r]).catch(() => [id, null])),
+          ).then(entries => {
+            if (live) setRanks(Object.fromEntries(entries));
+          });
+        } else {
+          setRanks(EMPTY_OBJ);
+        }
+      })
+      .catch(err => {
+        if (!live) return;
+        setSwitching(false);
+        setPlayer(null);
+        setError(err.message);
+      });
+    return () => {live = false;};
+  }, [userId, handle, targetKey, request, attempt]);
+
+  const handlePrefetchPeer = useCallback(peerHandle => {
+    if (!userId) return;
+    if (!peerHandle) {
+      prefetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL);
+      return;
+    }
+    const key = `peer:${peerHandle.toLowerCase()}`;
+    prefetchCached(userId, key, () => request(`players/${encodeURIComponent(peerHandle)}`), PLAYER_TTL);
+  }, [userId, request]);
+
+  const handleUpdated = useCallback(nextPlayer => {
+    setPlayer(nextPlayer);
+    if (userId) {
+      setCached(userId, 'player:me', nextPlayer, PLAYER_TTL);
+      invalidateUserCache(userId, 'players');
+    }
+    setRoster(prev => prev.map(entry => (entry.is_me
+      ? {...entry, name: nextPlayer.name, banner: nextPlayer.card?.banner || entry.banner}
+      : entry)));
+  }, [userId]);
+
+  const avatarBase = bundle?.avatar_base ? playerBase() + bundle.avatar_base : null;
+  const avatars = Array.isArray(bundle?.avatars) ? bundle.avatars : EMPTY_ARRAY;
+  const handheldInstalled = Boolean(
+    Array.isArray(bundle?.games) && bundle.games.some(g => g.id === 'handheld' && g.kind === 'web_bundle'),
+  );
 
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -155,22 +254,24 @@ export default function ArcadeProfile() {
     </header>
     <div className="arcade-portal arcade-portal--profile">
       <ArcadeSubNav active="profile" />
-      <div className="arcade-profile">
+      <div className="arcade-profile" data-switching={switching && player ? 'true' : undefined}>
         {session === null
           ? <SignInGate title="Sign in to see your arcade profile">Your levels, best scores and recent matches are saved to your Cozy Commons account.</SignInGate>
           : error
             ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
-            : loaded
+            : player
               ? <ProfileView
-                player={loaded.player}
-                ranks={loaded.ranks}
-                roster={loaded.roster}
+                player={player}
+                ranks={ranks}
+                roster={roster}
                 handle={handle}
                 covers={covers}
-                avatarBase={loaded.avatarBase}
-                avatars={loaded.avatars}
+                avatarBase={avatarBase}
+                avatars={avatars}
+                handheldInstalled={handheldInstalled}
                 request={request}
                 onUpdated={handleUpdated}
+                onPrefetchPeer={handlePrefetchPeer}
               />
               : <p className="profile-loading" role="status">Loading your profile…</p>}
       </div>

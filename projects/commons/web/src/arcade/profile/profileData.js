@@ -1,4 +1,5 @@
-import {gameLink} from '../games';
+import {gameLink} from '../gameLinks.js';
+import {MISSIONS as OPENBF_MISSIONS, nextMission, storyProgress} from '../openbfStory.js';
 import {TITLES as TETRIS_MODES, clock, result as tetrisResult} from '../RunHistory';
 
 export const BANNERS = [
@@ -43,8 +44,27 @@ export const HALO_MISSION_ORDER = [
 ];
 
 const HALO_MISSION_IDS = new Set(HALO_MISSION_ORDER.map(mission => mission.id));
+const OPENBF_MISSION_BY_ID = Object.fromEntries(OPENBF_MISSIONS.map(mission => [mission.id, mission]));
 const OUTCOMES = {won: 'Won', lost: 'Lost', draw: 'Draw'};
 const count = (value, one) => `${value.toLocaleString('en-US')} ${one}${value === 1 ? '' : 's'}`;
+
+export function cleanRomTitle(raw) {
+  return String(raw || 'Handheld game')
+    .replace(/\.(gba|gbc|gb|nds|sav|srm|zip)$/i, '')
+    .replace(/\s*\((?:USA|Europe|Japan|World|En(?:,[A-Za-z]+)*|Rev\s*\w+|v[\d.]+)\)/gi, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Handheld game';
+}
+
+export function shortPlatformLabel(raw) {
+  const lower = String(raw || 'GBA').trim().toLowerCase();
+  if (lower.includes('advance') || lower === 'gba') return 'GBA';
+  if (lower.includes('color') || lower === 'gbc') return 'GBC';
+  if (lower.includes('ds') || lower === 'nds') return 'DS';
+  if (lower === 'game boy' || lower === 'gb') return 'GB';
+  return String(raw || 'GBA').trim().slice(0, 6).toUpperCase();
+}
 
 export function formatPlaytime(seconds) {
   const total = Number(seconds);
@@ -55,6 +75,13 @@ export function formatPlaytime(seconds) {
   if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
   if (hours > 0) return `${hours}h`;
   return `${minutes}m`;
+}
+
+export function formatDuration(seconds) {
+  const total = Number(seconds);
+  if (!Number.isFinite(total) || total <= 0) return null;
+  if (total < 60) return `${Math.round(total)}s`;
+  return formatPlaytime(total);
 }
 
 export function formatKD(kills, deaths) {
@@ -95,36 +122,75 @@ function extractHaloMissions(game, recent = []) {
   return HALO_MISSION_ORDER.filter(mission => done.has(mission.id)).map(mission => mission.id);
 }
 
-function buildHeadline(id, {bests, kd, winRate, rank, kills, bestScore, haloMissions, standings}) {
+function extractOpenbfStory(game, recent = []) {
+  const server = game.campaign;
+  if (server && Array.isArray(server.completed)) {
+    const completed = server.completed.filter(id => OPENBF_MISSION_BY_ID[id]);
+    const played = Array.isArray(server.played) ? server.played.filter(id => OPENBF_MISSION_BY_ID[id]) : completed;
+    const next = server.next_id ? OPENBF_MISSION_BY_ID[server.next_id] || null : null;
+    return {
+      completed,
+      played,
+      completedCount: server.completed_count ?? completed.length,
+      total: server.total ?? OPENBF_MISSIONS.length,
+      next,
+    };
+  }
+  const mapBests = game.map_bests || game.best_by_map || [];
+  const progress = storyProgress({
+    recent: recent.filter(match => match?.game === 'openbf'),
+    best_by_map: mapBests,
+  });
+  const completed = OPENBF_MISSIONS.filter(m => progress.done.has(m.id)).map(m => m.id);
+  const played = OPENBF_MISSIONS.filter(m => progress.played.has(m.id)).map(m => m.id);
+  return {
+    completed,
+    played,
+    completedCount: completed.length,
+    total: OPENBF_MISSIONS.length,
+    next: nextMission(progress),
+  };
+}
+
+function buildHeadline(id, {bests, kd, winRate, rank, kills, bestScore, haloMissions, openbfStory, standings}) {
   if (id === 'bo1-zm') {
-    if (bests?.round != null) return {label: 'Best round', value: `Round ${bests.round}`};
-    if (kills != null) return {label: 'Kills', value: `${kills.toLocaleString('en-US')} kills`};
+    if (bests?.round != null) return {label: 'Best round', value: `Round ${bests.round}`, shortValue: String(bests.round)};
+    if (kills != null) return {label: 'Kills', value: `${kills.toLocaleString('en-US')} kills`, shortValue: kills.toLocaleString('en-US')};
     return null;
   }
   if (id === 'bo1' || id === 'mw2') {
-    if (kd) return {label: 'K/D', value: `${kd} K/D`};
-    if (winRate) return {label: 'Win rate', value: `${winRate} WR`};
-    if (rank?.prestige > 0) return {label: 'Prestige', value: `Prestige ${rank.prestige}`};
+    if (kd) return {label: 'K/D', value: `${kd} K/D`, shortValue: kd};
+    if (winRate) return {label: 'Win rate', value: `${winRate} WR`, shortValue: winRate};
+    if (rank?.prestige > 0) return {label: 'Prestige', value: `Prestige ${rank.prestige}`, shortValue: String(rank.prestige)};
     return null;
   }
   if (id === 'halo-ce') {
-    if (winRate) return {label: 'Win rate', value: `${winRate} WR`};
-    if (kd) return {label: 'K/D', value: `${kd} K/D`};
-    if (bestScore != null) return {label: 'Best score', value: bestScore.toLocaleString('en-US')};
-    if (haloMissions?.length > 0) return {label: 'Campaign', value: `${haloMissions.length} of 10`};
+    if (winRate) return {label: 'Win rate', value: `${winRate} WR`, shortValue: winRate};
+    if (kd) return {label: 'K/D', value: `${kd} K/D`, shortValue: kd};
+    if (bestScore != null) return {label: 'Best score', value: bestScore.toLocaleString('en-US'), shortValue: bestScore.toLocaleString('en-US')};
+    if (haloMissions?.length > 0) return {label: 'Campaign', value: `${haloMissions.length}/10`, shortValue: `${haloMissions.length} of 10`};
     return null;
   }
   if (id === 'openbf') {
-    if (winRate) return {label: 'Win rate', value: `${winRate} WR`};
-    if (bestScore != null) return {label: 'Best score', value: bestScore.toLocaleString('en-US')};
-    if (kd) return {label: 'K/D', value: `${kd} K/D`};
+    if (openbfStory?.completedCount > 0) {
+      return {label: '501st Story', value: `Story ${openbfStory.completedCount}/${openbfStory.total}`, shortValue: `${openbfStory.completedCount} of ${openbfStory.total}`};
+    }
+    if (winRate) return {label: 'Win rate', value: `${winRate} WR`, shortValue: winRate};
+    if (bestScore != null) return {label: 'Best score', value: bestScore.toLocaleString('en-US'), shortValue: bestScore.toLocaleString('en-US')};
+    if (kd) return {label: 'K/D', value: `${kd} K/D`, shortValue: kd};
     return null;
   }
   if (id === 'rstris') {
-    if (standings?.sprint?.best_time_ms != null) return {label: 'Sprint', value: clock(standings.sprint.best_time_ms)};
-    if (standings?.battle?.rank != null) return {label: 'Battle', value: `Rank ${standings.battle.rank}`};
+    if (standings?.sprint?.best_time_ms != null) {
+      const formatted = clock(standings.sprint.best_time_ms);
+      return {label: 'Sprint', value: formatted, shortValue: formatted};
+    }
+    if (standings?.battle?.rank != null) {
+      return {label: 'Battle rank', value: `Rank ${standings.battle.rank}`, shortValue: String(standings.battle.rank)};
+    }
     if (standings?.marathon?.best_score != null) {
-      return {label: 'Marathon', value: standings.marathon.best_score.toLocaleString('en-US')};
+      const formatted = standings.marathon.best_score.toLocaleString('en-US');
+      return {label: 'Marathon', value: formatted, shortValue: formatted};
     }
     return null;
   }
@@ -145,6 +211,7 @@ function buildStandardCard(game, saved, recent) {
   const mapBests = game.map_bests || game.best_by_map || [];
   const modes = game.modes || [];
   const haloMissions = game.id === 'halo-ce' ? extractHaloMissions(game, recent) : [];
+  const openbfStory = game.id === 'openbf' ? extractOpenbfStory(game, recent) : null;
   const kd = formatKD(kills, deaths);
   const wltWins = decided ? won : (combatRecord?.wins ?? 0);
   const wltLosses = decided ? lost : (combatRecord?.losses ?? 0);
@@ -153,7 +220,12 @@ function buildStandardCard(game, saved, recent) {
   const seconds = game.seconds || combatRecord?.seconds || 0;
   const playtime = formatPlaytime(seconds);
   const played = Boolean(
-    game.matches > 0 || rank || combatRecord || mapBests.length > 0 || haloMissions.length > 0,
+    game.matches > 0
+    || rank
+    || combatRecord
+    || mapBests.length > 0
+    || haloMissions.length > 0
+    || (openbfStory && (openbfStory.completedCount > 0 || openbfStory.played.length > 0)),
   );
   const stats = [
     ['Matches', game.matches || null],
@@ -195,6 +267,7 @@ function buildStandardCard(game, saved, recent) {
     tetrisTotals: null,
     standings: null,
     haloMissions,
+    openbfStory,
     lastPlayedAt: game.last_played_at || null,
     headline: buildHeadline(game.id, {
       bests,
@@ -204,6 +277,7 @@ function buildStandardCard(game, saved, recent) {
       kills,
       bestScore: game.best_score,
       haloMissions,
+      openbfStory,
     }),
   };
 }
@@ -256,6 +330,7 @@ function buildTetrisCard(tetris) {
     tetrisTotals,
     standings,
     haloMissions: [],
+    openbfStory: null,
     lastPlayedAt,
     headline: buildHeadline('rstris', {standings}),
   };
@@ -298,9 +373,16 @@ function formatMatchLine(match) {
   const headshots = match.extras?.headshots;
   const revives = match.extras?.revives;
   const streak = match.extras?.streak;
+  const endedMs = Date.parse(match.ended_at);
+  const startedMs = match.started_at ? Date.parse(match.started_at) : NaN;
+  const at = Number.isFinite(endedMs) ? endedMs / 1000 : 0;
+  const durationSec = Number.isFinite(startedMs) && Number.isFinite(endedMs) && endedMs > startedMs
+    ? Math.round((endedMs - startedMs) / 1000)
+    : null;
   return {
     id: match.id,
-    at: Date.parse(match.ended_at) / 1000,
+    at,
+    iso: Number.isFinite(endedMs) ? new Date(endedMs).toISOString() : '',
     result: match.result || null,
     outcome: OUTCOMES[match.result] || (round ? `Round ${round}` : 'Played'),
     name: match.name,
@@ -316,6 +398,16 @@ function formatMatchLine(match) {
     gameId: match.game,
     titleId: match.title || match.game,
     isBest: Boolean(match.is_best),
+    sortScore: (round || 0) * 10_000 + (match.score || 0) + (match.kills || 0) * 10,
+    detail: {
+      duration: formatDuration(durationSec),
+      kd: formatKD(match.kills, match.deaths),
+      score: match.score,
+      mapLabel: match.map_label,
+      modeLabel: match.mode_label,
+      extras: match.extras || {},
+      playTo: gameLink(match.game),
+    },
   };
 }
 
@@ -328,9 +420,11 @@ function formatTetrisLine(run) {
       : run.game === 'battle' && run.metrics?.won === false
         ? 'lost'
         : null;
+  const at = Number(run.started_at) || 0;
   return {
     id: run.id,
-    at: run.started_at,
+    at,
+    iso: at > 0 ? new Date(at * 1000).toISOString() : '',
     result: battleResult,
     outcome: value,
     name: 'Tetris Friends',
@@ -339,6 +433,16 @@ function formatTetrisLine(run) {
     gameId: 'rstris',
     titleId: 'rstris',
     isBest: Boolean(run.is_best),
+    sortScore: (run.metrics?.score || 0) + (run.metrics?.won ? 50_000 : 0) + (run.metrics?.elapsed_ms ? Math.max(0, 120_000 - run.metrics.elapsed_ms) : 0),
+    detail: {
+      duration: run.metrics?.elapsed_ms ? clock(run.metrics.elapsed_ms) : null,
+      kd: null,
+      score: run.metrics?.score ?? null,
+      mapLabel: TETRIS_MODES[run.game] || run.game,
+      modeLabel: 'Tetris Friends',
+      extras: run.metrics || {},
+      playTo: gameLink(run.game || 'sprint'),
+    },
   };
 }
 
@@ -377,6 +481,106 @@ export function buildFormPips(lines, limit = 12) {
       title: `${line.outcome}, ${line.name} (${line.where})`,
     };
   });
+}
+
+function activityLevel(n) {
+  if (!n || n <= 0) return 0;
+  if (n === 1) return 1;
+  if (n <= 3) return 2;
+  if (n <= 6) return 3;
+  return 4;
+}
+
+export function buildActivityRhythm(player, lines = [], now = Date.now()) {
+  const server = player?.activity;
+  if (server && Array.isArray(server.days) && server.days.length > 0) {
+    return {
+      windowDays: server.window_days ?? server.days.length,
+      totalSessions: server.total_sessions ?? 0,
+      activeDays: server.active_days ?? 0,
+      currentStreak: server.current_streak_days ?? 0,
+      longestStreak: server.longest_streak_days ?? 0,
+      days: server.days.map(entry => ({
+        date: entry.date,
+        count: entry.count || 0,
+        topGame: entry.top_game || null,
+        level: activityLevel(entry.count),
+      })),
+    };
+  }
+  if (!lines?.length) return null;
+  const windowDays = 28;
+  const counts = new Map();
+  const topGames = new Map();
+  for (const line of lines) {
+    if (!line.at) continue;
+    const key = new Date(line.at * 1000).toISOString().slice(0, 10);
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (!topGames.has(key)) topGames.set(key, line.titleId || line.gameId);
+  }
+  const todayUtc = new Date(now);
+  todayUtc.setUTCHours(0, 0, 0, 0);
+  const days = [];
+  let totalSessions = 0;
+  let activeDays = 0;
+  for (let offset = windowDays - 1; offset >= 0; offset -= 1) {
+    const dayDate = new Date(todayUtc.getTime() - offset * 86_400_000);
+    const key = dayDate.toISOString().slice(0, 10);
+    const n = counts.get(key) || 0;
+    totalSessions += n;
+    if (n > 0) activeDays += 1;
+    days.push({date: key, count: n, topGame: topGames.get(key) || null, level: activityLevel(n)});
+  }
+  let currentStreak = 0;
+  const startIdx = days[days.length - 1]?.count > 0 ? days.length - 1 : days.length - 2;
+  for (let idx = startIdx; idx >= 0; idx -= 1) {
+    if (days[idx].count > 0) currentStreak += 1;
+    else break;
+  }
+  return {windowDays, totalSessions, activeDays, currentStreak, longestStreak: currentStreak, days};
+}
+
+export function resolveMedalProgress(player) {
+  if (Array.isArray(player?.medal_progress) && player.medal_progress.length > 0) {
+    const items = player.medal_progress;
+    const earnedCount = items.filter(m => m.earned).length;
+    return {
+      items,
+      earnedCount,
+      totalCount: items.length,
+      byTier: {
+        gold: items.filter(m => m.earned && m.tier === 'gold').length,
+        silver: items.filter(m => m.earned && m.tier === 'silver').length,
+        bronze: items.filter(m => m.earned && m.tier === 'bronze').length,
+      },
+    };
+  }
+  const earned = Array.isArray(player?.medals) ? player.medals : [];
+  if (earned.length === 0) return {items: [], earnedCount: 0, totalCount: 0, byTier: {gold: 0, silver: 0, bronze: 0}};
+  const items = earned.map(m => ({
+    id: m.id,
+    label: m.label || m.title || 'Medal',
+    game: m.game || 'arcade',
+    earned: true,
+    tier: m.tier || 'bronze',
+    next_tier: null,
+    current: 1,
+    target: 1,
+    unit: null,
+    progress: 1,
+    detail: m.detail || m.description || '',
+    criteria: m.detail || '',
+  }));
+  return {
+    items,
+    earnedCount: items.length,
+    totalCount: items.length,
+    byTier: {
+      gold: items.filter(m => m.tier === 'gold').length,
+      silver: items.filter(m => m.tier === 'silver').length,
+      bronze: items.filter(m => m.tier === 'bronze').length,
+    },
+  };
 }
 
 export function computeCareer(player, playedCards = [], clientRanks = {}) {

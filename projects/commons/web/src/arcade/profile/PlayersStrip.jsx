@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {memo, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {ArrowLeft, Swords} from 'lucide-react';
 import PlayerCharacter from '../PlayerCharacter.jsx';
@@ -26,7 +26,7 @@ function StripAvatar({player, avatarBase}) {
   </span>;
 }
 
-export function PlayersStrip({players, currentHandle, isMe, avatarBase}) {
+export const PlayersStrip = memo(function PlayersStrip({players, currentHandle, isMe, avatarBase, onPrefetchPeer}) {
   if (!Array.isArray(players) || players.length <= 1) return null;
 
   const meEntry = players.find(entry => entry.is_me) || null;
@@ -41,6 +41,8 @@ export function PlayersStrip({players, currentHandle, isMe, avatarBase}) {
       className="profile-player-chip"
       to="/arcade/profile"
       aria-current={isMe ? 'page' : undefined}
+      onMouseEnter={() => onPrefetchPeer?.(null)}
+      onFocus={() => onPrefetchPeer?.(null)}
     >
       {meEntry && <StripAvatar player={meEntry} avatarBase={avatarBase} />}
       <span className="profile-player-name">Your profile</span>
@@ -55,6 +57,8 @@ export function PlayersStrip({players, currentHandle, isMe, avatarBase}) {
         className="profile-player-chip"
         to={`/arcade/profile/${encodeURIComponent(handle)}`}
         aria-current={selected ? 'page' : undefined}
+        onMouseEnter={() => onPrefetchPeer?.(handle)}
+        onFocus={() => onPrefetchPeer?.(handle)}
       >
         <StripAvatar player={entry} avatarBase={avatarBase} />
         <span className="profile-player-name">{entry.name || handle}</span>
@@ -62,9 +66,9 @@ export function PlayersStrip({players, currentHandle, isMe, avatarBase}) {
       </Link>;
     })}
   </nav>;
-}
+});
 
-export function VsMeBanner({player}) {
+export const VsMeBanner = memo(function VsMeBanner({player}) {
   if (!player || player.is_me !== false) return null;
   const h2h = player.vs_me?.tetris_h2h || null;
   const wins = h2h ? (h2h.my_wins ?? h2h.wins ?? 0) : 0;
@@ -81,6 +85,6 @@ export function VsMeBanner({player}) {
       <span>Head-to-head: <strong>{wins}–{losses}{draws > 0 ? `–${draws}` : ''}</strong></span>
     </span>}
   </div>;
-}
+});
 
 export default PlayersStrip;

@@ -2,6 +2,7 @@ import {MemoryRouter} from 'react-router-dom';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {
+  buildActivityRhythm,
   buildFormPips,
   buildGameCards,
   buildMatchLines,
@@ -10,10 +11,12 @@ import {
   formatPlaytime,
   formatWinRate,
   pickSpotlight,
+  resolveMedalProgress,
 } from './profileData.js';
 import {PlayersStrip, VsMeBanner} from './PlayersStrip.jsx';
 import {PassportHero} from './PassportHero.jsx';
-import {TrophyShelf, UnplayedTray} from './TrophyShelf.jsx';
+import {PeerComparison} from './PeerComparison.jsx';
+import {TrophyCaseDrawer, TrophyShelf, UnplayedTray} from './TrophyShelf.jsx';
 import {GameDossiers} from './GameDossiers.jsx';
 import {HandheldsAndWorlds} from './HandheldsAndWorlds.jsx';
 import {RecentActivity} from './RecentActivity.jsx';
@@ -218,7 +221,7 @@ describe('profileData helpers', () => {
     const spotlight = pickSpotlight(played, richPlayer.card.showcase);
     expect(spotlight.id).toBe('bo1-zm');
     expect(spotlight.art).toBe('bo1-zm');
-    expect(spotlight.headline).toEqual({label: 'Best round', value: 'Round 14'});
+    expect(spotlight.headline).toEqual({label: 'Best round', value: 'Round 14', shortValue: '14'});
 
     const career = computeCareer(richPlayer, played, clientRanks);
     expect(career.gamesPlayed).toBe(5);
@@ -256,7 +259,7 @@ describe('profile components', () => {
     expect(screen.queryByRole('alert')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', {name: /Customize card/i}));
-    const saveBtn = screen.getByRole('button', {name: 'Save card'});
+    const saveBtn = await screen.findByRole('button', {name: 'Save card'});
     expect(saveBtn).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('Bio'), {target: {value: 'Updated bio'}});
@@ -313,5 +316,83 @@ describe('profile components', () => {
   it('hides UnplayedTray when empty', () => {
     const {container} = render(<MemoryRouter><UnplayedTray unplayed={[]} /></MemoryRouter>);
     expect(container.firstChild).toBeNull();
+  });
+
+  it('renders TrophyCaseDrawer filtering, PeerComparison bars, Battlefront Story tracker, cartridge keyboard nav, and expandable matches', () => {
+    const medalProgress = resolveMedalProgress({
+      medal_progress: [
+        {id: 'zombie-survivor', label: 'Round 10 Survivor', game: 'bo1-zm', earned: true, tier: 'silver', next_tier: 'gold', current: 14, target: 20, unit: 'round', progress: 0.7, detail: 'Round 14 of 20', criteria: 'Reach Round 10'},
+        {id: 'sub-60-sprinter', label: 'Sub-60 Sprinter', game: 'rstris', earned: false, tier: null, next_tier: 'gold', current: 61234, target: 60000, unit: 'ms', progress: 0.98, detail: '1:01.23 vs 1:00.00', criteria: 'Under 1:00.00'},
+      ],
+    });
+    const peer = {
+      name: 'Bo',
+      is_me: false,
+      vs_me: {
+        tetris_h2h: {wins: 5, losses: 2, draws: 0},
+        summary: {shared_games: 2, my_leads: 1, their_leads: 1, ties: 0},
+        metrics: [
+          {game: 'bo1-zm', id: 'bo1-zm:round', label: 'Zombies Best Round', my_value: 14, their_value: 10, my_display: 'Round 14', their_display: 'Round 10', lower_is_better: false, leader: 'me'},
+          {game: 'rstris', id: 'rstris:sprint', label: 'Tetris Sprint 40L', my_value: 61234, their_value: 58410, my_display: '1:01.23', their_display: '0:58.41', lower_is_better: true, leader: 'them'},
+        ],
+      },
+    };
+    const storyPlayer = {
+      ...richPlayer,
+      games: [
+        ...richPlayer.games.slice(0, 4),
+        {
+          id: 'openbf',
+          game: 'openbf',
+          name: 'Star Wars: Battlefront',
+          matches: 3,
+          won: 2,
+          lost: 1,
+          drawn: 0,
+          bests: {captures: 5},
+          campaign: {completed: ['bf2_geo1', 'bf2_myg1'], played: ['bf2_geo1', 'bf2_myg1', 'bf2_spa2'], completed_count: 2, total: 18, next_id: 'bf2_spa2'},
+          map_bests: [],
+        },
+      ],
+    };
+    const cards = buildGameCards(storyPlayer);
+    const played = cards.filter(c => c.played);
+    const lines = buildMatchLines(storyPlayer);
+    const rhythm = buildActivityRhythm(storyPlayer, lines, Date.parse('2026-12-20T12:00:00Z'));
+
+    render(<MemoryRouter>
+      <TrophyCaseDrawer medalProgress={medalProgress} />
+      <PeerComparison player={peer} />
+      <GameDossiers played={played} spotlight={played.find(c => c.id === 'openbf')} covers={() => null} unplayed={[]} lines={lines} />
+      <RecentActivity lines={lines} rhythm={rhythm} now={Date.parse('2026-12-20T12:00:00Z')} />
+    </MemoryRouter>);
+
+    // Trophy case filter
+    expect(screen.getByText('Sub-60 Sprinter')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: /Earned \(1\)/}));
+    expect(screen.queryByText('Sub-60 Sprinter')).toBeNull();
+    expect(screen.getByText('Round 10 Survivor')).toBeTruthy();
+
+    // Peer comparison
+    expect(screen.getByRole('heading', {name: 'You vs Bo'})).toBeTruthy();
+    expect(screen.getByText('Zombies Best Round')).toBeTruthy();
+    expect(screen.getByText('0:58.41')).toBeTruthy();
+
+    // Battlefront 501st Story tracker
+    expect(screen.getByText('501st Journal — Story Campaign')).toBeTruthy();
+    expect(screen.getAllByText('2 of 18').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/Next: Coruscant/)).toBeTruthy();
+
+    // Cartridge keyboard ArrowRight navigation
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(tabs[0], {key: 'ArrowRight'});
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+
+    // Expandable match detail card
+    const recentRegion = within(screen.getByRole('region', {name: 'Recent matches'}));
+    const expandBtns = recentRegion.getAllByRole('button', {name: /Show details for/i});
+    fireEvent.click(expandBtns[0]);
+    expect(recentRegion.getByRole('link', {name: /Play /i})).toBeTruthy();
   });
 });

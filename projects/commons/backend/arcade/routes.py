@@ -189,7 +189,7 @@ class Settings(BaseModel):
     opponent_level: int = Field(default=0, ge=0, le=21)
     # Ignored: names change through PUT /profile/name. Tabs opened before that still send it.
     nickname: str = Field(default="", max_length=16)
-    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+    avatar: str | None = Field(default=None, pattern=r"^([1-9][0-9]{0,2}\.gif)?$")
     kids: KidsSettings | None = None
 
 
@@ -226,14 +226,26 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
-    profile = state.profile(str(user.id))
+    user_id = str(user.id)
+    if hasattr(state, "merge_profile_settings"):
+        def _patch(saved: dict) -> dict:
+            patch = dict(data)
+            patch["nickname"] = saved.get("nickname", "")
+            if patch.get("kids") is None:
+                existing_kids = saved.get("kids")
+                patch["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
+            return patch
+        updated = state.merge_profile_settings(user_id, _patch, avatar=avatar)
+        result_settings = {key: updated["settings"][key] for key in data}
+        return {**result_settings, "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
+    profile = state.profile(user_id)
     saved = profile["settings"]
     data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
         existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
     merged = {**saved, **data}
-    state.save_profile(str(user.id), merged, avatar=avatar)
+    state.save_profile(user_id, merged, avatar=avatar)
     effective_avatar = profile.get("avatar") if avatar is None else (avatar or None)
     return {**data, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
 
@@ -254,10 +266,14 @@ def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depe
 @router.put("/profile/kids")
 def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
     """Update only profile-level Kids shelf preferences without disturbing desktop bindings."""
-    profile = state.profile(str(user.id))
+    user_id = str(user.id)
     kids_data = payload.model_dump()
+    if hasattr(state, "merge_profile_settings"):
+        state.merge_profile_settings(user_id, {"kids": kids_data})
+        return kids_data
+    profile = state.profile(user_id)
     merged = {**profile["settings"], "kids": kids_data}
-    state.save_profile(str(user.id), merged)
+    state.save_profile(user_id, merged)
     return kids_data
 
 

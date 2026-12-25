@@ -811,12 +811,13 @@ const SCENES = {
 };
 
 // One SVG unit is 2 px on phones and 3 px on desktop. Edge colors meet the card's art well.
-export default function ModeArt({mode, kind, coop, thumb, transparent = false, priority = false}) {
+const ModeArt = React.memo(function ModeArt({mode, kind, coop, thumb, transparent = false, priority = false}) {
   const [broken, setBroken] = useState(false);
   useEffect(() => { setBroken(false); }, [thumb]);
   if (thumb && !broken) {
     return <img className="arcade-mode-art arcade-mode-thumb" src={thumb} alt=""
       {...(priority ? {fetchPriority: 'high'} : {loading: 'lazy'})}
+      decoding="async"
       width="192" height="120" onError={() => setBroken(true)} />;
   }
   const key = SCENES[mode] ? mode : kind === 'web_bundle' || kind === 'wasm' ? 'wasm' : coop ? 'coop' : kind === 'flash' ? 'flash' : 'battle';
@@ -825,4 +826,6 @@ export default function ModeArt({mode, kind, coop, thumb, transparent = false, p
     {!transparent && <path fill={background} d="M0 0h64v40H0z"/>}
     <Scene />
   </svg>;
-}
+});
+
+export default ModeArt;

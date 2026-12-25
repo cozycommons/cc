@@ -85,7 +85,7 @@ describe('Arcade profile', () => {
   it('changes the arcade name, keeps the real name beside it, and says when a name is taken', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', {name: 'Pick an arcade name'}));
-    const input = screen.getByLabelText('Arcade name');
+    const input = await screen.findByLabelText('Arcade name');
     const save = screen.getByRole('button', {name: 'Save name'});
     expect(save).toBeDisabled();
     fireEvent.change(input, {target: {value: 'Taken'}});
@@ -162,7 +162,7 @@ describe('Arcade profile', () => {
     player = {...NOTHING, username: 'ann', card: {bio: '', banner: 'starfall', showcase: ''}};
     open();
     fireEvent.click(await screen.findByRole('button', {name: /Customize card/i}));
-    const save = screen.getByRole('button', {name: 'Save card'});
+    const save = await screen.findByRole('button', {name: 'Save card'});
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Bio'), {target: {value: 'Kino solo runner'}});
     fireEvent.click(screen.getByRole('button', {name: 'Crimson Ops'}));

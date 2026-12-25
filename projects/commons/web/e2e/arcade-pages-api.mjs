@@ -113,20 +113,67 @@ const PLAYER = {
   },
   handhelds: {
     total_play_ms: 7_500_000,
-    games: [{name: 'Homebrew Quest', platform: 'Game Boy Advance', play_ms: 7_500_000, last_played_at: day(2), trainer: 'Ann', save_play_seconds: 10800, save_count: 3}],
+    games: [
+      {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', platform_slug: 'gba', play_ms: 7_500_000, last_played_at: day(2), saved_at: day(2), save_source: 'device', trainer: 'Ann', save_play_seconds: 10800, save_count: 3, uploaded: true, playable: true},
+      {id: 9, name: 'Touch Puzzles', platform: 'Nintendo DS', platform_slug: 'nds', play_ms: 0, last_played_at: null, saved_at: day(1), save_source: 'play', trainer: null, save_play_seconds: null, save_count: null, uploaded: false, playable: false},
+    ],
   },
   worlds: {minecraft: {linked: true, username: 'AnnCraft', verified: true, linked_at: 1734000000}, has_character_service: true},
   medals: [
     {id: 'zombie-survivor', label: 'Round 10 Survivor', detail: 'Round 14 on Black Ops Zombies', game: 'bo1-zm', tier: 'silver'},
     {id: 'multi-game-regular', label: 'Arcade Regular', detail: '4 games played', game: 'arcade', tier: 'gold'},
+    {id: 'handheld-trainer', label: 'Pocket Trainer', detail: 'Trainer Ann on Homebrew Quest', game: 'handhelds', tier: 'bronze'},
   ],
+  medal_progress: [
+    {id: 'multi-game-regular', label: 'Arcade Regular', game: 'arcade', earned: true, tier: 'gold', next_tier: null, current: 4, target: 4, unit: 'games', progress: 1, detail: '4 games played', criteria: 'Play 3 different arcade games'},
+    {id: 'zombie-survivor', label: 'Round 10 Survivor', game: 'bo1-zm', earned: true, tier: 'silver', next_tier: 'gold', current: 14, target: 20, unit: 'round', progress: 0.7, detail: 'Round 14 of 20', criteria: 'Survive to Round 10 in Zombies'},
+    {id: 'handheld-trainer', label: 'Pocket Trainer', game: 'handhelds', earned: true, tier: 'bronze', next_tier: null, current: 1, target: 1, unit: 'save', progress: 1, detail: 'Trainer Ann on Homebrew Quest', criteria: 'Sync a handheld trainer save'},
+    {id: 'sub-60-sprinter', label: 'Sub-60 Sprinter', game: 'rstris', earned: false, tier: null, next_tier: 'gold', current: 61234, target: 60000, unit: 'ms', progress: 0.98, detail: '1:01.23 vs 1:00.00', criteria: 'Finish 40-line Sprint under 1:00.00'},
+    {id: 'prestige-operator', label: 'Prestige Operator', game: 'bo1', earned: false, tier: null, next_tier: 'gold', current: 12, target: 50, unit: 'level', progress: 0.24, detail: 'Level 12 of 50', criteria: 'Reach Prestige 1 in Black Ops MP'},
+    {id: 'battlefront-commander', label: 'Galactic Commander', game: 'openbf', earned: false, tier: null, next_tier: 'silver', current: 0, target: 3, unit: 'matches', progress: 0, detail: '0 of 3 battles', criteria: 'Win a battle or play 3 matches in Battlefront'},
+  ],
+  activity: {
+    window_days: 30, total_sessions: 17, active_days: 9, current_streak_days: 3, longest_streak_days: 4,
+    days: Array.from({length: 30}, (_, idx) => {
+      const date = new Date(Date.now() - (29 - idx) * 86_400_000).toISOString().slice(0, 10);
+      const pattern = [0, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 2, 1, 0, 0, 0, 1, 0, 2, 4, 1, 0, 0, 1, 0, 2, 1, 2, 3, 2];
+      const count = pattern[idx] || 0;
+      return count > 0 ? {date, count, top_game: idx % 2 === 0 ? 'bo1-zm' : 'rstris'} : {date, count: 0};
+    }),
+  },
   vs_me: null,
 };
 const PEER_PLAYER = {
   ...PLAYER,
   name: 'Bo', nickname: 'Bo', real_name: 'Bo Example', username: 'bo', is_me: false,
-  card: {bio: 'Battlefront and Tetris Battle.', banner: 'covenant-cyan', showcase: 'halo-ce'},
-  vs_me: {tetris_h2h: {wins: 4, losses: 2, draws: 0, last_played_at: day(2)}},
+  card: {bio: 'Battlefront and Tetris Battle.', banner: 'covenant-cyan', showcase: 'openbf'},
+  games: [
+    ...PLAYER.games.slice(0, 4),
+    played('openbf', 'openbf', 'Star Wars: Battlefront', {
+      matches: 4, won: 3, lost: 1, kills: 64, deaths: 18, seconds: 1600, best_score: 48,
+      bests: {captures: 6},
+      campaign: {completed: ['bf2_geo1', 'bf2_myg1', 'bf2_spa2'], played: ['bf2_geo1', 'bf2_myg1', 'bf2_spa2', 'bf2_fel1'], completed_count: 3, total: 18, next_id: 'bf2_fel1'},
+      map_bests: [{map: 'tat2', map_label: 'Tatooine: Mos Eisley', mode: 'con', mode_label: 'Conquest', score: 48}],
+      last_played_at: day(1), rank: {xp: 800, level: 3, prestige: 0, fraction: 0.3, left: 700},
+    }),
+  ],
+  handhelds: {
+    total_play_ms: 7_500_000,
+    games: [
+      {name: 'Homebrew Quest', platform: 'Game Boy Advance', platform_slug: 'gba', play_ms: 7_500_000, last_played_at: day(2), saved_at: day(2), save_source: 'device', trainer: 'Bo', save_play_seconds: 10800, save_count: 3},
+    ],
+  },
+  vs_me: {
+    tetris_h2h: {wins: 4, losses: 2, draws: 0, last_played_at: day(2)},
+    summary: {shared_games: 4, my_leads: 3, their_leads: 1, ties: 0},
+    career: {my_level: 15, their_level: 12, my_matches: 17, their_matches: 11, my_games_played: 4, their_games_played: 5},
+    metrics: [
+      {game: 'bo1-zm', id: 'bo1-zm:round', label: 'Zombies Best Round', my_value: 14, their_value: 11, my_display: 'Round 14', their_display: 'Round 11', unit: 'round', lower_is_better: false, leader: 'me'},
+      {game: 'bo1', id: 'bo1:kd', label: 'BO1 MP K/D', my_value: 2.1, their_value: 1.65, my_display: '2.10', their_display: '1.65', unit: 'ratio', lower_is_better: false, leader: 'me'},
+      {game: 'rstris', id: 'rstris:sprint', label: 'Tetris Sprint 40L', my_value: 61234, their_value: 58410, my_display: '1:01.23', their_display: '0:58.41', unit: 'ms', lower_is_better: true, leader: 'them'},
+      {game: 'halo-ce', id: 'halo-ce:wr', label: 'Halo Win Rate', my_value: 50, their_value: 40, my_display: '50%', their_display: '40%', unit: 'percent', lower_is_better: false, leader: 'me'},
+    ],
+  },
 };
 const PLAYERS_ROSTER = {
   players: [

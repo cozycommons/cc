@@ -24,6 +24,7 @@ from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms
 from .player_profiles import (
     ProfileCardUpdate,
     build_player_passport,
+    invalidate_players_cache,
     list_arcade_players,
     resolve_player_handle,
     update_profile_card,
@@ -261,6 +262,7 @@ def save_result(state: Store, user_id: str, match_id: UUID, match: MatchResult, 
     if rank is not None:
         gained = match_xp(1, saved["result"] == "won", saved["kills"])
         rank = {**rank, "gained": gained, "level_before": level_of(rank["xp"] - gained)}
+    invalidate_players_cache(state)
     return {"match": labelled(saved), "rank": rank}
 
 
@@ -382,7 +384,6 @@ def get_player(request: Request, user=Depends(current_user), state: Store = Depe
         save_vault_store(request),
         user_id,
         viewer_user_id=user_id,
-        include_private_fallback=True,
     )
     return JSONResponse(passport, headers=HEADERS)
 
@@ -413,7 +414,6 @@ def get_player_by_handle(
         save_vault_store(request),
         target_id,
         viewer_user_id=str(user.id),
-        include_private_fallback=False,
     )
     return JSONResponse(passport, headers=HEADERS)
 

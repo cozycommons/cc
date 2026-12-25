@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime, timedelta, timezone
 import json
+import math
 import struct
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -112,6 +116,7 @@ class _FakeTableQuery:
         self._filters: list[tuple[str, str, object]] = []
         self._orders: list[tuple[str, bool]] = []
         self._limit: int | None = None
+        self._range: tuple[int, int] | None = None
         self._payload: dict | None = None
 
     def select(self, _cols: str):
@@ -136,6 +141,10 @@ class _FakeTableQuery:
         self._filters.append(("in", col, set(vals)))
         return self
 
+    def gte(self, col: str, val):
+        self._filters.append(("gte", col, val))
+        return self
+
     def order(self, col: str, desc: bool = False):
         self._orders.append((col, desc))
         return self
@@ -144,12 +153,43 @@ class _FakeTableQuery:
         self._limit = n
         return self
 
+    def range(self, start: int, end: int):
+        self._range = (start, end)
+        return self
+
+    @staticmethod
+    def _to_comparable(val):
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+        if isinstance(val, str):
+            raw = val.strip()
+            if raw.endswith("Z"):
+                raw = raw[:-1] + "+00:00"
+            try:
+                dt = datetime.fromisoformat(raw)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt.timestamp()
+            except ValueError:
+                return val
+        return val
+
     def _matches(self, row: dict) -> bool:
         for op, col, val in self._filters:
             if op == "eq" and row.get(col) != val:
                 return False
             if op == "in" and row.get(col) not in val:
                 return False
+            if op == "gte":
+                rv = row.get(col)
+                if rv is None:
+                    return False
+                if type(rv) is type(val):
+                    if rv < val:
+                        return False
+                else:
+                    if self._to_comparable(rv) < self._to_comparable(val):
+                        return False
         return True
 
     def execute(self):
@@ -171,7 +211,10 @@ class _FakeTableQuery:
             return SimpleNamespace(data=[dict(row) for row in matched])
         for col, desc in reversed(self._orders):
             matched.sort(key=lambda r: str(r.get(col) or ""), reverse=desc)
-        if self._limit is not None:
+        if self._range is not None:
+            start, end = self._range
+            matched = matched[start : end + 1]
+        elif self._limit is not None:
             matched = matched[: self._limit]
         return SimpleNamespace(data=[dict(row) for row in matched])
 
@@ -200,6 +243,7 @@ class _FakeClient:
             "arcade_vault_saves": [],
         }
         self.queries: list[tuple[str, str, list]] = []
+        self.rpc_calls: list[tuple[str, dict]] = []
         self.leaderboards: dict[tuple[str, str], list[dict]] = {}
         self.rivals_map: dict[str, list[dict]] = {}
         self.totals_map: dict[str, list[dict]] = {}
@@ -209,6 +253,7 @@ class _FakeClient:
         return _FakeTableQuery(self, name)
 
     def rpc(self, name: str, params: dict):
+        self.rpc_calls.append((name, dict(params)))
         if name == "arcade_own_name":
             uid = params["p_user_id"]
             ap = next((r for r in self.tables["arcade_profiles"] if r["user_id"] == uid), None)
@@ -624,9 +669,13 @@ def test_player_passport_endpoint_and_all_sections(monkeypatch):
     save_queries = [q for q in env.db.queries if q[0] == "arcade_vault_saves"]
     assert len(save_queries) <= 1
     for item in hh["games"]:
-        assert set(item) == {"name", "platform", "play_ms", "last_played_at", "trainer", "save_play_seconds", "save_count"}
-        assert not item["name"].endswith((".gba", ".gbc", ".zip"))
-        assert item["platform"] in {"Game Boy Advance", "Game Boy Color", "Game Boy"}
+        assert set(item) == {
+            "name", "platform", "platform_slug", "play_ms", "last_played_at",
+            "saved_at", "save_source", "trainer", "save_play_seconds", "save_count",
+            "id", "uploaded", "playable",
+        }
+        assert not item["name"].endswith((".gba", ".gbc", ".nds", ".zip"))
+        assert item["platform"] in {"Game Boy Advance", "Game Boy Color", "Game Boy", "Nintendo DS"}
 
     # Worlds
     assert data["worlds"]["minecraft"] == {
@@ -638,7 +687,7 @@ def test_player_passport_endpoint_and_all_sections(monkeypatch):
     assert data["career"]["games_played"] == 6
     assert data["career"]["arcade_level"] >= 2
 
-    # Earned medals strictly from real stats
+    # Earned medals strictly from real stats + full 16-medal progress
     medal_ids = {m["id"] for m in data["medals"]}
     assert {
         "sprint-finisher", "sub-60-sprinter", "marathon-master", "battle-contender",
@@ -646,6 +695,12 @@ def test_player_passport_endpoint_and_all_sections(monkeypatch):
         "mw3-arsenal", "halo-spartan", "battlefront-commander", "sharpshooter",
         "multi-game-regular", "handheld-trainer", "beta-pioneer", "rival-victor",
     }.issubset(medal_ids)
+    assert len(data["medal_progress"]) == 16
+    assert all(item["earned"] for item in data["medal_progress"])
+
+    # 30-day activity summary shape
+    assert data["activity"]["window_days"] == 30
+    assert len(data["activity"]["days"]) == 30
 
     # Player origin blocks all profile/directory routes
     assert env.player.get("/arcade/player").status_code == 404
@@ -708,15 +763,25 @@ def test_players_directory_handle_resolution_peer_vs_me_and_readonly(monkeypatch
         pbody = peer.json()
         assert pbody["username"] == "alice_dev"
         assert pbody["is_me"] is False
-        assert pbody["vs_me"] == {
-            "tetris_h2h": {"wins": 2, "losses": 5, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00"}
+        assert pbody["vs_me"]["tetris_h2h"] == {
+            "wins": 2, "losses": 5, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00",
         }
+        assert set(pbody["vs_me"]) == {"tetris_h2h", "summary", "career", "metrics"}
+        # Peer handheld view never leaks owner-only keys
+        for item in pbody["handhelds"]["games"]:
+            for forbidden in ("id", "uploaded", "playable", "rom_sha256", "rom_blob", "blob", "trainer_id", "file_name"):
+                assert forbidden not in item
 
     # Viewing Carol (who has no arcade_profiles row) must NOT insert one
     carol_resp = env.api.get("/arcade/players/carol_n")
     assert carol_resp.status_code == 200
-    assert carol_resp.json()["medals"] == []
-    assert carol_resp.json()["vs_me"] == {"tetris_h2h": None}
+    carol_body = carol_resp.json()
+    assert carol_body["medals"] == []
+    assert len(carol_body["medal_progress"]) == 16
+    assert all(not item["earned"] and item["tier"] is None for item in carol_body["medal_progress"])
+    assert carol_body["vs_me"]["tetris_h2h"] is None
+    assert carol_body["vs_me"]["summary"] == {"shared_games": 0, "my_leads": 0, "their_leads": 0, "ties": 0}
+    assert carol_body["vs_me"]["metrics"] == []
     assert all(r["user_id"] != "carol" for r in env.db.tables["arcade_profiles"])
 
     # Unknown handle returns 404
@@ -786,3 +851,691 @@ def test_mc_beta_allowlist_includes_commons_username():
         "verified": True,
         "is_me": True,
     }]
+
+
+
+# ---------------------------------------------------------------------------
+# 6. Security, Reliability & Edge-Case Hardening Tests
+# ---------------------------------------------------------------------------
+
+def test_unicode_avatar_regex_and_invisible_bio_guards(monkeypatch):
+    env = _build_rich_env(monkeypatch)
+
+    # Unicode digits (Arabic-Indic U+0661, Fullwidth U+FF11) must return 422 on both endpoints
+    for bad_avatar in ("1\u0661.gif", "\u0661\u0662.gif", "1\uff12.gif", "0.gif", "1000.gif"):
+        assert env.api.put("/arcade/profile/card", json={"avatar": bad_avatar}).status_code == 422
+        assert env.api.put("/arcade/profile", json={"avatar": bad_avatar}).status_code == 422
+
+    # Valid ASCII avatars succeed on both endpoints
+    assert env.api.put("/arcade/profile/card", json={"avatar": "19.gif"}).status_code == 200
+    assert env.api.put("/arcade/profile", json={"avatar": "999.gif"}).status_code == 200
+
+    # Invisible letters rejected in ProfileCardUpdate.bio
+    for bad_bio in ("hi\u034fthere", "\u2800blank", "tag\ufe0f", "hangul\u115f"):
+        assert env.api.put("/arcade/profile/card", json={"bio": bad_bio}).status_code == 422
+
+    # Previously stored invisible bio is scrubbed on read
+    assert player_profiles.read_profile_card({"profile": {"bio": "sneaky\u034fbio"}})["bio"] == ""
+
+
+def test_save_parser_hardening_bounds_validation_clamp_and_dedup():
+    # Oversized base64 rejected before decode
+    assert player_profiles.parse_bo1_progress({"save/progress.bin": "A" * (player_profiles.BO1_MAX_B64_LEN + 4)}) is None
+    assert player_profiles.parse_mw3_progress({"save/profile.json": "A" * (player_profiles.MW3_MAX_B64_LEN + 4)}) is None
+
+    # Invalid base64 chars rejected strictly by validate=True
+    valid_mw3 = _make_mw3_files(500)["save/profile.json"]
+    assert player_profiles.parse_mw3_progress({"save/profile.json": valid_mw3 + "!!!"}) is None
+    valid_bo1 = _make_bo1_bin(xp=500)
+    assert player_profiles.parse_bo1_progress({"save/progress.bin": valid_bo1[:10] + "!" + valid_bo1[11:]}) is None
+
+    # MW3 version rejects bool True and float 1.0
+    for bad_doc in ({"version": True, "xp": 500}, {"version": 1.0, "xp": 500}, {"version": "1", "xp": 500}):
+        b64 = base64.b64encode(json.dumps(bad_doc).encode("utf-8")).decode("ascii")
+        assert player_profiles.parse_mw3_progress({"save/profile.json": b64}) is None
+
+    # BO1 prestige clamped to 0..15 and duplicate attachments deduplicated preserving order
+    buf = bytearray(base64.b64decode(_make_bo1_bin(
+        xp=1000,
+        prestige=99,
+        primary=26,        # AK47: 4=elbit (Red Dot Sight), 9=silencer (Suppressor)
+        primary_top=4,
+        primary_muzzle=9,
+    )))
+    # Also set primary_bottom and primary_trigger to duplicates (4 and 9)
+    c0 = player_profiles.BO1_CLASSES
+    _bo1_set_bits(buf, c0 + player_profiles.BO1_FIELDS["primary_bottom"], 8, 4)
+    _bo1_set_bits(buf, c0 + player_profiles.BO1_FIELDS["primary_trigger"], 8, 9)
+    rec = player_profiles.parse_bo1_progress({"save/progress.bin": base64.b64encode(bytes(buf)).decode("ascii")})
+    assert rec is not None
+    assert rec["prestige"] == 15
+    assert rec["loadout"]["primary_attachments"] == ["Red Dot Sight", "Suppressor"]
+
+
+def test_nan_inf_bool_safety_in_handhelds_and_worlds():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice",
+        "nickname": "Ada",
+        "avatar": None,
+        "legacy_settings": None,
+        "legacy_launch_name": None,
+        "settings": {
+            **DEFAULTS,
+            "nickname": "Ada",
+            "minecraft_username": "Notch",
+            "minecraft_verified": True,
+            "minecraft_linked_at": float("nan"),
+        },
+    })
+    db.tables["arcade_vault_games"].append({
+        "id": 1,
+        "user_id": "alice",
+        "rom_sha256": "a" * 64,
+        "file_name": "Pokemon Platinum.nds",
+        "platform": "nds",
+        "head_save_id": 10,
+        "head_at": "2026-12-20T00:00:00+00:00",
+        "play_ms": float("inf"),
+        "last_played_at": "2026-12-20T00:00:00+00:00",
+        "rom_blob": "blob",
+        "rom_bytes": 1024,
+    })
+    db.tables["arcade_vault_saves"].append({
+        "id": 10,
+        "game_id": 1,
+        "user_id": "alice",
+        "kind": "save",
+        "file_name": "plat.sav",
+        "blob": "s",
+        "save_count": True,
+        "source": "play",
+        "info": {"trainer": "DAWN", "play_seconds": float("nan")},
+    })
+
+    passport = player_profiles.build_player_passport(Store(db), None, SaveVault(db), "alice", viewer_user_id="alice")
+    assert passport["worlds"]["minecraft"]["linked_at"] is None
+    assert passport["handhelds"]["total_play_ms"] == 0
+    assert len(passport["handhelds"]["games"]) == 1
+    hh = passport["handhelds"]["games"][0]
+    assert hh["play_ms"] == 0
+    assert hh["save_play_seconds"] is None
+    assert hh["save_count"] is None
+
+    # Also test bool True and -inf for minecraft_linked_at
+    for bad_val in (True, False, 0, -5, float("inf"), float("-inf")):
+        db.tables["arcade_profiles"][0]["settings"]["minecraft_linked_at"] = bad_val
+        p = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+        assert p["worlds"]["minecraft"]["linked_at"] is None
+
+
+def test_arcade_name_key_symbols_and_stale_settings_nickname_ignored():
+    assert player_profiles.arcade_name_key("A+B") == "ab"
+    assert player_profiles.arcade_name_key("$Player^1~") == "player1"
+    assert player_profiles.arcade_name_key("  Foo - Bar! = Baz  ") == "foobarbaz"
+
+    db = _FakeClient()
+    db.tables["commons_profiles"].append({"user_id": "alice", "display_name": "Alice Real", "username": "alice_dev"})
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice",
+        "nickname": None,
+        "avatar": None,
+        "legacy_settings": None,
+        "legacy_launch_name": None,
+        "settings": {**DEFAULTS, "nickname": "StaleOldNick"},
+    })
+    players = player_profiles.list_arcade_players(Store(db), "alice")
+    assert len(players) == 1
+    assert players[0]["nickname"] == ""
+    assert players[0]["name"] == "Alice Real"
+
+
+def test_peer_privacy_strips_room_from_recent_matches():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "alice", "display_name": "Alice", "username": "alice_dev"},
+        {"user_id": "bob", "display_name": "Bob", "username": "bob_b"},
+    ]
+    db.tables["arcade_profiles"] = [
+        {"user_id": "alice", "nickname": "Ada", "avatar": None, "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"}},
+    ]
+    db.tables["arcade_match_results"] = [
+        {"id": "m1", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "map": "bloodgulch",
+         "started_at": "2026-12-23T10:00:00+00:00", "ended_at": "2026-12-23T10:15:00+00:00",
+         "result": "won", "score": 25, "kills": 15, "deaths": 4, "extras": {},
+         "room": "secret-room-42", "room_players": 4, "reported_by": "player"},
+    ]
+    db.totals_map["alice"] = [
+        {"game": "halo-ce", "mode": "slayer", "matches": 1, "won": 1, "lost": 0, "drawn": 0, "kills": 15, "deaths": 4,
+         "seconds": 900, "best_score": 25, "best_kills": 15, "last_played_at": "2026-12-23T10:15:00+00:00", "bests": {}},
+    ]
+
+    state = Store(db)
+    self_view = player_profiles.build_player_passport(state, None, None, "alice", viewer_user_id="alice")
+    assert self_view["recent"][0]["room"] == "secret-room-42"
+
+    peer_view = player_profiles.build_player_passport(state, None, None, "alice", viewer_user_id="bob")
+    assert "room" not in peer_view["recent"][0]
+
+
+def test_concurrent_settings_write_safety_and_no_redundant_profile_read():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice",
+        "nickname": "Ada",
+        "avatar": "12.gif",
+        "legacy_settings": None,
+        "legacy_launch_name": None,
+        "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    state = Store(db)
+
+    # Passing nickname skips redundant SELECT
+    db.queries.clear()
+    state.save_profile("alice", {**DEFAULTS, "das_ms": 133}, nickname="Ada")
+    selects = [q for q in db.queries if q[0] == "arcade_profiles" and q[1] == "select"]
+    assert selects == []
+
+    # Concurrent read-modify-writes via separate Store instances on the same client preserve both patches
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+
+    def write_card():
+        try:
+            s = Store(db)
+            def patch_card(saved):
+                time.sleep(0.03)
+                return {"profile": {"bio": "No clobber", "banner": "crimson-ops", "showcase": "bo1"}}
+            barrier.wait()
+            s.merge_profile_settings("alice", patch_card, avatar="22.gif")
+        except Exception as exc:
+            errors.append(exc)
+
+    def write_kids():
+        try:
+            s = Store(db)
+            def patch_kids(saved):
+                time.sleep(0.03)
+                return {"kids": {"hidden_ids": ["bo1"], "hold_to_exit": True, "muted": True, "preset": "toddler"}}
+            barrier.wait()
+            s.merge_profile_settings("alice", patch_kids)
+        except Exception as exc:
+            errors.append(exc)
+
+    t1 = threading.Thread(target=write_card)
+    t2 = threading.Thread(target=write_kids)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert errors == []
+    final_settings = db.tables["arcade_profiles"][0]["settings"]
+    assert final_settings["profile"] == {"bio": "No clobber", "banner": "crimson-ops", "showcase": "bo1"}
+    assert final_settings["kids"]["preset"] == "toddler"
+    assert final_settings["nickname"] == "Ada"
+    assert db.tables["arcade_profiles"][0]["avatar"] == "22.gif"
+
+
+# ---------------------------------------------------------------------------
+# 7. New Cross-Game Features: NDS Handhelds, Battlefront/Halo Campaigns,
+#    16-Medal Progress, Multi-Game vs_me, 30-Day Activity
+# ---------------------------------------------------------------------------
+
+def test_nds_browser_played_handhelds_sorting_filtering_and_owner_vs_peer_keys():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.tables["arcade_vault_games"] = [
+        # Unplayed Fridge ROM: play_ms == 0 and head_save_id is None -> MUST be hidden
+        {
+            "id": 1, "user_id": "alice", "rom_sha256": "1" * 64, "file_name": "Unplayed Fridge.nds",
+            "platform": "nds", "head_save_id": None, "head_at": None, "play_ms": 0,
+            "last_played_at": None, "rom_blob": "rom-1", "rom_bytes": 1000,
+        },
+        # Browser-played NDS game with newer head_at (even with older last_played_at) -> sorts FIRST
+        {
+            "id": 2, "user_id": "alice", "rom_sha256": "2" * 64, "file_name": "Pokemon HeartGold.nds.zip",
+            "platform": "nds", "head_save_id": 20, "head_at": "2026-12-24T12:00:00+00:00", "play_ms": 120_000,
+            "last_played_at": "2026-12-10T00:00:00+00:00", "rom_blob": "rom-2", "rom_bytes": 2000,
+        },
+        # GBA game with blank save -> trainer must be skipped
+        {
+            "id": 3, "user_id": "alice", "rom_sha256": "3" * 64, "file_name": "Metroid Fusion.gba",
+            "platform": "gba", "head_save_id": 30, "head_at": "2026-12-20T00:00:00+00:00", "play_ms": 60_000,
+            "last_played_at": "2026-12-20T00:00:00+00:00", "rom_blob": None, "rom_bytes": 0,
+        },
+    ]
+    db.tables["arcade_vault_saves"] = [
+        {
+            "id": 20, "game_id": 2, "user_id": "alice", "kind": "save", "file_name": "hg.sav",
+            "blob": "secret-20", "save_count": 7, "source": "play", "trainer_id": 99999,
+            "info": {"trainer": "ETHAN", "play_seconds": 3600},
+        },
+        {
+            "id": 30, "game_id": 3, "user_id": "alice", "kind": "save", "file_name": "mf.sav",
+            "blob": "secret-30", "save_count": 1, "source": "device",
+            "info": {"blank": True, "trainer": "SHOULD_SKIP"},
+        },
+    ]
+
+    vault = SaveVault(db)
+    owner = player_profiles.build_player_passport(Store(db), None, vault, "alice", viewer_user_id="alice")["handhelds"]
+    assert owner["total_play_ms"] == 180_000
+    assert [g["name"] for g in owner["games"]] == ["Pokemon HeartGold", "Metroid Fusion"]
+
+    hg = owner["games"][0]
+    assert hg["platform"] == "Nintendo DS"
+    assert hg["platform_slug"] == "nds"
+    assert hg["saved_at"] == "2026-12-24T12:00:00+00:00"
+    assert hg["save_source"] == "play"
+    assert hg["trainer"] == "ETHAN"
+    assert hg["id"] == 2 and hg["uploaded"] is True and hg["playable"] is True
+
+    mf = owner["games"][1]
+    assert mf["trainer"] is None
+    assert mf["save_source"] == "device"
+    assert mf["id"] == 3 and mf["uploaded"] is False and mf["playable"] is False
+
+    peer = player_profiles.build_player_passport(Store(db), None, vault, "alice", viewer_user_id="bob")["handhelds"]
+    assert len(peer["games"]) == 2
+    for item in peer["games"]:
+        assert set(item) == {
+            "name", "platform", "platform_slug", "play_ms", "last_played_at",
+            "saved_at", "save_source", "trainer", "save_play_seconds", "save_count",
+        }
+
+
+def test_battlefront_18_mission_story_and_halo_10_mission_campaign_no_truncation():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Commander", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Commander"},
+    })
+    # All 18 Battlefront story missions won + 12 non-campaign MP planets
+    for idx, mid in enumerate(player_profiles.OPENBF_STORY_MISSIONS):
+        db.tables["arcade_match_results"].append({
+            "id": f"bf-c-{idx}", "user_id": "alice", "game": "openbf", "mode": "campaign", "map": mid,
+            "started_at": "2026-12-20T00:00:00+00:00", "ended_at": "2026-12-20T00:10:00+00:00",
+            "result": "won", "score": 100, "kills": 20, "deaths": 2, "extras": {},
+            "room": None, "room_players": None, "reported_by": "player",
+        })
+    bf_mp_maps = [f"bf2_mp_{i}" for i in range(12)]
+    db.bests_map[("alice", "openbf")] = [
+        {"id": f"bf-bc-{i}", "user_id": "alice", "game": "openbf", "mode": "campaign", "map": mid,
+         "result": "won", "score": 100, "kills": 20, "deaths": 2, "extras": {}, "ended_at": "2026-12-20T00:10:00+00:00"}
+        for i, mid in enumerate(player_profiles.OPENBF_STORY_MISSIONS[:5])
+    ] + [
+        {"id": f"bf-mp-{i}", "user_id": "alice", "game": "openbf", "mode": "con", "map": mp,
+         "result": "won", "score": 80 + i, "kills": 15, "deaths": 3, "extras": {}, "ended_at": "2026-12-21T00:10:00+00:00"}
+        for i, mp in enumerate(bf_mp_maps)
+    ]
+
+    # All 10 Halo campaign missions + 12 MP maps
+    for idx, mid in enumerate(player_profiles.HALO_CAMPAIGN_MISSIONS):
+        db.tables["arcade_match_results"].append({
+            "id": f"h-c-{idx}", "user_id": "alice", "game": "halo-ce", "mode": "campaign", "map": mid,
+            "started_at": "2026-12-20T00:00:00+00:00", "ended_at": "2026-12-20T00:15:00+00:00",
+            "result": "won", "score": 500, "kills": 40, "deaths": 1, "extras": {},
+            "room": None, "room_players": None, "reported_by": "player",
+        })
+    db.bests_map[("alice", "halo-ce")] = [
+        {"id": f"h-bc-{i}", "user_id": "alice", "game": "halo-ce", "mode": "campaign", "map": mid,
+         "result": "won", "score": 500, "kills": 40, "deaths": 1, "extras": {}, "ended_at": "2026-12-20T00:15:00+00:00"}
+        for i, mid in enumerate(player_profiles.HALO_CAMPAIGN_MISSIONS[:4])
+    ] + [
+        {"id": f"h-mp-{i}", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "map": f"mp_map_{i}",
+         "result": "won", "score": 25, "kills": 25, "deaths": 5, "extras": {}, "ended_at": "2026-12-21T00:15:00+00:00"}
+        for i in range(12)
+    ]
+
+    db.totals_map["alice"] = [
+        {"game": "openbf", "mode": "campaign", "matches": 18, "won": 18, "lost": 0, "drawn": 0,
+         "kills": 360, "deaths": 36, "seconds": 3600, "best_score": 100, "best_kills": 20,
+         "last_played_at": "2026-12-20T00:10:00+00:00", "bests": {}},
+        {"game": "openbf", "mode": "con", "matches": 12, "won": 10, "lost": 2, "drawn": 0,
+         "kills": 180, "deaths": 36, "seconds": 2400, "best_score": 91, "best_kills": 15,
+         "last_played_at": "2026-12-21T00:10:00+00:00", "bests": {}},
+        {"game": "halo-ce", "mode": "campaign", "matches": 10, "won": 10, "lost": 0, "drawn": 0,
+         "kills": 400, "deaths": 10, "seconds": 3600, "best_score": 500, "best_kills": 40,
+         "last_played_at": "2026-12-20T00:15:00+00:00", "bests": {}},
+        {"game": "halo-ce", "mode": "slayer", "matches": 12, "won": 10, "lost": 2, "drawn": 0,
+         "kills": 300, "deaths": 60, "seconds": 2400, "best_score": 25, "best_kills": 25,
+         "last_played_at": "2026-12-21T00:15:00+00:00", "bests": {}},
+    ]
+
+    passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+    games = {g["id"]: g for g in passport["games"]}
+
+    bf = games["openbf"]
+    assert bf["campaign"] == {
+        "completed": list(player_profiles.OPENBF_STORY_MISSIONS),
+        "played": list(player_profiles.OPENBF_STORY_MISSIONS),
+        "completed_count": 18,
+        "total": 18,
+        "next_id": None,
+    }
+    assert len(bf["map_bests"]) == 10
+    assert all(entry["mode"] != "campaign" for entry in bf["map_bests"])
+
+    halo = games["halo-ce"]
+    assert halo["campaign_missions"] == list(player_profiles.HALO_CAMPAIGN_MISSIONS)
+    assert len(halo["map_bests"]) == 10
+    assert all(entry["mode"] != "campaign" for entry in halo["map_bests"])
+
+    # Verify next_id semantics match openbfStory.js
+    # 1. None played -> training (bf2_geo1)
+    assert player_profiles._openbf_campaign_progress([])["next_id"] == "bf2_geo1"
+    # 2. Skipped training and played bf2_myg1 (lost) -> bf2_myg1
+    assert player_profiles._openbf_campaign_progress([
+        {"game": "openbf", "mode": "campaign", "map": "bf2_myg1", "result": "lost"},
+    ])["next_id"] == "bf2_myg1"
+    # 3. Completed bf2_myg1 -> bf2_spa2
+    assert player_profiles._openbf_campaign_progress([
+        {"game": "openbf", "mode": "campaign", "map": "bf2_myg1", "result": "won"},
+    ])["next_id"] == "bf2_spa2"
+    # 4. Completed bf2_hot1 (last) while missing bf2_fel1 -> bf2_fel1
+    rows_missing_fel1 = [
+        {"game": "openbf", "mode": "campaign", "map": mid, "result": "won"}
+        for mid in player_profiles.OPENBF_STORY_MISSIONS[1:]
+        if mid != "bf2_fel1"
+    ]
+    assert player_profiles._openbf_campaign_progress(rows_missing_fel1)["next_id"] == "bf2_fel1"
+    # 5. Completed all 17 non-training missions (skipped bf2_geo1) -> None
+    rows_all_non_training = [
+        {"game": "openbf", "mode": "campaign", "map": mid, "result": "won"}
+        for mid in player_profiles.OPENBF_STORY_MISSIONS[1:]
+    ]
+    assert player_profiles._openbf_campaign_progress(rows_all_non_training)["next_id"] is None
+
+
+def test_medal_progress_partial_and_tier_progression():
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.tables["arcade_standings"] = [
+        {"user_id": "alice", "game": "sprint", "runs_recorded": 1, "best_time_ms": 75_000,
+         "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+    ]
+    db.totals_map["alice"] = [
+        {"game": "bo1", "mode": "zclassic", "matches": 2, "won": 0, "lost": 0, "drawn": 0,
+         "kills": 125, "deaths": 2, "seconds": 600, "best_score": 15000, "best_kills": 100,
+         "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {"round": 15}},
+    ]
+    passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+    by_id = {item["id"]: item for item in passport["medal_progress"]}
+    assert len(by_id) == 16
+    for item in by_id.values():
+        assert set(item) == {
+            "id", "label", "game", "earned", "tier", "next_tier",
+            "current", "target", "unit", "progress", "detail", "criteria",
+        }
+        assert 0.0 <= item["progress"] <= 1.0
+
+    assert by_id["sprint-finisher"]["earned"] is True
+    assert by_id["sprint-finisher"]["tier"] == "bronze"
+    assert by_id["sub-60-sprinter"]["earned"] is False
+    assert by_id["sub-60-sprinter"]["progress"] == 0.8  # 60000 / 75000
+
+    # Round 15 -> Silver Zombie Survivor working toward Gold (Round 20)
+    assert by_id["zombie-survivor"]["earned"] is True
+    assert by_id["zombie-survivor"]["tier"] == "silver"
+    assert by_id["zombie-survivor"]["next_tier"] == "gold"
+    assert by_id["zombie-survivor"]["progress"] == 0.75
+
+    # 125 kills -> halfway to Zombie Slayer (250)
+    assert by_id["zombie-slayer"]["earned"] is False
+    assert by_id["zombie-slayer"]["progress"] == 0.5
+
+    # Earned medals list matches medal_progress exactly
+    assert {m["id"] for m in passport["medals"]} == {mid for mid, item in by_id.items() if item["earned"]}
+
+
+def test_rich_multi_game_vs_me_and_gated_viewer_profile_fetches():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "alice", "display_name": "Alice", "username": "alice_dev"},
+        {"user_id": "bob", "display_name": "Bob", "username": "bob_b"},
+    ]
+    db.tables["arcade_profiles"] = [
+        {"user_id": "alice", "nickname": "Ada", "avatar": None, "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"}},
+        {"user_id": "bob", "nickname": "Bob", "avatar": None, "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Bob"}},
+    ]
+    db.tables["arcade_standings"] = [
+        {"user_id": "alice", "game": "sprint", "runs_recorded": 5, "best_time_ms": 50_000, "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+        {"user_id": "alice", "game": "marathon", "runs_recorded": 2, "best_time_ms": None, "best_score": 200_000, "best_level": 12, "rank": None, "half_stars": None},
+        {"user_id": "alice", "game": "battle", "runs_recorded": 4, "best_time_ms": None, "best_score": None, "best_level": None, "rank": 10, "half_stars": 2},
+        {"user_id": "bob", "game": "sprint", "runs_recorded": 4, "best_time_ms": 45_000, "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+        {"user_id": "bob", "game": "marathon", "runs_recorded": 2, "best_time_ms": None, "best_score": 200_000, "best_level": 11, "rank": None, "half_stars": None},
+        {"user_id": "bob", "game": "battle", "runs_recorded": 3, "best_time_ms": None, "best_score": None, "best_level": None, "rank": 6, "half_stars": 0},
+    ]
+    db.tables["arcade_head_to_head"] = [
+        {"user_id": "bob", "opponent_id": "alice", "wins": 3, "losses": 1, "draws": 0, "last_played_at": "2026-12-23T08:00:00+00:00"},
+    ]
+    db.totals_map["alice"] = [
+        {"game": "bo1", "mode": "zclassic", "matches": 2, "won": 0, "lost": 0, "drawn": 0, "kills": 200, "deaths": 2, "seconds": 900, "best_score": 20000, "best_kills": 150, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {"round": 25}},
+        {"game": "halo-ce", "mode": "slayer", "matches": 4, "won": 3, "lost": 1, "drawn": 0, "kills": 40, "deaths": 20, "seconds": 900, "best_score": 25, "best_kills": 15, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+        {"game": "openbf", "mode": "con", "matches": 4, "won": 2, "lost": 2, "drawn": 0, "kills": 50, "deaths": 10, "seconds": 900, "best_score": 80, "best_kills": 25, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    db.totals_map["bob"] = [
+        {"game": "bo1", "mode": "zclassic", "matches": 1, "won": 0, "lost": 0, "drawn": 0, "kills": 100, "deaths": 1, "seconds": 600, "best_score": 12000, "best_kills": 100, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {"round": 18}},
+        {"game": "halo-ce", "mode": "slayer", "matches": 2, "won": 2, "lost": 0, "drawn": 0, "kills": 30, "deaths": 5, "seconds": 600, "best_score": 25, "best_kills": 15, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+        {"game": "openbf", "mode": "con", "matches": 2, "won": 1, "lost": 1, "drawn": 0, "kills": 20, "deaths": 10, "seconds": 600, "best_score": 60, "best_kills": 12, "last_played_at": "2026-12-23T10:00:00+00:00", "bests": {}},
+    ]
+    db.tables["arcade_match_results"] = [
+        {"id": "hc1", "user_id": "alice", "game": "halo-ce", "mode": "campaign", "map": "a10", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "hc2", "user_id": "alice", "game": "halo-ce", "mode": "campaign", "map": "a30", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "hc3", "user_id": "bob", "game": "halo-ce", "mode": "campaign", "map": "a10", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "bf1", "user_id": "alice", "game": "openbf", "mode": "campaign", "map": "bf2_myg1", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "bf2", "user_id": "bob", "game": "openbf", "mode": "campaign", "map": "bf2_myg1", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+        {"id": "bf3", "user_id": "bob", "game": "openbf", "mode": "campaign", "map": "bf2_spa2", "result": "won", "ended_at": "2026-12-22T10:00:00+00:00"},
+    ]
+
+    fetched_profiles: list[tuple[str, str]] = []
+
+    class _TrackingWebProfiles(WebProfileStore):
+        def get(self, user_id: str, game: str):
+            fetched_profiles.append((user_id, game))
+            return super().get(user_id, game)
+
+    wp = _TrackingWebProfiles(None)
+    # Alice played BO1 MP, NOT MW3 -> Bob's MW3 must NOT be fetched!
+    wp.put("alice", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=5000, prestige=0, kills=200, deaths=100)}})
+    wp.put("bob", "bo1", {"files": {"save/progress.bin": _make_bo1_bin(xp=12000, prestige=1, kills=300, deaths=100)}})
+    wp.put("bob", "mw2", {"files": _make_mw3_files(2000)})
+
+    passport = player_profiles.build_player_passport(Store(db), wp, None, "alice", viewer_user_id="bob")
+    assert ("bob", "bo1") in fetched_profiles
+    assert ("bob", "mw2") not in fetched_profiles
+
+    vs = passport["vs_me"]
+    assert vs["tetris_h2h"]["wins"] == 3
+    by_metric = {m["id"]: m for m in vs["metrics"]}
+    assert by_metric["bo1-zm:round"]["leader"] == "them"
+    assert by_metric["bo1:level"]["leader"] == "me"     # Prestige 1 > Prestige 0
+    assert by_metric["bo1:kd"]["leader"] == "me"        # 3.00 > 2.00
+    assert by_metric["halo-ce:campaign"]["leader"] == "them"
+    assert by_metric["halo-ce:win_rate"]["leader"] == "me"
+    assert by_metric["openbf:story"]["leader"] == "me"
+    assert by_metric["openbf:win_rate"]["leader"] == "tie"
+    assert by_metric["rstris:sprint"]["leader"] == "me"  # 45s < 50s (lower_is_better)
+    assert by_metric["rstris:sprint"]["lower_is_better"] is True
+    assert by_metric["rstris:marathon"]["leader"] == "tie"
+    assert by_metric["rstris:battle"]["leader"] == "them"
+
+    assert vs["summary"]["shared_games"] == 5
+    assert vs["summary"]["my_leads"] == 5
+    assert vs["summary"]["their_leads"] == 3
+    assert vs["summary"]["ties"] == 2
+    assert vs["career"]["their_games_played"] == 5
+    assert vs["career"]["my_games_played"] == 5
+
+
+def test_30_day_activity_summary_streaks_and_fallback():
+    now = datetime.now(timezone.utc)
+    today = now.date()
+
+    def ts_iso(days_ago: int) -> str:
+        d = today - timedelta(days=days_ago)
+        return datetime(d.year, d.month, d.day, 15, 0, tzinfo=timezone.utc).isoformat()
+
+    def ts_epoch(days_ago: int) -> int:
+        d = today - timedelta(days=days_ago)
+        return int(datetime(d.year, d.month, d.day, 16, 0, tzinfo=timezone.utc).timestamp())
+
+    db = _FakeClient()
+    db.tables["arcade_profiles"].append({
+        "user_id": "alice", "nickname": "Ada", "avatar": None,
+        "legacy_settings": None, "legacy_launch_name": None, "settings": {**DEFAULTS, "nickname": "Ada"},
+    })
+    db.totals_map["alice"] = [
+        {"game": "bo1", "mode": "zclassic", "matches": 5, "won": 0, "lost": 0, "drawn": 0,
+         "kills": 100, "deaths": 1, "seconds": 600, "best_score": 10000, "best_kills": 50,
+         "last_played_at": ts_iso(0), "bests": {"round": 10}},
+    ]
+    db.tables["arcade_standings"] = [
+        {"user_id": "alice", "game": "sprint", "runs_recorded": 3, "best_time_ms": 55_000,
+         "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+    ]
+    # Current 2-day streak (today + yesterday), older 3-day streak (days 10, 11, 12), plus out-of-window (day 40)
+    db.tables["arcade_match_results"] = [
+        {"id": "a1", "user_id": "alice", "game": "bo1", "mode": "zclassic", "map": "zombie_theater", "ended_at": ts_iso(0)},
+        {"id": "a2", "user_id": "alice", "game": "bo1", "mode": "zclassic", "map": "zombie_theater", "ended_at": ts_iso(0)},
+        {"id": "a3", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "map": "bloodgulch", "ended_at": ts_iso(1)},
+        {"id": "a4", "user_id": "alice", "game": "bo1", "mode": "tdm", "map": "mp_nuked", "ended_at": ts_iso(10)},
+        {"id": "a5", "user_id": "alice", "game": "bo1", "mode": "tdm", "map": "mp_nuked", "ended_at": ts_iso(11)},
+        {"id": "a6", "user_id": "alice", "game": "bo1", "mode": "tdm", "map": "mp_nuked", "ended_at": ts_iso(12)},
+        {"id": "old", "user_id": "alice", "game": "bo1", "mode": "tdm", "map": "mp_nuked", "ended_at": ts_iso(40)},
+    ]
+    db.tables["arcade_runs"] = [
+        {"id": "r1", "user_id": "alice", "game": "sprint", "started_at": ts_epoch(0), "has_record": True, "metrics": {}},
+        {"id": "r2", "user_id": "alice", "game": "sprint", "started_at": ts_epoch(45), "has_record": True, "metrics": {}},
+    ]
+
+    passport = player_profiles.build_player_passport(Store(db), None, None, "alice", viewer_user_id="alice")
+    act = passport["activity"]
+    assert act["window_days"] == 30
+    assert len(act["days"]) == 30
+    assert act["days"][0]["date"] < act["days"][-1]["date"]
+    assert act["days"][-1]["date"] == today.isoformat()
+    assert act["days"][-1]["count"] == 3
+    assert act["days"][-1]["top_game"] == "bo1-zm"
+    assert act["total_sessions"] == 7
+    assert act["active_days"] == 5
+    assert act["current_streak_days"] == 2
+    assert act["longest_streak_days"] == 3
+    # Zero-count days omit top_game
+    empty_days = [d for d in act["days"] if d["count"] == 0]
+    assert empty_days and all("top_game" not in d for d in empty_days)
+
+
+# ---------------------------------------------------------------------------
+# 8. Performance Optimizations: Gating, Fast-Path, Pagination, Caching, Lock
+# ---------------------------------------------------------------------------
+
+def test_passport_query_gating_and_resolve_fast_path():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "alice", "display_name": "Alice", "username": "alice_dev"},
+    ]
+    db.tables["arcade_profiles"] = [
+        {"user_id": "alice", "nickname": "FastNick", "avatar": None, "legacy_settings": None, "legacy_launch_name": None,
+         "settings": {**DEFAULTS, "nickname": "FastNick"}},
+    ]
+    db.tables["arcade_standings"] = [
+        {"user_id": "alice", "game": "sprint", "runs_recorded": 1, "best_time_ms": 59_000,
+         "best_score": None, "best_level": None, "rank": None, "half_stars": None},
+    ]
+    # Alice has NO shooter totals -> should skip display_name, match_bests, matches(), and non-sprint leaderboards!
+    state = Store(db)
+    passport = player_profiles.build_player_passport(state, None, None, "alice", viewer_user_id="alice")
+    assert passport["name"] == "FastNick"
+
+    rpc_names = [name for name, _ in db.rpc_calls]
+    assert "arcade_own_name" not in rpc_names
+    assert "arcade_match_bests" not in rpc_names
+    lb_games = [params["p_game"] for name, params in db.rpc_calls if name == "arcade_leaderboard"]
+    assert lb_games == ["sprint"]
+    assert all(q[0] != "arcade_match_results" for q in db.queries)
+
+    # resolve_player_handle fast-path: direct username lookup hits indexed eq without calling arcade_members
+    db.queries.clear()
+    db.rpc_calls.clear()
+    assert player_profiles.resolve_player_handle(state, "@ALICE_DEV") == "alice"
+    assert db.rpc_calls == []
+    assert len(db.queries) == 1
+    assert db.queries[0][0] == "commons_profiles"
+
+
+def test_list_arcade_players_pagination_over_1000_rows_and_cache_invalidation():
+    db = _FakeClient()
+    db.tables["commons_profiles"] = [
+        {"user_id": "alice", "display_name": "Alice", "username": "alice_dev"},
+    ]
+    db.tables["arcade_profiles"] = [
+        {"user_id": "alice", "nickname": "Ada", "avatar": "1.gif", "legacy_settings": None, "legacy_launch_name": None,
+         "settings": {**DEFAULTS, "nickname": "Ada"}},
+    ]
+    # 1,250 match rows -> requires 2 pages of 1,000!
+    db.tables["arcade_match_results"] = [
+        {"id": f"m{i:04d}", "user_id": "alice", "game": "halo-ce", "mode": "slayer", "result": "won", "kills": 1}
+        for i in range(1250)
+    ]
+
+    state = Store(db)
+    first = player_profiles.list_arcade_players(state, "alice")
+    assert first[0]["total_matches"] == 1250
+    assert first[0]["total_wins"] == 1250
+    assert first[0]["total_kills"] == 1250
+
+    match_queries = [q for q in db.queries if q[0] == "arcade_match_results"]
+    assert len(match_queries) == 2
+
+    # Second call hits 30s cache (0 new queries!)
+    db.queries.clear()
+    second = player_profiles.list_arcade_players(Store(db), "alice")
+    assert second[0]["total_matches"] == 1250
+    assert db.queries == []
+
+    # Updating profile card invalidates cache immediately
+    player_profiles.update_profile_card(state, "alice", player_profiles.ProfileCardUpdate(bio="Updated bio"))
+    db.queries.clear()
+    third = player_profiles.list_arcade_players(Store(db), "alice")
+    assert third[0]["card"]["bio"] == "Updated bio"
+    assert any(q[0] == "arcade_profiles" for q in db.queries)
+
+
+def test_parsed_progress_cache_by_rev_and_store_isolation():
+    parse_calls = 0
+
+    def counting_mw3_parser(files):
+        nonlocal parse_calls
+        parse_calls += 1
+        return player_profiles.parse_mw3_progress(files)
+
+    store_a = WebProfileStore(None)
+    store_b = WebProfileStore(None)
+    store_a.put("alice", "mw2", {"files": _make_mw3_files(500)})
+    store_b.put("alice", "mw2", {"files": _make_mw3_files(900)})
+
+    # Same store + same rev hits 60s parsed-summary cache without re-parsing
+    r1 = player_profiles._safe_parsed_progress(store_a, "alice", "mw2", counting_mw3_parser)
+    r2 = player_profiles._safe_parsed_progress(store_a, "alice", "mw2", counting_mw3_parser)
+    assert r1 is not None and r1["xp"] == 500
+    assert r2 is not None and r2["xp"] == 500
+    assert parse_calls == 1
+
+    # Different WebProfileStore instance never cross-contaminates even with same (user_id, game, rev)
+    rb = player_profiles._safe_parsed_progress(store_b, "alice", "mw2", counting_mw3_parser)
+    assert rb is not None and rb["xp"] == 900
+    assert parse_calls == 2
+
+    # put() increments rev so the cache automatically misses and re-parses the new save
+    store_a.put("alice", "mw2", {"files": _make_mw3_files(4000)})
+    r3 = player_profiles._safe_parsed_progress(store_a, "alice", "mw2", counting_mw3_parser)
+    assert r3 is not None and r3["xp"] == 4000
+    assert parse_calls == 3

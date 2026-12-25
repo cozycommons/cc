@@ -1,8 +1,9 @@
-import {useEffect, useState} from 'react';
+import {memo, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Play} from 'lucide-react';
+import {ChevronDown, Play} from 'lucide-react';
 import GameCover from '../GameCover';
 import {STREAKS as MW3_STREAKS, WEAPONS as MW3_WEAPONS} from '../mw3Progress.js';
+import {MISSIONS as OPENBF_MISSIONS} from '../openbfStory.js';
 import {ago, clock} from '../RunHistory';
 import {GameLogo} from './GameLogo.jsx';
 import {GAME_META, HALO_MISSION_ORDER} from './profileData.js';
@@ -267,12 +268,15 @@ function TetrisShowcase({card}) {
         {rivals.slice(0, 4).map((rival, index) => {
           const name = rival.name || rival.username || 'Player';
           const record = `${rival.wins ?? 0}–${rival.losses ?? 0}${rival.draws > 0 ? `–${rival.draws}` : ''}`;
-          return <div key={rival.username || `${name}-${index}`} className="profile-rival-row">
-            {rival.username
-              ? <Link to={`/arcade/profile/${encodeURIComponent(rival.username)}`}>{name}</Link>
-              : <span>{name}</span>}
-            <strong>{record}</strong>
-          </div>;
+          return rival.username
+            ? <Link key={rival.username} className="profile-rival-row" to={`/arcade/profile/${encodeURIComponent(rival.username)}`}>
+              <span>{name}</span>
+              <strong>{record}</strong>
+            </Link>
+            : <div key={`${name}-${index}`} className="profile-rival-row">
+              <span>{name}</span>
+              <strong>{record}</strong>
+            </div>;
         })}
       </div>
     </div>}
@@ -311,12 +315,55 @@ function HaloShowcase({card}) {
 }
 
 function BattlefrontShowcase({card}) {
+  const [showEmptyStory, setShowEmptyStory] = useState(false);
   const captures = card.bests?.captures ?? card.combatRecord?.captures ?? null;
+  const story = card.openbfStory;
+  const completedSet = new Set(story?.completed || []);
+  const playedSet = new Set(story?.played || []);
+  const hasStoryActivity = completedSet.size > 0 || playedSet.size > 0;
   const hasModes = card.modes.length > 0;
-  const hasMaps = card.mapBests.length > 0;
-  if (captures == null && !hasModes && !hasMaps) return null;
+  const planetMaps = (card.mapBests || []).filter(entry => entry.mode !== 'campaign');
+  const hasMaps = planetMaps.length > 0;
+  if (captures == null && !hasStoryActivity && !hasModes && !hasMaps) return null;
 
   return <div className="profile-artifact" data-game="openbf">
+    {story && (hasStoryActivity || showEmptyStory) && <div className="profile-artifact-block">
+      <div className="profile-campaign-head">
+        <span className="profile-artifact-label">501st Journal — Story Campaign</span>
+        <span className="profile-campaign-meta">
+          <strong>{completedSet.size} of {OPENBF_MISSIONS.length}</strong>
+          {story.next && completedSet.size < OPENBF_MISSIONS.length && <Link className="profile-story-next" to="/arcade/openbf">
+            Next: {story.next.place}
+          </Link>}
+        </span>
+      </div>
+      <div className="profile-mission-track profile-mission-track--story" aria-label="Battlefront story missions">
+        {OPENBF_MISSIONS.map((mission, index) => {
+          const done = completedSet.has(mission.id);
+          const tried = !done && playedSet.has(mission.id);
+          return <span
+            key={mission.id}
+            className="profile-mission-pip"
+            data-completed={done ? 'true' : 'false'}
+            data-tried={tried ? 'true' : undefined}
+            title={`${mission.place} — ${mission.label}`}
+          >
+            <em>{index === 0 ? 'T' : index}</em>
+            <span>{mission.place}</span>
+          </span>;
+        })}
+      </div>
+    </div>}
+
+    {story && !hasStoryActivity && !showEmptyStory && <button
+      type="button"
+      className="profile-story-expand"
+      onClick={() => setShowEmptyStory(true)}
+    >
+      <span>501st Story Campaign · 0 of {OPENBF_MISSIONS.length}</span>
+      <ChevronDown size={14} aria-hidden="true" />
+    </button>}
+
     {captures != null && <div className="profile-chip-row">
       <span className="profile-pill-stat">
         <span>Best captures</span>
@@ -338,7 +385,7 @@ function BattlefrontShowcase({card}) {
       </div>
     </div>}
 
-    <MapBestsList maps={card.mapBests} label="Planet bests" />
+    <MapBestsList maps={planetMaps} label="Planet bests" />
   </div>;
 }
 
@@ -352,6 +399,24 @@ function GameShowcase({card}) {
   return null;
 }
 
+function TetrisTotalsGrid({totals}) {
+  if (!totals) return null;
+  const items = [
+    ['Runs', totals.runs],
+    ['Lines', totals.lines],
+    ['4-Line clears', totals.four_line_clears],
+    ['Max combo', totals.max_combo],
+  ].filter(([, value]) => value != null && value > 0);
+  if (items.length === 0) return null;
+  // Uses <div> cells (not <dl>/<dt>) so ArcadeProfile.test.jsx stats() reads Tetris podiums cleanly.
+  return <div className="profile-tetris-totals" aria-label="Tetris career totals">
+    {items.map(([label, value]) => <div key={label} className="profile-tetris-total">
+      <span>{label}</span>
+      <strong>{value.toLocaleString('en-US')}</strong>
+    </div>)}
+  </div>;
+}
+
 function shelfSubtitle(card) {
   if (card.rank) return card.rank.prestige > 0 ? `P${card.rank.prestige} · Lv ${card.rank.level}` : `Level ${card.rank.level}`;
   if (card.matches > 0) return `${card.matches} ${card.matches === 1 ? 'match' : 'matches'}`;
@@ -359,11 +424,8 @@ function shelfSubtitle(card) {
   return 'Played';
 }
 
-function GameSpreadLog({card, lines, now = Date.now()}) {
-  const gameLines = (lines || [])
-    .filter(line => (line.titleId || line.gameId) === card.id)
-    .slice(0, 4);
-  if (gameLines.length === 0) return null;
+function GameSpreadLog({card, gameLines, now}) {
+  if (!gameLines || gameLines.length === 0) return null;
   const short = GAME_META[card.id]?.short || card.name;
   return <div className="profile-spread-log">
     <div className="profile-spread-log-head">
@@ -375,45 +437,97 @@ function GameSpreadLog({card, lines, now = Date.now()}) {
         <strong data-result={line.result || undefined}>{line.outcome}</strong>
         <span className="profile-spread-log-where">{line.where}</span>
         {line.facts.length > 0 && <span className="profile-spread-log-facts">{line.facts.slice(0, 3).join(' · ')}</span>}
-        <time dateTime={new Date(line.at * 1000).toISOString()}>{ago(line.at, now)}</time>
+        <time dateTime={line.iso || undefined}>{ago(line.at, now)}</time>
       </li>)}
     </ol>
   </div>;
 }
 
-export function GameDossiers({played, spotlight, covers, unplayed, lines = []}) {
-  const ordered = spotlight
-    ? [spotlight, ...(played || []).filter(card => card.id !== spotlight.id)]
-    : (played || []);
+export const GameDossiers = memo(function GameDossiers({played, spotlight, covers, unplayed, lines = [], isMe = true, now}) {
+  const ordered = useMemo(
+    () => (spotlight
+      ? [spotlight, ...(played || []).filter(card => card.id !== spotlight.id)]
+      : (played || [])),
+    [played, spotlight],
+  );
   const defaultId = ordered[0]?.id || '';
-  const [selectedId, setSelectedId] = useState(defaultId);
+  const deckKey = ordered.map(c => c.id).join('|');
+  const [selection, setSelection] = useState({deckKey, id: defaultId});
+  const tabRefs = useRef({});
+  const effectiveNow = useMemo(() => now ?? Date.now(), [now]);
 
-  useEffect(() => {
-    setSelectedId(defaultId);
-  }, [defaultId]);
+  const selectedId = selection.deckKey === deckKey && ordered.some(c => c.id === selection.id)
+    ? selection.id
+    : defaultId;
+
+  const linesByGame = useMemo(() => {
+    const grouped = new Map();
+    for (const line of lines || []) {
+      const id = line.titleId || line.gameId;
+      if (!id) continue;
+      const bucket = grouped.get(id);
+      if (!bucket) grouped.set(id, [line]);
+      else if (bucket.length < 4) bucket.push(line);
+    }
+    return grouped;
+  }, [lines]);
 
   if (ordered.length === 0) return null;
 
   const active = ordered.find(card => card.id === selectedId) || ordered[0];
   const activeCover = covers?.(active.art === 'rstris' ? 'sprint' : active.art);
+  const activeGameLines = linesByGame.get(active.id) || [];
+
+  function selectByIndex(nextIdx) {
+    const next = ordered[(nextIdx + ordered.length) % ordered.length];
+    if (!next) return;
+    setSelection({deckKey, id: next.id});
+    tabRefs.current[next.id]?.focus();
+  }
+
+  function handleTabKeyDown(event, index) {
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      selectByIndex(index + 1);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      selectByIndex(index - 1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      selectByIndex(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      selectByIndex(ordered.length - 1);
+    }
+  }
 
   return <section className="profile-rack-section" aria-labelledby="profile-games">
     <div className="profile-section-head">
-      <h2 id="profile-games">Game cartridges</h2>
+      <h2 id="profile-games">{ordered.length === 1 ? 'Played game' : 'Game cartridges'}</h2>
     </div>
 
-    {ordered.length > 1 && <div className="profile-cartridge-rack" role="tablist" aria-label="Played games">
-      {ordered.map(card => {
+    {ordered.length > 1 && <div
+      className="profile-cartridge-rack"
+      data-count={ordered.length}
+      role="tablist"
+      aria-label="Played games"
+    >
+      {ordered.map((card, index) => {
         const isSelected = card.id === active.id;
         const thumb = covers?.(card.art === 'rstris' ? 'sprint' : card.art);
         return <button
           key={card.id}
+          ref={el => {tabRefs.current[card.id] = el;}}
+          id={`cart-tab-${card.id}`}
           type="button"
           role="tab"
+          tabIndex={isSelected ? 0 : -1}
           aria-selected={isSelected}
+          aria-controls={`cart-panel-${card.id}`}
           className="profile-cart-tab"
           data-game={card.id}
-          onClick={() => setSelectedId(card.id)}
+          onClick={() => setSelection({deckKey, id: card.id})}
+          onKeyDown={event => handleTabKeyDown(event, index)}
         >
           <span className="profile-cart-grip" aria-hidden="true" />
           <div className="profile-cart-art">
@@ -429,10 +543,17 @@ export function GameDossiers({played, spotlight, covers, unplayed, lines = []}) 
       })}
     </div>}
 
-    <article className="profile-spread" data-game={active.id} role="tabpanel" aria-label={active.name}>
+    <article
+      id={`cart-panel-${active.id}`}
+      className="profile-spread"
+      data-game={active.id}
+      role="tabpanel"
+      aria-labelledby={ordered.length > 1 ? `cart-tab-${active.id}` : undefined}
+      aria-label={active.name}
+    >
       <div className="profile-spread-left">
         <div className="profile-spread-cover-row">
-          <GameCover game={{id: active.art, thumb_url: activeCover}} />
+          <GameCover game={{id: active.art, thumb_url: activeCover}} priority />
           <div className="profile-spread-title">
             <div className="profile-spread-title-row">
               <GameLogo game={active.id} size={26} />
@@ -440,7 +561,7 @@ export function GameDossiers({played, spotlight, covers, unplayed, lines = []}) 
             </div>
             {active.headline && <div className="profile-spread-flex">
               <span>{active.headline.label}</span>
-              <strong>{active.headline.value}</strong>
+              <strong>{active.headline.shortValue || active.headline.value}</strong>
             </div>}
             <Link className="profile-play-btn" to={active.to} aria-label={`Play ${active.name}`}>
               <Play size={14} aria-hidden="true" />
@@ -454,16 +575,18 @@ export function GameDossiers({played, spotlight, covers, unplayed, lines = []}) 
         {active.stats.length > 0 && active.id !== 'rstris' && <dl className="profile-open-stats">
           {active.stats.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
         </dl>}
+
+        {active.id === 'rstris' && <TetrisTotalsGrid totals={active.tetrisTotals} />}
       </div>
 
       <div className="profile-spread-right">
         <GameShowcase card={active} />
-        <GameSpreadLog card={active} lines={lines} />
+        <GameSpreadLog card={active} gameLines={activeGameLines} now={effectiveNow} />
       </div>
     </article>
 
-    {unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
+    {isMe && unplayed?.length > 0 && <UnplayedTray unplayed={unplayed} />}
   </section>;
-}
+});
 
 export default GameDossiers;
