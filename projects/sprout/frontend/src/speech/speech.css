@@ -440,6 +440,12 @@
   font-size: 13px;
 }
 
+.sh-replay {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
 .sh-lessons {
   display: grid;
   justify-items: center;

@@ -15,6 +15,7 @@ import { newVad, stepVad, type VadState } from "./vad";
 const MS_PER_SYLLABLE = 280;
 const VOICE_LIMIT_MS = 4_000;
 const METER_FULL = 0.12;
+const COMPARE_GAP_MS = 350;
 
 let micWorked = false;
 
@@ -24,12 +25,17 @@ export interface SpeechLoop {
   sent: boolean;
   opening: boolean;
   nativeMs: number;
+  canReplay: boolean;
+  hasLine: boolean;
+  replaying: "line" | "self" | null;
   start: () => void;
   stopSpeaking: () => void;
   again: () => void;
   hold: () => void;
   cannotSpeak: () => void;
   playLine: () => void;
+  replay: (withLine: boolean) => void;
+  stopReplay: () => void;
   reveal: () => void;
 }
 
@@ -50,6 +56,9 @@ export function useSpeechLoop(
   const [online, setOnline] = useState<boolean | null>(null);
   const [sent, setSent] = useState(true);
   const [opening, setOpening] = useState(false);
+  const [canReplay, setCanReplay] = useState(false);
+  const [hasLine, setHasLine] = useState(false);
+  const [replaying, setReplaying] = useState<SpeechLoop["replaying"]>(null);
   const { phase, turnId } = state;
   const prompted = !request.recall || state.revealed;
   const deviceVoice = request.deviceVoice ?? true;
@@ -61,16 +70,31 @@ export function useSpeechLoop(
   const promptEnd = useRef<number | null>(null);
   const vad = useRef<VadState>(newVad());
   const recorded = useRef<Float32Array>(new Float32Array());
+  const take = useRef<Float32Array | null>(null);
+  const replayRun = useRef(0);
   const onFrame = useRef<(frame: MicFrame) => void>(() => {});
   const latest = useRef({ prefs, online, onResult: request.onResult, onDone });
   useEffect(() => {
     latest.current = { prefs, online, onResult: request.onResult, onDone };
   });
 
+  const stopReplay = useCallback(() => {
+    replayRun.current += 1;
+    mic.current?.stopPlaying();
+    setReplaying(null);
+  }, []);
+
+  const dropTake = useCallback(() => {
+    stopReplay();
+    take.current = null;
+    setCanReplay(false);
+  }, [stopReplay]);
+
   const closeMic = useCallback(() => {
+    dropTake();
     mic.current?.close();
     mic.current = null;
-  }, []);
+  }, [dropTake]);
 
   const loseMic = useCallback(() => {
     closeMic();
@@ -106,6 +130,10 @@ export function useSpeechLoop(
     const controller = new AbortController();
     life.current = controller;
     audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
+    setHasLine(false);
+    void audio.current.then((file) => {
+      if (!controller.signal.aborted) setHasLine(file !== null);
+    });
     if (micWorked && canSpeak) openSession(true);
     return () => {
       controller.abort();
@@ -136,6 +164,7 @@ export function useSpeechLoop(
     const session = mic.current;
     if (phase !== "listen" || !session || !turnId) return;
     let stale = false;
+    dropTake();
     session.discard();
     const play = async () => {
       if (!prompted) {
@@ -163,7 +192,7 @@ export function useSpeechLoop(
       session.stopPlaying();
       stopSpeaking();
     };
-  }, [phase, turnId, request, nativeMs, prompted, deviceVoice]);
+  }, [phase, turnId, request, nativeMs, prompted, deviceVoice, dropTake]);
 
   useEffect(() => {
     const session = mic.current;
@@ -216,6 +245,10 @@ export function useSpeechLoop(
       (outcome) => {
         if (controller.signal.aborted) return;
         if (!outcome) return dispatch({ type: "notHeard", turnId });
+        if (mic.current) {
+          take.current = pcm;
+          setCanReplay(true);
+        }
         setOnline(outcome.result.mode === "full");
         dispatch({ type: "scored", turnId, outcome });
         if (outcome.passed) mic.current?.chime();
@@ -247,6 +280,30 @@ export function useSpeechLoop(
     if (phase === "done") latest.current.onDone();
   }, [phase, closeMic]);
 
+  const replay = useCallback(async (withLine: boolean) => {
+    const session = mic.current;
+    const pcm = take.current;
+    if (!session || !pcm) return;
+    dispatch({ type: "hold" });
+    stopReplay();
+    const run = replayRun.current;
+    const stopped = () => replayRun.current !== run;
+    if (withLine) {
+      setReplaying("line");
+      const file = await audio.current;
+      const line = file && (await session.decode(file).catch(() => null));
+      if (stopped()) return;
+      if (line) {
+        await session.play(line);
+        await new Promise((resolve) => setTimeout(resolve, COMPARE_GAP_MS));
+        if (stopped()) return;
+      }
+    }
+    setReplaying("self");
+    await session.playRecording(pcm);
+    if (!stopped()) setReplaying(null);
+  }, [stopReplay]);
+
   const playLine = useCallback(() => {
     void audio.current.then((file) => {
       if (life.current.signal.aborted) return;
@@ -264,6 +321,9 @@ export function useSpeechLoop(
     sent,
     opening,
     nativeMs,
+    canReplay,
+    hasLine,
+    replaying,
     start,
     stopSpeaking: () => {
       if (phase !== "speak" || !turnId || !mic.current) return;
@@ -278,6 +338,8 @@ export function useSpeechLoop(
     hold: () => dispatch({ type: "hold" }),
     cannotSpeak: () => dispatch({ type: "cannotSpeak" }),
     playLine,
+    replay: (withLine) => void replay(withLine),
+    stopReplay,
     reveal: () => dispatch({ type: "reveal" }),
   };
 }
