@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -205,6 +206,7 @@ MAX_BOTS = 17
 ROOM_IDLE_TTL_SECONDS = 30 * 60
 ROOM_IN_PROGRESS_TTL_SECONDS = 4 * 3600
 MEMBER_STALE_SECONDS = 45
+KICK_COOLDOWN_SECONDS = 60.0
 GRANT_TTL_SECONDS = 6 * 3600
 
 router = APIRouter(prefix="/h1", tags=["arcade-h1"])
@@ -434,6 +436,7 @@ class H1Room:
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
     members: dict[str, H1Member] = field(default_factory=dict)
+    kicked: dict[str, float] = field(default_factory=dict)
 
 
 def _validate_settings(
@@ -643,17 +646,27 @@ class H1RoomHub:
             self._rooms[code] = room
             return room
 
-    def get_or_join(self, code: str, *, user_id: str, name: str) -> H1Room:
+    def get_or_join(self, code: str, *, user_id: str, name: str, rejoin: bool = False) -> H1Room:
         now = time.time()
         with self._lock:
             self._sweep_locked(now)
             room = self._rooms.get(code)
             if room is None:
                 raise HTTPException(404, "MWR waiting room not found.")
+            if user_id in room.kicked:
+                if not rejoin:
+                    raise HTTPException(403, detail={
+                        "code": "arcade_room.kicked",
+                        "message": "The host removed you from this room. You can join again after a short wait.",
+                    })
+                wait = math.ceil(room.kicked[user_id] - now)
+                if wait > 0:
+                    raise HTTPException(429, f"The host removed you a moment ago. Try again in {wait} s.")
             member = room.members.get(user_id)
             if member is None:
                 if len(room.members) >= room.max_clients:
                     raise HTTPException(409, "MWR waiting room is full.")
+                room.kicked.pop(user_id, None)
                 room.members[user_id] = H1Member(user_id=user_id, name=name, joined_at=now, last_seen_at=now)
             else:
                 member.name = name
@@ -743,6 +756,21 @@ class H1RoomHub:
             if target_user_id not in room.members:
                 raise HTTPException(404, "Target user is not in this MWR room.")
             room.members.pop(target_user_id, None)
+            room.kicked[target_user_id] = now + KICK_COOLDOWN_SECONDS
+            room.touched_at = now
+            return room
+
+    def member_room(self, code: str, *, user_id: str) -> H1Room:
+        now = time.time()
+        with self._lock:
+            self._sweep_locked(now)
+            room = self._rooms.get(code)
+            if room is None:
+                raise HTTPException(404, "MWR waiting room not found.")
+            member = room.members.get(user_id)
+            if member is None:
+                raise HTTPException(403, "Join this MWR room first.")
+            member.last_seen_at = now
             room.touched_at = now
             return room
 
@@ -1130,6 +1158,22 @@ async def h1_get_room(
     return _serialize_room(room, user_id=uid, fridge_status=fridge_status)
 
 
+@router.post("/rooms/{code}/join")
+async def h1_rejoin_room(
+    code: str,
+    request: Request,
+    response: Response,
+    user: Any = Depends(current_user),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    _check_code(code)
+    uid = str(getattr(user, "id", ""))
+    name = await run_in_threadpool(_display_name, request, user)
+    room = _hub(request).get_or_join(code, user_id=uid, name=name, rejoin=True)
+    fridge_status = await run_in_threadpool(_owner_fridge_saves_status, request, uid)
+    return _serialize_room(room, user_id=uid, fridge_status=fridge_status)
+
+
 @router.patch("/rooms/{code}")
 async def h1_patch_room(
     code: str,
@@ -1204,12 +1248,7 @@ async def h1_start_room(
     response.headers["Cache-Control"] = "no-store"
     _check_code(code)
     uid = str(getattr(user, "id", ""))
-    name = await run_in_threadpool(_display_name, request, user)
-    hub = _hub(request)
-    room = hub.get_or_join(code, user_id=uid, name=name)
-    if room.host_user_id != uid:
-        raise HTTPException(403, "Only the room host can start the match.")
-    room = hub.mark_started(code, user_id=uid)
+    room = _hub(request).mark_started(code, user_id=uid)
     fridge_status = await run_in_threadpool(_owner_fridge_saves_status, request, uid)
     return _serialize_room(room, user_id=uid, fridge_status=fridge_status)
 
@@ -1241,9 +1280,8 @@ async def h1_mint_launch_ticket(
     response.headers["Cache-Control"] = "no-store"
     _check_code(code)
     uid = str(getattr(user, "id", ""))
-    name = await run_in_threadpool(_display_name, request, user)
     hub = _hub(request)
-    room = hub.get_or_join(code, user_id=uid, name=name)
+    room = hub.member_room(code, user_id=uid)
     if room.status != "in_progress":
         raise HTTPException(409, "Match has not started yet.")
     issued = issue_launch_ticket(room.code, uid, room.match_seq)
