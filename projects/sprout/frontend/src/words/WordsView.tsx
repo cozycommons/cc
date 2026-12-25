@@ -1,11 +1,13 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { Blocks } from "lucide-react";
+import { Blocks, Headphones } from "lucide-react";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
+import { CommutePlayer } from "../commute/CommutePlayer";
+import { buildCommuteQueue } from "../commute/queue";
 import { usePublished } from "../graph/feed";
 import { LazyBoundary } from "../LazyBoundary";
 import type { ShellProps } from "../shell";
@@ -70,6 +72,7 @@ export function WordsView({
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [commuting, setCommuting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(feedLibrary);
   const studied = useRef(false);
@@ -105,6 +108,8 @@ export function WordsView({
     const saved = new Map(data.words.map((word) => [word.card_id, word]));
     return cards.map((card) => studyItem(card, saved.get(card.id) ?? null, lane));
   }, [cards, data.words, lane]);
+
+  const commuteTracks = useMemo(() => buildCommuteQueue(items, data.lines), [items, data.lines]);
 
   const due = dueSession(items, Date.now());
   const fresh = due.filter((item) => item.card.reps === 0).length;
@@ -157,6 +162,17 @@ export function WordsView({
     );
   }
 
+  if (commuting) {
+    return (
+      <CommutePlayer
+        tracks={commuteTracks}
+        readingMode={prefs.reading_mode}
+        feedLibrary={feedLibrary}
+        onClose={() => setCommuting(false)}
+      />
+    );
+  }
+
   if (session) {
     return (
       <StudySession
@@ -206,6 +222,11 @@ export function WordsView({
               <Blocks size={18} aria-hidden="true" />
               Build sentences
             </Button>
+            {commuteTracks.length > 0 && (
+              <Button className="wd-commute" onClick={() => setCommuting(true)}>
+                <Headphones size={17} aria-hidden="true" /> Commute audio
+              </Button>
+            )}
           </div>
         </div>
         <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />

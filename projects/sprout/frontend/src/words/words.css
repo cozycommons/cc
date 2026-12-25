@@ -54,23 +54,23 @@
   cursor: pointer;
 }
 
-[data-surface] .wd-play-btn {
+[data-surface] :is(.wd-play-btn, .wd-commute) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   min-height: 48px;
   padding: 0 20px;
-  border: 1.5px solid rgb(255 253 248 / 0.55);
+  border: 1.5px solid rgb(255 253 248 / 0.5);
   border-radius: 999px;
-  background: rgb(255 253 248 / 0.16);
+  background: rgb(255 253 248 / 0.15);
   color: #fffdf8;
   font: 700 15px/1 var(--font-ui);
   cursor: pointer;
 }
 
-[data-surface] .wd-play-btn:hover {
-  background: rgb(255 253 248 / 0.26);
+[data-surface] :is(.wd-play-btn, .wd-commute):hover {
+  background: rgb(255 253 248 / 0.25);
 }
 
 .wd-setting {

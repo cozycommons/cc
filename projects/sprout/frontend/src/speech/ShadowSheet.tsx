@@ -2,7 +2,7 @@ import { useRef, type CSSProperties } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
-import { Ear, Mic, RotateCcw, Square, Volume2, X } from "lucide-react";
+import { Ear, Mic, Play, RotateCcw, Square, Volume2, X } from "lucide-react";
 import { Strictness } from "../../../src/contracts/speech.ts";
 import { Avatar, companionOf } from "../Avatar";
 import type { CritterMood } from "../critters/Critter";
@@ -135,6 +135,51 @@ function SpeechStage({ request, prefs, onPrefsChange, onOpenCourseLesson, onClos
         </div>
         {(phase === "pass" || phase === "quiet" || !canSpeak) && <Button className="sf-btn" onClick={onClose}>Done</Button>}
       </div>
+
+      {finished && visible && loop.abReplay.hasTake && (
+        <div className="sh-ab" data-ab-phase={loop.abReplay.phase} role="group" aria-label="Compare actor and your voice">
+          {loop.hasActorAudio && (
+            <Button
+              className="sh-ab-btn sh-ab-primary"
+              aria-pressed={loop.abReplay.mode === "ab" && loop.abReplay.phase !== "idle"}
+              data-active={loop.abReplay.mode === "ab" && loop.abReplay.phase !== "idle"}
+              onClick={loop.playActorThenMe}
+            >
+              {loop.abReplay.mode === "ab" && loop.abReplay.phase !== "idle"
+                ? <Square size={15} fill="currentColor" aria-hidden="true" />
+                : <Play size={15} fill="currentColor" aria-hidden="true" />}
+              <span className="sh-ab-pair">
+                <span className="sh-ab-who" data-speaking={loop.abReplay.phase === "actor"}>
+                  {loop.abReplay.phase === "actor" ? "Actor…" : "Actor"}
+                </span>
+                <span className="sh-ab-arrow" aria-hidden="true">→</span>
+                <span className="sh-ab-who" data-speaking={loop.abReplay.mode === "ab" && loop.abReplay.phase === "me"}>
+                  {loop.abReplay.mode === "ab" && loop.abReplay.phase === "me" ? "You…" : "Me"}
+                </span>
+              </span>
+            </Button>
+          )}
+          <Button
+            className="sh-ab-btn"
+            aria-label={loop.abReplay.mode === "me" && loop.abReplay.phase === "me" ? "Stop replaying your voice" : "Replay my voice"}
+            aria-pressed={loop.abReplay.mode === "me" && loop.abReplay.phase === "me"}
+            data-active={loop.abReplay.mode === "me" && loop.abReplay.phase === "me"}
+            onClick={loop.playMe}
+          >
+            {loop.abReplay.mode === "me" && loop.abReplay.phase === "me"
+              ? <Square size={14} fill="currentColor" aria-hidden="true" />
+              : <Play size={14} fill="currentColor" aria-hidden="true" />}
+            <span>{loop.abReplay.mode === "me" && loop.abReplay.phase === "me" ? "You…" : "Me"}</span>
+          </Button>
+          <span className="sh-hidden" aria-live="polite">
+            {loop.abReplay.phase === "actor"
+              ? "Playing actor"
+              : loop.abReplay.phase === "me"
+                ? "Playing your voice"
+                : ""}
+          </span>
+        </div>
+      )}
 
       {shown && <ToneCoachCard outcome={shown} onHold={loop.hold} />}
 

@@ -134,4 +134,31 @@ describe("Words study session", () => {
     ]);
     expect(container.textContent).toContain("Nice work");
   });
+
+  test("opens hands-free commute audio player from Words when clip audio exists", async () => {
+    await render();
+    expect(container.textContent).toContain("Commute audio");
+    await click("Commute audio");
+    expect(container.querySelector('[aria-label="Commute audio player"]')).toBeTruthy();
+    expect(container.textContent).toContain("埋單");
+    expect(container.textContent).toContain("pay the bill");
+    const closeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Close commute audio"]');
+    expect(closeBtn).toBeTruthy();
+    await act(async () => { closeBtn?.click(); });
+    expect(container.querySelector('[aria-label="Commute audio player"]')).toBeNull();
+    expect(container.textContent).toContain("Study");
+  });
+
+  test("hides Commute audio pill when no words or sentences have real clip audio", async () => {
+    const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input) === "/api/sprout/words") {
+        return Response.json({ words: [{ ...saved, clip_audio_ref: null }], known: [], lines: [] });
+      }
+      return baseFetch(input, init);
+    });
+    await render();
+    expect(container.textContent).toContain("Study");
+    expect(container.textContent).not.toContain("Commute audio");
+  });
 });
