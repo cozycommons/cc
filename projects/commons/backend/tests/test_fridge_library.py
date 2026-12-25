@@ -1400,3 +1400,112 @@ def test_content_head_etag_304_owned_image_cache_non_ascii_download_and_edges(tm
     expired_t = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) - 1)
     assert reader.get(f'/fridge/c/{expired_t}/poster.jpg').headers['cache-control'] == 'private, no-store'
     assert reader.get(f'/fridge/c/{alice_ticket}/missing.jpg').headers['cache-control'] == 'private, no-store'
+
+
+class SharingStore:
+    def __init__(self, owner: str, libraries: list[str], members: dict[str, str]):
+        self.owner, self.libraries, self.members = owner, libraries, members
+        self.held: dict[tuple[str, str], str] = {}
+
+    def owned_library(self, owner_id, app=None):
+        return [{'id': library_id} for library_id in self.libraries] if owner_id == self.owner else []
+
+    def find_member(self, identifier):
+        return self.members.get(identifier)
+
+    def display_names(self, ids):
+        return {uid: 'Bob' for uid in ids if uid in self.members.values()}
+
+    def owner_grants(self, owner_id):
+        return [{'id': grant_id, 'library_id': library_id, 'grantee_user_id': grantee, 'grantee_name': 'Bob',
+                 'expires_at': None, 'created_at': '2026-12-25T00:00:00+00:00'}
+                for (library_id, grantee), grant_id in self.held.items() if owner_id == self.owner]
+
+    def share_libraries(self, owner_id, library_ids, grantee):
+        for library_id in library_ids:
+            self.held.setdefault((library_id, grantee), str(uuid4()))
+
+    def unshare_libraries(self, owner_id, library_ids, grantee):
+        for key in [key for key in self.held if key[1] == grantee and (library_ids is None or key[0] in library_ids)]:
+            del self.held[key]
+
+
+def test_an_owner_shares_and_unshares_several_libraries_with_one_person(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    alice, bob = str(uuid4()), str(uuid4())
+    first, second, someone_elses = (str(uuid4()) for _ in range(3))
+    fake = SharingStore(alice, [first, second], {'bob@example.test': bob, bob: bob, alice: alice})
+
+    def client_for(uid):
+        application = app(None, config(tmp_path), uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    browser = client_for(alice)
+    assert browser.get('/fridge/grants').json() == {'grants': []}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'bob@example.test'}).json() == {
+        'grantee_user_id': bob, 'grantee_name': 'Bob'}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'nobody@example.test'}).status_code == 404
+    assert browser.post('/fridge/grants/person', json={'grantee': alice}).status_code == 422
+
+    def change(**body):
+        return browser.put('/fridge/grants', json={'grantee_user_id': bob, **body})
+
+    assert change(shared=True).status_code == 422
+    assert change(shared=True, library_ids=[first, someone_elses]).status_code == 404
+    assert browser.put('/fridge/grants', json={
+        'grantee_user_id': str(uuid4()), 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert fake.held == {}
+
+    shared = change(shared=True, library_ids=[first, second, first])
+    assert shared.status_code == 200
+    assert {grant['library_id'] for grant in shared.json()['grants']} == {first, second}
+    assert client_for(bob).get('/fridge/grants').json() == {'grants': []}
+    assert client_for(bob).put('/fridge/grants', json={
+        'grantee_user_id': alice, 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert [grant['library_id'] for grant in change(shared=False, library_ids=[first]).json()['grants']] == [second]
+    assert change(shared=False).json() == {'grants': []}
+
+    from_an_app = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+    assert browser.get('/fridge/grants', headers=from_an_app).status_code == 403
+    assert browser.post('/fridge/grants/person', headers=from_an_app, json={'grantee': bob}).status_code == 403
+    assert browser.put('/fridge/grants', headers=from_an_app,
+                       json={'grantee_user_id': bob, 'shared': False}).status_code == 403
+
+
+def test_sharing_stops_at_the_limit_of_people_for_one_library(tmp_path, monkeypatch):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    library_id = str(uuid4())
+    fake = SharingStore(alice, [library_id], {bob: bob, carol: carol})
+    monkeypatch.setattr(routes, 'MAX_GRANTS_PER_LIBRARY', 1)
+    application = app(None, config(tmp_path), alice)
+    application.dependency_overrides[routes.store] = lambda: fake
+    browser = TestClient(application)
+    share = {'shared': True, 'library_ids': [library_id]}
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': carol, **share}).status_code == 429
+
+
+@needs_database
+def test_sharing_several_libraries_renews_expired_grants_and_keeps_live_ones(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+    body = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+
+    first = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert [grant['library_id'] for grant in first] == [lib.library_id]
+    assert lib.browser.put('/fridge/grants', json=body).json()['grants'] == first
+    assert [item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']] == [lib.library_id]
+
+    sql(f"UPDATE public.fridge_library_grants SET expires_at = now() - interval '1 day' WHERE owner_user_id = '{alice}';")
+    assert lib.browser.get('/fridge/grants').json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+    renewed = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert renewed[0]['grant_id'] == first[0]['grant_id'] and renewed[0]['expires_at'] is None
+
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}

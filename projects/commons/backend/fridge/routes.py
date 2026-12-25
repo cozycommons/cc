@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections import Counter
 from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Annotated, Callable, Literal
@@ -564,11 +565,28 @@ class Warm(Strict):
 
 
 MAX_GRANTS_PER_LIBRARY = 50
+MAX_SHARE_CHANGE = 100
 
 
 class GrantCreate(Strict):
     grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class PersonLookup(Strict):
+    grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
+
+
+class ShareChange(Strict):
+    grantee_user_id: UUID
+    shared: bool
+    library_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_SHARE_CHANGE)
+
+    @model_validator(mode='after')
+    def sharing_names_libraries(self):
+        if self.shared and self.library_ids is None:
+            raise ValueError('sharing needs library_ids')
+        return self
 
 
 class Settings(Strict):
@@ -1111,6 +1129,61 @@ def delete_library_grant(library_id: UUID, grant_id: UUID, request: Request,
     owned_library(fridge, str(user.id), library_id)
     if not fridge.revoke_library_grant(str(user.id), str(library_id), str(grant_id)):
         raise FridgeError(404, 'not_found')
+
+
+def refuse_app_callers(request: Request) -> None:
+    if app_caller_scope(request)[0] is not None:
+        raise FridgeError(403, 'forbidden')
+
+
+def looked_up_member(fridge: Store, user_id: str, identifier: str) -> str:
+    if not grant_lookup_allowed(user_id):
+        raise FridgeError(429, 'rate_limited')
+    member_id = fridge.find_member(identifier)
+    if not member_id:
+        raise FridgeError(404, 'not_found')
+    if member_id == user_id:
+        raise FridgeError(422, 'invalid_request')
+    return member_id
+
+
+@router.get('/grants')
+def list_owner_grants(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    refuse_app_callers(request)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(str(user.id))]}
+
+
+@router.post('/grants/person')
+def find_grantee(request: Request, user=Depends(current_user_live),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    member_id = looked_up_member(fridge, str(user.id), parsed(raw, PersonLookup).grantee)
+    return {'grantee_user_id': member_id, 'grantee_name': fridge.display_names([member_id]).get(member_id)}
+
+
+@router.put('/grants')
+def change_grants(request: Request, user=Depends(current_user_live),
+                  raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, ShareChange)
+    owner_id, grantee_id = str(user.id), str(form.grantee_user_id)
+    library_ids = None if form.library_ids is None else list(dict.fromkeys(map(str, form.library_ids)))
+    if form.shared:
+        owned = {row['id'] for row in fridge.owned_library(owner_id)}
+        if not owned.issuperset(library_ids):
+            raise FridgeError(404, 'not_found')
+        grants = fridge.owner_grants(owner_id)
+        if not any(row['grantee_user_id'] == grantee_id for row in grants):
+            looked_up_member(fridge, owner_id, grantee_id)
+        others = Counter(row['library_id'] for row in grants if row['grantee_user_id'] != grantee_id)
+        if any(others[library_id] >= MAX_GRANTS_PER_LIBRARY for library_id in library_ids):
+            raise FridgeError(429, 'rate_limited')
+        fridge.share_libraries(owner_id, library_ids, grantee_id)
+    else:
+        fridge.unshare_libraries(owner_id, library_ids, grantee_id)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(owner_id)]}
 
 
 @router.post('/library/{library_id}/ticket')
