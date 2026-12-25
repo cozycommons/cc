@@ -58,6 +58,7 @@ const KEYS = [
 ];
 
 export function buildMw3LaunchUrl(session, room, name = '') {
+  if (!session?.launch_url) throw new Error('Modern Warfare is not available right now. Try again in a minute.');
   const url = new URL(session.launch_url);
   const { map, mode, bots, bot_skill: skill = '' } = room.settings;
   Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })

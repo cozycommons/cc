@@ -9,6 +9,7 @@ launch URL for simultaneous direct-into-match launch and join-in-progress.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from itertools import zip_longest
 import logging
@@ -389,6 +390,7 @@ class HaloRoomHub:
         self._lock = threading.Lock()
         self._rooms: dict[str, HaloRoom] = {}
         self._last_room_on: dict[int, str] = {}
+        self.starts: dict[str, asyncio.Task[dict[str, Any]]] = {}
         self.server_count = 1
         self.idle_ttl_s = idle_ttl_s
         self.in_progress_ttl_s = in_progress_ttl_s
@@ -628,6 +630,21 @@ class HaloRoomHub:
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
 
+    def _room_to_start_locked(self, code: str, *, user_id: str, allow_any_member: bool) -> HaloRoom:
+        room = self._rooms.get(code)
+        if room is None:
+            raise HTTPException(404, "Halo room not found.")
+        if not allow_any_member and room.host_user_id != user_id:
+            raise HTTPException(403, "Only the room host can start the match.")
+        if allow_any_member and user_id not in room.members:
+            raise HTTPException(403, "Join the room first.")
+        return room
+
+    def view_for_start(self, code: str, *, user_id: str, allow_any_member: bool = False) -> dict[str, Any]:
+        with self._lock:
+            room = self._room_to_start_locked(code, user_id=user_id, allow_any_member=allow_any_member)
+            return self._serialize_room(room, viewer_user_id=user_id)
+
     def get_for_start(
         self,
         code: str,
@@ -639,13 +656,7 @@ class HaloRoomHub:
         now = time.time()
         with self._lock:
             self._sweep_locked(now)
-            room = self._rooms.get(code)
-            if room is None:
-                raise HTTPException(404, "Halo room not found.")
-            if not allow_any_member and room.host_user_id != user_id:
-                raise HTTPException(403, "Only the room host can start the match.")
-            if allow_any_member and user_id not in room.members:
-                raise HTTPException(403, "Join the room first.")
+            room = self._room_to_start_locked(code, user_id=user_id, allow_any_member=allow_any_member)
             taken = self._rooms_by_server_locked(now, exclude_code=code)
             if len(taken) >= len(statuses):
                 for index, other in taken.items():
@@ -706,14 +717,22 @@ class HaloRoomHub:
             room.touched_at = now
             return self._serialize_room(room, viewer_user_id=user_id)
 
+    def _room_to_end_locked(self, code: str, *, user_id: str) -> HaloRoom:
+        room = self._rooms.get(code)
+        if room is None:
+            raise HTTPException(404, "Halo room not found.")
+        if room.host_user_id != user_id:
+            raise HTTPException(403, "Only the room host can return the room to waiting.")
+        return room
+
+    def view_for_end(self, code: str, *, user_id: str) -> None:
+        with self._lock:
+            self._room_to_end_locked(code, user_id=user_id)
+
     def mark_waiting(self, code: str, *, user_id: str) -> dict[str, Any]:
         now = time.time()
         with self._lock:
-            room = self._rooms.get(code)
-            if room is None:
-                raise HTTPException(404, "Halo room not found.")
-            if room.host_user_id != user_id:
-                raise HTTPException(403, "Only the room host can return the room to waiting.")
+            room = self._room_to_end_locked(code, user_id=user_id)
             self._release_locked(room)
             room.server_invite = None
             room.touched_at = now
@@ -786,6 +805,34 @@ async def _start_on_server(
     except BaseException:
         hub.start_failed(code)
         raise
+
+
+async def _start_room(
+    request: Request,
+    hub: HaloRoomHub,
+    servers: list[DedicatedServerClient],
+    code: str,
+    *,
+    user_id: str,
+    statuses: list[dict[str, Any]],
+    rejoin: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Start the room's match, or wait for the start that is already under way: a server takes up to 18 s to wake,
+    and a second start in that time would restart the match under the first player."""
+    hub.view_for_start(code, user_id=user_id, allow_any_member=rejoin)
+    task = hub.starts.get(code)
+    if task is None:
+        cfg = hub.get_for_start(code, user_id=user_id, statuses=statuses, allow_any_member=rejoin)
+
+        async def start() -> dict[str, Any]:
+            started = await _start_on_server(request, hub, servers, code, dict(cfg))
+            hub.mark_started(code, user_id=user_id, invite=started["invite"], bump_seq=not rejoin)
+            return {**started, "map_name": cfg["map_name"]}
+
+        task = hub.starts[code] = asyncio.create_task(start())
+        task.add_done_callback(lambda _: hub.starts.pop(code, None))
+    started = await asyncio.shield(task)
+    return hub.view_for_start(code, user_id=user_id, allow_any_member=True), started
 
 
 def _store(request: Request) -> Store:
@@ -1002,9 +1049,7 @@ async def start_halo_match(
         raise HTTPException(404, "Halo room not found.")
     statuses = await run_in_threadpool(_statuses, servers)
     hub.sync_server_liveness(statuses)
-    cfg = hub.get_for_start(code, user_id=str(user.id), statuses=statuses)
-    started = await _start_on_server(request, hub, servers, code, cfg)
-    room = hub.mark_started(code, user_id=str(user.id), invite=started["invite"])
+    room, started = await _start_room(request, hub, servers, code, user_id=str(user.id), statuses=statuses)
     display_name = await run_in_threadpool(state.display_name, str(user.id))
     launch_url = _member_launch_url(
         request,
@@ -1012,7 +1057,7 @@ async def start_halo_match(
         display_name or "Spartan",
         started["invite"],
         lobby_code=code,
-        map_name=cfg["map_name"],
+        map_name=started["map_name"],
         couch_players=_couch_players(room, str(user.id)),
         phone_aim_help=room["settings"]["phone_aim_help"],
     )
@@ -1020,7 +1065,7 @@ async def start_halo_match(
         **room,
         "launch_url": launch_url,
         "needs_relaunch": False,
-        "server": {k: v for k, v in started.items() if k != "invite"},
+        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name")},
     }
 
 
@@ -1060,16 +1105,16 @@ async def join_halo_match(
             "needs_relaunch": False,
             "server": {k: v for k, v in srv.items() if k != "invite"},
         }
-    cfg = hub.get_for_start(code, user_id=str(user.id), statuses=statuses, allow_any_member=True)
-    started = await _start_on_server(request, hub, servers, code, cfg)
-    updated = hub.mark_started(code, user_id=str(user.id), invite=started["invite"], bump_seq=False)
+    updated, started = await _start_room(
+        request, hub, servers, code, user_id=str(user.id), statuses=statuses, rejoin=True
+    )
     launch_url = _member_launch_url(
         request,
         str(user.id),
         display_name or "Spartan",
         started["invite"],
         lobby_code=code,
-        map_name=cfg["map_name"],
+        map_name=started["map_name"],
         couch_players=_couch_players(updated, str(user.id)),
         phone_aim_help=updated["settings"]["phone_aim_help"],
     )
@@ -1077,12 +1122,12 @@ async def join_halo_match(
         **updated,
         "launch_url": launch_url,
         "needs_relaunch": False,
-        "server": {k: v for k, v in started.items() if k != "invite"},
+        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name")},
     }
 
 
 @router.post("/rooms/{code}/end")
-def end_halo_match(
+async def end_halo_match(
     code: str,
     user=Depends(current_user),
     hub: HaloRoomHub = Depends(halo_hub),
@@ -1090,10 +1135,13 @@ def end_halo_match(
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
+    hub.view_for_end(code, user_id=str(user.id))
+    if (starting := hub.starts.get(code)) is not None:
+        await asyncio.wait([starting])
     in_use = hub.server_to_end(code, user_id=str(user.id))
     if in_use is not None:
         try:
-            servers[in_use].end_match()
+            await run_in_threadpool(servers[in_use].end_match)
         except (httpx.HTTPError, RuntimeError, ValueError) as exc:
             log.warning("Halo match server %d did not end the match of %s: %s", in_use, code, exc)
     return hub.mark_waiting(code, user_id=str(user.id))
