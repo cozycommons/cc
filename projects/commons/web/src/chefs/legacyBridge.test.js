@@ -31,6 +31,16 @@ it('copies only Chefs and Sous Vide storage to the exact parent origin', async (
   expect(parent.postMessage.mock.lastCall[0].value).not.toHaveProperty('not-chefs');
 });
 
+it('does not transfer private roast data after the Commons account changes', async () => {
+  localStorage.setItem('chefs.roast.cooks', '[{"id":"cook-a"}]');
+  localStorage.setItem('chefs.roast', '{"ovenF":275}');
+  await send('storage', { userId: 'member-a' });
+  expect(parent.postMessage.mock.lastCall[0].value['chefs.roast.cooks']).toBe('[{"id":"cook-a"}]');
+  await send('storage', { userId: 'member-b' });
+  expect(parent.postMessage.mock.lastCall[0].value).not.toHaveProperty(['chefs.roast.cooks']);
+  expect(parent.postMessage.mock.lastCall[0].value['chefs.roast']).toBe('{"ovenF":275}');
+});
+
 it('refuses a saved-cook operation if Commons switched accounts', async () => {
   const fetch = vi.fn();
   vi.stubGlobal('fetch', fetch);

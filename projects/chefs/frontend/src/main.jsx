@@ -5,7 +5,7 @@ import { mountWithCanvas } from '@cozy/canvas/mount';
 import { registerPageAgent } from '@commons/components/ui/agent.js';
 import './index.css';
 import { restoreLegacyPreferences } from './legacy.js';
-import { restoreSignInLocation } from './identity.js';
+import { initializeIdentity, restoreSignInLocation } from './identity.js';
 
 const root = document.getElementById('root');
 void mountWithCanvas({
@@ -13,7 +13,8 @@ void mountWithCanvas({
   loadCanvas: () => import('./chefs.canvas.js'),
   async renderApp() {
     restoreSignInLocation();
-    await restoreLegacyPreferences();
+    const identity = await initializeIdentity();
+    await restoreLegacyPreferences(identity);
     const { default: ChefsRoutes } = await import('@commons/chefs/ChefsRoutes.jsx');
     const unregister = document.modelContext ? registerPageAgent({ allow: ({ confirm }) => !confirm || window.confirm(confirm) }) : () => {};
     if (import.meta.hot) import.meta.hot.dispose(unregister);

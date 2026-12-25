@@ -8,11 +8,14 @@ const equipment = new Set(['oven:still', 'oven:fan']);
 const idPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 async function legacyRequest(message) {
-  if (message.operation === 'storage') {
-    return Object.fromEntries(states.map((key) => [key, localStorage.getItem(key)]));
-  }
   const client = getClient();
   const { data } = await client.auth.getSession();
+  if (message.operation === 'storage') {
+    const owner = data.session && !data.session.user.is_anonymous ? data.session.user.id : null;
+    const matching = message.userId === owner;
+    return Object.fromEntries(states.filter((key) => matching || !key.startsWith('chefs.roast.'))
+      .map((key) => [key, localStorage.getItem(key)]));
+  }
   if (!data.session || data.session.user.is_anonymous) {
     if (message.operation === 'profile') return null;
     throw new Error('Sign in to keep your cooks.');

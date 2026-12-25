@@ -122,6 +122,8 @@ export default {
     if (path === '/api/chefs/health') return Response.json({ user: verified, role: verified ? role : 'public' }, { headers: noStore });
     if (path === cooks || (path.startsWith(cooks + '/') && userId(path.slice(cooks.length + 1)))) {
       if (!verified) return failure('Sign in to keep your cooks.', 401);
+      const expected = request.headers.get('X-Chefs-Account');
+      if (expected !== null && expected !== verified) return failure('Your account changed. Reload Cozy Chefs.', 409);
       return userObject(env.CHEFS, verified).fetch(request);
     }
     if (path.startsWith('/api/')) return failure('Not found.', 404);

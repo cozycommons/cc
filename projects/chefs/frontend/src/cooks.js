@@ -1,5 +1,5 @@
-import { legacy } from './legacy.js';
-import { legacySession } from './identity.js';
+import { legacy, scopedStorageKey } from './legacy.js';
+import { appsSession, legacySession } from './identity.js';
 
 export const COOKS_KEY = 'chefs.roast.cooks';
 export const COOKS_KEPT = 10; // per oven setting: backend OvenHistory.cooks and chefs.store.LATEST
@@ -8,10 +8,10 @@ export const ovenKey = (fan) => (fan ? 'fan' : 'still');
 export const equipmentOf = (fan) => `oven:${ovenKey(fan)}`;
 
 export function load(key, fallback = null) {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+  try { return JSON.parse(localStorage.getItem(scopedStorageKey(key))) ?? fallback; } catch { return fallback; }
 }
 export function save(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode: this visit only */ }
+  try { localStorage.setItem(scopedStorageKey(key), JSON.stringify(value)); } catch { /* private mode: this visit only */ }
 }
 
 const newId = () => crypto.randomUUID();
@@ -35,7 +35,7 @@ export function keepCook(cook) {
 async function request(path, { method = 'GET', body } = {}) {
   const response = await fetch(`/api/chefs${path}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
+    headers: { 'X-Chefs-Account': appsSession() ?? '', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (response.status === 204) return null;

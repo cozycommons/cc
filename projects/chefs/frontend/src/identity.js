@@ -4,7 +4,7 @@ import { returnHere } from '@commons/auth/googleSignIn.js';
 
 const signedOut = { status: 'signed-out', user: null, profile: null };
 let state = { ...signedOut, status: 'loading' };
-let started = false;
+let initialization;
 const listeners = new Set();
 const returnKey = 'chefs.auth.return';
 const current = () => state;
@@ -30,9 +30,14 @@ async function loadIdentity() {
   }
 }
 
+export async function initializeIdentity() {
+  initialization ??= loadIdentity();
+  await initialization;
+  return state;
+}
+
 function subscribe(listener) {
   listeners.add(listener);
-  if (!started) { started = true; void loadIdentity(); }
   return () => listeners.delete(listener);
 }
 
@@ -63,14 +68,15 @@ export async function signInToCommons() {
 }
 
 export const legacySession = () => state.legacy ? state.user.id : null;
+export const appsSession = () => state.legacy ? null : state.user?.id;
 
 export async function signOutOfCommons() {
   if (legacySession()) {
     await legacy('logout', { userId: legacySession() });
-    assign(signedOut);
+    location.reload();
     return;
   }
   const response = await fetch('/_commons/logout', { method: 'POST' });
   if (!response.ok) throw new Error('Could not sign out.');
-  assign(signedOut);
+  location.reload();
 }

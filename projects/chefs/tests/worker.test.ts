@@ -49,6 +49,16 @@ test('saved cooks are private, idempotent and deletable per oven', async () => {
   expect(await (await request(oven, first)).json()).toEqual([]);
 });
 
+test('an account switch cannot save a stale browser cook to the new account', async () => {
+  const response = await runtime.dispatchFetch(`https://chefs.test${endpoint}/${id}`, {
+    method: 'PUT',
+    headers: { 'X-Commons-App-User': second, 'X-Commons-App-Role': 'member', 'X-Chefs-Account': first },
+    body: JSON.stringify(cook),
+  });
+  expect(response.status).toBe(409);
+  expect(await (await request(oven, second)).json()).toEqual([]);
+});
+
 test('invalid cook writes leave SQLite unchanged', async () => {
   expect((await request(`${endpoint}/${id}`, second, 'PUT', { ...cook, readings: [[0, 301]] })).status).toBe(422);
   expect((await request(`${endpoint}/${id}`, second, 'PUT', { ...cook, id: first })).status).toBe(422);

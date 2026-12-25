@@ -1,7 +1,13 @@
 const commons = 'https://cozycommons.dev';
 const marker = 'chefs.legacy-imported';
-const keys = new Set(['chefs.roast', 'chefs.roast.cook', 'chefs.roast.cooks', 'chefs.roast.oven',
+const privateRoastKeys = new Set(['chefs.roast.cook', 'chefs.roast.cooks', 'chefs.roast.oven']);
+const keys = new Set(['chefs.roast', ...privateRoastKeys,
   'sousvide.steak', 'sousvide.cook', 'sousvide.log', 'sousvide.cooks', 'sousvide.calibration']);
+let storageOwner;
+
+export function scopedStorageKey(key) {
+  return storageOwner && privateRoastKeys.has(key) ? `${key}:${storageOwner}` : key;
+}
 let bridge;
 let id = 0;
 
@@ -46,14 +52,17 @@ export async function legacy(operation, args = {}) {
   });
 }
 
-export async function restoreLegacyPreferences() {
+export async function restoreLegacyPreferences(identity) {
+  storageOwner = identity.user ? `${identity.legacy ? 'commons' : 'apps'}:${identity.user.id}` : null;
   if (!canBridge()) return;
   try {
     if (localStorage.getItem(marker)) return;
-    const state = await legacy('storage');
+    const state = await legacy('storage', { userId: identity.legacy ? identity.user.id : null });
     for (const [key, value] of Object.entries(state)) {
-      if (keys.has(key) && typeof value === 'string' && value.length <= 1_000_000 && localStorage.getItem(key) === null) {
-        localStorage.setItem(key, value);
+      const target = scopedStorageKey(key);
+      if (privateRoastKeys.has(key) && identity.user && !identity.legacy) continue;
+      if (keys.has(key) && typeof value === 'string' && value.length <= 1_000_000 && localStorage.getItem(target) === null) {
+        localStorage.setItem(target, value);
       }
     }
     localStorage.setItem(marker, '1');
