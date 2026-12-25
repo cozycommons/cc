@@ -41,7 +41,7 @@ export function rankCarryOverSources(target, games) {
       const sameCode = Boolean(target.cartridge_code && other.cartridge_code && target.cartridge_code === other.cartridge_code);
       const similarity = nameSimilarity(target.name, other.name);
       const score = (sameCode ? 1 : 0) + (similarity >= 0.5 ? 2 * similarity : 0);
-      return {...other, likely: score > 0, _score: score};
+      return {...other, likely: similarity >= 0.5, _score: score};
     })
     .sort((left, right) => right._score - left._score
       || (Date.parse(right.saved_at || 0) - Date.parse(left.saved_at || 0))
@@ -74,7 +74,7 @@ export default function SaveCarryOver({game, games, request, onCopied, defaultOp
         json: {from_game_id: chosen.id},
       })).json();
       const message = reply.copied === false
-        ? `${game.name} already uses the current save from ${chosen.name}.`
+        ? `${game.name} now uses the same save as ${chosen.name}.`
         : `Copied the current save from ${chosen.name}. Your devices load it next.`;
       setOpen(false);
       setNotice(message);

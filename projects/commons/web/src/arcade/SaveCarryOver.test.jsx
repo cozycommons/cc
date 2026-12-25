@@ -41,19 +41,19 @@ describe('rankCarryOverSources', () => {
     expect(ranked.map(game => [game.id, game.likely])).toEqual([
       [3, true],
       [2, true],
-      [4, true],
+      [4, false],
       [1, false],
     ]);
   });
 
-  it('matches by cartridge code even when renamed, and by name when cartridge code is missing', () => {
+  it('lists the same cartridge code first without calling it an earlier version, since hacks of one game share it', () => {
     const renamed = makeGame(10, 'Totally New Title', {cartridge_code: 'HB99', saved_at: null});
     const byCode = rankCarryOverSources(renamed, [
       renamed,
       makeGame(1, 'Space Maze', {cartridge_code: 'SP01'}),
       makeGame(2, 'Original Title', {cartridge_code: 'HB99'}),
     ]);
-    expect(byCode.map(game => [game.id, game.likely])).toEqual([[2, true], [1, false]]);
+    expect(byCode.map(game => [game.id, game.likely])).toEqual([[2, false], [1, false]]);
 
     const fridgeTarget = makeGame(11, 'Homebrew Adventure 1.2', {saved_at: null});
     const byName = rankCarryOverSources(fridgeTarget, [
@@ -99,6 +99,6 @@ describe('SaveCarryOver', () => {
     render(<SaveCarryOver game={target} games={[target, old]} request={request} onCopied={onCopied} defaultOpen />);
     expect(screen.getByText(/Patch Quest v2's current save stays in its history/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
-    expect(await screen.findByText('Patch Quest v2 already uses the current save from Patch Quest v1.')).toBeTruthy();
+    expect(await screen.findByText('Patch Quest v2 now uses the same save as Patch Quest v1.')).toBeTruthy();
   });
 });
