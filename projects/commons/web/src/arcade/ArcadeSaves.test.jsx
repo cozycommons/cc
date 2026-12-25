@@ -55,6 +55,19 @@ function open() {
     }
     if (path === '/games/7/saves?before=1') return Response.json({saves: [save(0, {info: {blank: true}, created_at: '2026-12-01T18:00:00+00:00'})], more: false});
     if (path === '/games/7/saves' && method === 'GET') return Response.json({saves, more: true});
+    if (path === '/games' && method === 'POST') {
+      const {name} = JSON.parse(body);
+      const id = 20;
+      const platform = name.endsWith('.nds') ? 'Nintendo DS' : 'Game Boy Advance';
+      vault = {...vault, games: [...vault.games, {id, name: name.replace(/\.[^.]*$/, ''), platform, cartridge_code: 'HB01',
+        available: true, uploaded: true, saved_at: null, play_ms: 0, held: 0}]};
+      return Response.json({id}, {status: 201});
+    }
+    if (path.endsWith('/saves/carry-over') && method === 'POST') {
+      const targetId = Number(path.split('/')[2]);
+      vault = {...vault, games: vault.games.map(item => (item.id === targetId ? {...item, saved_at: '2026-12-24T18:00:00+00:00'} : item))};
+      return Response.json({id: 99, current: true, copied: true});
+    }
     return Response.json({ok: true, current: true});
   }));
   return render(<MemoryRouter initialEntries={['/arcade/saves']}><ArcadeSaves /></MemoryRouter>);
@@ -214,6 +227,40 @@ describe('Your saves', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Remove iPhone'}));
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/devices/d-1', undefined]));
     await waitFor(() => expect(screen.queryByText(/Not used yet/)).toBeNull());
+  });
+
+  it('suggests continuing from the likely earlier version right after adding a new game', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 8, name: 'Space Maze', platform: 'Game Boy Advance', cartridge_code: 'SP01', available: true, uploaded: true,
+        saved_at: '2026-12-23T18:00:00+00:00', play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['GBA'], 'Patch Quest v4.2.gba')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
+    expect(screen.getByText(/A save from an older version usually works, but check the hack's notes/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7}']));
+    expect(await screen.findByText('Copied the current save from Patch Quest v4.1. Your devices load it next.')).toBeTruthy();
+  });
+
+  it('offers carry-over on a game with no save and inside Show saves', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 9, name: 'Patch Quest v4.2', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: null, play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.2 from another game's save"}));
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
+    expect(screen.getByText(/Patch Quest v4.1's current save stays in its history/)).toBeTruthy();
   });
 
   it('says what went wrong and tries again', async () => {

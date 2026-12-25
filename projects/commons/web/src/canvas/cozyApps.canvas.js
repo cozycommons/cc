@@ -108,3 +108,26 @@ export const WorkoutCanvasProject = defineProject('workout', {
     }),
   ],
 });
+
+const chefsScreens = [
+  ['home', 'Cozy Chefs', '/'],
+  ['roast', 'Oven roast', '/chefs/roast'],
+  ['sousvide', 'Sous vide', '/chefs/sousvide'],
+  ['science', 'Science & Sources', '/chefs/science'],
+].map(([id, title, route]) => ({
+  id, screen: defineScreen(`chefs.${id}`, { title, route, states: { default: { fixture: 'chefs.guest' } } }),
+}));
+
+export const ChefsCanvasProject = defineProject('chefs', {
+  title: 'Chefs',
+  baseUrl: 'https://chefs.cozycommons.dev',
+  flows: [defineFlow('chefs.techniques', {
+    title: 'Cooking techniques',
+    steps: chefsScreens.map((step, index) => index ? step : {
+      ...step,
+      transitions: chefsScreens.slice(1).map(({ id, screen }, i) => ({
+        label: screen.title, to: id, kind: i ? 'branch' : 'main',
+      })),
+    }),
+  })],
+});
