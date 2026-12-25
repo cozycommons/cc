@@ -838,6 +838,11 @@ Best rounds come from `best_by_map`; a game joined late is saved but never count
 shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
 pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
 
+**Custom rules** (`zombies-options.mjs`) are six of the game's own settings, offered only for games played alone. The lobby
+passes them as `rules=`, and the page sets all six, on or off, before every map, because the game program can stay open
+between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
+`last_round` but without `round`, so it never becomes a best round.
+
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
 
