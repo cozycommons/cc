@@ -5,6 +5,7 @@ import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -325,7 +326,7 @@ def test_older_history_is_reachable(world, monkeypatch):
 @real_database
 def test_two_devices_pushing_at_once_keep_both_saves(world):
     with ThreadPoolExecutor(8) as pool:
-        replies = list(pool.map(lambda count: another_phone(world).push(world.rom, gen3(count)).status_code, range(1, 9)))
+        replies = list(pool.map(lambda count: world.phone.push(world.rom, gen3(count)).status_code, range(1, 9)))
     assert replies == [200] * 8
     assert world.phone.pull(world.rom) == gen3(8)
     assert len(world.http.get(f"/arcade/vault/games/{world.rom}/saves").json()["saves"]) == 8
@@ -350,6 +351,76 @@ def test_a_phone_that_missed_a_newer_save_is_held_until_it_loads_that_one(world,
     assert tablet.pull(rom) == two
     tablet.push(rom, later + b"!" if later == b"plain later" else gen3(11))
     assert phone.pull(rom) == (b"plain later!" if later == b"plain later" else gen3(11))
+
+
+@real_database
+def test_two_phones_pushing_at_once_leave_one_current_and_one_held(world):
+    phones = [world.phone, another_phone(world)]
+    world.phone.push(world.rom, b"start")
+    for phone in phones:
+        assert phone.pull(world.rom) == b"start"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda n: phones[n].push(world.rom, b"phone %d" % n), range(2)))
+    history = world.http.get(f"/arcade/vault/games/{world.rom}/saves").json()["saves"]
+    assert [(save["current"], save["held"]) for save in history] == [(False, True), (True, False), (False, False)]
+
+
+@real_database
+def test_a_phone_in_step_is_not_stuck_after_sending_an_old_save_again(world):
+    phone, rom = world.phone, world.rom
+    phone.push(rom, b"one")
+    phone.push(rom, b"two")
+    phone.push(rom, b"one")
+    assert phone.pull(rom) == b"two"
+    phone.push(rom, b"one")
+    phone.push(rom, b"three")
+    assert phone.pull(rom) == b"three"
+    phone.push(rom, gen3(5))
+    phone.push(rom, gen3(4, fill=9))
+    phone.push(rom, gen3(6, fill=9))
+    assert phone.pull(rom) == gen3(6, fill=9)
+
+
+@real_database
+def test_a_load_that_is_not_recorded_still_reaches_the_phone(world, monkeypatch):
+    phone, tablet, rom = world.phone, another_phone(world), world.rom
+    phone.push(rom, b"one")
+    call = save_vault.SaveVault._call
+
+    def flaky(self, name, values):
+        if name == "arcade_vault_device_has":
+            raise httpx.ConnectError("down")
+        return call(self, name, values)
+    with monkeypatch.context() as outage:
+        outage.setattr(save_vault.SaveVault, "_call", flaky)
+        assert tablet.pull(rom) == b"one"
+    tablet.push(rom, b"two")
+    assert phone.pull(rom) == b"one"
+
+
+@real_database
+def test_the_upgrade_keeps_a_lone_phone_going_and_guesses_nothing_for_two(world):
+    migration = (Path(__file__).parents[1] / "migrations/0122_dice_arcade_device_saves.sql").read_text()
+    start = migration.index("INSERT INTO public.arcade_vault_device_saves(")
+    backfill = migration[start:migration.index(";", start) + 1]
+    phone, rom = world.phone, world.rom
+
+    def upgrade():
+        world.sql("DELETE FROM public.arcade_vault_device_saves")
+        world.sql(backfill)
+        return world.sql("SELECT count(*) FROM public.arcade_vault_device_saves")
+    phone.push(rom, b"one")
+    assert upgrade() == "1"
+    phone.push(rom, b"two")
+    assert phone.pull(rom) == b"two"
+    world.http.post(f"/arcade/vault/games/{rom}/saves", content=b"from the page")
+    assert upgrade() == "0"
+    phone.pull(rom)
+    phone.push(rom, b"three")
+    another_phone(world)
+    assert upgrade() == "0"
+    phone.push(rom, b"four")
+    assert phone.pull(rom) == b"three"
 
 
 @real_database
@@ -385,8 +456,15 @@ def test_what_a_phone_has_is_only_kept_for_its_own_player(world):
     assert world.sql(count) == "1"
     device = world.sql(f"SELECT id FROM public.arcade_vault_tokens WHERE user_id = '{world.alice}'")
     world.sql("DELETE FROM public.arcade_vault_device_saves")
-    world.sql(f"SELECT public.arcade_vault_device_has('{world.bob}', '{device}', {world.rom}, {save})")
-    world.sql(f"SELECT public.arcade_vault_device_has('{world.alice}', '{device}', {world.rom}, {save + 99})")
+    world.who.id = world.bob
+    bob = another_phone(world)
+    theirs = bob.get("/roms").json()["items"][0]["id"]
+    other = bob.push(theirs, b"theirs").json()["id"]
+    world.sql("DELETE FROM public.arcade_vault_device_saves")
+    world.who.id = world.alice
+    for user, game, kept in [(world.bob, world.rom, save), (world.bob, theirs, other), (world.alice, theirs, other),
+                             (world.alice, theirs, save), (world.alice, world.rom, other)]:
+        world.sql(f"SELECT public.arcade_vault_device_has('{user}', '{device}', {game}, {kept}, true)")
     assert world.sql(count) == "0"
     assert world.phone.pull(world.rom) == b"mine" and world.sql(count) == "1"
     assert world.http.delete(f"/arcade/vault/devices/{device}").status_code == 200
@@ -574,7 +652,7 @@ def test_browsers_cannot_reach_the_tables_or_functions(world):
     for role in ("anon", "authenticated"):
         for statement in ("SELECT * FROM public.arcade_vault_tokens", "SELECT * FROM public.arcade_vault_games",
                           "SELECT * FROM public.arcade_vault_saves", "SELECT * FROM public.arcade_vault_device_saves",
-                          f"SELECT public.arcade_vault_device_has('{world.alice}', gen_random_uuid(), {world.rom}, 1)",
+                          f"SELECT public.arcade_vault_device_has('{world.alice}', gen_random_uuid(), {world.rom}, 1, true)",
                           f"SELECT public.arcade_vault_use('{world.alice}', {world.rom}, 1)"):
             with pytest.raises(subprocess.CalledProcessError):
                 world.sql(f"SET ROLE {role}; {statement};")
@@ -716,6 +794,7 @@ def test_concurrent_carry_over_requests_leave_one_copy_and_no_orphans(world, sto
     assert all(reply.status_code == 200 for reply in multi)
     history = http.get(f"/arcade/vault/games/{dst}/saves").json()["saves"]
     assert len(history) == 5 and history[-1]["current"] is False
+    assert sum(save["current"] for save in history) == 1
 
 
 @real_database

@@ -269,9 +269,14 @@ class SaveVault:
             self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
         return result
 
-    def device_has(self, user_id: str, device_id: str, save: dict) -> None:
-        self._call("arcade_vault_device_has", {
-            "p_user_id": user_id, "p_device_id": device_id, "p_game_id": save["game_id"], "p_save_id": save["id"]})
+    def device_loaded(self, user_id: str, device_id: str, save: dict) -> None:
+        """If this fails the phone still gets its save, and its next push may be held."""
+        try:
+            self._call("arcade_vault_device_has", {
+                "p_user_id": user_id, "p_device_id": device_id, "p_game_id": save["game_id"], "p_save_id": save["id"],
+                "p_synced": True})
+        except Exception:
+            logger.warning("arcade save vault did not record what a device loaded", exc_info=True)
 
     def read(self, user_id: str, save: dict) -> bytes:
         return gzip.decompress(self._bucket().download(self._key(user_id, save["blob"])))

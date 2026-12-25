@@ -2,11 +2,14 @@
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
 
--- `save_id` has no foreign key: a save that was dropped is still not the current one.
+-- `synced_save_id` is the last save this device had while it was the current one, and `sent_save_id` the last it sent. A device
+-- may replace either, so one that was held goes on when the player chooses its save. Neither has a foreign key: a save that
+-- was dropped is still not the current one.
 CREATE TABLE public.arcade_vault_device_saves (
  device_id uuid NOT NULL REFERENCES public.arcade_vault_tokens(id) ON DELETE CASCADE,
  game_id bigint NOT NULL REFERENCES public.arcade_vault_games(id) ON DELETE CASCADE,
- save_id bigint NOT NULL,
+ synced_save_id bigint,
+ sent_save_id bigint NOT NULL,
  PRIMARY KEY (device_id, game_id)
 );
 CREATE INDEX arcade_vault_device_saves_game ON public.arcade_vault_device_saves(game_id);
@@ -14,18 +17,27 @@ ALTER TABLE public.arcade_vault_device_saves ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.arcade_vault_device_saves FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE ON public.arcade_vault_device_saves TO service_role;
 
--- Does nothing unless the device, the game and the save all belong to this player.
-CREATE FUNCTION public.arcade_vault_device_has(p_user_id uuid, p_device_id uuid, p_game_id bigint, p_save_id bigint)
- RETURNS void LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
- INSERT INTO public.arcade_vault_device_saves(device_id, game_id, save_id)
- SELECT t.id, s.game_id, s.id FROM public.arcade_vault_tokens t JOIN public.arcade_vault_saves s ON s.user_id = t.user_id
- WHERE t.id = p_device_id AND t.user_id = p_user_id AND s.id = p_save_id AND s.game_id = p_game_id AND s.kind = 'save'
- ON CONFLICT (device_id, game_id) DO UPDATE SET save_id = EXCLUDED.save_id;
-$$;
-REVOKE ALL ON FUNCTION public.arcade_vault_device_has(uuid, uuid, bigint, bigint) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.arcade_vault_device_has(uuid, uuid, bigint, bigint) TO service_role;
+-- A player with one phone keeps syncing without a hold, because only that phone can have sent the current save.
+INSERT INTO public.arcade_vault_device_saves(device_id, game_id, synced_save_id, sent_save_id)
+SELECT t.id, g.id, s.id, s.id FROM public.arcade_vault_games g
+ JOIN public.arcade_vault_saves s ON s.id = g.head_save_id AND s.source = 'device'
+ JOIN public.arcade_vault_tokens t ON t.user_id = g.user_id AND t.created_at <= s.created_at
+WHERE (SELECT count(*) FROM public.arcade_vault_tokens o WHERE o.user_id = g.user_id) = 1;
 
--- Same as 0119, and a push with `device_id` is held when the save that device last sent or loaded is not the current one.
+-- Does nothing unless the device, the game and the save all belong to this player.
+CREATE FUNCTION public.arcade_vault_device_has(p_user_id uuid, p_device_id uuid, p_game_id bigint, p_save_id bigint,
+ p_synced boolean) RETURNS void LANGUAGE sql SECURITY INVOKER SET search_path = '' AS $$
+ INSERT INTO public.arcade_vault_device_saves AS d (device_id, game_id, synced_save_id, sent_save_id)
+ SELECT t.id, s.game_id, CASE WHEN p_synced THEN s.id END, s.id
+ FROM public.arcade_vault_tokens t JOIN public.arcade_vault_saves s ON s.user_id = t.user_id
+ WHERE t.id = p_device_id AND t.user_id = p_user_id AND s.id = p_save_id AND s.game_id = p_game_id AND s.kind = 'save'
+ ON CONFLICT (device_id, game_id) DO UPDATE SET
+  synced_save_id = coalesce(EXCLUDED.synced_save_id, d.synced_save_id), sent_save_id = EXCLUDED.sent_save_id;
+$$;
+REVOKE ALL ON FUNCTION public.arcade_vault_device_has(uuid, uuid, bigint, bigint, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.arcade_vault_device_has(uuid, uuid, bigint, bigint, boolean) TO service_role;
+
+-- Same as 0119, and a push with `device_id` is held when the current save is neither of the two that device may replace.
 -- For a device that never sent or loaded one, a Generation 3 counter still decides, and without a counter the push is held.
 CREATE OR REPLACE FUNCTION public.arcade_vault_push(p_user_id uuid, p_game_id bigint, p_save jsonb, p_daily_limit integer,
  p_total_bytes bigint, p_max_states integer) RETURNS jsonb
@@ -43,7 +55,7 @@ DECLARE
  based_on bigint := (p_save ->> 'based_on')::bigint;
  chosen boolean := coalesce((p_save ->> 'chosen')::boolean, false);
  device uuid := (p_save ->> 'device_id')::uuid;
- device_has bigint;
+ device_has public.arcade_vault_device_saves;
  autosave public.arcade_vault_saves;
  known boolean;
  moves boolean;
@@ -58,8 +70,9 @@ BEGIN
    AND (sent.save_count IS NULL OR (sent.trainer_id = head.trainer_id AND sent.save_count <= head.save_count))));
   IF based_on <> game.head_save_id THEN hold := true; END IF;
   IF device IS NOT NULL AND head.id IS NOT NULL THEN
-   SELECT d.save_id INTO device_has FROM public.arcade_vault_device_saves d WHERE d.device_id = device AND d.game_id = game.id;
-   hold := hold OR coalesce(device_has <> head.id, head.save_count IS NULL);
+   SELECT * INTO device_has FROM public.arcade_vault_device_saves d WHERE d.device_id = device AND d.game_id = game.id;
+   hold := hold OR CASE WHEN device_has.device_id IS NULL THEN head.save_count IS NULL
+    ELSE head.id IS DISTINCT FROM device_has.synced_save_id AND head.id <> device_has.sent_save_id END;
   END IF;
   SELECT * INTO kept FROM public.arcade_vault_saves s
    WHERE s.game_id = game.id AND s.kind = 'save' AND s.content_sha256 = sent.content_sha256;
@@ -108,7 +121,8 @@ BEGIN
    WHERE g.id = game.id RETURNING * INTO game;
   END IF;
   IF sent.kind = 'save' AND device IS NOT NULL THEN
-   PERFORM public.arcade_vault_device_has(p_user_id, device, game.id, kept.id);
+   PERFORM public.arcade_vault_device_has(p_user_id, device, game.id, kept.id,
+    kept.id IS NOT DISTINCT FROM game.head_save_id);
   END IF;
   RETURN jsonb_build_object('save', to_jsonb(kept), 'stored', false, 'current', kept.id IS NOT DISTINCT FROM game.head_save_id,
                             'head_at', game.head_at, 'dropped_blobs', dropped);
@@ -149,7 +163,8 @@ BEGIN
   WHERE g.id = game.id RETURNING * INTO game;
  END IF;
  IF sent.kind = 'save' AND device IS NOT NULL THEN
-  PERFORM public.arcade_vault_device_has(p_user_id, device, game.id, kept.id);
+  PERFORM public.arcade_vault_device_has(p_user_id, device, game.id, kept.id,
+    kept.id IS NOT DISTINCT FROM game.head_save_id);
  END IF;
  IF autosave.id IS NOT NULL THEN
   DELETE FROM public.arcade_vault_saves s WHERE s.id = autosave.id;
@@ -159,18 +174,20 @@ BEGIN
                            'head_at', game.head_at, 'dropped_blobs', dropped);
 END $$;
 
-ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0120_readiness;
+ALTER FUNCTION public.arcade_readiness() RENAME TO arcade_0121_readiness;
 CREATE FUNCTION public.arcade_readiness() RETURNS boolean
  LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
 BEGIN
- PERFORM public.arcade_0120_readiness();
- IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=121)
-  OR NOT pg_catalog.has_table_privilege('service_role','public.arcade_vault_device_saves','SELECT,INSERT,UPDATE')
-  OR pg_catalog.has_table_privilege('anon','public.arcade_vault_device_saves','SELECT')
-  OR pg_catalog.has_table_privilege('authenticated','public.arcade_vault_device_saves','SELECT')
-  OR NOT pg_catalog.has_function_privilege('service_role','public.arcade_vault_device_has(uuid,uuid,bigint,bigint)','EXECUTE')
-  OR pg_catalog.has_function_privilege('anon','public.arcade_vault_device_has(uuid,uuid,bigint,bigint)','EXECUTE')
-  OR pg_catalog.has_function_privilege('authenticated','public.arcade_vault_device_has(uuid,uuid,bigint,bigint)','EXECUTE') THEN
+ PERFORM public.arcade_0121_readiness();
+ IF NOT EXISTS(SELECT FROM public.dice_schema_migrations WHERE version=122)
+  OR NOT pg_catalog.has_table_privilege('service_role','public.arcade_vault_device_saves','SELECT')
+  OR NOT pg_catalog.has_table_privilege('service_role','public.arcade_vault_device_saves','INSERT')
+  OR NOT pg_catalog.has_table_privilege('service_role','public.arcade_vault_device_saves','UPDATE')
+  OR pg_catalog.has_table_privilege('anon','public.arcade_vault_device_saves','SELECT,INSERT,UPDATE,DELETE')
+  OR pg_catalog.has_table_privilege('authenticated','public.arcade_vault_device_saves','SELECT,INSERT,UPDATE,DELETE')
+  OR NOT pg_catalog.has_function_privilege('service_role','public.arcade_vault_device_has(uuid,uuid,bigint,bigint,boolean)','EXECUTE')
+  OR pg_catalog.has_function_privilege('anon','public.arcade_vault_device_has(uuid,uuid,bigint,bigint,boolean)','EXECUTE')
+  OR pg_catalog.has_function_privilege('authenticated','public.arcade_vault_device_has(uuid,uuid,bigint,bigint,boolean)','EXECUTE') THEN
   RAISE EXCEPTION 'Arcade device save schema contract changed';
  END IF;
  RETURN true;

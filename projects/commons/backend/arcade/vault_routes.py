@@ -380,7 +380,7 @@ async def vault_upload(game_id: int, request: Request, user=Depends(current_user
 class CarryOver(BaseModel):
     model_config = ConfigDict(extra="forbid")
     from_game_id: int = Field(gt=0, le=MAX_ID)
-    # The save the player was shown as current, or 0. Pages from before 0121 leave it out.
+    # The save the player was shown as current, or 0. Pages from before 0122 leave it out.
     current_save_id: int | None = Field(None, ge=0, le=MAX_ID)
 
 
@@ -648,7 +648,7 @@ def saved_file(request: Request, user_id: str, save_id: int, kind: str) -> Respo
     row = answer(state.save, user_id, checked(save_id), kind)
     data = state.read(user_id, row)
     if kind == "save":
-        state.device_has(user_id, request.state.vault_device, row)
+        state.device_loaded(user_id, request.state.vault_device, row)
     return attachment(data, row["file_name"])
 
 
