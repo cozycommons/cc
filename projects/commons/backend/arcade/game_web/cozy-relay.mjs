@@ -184,6 +184,7 @@ export function createArcadeRelay({
 
       helloResolved = true;
       wt = instance;
+      pending = null;
       wtCtrlWriter = writer;
       wtDgramWriter = instance.datagrams?.writable?.getWriter?.() || null;
       activeTransport = 'wt';
@@ -202,7 +203,10 @@ export function createArcadeRelay({
               buf = buf.slice(nl + 1);
               if (line) {
                 try {
-                  safeControl(JSON.parse(line));
+                  const msg = JSON.parse(line);
+                  // The relay's last line has the code that Chrome often loses with the session.
+                  if ((msg.t ?? msg.type) === 'closed' && Number.isInteger(msg.code)) close(msg.code, msg.reason || '');
+                  else safeControl(msg);
                 } catch {
                   // ignore malformed server frame
                 }

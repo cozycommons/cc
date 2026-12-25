@@ -255,6 +255,18 @@ it('gives the code the relay closed a WebTransport session with, though the cont
   await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith({ code: 1000, reason: 'wt_control_closed' }));
 });
 
+it("takes the code from the relay's last control line and hangs up", async () => {
+  const { MockWebTransport, instances } = makeMockWebTransportClass({
+    behindHello: '{"t":"closed","reason":"kicked"}\n{"t":"closed","code":4403,"reason":"kicked"}\n',
+  });
+  const onControl = vi.fn();
+  const onClose = vi.fn();
+  await wtRelay({ onControl, onClose, WebTransportImpl: MockWebTransport }).connect();
+  expect(onClose.mock.calls).toEqual([[{ code: 4403, reason: 'kicked' }]]);
+  expect(instances[0].closedCalls).toBe(1);
+  expect(onControl.mock.calls.map(([m]) => m)).toEqual([expect.objectContaining({ t: 'hello' }), { t: 'closed', reason: 'kicked' }]);
+});
+
 it('reads what arrives in one piece with the hello', async () => {
   const { MockWebTransport } = makeMockWebTransportClass({ behindHello: '{"t":"joined","peer_id":1}\n' });
   const onControl = vi.fn();
