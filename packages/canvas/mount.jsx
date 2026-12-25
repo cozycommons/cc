@@ -9,10 +9,9 @@ import { createRoot } from 'react-dom/client';
  * - In normal production traffic: calls renderApp() immediately with zero canvas overhead.
  */
 export async function mountWithCanvas({ root, renderApp, loadCanvas }) {
-  const canvasAllowed = import.meta.env.DEV || import.meta.env.VITE_CANVAS_MODE === 'true';
-
-  if (canvasAllowed && typeof window !== 'undefined') {
-    if (window.location.pathname === '/__canvas') {
+  if (typeof window !== 'undefined') {
+    const isCanvasRoute = window.location.pathname === '/__canvas' || window.location.pathname === '/canvas';
+    if (isCanvasRoute) {
       const [{ default: CanvasHost }, mod] = await Promise.all([
         import('./CanvasHost.jsx'),
         loadCanvas(),

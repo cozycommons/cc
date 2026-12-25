@@ -11,6 +11,7 @@ const NO_ACCOUNT_CONTROL = {
   '/arcade/lobbies': 'redirect',
   '/oauth/consent': 'approval prompt for one application',
   '/design/dice': 'design system sample',
+  '/canvas': 'central screen canvas',
   '/__canvas': 'dev/canvas screen preview host',
   '/vital': 'redirect',
   '/sousvide': 'redirect',
