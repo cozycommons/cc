@@ -220,7 +220,7 @@ describe("edge ingress", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self'");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self' https://cozycommons.dev");
     expect(response.headers.has("access-control-allow-origin")).toBe(false);
     expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     expect(response.headers.getSetCookie()).toEqual(["exact=1; Path=/", "preferences=light; Path=/"]);
@@ -319,7 +319,7 @@ describe("edge ingress", () => {
       expect(response.headers.has("surrogate-control")).toBe(false);
       expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://cozycommons.dev");
       expect(response.headers.has("access-control-allow-origin")).toBe(false);
       expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     },

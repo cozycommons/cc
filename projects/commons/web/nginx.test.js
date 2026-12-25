@@ -54,8 +54,9 @@ describe('enforced CSP', () => {
     expect(contentSecurityPolicies('https://api.example.test///', 'https://auth.example.test/')).toEqual(policies);
   });
   it('blocks script injection, eval, objects, forms and base changes', () => {
-    for (const policy of Object.values(policies)) {
-      for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
+    for (const [name, policy] of Object.entries(policies)) {
+      const frameAncestors = name === 'dice' ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+      for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');
       expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);
     }

@@ -8,8 +8,7 @@ import { installChunkRecovery } from './chunkRecovery.js'
 installChunkRecovery()
 
 async function boot() {
-  const canvasAllowed = import.meta.env.DEV || import.meta.env.VITE_CANVAS_MODE === 'true'
-  if (canvasAllowed && window.location.search.includes('__canvas_fixture=')) {
+  if (window.location.search.includes('__canvas_fixture=')) {
     const [{ initCanvasFrameRuntime }] = await Promise.all([
       import('@cozy/canvas/runtime.js'),
       import('./dice/dice.canvas.js'),

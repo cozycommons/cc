@@ -81,6 +81,7 @@ export interface Flow extends FlowConfig {
 export interface ProjectConfig {
   title?: string;
   description?: string;
+  baseUrl?: string;
   flows: Flow[];
   screens?: Screen[];
 }
