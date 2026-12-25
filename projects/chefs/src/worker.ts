@@ -87,35 +87,12 @@ export class ChefsDO extends sqliteObject<Env>({ schema: `
   }
 }
 
-const publicCompute = new Map([
-  ['/api/chefs/sousvide/plan', { path: '/sousvide/plan', method: 'GET' }],
-  ['/api/chefs/sousvide/calibrate', { path: '/sousvide/calibrate', method: 'POST' }],
-  ['/api/chefs/sousvide/tune', { path: '/sousvide/tune', method: 'POST' }],
-  ['/api/chefs/sousvide/alarm.ics', { path: '/sousvide/alarm.ics', method: 'GET' }],
-]);
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === '/health') return Response.json({ ok: true, app: 'chefs' }, { headers: noStore });
     if (path.startsWith('/_admin/')) return failure('Not found.', 404);
-    const compute = publicCompute.get(path);
-    if (compute) {
-      if (request.method !== compute.method) return failure('Method not allowed.', 405);
-      const target = new URL(compute.path, 'https://api.cozycommons.dev');
-      target.search = url.search;
-      try {
-        return await fetch(target, {
-          method: compute.method,
-          body: compute.method === 'POST' ? request.body : undefined,
-          headers: compute.method === 'POST' ? { 'Content-Type': 'application/json' } : {},
-          redirect: 'error',
-        });
-      } catch {
-        return failure('The sous vide planner is unavailable. Try again.', 503);
-      }
-    }
     const user = userId(request.headers.get('X-Commons-App-User'));
     const role = request.headers.get('X-Commons-App-Role');
     const verified = user && (role === 'owner' || role === 'contributor' || role === 'member') ? user : null;

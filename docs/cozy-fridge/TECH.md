@@ -319,12 +319,13 @@ holds plaintext.
 | `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
 | `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
+| `GET /fridge/library/{library_id}/sidecar?path=` | browser | | `path`, `text` for UTF-8 `vod.json`/`.vtt` (up to 256 KiB) or `screening.json`/`catalog.json` (up to 2 MiB); emits `ETag` (member sha256) with `If-None-Match` -> `304`, `Cache-Control: private, no-cache`, `Vary: Authorization, Accept-Encoding`, and gzip compression when `Accept-Encoding: gzip` is sent; returns 503 `thawing` immediately while cold |
 | `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
 | `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`); reserves and queues thaws without opening |
 | `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
 | `POST /fridge/cache/{item_id}/pin`, `/unpin` | browser | | `pinned` |
 | `DELETE /fridge/cache/{item_id}` | browser | | 204 |
-| `GET /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes; see serving rules |
+| `GET`, `HEAD /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes (or headers only on `HEAD`); see serving rules |
 | `PUT /fridge/node/cache/{item_id}` | lease holder of the item's thaw task | raw bytes, `Content-Range: bytes a-b/total` | `bytes_ready`, `state` |
 | `GET /fridge/settings`, `PUT /fridge/settings` | browser | `auto_approve_tailnet` (bool, default true), `cache_ttl_hours` (1..720, default 168) | the settings |
 
@@ -363,14 +364,32 @@ Rules:
   returns the item to `cold` and answers 409 `replica_mismatch`. The node then
   completes or fails the task.
 - **Serving.** A ticket is an HMAC (`FRIDGE_TICKET_SECRET`) over owner,
-  `library_id` and expiry, valid 12 hours, URL-safe base64. `GET /fridge/c/...`
-  answers `hot` members with `Range` support (206) and `ETag` = member sha256.
+  `library_id` and expiry, valid 12 hours, URL-safe base64. `GET` and `HEAD`
+  on `/fridge/c/...` answer `hot` members with `Range` support (206) and
+  `ETag` = member sha256; `HEAD` returns all normal headers with an empty body
+  and does not record `bytes_served`. Non-range requests with a matching
+  `If-None-Match` return `304 Not Modified` without opening the cached file.
   For a `filling` member it streams the ready bytes and waits for more, up to
   30 seconds without progress; a `Range` start beyond `bytes_ready` waits the
   same way. A `cold` member requested through a ticket is reserved and queued
   as if warmed, and the request waits the same way. When the wait ends it is
-  503 `thawing` with `Retry-After: 5`. Every answer has `Cache-Control: private,
-  no-store`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+  503 `thawing` with `Retry-After: 5`. Passing `?download=1` forces
+  `Content-Disposition: attachment` with the UTF-8 encoded filename on both
+  origins while preserving `Range` and `ETag` behavior. Owned `200 OK`
+  `image/*` responses (without `?download=1`) send
+  `Cache-Control: private, max-age=3600`; all other content responses, shared
+  libraries, and error responses (`403`/`404`/`410`/`416`/`503`) keep
+  `Cache-Control: private, no-store`. Every answer has
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **Sidecar metadata.** `GET /fridge/library/{library_id}/sidecar?path=`
+  checks authorization, member presence, and the size limit before testing
+  `If-None-Match` against `ETag: "<sha256>"` so conditional hits return
+  `304 Not Modified` with zero cache opens or disk reads. Owned sidecar text
+  uses a bounded in-memory cache (15s TTL, 64 entries) invalidated on eviction
+  and unpublish. `GET /fridge/library/{library_id}/sidecar` and
+  `GET /fridge/library/{library_id}/members` are gzip-compressed when
+  `Accept-Encoding: gzip` is sent; `/fridge/c/...` binary streams are never
+  compressed.
 - **Content origin.** With `FRIDGE_CONTENT_ORIGIN` set, `/fridge/c/` answers
   only on that host, without cookies or bearer tokens in either direction (the
   same guard as `ARCADE_PLAYER_ORIGIN`), and every other route is absent there.
