@@ -606,3 +606,116 @@ export function runSandboxVoice(sim, rawCommand) {
 
   return { nextSim, reply, sttMs, intentMs, totalMs };
 }
+
+export function toggleSandboxDevice(sim, entityId) {
+  const dev = sim.devices.find((d) => d.entity_id === entityId);
+  if (!dev) return sim;
+  const ts = new Date(sim.clockMs).toISOString();
+  const next = {
+    ...sim,
+    devices: sim.devices.map((d) => ({ ...d, attributes: { ...d.attributes } })),
+    events: [...sim.events],
+    history: [...sim.history],
+  };
+
+  if (dev.category === 'light' || dev.category === 'plug') {
+    const turnOn = dev.state !== 'on';
+    const kelvin = circadianKelvin(new Date(next.clockMs).getUTCHours());
+    next.devices = updateDevice(next.devices, entityId, {
+      state: turnOn ? 'on' : 'off',
+      attributes: dev.category === 'light'
+        ? { brightness: turnOn ? 85 : 0, kelvin }
+        : { watts: turnOn ? 18 : 0 },
+    });
+    next.events = pushEvent(next.events, ts, `${dev.name} ${turnOn ? 'ON' : 'OFF'}`, 'Toggled from 3D apartment view', 'info');
+    return next;
+  }
+
+  if (dev.category === 'window') {
+    if (entityId === 'binary_sensor.living_window') {
+      return applySandboxAction(next, 'toggle_window');
+    }
+    const open = dev.state !== 'open';
+    if (entityId === 'binary_sensor.bedroom_window') {
+      next.bedroomWindowOpen = open;
+    }
+    next.devices = updateDevice(next.devices, entityId, {
+      state: open ? 'open' : 'closed',
+      attributes: { open_minutes: open ? 2 : 0 },
+    });
+    next.events = pushEvent(
+      next.events,
+      ts,
+      `${dev.name} ${open ? 'opened' : 'closed'}`,
+      open ? 'Contact sensor triggered' : 'Contact closed',
+      open ? 'warning' : 'info',
+    );
+    return stepPhysics(next, 15);
+  }
+
+  if (dev.category === 'leak') {
+    if (entityId === 'binary_sensor.kitchen_sink_leak') {
+      return applySandboxAction(next, 'toggle_leak');
+    }
+    const wet = dev.state !== 'wet';
+    next.devices = updateDevice(next.devices, entityId, { state: wet ? 'wet' : 'dry' });
+    next.leakActive = next.devices.some((d) => d.category === 'leak' && d.state === 'wet');
+    next.events = pushEvent(
+      next.events,
+      ts,
+      wet ? `LEAK: ${dev.name} wet` : `${dev.name} dry`,
+      wet ? 'Instant alert pushed and Sonos chime played' : 'Sensor cleared',
+      wet ? 'critical' : 'info',
+    );
+    return next;
+  }
+
+  if (dev.category === 'vacuum') {
+    const start = dev.state !== 'cleaning';
+    next.vacuumState = start ? 'cleaning' : 'docked';
+    next.devices = updateDevice(next.devices, entityId, {
+      state: next.vacuumState,
+      attributes: { battery: start ? 84 : 100 },
+    });
+    next.events = pushEvent(
+      next.events,
+      ts,
+      start ? 'Robot Vacuum cleaning' : 'Robot Vacuum returning to dock',
+      start ? 'Dispatching 1-bed floor run' : 'Charging at entry dock',
+      'info',
+    );
+    return next;
+  }
+
+  if (dev.category === 'media') {
+    const playing = dev.state !== 'playing';
+    next.devices = updateDevice(next.devices, entityId, {
+      state: playing ? 'playing' : 'idle',
+      attributes: { volume: playing ? 42 : 30 },
+    });
+    next.events = pushEvent(next.events, ts, `Sonos ${playing ? 'playing' : 'paused'}`, 'Living room audio', 'info');
+    return next;
+  }
+
+  return next;
+}
+
+export function stepSandboxPtac(sim, entityId, deltaF) {
+  const ts = new Date(sim.clockMs).toISOString();
+  const isBed = entityId === 'climate.bedroom_ptac';
+  const nextTarget = clamp((isBed ? sim.bedroomTargetF : sim.livingTargetF) + deltaF, 55, 78);
+  const next = {
+    ...sim,
+    livingTargetF: isBed ? sim.livingTargetF : nextTarget,
+    bedroomTargetF: isBed ? nextTarget : sim.bedroomTargetF,
+    events: pushEvent(
+      sim.events,
+      ts,
+      `${isBed ? 'Bedroom' : 'Living'} PTAC set to ${nextTarget}°F`,
+      'Updated target temperature',
+      'info',
+    ),
+  };
+  return stepPhysics(next, 15);
+}
+

@@ -58,19 +58,127 @@ function roomThermalClass(roomStat, layer) {
   return 'is-room-mild';
 }
 
-function pinGlyph(device) {
-  switch (device.category) {
-    case 'light': return 'L';
-    case 'plug': return 'P';
-    case 'climate': return 'T';
-    case 'leak': return 'W';
-    case 'air_quality': return 'A';
-    case 'vacuum': return 'V';
-    case 'window': return 'D';
-    case 'presence': return 'M';
-    case 'media': return 'S';
-    default: return 'I';
+function DeviceVectorIcon({ category }) {
+  // Crisp minimalist architectural icon strokes inside 2.2-unit pin badge (replaces raw letters)
+  const common = {
+    fill: 'none',
+    stroke: 'var(--primary-foreground)',
+    strokeWidth: 0.34,
+    strokeLinecap: 'round',
+    strokeLinejoin: 'round',
+  };
+  switch (category) {
+    case 'light':
+      return (
+        <g {...common}>
+          <circle cx={0} cy={-0.35} r={0.72} />
+          <path d="M -0.4 0.65 L 0.4 0.65 M -0.25 1.0 L 0.25 1.0" />
+        </g>
+      );
+    case 'plug':
+      return (
+        <g {...common}>
+          <path d="M -0.45 -0.95 L -0.45 -0.35 M 0.45 -0.95 L 0.45 -0.35" />
+          <path d="M -0.75 -0.35 L 0.75 -0.35 L 0.55 0.45 Q 0 0.9 -0.55 0.45 Z" />
+          <path d="M 0 0.7 L 0 1.1" />
+        </g>
+      );
+    case 'climate':
+      return (
+        <g {...common}>
+          <path d="M 0 -0.95 L 0 0.45" />
+          <circle cx={0} cy={0.65} r={0.42} fill="var(--primary-foreground)" stroke="none" />
+          <path d="M 0.45 -0.55 L 0.85 -0.55 M 0.45 -0.1 L 0.85 -0.1" />
+        </g>
+      );
+    case 'leak':
+      return (
+        <path
+          {...common}
+          d="M 0 -1.0 C 0.55 -0.25 0.75 0.25 0.75 0.52 A 0.75 0.75 0 1 1 -0.75 0.52 C -0.75 0.25 -0.55 -0.25 0 -1.0 Z"
+        />
+      );
+    case 'air_quality':
+      return (
+        <g {...common}>
+          <path d="M -0.95 -0.4 L 0.45 -0.4 Q 0.9 -0.4 0.9 -0.8" />
+          <path d="M -0.95 0.1 L 0.8 0.1" />
+          <path d="M -0.95 0.6 L 0.35 0.6 Q 0.75 0.6 0.75 0.95" />
+        </g>
+      );
+    case 'vacuum':
+      return (
+        <g {...common}>
+          <circle cx={0} cy={0} r={0.95} />
+          <circle cx={0} cy={-0.15} r={0.28} />
+          <path d="M -0.45 0.55 L 0.45 0.55" />
+        </g>
+      );
+    case 'window':
+      return (
+        <g {...common}>
+          <rect x={-0.85} y={-0.85} width={1.7} height={1.7} rx={0.15} />
+          <path d="M 0 -0.85 L 0 0.85 M -0.85 0 L 0.85 0" />
+        </g>
+      );
+    case 'presence':
+      return (
+        <g {...common}>
+          <circle cx={0} cy={0.3} r={0.26} fill="var(--primary-foreground)" stroke="none" />
+          <path d="M -0.55 -0.1 A 0.72 0.72 0 0 1 0.55 -0.1" />
+          <path d="M -0.9 -0.5 A 1.18 1.18 0 0 1 0.9 -0.5" />
+        </g>
+      );
+    case 'media':
+      return (
+        <g {...common}>
+          <rect x={-0.62} y={-0.95} width={1.24} height={1.9} rx={0.35} />
+          <circle cx={0} cy={0.3} r={0.32} />
+          <circle cx={0} cy={-0.45} r={0.12} fill="var(--primary-foreground)" stroke="none" />
+        </g>
+      );
+    default:
+      return <circle cx={0} cy={0} r={0.45} fill="var(--primary-foreground)" />;
   }
+}
+
+function RoomFurnitureSketch({ room, rx, ry, rw, rh }) {
+  const id = String(room.id || '').toLowerCase();
+  const stroke = 'var(--border)';
+  if (id.includes('living')) {
+    return (
+      <g opacity={0.55} fill="none" stroke={stroke} strokeWidth={0.32} pointerEvents="none">
+        {/* Desk */}
+        <rect x={rx + 2.2} y={ry + rh * 0.28} width={4.2} height={9} rx={0.4} />
+        {/* Sofa */}
+        <rect x={rx + rw * 0.44} y={ry + rh * 0.32} width={rw * 0.34} height={5.2} rx={0.7} />
+        {/* Coffee table */}
+        <rect x={rx + rw * 0.49} y={ry + rh * 0.54} width={rw * 0.22} height={3.2} rx={0.4} />
+        {/* Media console */}
+        <rect x={rx + rw * 0.34} y={ry + rh - 4.2} width={rw * 0.36} height={2.2} rx={0.3} />
+      </g>
+    );
+  }
+  if (id.includes('bed')) {
+    return (
+      <g opacity={0.55} fill="none" stroke={stroke} strokeWidth={0.32} pointerEvents="none">
+        {/* Bed */}
+        <rect x={rx + rw - 14.5} y={ry + rh * 0.3} width={12.5} height={11.5} rx={0.6} />
+        <line x1={rx + rw - 5.2} y1={ry + rh * 0.3} x2={rx + rw - 5.2} y2={ry + rh * 0.3 + 11.5} />
+        {/* Dresser */}
+        <rect x={rx + 1.8} y={ry + rh * 0.36} width={2.8} height={8.5} rx={0.3} />
+      </g>
+    );
+  }
+  if (id.includes('kitchen')) {
+    return (
+      <g opacity={0.55} fill="none" stroke={stroke} strokeWidth={0.32} pointerEvents="none">
+        <path d={`M ${rx + 1.2} ${ry + 4.8} V ${ry + rh - 1.2} H ${rx + rw - 1.6}`} />
+        <rect x={rx + 1.2} y={ry + 4.8} width={3.6} height={rh - 6} />
+      </g>
+    );
+  }
+  return null;
 }
 
 function clamp(v, lo, hi) {
@@ -148,14 +256,12 @@ export default function FloorPlanOverlay({
         onPointerUp={handlePointerUp}
         onPointerLeave={handlePointerUp}
       >
-        {editing && (
-          <defs>
-            <pattern id="sh-edit-grid" width="5" height="5" patternUnits="userSpaceOnUse">
-              <path d="M 5 0 L 0 0 0 5" fill="none" stroke="var(--border)" strokeWidth="0.22" />
-            </pattern>
-          </defs>
-        )}
-        {editing && <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#sh-edit-grid)" />}
+        <defs>
+          <pattern id="sh-arch-grid" width="4" height="4" patternUnits="userSpaceOnUse">
+            <path d="M 4 0 L 0 0 0 4" fill="none" stroke="var(--border)" strokeWidth="0.16" opacity={editing ? 0.75 : 0.3} />
+          </pattern>
+        </defs>
+        <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#sh-arch-grid)" />
 
         <g className="sh-rooms">
           {rooms.map((room) => {
@@ -173,7 +279,7 @@ export default function FloorPlanOverlay({
                   y={ry}
                   width={rw}
                   height={rh}
-                  rx={0.75}
+                  rx={0.9}
                   className={`sh-room-rect ${thermalClass} ${isSel ? 'is-selected' : ''}`}
                   onPointerDown={(e) => {
                     if (!editing) return;
@@ -194,11 +300,12 @@ export default function FloorPlanOverlay({
                     }
                   }}
                 />
-                <text x={rx + 1.6} y={ry + 3.4} className="sh-room-label">
+                <RoomFurnitureSketch room={room} rx={rx} ry={ry} rw={rw} rh={rh} />
+                <text x={rx + 1.8} y={ry + 3.4} className="sh-room-label">
                   {room.name}
                 </text>
                 {typeof stat?.temp_f === 'number' && rw >= 16 && (
-                  <text x={rx + rw - 1.6} y={ry + 3.4} textAnchor="end" className="sh-room-reading">
+                  <text x={rx + rw - 1.8} y={ry + 3.4} textAnchor="end" className="sh-room-reading">
                     {stat.temp_f}°F
                   </text>
                 )}
@@ -208,6 +315,7 @@ export default function FloorPlanOverlay({
                     y={ry + rh - 2.6}
                     width={2.6}
                     height={2.6}
+                    rx={0.3}
                     className="sh-room-handle"
                     aria-label={`Resize ${room.name}`}
                     onPointerDown={(e) => {
@@ -241,7 +349,7 @@ export default function FloorPlanOverlay({
             const fill = pinTone(dev, layer);
             const selected = dev.entity_id === selectedId;
             const isAlert = (dev.category === 'leak' && dev.state === 'wet') || dev.state === 'alert';
-            const r = selected ? 2.35 : 2.0;
+            const r = selected ? 2.55 : 2.15;
             return (
               <g
                 key={dev.entity_id}
@@ -266,7 +374,7 @@ export default function FloorPlanOverlay({
               >
                 {selected && (
                   <circle
-                    r={r + 0.9}
+                    r={r + 0.95}
                     fill="none"
                     stroke="var(--ring)"
                     strokeWidth={0.55}
@@ -278,7 +386,7 @@ export default function FloorPlanOverlay({
                     y={-r}
                     width={r * 2}
                     height={r * 2}
-                    rx={0.4}
+                    rx={0.55}
                     fill={fill}
                     stroke="var(--card)"
                     strokeWidth={0.4}
@@ -291,15 +399,7 @@ export default function FloorPlanOverlay({
                     strokeWidth={selected ? 0.55 : 0.35}
                   />
                 )}
-                <text
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={1.85}
-                  fill="var(--primary-foreground)"
-                  fontWeight="700"
-                >
-                  {pinGlyph(dev)}
-                </text>
+                <DeviceVectorIcon category={dev.category} />
               </g>
             );
           })}

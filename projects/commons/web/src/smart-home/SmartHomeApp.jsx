@@ -1,5 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import {
+  Activity,
+  Box,
+  Clock,
+  Droplets,
+  Film,
+  Flame,
+  Home,
+  Lamp,
+  Laptop,
+  Layers,
+  Lightbulb,
+  LogOut,
+  Mic,
+  Minus,
+  Moon,
+  Play,
+  Plug,
+  Plus,
+  Radar,
+  RotateCcw,
+  ShieldCheck,
+  Speaker,
+  Thermometer,
+  Wind,
+  Zap,
+} from 'lucide-react';
 import { useCozyAuth } from '../auth/useCozyAuth';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { SmartHomeIcon } from '../projects/ProjectIcons.jsx';
@@ -20,7 +47,10 @@ import {
   createSandboxSim,
   runSandboxVoice,
   sandboxToApiState,
+  stepSandboxPtac,
+  toggleSandboxDevice,
 } from './sandboxEngine';
+import Apartment3DView from './Apartment3DView';
 import FloorPlanOverlay from './FloorPlanOverlay';
 import TelemetryCharts from './TelemetryCharts';
 import '../design/commons-theme.css';
@@ -28,23 +58,47 @@ import './smart-home.css';
 
 const VALID_LAYERS = new Set(['all', 'climate', 'lighting', 'air', 'cutover']);
 const VALID_FILTERS = new Set(['all', 'live', 'simulated']);
-const MAX_DEFAULT_EVENTS = 10;
-const MAX_DEFAULT_DEVICES = 12;
+const MAX_DEFAULT_EVENTS = 6;
+const MAX_DEFAULT_DEVICES = 10;
 
-const SANDBOX_ACTIONS = [
-  { id: 'work', label: 'Work' },
-  { id: 'leave', label: 'Leave (+10m)' },
-  { id: 'arrive', label: 'Arrive' },
-  { id: 'cook', label: 'Cook dinner' },
-  { id: 'movie', label: 'Movie' },
-  { id: 'goodnight', label: 'Goodnight' },
-  { id: 'toggle_window', label: 'Living window' },
-  { id: 'toggle_leak', label: 'Kitchen leak' },
-  { id: 'toggle_seal', label: 'PTAC seal ($25)' },
-  { id: 'step_hour', label: '+1 hour' },
-  { id: 'run_day', label: 'Run 24h day' },
-  { id: 'reset', label: 'Reset' },
+const SCENE_BUTTONS = [
+  { id: 'arrive', modeMatch: 'Home', label: 'Home', Icon: Home },
+  { id: 'work', modeMatch: 'Work', label: 'Work', Icon: Laptop },
+  { id: 'movie', modeMatch: 'Movie', label: 'Movie', Icon: Film },
+  { id: 'cook', modeMatch: null, label: 'Cook', Icon: Flame },
+  { id: 'goodnight', modeMatch: 'Sleep', label: 'Sleep', Icon: Moon },
+  { id: 'leave', modeMatch: 'Away', label: 'Away', Icon: LogOut },
 ];
+
+const CAMERA_PRESETS = [
+  { id: 'iso', label: 'Iso' },
+  { id: 'top', label: 'Top' },
+  { id: 'living_room', label: 'Living' },
+  { id: 'bedroom', label: 'Bed' },
+  { id: 'kitchen', label: 'Kitchen' },
+];
+
+const QUICK_VOICE_PROMPTS = [
+  'Set bedroom to 65',
+  'Start vacuum',
+  'Goodnight',
+  'Is there a leak?',
+];
+
+function CategoryIcon({ category, size = 16 }) {
+  switch (category) {
+    case 'light': return <Lightbulb size={size} aria-hidden="true" />;
+    case 'plug': return <Plug size={size} aria-hidden="true" />;
+    case 'climate': return <Thermometer size={size} aria-hidden="true" />;
+    case 'leak': return <Droplets size={size} aria-hidden="true" />;
+    case 'air_quality': return <Wind size={size} aria-hidden="true" />;
+    case 'vacuum': return <Activity size={size} aria-hidden="true" />;
+    case 'window': return <Layers size={size} aria-hidden="true" />;
+    case 'presence': return <Radar size={size} aria-hidden="true" />;
+    case 'media': return <Speaker size={size} aria-hidden="true" />;
+    default: return <Lamp size={size} aria-hidden="true" />;
+  }
+}
 
 function formatTimestamp(iso) {
   if (!iso) return '—';
@@ -73,6 +127,8 @@ export default function SmartHomeApp() {
 
   const rawMode = searchParams.get('mode');
   const mode = rawMode === 'sandbox' ? 'sandbox' : 'live';
+  const rawView = searchParams.get('view');
+  const viewMode = rawView === '2d' ? '2d' : '3d';
   const rawLayer = searchParams.get('layer');
   const layer = VALID_LAYERS.has(rawLayer) ? rawLayer : 'all';
   const rawFilter = searchParams.get('filter');
@@ -84,7 +140,7 @@ export default function SmartHomeApp() {
   const [statusMessage, setStatusMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState('switch.office_light');
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [editing, setEditing] = useState(false);
   const [draftLayout, setDraftLayout] = useState(null);
@@ -92,6 +148,7 @@ export default function SmartHomeApp() {
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
 
+  const [cameraPreset, setCameraPreset] = useState('iso');
   const [mintedToken, setMintedToken] = useState(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [voiceInput, setVoiceInput] = useState('');
@@ -100,6 +157,7 @@ export default function SmartHomeApp() {
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [showAllDevices, setShowAllDevices] = useState(false);
 
+  const stage3DRef = useRef(null);
   const importInputRef = useRef(null);
 
   useEffect(() => registerPageAgent(), []);
@@ -154,7 +212,7 @@ export default function SmartHomeApp() {
   }, [devices, filterStatus]);
 
   const selectedDevice = useMemo(
-    () => devices.find((d) => d.entity_id === selectedId) ?? null,
+    () => devices.find((d) => d.entity_id === selectedId) ?? devices[0] ?? null,
     [devices, selectedId],
   );
 
@@ -328,13 +386,42 @@ export default function SmartHomeApp() {
     setStatusMessage(`Ran sandbox scenario: ${actionId.replace('_', ' ')}.`);
   }
 
-  function handleVoiceSubmit(event) {
-    event.preventDefault();
-    const res = runSandboxVoice(sandboxSim, voiceInput);
+  function handleSandboxDeviceToggle(entityId) {
+    if (mode !== 'sandbox') return;
+    setSandboxSim((prev) => toggleSandboxDevice(prev, entityId));
+    setSelectedId(entityId);
+    setScrubIndex(null);
+  }
+
+  function handleSandboxPtacStep(entityId, deltaF) {
+    if (mode !== 'sandbox') return;
+    setSandboxSim((prev) => stepSandboxPtac(prev, entityId, deltaF));
+    setScrubIndex(null);
+  }
+
+  function runVoicePrompt(promptText) {
+    const res = runSandboxVoice(sandboxSim, promptText);
     setSandboxSim(res.nextSim);
-    setVoiceLog({ prompt: voiceInput.trim(), reply: res.reply, sttMs: res.sttMs, totalMs: res.totalMs });
+    setVoiceLog({ prompt: promptText.trim(), reply: res.reply, sttMs: res.sttMs, totalMs: res.totalMs });
     setScrubIndex(null);
     setVoiceInput('');
+  }
+
+  function handleVoiceSubmit(event) {
+    event.preventDefault();
+    runVoicePrompt(voiceInput);
+  }
+
+  function handleSelectCamera(preset) {
+    setCameraPreset(preset);
+    stage3DRef.current?.setCameraPreset(preset);
+  }
+
+  function handleSelectDevice(entityId, focusCamera = false) {
+    setSelectedId(entityId);
+    if (focusCamera && viewMode === '3d' && !editing) {
+      stage3DRef.current?.focusDevice(entityId);
+    }
   }
 
   async function handleRotateToken() {
@@ -400,7 +487,7 @@ export default function SmartHomeApp() {
           <section className="sh-card sh-signin-card">
             <h1>Smart Home</h1>
             <p className="sh-muted">
-              Sign in with your Google account to view your apartment telemetry, or test the 1-bedroom sandbox locally.
+              Sign in with your Google account to view your apartment telemetry, or explore the interactive 3D 1-bedroom sandbox locally.
             </p>
             <div className="sh-signin-actions">
               <Button type="button" variant="default" onClick={signIn}>
@@ -411,7 +498,7 @@ export default function SmartHomeApp() {
                 variant="outline"
                 onClick={() => setParam('mode', 'sandbox', 'live')}
               >
-                Open 1-bed sandbox
+                Open 3D sandbox
               </Button>
             </div>
           </section>
@@ -433,8 +520,19 @@ export default function SmartHomeApp() {
   const activeCo2 = scrubbedPoint?.co2_ppm ?? summary?.co2_ppm;
   const activeRh = scrubbedPoint?.humidity_pct ?? summary?.humidity_pct;
   const activePm25 = scrubbedPoint?.pm25_ugm3 ?? summary?.pm25_ugm3;
-
   const hasAirException = (activeCo2 ?? 0) >= 1200 || (activePm25 ?? 0) >= 35;
+
+  const quickTileIds = [
+    'switch.office_light',
+    'switch.living_room_corner_lamp',
+    'vacuum.apartment_bot',
+    'media_player.living_room',
+    'binary_sensor.living_window',
+    'binary_sensor.kitchen_sink_leak',
+  ];
+  const quickTileDevices = quickTileIds
+    .map((id) => devices.find((d) => d.entity_id === id))
+    .filter(Boolean);
 
   return (
     <div className="commons-theme sh-page">
@@ -465,6 +563,23 @@ export default function SmartHomeApp() {
               <SegmentedControlItem value="live">Live</SegmentedControlItem>
               <SegmentedControlItem value="sandbox">Sandbox</SegmentedControlItem>
             </SegmentedControl>
+
+            {!editing && (
+              <SegmentedControl
+                aria-label="View mode"
+                value={viewMode}
+                onValueChange={(next) => setParam('view', next, '3d')}
+              >
+                <SegmentedControlItem value="3d">
+                  <Box size={14} aria-hidden="true" />
+                  3D
+                </SegmentedControlItem>
+                <SegmentedControlItem value="2d">
+                  <Layers size={14} aria-hidden="true" />
+                  2D Plan
+                </SegmentedControlItem>
+              </SegmentedControl>
+            )}
 
             {!editing ? (
               <Button
@@ -526,99 +641,48 @@ export default function SmartHomeApp() {
         <p className="sr-only" role="status" aria-live="polite">{statusMessage}</p>
         {error && <p role="alert" className="sh-error">{error}</p>}
 
-        <section className="sh-metrics commons-tabular" aria-label="Apartment status">
-          <div className="sh-metric">
-            <span className="sh-metric-label">Mode</span>
-            <strong>{summary?.home_mode ?? '—'}</strong>
-            <span className="sh-muted">
-              {summary?.anyone_home === false ? 'Away' : summary?.guest_mode ? 'Guest' : 'Occupied'}
-            </span>
-          </div>
-          <div className="sh-metric">
-            <span className="sh-metric-label">Climate</span>
-            <strong>
-              {activeLivingF != null ? `${activeLivingF}° / ${activeBedF}°F` : '—'}
-            </strong>
-            <span className="sh-muted">
-              {activeOutF != null ? `Out ${activeOutF}°F` : 'No reading'}
-            </span>
-          </div>
-          <div className="sh-metric">
-            <span className="sh-metric-label">Air</span>
-            <strong className={hasAirException ? 'sh-text-alert' : ''}>
-              {activeCo2 != null ? `${Math.round(activeCo2)} ppm` : '—'}
-            </strong>
-            <span className="sh-muted">
-              {activeRh != null ? `RH ${activeRh}%  PM2.5 ${activePm25}` : 'No reading'}
-            </span>
-          </div>
-          <div className="sh-metric">
-            <span className="sh-metric-label">PTAC savings</span>
-            <strong>{energy ? `${energy.savings_pct}%` : '—'}</strong>
-            <span className="sh-muted">
-              {energy ? `${energy.saved_kwh} kWh ($${Number(energy.saved_usd).toFixed(2)})` : 'No baseline'}
-            </span>
-          </div>
-          <div className="sh-metric">
-            <span className="sh-metric-label">Leaks</span>
-            <strong className={summary?.active_leaks ? 'sh-text-alert' : ''}>
-              {summary ? (summary.active_leaks ? `${summary.active_leaks} active` : 'Dry') : '—'}
-            </strong>
-            <span className="sh-muted">Vacuum {summary?.vacuum_state ?? '—'}</span>
-          </div>
-          <div className="sh-metric">
-            <span className="sh-metric-label">Hardware</span>
-            <strong>{totalCount ? `${liveCount} / ${totalCount}` : '0 / 0'}</strong>
-            <span className="sh-muted">Live cutover</span>
-          </div>
-        </section>
+        <section className="sh-hero-grid">
+          <div className="sh-stage-card">
+            <div className="sh-stage-topbar">
+              {mode === 'sandbox' ? (
+                <div className="sh-scene-dock" role="group" aria-label="Apartment scenes">
+                  {SCENE_BUTTONS.map(({ id, modeMatch, label, Icon }) => {
+                    const isActive = modeMatch && summary?.home_mode === modeMatch;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`sh-scene-btn ${isActive ? 'is-active' : ''}`}
+                        onClick={() => handleSandboxAction(id)}
+                      >
+                        <Icon size={15} aria-hidden="true" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="sh-stage-title">
+                  <strong>{editing ? 'Edit apartment layout' : 'Live 3D apartment'}</strong>
+                </div>
+              )}
 
-        {mode === 'sandbox' && (
-          <section className="sh-card sh-sandbox-panel" aria-label="Sandbox controls">
-            <div className="sh-sandbox-row">
-              <div className="sh-scenario-buttons" role="group" aria-label="Apartment scenarios">
-                {SANDBOX_ACTIONS.map((act) => (
-                  <Button
-                    key={act.id}
-                    type="button"
-                    variant={act.id === 'run_day' ? 'default' : 'outline'}
-                    size="sm"
-                    onClick={() => handleSandboxAction(act.id)}
-                  >
-                    {act.label}
-                  </Button>
-                ))}
-              </div>
-              <form className="sh-voice-form" onSubmit={handleVoiceSubmit}>
-                <label htmlFor="sh-voice-command" className="sr-only">Local voice command</label>
-                <Input
-                  id="sh-voice-command"
-                  type="text"
-                  value={voiceInput}
-                  onChange={(e) => setVoiceInput(e.target.value)}
-                  placeholder='Try "Set bedroom to 66"'
-                />
-                <Button type="submit" variant="secondary" size="sm">
-                  Run voice
-                </Button>
-              </form>
-            </div>
-            {voiceLog && (
-              <div className="sh-voice-reply" role="status">
-                <strong>{voiceLog.reply}</strong>
-                <span className="sh-muted commons-tabular">
-                  Local Whisper {voiceLog.sttMs} ms (total {voiceLog.totalMs} ms)
-                </span>
-              </div>
-            )}
-          </section>
-        )}
+              <div className="sh-stage-filters">
+                {viewMode === '3d' && !editing && (
+                  <div className="sh-cam-bar" role="group" aria-label="Camera angle">
+                    {CAMERA_PRESETS.map((cam) => (
+                      <button
+                        key={cam.id}
+                        type="button"
+                        className={`sh-cam-btn ${cameraPreset === cam.id ? 'is-active' : ''}`}
+                        onClick={() => handleSelectCamera(cam.id)}
+                      >
+                        {cam.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-        <section className="sh-main-grid">
-          <div className="sh-card">
-            <div className="sh-card-head">
-              <h2>{editing ? 'Edit apartment layout' : 'Apartment map'}</h2>
-              <div className="sh-map-controls">
                 <SegmentedControl
                   aria-label="Map layer"
                   value={layer}
@@ -626,37 +690,75 @@ export default function SmartHomeApp() {
                 >
                   <SegmentedControlItem value="all">All</SegmentedControlItem>
                   <SegmentedControlItem value="climate">Climate</SegmentedControlItem>
-                  <SegmentedControlItem value="lighting">Lighting</SegmentedControlItem>
+                  <SegmentedControlItem value="lighting">Lights</SegmentedControlItem>
                   <SegmentedControlItem value="air">Air</SegmentedControlItem>
                   <SegmentedControlItem value="cutover">Cutover</SegmentedControlItem>
-                </SegmentedControl>
-
-                <SegmentedControl
-                  aria-label="Hardware status"
-                  value={filterStatus}
-                  onValueChange={(next) => setParam('filter', next, 'all')}
-                >
-                  <SegmentedControlItem value="all">All</SegmentedControlItem>
-                  <SegmentedControlItem value="live">Live</SegmentedControlItem>
-                  <SegmentedControlItem value="simulated">Sim</SegmentedControlItem>
                 </SegmentedControl>
               </div>
             </div>
 
-            <FloorPlanOverlay
-              layout={activeLayout}
-              devices={filteredDevices}
-              roomSummary={roomSummary}
-              layer={layer}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              editing={editing}
-              onMovePin={handleMovePin}
-              onMoveRoom={handleMoveRoom}
-              onResizeRoom={handleResizeRoom}
-              selectedRoomId={selectedRoomId}
-              onSelectRoom={setSelectedRoomId}
-            />
+            <div className="sh-viewport-shell">
+              {viewMode === '3d' && !editing ? (
+                <Apartment3DView
+                  ref={stage3DRef}
+                  layout={activeLayout}
+                  devices={filteredDevices}
+                  roomSummary={roomSummary}
+                  summary={summary}
+                  layer={layer}
+                  selectedId={selectedDevice?.entity_id ?? null}
+                  canToggle={mode === 'sandbox'}
+                  onSelect={(id) => handleSelectDevice(id, false)}
+                  onToggle={handleSandboxDeviceToggle}
+                />
+              ) : (
+                <FloorPlanOverlay
+                  layout={activeLayout}
+                  devices={filteredDevices}
+                  roomSummary={roomSummary}
+                  layer={layer}
+                  selectedId={selectedDevice?.entity_id ?? null}
+                  onSelect={(id) => handleSelectDevice(id, false)}
+                  editing={editing}
+                  onMovePin={handleMovePin}
+                  onMoveRoom={handleMoveRoom}
+                  onResizeRoom={handleResizeRoom}
+                  selectedRoomId={selectedRoomId}
+                  onSelectRoom={setSelectedRoomId}
+                />
+              )}
+
+              <div className="sh-hud-strip commons-tabular" aria-label="Apartment status">
+                <div className="sh-hud-chip">
+                  <Thermometer size={14} aria-hidden="true" />
+                  <span>Living / Bed</span>
+                  <strong>{activeLivingF != null ? `${activeLivingF}° / ${activeBedF}°F` : '—'}</strong>
+                  <span className="sh-hud-sub">{activeOutF != null ? `Out ${activeOutF}°F` : ''}</span>
+                </div>
+                <div className={`sh-hud-chip ${hasAirException ? 'is-alert' : ''}`}>
+                  <Wind size={14} aria-hidden="true" />
+                  <span>Air</span>
+                  <strong>{activeCo2 != null ? `${Math.round(activeCo2)} ppm` : '—'}</strong>
+                  <span className="sh-hud-sub">{activeRh != null ? `RH ${activeRh}% PM ${activePm25}` : ''}</span>
+                </div>
+                <div className="sh-hud-chip">
+                  <Zap size={14} aria-hidden="true" />
+                  <span>PTAC saved</span>
+                  <strong>{energy ? `${energy.savings_pct}%` : '—'}</strong>
+                  <span className="sh-hud-sub">{energy ? `$${Number(energy.saved_usd).toFixed(2)}` : ''}</span>
+                </div>
+                <div className={`sh-hud-chip ${summary?.active_leaks ? 'is-alert' : ''}`}>
+                  <Droplets size={14} aria-hidden="true" />
+                  <span>Leaks</span>
+                  <strong>{summary ? (summary.active_leaks ? `${summary.active_leaks} active` : 'Dry') : '—'}</strong>
+                </div>
+                <div className="sh-hud-chip">
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  <span>Live</span>
+                  <strong>{totalCount ? `${liveCount} / ${totalCount}` : '0 / 0'}</strong>
+                </div>
+              </div>
+            </div>
 
             {editing && selectedRoom && (
               <div className="sh-room-editor" role="region" aria-label="Edit selected room">
@@ -682,28 +784,193 @@ export default function SmartHomeApp() {
               </div>
             )}
 
-            {selectedDevice && (
-              <div className="sh-inspector" role="region" aria-label="Selected device">
-                <div className="sh-inspector-head">
-                  <strong>{selectedDevice.name}</strong>
-                  <code className="sh-muted">{selectedDevice.entity_id}</code>
-                </div>
-                <div className="sh-inspector-meta commons-tabular">
-                  <span>State <strong>{selectedDevice.state}</strong></span>
-                  <span>Hardware <strong>{selectedDevice.hardware_status}</strong></span>
-                  <span className="sh-muted">Pin {selectedDevice.x_pct}%, {selectedDevice.y_pct}%</span>
-                  {Object.entries(selectedDevice.attributes || {}).map(([k, v]) => (
-                    v != null ? <span key={k} className="sh-muted">{k} {String(v)}</span> : null
+            {mode === 'sandbox' && (
+              <div className="sh-voice-dock">
+                <form className="sh-voice-form" onSubmit={handleVoiceSubmit}>
+                  <label htmlFor="sh-voice-command" className="sr-only">Local voice command</label>
+                  <div className="sh-voice-input-wrap">
+                    <Mic size={15} className="sh-voice-icon" aria-hidden="true" />
+                    <Input
+                      id="sh-voice-command"
+                      type="text"
+                      value={voiceInput}
+                      onChange={(e) => setVoiceInput(e.target.value)}
+                      placeholder='Ask local Whisper: "Set bedroom to 65"'
+                    />
+                  </div>
+                  <Button type="submit" variant="secondary" size="sm">
+                    Run voice
+                  </Button>
+                </form>
+
+                <div className="sh-voice-chips" aria-label="Sample voice commands">
+                  {QUICK_VOICE_PROMPTS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      className="sh-chip-btn"
+                      onClick={() => runVoicePrompt(q)}
+                    >
+                      {q}
+                    </button>
                   ))}
                 </div>
+
+                {voiceLog && (
+                  <div className="sh-voice-reply" role="status">
+                    <strong>{voiceLog.reply}</strong>
+                    <span className="sh-muted commons-tabular">
+                      Local Whisper {voiceLog.sttMs} ms (total {voiceLog.totalMs} ms)
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           <div className="sh-side-col">
+            {selectedDevice && (
+              <section className="sh-card sh-device-card" aria-label="Selected device">
+                <div className="sh-device-card-top">
+                  <div className={`sh-device-icon-well is-${selectedDevice.state}`}>
+                    <CategoryIcon category={selectedDevice.category} size={20} />
+                  </div>
+                  <div className="sh-device-card-title">
+                    <h2>{selectedDevice.name}</h2>
+                    <code className="sh-muted sh-mono">{selectedDevice.entity_id}</code>
+                  </div>
+                  <span className={`sh-state-pill is-${selectedDevice.state}`}>
+                    {selectedDevice.state.replace('_', ' ')}
+                  </span>
+                </div>
+
+                <div className="sh-device-specs commons-tabular">
+                  <span>Room <strong>{selectedDevice.room.replace('_', ' ')}</strong></span>
+                  <span>Hardware <strong>{selectedDevice.hardware_status}</strong></span>
+                  {Object.entries(selectedDevice.attributes || {}).map(([k, v]) => (
+                    v != null ? <span key={k}>{k.replace('_', ' ')} <strong>{String(v)}</strong></span> : null
+                  ))}
+                </div>
+
+                {mode === 'sandbox' && (
+                  <div className="sh-device-actions">
+                    {selectedDevice.category === 'climate' ? (
+                      <div className="sh-thermostat-stepper">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label="Decrease target temperature"
+                          onClick={() => handleSandboxPtacStep(selectedDevice.entity_id, -1)}
+                        >
+                          <Minus size={14} aria-hidden="true" />
+                        </Button>
+                        <strong className="commons-tabular">
+                          Target {selectedDevice.attributes?.target_f ?? 68}°F
+                        </strong>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label="Increase target temperature"
+                          onClick={() => handleSandboxPtacStep(selectedDevice.entity_id, 1)}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                        </Button>
+                      </div>
+                    ) : (
+                      ['light', 'plug', 'window', 'leak', 'vacuum', 'media'].includes(selectedDevice.category) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleSandboxDeviceToggle(selectedDevice.entity_id)}
+                        >
+                          {selectedDevice.category === 'vacuum'
+                            ? (selectedDevice.state === 'cleaning' ? 'Return to dock' : 'Start cleaning')
+                            : selectedDevice.category === 'window'
+                              ? (selectedDevice.state === 'open' ? 'Close window' : 'Open window')
+                              : selectedDevice.category === 'leak'
+                                ? (selectedDevice.state === 'wet' ? 'Clear leak' : 'Simulate leak')
+                                : (selectedDevice.state === 'on' || selectedDevice.state === 'playing' ? 'Turn off' : 'Turn on')}
+                        </Button>
+                      )
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {mode === 'sandbox' && (
+              <section className="sh-card" aria-label="Quick controls">
+                <div className="sh-card-head">
+                  <h2>Quick controls</h2>
+                  <button
+                    type="button"
+                    className={`sh-seal-toggle ${summary?.sleeve_sealed ? 'is-on' : ''}`}
+                    onClick={() => handleSandboxAction('toggle_seal')}
+                  >
+                    <ShieldCheck size={14} aria-hidden="true" />
+                    <span>{summary?.sleeve_sealed ? 'PTAC seal ON ($25)' : 'PTAC seal OFF'}</span>
+                  </button>
+                </div>
+
+                <div className="sh-tile-grid">
+                  {quickTileDevices.map((dev) => {
+                    const active = ['on', 'cleaning', 'playing', 'open', 'wet'].includes(dev.state);
+                    const alert = dev.state === 'wet';
+                    return (
+                      <button
+                        key={dev.entity_id}
+                        type="button"
+                        className={`sh-tile ${active ? 'is-active' : ''} ${alert ? 'is-alert' : ''}`}
+                        onClick={() => handleSandboxDeviceToggle(dev.entity_id)}
+                      >
+                        <div className="sh-tile-top">
+                          <CategoryIcon category={dev.category} size={16} />
+                          <span className="sh-tile-state">{dev.state}</span>
+                        </div>
+                        <span className="sh-tile-name">{dev.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="sh-time-actions">
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    onClick={() => handleSandboxAction('run_day')}
+                  >
+                    <Play size={14} aria-hidden="true" />
+                    Run 24h day
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleSandboxAction('step_hour')}
+                  >
+                    <Clock size={14} aria-hidden="true" />
+                    +1 hour
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleSandboxAction('reset')}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    Reset
+                  </Button>
+                </div>
+              </section>
+            )}
+
             <section className="sh-card">
               <div className="sh-card-head">
-                <h2>Automation feed</h2>
+                <h2>Activity</h2>
                 <span className="sh-muted commons-tabular">{allEvents.length}</span>
               </div>
               <ul className="sh-event-list">
@@ -836,9 +1103,20 @@ export default function SmartHomeApp() {
         <section className="sh-card">
           <div className="sh-card-head">
             <h2>Devices</h2>
-            <span className="sh-muted commons-tabular">
-              {liveCount} live / {Math.max(totalCount - liveCount, 0)} simulated
-            </span>
+            <div className="sh-controls">
+              <span className="sh-muted commons-tabular">
+                {liveCount} live / {Math.max(totalCount - liveCount, 0)} simulated
+              </span>
+              <SegmentedControl
+                aria-label="Hardware status"
+                value={filterStatus}
+                onValueChange={(next) => setParam('filter', next, 'all')}
+              >
+                <SegmentedControlItem value="all">All</SegmentedControlItem>
+                <SegmentedControlItem value="live">Live</SegmentedControlItem>
+                <SegmentedControlItem value="simulated">Sim</SegmentedControlItem>
+              </SegmentedControl>
+            </div>
           </div>
           <div className="sh-device-table-wrap">
             <table className="sh-device-table">
@@ -854,22 +1132,27 @@ export default function SmartHomeApp() {
                 {shownDevices.map((d) => (
                   <tr
                     key={d.entity_id}
-                    className={d.entity_id === selectedId ? 'is-selected' : ''}
+                    className={d.entity_id === selectedDevice?.entity_id ? 'is-selected' : ''}
                     tabIndex={0}
-                    onClick={() => setSelectedId(d.entity_id)}
+                    onClick={() => handleSelectDevice(d.entity_id, true)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setSelectedId(d.entity_id);
+                        handleSelectDevice(d.entity_id, true);
                       }
                     }}
                   >
                     <td>
-                      <strong>{d.name}</strong>
-                      <div className="sh-muted sh-mono">{d.entity_id}</div>
+                      <div className="sh-table-device">
+                        <CategoryIcon category={d.category} size={15} />
+                        <div>
+                          <strong>{d.name}</strong>
+                          <div className="sh-muted sh-mono">{d.entity_id}</div>
+                        </div>
+                      </div>
                     </td>
                     <td>{d.room.replace('_', ' ')}</td>
-                    <td className="commons-tabular">{d.state}</td>
+                    <td className="commons-tabular">{d.state.replace('_', ' ')}</td>
                     <td>{d.hardware_status}</td>
                   </tr>
                 ))}

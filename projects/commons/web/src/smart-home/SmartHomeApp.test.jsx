@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SmartHomeApp from './SmartHomeApp';
 
@@ -40,7 +40,7 @@ describe('SmartHomeApp', () => {
     vi.clearAllMocks();
   });
 
-  it('requires Google sign-in in live mode and offers local 1-bed sandbox', () => {
+  it('requires Google sign-in in live mode and offers local 3D sandbox', () => {
     const signIn = vi.fn();
     mockUseCozyAuth.mockReturnValue({ loading: false, user: null, supabase: {}, signIn });
     renderApp();
@@ -48,21 +48,25 @@ describe('SmartHomeApp', () => {
     expect(signIn).toHaveBeenCalledTimes(1);
     expect(mockFetchHomeState).not.toHaveBeenCalled();
 
-    // Open sandbox directly without auth
-    fireEvent.click(screen.getByRole('button', { name: /open 1-bed sandbox/i }));
+    fireEvent.click(screen.getByRole('button', { name: /open 3d sandbox/i }));
     expect(screen.getByText('NYC 1-Bed Sandbox')).toBeTruthy();
     expect(mockFetchHomeState).not.toHaveBeenCalled();
   });
 
-  it('drives sandbox scenarios, local voice commands, timeline scrubber, and undoable layout edits', () => {
+  it('drives scenes, interactive device tiles, local voice commands, scrubber, and undoable layout edits', () => {
     mockUseCozyAuth.mockReturnValue({ loading: false, user: null, supabase: {}, signIn: vi.fn() });
     renderApp(['/smart-home?mode=sandbox']);
 
     expect(screen.getByText('NYC 1-Bed Sandbox')).toBeTruthy();
 
-    // Trigger kitchen leak scenario and verify alert surfaces
-    fireEvent.click(screen.getByRole('button', { name: /kitchen leak/i }));
+    // Toggle Kitchen Sink Leak via tactile Quick Controls tile
+    const quickControls = screen.getByRole('region', { name: /quick controls/i });
+    fireEvent.click(within(quickControls).getByRole('button', { name: /kitchen sink leak/i }));
     expect(screen.getByText('1 active')).toBeTruthy();
+
+    // Run scene button (Movie)
+    fireEvent.click(screen.getByRole('button', { name: /^movie$/i }));
+    expect(screen.getByText(/movie scene/i)).toBeTruthy();
 
     // Run local voice command
     const input = screen.getByLabelText(/local voice command/i);
@@ -84,7 +88,7 @@ describe('SmartHomeApp', () => {
     fireEvent.click(screen.getByRole('button', { name: /save layout/i }));
   });
 
-  it('renders live apartment layout, device pins, layout editor, and token rotation/revoke', async () => {
+  it('renders live apartment layout, device inspector, layout editor, and token rotation/revoke', async () => {
     mockUseCozyAuth.mockReturnValue({
       loading: false,
       user: { id: 'u1', email: 'matthew@example.com' },
@@ -157,7 +161,7 @@ describe('SmartHomeApp', () => {
     await waitFor(() => expect(screen.getByText('My Apartment')).toBeTruthy());
     expect(screen.getByText('4 / 23')).toBeTruthy();
 
-    // Select a pin
+    // Select pin on 2D fallback in jsdom
     fireEvent.pointerDown(screen.getByRole('button', { name: /Office Light: on \(live\)/i }));
     expect(screen.getByRole('region', { name: /selected device/i })).toBeTruthy();
 
