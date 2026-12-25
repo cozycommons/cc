@@ -1,6 +1,7 @@
 //! Monopoly Deal (Classic "With Mercy" + No Mercy G3071) high-speed engine & AI library.
 
 pub mod analytics;
+pub mod analyzer;
 pub mod apex;
 pub mod apex_tune;
 pub mod arena;

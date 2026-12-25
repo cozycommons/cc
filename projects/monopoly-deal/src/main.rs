@@ -5,6 +5,7 @@
 use monopoly_deal::analytics::{
     run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
 };
+use monopoly_deal::analyzer::{run_disagreement_analysis, AnalyzerConfig};
 use monopoly_deal::apex::{ApexBot, APEX_PROFILE_FIELD_NAMES};
 use monopoly_deal::apex_tune::{train_apex_es, ApexTuneConfig};
 use monopoly_deal::arena::{play_game, run_league, train_genome_es};
@@ -45,6 +46,7 @@ fn main() {
         "train-apex" => cmd_train_apex(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "cfr-study" => cmd_cfr_study(&args[2..]),
+        "analyze" => cmd_analyze(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
@@ -54,6 +56,7 @@ fn main() {
             eprintln!("  matrix <classic|no_mercy> <2..5> <pairs> <threads> <out.json> [bot flags...]");
             eprintln!("  ablations <pairs> <threads> <out.json> [players=2]");
             eprintln!("  cfr-study <out.json> [iterations=20000]                      Exact CFR+ micro-game Nash equilibria");
+            eprintln!("  analyze <classic|no_mercy> <games> <out.json> [--threads N] [--sims N] [--rollouts N] [--seed S]");
             eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--strong-pool] [--init <mdn1>]");
             eprintln!("  train-ppo-pro <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--init <mdn1>]");
             eprintln!("  train-distill <classic|no_mercy> <2..5> <teacher_games> <epochs> <ppo_iters> <hidden> <threads> <out_dir> [tag]");
@@ -1074,4 +1077,70 @@ fn cmd_cfr_study(args: &[String]) {
             d.p_borderline_gift_mix[2] * 100.0,
         );
     }
+}
+
+fn cmd_analyze(args: &[String]) {
+    let ruleset = args
+        .first()
+        .and_then(|s| Ruleset::from_str(s))
+        .unwrap_or(Ruleset::NoMercy);
+    let games: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(40);
+    let out_path = PathBuf::from(
+        args.get(2)
+            .cloned()
+            .unwrap_or_else(|| format!("results/disagreements_{}.json", ruleset.name())),
+    );
+
+    let mut cfg = AnalyzerConfig::new(ruleset, games);
+    let mut i = 3;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--threads" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<usize>() {
+                    cfg.threads = v.max(1);
+                }
+                i += 2;
+            }
+            "--sims" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<usize>() {
+                    cfg.apex_sims = v.max(4);
+                }
+                i += 2;
+            }
+            "--rollouts" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<usize>() {
+                    cfg.counterfactual_rollouts = v.max(1);
+                }
+                i += 2;
+            }
+            "--seed" if i + 1 < args.len() => {
+                if let Ok(v) = args[i + 1].parse::<u64>() {
+                    cfg.base_seed = v;
+                }
+                i += 2;
+            }
+            "--checkpoints" if i + 1 < args.len() => {
+                cfg.checkpoints_dir = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    let start = Instant::now();
+    let report = run_disagreement_analysis(&cfg);
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+    }
+    std::fs::write(&out_path, report.to_json()).unwrap();
+    print!("{}", report.format_summary());
+    println!(
+        "\nSaved disagreement report in {:.2}s -> {}",
+        start.elapsed().as_secs_f64(),
+        out_path.display()
+    );
 }
