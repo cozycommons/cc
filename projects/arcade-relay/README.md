@@ -43,13 +43,15 @@ RELAY_BENCH_FRAMES=300 go test -v -count=1 -run TestWTvsWSHeadOfLineBenchmark .
 
 ## Benchmarks & Resource Guards
 
-### Bare QUIC Connection Memory Guard
+### Connection Memory Guards (UDP/QUIC & TCP/HTTP) & Rate Limits
 
-Incoming QUIC connections pass through `quicConnGuard` (`quic.Transport.VerifySourceAddress` + `ConnContext` + `BareTimeout` eviction) before TLS/HTTP3 state is allocated:
+Incoming QUIC and TCP connections are guarded before TLS/HTTP state is allocated:
 
-- **Caps:** `64` global bare/unauthenticated QUIC connections, `8` per IP, hard ceiling `1216` total QUIC connections (`64 * 18 + 64`).
-- **Timeouts & Retry:** `3 s` `HandshakeIdleTimeout`, `5 s` bare-session eviction timer (closes idle bare QUIC connections even if the peer sends QUIC PING keepalives), stateless QUIC `Retry` triggered at `16` bare connections (or `4` per IP).
-- **Measured under stress** (`TestBareQUICConnectionMemoryGuardStress`, 440 concurrent bare QUIC attempts across 1 + 220 loopback IPs with 200 ms QUIC PINGs): capped at `64/64` active bare (`8` single-IP), **`55.1 MiB` peak combined RSS** (server + 220 in-process client QUIC stacks — well below the `96 MiB` container cap), `0` active bare connections after timeout eviction, and legitimate WebTransport peers connect cleanly during and after the flood.
+- **UDP / QUIC (`quic_guard.go`):** `64` global bare/unauthenticated QUIC connections, `8` per IP, `1216` total QUIC connections (`64 * 18 + 64`), `3 s` `HandshakeIdleTimeout`, `5 s` bare-session eviction (even with QUIC PINGs), and stateless QUIC `Retry` at `16` bare global (`4` per IP).
+- **TCP / HTTP (`tcp_guard.go`):** Listener-level `tcpLimitListener` caps bare TCP connections (`64` global, `8` per IP) and total TCP connections (`1216` global, `32` per IP) before TLS/HTTP parsing; authenticated WebSockets release their bare slot while keeping their total slot. `http.Server` sets `ReadHeaderTimeout = 5 s`, `ReadTimeout = 10 s`, `WriteTimeout = 10 s`, `IdleTimeout = 15 s`, and `MaxHeaderBytes = 8 KiB`, while `handleWebSocket` clears HTTP request deadlines before hijacking so open WebSockets stay alive indefinitely.
+- **Reconnect storms & 9+ players behind one IP:** `cozy-relay.mjs` retries transient handshake/capacity refusals with jittered exponential backoff (`connectRetries = 3`, `retryBaseMs = 200`, `retryMaxMs = 2000`, stopping immediately on terminal codes `4401`/`4403`/`4404`/`4409`/`4410`). With 9 players behind one NAT address, players 1–8 fill the 8/IP bare cap and authenticate within ~50–150 ms (releasing their bare slots); player 9 is refused initially, retries after ~100–300 ms, and connects over WebTransport so all 9 play simultaneously.
+- **Per-peer datagram rate limits (`hub.go`):** Guests stay at `500 frames/s` (`burst 1000`). Hosts scale with `room.maxPlayers` at `150 frames/s` (`burst 300`) per guest (`1,050/s` at 8p, `2,250/s` at 16p, `2,550/s` at 18p) — giving ~5× headroom over Battlefront's `30 Hz × (N-1)` steady rate (`210/s` at 8p, `450/s` at 16p, plus `MAX_EXTRA_PACKETS = 8` reliable catchup bursts) and ~2.5× headroom for 60 Hz 18p Black Ops hosts. Drop counters (`rateDrops`, `ctrlRateDrops`) use a `30 s` sliding window so isolated bursts over a long match never accumulate to a kick.
+- **Measured under stress** (`TestBareQUICConnectionMemoryGuardStress`, 440 concurrent bare QUIC attempts across 1 + 220 loopback IPs with 200 ms QUIC PINGs): capped at `64/64` active bare (`8` single-IP), **`55.1 MiB` peak combined RSS** (server + 220 in-process client QUIC stacks — well below the `96 MiB` container cap), active matches continue exchanging datagrams while all `64/64` slots are full, `0` active bare connections after timeout eviction, and new peers connect cleanly after recovery.
 
 ### WebTransport (UDP) vs WebSocket (TCP) at 60 Hz (30 ms RTT)
 

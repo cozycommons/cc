@@ -228,3 +228,191 @@ it('uses WebTransport datagrams for normal frames and spills oversized ipv4_12 f
   expect(relay.stats().uniSpillsSent).toBe(1);
   relay.close();
 });
+
+it('retries with a short jittered delay after transient capacity refusal during a reconnect storm', async () => {
+  let wtCalls = 0;
+  class FlakyWebTransport {
+    constructor(url) {
+      this.url = url;
+      wtCalls += 1;
+      const shouldFail = wtCalls === 1;
+      let closeResolve;
+      this.closed = new Promise((r) => {
+        closeResolve = r;
+      });
+      this._closeResolve = closeResolve;
+      this.ready = shouldFail ? Promise.reject(new Error('429 bare slot cap')) : Promise.resolve();
+      this.datagrams = {
+        maxDatagramSize: 1200,
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: { getReader: () => ({ read: () => new Promise(() => {}) }) },
+      };
+      this.incomingUnidirectionalStreams = {
+        getReader: () => ({ read: () => new Promise(() => {}) }),
+      };
+    }
+
+    async createBidirectionalStream() {
+      const encoder = new TextEncoder();
+      let sentAck = false;
+      return {
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: {
+          getReader: () => ({
+            read: async () => {
+              if (!sentAck) {
+                sentAck = true;
+                return { value: encoder.encode('{"t":"hello","peer_id":8,"transport":"wt"}\n'), done: false };
+              }
+              return new Promise(() => {});
+            },
+          }),
+        },
+      };
+    }
+
+    close(info) {
+      this._closeResolve(info || { closeCode: 1000, reason: '' });
+    }
+  }
+
+  const failUrl = 'wss://relay.cozycommons.dev/ws/peer16/openbf-storm';
+  const { MockWebSocket, instances: wsInstances } = makeMockWebSocketClass({ failUrls: new Set([failUrl]) });
+  const relay = createArcadeRelay({
+    wtUrl: 'https://relay.cozycommons.dev/wt/peer16/openbf-storm',
+    wsUrl: failUrl,
+    ticket: 'wt2.p9.sig',
+    profile: 'peer16',
+    connectRetries: 2,
+    retryBaseMs: 20,
+    retryMaxMs: 80,
+    random: () => 0.5,
+    WebTransportImpl: FlakyWebTransport,
+    WebSocketImpl: MockWebSocket,
+  });
+
+  const t0 = Date.now();
+  const chosen = await relay.connect();
+  const elapsed = Date.now() - t0;
+  expect(chosen).toBe('wt');
+  expect(wtCalls).toBe(2);
+  expect(wsInstances).toHaveLength(1);
+  expect(relay.stats().connectRetries).toBe(1);
+  expect(elapsed).toBeGreaterThanOrEqual(10);
+  relay.close();
+});
+
+it('stops retrying immediately on terminal rejection codes and when closed mid-backoff', async () => {
+  const closedEvents = [];
+  class TerminalWebSocket {
+    constructor() {
+      this.listeners = new Map();
+      queueMicrotask(() => {
+        for (const fn of this.listeners.get('close') || []) fn({ code: 4403, reason: 'banned' });
+      });
+    }
+
+    addEventListener(name, fn) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name).add(fn);
+    }
+
+    close() {}
+  }
+
+  const terminalRelay = createArcadeRelay({
+    wtUrl: null,
+    wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-ban',
+    ticket: 'wt2.ban.sig',
+    connectRetries: 3,
+    retryBaseMs: 50,
+    onClose: (e) => closedEvents.push(e),
+    WebTransportImpl: undefined,
+    WebSocketImpl: TerminalWebSocket,
+  });
+  expect(await terminalRelay.connect()).toBeNull();
+  expect(terminalRelay.stats().wsAttempts).toBe(1);
+  expect(terminalRelay.stats().connectRetries).toBe(0);
+  expect(closedEvents).toEqual([{ code: 4403, reason: 'banned' }]);
+
+  const { MockWebSocket } = makeMockWebSocketClass({ failUrls: new Set(['wss://relay.cozycommons.dev/ws/peer16/openbf-cancel']) });
+  const cancelRelay = createArcadeRelay({
+    wtUrl: null,
+    wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-cancel',
+    ticket: 'wt2.cancel.sig',
+    connectRetries: 3,
+    retryBaseMs: 5000,
+    retryMaxMs: 5000,
+    random: () => 0.5,
+    WebTransportImpl: undefined,
+    WebSocketImpl: MockWebSocket,
+  });
+  const pending = cancelRelay.connect();
+  await new Promise((r) => setTimeout(r, 20));
+  cancelRelay.close();
+  expect(await pending).toBeNull();
+  expect(cancelRelay.stats().wsAttempts).toBe(1);
+});
+
+it('preserves WebTransport session close code (e.g. 4409 replaced) when control stream closes before instance.closed settles', async () => {
+  const closedEvents = [];
+  let finishControlRead;
+  let resolveClosed;
+  class ReplacedWebTransport {
+    constructor() {
+      this.ready = Promise.resolve();
+      this.closed = new Promise((r) => {
+        resolveClosed = r;
+      });
+      this.datagrams = {
+        maxDatagramSize: 1200,
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: { getReader: () => ({ read: () => new Promise(() => {}) }) },
+      };
+      this.incomingUnidirectionalStreams = {
+        getReader: () => ({ read: () => new Promise(() => {}) }),
+      };
+    }
+
+    async createBidirectionalStream() {
+      const encoder = new TextEncoder();
+      let reads = 0;
+      return {
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: {
+          getReader: () => ({
+            read: () => {
+              reads += 1;
+              if (reads === 1) {
+                return Promise.resolve({ value: encoder.encode('{"t":"hello","peer_id":1,"transport":"wt"}\n'), done: false });
+              }
+              return new Promise((r) => {
+                finishControlRead = r;
+              });
+            },
+          }),
+        },
+      };
+    }
+
+    close() {}
+  }
+
+  const relay = createArcadeRelay({
+    wtUrl: 'https://relay.cozycommons.dev/wt/peer16/openbf-4409',
+    wsUrl: null,
+    ticket: 'wt2.dup.sig',
+    profile: 'peer16',
+    onClose: (e) => closedEvents.push(e),
+    WebTransportImpl: ReplacedWebTransport,
+    WebSocketImpl: undefined,
+  });
+
+  expect(await relay.connect()).toBe('wt');
+  // Simulate server closing the session with 4409: control stream EOF arrives slightly before instance.closed resolves.
+  finishControlRead({ value: undefined, done: true });
+  setTimeout(() => resolveClosed({ closeCode: 4409, reason: 'replaced by a newer connection' }), 15);
+  await new Promise((r) => setTimeout(r, 60));
+
+  expect(closedEvents).toEqual([{ code: 4409, reason: 'replaced by a newer connection' }]);
+});

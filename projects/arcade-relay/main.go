@@ -122,7 +122,6 @@ func main() {
 	}
 
 	relay := NewRelayServer(hub, verifier, origins, adminSecret)
-	handler := relay.Handler()
 
 	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
@@ -140,12 +139,14 @@ func main() {
 	}
 	defer udpConn.Close()
 
-	tcpServer := &http.Server{
-		Addr:              addr,
-		Handler:           handler,
-		TLSConfig:         tlsCfg,
-		ReadHeaderTimeout: 10 * time.Second,
+	rawTCPLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("arcade-relay: listen TCP: %v", err)
 	}
+	defer rawTCPLn.Close()
+
+	tcpLn := relay.WrapTCPListener(rawTCPLn)
+	tcpServer := relay.NewTCPServer(addr, tlsCfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -160,6 +161,10 @@ func main() {
 			Addr:              adminAddr,
 			Handler:           relay.AdminHandler(),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       5 * time.Second,
+			WriteTimeout:      5 * time.Second,
+			IdleTimeout:       15 * time.Second,
+			MaxHeaderBytes:    DefaultTCPMaxHeaderBytes,
 		}
 		go func() {
 			log.Printf("arcade-relay: admin listening on %s", adminAddr)
@@ -202,7 +207,7 @@ func main() {
 	}()
 	go func() {
 		log.Printf("arcade-relay: WebSocket (TCP) listening on %s", addr)
-		errCh <- tcpServer.ListenAndServeTLS("", "")
+		errCh <- tcpServer.ServeTLS(tcpLn, "", "")
 	}()
 
 	select {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/webtransport-go"
 )
 
@@ -92,6 +93,7 @@ type RelayServer struct {
 	adminSecret    string
 	unauth         *unauthLimiter
 	quicGuard      *quicConnGuard
+	tcpGuard       *tcpConnGuard
 	wt             *webtransport.Server
 	startedAt      time.Time
 
@@ -116,6 +118,7 @@ func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string,
 		adminSecret:    strings.TrimSpace(adminSecret),
 		unauth:         newUnauthLimiter(DefaultMaxUnauthTotal, DefaultMaxUnauthPerIP),
 		quicGuard:      newQUICConnGuard(DefaultQUICGuardLimits()),
+		tcpGuard:       newTCPConnGuard(DefaultTCPGuardLimits()),
 		startedAt:      time.Now(),
 	}
 }
@@ -155,6 +158,7 @@ type StatsResponse struct {
 	Rooms         StatsRooms      `json:"rooms"`
 	Peers         StatsPeers      `json:"peers"`
 	QUIC          QUICGuardStats  `json:"quic"`
+	TCP           TCPGuardStats   `json:"tcp"`
 	Traffic       StatsTraffic    `json:"traffic"`
 	Auth          StatsAuth       `json:"auth"`
 	Runtime       StatsRuntimeMem `json:"runtime"`
@@ -196,6 +200,7 @@ type StatsRuntimeMem struct {
 func (s *RelayServer) StatsSnapshot() StatsResponse {
 	hm := s.hub.Metrics()
 	qm := s.quicGuard.Snapshot()
+	tm := s.tcpGuard.Snapshot()
 	uniIn := s.uniSpillIn.Load()
 	uniOut := s.uniSpillOut.Load()
 	var ms runtime.MemStats
@@ -212,6 +217,7 @@ func (s *RelayServer) StatsSnapshot() StatsResponse {
 			WS:     hm.WSPeers,
 		},
 		QUIC: qm,
+		TCP:  tm,
 		Traffic: StatsTraffic{
 			DatagramsRouted:  hm.DatagramsRouted,
 			UniSpillRouted:   uniIn + uniOut,
@@ -381,6 +387,12 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			originPatterns = append(originPatterns, o)
 		}
 	}
+	// Clear HTTP server ReadTimeout/WriteTimeout deadlines before hijacking for WebSocket
+	// so long-lived gameplay sockets are never cut off by HTTP request timeouts.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns: originPatterns,
 	})
@@ -407,6 +419,9 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if ok, closeCode, closeReason := s.hub.Register(peer); !ok {
 		_ = conn.Close(websocket.StatusCode(closeCode), closeReason)
 		return
+	}
+	if tcpEntry := tcpConnEntryFromContext(ctx); tcpEntry != nil {
+		tcpEntry.onPeerAuthenticated()
 	}
 	defer s.hub.Unregister(peer)
 
@@ -452,6 +467,9 @@ func (s *RelayServer) verifyHelloPayload(raw []byte, profile, code string) (Tick
 
 func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer *Peer) {
 	for {
+		if peer.IsClosed() {
+			return
+		}
 		readCtx, cancel := context.WithTimeout(ctx, s.hub.limits.IdleTimeout)
 		msgType, data, err := conn.Read(readCtx)
 		cancel()
@@ -459,6 +477,9 @@ func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer
 			if errors.Is(err, context.DeadlineExceeded) {
 				peer.Close(4408, "idle")
 			}
+			return
+		}
+		if peer.IsClosed() {
 			return
 		}
 		if msgType == websocket.MessageBinary {
@@ -470,6 +491,16 @@ func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer
 }
 
 func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, peer *Peer) {
+	writeCtx, cancelWrites := context.WithCancel(ctx)
+	defer cancelWrites()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelWrites()
+		case <-writeCtx.Done():
+		}
+	}()
+
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
@@ -477,21 +508,43 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 			err := conn.Write(wctx, websocket.MessageText, msg)
 			cancel()
 			if err != nil {
+				peer.Close(4408, "control write failed")
+				_ = conn.Close(websocket.StatusCode(4408), "control write failed")
 				return
 			}
 		}
 		if !closed {
 			for _, frame := range datagrams {
-				wctx, cancel := context.WithTimeout(ctx, controlWriteTimeout)
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				wctx, cancel := context.WithTimeout(writeCtx, controlWriteTimeout)
 				err := conn.Write(wctx, websocket.MessageBinary, frame)
 				cancel()
 				if err != nil {
 					s.transportDroppedSends.Add(1)
+					if peer.IsClosed() {
+						break
+					}
+					peer.Close(4408, "write failed")
+					_ = conn.Close(websocket.StatusCode(4408), "write failed")
 					return
 				}
 			}
 		}
-		if closed {
+		if closed || peer.IsClosed() {
+			if !closed {
+				moreControls, _, _, latestSig := peer.DrainOutgoing()
+				sig = latestSig
+				for _, msg := range moreControls {
+					wctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+					err := conn.Write(wctx, websocket.MessageText, msg)
+					cancel()
+					if err != nil {
+						break
+					}
+				}
+			}
 			code := websocket.StatusNormalClosure
 			if sig.Code >= 1000 && sig.Code <= 4999 {
 				code = websocket.StatusCode(sig.Code)
@@ -503,6 +556,7 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 		case <-peer.Notify():
 		case <-peer.Done():
 		case <-ctx.Done():
+			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
 		}
 	}
@@ -562,6 +616,9 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 
 func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func(), quicEntry *quicConnEntry) {
 	defer releaseUnauth()
+	defer func() {
+		_ = sess.CloseWithError(1000, "")
+	}()
 	ctx, cancel := context.WithCancel(sess.Context())
 	defer cancel()
 
@@ -613,6 +670,16 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	}
 	defer s.hub.Unregister(peer)
 
+	readCtx, cancelReads := context.WithCancel(ctx)
+	defer cancelReads()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelReads()
+		case <-ctx.Done():
+		}
+	}()
+
 	doneWrite := make(chan struct{})
 	go func() {
 		defer close(doneWrite)
@@ -620,9 +687,9 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		cancel()
 	}()
 
-	go s.wtDatagramReadLoop(ctx, sess, peer)
-	go s.wtUniSpillReadLoop(ctx, sess, peer)
-	s.wtControlReadLoop(ctx, ctrlStream, reader, &pending, peer)
+	go s.wtDatagramReadLoop(readCtx, sess, peer)
+	go s.wtUniSpillReadLoop(readCtx, sess, peer)
+	s.wtControlReadLoop(readCtx, ctrlStream, reader, &pending, peer)
 
 	peer.Close(1000, "")
 	<-doneWrite
@@ -752,27 +819,69 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 }
 
 func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Session, ctrl *webtransport.Stream, peer *Peer) {
+	spillCtx, cancelSpill := context.WithCancel(ctx)
+	defer cancelSpill()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelSpill()
+		case <-spillCtx.Done():
+		}
+	}()
+
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
 			line := append(msg, '\n')
 			_ = ctrl.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 			if _, err := ctrl.Write(line); err != nil {
+				peer.Close(4408, "control write failed")
+				_ = sess.CloseWithError(4408, "control write failed")
 				return
 			}
 		}
 		if !closed {
 			for _, frame := range datagrams {
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
 				if err := sess.SendDatagram(frame); err != nil {
-					if len(frame) <= maxUniSpillFrameBytes && s.sendWTUniSpill(ctx, sess, frame) {
-						s.uniSpillOut.Add(1)
-					} else {
-						s.transportDroppedSends.Add(1)
+					if peer.IsClosed() || ctx.Err() != nil {
+						break
 					}
+					var tooLarge *quic.DatagramTooLargeError
+					if errors.As(err, &tooLarge) && len(frame) <= maxUniSpillFrameBytes {
+						if s.sendWTUniSpill(spillCtx, sess, frame) {
+							s.uniSpillOut.Add(1)
+							continue
+						}
+						s.transportDroppedSends.Add(1)
+						if peer.IsClosed() || ctx.Err() != nil {
+							break
+						}
+						peer.Close(4408, "spill write stalled")
+						_ = sess.CloseWithError(4408, "spill write stalled")
+						return
+					}
+					s.transportDroppedSends.Add(1)
+					peer.Close(4408, "datagram write failed")
+					_ = sess.CloseWithError(4408, "datagram write failed")
+					return
 				}
 			}
 		}
-		if closed {
+		if closed || peer.IsClosed() {
+			if !closed {
+				moreControls, _, _, latestSig := peer.DrainOutgoing()
+				sig = latestSig
+				for _, msg := range moreControls {
+					line := append(msg, '\n')
+					_ = ctrl.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+					if _, err := ctrl.Write(line); err != nil {
+						break
+					}
+				}
+			}
 			code := webtransport.SessionErrorCode(1000)
 			if sig.Code >= 0 {
 				code = webtransport.SessionErrorCode(sig.Code)
@@ -784,6 +893,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 		case <-peer.Notify():
 		case <-peer.Done():
 		case <-ctx.Done():
+			_ = sess.CloseWithError(1000, "")
 			return
 		}
 	}
@@ -796,12 +906,17 @@ func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Ses
 	if err != nil {
 		return false
 	}
+	stopAbort := context.AfterFunc(uCtx, func() {
+		st.CancelWrite(0)
+		_ = st.SetWriteDeadline(time.Now())
+	})
+	defer stopAbort()
 	_ = st.SetWriteDeadline(time.Now().Add(2 * time.Second))
 	buf := make([]byte, 2+len(frame))
 	binary.BigEndian.PutUint16(buf[:2], uint16(len(frame)))
 	copy(buf[2:], frame)
 	if _, err := st.Write(buf); err != nil {
-		_ = st.Close()
+		st.CancelWrite(0)
 		return false
 	}
 	if err := st.Close(); err != nil {

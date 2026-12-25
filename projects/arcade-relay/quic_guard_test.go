@@ -118,7 +118,7 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 		MaxTotalConns:    DefaultMaxTotalQUICConns,
 		RetryThreshold:   DefaultQUICRetryThreshold,
 		HandshakeTimeout: 2 * time.Second,
-		BareTimeout:      3500 * time.Millisecond,
+		BareTimeout:      8 * time.Second,
 	})
 
 	cert := selfSignedTLS(t)
@@ -149,6 +149,41 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 
 	wtAddr := udpConn.LocalAddr().String()
 	wsBase := "ws" + strings.TrimPrefix(wsSrv.URL, "http")
+
+	// Connect a legitimate active WT host + WS guest match BEFORE the flood so we can prove
+	// active gameplay keeps flowing uninterrupted even when all 64/64 bare slots are saturated.
+	activeCtx, activeCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer activeCancel()
+	now0 := time.Now().Unix()
+	activeHostTok, _ := verifier.Issue(TicketClaims{
+		Room: "mw3-active", UserID: "active-host", IssuedAt: now0, ExpiresAt: now0 + 90,
+		Profile: ProfilePeer16, SeatID: 0, Host: true, Name: "ActiveHost", MaxPlayers: 4,
+	})
+	activeGuestTok, _ := verifier.Issue(TicketClaims{
+		Room: "mw3-active", UserID: "active-guest", IssuedAt: now0, ExpiresAt: now0 + 90,
+		Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "ActiveGuest", MaxPlayers: 4,
+	})
+	activeHostSess := dialWT(t, activeCtx, "https://"+wtAddr+"/wt/peer16/mw3-active")
+	defer activeHostSess.CloseWithError(0, "")
+	activeHostCtrl, err := activeHostSess.OpenStreamSync(activeCtx)
+	if err != nil {
+		t.Fatalf("active host OpenStreamSync failed: %v", err)
+	}
+	ahHello, _ := json.Marshal(map[string]string{"t": "hello", "ticket": activeHostTok})
+	if _, err := activeHostCtrl.Write(append(ahHello, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(activeHostCtrl).ReadBytes('\n'); err != nil {
+		t.Fatalf("active host hello failed: %v", err)
+	}
+	activeGuestWS, _, err := websocket.Dial(activeCtx, wsBase+"/ws/peer16/mw3-active?ticket="+activeGuestTok, nil)
+	if err != nil {
+		t.Fatalf("active guest WS dial failed: %v", err)
+	}
+	defer activeGuestWS.CloseNow()
+	if _, _, err := activeGuestWS.Read(activeCtx); err != nil {
+		t.Fatalf("active guest WS hello failed: %v", err)
+	}
 
 	runtime.GC()
 	var baseMem runtime.MemStats
@@ -219,9 +254,14 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 		t.Fatalf("expected QUIC Retry verification to trigger under flood")
 	}
 
-	// Verify a legitimate WebTransport peer from another IP connects cleanly DURING the flood.
-	multiIPSupported := canBindLoopbackIP("127.0.0.2") && canBindLoopbackIP("127.0.1.200")
-	if multiIPSupported {
+	// Phase 2: Multi-IP checks (explicitly visible skip when extra loopback IPs are unavailable).
+	t.Run("multi_ip_global_flood_all_64_slots", func(t *testing.T) {
+		if !canBindLoopbackIP("127.0.0.2") || !canBindLoopbackIP("127.0.1.200") || !canBindLoopbackIP("127.0.2.1") {
+			t.Skip("extra loopback IPv4 addresses (127.0.0.2, 127.0.1.200, 127.0.2.1) cannot be bound on this OS; skipping multi-IP global 64-slot flood subtest")
+		}
+
+		// Per-IP isolation: while 127.0.0.1 holds all 8/8 per-IP bare slots, a legitimate peer
+		// from a different IP (127.0.0.2) still connects cleanly over WebTransport.
 		legitCtx, legitCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer legitCancel()
 		now := time.Now().Unix()
@@ -235,7 +275,7 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 		legitSess := dialWTFromIP(t, legitCtx, "127.0.0.2", "https://"+wtAddr+"/wt/peer16/mw3-stress")
 		st, err := legitSess.OpenStreamSync(legitCtx)
 		if err != nil {
-			t.Fatalf("legit WT peer failed to open control stream during flood: %v", err)
+			t.Fatalf("legit WT peer failed to open control stream during same-IP flood: %v", err)
 		}
 		hello, _ := json.Marshal(map[string]string{"t": "hello", "ticket": tok})
 		if _, err := st.Write(append(hello, '\n')); err != nil {
@@ -244,13 +284,11 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 		rd := bufio.NewReader(st)
 		line, err := rd.ReadBytes('\n')
 		if err != nil || !strings.Contains(string(line), `"transport":"wt"`) {
-			t.Fatalf("legit WT peer did not receive hello ack during flood: %q err=%v", string(line), err)
+			t.Fatalf("legit WT peer did not receive hello ack during same-IP flood: %q err=%v", string(line), err)
 		}
 		_ = legitSess.CloseWithError(0, "done")
-	}
 
-	// Phase 2: Multi-IP global flood (220 distinct IPs) to verify global MaxBareTotal (64) & RSS cap.
-	if multiIPSupported {
+		// Saturate ALL 64/64 global bare slots from 220 distinct IPs.
 		const multiIPFlood = 220
 		var (
 			multiAccepted atomic.Int64
@@ -276,8 +314,27 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 		multiWG.Wait()
 
 		snap2 := relay.quicGuard.Snapshot()
-		if snap2.ActiveBare > DefaultMaxBareQUICTotal {
-			t.Fatalf("global bare QUIC cap exceeded: active_bare=%d max=%d", snap2.ActiveBare, DefaultMaxBareQUICTotal)
+		if snap2.ActiveBare != DefaultMaxBareQUICTotal {
+			t.Fatalf("expected all %d global bare slots saturated, got active_bare=%d", DefaultMaxBareQUICTotal, snap2.ActiveBare)
+		}
+
+		// With all 64/64 global bare slots full:
+		// 1) A new unauthenticated dial from an untouched IP (127.0.2.1) must be rejected.
+		rejCtx, rejCancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+		_, rejCleanup, rejErr := dialBareQUICFromIP(rejCtx, "127.0.2.1", wtAddr)
+		rejCancel()
+		if rejErr == nil {
+			rejCleanup()
+			t.Fatalf("expected new bare QUIC dial to be rejected while all %d/%d global bare slots are full", DefaultMaxBareQUICTotal, DefaultMaxBareQUICTotal)
+		}
+
+		// 2) An already-authenticated match must continue exchanging datagrams cleanly while all 64/64 bare slots are full.
+		if err := activeGuestWS.Write(activeCtx, websocket.MessageBinary, append([]byte{0, 0}, []byte("during-64-flood")...)); err != nil {
+			t.Fatalf("active guest send during 64/64 flood failed: %v", err)
+		}
+		gotFull, err := activeHostSess.ReceiveDatagram(activeCtx)
+		if err != nil || string(gotFull[2:]) != "during-64-flood" {
+			t.Fatalf("active match disrupted during 64/64 flood: got=%q err=%v", string(gotFull), err)
 		}
 
 		var peakMem runtime.MemStats
@@ -290,18 +347,20 @@ func TestBareQUICConnectionMemoryGuardStress(t *testing.T) {
 			snap2.ActiveBare, DefaultMaxBareQUICTotal, snap2.Rejected, snap2.RetryTriggered, multiAccepted.Load(), heapDeltaMiB, rssMiB, peakGoroutines, baseGoroutines)
 
 		const containerCapBytes = 96 << 20
-		// Under -race, ThreadSanitizer maps ~4-10x shadow memory into process RSS; enforce the
-		// 96 MiB RSS ceiling on non-race builds and keep Go heap delta tightly bounded everywhere.
 		if !raceDetectorEnabled && peakRSS > 0 && peakRSS >= containerCapBytes {
 			t.Fatalf("RSS exceeded 96 MiB container cap under bare QUIC flood: %.2f MiB", rssMiB)
 		}
 		if int64(peakMem.HeapAlloc)-int64(baseMem.HeapAlloc) > 48<<20 {
 			t.Fatalf("heap delta exceeded 48 MiB under bare QUIC flood: %.2f MiB", heapDeltaMiB)
 		}
-	}
+	})
+
+	// Close the pre-flood active match before checking post-eviction zero total connections.
+	_ = activeGuestWS.CloseNow()
+	_ = activeHostSess.CloseWithError(0, "done")
 
 	// Phase 3: Wait for BareTimeout to evict ALL idle bare QUIC connections (even with QUIC PING keepalives).
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(14 * time.Second)
 	for time.Now().Before(deadline) {
 		snap := relay.quicGuard.Snapshot()
 		if snap.ActiveBare == 0 && snap.ActiveTotal == 0 {
