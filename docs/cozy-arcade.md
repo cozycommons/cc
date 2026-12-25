@@ -851,7 +851,8 @@ Rank, unlocks, classes and killstreaks are the game's own Combat Training stats.
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved.
+save wins and the other says that its rank is not being saved. Tabs of one browser share the `localStorage` copy: a tab
+that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
