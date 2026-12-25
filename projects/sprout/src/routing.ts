@@ -2,7 +2,7 @@ import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
 import type { AppUser, UserId } from "@cozy/app";
 import { acceptsDirectSql, directSqlPath } from "./direct-sql";
 import { SPEECH_AGENT, speechAgentPath } from "./routes/speech";
-import { hasMigrationToken, json, sameSecret } from "./storage";
+import { hasMigrationToken, json, matchesFingerprint } from "./storage";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -11,7 +11,7 @@ export interface RoutingEnv extends BlobEnv {
   SPROUT: { getByName(name: string): Pick<Fetcher, "fetch"> };
   SPEECH: { getByName(name: string): Pick<Fetcher, "fetch"> };
   MIGRATION_TOKEN?: string;
-  SPROUT_SPEECH_KEY?: string;
+  SPROUT_SPEECH_KEY_SHA256?: string;
 }
 
 function verifiedUser(request: Request): AppUser | null {
@@ -45,7 +45,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
 
   if (path === speechAgentPath) {
     const supplied = request.headers.get("X-Sprout-Speech-Key") ?? "";
-    if (!env.SPROUT_SPEECH_KEY || !sameSecret(supplied, env.SPROUT_SPEECH_KEY)) {
+    if (!matchesFingerprint(supplied, env.SPROUT_SPEECH_KEY_SHA256 ?? "")) {
       return json({ detail: "Not Found" }, 404);
     }
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {

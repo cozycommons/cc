@@ -6,6 +6,7 @@
   "workers_dev": false,
   "minify": true,
   "preview_urls": false,
+  "vars": { "SPROUT_SPEECH_KEY_SHA256": "a12cc963e0a1c070c7b325be5b8a5b8be4845ee1736737e9907807f918d21507" },
   "assets": {
     "directory": "./frontend/dist",
     "binding": "ASSETS",

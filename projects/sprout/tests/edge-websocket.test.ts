@@ -1,7 +1,7 @@
 import { Miniflare, Response as MiniflareResponse } from "miniflare";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { SPEECH_FRAME_MAX_BYTES } from "../src/contracts/speech";
-import { bundleWorker, sproutWorker } from "./runtime";
+import { bundleWorker, fingerprint, sproutWorker } from "./runtime";
 
 const KEY = "test-speech-key";
 const SPROUT = "https://sprout.cozycommons.dev";
@@ -54,7 +54,7 @@ describe("WebSocket 101 through infra/apps/edge", () => {
             },
           },
         },
-        sproutWorker(sprout, { SPROUT_SPEECH_KEY: KEY }),
+        sproutWorker(sprout, { SPROUT_SPEECH_KEY_SHA256: fingerprint(KEY) }),
         { config: plain("echo", echo) },
       ],
     });

@@ -16,7 +16,7 @@ export interface Env {
   SPEECH: DurableObjectNamespace<SpeechBrokerDO>;
   BLOBS?: R2Bucket;
   MIGRATION_TOKEN?: string;
-  SPROUT_SPEECH_KEY?: string;
+  SPROUT_SPEECH_KEY_SHA256?: string;
 }
 
 export class SproutAppDO extends DurableObject<Env> {

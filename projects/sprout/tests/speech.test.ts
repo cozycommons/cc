@@ -3,7 +3,7 @@ import { Miniflare } from "miniflare";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { decodeSpeechFrame, encodeSpeechFrame, SPEECH_FRAME_MAX_BYTES, type AsrScore, type SpeechTarget } from "../src/contracts/speech";
 import { agentIsLive, speechRoutes, STALE_PING_MS } from "../src/routes/speech";
-import { bundleWorker, sproutWorker } from "./runtime";
+import { bundleWorker, fingerprint, sproutWorker } from "./runtime";
 
 const KEY = "test-speech-key";
 const BASE = "https://sprout.cozycommons.dev";
@@ -118,7 +118,7 @@ describe("speech broker", () => {
     runtime = new Miniflare({
       cf: false,
       workers: [
-        sproutWorker(worker, { SPROUT_SPEECH_KEY: KEY }),
+        sproutWorker(worker, { SPROUT_SPEECH_KEY_SHA256: fingerprint(KEY) }),
         {
           config: {
             name: "edge",
@@ -203,7 +203,7 @@ describe("speech broker", () => {
     return { status: response.status, body: (await response.json()) as Record<string, unknown>, headers: response.headers };
   }
 
-  test("the agent route fails closed when SPROUT_SPEECH_KEY is missing, wrong or not upgraded", async () => {
+  test("the agent route fails closed when the key or its fingerprint is missing, wrong or not upgraded", async () => {
     for (const headers of [
       { Upgrade: "websocket" },
       { Upgrade: "websocket", "X-Sprout-Speech-Key": "" },
@@ -213,7 +213,7 @@ describe("speech broker", () => {
       expect(response.status).toBe(404);
     }
 
-    for (const badKey of [undefined, "", `${KEY.slice(0, -1)}X`, `${KEY}x`, KEY.slice(0, -1), "wrong-key"]) {
+    for (const badKey of [undefined, "", `${KEY.slice(0, -1)}X`, `${KEY}x`, KEY.slice(0, -1), "wrong-key", fingerprint(KEY)]) {
       const headers: Record<string, string> = { Upgrade: "websocket" };
       if (badKey !== undefined) headers["X-Sprout-Speech-Key"] = badKey;
       const response = await runtime.dispatchFetch(`${BASE}/api/speech/agent`, { headers });
