@@ -2,22 +2,16 @@
 //   npm run build && node e2e/arcade-pages.mjs                 made-up data, signed out and signed in
 //   node e2e/arcade-pages.mjs --visitor phone-signed-in     one kind of visitor, as each CI job does
 //   node e2e/arcade-pages.mjs --live https://cozycommons.dev   the live site, signed out, links only
-import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
-import {createServer} from 'node:http';
-import {availableParallelism, tmpdir} from 'node:os';
-import {extname, join, normalize} from 'node:path';
+import {mkdir, writeFile} from 'node:fs/promises';
+import {availableParallelism} from 'node:os';
+import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {DIST, findChrome, listen, openChrome, pages} from './arcade-chrome.mjs';
 import {USER, reply, session} from './arcade-pages-api.mjs';
 
 const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}}});
-const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
-// The addresses CI builds with. The test server swaps them for its own.
-const BUILT_FOR = ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
-const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2'};
 const PATIENCE = 20_000;
 const TIME_LIMIT = 10 * 60_000;
 const SIZES = {desktop: [1280, 900], phone: [390, 844]};
@@ -27,12 +21,7 @@ if (!VISITORS.length) throw new Error(`--visitor must be one of ${EVERYONE.map((
 const TABS = Math.min(4, Math.max(1, Math.floor(availableParallelism() / VISITORS.length)));
 // Tetris Friends opens on its own mode menu, under the name its package gives it.
 const SAME_GAME = {'Blocks and Friends': 'Tetris Friends'};
-const CHROME = flags.chrome || process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-if (!CHROME) throw new Error('Chrome was not found. Pass --chrome or set CHROME_PATH.');
-
-const listen = handler => new Promise(resolve => {
-  const server = createServer(handler).listen(0, '127.0.0.1', () => resolve({server, origin: `http://127.0.0.1:${server.address().port}`}));
-});
+const CHROME = findChrome(flags.chrome);
 
 const unknown = new Set();
 async function api(req, res) {
@@ -53,78 +42,6 @@ async function api(req, res) {
   const answer = url.pathname.startsWith('/arcade/') ? reply(req.method, url.pathname.slice(8), url.searchParams, body, `http://${req.headers.host}`) : null;
   if (!answer) unknown.add(`${req.method} ${url.pathname}`);
   return json(answer || {});
-}
-
-function pages(apiOrigin) {
-  const files = new Map();
-  async function load(pathname) {
-    const file = join(DIST, normalize(decodeURIComponent(pathname)));
-    const found = extname(file) && file.startsWith(DIST) && existsSync(file);
-    if (extname(file) && !found) return null;
-    const type = TYPES[found ? extname(file) : '.html'] || 'application/octet-stream';
-    const body = await readFile(found ? file : join(DIST, 'index.html'));
-    return {type, body: /html|javascript/.test(type) ? BUILT_FOR.reduce((text, origin) => text.replaceAll(origin, apiOrigin), body.toString()) : body};
-  }
-  return async (req, res) => {
-    const {pathname} = new URL(req.url, 'http://app');
-    if (!files.has(pathname)) files.set(pathname, load(pathname));
-    const file = await files.get(pathname);
-    if (!file) return res.writeHead(404).end();
-    return res.writeHead(200, {'Content-Type': file.type, 'Cache-Control': pathname.startsWith('/assets/') ? 'max-age=3600' : 'no-cache'}).end(file.body);
-  };
-}
-
-async function openChrome() {
-  const profile = await mkdtemp(join(tmpdir(), 'arcade-pages-'));
-  const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-features=BackForwardCache,SpareRendererForSitePerProcess', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
-  const address = await new Promise((resolve, reject) => {
-    let log = '';
-    chrome.stderr.on('data', data => {log += data; const found = /ws:\/\/\S+/.exec(log); if (found) resolve(found[0]);});
-    chrome.once('error', reject);
-    chrome.once('exit', () => reject(new Error(`Chrome closed early.\n${log}`)));
-  });
-  const socket = new WebSocket(address);
-  await new Promise((resolve, reject) => {socket.onopen = resolve; socket.onerror = reject;});
-  let last = 0;
-  const waiting = new Map();
-  const listeners = new Map();
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data);
-    if (!message.id) {
-      const listener = listeners.get(message.sessionId);
-      if (typeof listener === 'function') listener(message);
-      return;
-    }
-    const call = waiting.get(message.id);
-    if (message.error) call?.reject(new Error(message.error.message));
-    else call?.resolve(message.result);
-  };
-  const failAll = reason => {for (const {reject} of waiting.values()) reject(new Error(reason));};
-  socket.onclose = () => failAll('Chrome closed');
-  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-    if (socket.readyState !== WebSocket.OPEN) {reject(new Error('Chrome closed')); return;}
-    const id = ++last;
-    const timer = setTimeout(() => waiting.get(id)?.reject(new Error(`${method} got no answer`)), 2 * PATIENCE);
-    const done = settle => value => {clearTimeout(timer); waiting.delete(id); settle(value);};
-    waiting.set(id, {resolve: done(resolve), reject: done(reject)});
-    socket.send(JSON.stringify({id: last, method, params, sessionId}));
-  });
-  return {
-    // Each tab has its own storage, so signing out in one cannot affect another.
-    async tab(onEvent) {
-      const {browserContextId} = await send('Target.createBrowserContext');
-      const {targetId} = await send('Target.createTarget', {url: 'about:blank', browserContextId});
-      const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});
-      listeners.set(sessionId, onEvent);
-      return (method, params) => send(method, params, sessionId);
-    },
-    async close() {
-      const closed = new Promise(resolve => {if (chrome.exitCode === null && chrome.signalCode === null) chrome.once('exit', resolve); else resolve();});
-      await send('Browser.close').catch(() => chrome.kill());
-      await closed;
-      await rm(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
-    },
-  };
 }
 
 // Runs inside the page.
@@ -409,7 +326,7 @@ if (!base) {
   servers.push(await listen(pages(servers[0].origin)));
   base = servers[1].origin;
 }
-const chrome = await openChrome();
+const chrome = await openChrome(CHROME, {prefix: 'arcade-pages-', timeoutMs: 2 * PATIENCE});
 let failed = false;
 try {
   for (const result of await Promise.all(VISITORS.map(visitor => visit(chrome, base, visitor)))) {
