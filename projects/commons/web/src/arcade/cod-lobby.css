@@ -451,7 +451,7 @@
   .cod-lobby-page .halo-lobby-bar .halo-btn { flex: none; min-height: 40px; padding: 8px 11px; white-space: nowrap; }
   .cod-lobby-page .halo-lobby-bar .halo-lobby-actions { flex: none; flex-wrap: nowrap; }
   .cod-lobby-page .halo-select { min-height: 42px; }
-  .cod-lobby-page details summary { display: flex; align-items: center; min-height: 42px; }
+  .cod-lobby-page details summary { padding-block: 10px; }
   .cod-lobby-page .cod-check { min-height: 42px; }
   .cod-lobby-page .cod-tabs [role="tab"] { flex: 1; padding: 0 8px; }
   .cod-lobby-page .cod-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
