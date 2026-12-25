@@ -298,9 +298,12 @@ def test_openbf_meta_lists_every_stock_bf1_and_bf2_map_with_valid_modes(openbf):
     assert by_id["tat2"]["mode_eras"]["eli"] == ["gcw"]
     assert by_id["tat2"]["mode_eras"]["con"] == ["gcw", "cw"]
     assert by_id["tat2"]["modes"][0] == "con"
-    assert by_id["bf1_bes2"]["modes"] == ["con"] and by_id["bf1_bes2"]["eras"] == ["cw", "gcw"]
+    assert by_id["bf1_bes2"]["modes"] == ["con", "eli"] and by_id["bf1_bes2"]["eras"] == ["cw", "gcw"]
+    heroes = {key for key, entry in by_id.items() if "eli" in entry["modes"]}
+    assert heroes == {key for key, entry in by_id.items() if "con" in entry["modes"]}
+    assert all(by_id[key]["mode_eras"]["eli"] == ["gcw"] for key in heroes)
     assert by_id["bf2_kas2"]["mode_eras"]["hunt"] == ["cw"]
-    assert by_id["bf1_geo1"]["eras"] == ["cw"]
+    assert by_id["bf1_geo1"]["mode_eras"] == {"con": ["cw"], "hunt": ["cw"], "eli": ["gcw"]}
     assert [g["id"] for g in meta["games"]] == ["bf2", "bf1"]
 
 
@@ -325,7 +328,8 @@ def test_openbf_room_on_underscored_map_gets_hyphenated_code_and_relay_ticket(op
 @pytest.mark.parametrize("body", [
     {"map": "bf2_spa1", "mode": "con", "era": "gcw"},
     {"map": "bf2_spa1", "mode": "ass", "era": "cw"},
-    {"map": "bf1_bes2", "mode": "eli", "era": "gcw"},
+    {"map": "bf2_spa1", "mode": "eli", "era": "gcw"},
+    {"map": "bf1_geo1", "mode": "con", "era": "gcw"},
     {"map": "tat2", "mode": "eli", "era": "cw"},
     {"map": "bf2_kas2", "mode": "hunt", "era": "gcw"},
     {"map": "bf1_hot1", "mode": "con", "era": "cw"},

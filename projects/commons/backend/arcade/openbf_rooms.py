@@ -80,8 +80,8 @@ MAPS: dict[str, OpenbfMap] = {
     "bf1_rhn2": OpenbfMap("Rhen Var: Citadel", "bf1", {"con": BOTH}),
     "bf1_yav1": OpenbfMap("Yavin 4: Temple", "bf1", {"con": BOTH}),
     "bf1_yav2": OpenbfMap("Yavin 4: Arena", "bf1", {"con": BOTH}),
-    "tat2": OpenbfMap("Tatooine: Mos Eisley", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW, "hunt": GCW}),
-    "bf2_cor1": OpenbfMap("Coruscant: Jedi Temple", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW}),
+    "tat2": OpenbfMap("Tatooine: Mos Eisley", "bf2", {"con": BOTH, "ctf": BOTH, "hunt": GCW}),
+    "bf2_cor1": OpenbfMap("Coruscant: Jedi Temple", "bf2", {"con": BOTH, "ctf": BOTH}),
     "bf2_dag1": OpenbfMap("Dagobah: Swamp", "bf2", {"con": BOTH, "ctf": BOTH}),
     "bf2_dea1": OpenbfMap("Death Star: Interior", "bf2", {"con": BOTH, "1flag": BOTH}),
     "bf2_end1": OpenbfMap("Endor: Bunker", "bf2", {"con": GCW, "1flag": GCW, "hunt": GCW}),
@@ -105,6 +105,10 @@ MAPS: dict[str, OpenbfMap] = {
     "bf2_spa8": OpenbfMap("Space Hoth", "bf2", {"ass": GCW, "1flag": GCW}),
     "bf2_spa9": OpenbfMap("Space Tatooine", "bf2", {"ass": GCW, "1flag": GCW}),
 }
+# Heroes fight on any ground map, always in the Galactic Civil War.
+for _map in MAPS.values():
+    if "con" in _map.mode_eras:
+        _map.mode_eras["eli"] = GCW
 GAMES = {"bf2": "Battlefront II", "bf1": "Battlefront I"}
 ERAS = {"cw": "Clone Wars", "gcw": "Galactic Civil War"}
 MODES = {
