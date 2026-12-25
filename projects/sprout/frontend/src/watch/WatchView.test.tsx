@@ -492,6 +492,39 @@ describe("word lookup", () => {
     expect(container.textContent).toContain("其實");
   });
 
+  test("a multi-pattern focus activates a custom Focus pill and filters matching clips", async () => {
+    await render({
+      focus: {
+        clipId: "clip-b",
+        patternIds: ["kei4-sat6", "jyun4-loi4"],
+        filterLabel: "My Focus (2)",
+      },
+    });
+    expect(current().dataset.clip).toBe("clip-b");
+    expect(container.querySelector('.wt-pills [aria-checked="true"]')?.textContent).toBe("My Focus (2)");
+    await click(button("All"));
+    expect(container.querySelector('.wt-pills [aria-checked="true"]')?.textContent).toBe("All");
+  });
+
+  test("WordPopover shows a toggleable HK ↔ TW Bridge card for bridged words only", async () => {
+    window.localStorage.clear();
+    await render();
+    await click(word("l1w1"));
+    const collapsed = popover()?.querySelector<HTMLButtonElement>('[data-testid="bridge-card-collapsed"] button');
+    expect(collapsed?.textContent).toContain("HK ↔ TW Bridge");
+    expect(collapsed?.textContent).toContain("qí shí");
+
+    await click(collapsed!);
+    const card = popover()?.querySelector<HTMLElement>('[data-testid="bridge-card"]');
+    expect(card?.textContent).toContain("Same word · T4 → T2");
+    expect(card?.textContent).toContain("Cantonese (HK)");
+    expect(card?.textContent).toContain("Taiwan Mandarin (TW)");
+
+    await click(word("l1w6"));
+    expect(popover()?.querySelector('[data-testid="bridge-card"]')).toBeNull();
+    expect(popover()?.querySelector('[data-testid="bridge-card-collapsed"]')).toBeNull();
+  });
+
   test("Examples counts other clips and jumps to one", async () => {
     await render();
     await seek(3000);

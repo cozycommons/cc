@@ -7,10 +7,12 @@ import { hanOf, type CourseRef, type FeedManifest, type LaneType } from "../../.
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import { CharacterBreakdown } from "../characters/CharacterBreakdown";
 import type { ClipFocus, ShadowRequest } from "../shell";
+import { BridgeCard } from "../bridge/BridgeCard";
+import { lookupBridgeByNode } from "../bridge/entries";
 import { Surface } from "../theme/Surface";
 import { RubyText, RubyWord } from "../tone/RubyText";
 import { kindLabels, masteryLabels } from "./Canvas";
-import { bridges, coreNode, patternNotes } from "./core";
+import { patternNotes } from "./core";
 import { syllablesOf as spokenSyllables } from "../words/syllables";
 import { courseRefsOf, FOCUS_LIMIT, neighbors, syllablesOf, uniqueCourses, type ViewGraph } from "./model";
 
@@ -104,7 +106,7 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
   const note = patternNotes.get(node.id);
   const pattern = node.kind === "pattern" ? feed?.patterns.find((entry) => entry.id === node.patternId) : undefined;
   const template = pattern?.template ?? note?.template;
-  const bridge = coreNode(bridges.get(node.id) ?? "");
+  const bridge = lookupBridgeByNode(node);
   const before = view.edges.flatMap((edge) => (edge.kind === "builds_on" && edge.from === node.id ? [view.nodes.get(edge.to)!] : []));
   const after = view.edges.flatMap((edge) => (edge.kind === "builds_on" && edge.to === node.id ? [view.nodes.get(edge.from)!] : []));
   const characters = linked.filter((other) => other.kind === "char");
@@ -208,14 +210,8 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
         </section>
       )}
 
-      {bridge && "lane" in bridge && "reading" in bridge && (
-        <section className="lg-section">
-          <h3>In {bridge.lane === "mandarin" ? "Mandarin" : "Cantonese"}</h3>
-          <p className="lg-bridge">
-            <strong lang={bridge.lane === "mandarin" ? "zh-TW" : "zh-HK"}>{bridge.label}</strong>
-            <span>{bridge.reading}</span>
-          </p>
-        </section>
+      {bridge && "lane" in node && (
+        <BridgeCard entry={bridge} currentLane={node.lane} opts={prefs.display_opts} variant="inspector" />
       )}
 
       <Links title="Builds on" nodes={before} onSelect={onSelect} />

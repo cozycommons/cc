@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
 import { Surface } from "../theme/Surface";
+import { useBridgeVisible } from "../bridge/prefs";
 import type { SurfaceName } from "./palette";
 import { RubyText, RubyWord, type RubyWordData } from "./RubyText";
 import { ToneLegend } from "./ToneLegend";
@@ -68,6 +69,7 @@ export function DisplaySheet({
   onOptsChange,
   onReadingModeChange,
 }: DisplaySheetProps) {
+  const [bridgeVisible, setBridgeVisible] = useBridgeVisible();
   const romanization = lane === "cantonese" ? "Jyutping" : "Pinyin";
   const readingNames: Record<ReadingMode, string> = { both: "Both", reading: romanization, hanzi: "Characters" };
   return (
@@ -126,6 +128,11 @@ export function DisplaySheet({
             {toggles.map(([key, label]) => (
               <Toggle key={key} label={label} checked={opts[key]} onChange={(checked) => onOptsChange({ [key]: checked })} />
             ))}
+            <Toggle
+              label="HK ↔ TW Bridge"
+              checked={bridgeVisible}
+              onChange={setBridgeVisible}
+            />
           </div>
         </Surface>
       </DialogContent>

@@ -17,6 +17,7 @@ import {
   type SproutState,
 } from "./api";
 import { userPrefsApi } from "./clients/userPrefs";
+import { recordStudiedLane, syncStudiedLanes } from "./bridge/prefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
@@ -160,6 +161,11 @@ export default function SproutApp() {
       fridgeApi.library().then(newestPerLabel),
     ]);
     setState(st);
+    const studied: Lane[] = [st.prefs.primary_lane];
+    for (const key of Object.keys(st.level_profiles)) {
+      if (key === "cantonese" || key === "mandarin") studied.push(key);
+    }
+    syncStudiedLanes(studied);
     setOpenBank(bank);
     setFridgeItems(libraries);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
@@ -320,6 +326,7 @@ export default function SproutApp() {
     try {
       const nextPrefs = await sproutApi.updatePrefs({ primary_lane: nextLane });
       setState((prev) => (prev ? { ...prev, prefs: nextPrefs } : prev));
+      recordStudiedLane(nextLane);
     } catch (err) {
       show(before);
       setError(err instanceof Error ? err.message : "Could not update lane");

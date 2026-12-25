@@ -6,6 +6,8 @@ import { Toggle } from "@ui-sdk/react/toggle";
 import { BookOpen, Bookmark, Check, Mic, Pencil, Play, Volume2, X } from "lucide-react";
 import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import { BridgeCard } from "../bridge/BridgeCard";
+import { lookupBridgeByWord } from "../bridge/entries";
 import { CharacterBreakdown } from "../characters/CharacterBreakdown";
 import type { Graph } from "../graph/model";
 import { RubyText, RubyWord } from "../tone/RubyText";
@@ -33,13 +35,20 @@ type PanelKey = "meaning" | "characters" | "examples";
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function Meaning({ target, course, vocabulary, onOpenCourse }: Pick<WordPopoverProps, "target" | "course" | "vocabulary" | "onOpenCourse">) {
-  const { word, entry } = target;
+function Meaning({
+  target,
+  opts,
+  course,
+  vocabulary,
+  onOpenCourse,
+}: Pick<WordPopoverProps, "target" | "opts" | "course" | "vocabulary" | "onOpenCourse">) {
+  const { clip, word, entry } = target;
   const trick = vocabulary.savedCard(word)?.memory_trick ?? "";
   const [draft, setDraft] = useState<string | null>(null);
   const meaning = word.gloss || entry.senses[0];
   const others = entry.senses.filter((sense) => sense !== meaning);
   const tags = [entry.pos, entry.register === "neutral" ? null : entry.register].filter((tag) => tag !== null);
+  const bridge = lookupBridgeByWord({ lane: clip.lane, word: word.text, reading: entry.reading, lexKey: word.lexKey });
   return (
     <>
       <p className="wt-meaning">{meaning}</p>
@@ -49,6 +58,7 @@ function Meaning({ target, course, vocabulary, onOpenCourse }: Pick<WordPopoverP
           {tags.map((tag) => <li key={tag}>{capital(tag)}</li>)}
         </ul>
       )}
+      {bridge && <BridgeCard entry={bridge} currentLane={clip.lane} opts={opts} variant="popover" />}
       <div className="wt-links">
         {draft === null ? (
           <Button className="wt-trick" onClick={() => setDraft(trick)}>
@@ -138,7 +148,7 @@ export function WordPopover({
           {panels.map(([key, name]) => <TabsTab key={key} value={key}>{name}</TabsTab>)}
         </TabsList>
         <TabsPanel value="meaning" className="wt-pop-panel">
-          <Meaning key={word.id} target={target} course={course} vocabulary={vocabulary} onOpenCourse={onOpenCourse} />
+          <Meaning key={word.id} target={target} opts={opts} course={course} vocabulary={vocabulary} onOpenCourse={onOpenCourse} />
         </TabsPanel>
         <TabsPanel value="characters" className="wt-pop-panel">
           <CharacterBreakdown

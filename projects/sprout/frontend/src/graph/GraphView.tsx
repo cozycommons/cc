@@ -8,6 +8,8 @@ import { graphApi } from "../clients/graph";
 import type { ShellProps } from "../shell";
 import { Canvas, kindLabels, MasteryLegend, masteryLabels, nodeName } from "./Canvas";
 import { usePublished } from "./feed";
+import { buildFocusPlaylist, buildQuickFocusPlaylist, laneFocusIds } from "./focusPlaylist";
+import { FocusPlaylistBar } from "./FocusPlaylistBar";
 import { Inspector } from "./Inspector";
 import { familiesOf, filterKeys, layoutGraph, type FilterKey } from "./layout";
 import { FOCUS_LIMIT, recommend, spread, viewGraph, type Evidence } from "./model";
@@ -96,15 +98,32 @@ export function GraphView({ lane, prefs, onPrefsChange, onOpenClip, onOpenCourse
   );
   const masteryOf = useCallback((id: string): NodeMastery => mastery.get(id)?.mastery ?? 0, [mastery]);
   const focusIds = prefs.focus_node_ids;
+  const kidsOnly = prefs.audience_preset === "kids";
+  const activeFocusIds = useMemo(() => laneFocusIds(view, focusIds), [view, focusIds]);
   const focused = useMemo(() => new Set(focusIds.map((id) => view.twins.get(id) ?? id)), [focusIds, view]);
-  const suggestions = useMemo(
+  const recommended = useMemo(
     () =>
       progress
-        ? recommend(graph, { lane, mastery: masteryOf, focus: focusIds, due: new Set(progress.due) })
-            .filter((suggestion) => suggestion.reason !== "pinned")
-            .slice(0, 3)
+        ? recommend(graph, { lane, mastery: masteryOf, focus: focusIds, due: new Set(progress.due) }).filter(
+            (suggestion) => suggestion.reason !== "pinned",
+          )
         : [],
     [graph, lane, masteryOf, focusIds, progress],
+  );
+  const suggestions = useMemo(() => recommended.slice(0, 3), [recommended]);
+  const focusPlaylist = useMemo(
+    () => buildFocusPlaylist({ view, feed: published.feed, nodeIds: activeFocusIds, source: "focus", kidsOnly }),
+    [view, published.feed, activeFocusIds, kidsOnly],
+  );
+  const quickPlaylist = useMemo(
+    () =>
+      buildQuickFocusPlaylist({
+        view,
+        feed: published.feed,
+        nodeIds: recommended.map((item) => item.nodeId),
+        kidsOnly,
+      }),
+    [view, published.feed, recommended, kidsOnly],
   );
   const families = useMemo(() => familiesOf(view, filter, focusIds), [view, filter, focusIds]);
   const highlighted = target === null ? null : (view.twins.get(target) ?? target);
@@ -153,6 +172,16 @@ export function GraphView({ lane, prefs, onPrefsChange, onOpenClip, onOpenCourse
           <Button className="lg-retry" onClick={retry}>Retry</Button>
         </p>
       )}
+
+      <FocusPlaylistBar
+        lane={lane}
+        focusCount={activeFocusIds.length}
+        focusPlaylist={focusPlaylist}
+        quickPlaylist={quickPlaylist}
+        onOpenClip={onOpenClip}
+        onSay={onShadow}
+        onProgress={() => void refresh()}
+      />
 
       {suggestions.length > 0 && (
         <section className="lg-next" aria-labelledby="graph-next">

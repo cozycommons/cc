@@ -18,7 +18,15 @@ import type { ClipFocus, ShellProps } from "../shell";
 import { BlobPool } from "./blobPool";
 import { canShadow, ClipSlide } from "./ClipSlide";
 import { pageAt, resumeMs } from "./cues";
-import { examplesFor, feedCards, filterOptions, type ExampleRef, type FeedFilter } from "./feed";
+import {
+  examplesFor,
+  feedCards,
+  filterOptions,
+  multiPatternFilter,
+  type CustomPatternFilter,
+  type ExampleRef,
+  type FeedFilter,
+} from "./feed";
 import { fetchFridgeBlob } from "./fridgeBlob";
 import type { Speed } from "./Rail";
 import { createSnippetPlayer, type Snippet } from "./snippet";
@@ -82,6 +90,7 @@ export function WatchFeed({
 }: WatchFeedProps) {
   const kidsOnly = prefs.audience_preset === "kids";
   const [picked, setPicked] = useState<FeedFilter>("all");
+  const [customFilter, setCustomFilter] = useState<CustomPatternFilter | null>(null);
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [seenFocus, setSeenFocus] = useState<ClipFocus | null>(null);
@@ -97,7 +106,10 @@ export function WatchFeed({
   const [, redraw] = useState(0);
   const { graph } = usePublished(libraryId).published;
 
-  const options = useMemo(() => filterOptions({ feed, lane, kidsOnly }), [feed, lane, kidsOnly]);
+  const options = useMemo(
+    () => filterOptions({ feed, lane, kidsOnly, customFilter }),
+    [feed, lane, kidsOnly, customFilter],
+  );
   const filter = options.some((option) => option.value === picked) ? picked : options[0].value;
   const cards = useMemo(() => {
     const listed = feedCards({ feed, lane, kidsOnly, filter, earBand });
@@ -112,10 +124,23 @@ export function WatchFeed({
     setSeenFocus(focus);
     const target = focus && feed.clips.find((candidate) => candidate.clipId === focus.clipId);
     if (target && (!kidsOnly || target.kidSafe)) {
-      const filtered = options.find((option) => option.value === `pattern:${focus.patternId}`);
-      if (filtered) setPicked(filtered.value);
-      else if (!cards.includes(target)) setPicked("all");
-      if (filtered || !cards.includes(target)) setPinnedId(target.clipId);
+      const multiIds = focus.patternIds?.filter(Boolean) ?? [];
+      if (multiIds.length > 0 && (multiIds.length > 1 || focus.filterLabel)) {
+        const nextCustom: CustomPatternFilter = {
+          patternIds: multiIds,
+          label: focus.filterLabel ?? `My Focus (${multiIds.length})`,
+        };
+        setCustomFilter(nextCustom);
+        setPicked(multiPatternFilter(multiIds));
+        setPinnedId(target.clipId);
+      } else {
+        setCustomFilter(null);
+        const singleId = multiIds[0] ?? focus.patternId;
+        const filtered = options.find((option) => option.value === `pattern:${singleId}`);
+        if (filtered) setPicked(filtered.value);
+        else if (!cards.includes(target)) setPicked("all");
+        if (filtered || !cards.includes(target)) setPinnedId(target.clipId);
+      }
       setCurrentId(target.clipId);
       setLookup(null);
       setPaused(false);
@@ -377,6 +402,7 @@ export function WatchFeed({
   }, [pickedWordId]);
 
   function choose(value: FeedFilter) {
+    if (!value.startsWith("patterns:")) setCustomFilter(null);
     setPicked(value);
     setPinnedId(null);
     setCurrentId(null);
