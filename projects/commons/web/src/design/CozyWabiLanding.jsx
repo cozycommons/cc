@@ -4,7 +4,7 @@ import './cozy-home.css';
 import { ArrowRight } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import ProjectLink from '../projects/ProjectLink.jsx';
-import { APPS_DIRECTORY_URL, PROJECT_SHELVES } from '../projects/projectCatalog.js';
+import { PROJECT_SHELVES } from '../projects/projectCatalog.js';
 
 export default function CozyWabiLanding() {
   React.useEffect(() => {
@@ -34,7 +34,6 @@ export default function CozyWabiLanding() {
             </div>
           </section>
         ))}
-        <p className="cc-home-directory"><a href={APPS_DIRECTORY_URL}>Open Cozy Apps directory</a></p>
       </main>
     </div>
   );

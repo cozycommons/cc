@@ -65,6 +65,7 @@ const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
 const DesignIndex = lazyWithRecovery(() => import('./design/DesignIndex.jsx'));
 const DiceDesignApp = lazyWithRecovery(() => import('@cozy/design-system/dice/App.jsx'));
+const CanvasEntry = lazyWithRecovery(() => import('./canvas/CanvasEntry.jsx'));
 
 // The app chunk would otherwise only start downloading after the lazy Supabase
 // provider resolves and renders it; start both together. Load errors surface
@@ -145,6 +146,8 @@ export default function App() {
           <Route path="/crowd-set" element={<LegacyCrowdsetRedirect />} />
           <Route path="/design" element={<React.Suspense fallback={null}><DesignIndex /></React.Suspense>} />
           <Route path="/design/dice" element={<React.Suspense fallback={null}><DiceDesignApp /></React.Suspense>} />
+          <Route path="/canvas" element={<React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense>} />
+          <Route path="/__canvas" element={<React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense>} />
           <Route
             path="/dice/*"
             element={(

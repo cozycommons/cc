@@ -191,7 +191,7 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
     }
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
-    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
+    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self' https://cozycommons.dev");
     for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
       outgoing.headers.delete(header);
     }
