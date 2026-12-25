@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const session = { user: { id: 'u-host' }, access_token: 'jwt' };
@@ -276,6 +276,64 @@ describe('Mw3Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
     expect(await screen.findByRole('button', { name: 'Leave room' })).toBeTruthy();
     expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/join', undefined]);
+  });
+
+  it('asks for the match list again when the first try on an invite link fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      serve(makeRoom(true));
+      const answer = fetch;
+      let down = true;
+      let asked = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/mw3/meta')) {
+          asked += 1;
+          if (down) return Response.json({}, { status: 502 });
+        }
+        return answer(url, options);
+      }));
+      open('/arcade/mw3/mw3-dome-a1b2c3');
+      await screen.findByRole('button', { name: 'Play' });
+      expect(asked).toBe(1);
+      down = false;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      await waitFor(() => expect(asked).toBe(2));
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves only after the room check under way has ended, so it cannot put you back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      serve(makeRoom(false));
+      const respond = fetch;
+      const order = [];
+      let hold = false;
+      let answer = null;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/mw3-dome-a1b2c3')) {
+          order.push('check');
+          if (hold) await new Promise((resolve) => { answer = resolve; });
+        }
+        if (url.endsWith('/leave')) order.push('leave');
+        return respond(url, options);
+      }));
+      open('/arcade/mw3/mw3-dome-a1b2c3');
+      const leave = await screen.findByRole('button', { name: 'Leave room' });
+      hold = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      order.length = 0;
+      fireEvent.click(leave);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(order).toEqual([]);
+      await act(async () => answer());
+      await waitFor(() => expect(order).toEqual(['leave']));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says when the room has closed', async () => {
