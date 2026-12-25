@@ -13,6 +13,7 @@ import {
   KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
   useOnReturn, usePageTitle,
 } from './codLobby.jsx';
+import OpenbfDaily from './OpenbfDaily.jsx';
 import { FIRST_MISSION, MISSIONS, TRAINING, nextMission, storyProgress } from './openbfStory.js';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
@@ -710,6 +711,9 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
               {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
             </section>
             <div className="cod-lobby-stack">
+              {!room && (
+                <OpenbfDaily request={request} session={session} busy={busy} onPlay={(battle) => run(() => openGame({ play: 1, kind: 'instant', heroes: 1, dlc_heroes: 1, awards: 1, cheats: 'none', ...battle }))} />
+              )}
               <PartyPanel room={room} bots={playing === 'battle' ? room?.settings.bots : 0} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                 {openRooms}
                 {room?.relay && (

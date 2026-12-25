@@ -294,6 +294,32 @@ describe('OpenbfLobby', () => {
     expect(JSON.parse(created()[1].body)).toMatchObject({ map: 'bf2_kas2', mode: 'con' });
   });
 
+  it('has the battle of the day with its best scores, and starts it as the server gave it', async () => {
+    signIn('user-1');
+    const play = { map: 'bf2_kas2', mode: 'con', era: 'cw', difficulty: 'normal', time_limit: 10, teams: 'rep,imp', daily: 20261221 };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url);
+      const body = path.includes('openbf/daily') ? {
+        title: 'Mixed armies', text: 'Republic against Empire.', map_label: 'Kashyyyk: Docks', mode_label: 'Conquest', minutes: 10,
+        ends_at: '2026-12-22T10:00:00+00:00', players: 9, play,
+        scores: [
+          { place: 1, me: false, name: 'Cody', score: 212, kills: 1 }, { place: 7, me: true, name: 'Rex', score: 64, kills: 18 },
+        ],
+      } : path.includes('openbf/meta') ? META : path.includes('openbf/rooms') ? { rooms: [] }
+        : path.includes('sessions') ? { launch_url: 'https://play.example.test/w/ticket/' } : {};
+      return { ok: true, status: 200, json: async () => body };
+    });
+    const navigateTo = renderAt('/arcade/openbf');
+    const card = await screen.findByRole('region', { name: 'Today’s battle' });
+    expect(within(card).getAllByRole('listitem').map((li) => [li.value, li.textContent])).toEqual([[1, 'Cody2121 kill'], [7, 'You6418 kills']]);
+    expect(card.textContent).toContain('9 people have played today');
+    await waitFor(() => expect(within(card).getByRole('button').disabled).toBe(false));
+    fireEvent.click(within(card).getByRole('button', { name: 'Beat your score' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    const query = Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams);
+    expect(query).toMatchObject({ play: '1', kind: 'instant', map: 'bf2_kas2', teams: 'rep,imp', time_limit: '10', daily: '20261221' });
+  });
+
   it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
     signIn('u-host');
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {

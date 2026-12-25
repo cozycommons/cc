@@ -231,6 +231,16 @@ class Store:
             query = query.eq("game", game)
         return query.order("ended_at", desc=True).order("id").limit(limit).execute().data
 
+    def daily_scores(self, game: str, day: int, since: str) -> list[dict]:
+        """Finished battles of that day's battle, most points first."""
+        return (self.client.table("arcade_match_results").select("user_id,score,kills,result")
+                .eq("game", game).eq("extras->>daily", str(day)).gte("ended_at", since)
+                .not_.is_("result", "null").not_.is_("score", "null")
+                .order("score", desc=True).order("ended_at").limit(1000).execute().data)
+
+    def player_name(self, user_id: str) -> str:
+        return self.client.rpc("arcade_player_name", {"p_user_id": user_id}).execute().data
+
     def match_bests(self, user_id: str, game: str) -> list[dict]:
         return (self.client.rpc("arcade_match_bests", {"p_user_id": user_id, "p_game": game})
                 .select(MATCH_FIELDS).execute().data)

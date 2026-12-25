@@ -65,6 +65,7 @@ from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .handheld import router as handheld_router
+from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
 from .performance import router as performance_router
@@ -84,6 +85,7 @@ router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
+router.include_router(openbf_daily_router)
 router.include_router(mw3_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
