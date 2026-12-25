@@ -90,9 +90,14 @@ export function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+const sha256 = (value: string) => createHash("sha256").update(value).digest();
+
 export function sameSecret(supplied: string, expected: string): boolean {
-  const digest = (value: string) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(digest(supplied), digest(expected));
+  return timingSafeEqual(sha256(supplied), sha256(expected));
+}
+
+export function matchesFingerprint(supplied: string, fingerprint: string): boolean {
+  return /^[0-9a-f]{64}$/.test(fingerprint) && timingSafeEqual(sha256(supplied), Buffer.from(fingerprint, "hex"));
 }
 
 export function hasMigrationToken(request: Request, token?: string): boolean {
