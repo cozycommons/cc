@@ -337,9 +337,10 @@ export default function Bo1Lobby({
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const mouse = useMouse(request, session, 'bo1');
-  const [saved, updateSaved] = useSavedGame(request, 'web-profiles/bo1', session);
+  const [saved, updateSaved, savedFailed] = useSavedGame(request, 'web-profiles/bo1', session);
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
+  const stopPolling = useRef(() => {});
   const warmedRef = useRef('');
   const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
@@ -352,6 +353,7 @@ export default function Bo1Lobby({
   const [launching, setLaunching] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
+  const [linkError, setLinkError] = useState('');
   const [toast, setToast] = useState('');
   usePageTitle('Black Ops');
 
@@ -364,29 +366,38 @@ export default function Bo1Lobby({
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
+      let again = !code;
       try {
         const [m, list] = await Promise.all([request('bo1/meta'), request('bo1/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        setLinkError('');
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (cancelled) return;
+        setLinkError(err.message);
+        again = true;
       }
+      if (again) id = setTimeout(refresh, 4000);
     };
     refresh();
-    if (code) return () => { cancelled = true; };
-    const id = setInterval(refresh, 4000);
-    return () => { cancelled = true; clearInterval(id); };
+    return () => { cancelled = true; clearTimeout(id); };
   }, [session, code, request]);
 
   useEffect(() => {
     if (!session) { setFridgeStatus(null); return undefined; }
     let cancelled = false;
-    request('bo1/fridge/status')
-      .then((data) => { if (!cancelled) setFridgeStatus(data); })
-      .catch(() => { if (!cancelled) setFridgeStatus({ ready: false, reason: 'unavailable' }); });
-    return () => { cancelled = true; };
+    let id = null;
+    const check = async () => {
+      const status = await request('bo1/fridge/status').catch(() => ({ ready: false, reason: 'unavailable' }));
+      if (cancelled) return;
+      setFridgeStatus(status);
+      if (/unavailable$/.test(status?.reason || '')) id = setTimeout(check, 10000);
+    };
+    check();
+    return () => { cancelled = true; clearTimeout(id); };
   }, [session, request]);
 
   const fridgeReady = Boolean(fridgeStatus?.ready);
@@ -417,38 +428,45 @@ export default function Bo1Lobby({
   const loseRoom = useCallback((err) => {
     setRoom(null);
     setError('');
+    setLinkError('');
     setRoomProblem({ closed: err.status === 404, message: err.message });
   }, []);
 
+  // Signing in hands out a new session object whenever the player comes back to this tab. The room stays on screen.
+  const userId = session?.user.id;
   useEffect(() => {
     setRoom(null);
     setRoomProblem(null);
-    if (!session || !code) return undefined;
+    if (!userId || !code) return undefined;
     let cancelled = false;
     let id = null;
+    let pending = null;
     const poll = async () => {
       try {
         const state = await request(`bo1/rooms/${encodeURIComponent(code)}`);
         if (cancelled) return;
         lastSettings.current = state.settings;
         setRoom(state);
-        setError('');
+        setLinkError('');
       } catch (err) {
         if (cancelled) return;
         if (ROOM_LOST.has(err.status)) {
           clearInterval(id);
           loseRoom(err);
         } else {
-          setError(err.message);
+          setLinkError(err.message);
         }
       }
     };
-    id = setInterval(poll, 2000);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request, loseRoom]);
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPolling.current = stop;
+    id = setInterval(tick, 2000);
+    tick();
+    return () => { stop(); };
+  }, [userId, code, request, loseRoom]);
 
-  const me = room?.members.find((m) => m.user_id === session?.user.id);
+  const me = room?.members.find((m) => m.user_id === userId);
   const filesPercent = useBo1Files({
     api,
     enabled: fridgeReady && me && !me.connected && !launching && playsFrom(resolvedClientUrl(settings.mode), api),
@@ -456,7 +474,7 @@ export default function Bo1Lobby({
     mode: settings.mode,
     map: settings.map,
   });
-  useShareFiles({ request, room, userId: session?.user.id, percent: filesPercent });
+  useShareFiles({ request, room, userId, percent: filesPercent });
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -501,7 +519,9 @@ export default function Bo1Lobby({
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
+  // Reading a room also joins it, so a reading that lands after the leave would put the player back in.
   const leaveRoom = () => run(async () => {
+    await stopPolling.current();
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/bo1');
   });
@@ -621,7 +641,7 @@ export default function Bo1Lobby({
           <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}</div>}
+        {(error || linkError) && <div className="halo-error" role="alert">{error || linkError}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
@@ -748,7 +768,7 @@ export default function Bo1Lobby({
                     </>
                   )}
                 </Bo1Loadouts>
-              ) : <section className="halo-card"><p>{error ? 'Could not load your classes right now.' : 'Loading your classes…'}</p></section>}
+              ) : <section className="halo-card"><p>{savedFailed ? 'Could not load your classes right now.' : 'Loading your classes…'}</p></section>}
             </TabsPanel>
 
             <TabsPanel value="controls"><ControlsPanel mouse={mouse} keys={KEYS} /></TabsPanel>

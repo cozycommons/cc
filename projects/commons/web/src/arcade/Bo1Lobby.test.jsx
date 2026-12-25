@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -668,6 +668,96 @@ describe('Bo1Lobby', () => {
     await waitFor(() => expect(join).toBeEnabled());
     fireEvent.click(join);
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Room code' }));
+  });
+
+  describe('when the connection is shaky', () => {
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    const json = (body) => ({ ok: true, json: async () => body });
+    const refuse = (status, detail) => ({ ok: false, status, json: async () => ({ detail }) });
+    const answer = (route) => vi.stubGlobal('fetch', vi.fn(async (url, init = {}) => {
+      const path = new URL(url).pathname.replace('/arcade/', '');
+      const reply = await route(path, init.method || 'GET');
+      if (reply) return reply;
+      if (path === 'bo1/meta') return json(META);
+      if (path === 'bo1/rooms') return json({ rooms: [] });
+      return json({});
+    }));
+    const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it('lets a friend on an invite link play after one failed request', async () => {
+      signIn('u-guest');
+      let failed = 0;
+      answer((path) => {
+        if (path === 'bo1/meta' && !failed) { failed += 1; throw new TypeError('Failed to fetch'); }
+        return path === 'bo1/rooms/zm-a1b2c3' ? json(makeRoom({ is_host: false })) : null;
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const play = await screen.findByRole('button', { name: 'Play Zombies' });
+      expect(play.disabled).toBe(true);
+      await pass(4500);
+      expect(play.disabled).toBe(false);
+    });
+
+    it('keeps the reason a click failed on screen while the room updates', async () => {
+      signIn('u-host');
+      answer((path, method) => {
+        if (path !== 'bo1/rooms/zm-a1b2c3') return null;
+        return method === 'PATCH' ? refuse(409, 'Cannot reduce room limit to 2 with 3 players present.') : json(makeRoom());
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const size = await screen.findByRole('combobox', { name: 'Room size' });
+      await waitFor(() => expect(size.disabled).toBe(false));
+      fireEvent.change(size, { target: { value: '2' } });
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Cannot reduce/);
+      await pass(6500);
+      expect(screen.getByRole('alert').textContent).toMatch(/Cannot reduce/);
+    });
+
+    it('drops the connection warning once the lobby answers again', async () => {
+      signIn('u-host');
+      let down = true;
+      answer(() => { if (down) throw new TypeError('Failed to fetch'); return null; });
+      renderAt('/arcade/bo1');
+      expect((await screen.findByRole('alert')).textContent).toMatch(/Could not reach/);
+      down = false;
+      await pass(4500);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('keeps the room and the open tab when the player comes back from another browser tab', async () => {
+      signIn('u-host');
+      answer((path) => (path === 'bo1/rooms/zm-a1b2c3' ? json(makeRoom()) : null));
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+      const [event] = mockOnAuthStateChange.mock.calls.at(-1);
+      act(() => event('SIGNED_IN', { access_token: 'newer', user: { id: 'u-host', is_anonymous: false } }));
+      expect(screen.queryByText(/Joining room/)).toBeNull();
+      expect(screen.getByRole('tab', { name: 'Loadouts' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    it('does not walk back into a room the player just left', async () => {
+      signIn('u-guest');
+      const seen = [];
+      let slow = null;
+      answer((path, method) => {
+        if (!path.startsWith('bo1/rooms/')) return null;
+        seen.push(`${method} ${path.split('/').at(-1)}`);
+        if (method === 'POST') return json({});
+        const reply = json(makeRoom({ is_host: false }));
+        return seen.length > 1 ? new Promise((done) => { slow = () => { seen.push('answered'); done(reply); }; }) : reply;
+      });
+      renderAt('/arcade/bo1/zm-a1b2c3');
+      const leave = await screen.findByRole('button', { name: /Leave/ });
+      await waitFor(() => expect(leave.disabled).toBe(false));
+      await pass(2100);
+      fireEvent.click(leave);
+      await pass(3000);
+      slow();
+      await pass(3000);
+      expect(seen).toEqual(['GET zm-a1b2c3', 'GET zm-a1b2c3', 'answered', 'POST leave']);
+    });
   });
 });
 
