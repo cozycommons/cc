@@ -669,7 +669,7 @@ export default function Bo1Lobby({
                 <Bo1Loadouts bytes={progress} busy={busy || launching} onEdit={editLoadout}>
                   {settings.mode === 'mp' && (
                     <>
-                      <p>Face paint, reticles, emblem and clan tag are in the game’s own editor.</p>
+                      <p>Draw your emblem and set your clan tag in the game’s own editor.</p>
                       <button type="button" className="halo-btn" onClick={() => play({ classes: true })} disabled={cannotPlay}>
                         {launching ? 'Opening Black Ops…' : 'Open the game’s editor'}
                       </button>

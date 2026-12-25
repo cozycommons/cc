@@ -883,8 +883,13 @@ own tables and checked byte for byte against saves the game wrote after the same
 a pick touches and leaves the rest of the save alone. One difference is deliberate: dropping Warlord keeps the first
 attachment, where the game removes both. If the save changed since the page read it, the page reloads it
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
-would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
+would overwrite them. The emblem drawing and the clan tag text stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
+
+CoD Points come only from playing and never cost real money. Camos, reticles, lenses, face paint, and the clan tag and emblem
+on a gun sell at the game's own prices at any level. Weapons and perks still unlock by level. The Gold camo costs 50,000
+points and needs Prestige 1, and the last four face paints need 4, 8, 12 or 16 others first, as in the game. The game's four
+hidden Prestige 11 paints are not offered.
 
 `progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
 must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
