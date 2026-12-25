@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultDisplayOpts } from "../../src/contracts/defaults.ts";
 import type { FridgeLibraryItem } from "./api";
 import { Avatar, avatarIds } from "./Avatar";
-import { CoursesView } from "./components/ReferenceViews";
+import { CoursesView } from "./components/CoursesView";
 import { clearFridgeDataCache } from "./fridgeData";
 import { courseLibraries, newestPerLabel } from "./libraries";
 import { clearPublished } from "./graph/feed";
-import { loadPlace } from "./navigation";
+import { loadPlace, savePlace, tabKeys } from "./navigation";
 import { count } from "./original/courses";
 import SproutApp from "./SproutApp";
 import { Surface } from "./theme/Surface";
@@ -39,8 +39,11 @@ function library(label: string, published_at = "2026-12-20T00:00:00Z", library_i
   return { library_id, label, kind: "media", entry: "", app: "sprout", member_count: 1, bytes: 1, published_at };
 }
 
-function surfaceVars(surface: SurfaceName): Record<string, string> {
-  const block = surfacesCss.match(new RegExp(`\\[data-surface="${surface}"\\] \\{([^}]*)\\}`))?.[1] ?? "";
+function surfaceVars(surface: SurfaceName, lane: "cantonese" | "mandarin"): Record<string, string> {
+  const base = surfacesCss.match(new RegExp(`\\[data-surface="${surface}"\\] \\{([^}]*)\\}`))?.[1] ?? "";
+  const jade = surfacesCss.match(/\[data-surface="paper"\]\[data-lane="mandarin"\][^{]*\{([^}]*)\}/)?.[1];
+  expect(jade).toBeTruthy();
+  const block = surface === "paper" && lane === "mandarin" ? base + jade : base;
   return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{3,6});/gi)].map((match) => [match[1], match[2]]));
 }
 
@@ -58,37 +61,20 @@ function contrast(a: string, b: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
-describe("saved tab", () => {
-  beforeEach(() => window.localStorage.clear());
+describe("saved place", () => {
+  beforeEach(() => window.sessionStorage.clear());
 
-  test.each([
-    ["review", { tab: "words", section: "courses" }],
-    ["speak", { tab: "library", section: "practice" }],
-    ["tone", { tab: "library", section: "practice" }],
-    ["corpus", { tab: "library", section: "corpus" }],
-    ["roadmap", { tab: "library", section: "roadmap" }],
-    ["courses", { tab: "library", section: "courses" }],
-    ["library", { tab: "library", section: "movies" }],
-  ])("moves an old %s tab to its new place", (old, place) => {
-    window.localStorage.setItem(`sprout:${USER}:tab`, old);
-    expect(loadPlace(USER)).toEqual(place);
+  test.each(tabKeys)("a reload keeps the %s tab", (tab) => {
+    savePlace({ tab, section: "practice" });
+    expect(loadPlace()).toEqual({ tab, section: "practice" });
   });
 
-  test("migrates once, keeps the old key and ignores unknown values", () => {
-    window.localStorage.setItem(`sprout:${USER}:tab`, "review");
-    loadPlace(USER);
-    window.localStorage.setItem(`sprout:${USER}:tab`, "corpus");
-    expect(loadPlace(USER)?.tab).toBe("words");
-    expect(window.localStorage.getItem(`sprout:${USER}:tab`)).toBe("corpus");
-    expect(loadPlace("someone-else")).toBeNull();
-    window.localStorage.setItem("sprout:u2:tab", "toString");
-    expect(loadPlace("u2")).toBeNull();
+  test("an unknown place is ignored", () => {
+    for (const raw of ["toString", "library/roadmap", ""]) {
+      window.sessionStorage.setItem("sprout:place", raw);
+      expect(loadPlace(), raw).toBeNull();
+    }
   });
-});
-
-test("a saved Table tab opens Journey", () => {
-  window.localStorage.setItem("sprout:u3:tab:v2", "table");
-  expect(loadPlace("u3")).toEqual({ tab: "journey", section: "courses" });
 });
 
 test("one of something is singular", () => {
@@ -106,14 +92,18 @@ describe("Fridge libraries", () => {
   });
 
   test("leaves the feed, dictionary and data libraries out of courses", () => {
-    const items = ["sprout-watch-feed", "sprout-dict", "sprout-packs", "sprout-corpus", "sprout-movies-tv", "canto-101"];
+    const items = ["sprout-watch-feed", "sprout-dict", "sprout-packs", "sprout-corpus", "sprout-movies-tv", "sprout-show-units", "course-layout", "canto-101"];
     expect(courseLibraries(items.map((label) => library(label))).map((item) => item.label)).toEqual(["canto-101"]);
   });
 });
 
 describe("colors", () => {
-  test.each(["theater", "paper"] as const)("text on %s has at least 4.5:1 contrast", (surface) => {
-    const vars = surfaceVars(surface);
+  test.each([
+    ["theater", "cantonese"],
+    ["paper", "cantonese"],
+    ["paper", "mandarin"],
+  ] as const)("text on %s in %s has at least 4.5:1 contrast", (surface, lane) => {
+    const vars = surfaceVars(surface, lane);
     const inks: [string, string][] = [
       ["text", vars.text],
       ["dim", vars.dim],
@@ -137,6 +127,7 @@ describe("shell", () => {
   let libraries: FridgeLibraryItem[];
   let requests: { path: string; method: string; body: unknown }[];
   let prefsStatus: number;
+  let laneStatus: number;
 
   beforeEach(() => {
     if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
@@ -148,6 +139,7 @@ describe("shell", () => {
     libraries = [];
     requests = [];
     prefsStatus = 200;
+    laneStatus = 200;
     container = document.body.appendChild(document.createElement("div"));
     root = createRoot(container);
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -166,6 +158,11 @@ describe("shell", () => {
         return method === "PATCH" && prefsStatus !== 200
           ? Response.json({ detail: "Could not save" }, { status: prefsStatus })
           : Response.json({ onboarding_completed: true });
+      }
+      if (url.endsWith("/api/sprout/prefs")) {
+        return laneStatus === 200
+          ? Response.json({ ...state.prefs, ...JSON.parse(String(init?.body)) })
+          : Response.json({ detail: "Could not save" }, { status: laneStatus });
       }
       if (url.endsWith("/_commons/fridge/library")) return Response.json({ items: libraries });
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/c/", expires_at: "2099-01-01T00:00:00Z" });
@@ -202,27 +199,47 @@ describe("shell", () => {
       target?.click();
     });
 
-  test("lands on courses without a clip feed and on Watch with one", async () => {
+  test.each([false, true])("every new visit starts on Home (clips ready: %s)", async (clips) => {
+    libraries = clips ? [library("sprout-watch-feed")] : [];
     await render();
-    expect(selected()).toEqual(["Library", "Courses"]);
-    await act(async () => root.unmount());
-
-    libraries = [library("sprout-watch-feed")];
-    root = createRoot(container);
-    await render();
-    expect(selected()).toEqual(["Watch"]);
-    expect(container.querySelector(".sf-app")?.getAttribute("data-surface")).toBe("theater");
+    expect(selected()).toEqual(["Home"]);
+    expect(container.textContent).toContain("Start here");
+    expect(container.querySelector(".sf-app")?.getAttribute("data-surface")).toBe("paper");
   });
 
-  test("a saved tab wins over the default and navigating saves the new one", async () => {
-    libraries = [library("sprout-watch-feed")];
-    window.localStorage.setItem(`sprout:${USER}:tab`, "corpus");
+  test("a reload comes back to the same place", async () => {
+    window.sessionStorage.setItem("sprout:place", "library/corpus");
     await render();
-    expect(selected()).toEqual(["Library", "Corpus"]);
+    expect(selected()).toEqual(["Library", "My phrases"]);
     const words = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find((tab) => tab.textContent === "Words");
     await act(async () => words?.click());
-    expect(window.localStorage.getItem(`sprout:${USER}:tab:v2`)).toBe("words");
+    expect(loadPlace()?.tab).toBe("words");
     expect(selected()).toEqual(["Words", "Words"]);
+  });
+
+  test("changing language changes the whole app, and goes back when it cannot be saved", async () => {
+    await render();
+    const app = () => container.querySelector(".sf-app")?.getAttribute("data-lane");
+    const pick = (name: string) =>
+      act(async () => [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find((item) => item.textContent === name)?.click());
+    expect(app()).toBe("cantonese");
+    await pick("Mandarin");
+    expect(app()).toBe("mandarin");
+    expect(container.textContent).toContain("Taiwan Mandarin");
+    expect(requests.find((request) => request.path.endsWith("/api/sprout/prefs"))?.body).toMatchObject({ primary_lane: "mandarin" });
+
+    laneStatus = 500;
+    await pick("Cantonese");
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    expect(app()).toBe("mandarin");
+  });
+
+  test("Courses shows nothing about the files behind it", async () => {
+    window.sessionStorage.setItem("sprout:place", "library/courses");
+    libraries = ["sprout-catalog", "sprout-videos", "sprout-show-units", "course-layout", "canto-101"].map((label) => library(label));
+    await render();
+    expect(container.textContent).toContain("Canto 101");
+    expect(container.textContent).not.toMatch(/course-layout|show-units|sprout-|\.json|\.mp4|cache|warm|cold|hot\b/i);
   });
 
   test("Watch stays mounted but hidden once it has been opened", async () => {
@@ -233,23 +250,23 @@ describe("shell", () => {
     await open("Watch");
     const heading = container.querySelector("#watch-heading");
     expect(heading).toBeTruthy();
-    await open("Journey");
+    await open("Home");
     expect(container.querySelector("#watch-heading")).toBe(heading);
     expect(heading?.closest("[role=tabpanel]")?.hasAttribute("hidden")).toBe(true);
   });
 
-  test.each(["/table/join/abc123", "/#/join/abc123"])("the invite link %s opens Journey and leaves no token in the address", async (link) => {
+  test.each(["/table/join/abc123", "/#/join/abc123"])("the invite link %s opens Home and leaves no token in the address", async (link) => {
     window.history.replaceState(null, "", link);
     await render();
-    expect(selected()).toEqual(["Journey"]);
+    expect(selected()).toEqual(["Home"]);
     expect(window.location.pathname + window.location.hash).toBe("/");
     expect(container.textContent).toContain("Join the family");
   });
 
-  test.each(["/table", "/journey"])("%s opens Journey", async (link) => {
+  test.each(["/table", "/journey"])("%s opens Home", async (link) => {
     window.history.replaceState(null, "", link);
     await render();
-    expect(selected()).toEqual(["Journey"]);
+    expect(selected()).toEqual(["Home"]);
     expect(container.textContent).toContain("Study with family?");
   });
 
@@ -289,14 +306,15 @@ describe("shell", () => {
   });
 
   test("a lesson that is not in the catalog opens the course library with a notice", async () => {
-    const openLesson = { libraryLabel: "sprout-videos", lessonId: "l-404", title: "Gone", timestampSec: 0 };
+    const target = { lessonId: "l-404" };
     await act(async () => root.render(
       <CoursesView
-        fridgeCourses={[library("sprout-catalog"), library("sprout-videos")]}
+        lane="mandarin"
+        libraries={[library("sprout-catalog"), library("sprout-videos")]}
         userId={USER}
         completedLessons={[]}
         onJumpSpeak={vi.fn()}
-        openLesson={openLesson}
+        target={target}
       />,
     ));
     expect(container.textContent).toContain("That lesson isn’t in your saved courses.");
@@ -306,7 +324,8 @@ describe("shell", () => {
 
   test("a course reference opens its lesson at the given second", async () => {
     const props = {
-      fridgeCourses: [library("sprout-catalog"), library("sprout-videos")],
+      lane: "mandarin" as const,
+      libraries: [library("sprout-catalog"), library("sprout-videos")],
       userId: USER,
       completedLessons: ["l-1"],
       onToggleLessonDone: vi.fn(),
@@ -315,8 +334,8 @@ describe("shell", () => {
     await act(async () => root.render(<CoursesView {...props} />));
     expect(container.querySelector('[data-testid="sprout-lesson-view"]')).toBeNull();
 
-    const openLesson = { libraryLabel: "sprout-videos", lessonId: LESSON, title: "Sample lesson", timestampSec: 42 };
-    await act(async () => root.render(<CoursesView {...props} openLesson={openLesson} />));
+    const target = { lessonId: LESSON, timestampSec: 42 };
+    await act(async () => root.render(<CoursesView {...props} target={target} />));
     expect(container.querySelector('[data-testid="sprout-lesson-view"]')?.textContent).toContain(`Lesson ${LESSON}`);
     expect(container.querySelector('[data-testid="sprout-studio-video"]')?.getAttribute("src")).toBe(
       `https://files.example/c/videos/${LESSON}.mp4#t=42`,

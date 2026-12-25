@@ -22,11 +22,14 @@ export function webBundleQuery({game}, room) {
   return query && `?${query}`;
 }
 
-export function webBundleHash({launch_url: launchUrl, game, profile_token: profileToken}) {
+export function webBundleHash({launch_url: launchUrl, game, profile_token: profileToken}, vaultGame) {
   const params = new URLSearchParams();
   if (profileToken) params.set('profile', profileToken);
   if (game && /^[a-z0-9-]+$/.test(game)) {
-    params.set('fridge_api', `${new URL(launchUrl).pathname.replace(/\/?$/, '/')}arcade/${game}/fridge`);
+    const api = `${new URL(launchUrl).pathname.replace(/\/?$/, '/')}arcade/${game}`;
+    params.set('fridge_api', `${api}/fridge`);
+    if (game === 'handheld') params.set('vault_api', `${api}/vault`);
   }
+  if (vaultGame) params.set('game', vaultGame);
   return params.toString();
 }

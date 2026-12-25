@@ -20,7 +20,7 @@
   gap: 16px;
   padding: 24px;
   border-radius: 28px;
-  background: #a8322a;
+  background: var(--accent);
   color: #fffdf8;
 }
 
@@ -312,7 +312,7 @@
 
 .wd-target {
   background: none;
-  color: #a8322a;
+  color: var(--accent);
   font-weight: 800;
 }
 

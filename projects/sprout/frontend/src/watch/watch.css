@@ -4,9 +4,9 @@
   --wt-top: calc(var(--shell-top) + 48px);
   --wt-peek: calc(18px + var(--safe-bottom));
   --wt-slide: calc(100svh - var(--wt-peek));
-  --wt-screen-w: min(100vw, 71.1svh, 760px);
+  --wt-screen-w: min(100vw - var(--rail), 71.1svh, 760px);
   --wt-screen-h: calc(var(--wt-screen-w) * 0.5625);
-  --wt-column: max(var(--wt-screen-w), min(100vw, 480px));
+  --wt-column: max(var(--wt-screen-w), min(100vw - var(--rail), 480px));
   --wt-pop-h: clamp(232px, calc(100svh - var(--wt-top) - var(--wt-screen-h) - 144px - var(--safe-bottom)), 304px);
 }
 
@@ -21,7 +21,7 @@
 
 .wt-feed {
   position: fixed;
-  inset: 0 0 auto;
+  inset: 0 0 auto var(--rail);
   height: 100svh;
   padding-bottom: var(--wt-peek);
   overflow: hidden auto;

@@ -32,12 +32,16 @@ let saves;
 let refuse;
 let sent;
 let dropped;
+let installed;
 function open() {
   vi.stubGlobal('fetch', vi.fn(async (url, {method, body, headers}) => {
     const path = String(url).replace('https://api.example.test/arcade/vault', '');
     expect(headers.Authorization).toBe('Bearer jwt');
+    if (path.endsWith('/arcade/package')) return Response.json({installed: true, games: installed});
     if (method !== 'GET') sent.push([method, path, body]);
     if (method === 'PUT' && dropped-- > 0) throw new TypeError('Load failed');
+    if (path.endsWith('/arcade/sessions') && !refuse) return Response.json(
+      {kind: 'web_bundle', game: 'handheld', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
     if (path === '/devices') {
@@ -62,9 +66,58 @@ describe('Your saves', () => {
     refuse = '';
     sent = [];
     dropped = 0;
+    installed = [{id: 'halo-ce', kind: 'web_bundle'}];
     saves = [save(3, {held: true}), save(2, {current: true}), save(1)];
     vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', available: true, uploaded: true,
       saved_at: '2026-12-22T18:00:00+00:00', play_ms: 7500000, held: 1}]};
+  });
+
+  it('hides Play until the player is installed', async () => {
+    open();
+    await screen.findByRole('heading', {name: 'Radical Red'});
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/package'))).toBe(true));
+    expect(screen.queryByRole('button', {name: /^Play/})).toBeNull();
+    expect(screen.queryByText(/in the Game Boy & DS player/)).toBeNull();
+  });
+
+  it('opens the game in the browser with its save', async () => {
+    installed = [{id: 'handheld', kind: 'web_bundle'}];
+    vault = {...vault, games: [...vault.games, {...vault.games[0], id: 8, name: 'Gone', available: false}]};
+    const assign = vi.fn();
+    vi.stubGlobal('location', {...window.location, assign});
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Radical Red'}));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+    expect(screen.queryByRole('button', {name: 'Play Gone'})).toBeNull();
+    expect(sent).toEqual([['POST', 'https://api.example.test/arcade/sessions', '{"game":"handheld"}']]);
+    const [page, hash] = assign.mock.calls[0][0].split('#');
+    expect(page).toBe('https://play.example.test/arcade/w/wl.tok/');
+    expect(Object.fromEntries(new URLSearchParams(hash))).toEqual({profile: 'wp.tok', game: '7',
+      fridge_api: '/arcade/w/wl.tok/arcade/handheld/fridge', vault_api: '/arcade/w/wl.tok/arcade/handheld/vault'});
+  });
+
+  it('says so when the player cannot open', async () => {
+    installed = [{id: 'handheld', kind: 'web_bundle'}];
+    open();
+    const play = await screen.findByRole('button', {name: 'Play Radical Red'});
+    refuse = 'Arcade is restarting.';
+    fireEvent.click(play);
+    expect((await screen.findByRole('alert')).textContent).toBe('Arcade is restarting.');
+    expect(play).toBeEnabled();
+  });
+
+  it('takes a DS game up to 32 MB and says where a larger one can come from', async () => {
+    open();
+    const large = new File(['x'], 'big.nds');
+    Object.defineProperty(large, 'size', {value: 32 * 1024 * 1024 + 1});
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [large]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/up to 32 MB.*your own Cozy Fridge/);
+    fireEvent.change(screen.getByLabelText(/^Game file/), {target: {files: [new File(['DS'], 'Small.NDS')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Small is ready to download in Manic EMU.')).toBeTruthy();
+    expect(JSON.parse(sent.at(-1)[2]).name).toBe('Small.nds');
   });
 
   it('sends a game in parts, trying a part again when the connection drops', async () => {
