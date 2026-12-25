@@ -52,7 +52,7 @@ export function setCached(userId, key, value, ttlMs = DEFAULT_TTL_MS) {
   writeEntry(bucket, userId, key, value, ttlMs);
 }
 
-export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS) {
+export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS, shouldCache = null) {
   if (!userId) {
     try {
       return Promise.resolve(fetcher());
@@ -78,7 +78,7 @@ export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS) {
     (value) => {
       if (inflight.get(key) === promise) {
         inflight.delete(key);
-        if (value !== undefined) {
+        if (value !== undefined && (!shouldCache || shouldCache(value))) {
           writeEntry(bucket, userId, key, value, ttlMs);
         }
       }
@@ -95,9 +95,9 @@ export function fetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS) {
   return promise;
 }
 
-export function prefetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS) {
+export function prefetchCached(userId, key, fetcher, ttlMs = DEFAULT_TTL_MS, shouldCache = null) {
   if (!userId) return;
-  fetchCached(userId, key, fetcher, ttlMs).catch(() => {});
+  fetchCached(userId, key, fetcher, ttlMs, shouldCache).catch(() => {});
 }
 
 export function invalidateUserCache(userId, prefix = '') {

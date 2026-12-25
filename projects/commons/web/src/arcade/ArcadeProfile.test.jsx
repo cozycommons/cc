@@ -14,6 +14,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
 }));
 
 import ArcadeProfile from './ArcadeProfile.jsx';
+import {getCached} from './profile/profileCache.js';
 
 const game = (id, name, extra) => ({
   id, game: id === 'bo1-zm' ? 'bo1' : id, name, matches: 0, won: 0, lost: 0, drawn: 0, kills: null, deaths: null, seconds: 0,
@@ -156,6 +157,38 @@ describe('Arcade profile', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     expect((await screen.findByRole('link', {name: 'Choose a game'})).getAttribute('href')).toBe('/arcade');
     expect(screen.queryByRole('heading', {name: 'Games'})).toBeNull();
+  });
+
+  it('shows a partial-load notice with retry and does not cache when optional stats are unavailable', async () => {
+    player = {
+      ...NOTHING,
+      games: [
+        game('bo1-zm', 'Black Ops Zombies', {matches: 2, kills: 100, bests: {round: 12}}),
+        ...GAMES.slice(1),
+      ],
+      unavailable: ['bo1_progress'],
+    };
+    open();
+    expect(await screen.findByRole('heading', {name: 'Ann'})).toBeTruthy();
+    const notice = screen.getByRole('status');
+    expect(notice).toHaveTextContent(/Some stats didn’t load/i);
+    // Partial profile must NOT be cached in the 45s cache
+    expect(getCached('u-1', 'player:me')).toBeUndefined();
+
+    // Retry bypasses cache and clears notice once server returns complete data
+    player = {
+      ...player,
+      unavailable: [],
+      games: [
+        game('bo1-zm', 'Black Ops Zombies', {matches: 2, kills: 100, bests: {round: 12}}),
+        game('bo1', 'Black Ops Multiplayer', {matches: 1, rank: {level: 12, prestige: 0, xp: 12000, fraction: 0.4, left: 800}}),
+        ...GAMES.slice(2),
+      ],
+    };
+    fireEvent.click(within(notice).getByRole('button', {name: 'Try again'}));
+    expect(await screen.findByRole('tab', {name: /Black Ops Multiplayer/i})).toBeTruthy();
+    expect(screen.queryByText(/Some stats didn’t load/i)).toBeNull();
+    expect(getCached('u-1', 'player:me')).toBeTruthy();
   });
 
   it('customizes the calling card bio and banner through PUT profile/card', async () => {

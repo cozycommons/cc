@@ -187,39 +187,23 @@ def read_profile_card(settings: dict[str, Any] | None) -> dict[str, str]:
 
 
 def update_profile_card(state, user_id: str, update: ProfileCardUpdate) -> dict[str, Any]:
-    if hasattr(state, "merge_profile_settings"):
-        result_card: dict[str, str] = {}
+    result_card: dict[str, str] = {}
 
-        def _patch(saved: dict[str, Any]) -> dict[str, Any]:
-            card = read_profile_card(saved)
-            if update.bio is not None:
-                card["bio"] = update.bio
-            if update.banner is not None:
-                card["banner"] = update.banner
-            if update.showcase is not None:
-                card["showcase"] = update.showcase
-            result_card.clear()
-            result_card.update(card)
-            return {"profile": card}
+    def _patch(saved: dict[str, Any]) -> dict[str, Any]:
+        card = read_profile_card(saved)
+        if update.bio is not None:
+            card["bio"] = update.bio
+        if update.banner is not None:
+            card["banner"] = update.banner
+        if update.showcase is not None:
+            card["showcase"] = update.showcase
+        result_card.clear()
+        result_card.update(card)
+        return {"profile": card}
 
-        updated = state.merge_profile_settings(user_id, _patch, avatar=update.avatar)
-        invalidate_players_cache(state)
-        return {"card": dict(result_card), "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
-
-    profile = state.profile(user_id)
-    settings = dict(profile["settings"])
-    card = read_profile_card(settings)
-    if update.bio is not None:
-        card["bio"] = update.bio
-    if update.banner is not None:
-        card["banner"] = update.banner
-    if update.showcase is not None:
-        card["showcase"] = update.showcase
-    settings["profile"] = card
-    state.save_profile(user_id, settings, avatar=update.avatar)
+    updated = state.merge_profile_settings(user_id, _patch, avatar=update.avatar)
     invalidate_players_cache(state)
-    effective_avatar = (update.avatar or None) if update.avatar is not None else profile.get("avatar")
-    return {"card": card, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
+    return {"card": dict(result_card), "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
 
 
 # ---------------------------------------------------------------------------
@@ -1323,28 +1307,21 @@ def _safe_parsed_progress(web_profiles, user_id: str, game: str, parser) -> dict
 def _fetch_campaign_rows(client, user_id: str, games: list[str]) -> list[dict[str, Any]]:
     if client is None or not games:
         return []
-    probe = (
-        client.table("arcade_match_results")
-        .select("game,map,result")
-        .eq("user_id", user_id)
-        .eq("mode", "campaign")
-        .in_("game", games)
-    )
-    if not hasattr(probe, "range"):
-        return probe.execute().data or []
     out: list[dict[str, Any]] = []
     offset = 0
     while True:
-        q = (
+        page = (
             client.table("arcade_match_results")
             .select("game,map,result")
             .eq("user_id", user_id)
             .eq("mode", "campaign")
             .in_("game", games)
+            .order("id")
+            .range(offset, offset + PLAYERS_PAGE_SIZE - 1)
+            .execute()
+            .data
+            or []
         )
-        if hasattr(q, "order"):
-            q = q.order("id")
-        page = q.range(offset, offset + PLAYERS_PAGE_SIZE - 1).execute().data or []
         out.extend(page)
         if len(page) < PLAYERS_PAGE_SIZE:
             break
@@ -1438,14 +1415,16 @@ def _fetch_activity_matches(
 ) -> list[dict[str, Any]]:
     if client is None:
         return fallback_recent
-    query = (
+    return (
         client.table("arcade_match_results")
         .select("game,mode,ended_at")
         .eq("user_id", target_id)
+        .gte("ended_at", cutoff_iso)
+        .limit(ACTIVITY_QUERY_LIMIT)
+        .execute()
+        .data
+        or []
     )
-    if not hasattr(query, "gte"):
-        return fallback_recent
-    return query.gte("ended_at", cutoff_iso).limit(ACTIVITY_QUERY_LIMIT).execute().data or []
 
 
 def _fetch_activity_runs(
@@ -1456,15 +1435,17 @@ def _fetch_activity_runs(
 ) -> list[dict[str, Any]]:
     if client is None:
         return fallback_runs
-    query = (
+    return (
         client.table("arcade_runs")
         .select("game,started_at")
         .eq("user_id", target_id)
         .eq("has_record", True)
+        .gte("started_at", cutoff_epoch)
+        .limit(ACTIVITY_QUERY_LIMIT)
+        .execute()
+        .data
+        or []
     )
-    if not hasattr(query, "gte"):
-        return fallback_runs
-    return query.gte("started_at", cutoff_epoch).limit(ACTIVITY_QUERY_LIMIT).execute().data or []
 
 
 def _build_activity_summary(
@@ -1969,13 +1950,9 @@ def build_player_passport(
 
     # Main reads: let exceptions propagate so callers surface an error + retry.
     def _get_profile():
-        if is_me or not hasattr(state, "profile_readonly"):
-            return state.profile(target_id)
-        return state.profile_readonly(target_id)
+        return state.profile(target_id) if is_me else state.profile_readonly(target_id)
 
     def _get_commons():
-        if not hasattr(state, "commons_profile"):
-            return None
         return state.commons_profile(target_id)
 
     def _get_totals(uid: str):
@@ -1995,12 +1972,10 @@ def build_player_passport(
 
     # Optional reads: failures are logged and surfaced via `unavailable`.
     def _get_rivals():
-        if not hasattr(state, "rivals"):
-            return []
         return state.rivals(target_id, MAX_RIVALS) or []
 
     def _get_h2h():
-        if not hasattr(state, "head_to_head_between") or viewer_id is None:
+        if viewer_id is None:
             return None
         return state.head_to_head_between(viewer_id, target_id)
 
@@ -2008,8 +1983,6 @@ def build_player_passport(
         return state.match_bests(target_id, game_id) or []
 
     def _get_rank_place(mode: str) -> int | None:
-        if not hasattr(state, "leaderboard"):
-            return None
         rows = state.leaderboard(mode, target_id, False, 0) or []
         hit = next((r for r in rows if r.get("me")), None)
         if hit is None and len(rows) == 1 and rows[0].get("place") is not None:
@@ -2404,32 +2377,6 @@ def _table_rows(client, table: str, columns: str) -> list[dict[str, Any]]:
     return client.table(table).select(columns).execute().data or []
 
 
-def _table_rows_paginated(
-    client,
-    table: str,
-    columns: str,
-    *,
-    page_size: int = PLAYERS_PAGE_SIZE,
-) -> list[dict[str, Any]]:
-    if client is None:
-        return []
-    probe = client.table(table).select(columns)
-    if not hasattr(probe, "range"):
-        return probe.execute().data or []
-    out: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        query = client.table(table).select(columns)
-        if hasattr(query, "order"):
-            query = query.order("id")
-        page = query.range(offset, offset + page_size - 1).execute().data or []
-        out.extend(page)
-        if len(page) < page_size:
-            break
-        offset += page_size
-    return out
-
-
 _PLAYERS_CACHE_LOCK = threading.Lock()
 _PLAYERS_CACHE_WEAK: weakref.WeakKeyDictionary[Any, tuple[float, list[tuple[str, dict[str, Any]]]]] = (
     weakref.WeakKeyDictionary()
@@ -2483,193 +2430,44 @@ def _set_cached_players(anchor: Any, items: list[tuple[str, dict[str, Any]]]) ->
 def list_arcade_players(state, viewer_user_id: str) -> list[dict[str, Any]]:
     """Build the directory of active Arcade players (at least one saved match or Tetris run).
 
-    Database errors propagate and are never cached.
+    Aggregates in Postgres via `arcade_player_directory()`. Database errors propagate and are never cached.
     """
-    from . import matches as m
-
     viewer_id = str(viewer_user_id)
     anchor = _players_cache_anchor(state)
     cached = _get_cached_players(anchor)
 
     if cached is None:
-        if hasattr(state, "player_directory"):
-            rows = state.player_directory() or []
-            cached = []
-            for row in rows:
-                uid = str(row.get("user_id") or "")
-                if not uid:
-                    continue
-                card_raw = row.get("card_raw") if isinstance(row.get("card_raw"), dict) else {}
-                mc_raw = str(row.get("minecraft_username") or "").strip()
-                mc_username = mc_raw if (mc_raw and MC_USERNAME_RE.fullmatch(mc_raw)) else None
-                mw2_played = bool(row.get("mw2_played"))
-                cached.append((
-                    uid,
-                    {
-                        "handle": str(row.get("handle") or ""),
-                        "username": str(row.get("username") or "").strip() or None,
-                        "name": str(row.get("name") or "Player"),
-                        "nickname": str(row.get("nickname") or "").strip(),
-                        "real_name": str(row.get("real_name") or "").strip() or None,
-                        "avatar": row.get("avatar") or wire.DEFAULT_AVATAR,
-                        "character_url": character_url(uid),
-                        "card": read_profile_card({"profile": card_raw}),
-                        "games_played": _safe_nonneg_int(row.get("games_played")),
-                        "games_total": GAMES_TOTAL + (1 if mw2_played else 0),
-                        "total_matches": _safe_nonneg_int(row.get("total_matches")),
-                        "total_wins": _safe_nonneg_int(row.get("total_wins")),
-                        "total_kills": _safe_nonneg_int(row.get("total_kills")),
-                        "minecraft_username": mc_username,
-                        "sprint_best_ms": _safe_optional_pos_int(row.get("sprint_best_ms")),
-                        "battle_rank": _safe_optional_pos_int(row.get("battle_rank")),
-                    },
-                ))
-        else:
-            client = getattr(state, "client", None)
-            with ThreadPoolExecutor(max_workers=5) as pool:
-                f_members = pool.submit(lambda: state.members() or [])
-                f_commons = pool.submit(_table_rows, client, "commons_profiles", "user_id,display_name,username")
-                f_profiles = pool.submit(_table_rows, client, "arcade_profiles", "user_id,avatar,nickname,settings")
-                f_standings = pool.submit(
-                    _table_rows,
-                    client,
-                    "arcade_standings",
-                    "user_id,game,runs_recorded,best_time_ms,best_score,rank,half_stars",
-                )
-                f_matches = pool.submit(
-                    _table_rows_paginated,
-                    client,
-                    "arcade_match_results",
-                    "user_id,game,mode,result,kills",
-                )
-
-                members = f_members.result()
-                commons_rows = f_commons.result()
-                profile_rows = f_profiles.result()
-                standing_rows = f_standings.result()
-                match_rows = f_matches.result()
-
-            commons_by_id = {str(r["user_id"]): r for r in commons_rows if r.get("user_id")}
-            profiles_by_id = {str(r["user_id"]): r for r in profile_rows if r.get("user_id")}
-
-            standings_by_id: dict[str, list[dict[str, Any]]] = {}
-            for row in standing_rows:
-                uid = str(row.get("user_id") or "")
-                if uid:
-                    standings_by_id.setdefault(uid, []).append(row)
-
-            matches_by_id: dict[str, list[dict[str, Any]]] = {}
-            for row in match_rows:
-                uid = str(row.get("user_id") or "")
-                if uid:
-                    matches_by_id.setdefault(uid, []).append(row)
-
-            real_name_counts: dict[str, int] = {}
-            nick_keys: dict[str, set[str]] = {}
-            for member in members:
-                uid = str(member.get("sub") or "")
-                if not uid:
-                    continue
-                cp = commons_by_id.get(uid) or {}
-                rname = str(cp.get("display_name") or member.get("displayName") or "").strip()
-                if rname:
-                    k = arcade_name_key(rname)
-                    if k:
-                        real_name_counts[k] = real_name_counts.get(k, 0) + 1
-                ap = profiles_by_id.get(uid) or {}
-                nick = str(ap.get("nickname") or "").strip()
-                if nick:
-                    nk = arcade_name_key(nick)
-                    if nk:
-                        nick_keys.setdefault(nk, set()).add(uid)
-
-            cached = []
-            seen_ids: set[str] = set()
-            for member in members:
-                uid = str(member.get("sub") or "")
-                if not uid or uid in seen_ids:
-                    continue
-                seen_ids.add(uid)
-                user_matches = matches_by_id.get(uid, [])
-                user_standings = standings_by_id.get(uid, [])
-                if not user_matches and not user_standings:
-                    continue
-
-                cp = commons_by_id.get(uid) or {}
-                ap = profiles_by_id.get(uid) or {}
-                ap_settings = ap.get("settings") if isinstance(ap.get("settings"), dict) else {}
-
-                nickname = str(ap.get("nickname") or "").strip()
-                real_name = str(cp.get("display_name") or member.get("displayName") or "").strip() or None
-                username = str(cp.get("username") or "").strip() or None
-                handle = str(member.get("handle") or "").strip() or username or nickname or ""
-
-                if nickname:
-                    name = nickname
-                elif real_name:
-                    rk = arcade_name_key(real_name)
-                    conflict = real_name_counts.get(rk, 0) > 1 or bool(nick_keys.get(rk, set()) - {uid})
-                    name = (handle or real_name) if conflict else real_name
-                else:
-                    name = handle or "Player"
-
-                titles_played: set[str] = set()
-                total_wins = 0
-                total_kills = 0
-                for row in user_matches:
-                    game = row.get("game")
-                    mode = row.get("mode")
-                    if game in m.GAMES:
-                        try:
-                            titles_played.add(m.title_for(game, mode).id)
-                        except StopIteration:
-                            pass
-                    if row.get("result") == "won":
-                        total_wins += 1
-                    kills = _safe_optional_nonneg_int(row.get("kills"))
-                    if kills is not None:
-                        total_kills += kills
-
-                tetris_runs = 0
-                sprint_best_ms = None
-                battle_rank = None
-                for row in user_standings:
-                    tetris_runs += _safe_nonneg_int(row.get("runs_recorded"))
-                    if row.get("game") == "sprint":
-                        val = _safe_optional_pos_int(row.get("best_time_ms"))
-                        if val is not None:
-                            sprint_best_ms = val
-                    elif row.get("game") == "battle":
-                        val = _safe_optional_pos_int(row.get("rank"))
-                        if val is not None:
-                            battle_rank = val
-                if user_standings:
-                    titles_played.add("rstris")
-
-                mc_raw = str(ap_settings.get("minecraft_username") or "").strip()
-                mc_username = mc_raw if (mc_raw and MC_USERNAME_RE.fullmatch(mc_raw)) else None
-
-                cached.append((
-                    uid,
-                    {
-                        "handle": handle,
-                        "username": username,
-                        "name": name,
-                        "nickname": nickname,
-                        "real_name": real_name,
-                        "avatar": ap.get("avatar") or wire.DEFAULT_AVATAR,
-                        "character_url": character_url(uid),
-                        "card": read_profile_card(ap_settings),
-                        "games_played": len(titles_played),
-                        "games_total": GAMES_TOTAL + (1 if "mw2" in titles_played else 0),
-                        "total_matches": len(user_matches) + tetris_runs,
-                        "total_wins": total_wins,
-                        "total_kills": total_kills,
-                        "minecraft_username": mc_username,
-                        "sprint_best_ms": sprint_best_ms,
-                        "battle_rank": battle_rank,
-                    },
-                ))
+        rows = state.player_directory() or []
+        cached = []
+        for row in rows:
+            uid = str(row.get("user_id") or "")
+            if not uid:
+                continue
+            card_raw = row.get("card_raw") if isinstance(row.get("card_raw"), dict) else {}
+            mc_raw = str(row.get("minecraft_username") or "").strip()
+            mc_username = mc_raw if (mc_raw and MC_USERNAME_RE.fullmatch(mc_raw)) else None
+            mw2_played = bool(row.get("mw2_played"))
+            cached.append((
+                uid,
+                {
+                    "handle": str(row.get("handle") or ""),
+                    "username": str(row.get("username") or "").strip() or None,
+                    "name": str(row.get("name") or "Player"),
+                    "nickname": str(row.get("nickname") or "").strip(),
+                    "real_name": str(row.get("real_name") or "").strip() or None,
+                    "avatar": row.get("avatar") or wire.DEFAULT_AVATAR,
+                    "character_url": character_url(uid),
+                    "card": read_profile_card({"profile": card_raw}),
+                    "games_played": _safe_nonneg_int(row.get("games_played")),
+                    "games_total": GAMES_TOTAL + (1 if mw2_played else 0),
+                    "total_matches": _safe_nonneg_int(row.get("total_matches")),
+                    "total_wins": _safe_nonneg_int(row.get("total_wins")),
+                    "total_kills": _safe_nonneg_int(row.get("total_kills")),
+                    "minecraft_username": mc_username,
+                    "sprint_best_ms": _safe_optional_pos_int(row.get("sprint_best_ms")),
+                    "battle_rank": _safe_optional_pos_int(row.get("battle_rank")),
+                },
+            ))
         _set_cached_players(anchor, cached)
 
     players = [

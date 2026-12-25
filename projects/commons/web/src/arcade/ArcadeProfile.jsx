@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Link, useParams} from 'react-router-dom';
-import {Moon, Sun} from 'lucide-react';
+import {AlertCircle, Moon, Sun} from 'lucide-react';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {useSupabase} from '../contexts/SupabaseContext';
 import ArcadeSubNav from './ArcadeSubNav';
@@ -36,6 +36,10 @@ const PLAYER_TTL = 45_000;
 const ROSTER_TTL = 60_000;
 const PACKAGE_TTL = 5 * 60_000;
 
+function isCompleteProfile(player) {
+  return !(Array.isArray(player?.unavailable) && player.unavailable.length > 0);
+}
+
 function needsClientRankFallback(player) {
   if (!player || player.is_me === false) return false;
   if (player.career) return false;
@@ -52,6 +56,8 @@ function ProfileView({
   avatars,
   handheldInstalled,
   request,
+  switching,
+  onRetry,
   onUpdated,
   onPrefetchPeer,
 }) {
@@ -82,6 +88,7 @@ function ProfileView({
   );
   const hasSideUtility = hasHandhelds || hasWorlds;
   const hasBottom = lines.length > 0 || hasSideUtility;
+  const hasUnavailable = Array.isArray(player?.unavailable) && player.unavailable.length > 0;
 
   return <>
     <div className="profile-top-bar">
@@ -94,6 +101,13 @@ function ProfileView({
       />
       <VsMeBanner player={player} />
     </div>
+    {hasUnavailable && <div className="profile-partial-notice" role="status">
+      <AlertCircle size={15} aria-hidden="true" />
+      <span>Some stats didn’t load.</span>
+      <button type="button" className="profile-partial-retry" onClick={onRetry} disabled={switching}>
+        {switching ? 'Retrying…' : 'Try again'}
+      </button>
+    </div>}
     <PassportHero
       player={player}
       career={career}
@@ -186,7 +200,7 @@ export default function ArcadeProfile() {
       setError('');
     }
     const endpoint = handle ? `players/${encodeURIComponent(handle)}` : 'player';
-    fetchCached(userId, targetKey, () => request(endpoint), PLAYER_TTL)
+    fetchCached(userId, targetKey, () => request(endpoint), PLAYER_TTL, isCompleteProfile)
       .then(next => {
         if (!live) return;
         setPlayer(next);
@@ -210,20 +224,29 @@ export default function ArcadeProfile() {
     return () => {live = false;};
   }, [userId, handle, targetKey, request, attempt]);
 
+  const handleRetry = useCallback(() => {
+    if (userId) invalidateUserCache(userId, targetKey);
+    setAttempt(count => count + 1);
+  }, [userId, targetKey]);
+
   const handlePrefetchPeer = useCallback(peerHandle => {
     if (!userId) return;
     if (!peerHandle) {
-      prefetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL);
+      prefetchCached(userId, 'player:me', () => request('player'), PLAYER_TTL, isCompleteProfile);
       return;
     }
     const key = `peer:${peerHandle.toLowerCase()}`;
-    prefetchCached(userId, key, () => request(`players/${encodeURIComponent(peerHandle)}`), PLAYER_TTL);
+    prefetchCached(userId, key, () => request(`players/${encodeURIComponent(peerHandle)}`), PLAYER_TTL, isCompleteProfile);
   }, [userId, request]);
 
   const handleUpdated = useCallback(nextPlayer => {
     setPlayer(nextPlayer);
     if (userId) {
-      setCached(userId, 'player:me', nextPlayer, PLAYER_TTL);
+      if (isCompleteProfile(nextPlayer)) {
+        setCached(userId, 'player:me', nextPlayer, PLAYER_TTL);
+      } else {
+        invalidateUserCache(userId, 'player:me');
+      }
       invalidateUserCache(userId, 'players');
     }
     setRoster(prev => prev.map(entry => (entry.is_me
@@ -258,7 +281,7 @@ export default function ArcadeProfile() {
         {session === null
           ? <SignInGate title="Sign in to see your arcade profile">Your levels, best scores and recent matches are saved to your Cozy Commons account.</SignInGate>
           : error
-            ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
+            ? <div className="profile-empty"><p role="alert">{error}</p><button type="button" onClick={handleRetry}>Try again</button></div>
             : player
               ? <ProfileView
                 player={player}
@@ -270,6 +293,8 @@ export default function ArcadeProfile() {
                 avatars={avatars}
                 handheldInstalled={handheldInstalled}
                 request={request}
+                switching={switching}
+                onRetry={handleRetry}
                 onUpdated={handleUpdated}
                 onPrefetchPeer={handlePrefetchPeer}
               />

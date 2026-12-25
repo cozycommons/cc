@@ -61,6 +61,30 @@ class Results:
     def profile(self, user_id):
         return {"avatar": None, "settings": {"nickname": "Soggy Noodle"}}
 
+    def profile_readonly(self, user_id):
+        return self.profile(user_id)
+
+    def commons_profile(self, user_id):
+        return None
+
+    def rivals(self, user_id, limit=8):
+        return []
+
+    def head_to_head_between(self, viewer_id, target_id):
+        return None
+
+    def leaderboard(self, game, user_id, friends=False, limit=0):
+        return []
+
+    def player_directory(self):
+        return []
+
+    def merge_profile_settings(self, user_id, patch, *, avatar=None):
+        prof = self.profile(user_id)
+        settings = dict(prof["settings"])
+        settings.update(patch(settings))
+        return {"avatar": avatar if avatar is not None else prof["avatar"], "settings": settings}
+
 
 @pytest.fixture
 def arcade(monkeypatch):
