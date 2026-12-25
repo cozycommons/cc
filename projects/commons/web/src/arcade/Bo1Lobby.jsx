@@ -24,7 +24,6 @@ import './cod-lobby.css';
 
 const MATCH_KEY = 'arcade.bo1.match';
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
-const WARM_WAIT_MS = 1500;
 const LEAVE_MS = 5000;
 
 const KEYS = [
@@ -325,6 +324,7 @@ export default function Bo1Lobby({
   const [saved, updateSaved] = useSavedGame(request, 'web-profiles/bo1', session);
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
+  const warmedRef = useRef('');
   const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
@@ -379,8 +379,12 @@ export default function Bo1Lobby({
 
   useEffect(() => {
     if (!fridgeReady || !wantedMap) return undefined;
+    const key = `${wantedMode}:${wantedMap}`;
+    if (warmedRef.current === key) return undefined;
     const id = setTimeout(() => {
-      request('bo1/fridge/warm', 'POST', { mode: wantedMode, map: wantedMap }).catch(() => {});
+      request('bo1/fridge/warm', 'POST', { mode: wantedMode, map: wantedMap })
+        .then(() => { warmedRef.current = key; })
+        .catch(() => {});
     }, MAP_SETTLE_MS);
     return () => clearTimeout(id);
   }, [fridgeReady, wantedMode, wantedMap, request]);
@@ -519,10 +523,20 @@ export default function Bo1Lobby({
     setError(''); setToast('');
     setLaunching(true);
     try {
+      const warm = (mode, map) => {
+        const key = `${mode}:${map}`;
+        if (!fridgeReady || !mode || !map || warmedRef.current === key) return;
+        warmedRef.current = key;
+        request('bo1/fridge/warm', 'POST', { mode, map }).catch(() => {
+          if (warmedRef.current === key) warmedRef.current = '';
+        });
+      };
+      const profilePromise = request('web-profiles/bo1/token', 'POST').catch(() => null);
+      warm(settings?.mode, settings?.map);
       const id = await openRoom(settings);
       const [current, profile] = await Promise.all([
         request(roomPath(id)),
-        request('web-profiles/bo1/token', 'POST').catch(() => null),
+        profilePromise,
       ]);
       const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
       const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
@@ -540,14 +554,10 @@ export default function Bo1Lobby({
         apiOrigin: api,
       });
       if (!target) throw new Error('Enter a valid game address (https:// or localhost) before launching.');
-      if (fridgeReady) {
-        await Promise.race([
-          request('bo1/fridge/warm', 'POST', { mode: current.settings.mode, map: current.settings.map }).catch(() => null),
-          new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
-        ]);
-      }
-      if (current.is_host && !classes) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
-      await request(roomPath(id, '/launch'), 'POST').catch(() => {});
+      warm(current.settings.mode, current.settings.map);
+      const ready = [request(roomPath(id, '/launch'), 'POST').catch(() => {})];
+      if (current.is_host && !classes) ready.push(request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {}));
+      await Promise.all(ready);
       rememberGame('bo1');
       navigateTo(withMouse(target, 'bo1'));
       setLeaving(true);

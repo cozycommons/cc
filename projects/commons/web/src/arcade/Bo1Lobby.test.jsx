@@ -368,9 +368,67 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
 
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
     expect((await screen.findByRole('button', { name: 'Opening Black Ops…' })).disabled).toBe(true);
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(timers.mock.calls.some(([, ms]) => ms === 1500)).toBe(false);
+  });
+
+  it('overlaps profile token, warm, start, and launch requests on solo Play without duplicating warm', async () => {
+    signIn('u-host');
+    const own = makeRoom({ code: 'zm-fast11', members: [makeRoom().members[0]] });
+    const inFlight = new Set();
+    let sawParallelStartLaunch = false;
+    let sawTokenWithRoomOpen = false;
+    let warmCount = 0;
+    const release = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      const method = opts.method || 'GET';
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/fridge/status')) return reply({ ready: true, libraries: [{ label: 'bo1-game' }] });
+      if (url.endsWith('/arcade/bo1/fridge/warm')) {
+        warmCount += 1;
+        return reply({ queued_members: 3 });
+      }
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') {
+        inFlight.add('rooms');
+        if (inFlight.has('token')) sawTokenWithRoomOpen = true;
+        await new Promise((done) => { setTimeout(done, 15); });
+        inFlight.delete('rooms');
+        return reply({ rooms: [] });
+      }
+      if (url.endsWith('/web-profiles/bo1/token')) {
+        inFlight.add('token');
+        if (inFlight.has('rooms')) sawTokenWithRoomOpen = true;
+        await new Promise((done) => { setTimeout(done, 15); });
+        inFlight.delete('token');
+        return reply({ token: 'wp.fast' });
+      }
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'POST') return reply(own);
+      if (url.endsWith('/start?alone=1') || url.endsWith('/launch')) {
+        const tag = url.endsWith('/launch') ? 'launch' : 'start';
+        inFlight.add(tag);
+        if (inFlight.has('start') && inFlight.has('launch')) {
+          sawParallelStartLaunch = true;
+          release.splice(0).forEach((fn) => fn());
+        } else {
+          await new Promise((done) => { release.push(done); setTimeout(done, 40); });
+        }
+        inFlight.delete(tag);
+        return reply(own);
+      }
+      return reply(own);
+    }));
+    const navigateTo = renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Zombies' }));
+    await waitFor(() => expect(warmCount).toBe(1), { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    expect(sawTokenWithRoomOpen).toBe(true);
+    expect(sawParallelStartLaunch).toBe(true);
+    expect(warmCount).toBe(1);
   });
 
   function stubRooms(answer) {
