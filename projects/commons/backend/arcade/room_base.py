@@ -38,10 +38,14 @@ WT_TICKET_MAX_TTL_SECONDS = 300
 WT_PROFILES = frozenset({"peer16", "ipv4_12"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WT_PEERS_CACHE_TTL_S = 30.0
+_WT_PEERS_JOIN_TTL_S = 3.0
 _WT_PEERS_BACKOFF_S = 10.0
 _WT_PEERS_UNREACHABLE_HOLD_S = 150.0
 _WT_PEERS_FAIL_GAP_RESET_S = 60.0
 _WT_PEERS_MIN_UNANSWERED_CHECKS = 3
+_WT_PEERS_LOOK_TTL_S = 5.0
+_WT_PEERS_LAST_KNOWN_S = 90.0
+_WT_HEALTH_TTL_S = 10.0
 
 logger = logging.getLogger(__name__)
 _wt_peers_lock = threading.Lock()
@@ -49,6 +53,7 @@ _wt_peers_cache: dict[str, tuple[float, set[str]]] = {}
 _wt_peers_inflight: set[str] = set()
 _wt_peers_backoff_until: dict[str, float] = {}
 _wt_peers_failures: dict[str, tuple[float, float, int]] = {}
+_wt_health: tuple[float, bool] | None = None
 
 
 def _is_private_admin_host(hostname: str | None) -> bool:
@@ -145,25 +150,66 @@ def wt_relay_notify_start(code: str, payload: dict[str, Any]) -> None:
         _wt_admin_post_async("start", f"/internal/rooms/{code}/start", payload)
 
 
+def wt_relay_ready() -> bool:
+    """Whether a new room can go to the Go relay: every setting is there, and it answered a few seconds ago at most.
+
+    Blocks for up to 0.7 s, so call it off the event loop.
+    """
+    global _wt_health
+    cfg = wt_relay_admin_config()
+    if cfg is None or wt_relay_base_url() is None or _wt_ticket_secret() is None:
+        return False
+    known = _wt_health
+    if known is not None and time.monotonic() - known[0] < _WT_HEALTH_TTL_S:
+        return known[1]
+    base, secret = cfg
+    try:
+        with urlopen(UrlRequest(f"{base}/internal/health", headers={"Authorization": f"Bearer {secret}"}), timeout=0.7):
+            healthy = True
+    except Exception as exc:
+        logger.warning("arcade wt relay does not answer (%s), new rooms use the built-in one", type(exc).__name__)
+        healthy = False
+    _wt_health = (time.monotonic(), healthy)
+    return healthy
+
+
+def wt_relay_look(codes: list[str]) -> None:
+    """Ask the Go relay who is in these rooms right now, for a list somebody is about to see.
+
+    Blocks for up to 0.5 s when the relay does not answer, so call it off the event loop.
+    """
+    for code in codes:
+        fetch = _wt_peers_fetch(code, _WT_PEERS_LOOK_TTL_S)
+        if fetch is not None and not fetch():
+            return
+
+
 def wt_relay_refresh_peers_async(code: str) -> None:
     """Refresh active peer user_ids for a room off the event loop with per-room dedup and backoff."""
+    fetch = _wt_peers_fetch(code, _WT_PEERS_CACHE_TTL_S)
+    if fetch is not None:
+        threading.Thread(target=fetch, daemon=True).start()
+
+
+def _wt_peers_fetch(code: str, max_age_s: float) -> Callable[[], bool] | None:
+    """The request for a room's snapshot, or None while one runs, after a failure, or with a recent one here."""
     cfg = wt_relay_admin_config()
     if cfg is None or not ROOM_CODE_RE.fullmatch(code):
-        return
+        return None
     now = time.monotonic()
     with _wt_peers_lock:
         if code in _wt_peers_inflight:
-            return
+            return None
         if _wt_peers_backoff_until.get(code, 0.0) > now:
-            return
+            return None
         cached = _wt_peers_cache.get(code)
-        if cached is not None and now - cached[0] < _WT_PEERS_CACHE_TTL_S:
-            return
+        if cached is not None and now - cached[0] < max_age_s:
+            return None
         _wt_peers_inflight.add(code)
 
     base, secret = cfg
 
-    def _fetch() -> None:
+    def _fetch() -> bool:
         req = UrlRequest(
             f"{base}/internal/rooms/{code}/peers",
             headers={"Authorization": f"Bearer {secret}"},
@@ -179,15 +225,17 @@ def wt_relay_refresh_peers_async(code: str) -> None:
                     _wt_peers_cache[code] = (time.monotonic(), peers)
                     _wt_peers_backoff_until.pop(code, None)
                     _wt_peers_failures.pop(code, None)
+            return True
         except Exception as exc:
             logger.warning("arcade wt relay admin peers failed (%s)", type(exc).__name__)
             with _wt_peers_lock:
                 _wt_peers_backoff_until[code] = time.monotonic() + _WT_PEERS_BACKOFF_S
+            return False
         finally:
             with _wt_peers_lock:
                 _wt_peers_inflight.discard(code)
 
-    threading.Thread(target=_fetch, daemon=True).start()
+    return _fetch
 
 
 def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str] | None, bool]:
@@ -223,6 +271,20 @@ def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str
     return None, hold_off
 
 
+def wt_relay_note_join(code: str, user_id: str) -> None:
+    """The relay is letting this player in: count them at once. The next look at the room asks it again."""
+    with _wt_peers_lock:
+        _, peers = _wt_peers_cache.get(code, (0.0, set()))
+        _wt_peers_cache[code] = (time.monotonic() - _WT_PEERS_LOOK_TTL_S + _WT_PEERS_JOIN_TTL_S, peers | {user_id})
+
+
+def wt_relay_known_peers(code: str) -> set[str]:
+    """Who was in the room when the Go relay last said so, for display: an old answer beats an empty one."""
+    with _wt_peers_lock:
+        at, peers = _wt_peers_cache.get(code, (0.0, set()))
+    return set(peers) if time.monotonic() - at < _WT_PEERS_LAST_KNOWN_S else set()
+
+
 def wt_relay_cached_peers(code: str) -> set[str] | None:
     """Non-blocking cache read for active Go relay peers; triggers an async refresh if stale."""
     peers, _ = wt_relay_sweep_state(code)
@@ -236,6 +298,11 @@ def wt_relay_csp_origins() -> list[str]:
         return []
     host = urlsplit(base).netloc
     return [f"https://{host}", f"wss://{host}"]
+
+
+def _wt_ticket_secret() -> str | None:
+    secret = os.environ.get("ARCADE_RELAY_TICKET_SECRET", "").strip()
+    return secret if len(secret) >= 16 else None
 
 
 def issue_wt_relay_ticket(
@@ -254,8 +321,8 @@ def issue_wt_relay_ticket(
 
     Uses dedicated ARCADE_RELAY_TICKET_SECRET only (never SUPABASE_SERVICE_KEY or ARCADE_PROFILE_TOKEN_SECRET).
     """
-    secret = os.environ.get("ARCADE_RELAY_TICKET_SECRET", "").strip()
-    if len(secret) < 16 or profile not in WT_PROFILES or not ROOM_CODE_RE.fullmatch(code):
+    secret = _wt_ticket_secret()
+    if secret is None or profile not in WT_PROFILES or not ROOM_CODE_RE.fullmatch(code):
         return None
     now_unix = int(time.time())
     exp = now_unix + max(30, min(WT_TICKET_MAX_TTL_SECONDS, int(ttl_seconds)))
@@ -292,9 +359,12 @@ def wt_relay_descriptor(
     max_players: int,
     membership_seq: int = 0,
 ) -> dict[str, Any] | None:
-    """Return optional WebTransport + sidecar WebSocket endpoints & wt2 ticket when enabled."""
+    """Return optional WebTransport + sidecar WebSocket endpoints & wt2 ticket when enabled.
+
+    Without the admin bridge a kick or a closed room would never reach the relay, so there is no offer then.
+    """
     base = wt_relay_base_url()
-    if not base:
+    if not base or wt_relay_admin_config() is None:
         return None
     issued = issue_wt_relay_ticket(
         code=code,
@@ -436,6 +506,24 @@ class BaseRoomHub:
         if hasattr(room, "touched_at"):
             room.touched_at = now
 
+    def on_wt_relay(self, room: Any) -> bool:
+        """Whether the room's players may be on the Go relay. A game that ties each room to one relay says which."""
+        return True
+
+    def wt_joined(self, member: Any) -> None:
+        """The Go relay lets this player in, so they are done loading."""
+        member.loading_until = 0.0
+        member.last_seen_at = self.clock()
+
+    def wt_looked(self, room: Any, live: set[str], now: float) -> None:
+        """The Go relay said who is connected."""
+        for uid in live:
+            member = room.members.get(uid)
+            if member is not None:
+                member.last_seen_at = now
+        if live:
+            self._touch(room, now)
+
     def _relay_member_key(self, member: Any) -> Any:
         return member.user_id
 
@@ -461,13 +549,9 @@ class BaseRoomHub:
                     for m in room.members.values()
                 )
             )
-            live_wt, hold_off = wt_relay_sweep_state(code, need_fresh=someone_absent)
-            if live_wt:
-                for uid in live_wt:
-                    m = room.members.get(uid)
-                    if m is not None:
-                        m.last_seen_at = now
-                self._touch(room, now)
+            live_wt, hold_off = wt_relay_sweep_state(code, need_fresh=someone_absent) if self.on_wt_relay(room) else (None, False)
+            if live_wt is not None:
+                self.wt_looked(room, live_wt, now)
             if hold_off:
                 continue
             if host is None or not self._present(host, now, self.host_grace_s):

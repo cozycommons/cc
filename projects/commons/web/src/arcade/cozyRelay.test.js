@@ -45,7 +45,7 @@ function makeMockWebSocketClass({ failUrls = new Set(), onOpenSend = null } = {}
   return { MockWebSocket, instances };
 }
 
-function makeMockWebTransportClass({ hang = false, rejectReady = false, maxDatagramSize = 1180 } = {}) {
+function makeMockWebTransportClass({ hang = false, rejectReady = false, maxDatagramSize = 1180, behindHello = '' } = {}) {
   const instances = [];
   class MockWebTransport {
     constructor(url) {
@@ -90,6 +90,9 @@ function makeMockWebTransportClass({ hang = false, rejectReady = false, maxDatag
     async createBidirectionalStream() {
       const encoder = new TextEncoder();
       let sentAck = false;
+      const ended = new Promise((resolve) => {
+        this.endControl = () => resolve({ done: true });
+      });
       return {
         writable: {
           getWriter: () => ({
@@ -103,9 +106,9 @@ function makeMockWebTransportClass({ hang = false, rejectReady = false, maxDatag
             read: async () => {
               if (!sentAck) {
                 sentAck = true;
-                return { value: encoder.encode('{"t":"hello","peer_id":0,"transport":"wt"}\n'), done: false };
+                return { value: encoder.encode(`{"t":"hello","peer_id":0,"transport":"wt"}\n${behindHello}`), done: false };
               }
-              return new Promise(() => {});
+              return ended;
             },
           }),
         },
@@ -187,6 +190,25 @@ it('falls back from hung WebTransport to WebSocket within timeoutMs', async () =
   relay.close();
 });
 
+it('leaves no failed promise unheard when WebTransport is refused after the timeout', async () => {
+  const unheard = vi.fn();
+  process.on('unhandledRejection', unheard);
+  const { MockWebSocket } = makeMockWebSocketClass();
+  let refuse;
+  class Refused {
+    ready = new Promise((_, reject) => { refuse = reject; });
+    closed = this.ready.then(() => {});
+    close() {}
+  }
+  const relay = wtRelay({ wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-1', timeoutMs: 50, WebTransportImpl: Refused, WebSocketImpl: MockWebSocket });
+  expect(await relay.connect()).toBe('ws');
+  refuse(new Error('UDP blocked'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off('unhandledRejection', unheard);
+  relay.close();
+  expect(unheard).not.toHaveBeenCalled();
+});
+
 it('uses WebTransport datagrams for normal frames and spills oversized ipv4_12 frames to uni-streams', async () => {
   const { MockWebTransport, instances } = makeMockWebTransportClass({ maxDatagramSize: 1180 });
   const controls = [];
@@ -227,4 +249,67 @@ it('uses WebTransport datagrams for normal frames and spills oversized ipv4_12 f
   expect(spilled[2401]).toBe(0xcd);
   expect(relay.stats().uniSpillsSent).toBe(1);
   relay.close();
+});
+
+const wtRelay = (options) => createArcadeRelay({
+  wtUrl: 'https://relay.cozycommons.dev/wt/peer16/openbf-1',
+  ticket: 'wt2.a.sig',
+  WebSocketImpl: undefined,
+  ...options,
+});
+
+it('gives the code the relay closed a WebTransport session with, though the control stream ends first', async () => {
+  const { MockWebTransport, instances } = makeMockWebTransportClass();
+  const onClose = vi.fn();
+  await wtRelay({ onClose, WebTransportImpl: MockWebTransport }).connect();
+  instances[0].endControl();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(onClose).not.toHaveBeenCalled();
+  instances[0]._closeResolve({ closeCode: 4409, reason: 'replaced by a newer connection' });
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith({ code: 4409, reason: 'replaced by a newer connection' }));
+
+  onClose.mockClear();
+  await wtRelay({ onClose, WebTransportImpl: MockWebTransport }).connect();
+  instances[1].endControl();
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledWith({ code: 1000, reason: 'wt_control_closed' }));
+});
+
+it("takes the code from the relay's last control line and hangs up", async () => {
+  const { MockWebTransport, instances } = makeMockWebTransportClass({
+    behindHello: '{"t":"closed","reason":"kicked"}\n{"t":"closed","code":4403,"reason":"kicked"}\n',
+  });
+  const onControl = vi.fn();
+  const onClose = vi.fn();
+  await wtRelay({ onControl, onClose, WebTransportImpl: MockWebTransport }).connect();
+  expect(onClose.mock.calls).toEqual([[{ code: 4403, reason: 'kicked' }]]);
+  expect(instances[0].closedCalls).toBe(1);
+  expect(onControl.mock.calls.map(([m]) => m)).toEqual([expect.objectContaining({ t: 'hello' }), { t: 'closed', reason: 'kicked' }]);
+});
+
+it('reads what arrives in one piece with the hello', async () => {
+  const { MockWebTransport } = makeMockWebTransportClass({ behindHello: '{"t":"joined","peer_id":1}\n' });
+  const onControl = vi.fn();
+  const relay = wtRelay({ onControl, WebTransportImpl: MockWebTransport });
+  await relay.connect();
+  expect(onControl.mock.calls.map(([m]) => m.t)).toEqual(['hello', 'joined']);
+  relay.close();
+});
+
+it('closed while connecting, it sends no hello and drops the transport', async () => {
+  const { MockWebTransport, instances } = makeMockWebTransportClass();
+  const relay = wtRelay({ WebTransportImpl: MockWebTransport });
+  const connecting = relay.connect();
+  relay.close();
+  expect(instances[0].closedCalls).toBeGreaterThan(0);
+  expect(await connecting).toBe(null);
+  expect(instances[0].ctrlWrites).toEqual([]);
+
+  const { MockWebSocket, instances: sockets } = makeMockWebSocketClass();
+  const ws = wtRelay({ wtUrl: null, wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-1', WebTransportImpl: undefined, WebSocketImpl: MockWebSocket });
+  const opening = ws.connect();
+  await Promise.resolve();
+  ws.close();
+  expect(await opening).toBe(null);
+  expect(sockets[0].readyState).toBe(3);
+  expect(sockets[0].sent).toEqual([]);
 });

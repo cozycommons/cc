@@ -32,9 +32,9 @@
   color:#eff7ff;font-family:Arial,sans-serif;
 }
 .arcade-sign-in h2{all:unset;font:bold 20px/1.25 Arial,sans-serif;color:#fff}
-.arcade-sign-in p{margin:0;max-width:68ch;color:#cfe2f5;font-size:15px;line-height:1.5}
-.arcade-sign-in .arcade-sign-in-note{max-width:none;color:#a9c4dd;font-size:13px}
-.arcade-sign-in .arcade-sign-in-note a{color:#8fd4ff;font-weight:bold;text-decoration:underline;text-underline-offset:2px}
+.arcade-sign-in p{margin:0;max-width:68ch;color:#dbeaf8;font-size:15px;line-height:1.5}
+.arcade-sign-in .arcade-sign-in-note{max-width:none;color:#c2daf0;font-size:13px}
+.arcade-sign-in .arcade-sign-in-note a{color:#9cd9ff;font-weight:bold;text-decoration:underline;text-underline-offset:2px}
 .arcade-sign-in .arcade-sign-in-button{
   display:inline-flex;align-items:center;min-height:44px;padding:0 20px;box-sizing:border-box;
   border:1px solid #b26a00;border-radius:7px;background:linear-gradient(#ffe08a,#ffc23a 55%,#f0a21a);

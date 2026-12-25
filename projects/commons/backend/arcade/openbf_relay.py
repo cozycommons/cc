@@ -171,6 +171,10 @@ class OpenbfRelay:
         if claims is None or claims["room"] != code:
             await websocket.close(4401, "relay ticket required")
             return None
+        room = self.hub.rooms.get(code)
+        if room is not None and self.hub.on_wt_relay(room):
+            await websocket.close(4401, "Reload the page to join")
+            return None
         seat = self.hub.relay_attach(code, claims["user_id"])
         if seat is None:
             await websocket.close(4404, "not a member of this room")

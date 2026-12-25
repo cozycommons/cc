@@ -160,6 +160,16 @@ describe('Bo1Lobby', () => {
     expect(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', launch)).not.toContain('wp.secret');
   });
 
+  it('shows the big cover only once it knows the player is signed out', async () => {
+    let answer;
+    mockGetSession.mockReturnValue(new Promise((done) => { answer = done; }));
+    renderAt('/arcade/bo1');
+    const header = screen.getByRole('heading', { name: 'Black Ops' }).closest('header');
+    expect(header.className).toContain('cod-hero-small');
+    answer({ data: { session: null } });
+    await waitFor(() => expect(header.className).not.toContain('cod-hero-small'));
+  });
+
   it('starts on Multiplayer, switches to Zombies and back, and one Play opens the match', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {

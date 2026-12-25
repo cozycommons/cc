@@ -1144,8 +1144,8 @@ export default function Arcade() {
           </section>
           {!shell && controls?.game === game && <Controls game={game} actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
           <p className="arcade-note">{shell || shellSelection
-            ? 'Your arcade name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
-            : 'Settings and controls apply to the next game.'}</p>
+            ? 'Changes apply next time you play. Set DAS, ARR and frame rate in the game’s pause menu.'
+            : 'Changes apply next time you play.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}
         </aside>}
