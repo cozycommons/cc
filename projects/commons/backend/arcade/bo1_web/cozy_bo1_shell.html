@@ -434,7 +434,7 @@
         refreshStorage().catch(function() {});
       }
       if (open && document.pointerLockElement) document.exitPointerLock();
-      if (!open && started) canvas.focus();
+      if (!open && started && $('carry').hidden) canvas.focus();
     }
     function formatBytes(bytes) {
       var units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -1633,7 +1633,7 @@
       $('carry').hidden = false;
       $('carry-on').focus();
       return new Promise(function(done) {
-        var choose = function(on) { $('carry').hidden = true; done(on); };
+        var choose = function(on) { $('carry').hidden = true; canvas.focus(); done(on); };
         $('carry-on').addEventListener('click', function() { choose(true); }, { once: true });
         $('carry-new').addEventListener('click', function() { choose(false); }, { once: true });
       });

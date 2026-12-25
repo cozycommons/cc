@@ -142,6 +142,25 @@ describe('Black Ops shell boot', () => {
     expect(splashText(status)).toBe(shown);
   });
 
+  it('keeps the keyboard on the question whether to carry on until it is answered', async () => {
+    document.body.innerHTML = '<div id="hud"></div><button id="toggle"></button><canvas id="canvas" tabindex="0"></canvas><div id="carry" hidden><h2 id="carry-title"></h2><button id="carry-on"></button><button id="carry-new"></button></div>';
+    const $ = (id) => document.getElementById(id);
+    const { setDrawer, askToCarryOn } = new Function(
+      '$', 'hud', 'toggle', 'canvas', 'started', 'storageRefreshed',
+      `${shellSlice('function setDrawer(open)', 'function formatBytes(bytes)')}; ${shellSlice('function askToCarryOn(kept)', 'async function findCarryOn()')}; return { setDrawer, askToCarryOn };`,
+    )($, $('hud'), $('toggle'), $('canvas'), true, true);
+    const answer = askToCarryOn({ round: 14 });
+    setDrawer(false);
+    expect([$('carry-title').textContent, document.activeElement.id]).toEqual(['Round 14', 'carry-on']);
+    $('carry-on').click();
+    expect(await answer).toBe(true);
+    expect([$('carry').hidden, document.activeElement.id]).toEqual([true, 'canvas']);
+    sessionStorage.setItem('cozy-bo1-carry', '1');
+    expect(await askToCarryOn({ round: 14 })).toBe(true);
+    expect([$('carry').hidden, sessionStorage.getItem('cozy-bo1-carry'), await askToCarryOn(null)]).toEqual([true, null, false]);
+    document.body.innerHTML = '';
+  });
+
   it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
     const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
     const events = [];
