@@ -412,6 +412,9 @@ whole API like `api.cozycommons.dev`, so do steps 2 to 4 together.
    `ARCADE_PLAYER_ORIGIN=https://play.cozycommons.dev` and redeploy. Check
    `/arcade/frame` is 404 on `api.cozycommons.dev`, `/health` is 404 on
    `play.cozycommons.dev`, and Sprint plays to its finished-run overlay.
+   Black Ops is not ready for this step: its page stays on the API host, but
+   `/launch` then sends it to the player host for its files, where
+   `PLAYER_PATH` in `origin.py` does not allow `/arcade/bo1/fridge/`.
 
 Rollback is removing `ARCADE_PLAYER_ORIGIN` from the backend. A sibling
 subdomain is same-site with Commons; Commons cookies are host-only today, so
