@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { followZombies, holdGame, openScore, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { createMatches } from '../../../backend/arcade/game_web/cozy-match.mjs';
@@ -165,29 +165,84 @@ const shellCode = (from, to) => {
 const last = (panel) => panel.seen.filter(([what]) => what === 'show').at(-1)[1];
 
 describe('A crashed game', () => {
-  const crash = (kept, { autostart = '1', at = 1_000_000 } = {}) => {
-    const note = { hidden: true, textContent: '' };
-    const page = { location: { pathname: '/arcade/bo1/web/', search: '?room=zm-abc123', reload: vi.fn() } };
+  const open = (kept = {}, { autostart = '1', started = true, at = 1_000_000 } = {}) => {
+    const shell = readFileSync(resolve(process.cwd(), '../backend/arcade/bo1_web/cozy_bo1_shell.html'), 'utf8');
+    document.body.replaceChildren(...new DOMParser().parseFromString(shell, 'text/html').querySelectorAll('#stage, #stopped'));
+    const listeners = {};
+    const page = {
+      location: { pathname: '/arcade/bo1/web/', search: '?room=zm-abc123', reload: vi.fn(), assign: vi.fn() },
+      addEventListener: (what, listener) => { listeners[what] = listener; },
+    };
     const history = { replaceState: vi.fn() };
     const storage = { getItem: (key) => kept[key] ?? null, setItem: (key, value) => { kept[key] = value; } };
-    const names = ['$', 'fridgeToken', 'launchHash', 'params', 'window', 'history', 'sessionStorage'];
-    const afterCrash = new Function(...names, `${shellCode('var crashed = false', 'function resetStartState')}; return afterCrash;`)(
-      () => note, 'f', '#fridge_token=f', new URLSearchParams({ autostart }), page, history, storage,
+    const names = ['$', 'fridgeToken', 'launchHash', 'params', 'window', 'history', 'sessionStorage', 'started', 'lobbyUrl', 'setDrawer', 'stopBootSplash', 'stopSoloFilePrefetch'];
+    const game = new Function(...names, `${shellCode('var crashed = false', 'function resetStartState')}; return { afterCrash, checkForCrash };`)(
+      (id) => document.getElementById(id), 'f', '#fridge_token=f', new URLSearchParams({ autostart }), page, history, storage, started,
+      () => 'https://cozy.example/arcade/bo1/zm-abc123', vi.fn(), vi.fn(), vi.fn(),
     );
     vi.useFakeTimers({ now: at });
-    afterCrash();
-    afterCrash();
-    vi.advanceTimersByTime(2000);
-    vi.useRealTimers();
-    return { note, reloads: page.location.reload.mock.calls.length, address: history.replaceState.mock.calls[0]?.[2] };
+    const card = document.getElementById('stopped');
+    return {
+      ...game,
+      page,
+      uncaught: (error) => listeners.error({ error }),
+      stopped: () => (card.hidden ? null : document.getElementById('stopped-why').textContent),
+      press: (id) => document.getElementById(id).click(),
+      reloads: () => { vi.advanceTimersByTime(2000); return page.location.reload.mock.calls.length; },
+      address: () => history.replaceState.mock.calls[0]?.[2],
+    };
   };
+  afterEach(() => { vi.useRealTimers(); document.body.replaceChildren(); });
 
-  it('starts again by itself once, and then says how to go on', () => {
+  it('starts again by itself once, and then leaves the choice to the player', () => {
     const kept = {};
-    expect(crash(kept)).toEqual({ note: { hidden: false, textContent: 'The game crashed. Starting it again' }, reloads: 1, address: '/arcade/bo1/web/?room=zm-abc123#fridge_token=f' });
-    expect(crash(kept, { at: 1_200_000 })).toMatchObject({ note: { hidden: false, textContent: 'The game crashed. Reload the page to go back to the lobby' }, reloads: 0 });
-    expect(crash(kept, { at: 1_600_000 }).reloads).toBe(1);
-    expect(crash({}, { autostart: '0' }).reloads).toBe(0);
+    const first = open(kept);
+    first.afterCrash('The game crashed.');
+    first.afterCrash('The game crashed.');
+    expect(first.stopped()).toBe('The game crashed. Starting it again.');
+    expect(first.reloads()).toBe(1);
+    expect(first.address()).toBe('/arcade/bo1/web/?room=zm-abc123#fridge_token=f');
+
+    const second = open(kept, { at: 1_200_000 });
+    second.afterCrash('The game crashed.');
+    expect(second.stopped()).toBe('The game crashed.');
+    expect(second.reloads()).toBe(0);
+    second.press('stopped-again');
+    expect(second.reloads()).toBe(1);
+    second.press('stopped-lobby');
+    expect(second.page.location.assign).toHaveBeenCalledWith('https://cozy.example/arcade/bo1/zm-abc123');
+
+    const later = open(kept, { at: 1_600_000 });
+    later.afterCrash('The game crashed.');
+    expect(later.reloads()).toBe(1);
+    const byHand = open({}, { autostart: '0' });
+    byHand.afterCrash('The game crashed.');
+    expect([byHand.stopped(), byHand.reloads()]).toEqual(['The game crashed.', 0]);
+  });
+
+  it.each([
+    ['[error] [core] [t5133794840] [Sys_Error] from 821ED824 (caller 821EFC1C): Cannot unload world while it is in use', 'The game crashed. Starting it again.'],
+    ['worker sent an error! blob:http://127.0.0.1/89265cd4:1: Uncaught RuntimeError: unreachable', 'The game crashed. Starting it again.'],
+    ['[error] [core] [t1] rexgpu-webgpu: device lost: the GPU was reset', 'Your graphics card stopped answering. Starting it again.'],
+    ['[error] [core] [t1] [Com_Error] code 1 from 823EA7F0: @XBOXLIVE_CANTJOINSESSIONGAMERUNNING', null],
+    ['[warning] [krnl] [t5146603704] [hitch] frame took 615.1 ms', null],
+  ])('reads the log line %s', (line, expected) => {
+    const game = open();
+    game.checkForCrash(line);
+    expect(game.stopped()).toBe(expected);
+  });
+
+  it('notices an error inside the running game, and leaves other page errors alone', () => {
+    const game = open();
+    game.uncaught(new TypeError('not the game'));
+    game.uncaught(undefined);
+    expect(game.stopped()).toBeNull();
+    game.uncaught(new WebAssembly.RuntimeError('memory access out of bounds'));
+    expect(game.stopped()).toBe('The game crashed. Starting it again.');
+
+    const loading = open({}, { started: false });
+    loading.uncaught(new WebAssembly.RuntimeError('unreachable'));
+    expect(loading.stopped()).toBeNull();
   });
 });
 
