@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PLAYING_LOCK, keepFiles, start } from '../../../backend/arcade/bo1_web/keep.mjs';
-import { KEEP_BYTES, PART_BYTES, knows, knowsPictures, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { KEEP_BYTES, PART_BYTES, knows, knowsMap, nameOf, partsFor, partsToDrop } from '../../../backend/arcade/bo1_web/parts.mjs';
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
@@ -61,10 +63,27 @@ describe('Black Ops files kept from the lobby', () => {
 
   it('knows Multiplayer maps only, and nothing when a file is missing', () => {
     expect([knows('mp', 'mp_nuked'), knows('zm', 'zombie_theater'), knows('mp', '../x'), knows('mp', undefined)]).toEqual([true, false, false, false]);
-    expect(partsFor(manifests(), 'mp', 'mp_villa').some((p) => p.path === 'images.pak')).toBe(false);
-    expect([knowsPictures('mp_nuked'), knowsPictures('mp_villa'), knowsPictures('toString')]).toEqual([true, false, false]);
+    expect([knowsMap('mp_nuked'), knowsMap('mp_villa'), knowsMap('mp_later'), knowsMap('toString')]).toEqual([true, true, false, false]);
     expect(partsFor(manifests(), 'mp', 'mp_cairo')).toEqual([]);
     expect(partsFor({ ...manifests(), update: [] }, 'mp', 'mp_nuked')).toEqual([]);
+  });
+
+  it('has a list for every Multiplayer map a room can pick, and only common parts for a new one', () => {
+    const rooms = readFileSync(resolve(process.cwd(), '../backend/arcade/bo1_rooms.py'), 'utf8');
+    const maps = [...rooms.matchAll(/^ {4}"(mp_\w+)": Bo1Map\(/gm)].map((m) => m[1]);
+    expect(maps.length).toBeGreaterThan(10);
+    expect(maps.filter((map) => !knowsMap(map))).toEqual([]);
+    const lists = manifests();
+    lists.game = lists.game.map((f) => (f.path.endsWith('.pak') ? { ...f, size: 2000 * MB } : f)).concat(maps.map((m) => file(`${m}.ff`, MB)), file('mp_later.ff', MB));
+    const big = (map) => partsFor(lists, 'mp', map).filter((p) => /^(images|snd\.)/.test(p.path)).map((p) => p.name);
+    const common = big('mp_later');
+    expect(common.length).toBeGreaterThan(20);
+    for (const map of maps) {
+      const parts = big(map);
+      expect(new Set(parts).size).toBe(parts.length);
+      expect(common.filter((name) => !parts.includes(name))).toEqual([]);
+      expect(parts.length).toBeGreaterThan(common.length + 90);
+    }
   });
 
   it('downloads every part once and says ready only after they are all there', async () => {

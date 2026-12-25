@@ -17,7 +17,7 @@ import {
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import { useBo1Files, useShareFiles } from './bo1Files.js';
-import { knowsPictures } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { knowsMap } from '../../../backend/arcade/bo1_web/parts.mjs';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -280,7 +280,7 @@ function ZombiesNote({ room }) {
 
 function MapFiles({ room, userId, percent }) {
   const map = room.settings.map_label;
-  const whole = knowsPictures(room.settings.map);
+  const whole = knowsMap(room.settings.map);
   const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
   return (
     <>
@@ -657,7 +657,7 @@ export default function Bo1Lobby({
                   : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
-              <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsPictures(settings.map)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsMap(settings.map)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                 {!room && (
                   <OpenRooms
                     base="/arcade/bo1"

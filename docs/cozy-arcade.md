@@ -899,7 +899,7 @@ game reads its files from a browser store that belongs to the API address. `keep
 is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
 found in the store afterwards. The host can always start.
 
-- The lists are recorded from first visits. A map without its own picture list gets the shared files and the map file, the
+- The lists are recorded from first visits. Every Multiplayer map a room can pick has one. A new map gets the common parts and its own file, the
   game loads the rest, and the lobby says "Main files ready" instead of "Map ready". Zombies has no list yet.
 - Phones, mobile data and data saving get no early download. After a failure the lobby tries again after 5 seconds, 30
   seconds and then every 2 minutes. When the browser has no room it stops for that map.

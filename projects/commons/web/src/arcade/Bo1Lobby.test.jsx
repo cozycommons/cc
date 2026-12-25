@@ -593,13 +593,13 @@ describe('Black Ops files in a room', () => {
     expect(screen.queryByText(/still getting the map/)).toBeNull();
   });
 
-  it('promises only the main files for a map without a picture list', async () => {
+  it('promises only the main files for a map without its own list', async () => {
     signIn('u-guest');
-    serve(roomFor(false, 100, { map: 'mp_villa', map_label: 'Villa' }));
+    serve(roomFor(false, 100, { map: 'mp_later', map_label: 'Later' }));
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect((await screen.findByText('Main files ready')).className).not.toContain('ready');
-    tell({ type: 'bo1-kept', map: 'mp_villa', percent: 100 });
-    expect(await screen.findByText('The main files for Villa are on this computer. The rest loads when you play.')).toBeTruthy();
+    tell({ type: 'bo1-kept', map: 'mp_later', percent: 100 });
+    expect(await screen.findByText('The main files for Later are on this computer. The rest loads when you play.')).toBeTruthy();
     expect(screen.queryByText(/Map ready|is ready on this computer/)).toBeNull();
   });
 
