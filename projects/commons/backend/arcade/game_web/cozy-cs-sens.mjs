@@ -23,8 +23,12 @@ function browserStorage() {
 }
 
 function sentByLobby() {
-  const { search, hash } = globalThis.location;
-  return new URLSearchParams(search).get('cs_sens') ?? new URLSearchParams(hash.slice(1)).get('cs_sens');
+  try {
+    const { search, hash } = globalThis.location;
+    return new URLSearchParams(search).get('cs_sens') ?? new URLSearchParams(hash.slice(1)).get('cs_sens');
+  } catch {
+    return null;
+  }
 }
 
 // before: the setting this game saved until now, as { value, usual, scale }. A value equal to `usual`, the old default,
@@ -67,10 +71,11 @@ export function createCsSens({ game, sent = sentByLobby(), before = null, storag
 export function createCarry() {
   const rest = [0, 0];
   const whole = (axis, delta) => {
+    if (!Number.isFinite(delta)) return 0;
     rest[axis] += delta;
     const count = Math.trunc(rest[axis]);
     rest[axis] -= count;
-    return count;
+    return count || 0;
   };
   return { move: (dx, dy) => [whole(0, dx), whole(1, dy)], reset: () => rest.fill(0) };
 }

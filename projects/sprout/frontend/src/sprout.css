@@ -963,7 +963,7 @@ button {
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(94vw, 520px);
-  max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
   z-index: 50;
   border: 1px solid var(--color-border);

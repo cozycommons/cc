@@ -1,4 +1,5 @@
 """Profile ownership, per-launch run state, and the offline protocol boundary."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,9 @@ class Profiles:
     """Only profile/session inputs for route tests; persistence is exercised against PostgREST."""
     def __init__(self):
         self.profiles = {}
+
+    def user_lock(self, user_id):
+        return nullcontext()
 
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})
@@ -361,6 +365,25 @@ def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
     root = wire.parse_xml(f"<CreateBattleBucketGameRecordRQ><WonGame>true</WonGame>{fields}</CreateBattleBucketGameRecordRQ>")
     metrics, _ = wire.metrics_and_record(root)
     assert metrics == {"won": True, **expected}
+
+
+@pytest.mark.parametrize("game, fields, expected", [
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 0}, {"lines": 40}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 9999}, {"lines": 40}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 10000}, {"lines": 40, "elapsed_ms": 10000}),
+    ("sprint", {"LinesCleared": 12, "TimeInMS": 9000}, {"lines": 12, "elapsed_ms": 9000}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 2**31}, {"lines": 40}),
+    ("marathon", {"Score": 2**31, "Level": 2**31}, {"score": 2**31}),
+    ("battle", {"CurrentRank": 30, "CurrentHalfStar": 10}, {"rank": 30, "half_stars": 10}),
+    ("battle", {"CurrentRank": 1, "CurrentHalfStar": 5000}, {"rank": 1}),
+    ("battle", {"CurrentRank": 31, "CurrentHalfStar": 4}, {"half_stars": 4}),
+    ("battle", {"CurrentRank": 0, "CurrentHalfStar": 0}, {"half_stars": 0}),
+])
+def test_impossible_numbers_never_reach_a_standing(game, fields, expected):
+    sent = "".join(f"<{name}>{value}</{name}>" for name, value in fields.items())
+    metrics, record = wire.metrics_and_record(wire.parse_xml(f"<{wire.RECORDS[game]}>{sent}</{wire.RECORDS[game]}>"))
+    assert metrics == expected
+    assert sent in record
 
 
 def test_a_game_without_a_protocol_adapter_gets_a_client_error():

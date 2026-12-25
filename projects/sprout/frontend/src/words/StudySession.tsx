@@ -5,6 +5,7 @@ import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { ReadingMode, SavedWord } from "../../../src/contracts/words.ts";
 import { lexKeyOf } from "../../../src/contracts/watch.ts";
 import type { AvatarId } from "../../../src/contracts/table.ts";
+import type { EarCard } from "../api";
 import { Avatar } from "../Avatar";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio, stopSpeaking } from "../speech";
@@ -26,6 +27,7 @@ interface StudySessionProps extends Pick<ShellProps, "onShadow" | "onOpenClip" |
   courseRefs: ReadonlyMap<string, CourseRef[]>;
   audio: ClipAudio;
   onSavedWord: (word: SavedWord) => void;
+  onGraded: (card: EarCard) => void;
   onClose: () => void;
 }
 
@@ -42,6 +44,7 @@ export function StudySession({
   onOpenClip,
   onOpenCourseLesson,
   onSavedWord,
+  onGraded,
   onClose,
 }: StudySessionProps) {
   const [queue, setQueue] = useState<Turn[]>(() => items.map((item) => ({ item, again: false })));
@@ -96,7 +99,8 @@ export function StudySession({
     setBusy(true);
     setProblem(null);
     try {
-      await reviewCard(turn.item.card.id, rating, { hint, mode: spoke ? "speak" : "flip" });
+      const { card } = await reviewCard(turn.item.card.id, rating, { hint, mode: spoke ? "speak" : "flip" });
+      onGraded(card);
       const rest = nextTurns(queue, rating !== 1);
       setQueue(rest);
       setStep((current) => current + 1);

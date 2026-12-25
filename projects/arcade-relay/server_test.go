@@ -76,35 +76,20 @@ func startTestRelay(t *testing.T, secret, adminSecret string) (relay *RelayServe
 	if err != nil {
 		t.Fatal(err)
 	}
-	h3Srv := &http3.Server{
-		Handler:         handler,
-		TLSConfig:       tlsCfg,
-		EnableDatagrams: true,
-		QUICConfig: &quic.Config{
-			EnableDatagrams:                  true,
-			EnableStreamResetPartialDelivery: true,
-			MaxIdleTimeout:                   30 * time.Second,
-			InitialStreamReceiveWindow:       16 * 1024,
-			MaxStreamReceiveWindow:           64 * 1024,
-			InitialConnectionReceiveWindow:   64 * 1024,
-			MaxConnectionReceiveWindow:       256 * 1024,
-			MaxIncomingStreams:               4,
-			MaxIncomingUniStreams:            64,
-		},
+	wtCtx, wtCancel := context.WithCancel(context.Background())
+	wtRunner, err := relay.StartWTPacketConn(wtCtx, udpConn, tlsCfg)
+	if err != nil {
+		wtCancel()
+		_ = udpConn.Close()
+		t.Fatal(err)
 	}
-	webtransport.ConfigureHTTP3Server(h3Srv)
-	wtSrv := &webtransport.Server{
-		H3:          h3Srv,
-		CheckOrigin: relay.checkOrigin,
-	}
-	relay.wt = wtSrv
-	go func() { _ = wtSrv.Serve(udpConn) }()
 
 	wsSrv := httptest.NewServer(handler)
 	adminSrv := httptest.NewServer(relay.AdminHandler())
 
 	return relay, udpConn.LocalAddr().String(), "ws" + strings.TrimPrefix(wsSrv.URL, "http"), adminSrv.URL, func() {
-		_ = wtSrv.Close()
+		wtCancel()
+		_ = wtRunner.Close()
 		_ = udpConn.Close()
 		wsSrv.Close()
 		adminSrv.Close()
@@ -356,8 +341,8 @@ func TestReviewSameSeatRejected(t *testing.T) {
 	if ok, _, why := h.Register(a); !ok {
 		t.Fatalf("a register failed: %s", why)
 	}
-	if ok, code, _ := h.Register(b); ok || code != 4409 {
-		t.Fatalf("expected second player on seat 2 to be rejected with 4409, got ok=%v code=%d", ok, code)
+	if ok, code, _ := h.Register(b); ok || code != 4412 {
+		t.Fatalf("expected second player on seat 2 to be rejected with 4412, got ok=%v code=%d", ok, code)
 	}
 	f := make([]byte, 16)
 	copy(f[4:8], a.IPBytes[:])
@@ -817,5 +802,78 @@ func TestMixedIPv412SpoofPreventionAndUniSpill(t *testing.T) {
 	}
 	if len(gotBcast) != len(bcast) || !bytes.HasPrefix(gotBcast[12:], []byte("bo1-system-link-oversized-broadcast")) {
 		t.Fatal("broadcast payload mismatch")
+	}
+}
+
+// Chrome often hears no close code, so the last control line has it, and the session stays until the page hangs up.
+func TestWebTransportSaysWhyBeforeItCloses(t *testing.T) {
+	relay, wtAddr, _, _, cleanup := startTestRelay(t, "close-reason-secret-0123456789", "close-admin")
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	for profile, kind := range map[string]string{ProfilePeer16: "t", ProfileIPv412: "type"} {
+		room := "close-" + kind
+		join := func() (*webtransport.Session, *bufio.Reader) {
+			now := time.Now().Unix()
+			tok, err := relay.verifier.Issue(TicketClaims{
+				Room: room, UserID: "bob", IssuedAt: now, ExpiresAt: now + 90,
+				Profile: profile, SeatID: 2, Name: "Bob", MaxPlayers: 8,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sess := dialWT(t, ctx, "https://"+wtAddr+"/wt/"+profile+"/"+room)
+			ctrl, err := sess.OpenStreamSync(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hello, _ := json.Marshal(map[string]string{kind: "hello", "ticket": tok})
+			if _, err := ctrl.Write(append(hello, '\n')); err != nil {
+				t.Fatal(err)
+			}
+			lines := bufio.NewReader(ctrl)
+			if _, err := lines.ReadBytes('\n'); err != nil {
+				t.Fatal(err)
+			}
+			return sess, lines
+		}
+		closed := func(lines *bufio.Reader) (said struct {
+			T, Type string
+			Code    int
+			Reason  string
+		}) {
+			for said.Code == 0 {
+				line, err := lines.ReadBytes('\n')
+				if err != nil {
+					t.Fatalf("%s: the session ended before the last control line: %v", profile, err)
+				}
+				if err := json.Unmarshal(line, &said); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return said
+		}
+
+		first, firstLines := join()
+		second, secondLines := join()
+		said := closed(firstLines)
+		if said.T+said.Type != "closed" || said.Code != 4409 || said.Reason != "replaced by a newer connection" {
+			t.Fatalf("%s: unexpected last control line %+v", profile, said)
+		}
+		if first.Context().Err() != nil {
+			t.Fatalf("%s: the session closed before the page could hang up", profile)
+		}
+		_ = first.CloseWithError(0, "")
+
+		relay.hub.KickUser(room, "bob", "kicked")
+		if said := closed(secondLines); said.Code != 4403 {
+			t.Fatalf("%s: unexpected last control line %+v", profile, said)
+		}
+		select {
+		case <-second.Context().Done():
+		case <-time.After(3 * closeGrace):
+			t.Fatalf("%s: a page that does not hang up kept its session", profile)
+		}
 	}
 }

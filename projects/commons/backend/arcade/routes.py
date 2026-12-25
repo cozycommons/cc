@@ -10,7 +10,7 @@ import time
 import unicodedata
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -192,7 +192,7 @@ class Settings(BaseModel):
     opponent_level: int = Field(default=0, ge=0, le=21)
     # Ignored: names change through PUT /profile/name. Tabs opened before that still send it.
     nickname: str = Field(default="", max_length=16)
-    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+    avatar: str | None = Field(default=None, pattern=r"^([1-9][0-9]{0,2}\.gif)?$")
     kids: KidsSettings | None = None
 
 
@@ -213,7 +213,8 @@ class ArcadeName(BaseModel):
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
     profile = state.profile(str(user.id))
-    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
+    settings = {key: profile["settings"][key] for key in DEFAULTS if key in profile["settings"]}
+    return {**settings, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -228,13 +229,28 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
-    saved = state.profile(str(user.id))["settings"]
+    user_id = str(user.id)
+    if hasattr(state, "merge_profile_settings"):
+        def _patch(saved: dict) -> dict:
+            patch = dict(data)
+            patch["nickname"] = saved.get("nickname", "")
+            if patch.get("kids") is None:
+                existing_kids = saved.get("kids")
+                patch["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
+            return patch
+        updated = state.merge_profile_settings(user_id, _patch, avatar=avatar)
+        result_settings = {key: updated["settings"][key] for key in data}
+        return {**result_settings, "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
+    profile = state.profile(user_id)
+    saved = profile["settings"]
     data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
         existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
-    state.save_profile(str(user.id), data, avatar=avatar)
-    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+    merged = {**saved, **data}
+    state.save_profile(user_id, merged, avatar=avatar)
+    effective_avatar = profile.get("avatar") if avatar is None else (avatar or None)
+    return {**data, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
 
 @router.put("/profile/name")
 def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):
@@ -253,10 +269,14 @@ def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depe
 @router.put("/profile/kids")
 def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
     """Update only profile-level Kids shelf preferences without disturbing desktop bindings."""
-    profile = state.profile(str(user.id))
+    user_id = str(user.id)
     kids_data = payload.model_dump()
+    if hasattr(state, "merge_profile_settings"):
+        state.merge_profile_settings(user_id, {"kids": kids_data})
+        return kids_data
+    profile = state.profile(user_id)
     merged = {**profile["settings"], "kids": kids_data}
-    state.save_profile(str(user.id), merged)
+    state.save_profile(user_id, merged)
     return kids_data
 
 
@@ -1212,14 +1232,32 @@ def arcade_home():
     return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
 
 
+@router.post("/web-shares/{code}/profile-token")
+def create_web_share_profile_token(
+    code: str,
+    user=Depends(current_user_live),
+    state: Store = Depends(store),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return create_web_profile_token(share["game"], user, state)
+
+
+def _with_query(path: str, request: Request) -> str:
+    query = urlencode(request.query_params.multi_items())
+    return f"{path}?{query}" if query else path
+
+
 @router.get("/s/{code}")
-def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_redirect(code: str, request: Request, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
         raise HTTPException(404)
     # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
     safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
     return RedirectResponse(
-        url=f"/arcade/s/{safe_code}/",
+        url=_with_query(f"/arcade/s/{safe_code}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1515,12 +1553,12 @@ def web_share_asset(
 
 
 @router.get("/w/{ticket}")
-def member_web_launch_redirect(ticket: str):
+def member_web_launch_redirect(ticket: str, request: Request):
     if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
         raise HTTPException(404)
     safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return RedirectResponse(
-        url=f"/arcade/w/{safe_ticket}/",
+        url=_with_query(f"/arcade/w/{safe_ticket}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )

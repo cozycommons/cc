@@ -24,7 +24,8 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade?game=<series>` | Choose a game in a `SERIES` (`boxhead`, `bejeweled`) | Same | Same | Card → the game |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
-| `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
+| `/arcade/profile` | Arcade passport: calling card, career HUD, medals, bespoke per-game dossiers, handhelds, worlds, and filterable recent matches | Sign-in prompt | Your own profile + player switcher (`PUT /arcade/profile/card`) | |
+| `/arcade/profile/:handle` | Another Cozy Commons member's arcade passport with head-to-head comparison | Sign-in prompt | Read-only view of that member (`GET /arcade/players/:handle`) | |
 | `/arcade/saves` | Emulator saves from the player's own phone and browser: history, restore, download, device passwords | Sign-in prompt | Your own saves | Play opens the `handheld` web bundle; Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
@@ -153,7 +154,9 @@ reports the result). Runs keep their history when their session is deleted.
   field names stay in this adapter and the private replay record. JSON run
   summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
   `level`, `won`, `kos` and `rank`. A session answers only its own game's start
-  and record calls.
+  and record calls. Numbers the movie cannot produce are left out of the summary,
+  so they never reach a standing. Scores still come from the browser, so this is
+  not cheat protection.
 - The installed Ruffle runtime rewrites package origin URLs to local asset and
   API routes. The serving code has no upstream downloader or hostname override.
 - The original website HTML, scripts, navigation, advertising and guest header
@@ -851,7 +854,8 @@ Rank, unlocks, classes and killstreaks are the game's own Combat Training stats.
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved.
+save wins and the other says that its rank is not being saved. Tabs of one browser share the `localStorage` copy: a tab
+that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
@@ -893,7 +897,7 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   site does not see battles the host starts inside the game, so guests press Play for those. They can also press it sooner.
   Quick Play joins only a battle whose host is connected, or your own.
 - **Kick and ban:** opening or polling a room does not bring a kicked player back. **Join again** (`POST /rooms/{code}/join`)
-  does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 rooms work the same way.
+  does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 and Black Ops rooms work the same way.
 - **Versions:** players on different engine builds cannot play together. The host's `/launch` stores the SHA-256 of
   `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now, as far
   as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play

@@ -1,7 +1,7 @@
 import type { FridgeLibraryItem } from "./api";
 import type { LaneType } from "../../src/contracts/watch.ts";
 import { loadFridgeCatalog } from "./fridgeData";
-import { asCourse, courseModel, type CourseModel } from "./original/courses";
+import { asCourse, courseModel, teachesLanguage, type CourseModel } from "./original/courses";
 import { prefetchUpcomingLessons } from "./prefetch";
 import { findCatalogLibrary, type CatalogCourse, type SproutFridgeCatalog } from "./roadmapModel";
 
@@ -51,7 +51,9 @@ export function courseModels(
   done: ReadonlySet<string>,
   touchedAt: ReadonlyMap<string, string>,
 ): CourseModel[] {
-  return catalog.courses.map((course) => courseModel(asCourse(course), { done, touchedAt }));
+  return catalog.courses.map((course) =>
+    courseModel(asCourse({ ...course, lessons: course.lessons.filter(teachesLanguage) }), { done, touchedAt }),
+  );
 }
 
 export function currentCourse(models: readonly CourseModel[], lane: LaneType, courseId: string | null): CourseModel | undefined {

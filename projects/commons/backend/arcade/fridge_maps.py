@@ -171,9 +171,19 @@ def list_fridge_files(
     return found
 
 
-def _matching_libraries(fridge: FridgeStore, owner_user_id: str, game_id: str) -> list[dict]:
-    entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
-    matching = [entry for entry in entries if entry.get("id") and _matches_game_label(entry.get("label", ""), game_id)]
+def _matching_libraries(
+    fridge: FridgeStore, owner_user_id: str, game_id: str, *, include_shared: bool = True,
+) -> list[dict]:
+    if not include_shared and hasattr(fridge, "owned_library"):
+        entries = fridge.owned_library(owner_user_id, ARCADE_APP_SLUG)
+    else:
+        entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
+    matching = [
+        entry for entry in entries
+        if entry.get("id")
+        and (include_shared or not entry.get("shared"))
+        and _matches_game_label(entry.get("label", ""), game_id)
+    ]
     matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
     return matching
 
@@ -286,7 +296,7 @@ def own_fridge_files(
         if time.monotonic() >= listing.expires_at:
             listing.files = [
                 asset
-                for entry in _matching_libraries(fridge, owner_user_id, label) if not entry.get("shared")
+                for entry in _matching_libraries(fridge, owner_user_id, label, include_shared=False)
                 for asset in _library_files(fridge, entry, owner_user_id, label, allowed)
             ]
             listing.expires_at = time.monotonic() + LISTING_TTL_SECONDS
@@ -540,6 +550,8 @@ def warm_fridge_maps(
     game_id: str,
     filenames: list[str],
     base_headers: dict[str, str],
+    *,
+    assets: dict[str, FridgeMapAsset] | None = None,
 ) -> Response:
     """Pre-warm selected map files from the signed-in owner's Fridge libraries into the VPS hot cache."""
     response_headers = {**base_headers, "X-Content-Type-Options": "nosniff"}
@@ -562,7 +574,7 @@ def warm_fridge_maps(
         )
 
     requested = list(dict.fromkeys(filenames))
-    assets = list_fridge_maps(request, owner_user_id, game_id)
+    assets = list_fridge_maps(request, owner_user_id, game_id) if assets is None else assets
     grouped: dict[tuple[str, str, str], list[FridgeMapAsset]] = {}
     missing: list[str] = []
     for name in requested:

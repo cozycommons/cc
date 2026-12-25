@@ -1,0 +1,121 @@
+@font-face {
+  font-family: "Geist Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./geist-latin.woff2") format("woff2-variations");
+}
+
+/* The doubled class keeps Quiet ahead of .commons-theme whichever stylesheet loads last. */
+.commons-theme.commons-quiet.commons-quiet {
+  --background: #fafaf8;
+  --foreground: #191b1a;
+  --card: #ffffff;
+  --muted: #f0f1ee;
+  --muted-foreground: #5d625e;
+  --primary: #23784a;
+  --primary-foreground: #ffffff;
+  --accent: #e3f1e8;
+  --accent-foreground: #17492d;
+  --destructive: #b3372b;
+  --destructive-foreground: #ffffff;
+  --border: #e4e6e2;
+  --input: #7d837f;
+  --commons-primary-hover: #1e6a41;
+  --commons-primary-active: #185836;
+  --commons-track: #e2e4df;
+  --commons-paper-shadow: 0 1px 2px rgb(20 25 22 / 5%), 0 10px 28px rgb(20 25 22 / 7%);
+
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --secondary: var(--muted);
+  --secondary-foreground: var(--foreground);
+  --ring: var(--primary);
+  --chart-1: var(--primary);
+  --commons-heading: var(--foreground);
+  --commons-well: var(--muted);
+  --commons-key-shadow: 0 0 transparent;
+  --commons-key-pressed: 0 0 transparent;
+  --commons-well-shadow: 0 0 transparent;
+  --commons-lamplight: transparent;
+  --commons-mosslight: transparent;
+
+  --paper-bright: var(--card);
+  --paper-light: var(--background);
+  --paper: var(--muted);
+  --paper-deep: var(--commons-track);
+  --surface-canvas: var(--background);
+  --surface-raised: var(--card);
+  --surface-recessed: var(--muted);
+  --surface-track: var(--commons-track);
+  --ink: var(--foreground);
+  --ink-soft: var(--muted-foreground);
+  --espresso: var(--foreground);
+  --moss: var(--primary);
+  --moss-dark: var(--primary);
+  --line: var(--border);
+  --line-strong: var(--input);
+  --hairline: 1px solid var(--border);
+  --focus-ring: 3px solid var(--primary);
+  --soft-shadow: var(--commons-paper-shadow);
+  --paper-shadow: var(--commons-paper-shadow);
+  --inset-shadow: 0 0 transparent;
+  --key-shadow: 0 0 transparent;
+  --key-shadow-pressed: 0 0 transparent;
+
+  --radius: 0.75rem;
+  --radius-card: 0.75rem;
+  --radius-small: 0.625rem;
+  --radius-button: 0.625rem;
+  --sans: "Geist Variable", system-ui, sans-serif;
+  --serif: var(--sans);
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --tracking-heading: -0.02em;
+}
+
+.commons-theme.commons-quiet.commons-quiet[data-theme="dark"] {
+  --background: #151716;
+  --foreground: #f1f2ef;
+  --card: #1f2221;
+  --muted: #2a2d2b;
+  --muted-foreground: #a8ada9;
+  --primary: #6fcf97;
+  --primary-foreground: #0d1f15;
+  --accent: #213a2b;
+  --accent-foreground: #c9efd8;
+  --destructive: #ff9b8c;
+  --destructive-foreground: #2b0d09;
+  --border: #303432;
+  --input: #7d8480;
+  --commons-primary-hover: #86dba9;
+  --commons-primary-active: #5bbb83;
+  --commons-track: #3a3e3b;
+  --commons-paper-shadow: 0 0 transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  .commons-theme.commons-quiet.commons-quiet:not([data-theme="light"]) {
+    --background: #151716;
+    --foreground: #f1f2ef;
+    --card: #1f2221;
+    --muted: #2a2d2b;
+    --muted-foreground: #a8ada9;
+    --primary: #6fcf97;
+    --primary-foreground: #0d1f15;
+    --accent: #213a2b;
+    --accent-foreground: #c9efd8;
+    --destructive: #ff9b8c;
+    --destructive-foreground: #2b0d09;
+    --border: #303432;
+    --input: #7d8480;
+    --commons-primary-hover: #86dba9;
+    --commons-primary-active: #5bbb83;
+    --commons-track: #3a3e3b;
+    --commons-paper-shadow: 0 0 transparent;
+  }
+}
+
+.commons-quiet .cc-sitebar-site {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}

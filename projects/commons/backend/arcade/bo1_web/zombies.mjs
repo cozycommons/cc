@@ -1,3 +1,5 @@
+import { heapOf, memory } from './guest.mjs';
+
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
 const CLIENT_STATE = 0x83632df0;
 const CLIENT_GAME = 0x836dbaac;
@@ -23,39 +25,6 @@ const STATS = ['points', 'kills', 'headshots', 'downs', 'revives'];
 const DEAD_OPS = 'zombietron';
 // Dead Ops Arcade draws no round while it runs, and neither does the first part of Moon.
 const NO_ROUND = new Set([DEAD_OPS, 'zombie_moon']);
-
-const heapOf = () => globalThis.HEAPU8;
-
-function memory(game, heap) {
-  const bytes = heap();
-  if (!bytes || !game._rex_bo1_guest_ptr) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const at = (address, size) => {
-    const place = address ? Number(game._rex_bo1_guest_ptr(address >>> 0)) : 0;
-    return place > 0 && place + size <= bytes.byteLength ? place : 0;
-  };
-  const read = (size, get) => (address) => {
-    const place = at(address, size);
-    return place ? get(place) : 0;
-  };
-  return {
-    byte: read(1, (place) => bytes[place]),
-    short: read(2, (place) => view.getInt16(place)),
-    whole: read(4, (place) => view.getInt32(place)),
-    pointer: read(4, (place) => view.getUint32(place)),
-    float: read(4, (place) => view.getFloat32(place)),
-    write(address, value) {
-      const place = at(address, 4);
-      if (place) view.setInt32(place, value);
-    },
-    text(address, size) {
-      const place = at(address, size);
-      if (!place) return '';
-      const end = bytes.subarray(place, place + size).indexOf(0);
-      return String.fromCharCode(...bytes.subarray(place, place + (end < 0 ? size : end)));
-    },
-  };
-}
 
 // The round is drawn as chalk marks up to round 10 and as a number after that. Game over replaces both with text.
 function readHud(from, snapshot) {
