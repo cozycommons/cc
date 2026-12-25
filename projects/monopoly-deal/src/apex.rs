@@ -3076,6 +3076,425 @@ impl ApexBot {
             .collect();
         decision
     }
+
+    /// Interactive Grandmaster Coach evaluation for the current decision player.
+    /// Runs `decide()` plus Bayesian `Belief` threat estimation and produces Top-3 ranked moves.
+    pub fn advise(&self, state: &GameState, legal: &[Action], rng: &mut Rng) -> ApexAdvice {
+        let me = state.decision_player();
+        let profile = self
+            .profile
+            .clone()
+            .unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players));
+        let read = Read::new(state, me, profile);
+        let blind = blind_state(state, me);
+        let baseline_utility = utility(&blind, me, &read);
+        let baseline_win_prob = util_to_win_prob(baseline_utility);
+
+        let total = read.belief.unseen.len();
+        let threats = read.belief.threats;
+        let mut opponents = Vec::with_capacity(state.num_players.saturating_sub(1));
+        for o in 0..state.num_players {
+            if o == me {
+                continue;
+            }
+            let hand_len = state.players[o].hand.len();
+            opponents.push(OpponentThreat {
+                seat: o,
+                hand_len,
+                p_jsn: read.belief.p_has_jsn(o),
+                p_deal_breaker: p_any(total, threats.deal_breaker, hand_len, 1.35),
+                p_super_sly: p_any(total, threats.super_sly_deal, hand_len, 1.30),
+                p_market_crash: p_any(total, threats.market_crash, hand_len, 1.25),
+                p_repossession: p_any(total, threats.repossession, hand_len, 1.25),
+            });
+        }
+        let combine_any = |f: fn(&OpponentThreat) -> f64| -> f64 {
+            1.0 - opponents.iter().map(|o| 1.0 - f(o)).product::<f64>()
+        };
+        let p_any_jsn = combine_any(|o| o.p_jsn);
+        let p_any_deal_breaker = combine_any(|o| o.p_deal_breaker);
+        let p_any_super_sly = combine_any(|o| o.p_super_sly);
+        let p_any_market_crash = combine_any(|o| o.p_market_crash);
+        let p_any_repossession = combine_any(|o| o.p_repossession);
+
+        if legal.is_empty() {
+            return ApexAdvice {
+                best_action: Action::EndTurn,
+                baseline_utility,
+                baseline_win_prob,
+                simulations: 0,
+                lethal: None,
+                top_moves: Vec::new(),
+                unseen_count: total,
+                threats,
+                p_any_jsn,
+                p_any_deal_breaker,
+                p_any_super_sly,
+                p_any_market_crash,
+                p_any_repossession,
+                opponents,
+                explanation: "Game has ended; no legal moves remain.".into(),
+            };
+        }
+
+        if legal.len() == 1 {
+            let a = legal[0];
+            return ApexAdvice {
+                best_action: a,
+                baseline_utility,
+                baseline_win_prob,
+                simulations: 0,
+                lethal: None,
+                top_moves: vec![RankedMove {
+                    action: a,
+                    utility: baseline_utility,
+                    win_prob: baseline_win_prob,
+                    delta_vs_baseline: 0.0,
+                    delta_vs_best: 0.0,
+                    visits: 0,
+                    is_lethal: false,
+                }],
+                unseen_count: total,
+                threats,
+                p_any_jsn,
+                p_any_deal_breaker,
+                p_any_super_sly,
+                p_any_market_crash,
+                p_any_repossession,
+                opponents,
+                explanation: "Only one legal move is available here.".into(),
+            };
+        }
+
+        let decision = self.decide(state, legal, rng);
+        let mut planner = Planner::new(&read);
+
+        // Deduplicated map: edge_key -> (action, score, visits, is_lethal)
+        let mut candidates: Vec<(EdgeKey, Action, f64, usize, bool)> = Vec::new();
+        let upsert = |cands: &mut Vec<(EdgeKey, Action, f64, usize, bool)>,
+                      a: Action,
+                      score: f64,
+                      visits: usize,
+                      is_lethal: bool| {
+            let key = edge_key(state, a);
+            if let Some(slot) = cands.iter_mut().find(|c| c.0 == key) {
+                if visits > slot.3 || (visits == slot.3 && score > slot.2) || a == decision.action {
+                    if a == decision.action {
+                        slot.1 = a;
+                    }
+                    slot.2 = slot.2.max(score);
+                    slot.3 = slot.3.max(visits);
+                    slot.4 |= is_lethal;
+                }
+            } else {
+                cands.push((key, a, score, visits, is_lethal));
+            }
+        };
+
+        for &(a, visits, mean_u) in &decision.searched {
+            if legal.contains(&a) {
+                upsert(&mut candidates, a, mean_u, visits, false);
+            }
+        }
+        for &(v, a) in &decision.planned {
+            if legal.contains(&a) {
+                upsert(&mut candidates, a, v, 0, false);
+            }
+        }
+
+        // Fill in candidate scores for forced-lethal, SettleDebt, PayDebt, Discard, and Choice phases
+        if candidates.len() < 3 {
+            match &state.decision {
+                PendingDecision::MainTurn if matches!(legal[0], Action::SettleDebt { .. }) => {
+                    let hand = &state.players[me].hand;
+                    let mut tried: Vec<(CardKind, u8)> = Vec::new();
+                    for &a in legal {
+                        let Action::SettleDebt { hand_idx, debt_idx } = a else {
+                            continue;
+                        };
+                        let kind = state.catalog[hand[hand_idx as usize] as usize].kind;
+                        if tried.contains(&(kind, debt_idx)) {
+                            continue;
+                        }
+                        tried.push((kind, debt_idx));
+                        let mut gifted = blind.clone();
+                        gifted.step(a);
+                        let creditor = gifted.decision_player();
+                        let mut worst_mine = baseline_utility;
+                        let mut worst_gap = f64::NEG_INFINITY;
+                        for r in gifted.legal_actions() {
+                            let next = planner.simulate(&gifted, r);
+                            let mine = planner.utility(&next);
+                            let theirs = utility(&next, creditor, &read);
+                            if theirs - mine > worst_gap {
+                                worst_gap = theirs - mine;
+                                worst_mine = mine;
+                            }
+                        }
+                        upsert(&mut candidates, a, worst_mine, 0, false);
+                    }
+                }
+                PendingDecision::MainTurn => {
+                    let extra = planner.root_values(&blind, legal, 6, 120);
+                    for (v, a) in extra {
+                        if legal.contains(&a) {
+                            upsert(&mut candidates, a, v, 0, false);
+                        }
+                    }
+                }
+                PendingDecision::RespondJsn { .. } => {
+                    if let Some(reply) = planner.respond_jsn(&blind, legal) {
+                        upsert(&mut candidates, Action::AcceptEffect, reply.accept, 0, false);
+                        upsert(&mut candidates, reply.jsn, reply.play, 0, false);
+                    }
+                }
+                _ => {
+                    let mut seen_keys: Vec<EdgeKey> = Vec::new();
+                    for &a in legal {
+                        let k = edge_key(state, a);
+                        if seen_keys.contains(&k) {
+                            continue;
+                        }
+                        seen_keys.push(k);
+                        if seen_keys.len() > 18 && a != decision.action {
+                            continue;
+                        }
+                        let v = planner.one_ply(&blind, a);
+                        upsert(&mut candidates, a, v, 0, false);
+                    }
+                }
+            }
+        }
+
+        // Ensure Apex's selected action is always present and ranked #1
+        let best_seen = candidates
+            .iter()
+            .map(|c| c.2)
+            .fold(baseline_utility, f64::max);
+        let lethal_best = decision.lethal.filter(|&p| p >= LETHAL_THRESHOLD);
+        let chosen_score = if let Some(p) = lethal_best {
+            (2.0 * p - 1.0).max(best_seen + 0.01)
+        } else {
+            let existing = candidates
+                .iter()
+                .find(|c| c.1 == decision.action)
+                .map(|c| c.2)
+                .unwrap_or(baseline_utility);
+            existing.max(best_seen)
+        };
+        upsert(&mut candidates, decision.action, chosen_score, 0, lethal_best.is_some());
+
+        candidates.sort_by(|a, b| {
+            let a_best = a.1 == decision.action;
+            let b_best = b.1 == decision.action;
+            b_best
+                .cmp(&a_best)
+                .then_with(|| b.2.total_cmp(&a.2))
+                .then_with(|| b.3.cmp(&a.3))
+        });
+
+        let top_u = candidates.first().map(|c| c.2).unwrap_or(baseline_utility);
+        let top_moves: Vec<RankedMove> = candidates
+            .into_iter()
+            .take(3)
+            .map(|(_, action, u, visits, is_lethal)| {
+                let win_prob = if is_lethal {
+                    lethal_best.unwrap_or_else(|| util_to_win_prob(u)).clamp(0.01, 0.999)
+                } else {
+                    util_to_win_prob(u)
+                };
+                RankedMove {
+                    action,
+                    utility: u,
+                    win_prob,
+                    delta_vs_baseline: u - baseline_utility,
+                    delta_vs_best: u - top_u,
+                    visits,
+                    is_lethal,
+                }
+            })
+            .collect();
+
+        let explanation = build_advice_explanation(
+            state,
+            me,
+            &decision,
+            &top_moves,
+            p_any_jsn,
+            p_any_deal_breaker,
+            p_any_super_sly,
+            self.mlp.is_some(),
+            self.linear.is_some(),
+        );
+
+        ApexAdvice {
+            best_action: decision.action,
+            baseline_utility,
+            baseline_win_prob,
+            simulations: decision.simulations,
+            lethal: decision.lethal,
+            top_moves,
+            unseen_count: total,
+            threats,
+            p_any_jsn,
+            p_any_deal_breaker,
+            p_any_super_sly,
+            p_any_market_crash,
+            p_any_repossession,
+            opponents,
+            explanation,
+        }
+    }
+}
+
+fn util_to_win_prob(u: f64) -> f64 {
+    ((u + 1.0) * 0.5).clamp(0.01, 0.99)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_advice_explanation(
+    state: &GameState,
+    me: usize,
+    decision: &ApexDecision,
+    top_moves: &[RankedMove],
+    p_any_jsn: f64,
+    p_any_deal_breaker: f64,
+    p_any_super_sly: f64,
+    has_mlp: bool,
+    has_linear: bool,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(p) = decision.lethal {
+        if p >= LETHAL_THRESHOLD {
+            parts.push(format!(
+                "Lethal winning line found (~{:.0}% conversion after opponent JSN risk).",
+                p * 100.0
+            ));
+        } else if p > 0.15 {
+            parts.push(format!(
+                "Aggressive lethal attempt exists (~{:.0}% odds vs unseen JSN).",
+                p * 100.0
+            ));
+        }
+    }
+
+    if top_moves.len() >= 2 {
+        let gap_wp = (top_moves[0].win_prob - top_moves[1].win_prob) * 100.0;
+        let gap_u = top_moves[0].utility - top_moves[1].utility;
+        if gap_wp >= 3.0 {
+            parts.push(format!(
+                "Top line leads #2 by +{gap_wp:.1}% win prob (Δ {gap_u:+.3})."
+            ));
+        } else {
+            parts.push(format!(
+                "Close decision: #1 edges #2 by +{gap_wp:.1}% win prob (Δ {gap_u:+.3})."
+            ));
+        }
+    }
+
+    match &state.decision {
+        PendingDecision::RespondJsn { .. } => {
+            if matches!(decision.action, Action::PlayJsn { .. }) {
+                parts.push(format!(
+                    "Defend with Just Say No — blocking preserves critical tempo/sets (counter-JSN risk {:.0}%).",
+                    p_any_jsn * 100.0
+                ));
+            } else {
+                parts.push(
+                    "Hold Just Say No in reserve for game-swinging bombs (Deal Breaker / Super Sly / Repossession)."
+                        .into(),
+                );
+            }
+        }
+        PendingDecision::PayDebt { amount, paid, .. } => {
+            let rem = amount.saturating_sub(*paid);
+            parts.push(format!(
+                "Optimal payment for ${rem}M remaining protects complete sets and minimizes opponent set progress."
+            ));
+        }
+        PendingDecision::Discard { .. } => {
+            parts.push("Discard lowest marginal-value card while keeping JSN, lethal pieces, and high-impact actions.".into());
+        }
+        PendingDecision::MainTurn if matches!(decision.action, Action::SettleDebt { .. }) => {
+            parts.push("No Mercy debt settlement: gift the card that gives the creditor the smallest immediate play.".into());
+        }
+        _ => {
+            let ps = &state.players[me];
+            let sets = ps.complete_sets_count(&state.catalog);
+            if sets >= 2 && (p_any_deal_breaker >= 0.20 || p_any_super_sly >= 0.20) {
+                parts.push(format!(
+                    "Caution: with {sets} complete sets, unseen steal risk is elevated (DealBreaker {:.0}%, SuperSly {:.0}%).",
+                    p_any_deal_breaker * 100.0,
+                    p_any_super_sly * 100.0
+                ));
+            } else if p_any_jsn >= 0.35 && attack_targets(state, decision.action).contains(&true) {
+                parts.push(format!(
+                    "Opponent JSN probability is {:.0}% — factor block risk before committing key attacks.",
+                    p_any_jsn * 100.0
+                ));
+            } else if state.ruleset == Ruleset::NoMercy && ps.bank_value(&state.catalog) >= 10 {
+                parts.push("In No Mercy, keep banks lean to reduce Unfair Trade / Tax Collector exposure.".into());
+            }
+        }
+    }
+
+    let prior_tag = match (has_mlp, has_linear) {
+        (true, true) => "PPO+Linear RL priors",
+        (true, false) => "PPO RL prior",
+        (false, true) => "Linear-ES prior",
+        (false, false) => "calibrated evaluator",
+    };
+    if decision.simulations > 0 {
+        parts.push(format!(
+            "Evaluated via {} IS-MCTS rollouts + {prior_tag}.",
+            decision.simulations
+        ));
+    } else {
+        parts.push(format!("Evaluated via full-turn expectimax planner + {prior_tag}."));
+    }
+
+    parts.join(" ")
+}
+
+#[derive(Clone, Debug)]
+pub struct OpponentThreat {
+    pub seat: usize,
+    pub hand_len: usize,
+    pub p_jsn: f64,
+    pub p_deal_breaker: f64,
+    pub p_super_sly: f64,
+    pub p_market_crash: f64,
+    pub p_repossession: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct RankedMove {
+    pub action: Action,
+    pub utility: f64,
+    pub win_prob: f64,
+    pub delta_vs_baseline: f64,
+    pub delta_vs_best: f64,
+    pub visits: usize,
+    pub is_lethal: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ApexAdvice {
+    pub best_action: Action,
+    pub baseline_utility: f64,
+    pub baseline_win_prob: f64,
+    pub simulations: usize,
+    pub lethal: Option<f64>,
+    pub top_moves: Vec<RankedMove>,
+    pub unseen_count: usize,
+    pub threats: crate::search_pro::UnseenThreats,
+    pub p_any_jsn: f64,
+    pub p_any_deal_breaker: f64,
+    pub p_any_super_sly: f64,
+    pub p_any_market_crash: f64,
+    pub p_any_repossession: f64,
+    pub opponents: Vec<OpponentThreat>,
+    pub explanation: String,
 }
 
 fn best_planned(planned: &[(f64, Action)]) -> Option<Action> {
