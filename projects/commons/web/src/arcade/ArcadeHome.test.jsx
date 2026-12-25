@@ -3,6 +3,9 @@ import {MemoryRouter, useLocation} from 'react-router-dom';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+const registerPageAgentSpy = vi.fn(() => () => {});
+vi.mock('@/components/ui/agent', () => ({registerPageAgent: (...args) => registerPageAgentSpy(...args)}));
+
 import ArcadeHome from './ArcadeHome.jsx';
 import SeriesPage from './SeriesPage.jsx';
 import {SERIES, rstrisHubFor} from './games.js';
@@ -231,6 +234,77 @@ describe('Arcade home', () => {
     expect(art('bo1').querySelector('img').getAttribute('src')).toMatch(/bo1\.jpg$/);
     const drawn = ['mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
     expect(new Set(drawn).size).toBe(2);
+  });
+
+  it('focuses search on / hotkey, clears on Escape or inline clear, and keeps the single shelf filter row', () => {
+    open();
+    expect(screen.queryByRole('group', {name: 'Filter by category'})).toBeNull();
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, {key: '/'});
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, {target: {value: 'chess'}});
+    expect(screen.getByText('No games match “chess”.')).toBeTruthy();
+    fireEvent.keyDown(search, {key: 'Escape'});
+    expect(search.value).toBe('');
+
+    fireEvent.change(search, {target: {value: 'halo'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Clear search'}));
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('avoids duplicate registerPageAgent, guards / in overlays, and handles grid keys cleanly', () => {
+    registerPageAgentSpy.mockClear();
+    rememberGame('armor-mayhem');
+    rememberGame('halo-ce');
+    open();
+    // #4: Arcade.jsx owns registerPageAgent(); ArcadeHome must not call it again.
+    expect(registerPageAgentSpy).not.toHaveBeenCalled();
+
+    // #8: "/" must not steal focus when a drawer, dialog, or menu is open.
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    const drawer = document.createElement('aside');
+    drawer.className = 'arcade-drawer';
+    const drawerBtn = document.createElement('button');
+    drawer.appendChild(drawerBtn);
+    document.body.appendChild(drawer);
+    try {
+      drawerBtn.focus();
+      fireEvent.keyDown(drawerBtn, {key: '/'});
+      expect(document.activeElement).toBe(drawerBtn);
+      expect(document.activeElement).not.toBe(search);
+    } finally {
+      drawer.remove();
+    }
+
+    // #9: grid keys ignore modifiers, do not move sideways at vertical edges, and leave Home/End alone.
+    const playNowLinks = within(screen.getByRole('region', {name: 'Play now'}))
+      .getAllByRole('listitem')
+      .map(item => item.querySelector('.home-card-link'));
+    playNowLinks[1].focus();
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft', altKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowRight', ctrlKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowUp'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowDown'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const homeEvent = new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(homeEvent);
+    expect(homeEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const endEvent = new KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(endEvent);
+    expect(endEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+
+    fireEvent.keyDown(playNowLinks[0], {key: 'ArrowRight'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft'});
+    expect(document.activeElement).toBe(playNowLinks[0]);
   });
 });
 

@@ -156,12 +156,21 @@
 .arcade .arcade-key-row [data-code=Space]{width:20%}
 .arcade .arcade-key-row [data-code=ShiftLeft]{width:14%}
 .arcade .arcade-key-row [data-bound]{background:#9ff1da;color:#191631;border-color:#65b799}
+.arcade .arcade-key-row [data-bound=game]{background:#3e3561;color:#fcf1e9;border-color:#7a6ca8}
+.arcade .arcade-key-row [data-bound=extra]{background:#9ff1da;color:#191631;border-color:#65b799}
+.controls-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.controls-foot [role=status]{flex:1 1 180px}
+.arcade .controls-reset-btn{display:inline-flex;align-items:center;gap:5px;min-height:34px;padding:4px 10px;font-size:.78rem}
+.controls-confirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-basis:100%;padding:8px 10px;border:1px solid #ff557466;border-radius:8px;background:#2a1019;color:#fcf1e9;font-size:.8rem}
+.arcade .controls-confirm button{min-height:32px;padding:4px 10px;font-size:.78rem}
+.arcade .controls-confirm button.controls-confirm-danger{border-color:#a3322a;background:#a3322a;color:#fff}
+.arcade .controls-confirm button.controls-confirm-danger:hover:not(:disabled){border-color:#c23f35;background:#c23f35}
 .arcade-bind-row,.arcade-bind-head{display:grid;grid-template-columns:minmax(0,1fr) 3.5rem minmax(4rem,1fr) minmax(4rem,1fr);gap:5px;align-items:center}
 .arcade-bind-row kbd{box-sizing:border-box;max-width:100%;padding:3px 4px;white-space:nowrap}
 .arcade-bind-head{color:var(--muted);font-size:.65rem;font-weight:800;text-transform:uppercase}
 .arcade-bind-row{padding:4px 0;font-size:.82rem}
 .arcade .arcade-bind-row button{min-height:34px;padding:4px;font-size:.8rem}
-.arcade .arcade-bind-row button[data-empty]:not([aria-pressed=true]){color:var(--muted);border-style:dashed}
+.arcade .arcade-bind-row button[data-empty]:not([aria-pressed=true]){background:#241f3d;color:#e3daf0;border-color:#6b5f8c;border-style:dashed}
 /* A listening binding stays pushed in until it gets a key or button. */
 .arcade .arcade-controls button.listening{border-color:var(--accent);outline:2px solid var(--accent);transform:translateY(3px);box-shadow:0 2px 0 var(--rim)}
 .arcade-controls [role=status]{min-height:1.2em;margin:0;color:var(--muted);font-size:.85rem}
@@ -468,6 +477,7 @@
 .portal-badge{background:#e4edf4;padding:1px 5px;font-size:12px}
 .portal-badge--ready{background:#dcf2dc;color:#1f5b24}
 .arcade .portal-recipe-actions button{padding:5px 8px;font-size:12px}
+.portal-main .arcade-lobby-history{max-width:none;margin:0;padding:0}
 .arcade-lobby-history .arcade-runs>:is(ul,ol,p){margin:12px}
 .arcade-coop-drawer input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:.82rem}
 .arcade-coop-actions{display:flex;gap:8px;margin-top:10px}
@@ -1013,7 +1023,12 @@
 .home-rooms span{flex:1;min-width:0}
 .home-rooms a{padding:6px 4px}
 .home-find{display:flex;flex-wrap:wrap;gap:8px}
-.home .home-search{flex:1 1 200px;width:auto;border:1px solid #9db9d0;border-radius:999px;background:#fff;color:#14314b;font-family:inherit;font-size:14px;box-shadow:none}
+.home-search-wrap{position:relative;display:flex;align-items:center;flex:1 1 200px;min-width:0}
+.home-search-icon{position:absolute;left:12px;color:#526574;pointer-events:none}
+.home .home-search{flex:1 1 auto;width:100%;padding-left:34px;padding-right:36px;border:1px solid #9db9d0;border-radius:999px;background:#fff;color:#14314b;font-family:inherit;font-size:14px;box-shadow:none}
+.home .home-search::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.arcade .home .home-search-clear{position:absolute;right:6px;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-height:28px;padding:0;border:0;border-radius:999px;background:transparent;box-shadow:none;color:#526574;text-shadow:none}
+.arcade .home .home-search-clear:hover{background:#e4edf4;color:#14314b}
 .home .home-filters{flex-wrap:wrap;gap:6px;padding:0;border:0;background:none}
 .home .home-filters [data-slot=segmented-control-item]{min-height:40px;border:1px solid #9db9d0;border-radius:999px;background:#f7fbff;color:#075496;font:bold 13px/1.2 Arial,sans-serif}
 .home .home-filters [data-slot=segmented-control-item][data-checked]{border-color:#bd770f;background:#ffc53a;color:#2b1c00}
@@ -1030,5 +1045,9 @@
   .home-profile-link{margin-left:68px;min-height:28px}
   .home-card strong{font-size:15px}
   .home-continue-card{grid-template-columns:84px minmax(0,1fr) auto;gap:10px}
-  .home .home-search{flex-basis:100%}
+  .home .home-search-wrap{flex-basis:100%}
+}
+@media(pointer:coarse){
+  .arcade .home .home-search-clear{width:44px;height:44px;min-height:44px;right:0}
+  .arcade .controls-reset-btn,.arcade .controls-confirm button,.arcade .arcade-bind-row button{min-height:44px}
 }
