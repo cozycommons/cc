@@ -5,7 +5,8 @@
 use monopoly_deal::analytics::{
     run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
 };
-use monopoly_deal::apex::ApexBot;
+use monopoly_deal::apex::{ApexBot, APEX_PROFILE_FIELD_NAMES};
+use monopoly_deal::apex_tune::{train_apex_es, ApexTuneConfig};
 use monopoly_deal::arena::{play_game, run_league, train_genome_es};
 use monopoly_deal::bots::{
     Bot, GenomeBot, GreedyBot, IsMctsBot, MlpPolicyBot, RandomBot, StrategyGenome, TurnBeamBot,
@@ -36,6 +37,7 @@ fn main() {
         "train-ppo" => cmd_train_ppo(&args[2..]),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
+        "train-apex" => cmd_train_apex(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
             eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");
@@ -46,11 +48,16 @@ fn main() {
             eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag]");
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
+            eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");
             eprintln!("  --alphadeal <sims>        Include AlphaDealMctsBot(sims, 3)");
             eprintln!("  --alphadeal-mlp <sims>:<label>:<path>  AlphaDealMctsBot guided by MDN1 MLP");
+            eprintln!("  --apex <sims>             Include baseline ApexBot(sims)");
+            eprintln!("  --apex-mlp <sims>:<label>:<path>  Baseline ApexBot guided by MDN1 MLP");
+            eprintln!("  --apex-profile <path|sims:label:path>  ApexBot loaded with evolved profile JSON");
+            eprintln!("  --apex-profile-mlp <sims>:<label>:<profile.json>:<mlp.mdn1>  Evolved ApexBot + MDN1 MLP");
             eprintln!("  --mlp <label>:<path>      Load MlpPolicyBot (.mdn1)");
             eprintln!("  --linear <label>:<path>   Load LinearPolicyBot (.mdl1)");
             eprintln!("  --genome <label>:<path>   Load GenomeBot from genome.json (best)");
@@ -163,6 +170,37 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
                         }
                         (Err(e), _) | (_, Err(e)) => {
                             eprintln!("Failed to load apex-hybrid {}: {e}", flags[i + 1])
+                        }
+                    }
+                }
+                i += 2;
+            }
+            "--apex-profile" if i + 1 < flags.len() => {
+                let raw = &flags[i + 1];
+                let parts: Vec<&str> = raw.splitn(3, ':').collect();
+                let (sims, label, path) = if parts.len() == 3 && parts[0].parse::<usize>().is_ok() {
+                    (parts[0].parse::<usize>().unwrap(), parts[1].to_string(), Path::new(parts[2]))
+                } else {
+                    (48usize, "apex_v2_48".to_string(), Path::new(raw.as_str()))
+                };
+                match ApexBot::new(label, sims).with_profile_file(path) {
+                    Ok(b) => bots.push(Arc::new(b)),
+                    Err(e) => eprintln!("Failed to load apex-profile {raw}: {e}"),
+                }
+                i += 2;
+            }
+            "--apex-profile-mlp" if i + 1 < flags.len() => {
+                let raw = &flags[i + 1];
+                let parts: Vec<&str> = raw.splitn(4, ':').collect();
+                if parts.len() == 4 {
+                    let sims: usize = parts[0].parse().unwrap_or(48);
+                    match (
+                        ApexBot::new(parts[1], sims).with_profile_file(Path::new(parts[2])),
+                        MlpPolicyBot::load_bin(parts[1], Path::new(parts[3])),
+                    ) {
+                        (Ok(apex), Ok(mlp)) => bots.push(Arc::new(apex.with_mlp(mlp))),
+                        (Err(e), _) | (_, Err(e)) => {
+                            eprintln!("Failed to load apex-profile-mlp {raw}: {e}")
                         }
                     }
                 }
@@ -563,5 +601,75 @@ fn cmd_train_genome(args: &[String]) {
     );
     for (opp, wr) in &res.best_heldout {
         println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_train_apex(args: &[String]) {
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let gens: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let pop: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(16);
+    let games: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(24);
+    let threads: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let out_path = PathBuf::from(
+        args.get(6)
+            .cloned()
+            .unwrap_or_else(|| format!("checkpoints/apex_profile_{}_{}p.json", ruleset.name(), num_players)),
+    );
+    let ppo_path = args.get(7).and_then(|s| {
+        if s.is_empty() || s == "-" || s == "none" {
+            None
+        } else {
+            Some(PathBuf::from(s))
+        }
+    });
+    let eval_games: usize = args
+        .get(8)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(if num_players == 2 { 80 } else { 48 });
+
+    let mut cfg = ApexTuneConfig::new(ruleset, num_players, out_path);
+    cfg.generations = gens;
+    cfg.population = pop;
+    cfg.games_per_eval = games;
+    cfg.num_threads = threads;
+    cfg.ppo_path = ppo_path;
+    cfg.eval_games = eval_games;
+    cfg.eval_every = (gens / 5).max(3);
+
+    let start = Instant::now();
+    let res = train_apex_es(&cfg).expect("train_apex_es failed");
+    let mean = |xs: &[(String, f64)]| xs.iter().map(|(_, v)| *v).sum::<f64>() / xs.len().max(1) as f64;
+    let base_ho = mean(&res.baseline_heldout);
+    let best_ho = mean(&res.best_heldout);
+    println!(
+        "\nAPEX-ES DONE ({:?} {}P) in {:.1}s | val: {:.2}% -> {:.2}% | heldout: {:.2}% -> {:.2}% ({:+.2}%) | out={}",
+        ruleset,
+        num_players,
+        start.elapsed().as_secs_f64(),
+        res.baseline_val_score * 100.0,
+        res.best_val_score * 100.0,
+        base_ho * 100.0,
+        best_ho * 100.0,
+        (best_ho - base_ho) * 100.0,
+        cfg.out_path.display()
+    );
+    for ((opp, b), (_, e)) in res.baseline_heldout.iter().zip(&res.best_heldout) {
+        println!(
+            "  vs {:<16}: {:.1}% -> {:.1}% ({:+.1}%)",
+            opp,
+            b * 100.0,
+            e * 100.0,
+            (e - b) * 100.0
+        );
+    }
+    let bv = res.baseline.to_vec();
+    let ev = res.best.to_vec();
+    println!("  Key parameter shifts:");
+    for (i, &name) in APEX_PROFILE_FIELD_NAMES.iter().enumerate() {
+        let d = ev[i] - bv[i];
+        if d.abs() > 1e-3 {
+            println!("    {:<22}: {:7.3} -> {:7.3} ({:+7.3})", name, bv[i], ev[i], d);
+        }
     }
 }
