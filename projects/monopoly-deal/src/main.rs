@@ -40,12 +40,9 @@ fn main() {
         "train-ppo-pro" => cmd_train_ppo(&args[2..], true),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
-<<<<<<< HEAD
         "train-apex" => cmd_train_apex(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
-=======
         "cfr-study" => cmd_cfr_study(&args[2..]),
->>>>>>> origin/mh/md-endgame-cfr
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
@@ -54,13 +51,9 @@ fn main() {
             eprintln!("  tournament <classic|no_mercy> <2..5> <games> [bot flags...]  Multi-bot league");
             eprintln!("  matrix <classic|no_mercy> <2..5> <pairs> <threads> <out.json> [bot flags...]");
             eprintln!("  ablations <pairs> <threads> <out.json> [players=2]");
-<<<<<<< HEAD
+            eprintln!("  cfr-study <out.json> [iterations=20000]                      Exact CFR+ micro-game Nash equilibria");
             eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--strong-pool] [--init <mdn1>]");
             eprintln!("  train-ppo-pro <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--init <mdn1>]");
-=======
-            eprintln!("  cfr-study <out.json> [iterations=20000]                      Exact CFR+ micro-game Nash equilibria");
-            eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag]");
->>>>>>> origin/mh/md-endgame-cfr
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
@@ -243,6 +236,25 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
                         }
                         (Err(e), _) | (_, Err(e)) => {
                             eprintln!("Failed to load apex-hybrid {}: {e}", flags[i + 1])
+                        }
+                    }
+                }
+                i += 2;
+            }
+            "--apex-profile-hybrid" if i + 1 < flags.len() => {
+                let parts: Vec<&str> = flags[i + 1].splitn(5, ':').collect();
+                if parts.len() == 5 {
+                    let sims: usize = parts[0].parse().unwrap_or(48);
+                    match (
+                        ApexBot::new(parts[1], sims).with_profile_file(Path::new(parts[2])),
+                        MlpPolicyBot::load_bin(parts[1], Path::new(parts[3])),
+                        LinearPolicyBot::load_bin(parts[1], Path::new(parts[4])),
+                    ) {
+                        (Ok(b), Ok(mlp), Ok(lin)) => {
+                            bots.push(Arc::new(b.with_hybrid(mlp, lin)));
+                        }
+                        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
+                            eprintln!("Failed to load apex-profile-hybrid {}: {e}", flags[i + 1]);
                         }
                     }
                 }
@@ -816,7 +828,6 @@ fn cmd_train_genome(args: &[String]) {
     }
 }
 
-<<<<<<< HEAD
 fn cmd_train_apex(args: &[String]) {
     let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
     let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
@@ -914,7 +925,9 @@ fn cmd_serve(args: &[String]) {
     if let Err(e) = web_server::run_server(port, checkpoints_dir) {
         eprintln!("md-arena serve failed: {e}");
         std::process::exit(1);
-=======
+    }
+}
+
 fn cmd_cfr_study(args: &[String]) {
     let out_path = PathBuf::from(
         args.first()
@@ -995,6 +1008,5 @@ fn cmd_cfr_study(args: &[String]) {
             d.p_borderline_gift_mix[1] * 100.0,
             d.p_borderline_gift_mix[2] * 100.0,
         );
->>>>>>> origin/mh/md-endgame-cfr
     }
 }

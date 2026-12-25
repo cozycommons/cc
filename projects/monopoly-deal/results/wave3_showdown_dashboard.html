@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Wave 3 Final Showdown &amp; Exact CFR+ Equilibria</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, system-ui, sans-serif); color: var(--foreground); }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 11px 13px; }
+  .kpi-label { font-size: 10.5px; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 18px; font-weight: 700; margin-top: 3px; font-family: var(--font-mono); }
+  .kpi-sub { font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted-foreground); margin-top: 6px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted-foreground); font-weight: 600; font-size: 10.5px; text-transform: uppercase; }
+  .mono { font-family: var(--font-mono); }
+  @media (max-width: 640px) {
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .grid2 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="kpi-label">PPO v2 Pure Neural</div>
+      <div class="kpi-val" style="color:var(--chart-3)">+53.8 Elo</div>
+      <div class="kpi-sub">vs PPO v1 · 0.05ms · tied #1 NM 2P</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">ApexV2 Classic 2P</div>
+      <div class="kpi-val" style="color:var(--chart-2)">#1 &amp; #2</div>
+      <div class="kpi-sub">apex_v2_48 (52.5%) &amp; apex_v2_rl_v2</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">No Mercy 5P Sweep</div>
+      <div class="kpi-val" style="color:var(--chart-1)">70.8% WR</div>
+      <div class="kpi-sub">apex_48 (1642 Elo · +345 vs greedy)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">CFR+ Exploitability</div>
+      <div class="kpi-val" style="color:var(--chart-4)">&lt; 5e-5</div>
+      <div class="kpi-sub">JSN Bait · Tough Luck · Debt Chips</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><svg viewBox="-12 0 362 246" style="width:100%;height:246px;display:block">
+<text x="-10" y="16" fill="var(--foreground)" font-size="12" font-weight="700">Elite Showdown: No Mercy 2P (3,360 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_rl_v1</text>
+<rect x="118" y="31" width="162.5" height="17" rx="4" fill="var(--chart-1)" fill-opacity="0.95"/>
+<text x="285.5" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1520 (53.3%)</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_v2</text>
+<rect x="118" y="57" width="160.7" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.95"/>
+<text x="283.7" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1520 (53.2%)</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v2_rl_v2</text>
+<rect x="118" y="83" width="134.1" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="257.1" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1509 (51.4%)</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v1</text>
+<rect x="118" y="109" width="128.8" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="251.8" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1507 (51.1%)</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="135" width="119.9" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="242.9" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1503 (50.5%)</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v2_48</text>
+<rect x="118" y="161" width="119.9" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.48"/>
+<text x="242.9" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1503 (50.5%)</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="187" width="47.2" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="170.2" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1473 (45.6%)</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_v1</text>
+<rect x="118" y="213" width="29.3" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="152.3" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1466 (44.4%)</text>
+</svg></div>
+    <div class="card"><svg viewBox="-12 0 362 246" style="width:100%;height:246px;display:block">
+<text x="-10" y="16" fill="var(--foreground)" font-size="12" font-weight="700">Elite Showdown: Classic 2P (3,360 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v2_48</text>
+<rect x="118" y="31" width="160.3" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="283.3" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1515 (52.5%)</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v2_rl_v2</text>
+<rect x="118" y="57" width="140.7" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="263.7" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1508 (51.3%)</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_rl_v1</text>
+<rect x="118" y="83" width="134.8" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="257.8" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1506 (51.0%)</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_v1</text>
+<rect x="118" y="109" width="128.9" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="251.9" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1504 (50.6%)</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="135" width="126.9" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="249.9" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1503 (50.5%)</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="161" width="126.9" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="249.9" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1503 (50.5%)</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_v2</text>
+<rect x="118" y="187" width="101.4" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.80"/>
+<text x="224.4" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1493 (48.9%)</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_v1</text>
+<rect x="118" y="213" width="32.5" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.48"/>
+<text x="155.5" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1468 (44.8%)</text>
+</svg></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <svg viewBox="0 0 330 155" style="width:100%;height:155px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">CFR+ Debt-Chip Cost Superlinearity (EV)</text>
+<line x1="42" y1="127.0" x2="314" y2="127.0" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="130.5" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">0</text>
+<line x1="42" y1="100.4" x2="314" y2="100.4" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="103.9" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">20</text>
+<line x1="42" y1="73.8" x2="314" y2="73.8" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="77.3" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">40</text>
+<line x1="42" y1="47.3" x2="314" y2="47.3" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="50.8" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">60</text>
+<rect x="65.3" y="117.0" width="44" height="10.0" rx="3" fill="var(--chart-2)"/>
+<rect x="65.3" y="107.6" width="44" height="9.5" rx="3" fill="var(--chart-1)"/>
+<text x="87.3" y="103.6" text-anchor="middle" fill="var(--foreground)" font-size="10.5" font-weight="700" font-family="var(--font-mono)">14.6</text>
+<text x="87.3" y="147" text-anchor="middle" fill="var(--muted-foreground)" font-size="10">1 Chip</text>
+<rect x="156.0" y="105.1" width="44" height="21.9" rx="3" fill="var(--chart-2)"/>
+<rect x="156.0" y="75.8" width="44" height="29.3" rx="3" fill="var(--chart-1)"/>
+<text x="178.0" y="71.8" text-anchor="middle" fill="var(--foreground)" font-size="10.5" font-weight="700" font-family="var(--font-mono)">38.5</text>
+<text x="178.0" y="147" text-anchor="middle" fill="var(--muted-foreground)" font-size="10">2 Chips</text>
+<rect x="246.7" y="89.8" width="44" height="37.2" rx="3" fill="var(--chart-2)"/>
+<rect x="246.7" y="34.1" width="44" height="55.7" rx="3" fill="var(--chart-1)"/>
+<text x="268.7" y="30.1" text-anchor="middle" fill="var(--foreground)" font-size="10.5" font-weight="700" font-family="var(--font-mono)">69.9</text>
+<text x="268.7" y="147" text-anchor="middle" fill="var(--muted-foreground)" font-size="10">3 Chips</text>
+</svg>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--chart-2)"></i>Lost Turn Tempo</span>
+        <span><i class="dot" style="background:var(--chart-1)"></i>Forced Gift EV (3 chips = 4.78x)</span>
+      </div>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 330 155" style="width:100%;height:155px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">CFR+ Tough Luck Nash Mix (Money = 0.0%)</text>
+<text x="46" y="46.0" text-anchor="end" fill="var(--foreground)" font-size="11" font-weight="600">Early</text>
+<rect x="54" y="31.0" width="199.9" height="22" rx="4" fill="var(--chart-1)"/>
+<rect x="255.9" y="31.0" width="58.1" height="22" rx="4" fill="var(--chart-3)"/>
+<text x="154.0" y="46.0" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Act 77%</text>
+<text x="285.0" y="46.0" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Prop 23%</text>
+<text x="46" y="80.33333333333334" text-anchor="end" fill="var(--foreground)" font-size="11" font-weight="600">Mid</text>
+<rect x="54" y="65.33333333333334" width="158.3" height="22" rx="4" fill="var(--chart-1)"/>
+<rect x="214.3" y="65.33333333333334" width="99.7" height="22" rx="4" fill="var(--chart-3)"/>
+<text x="133.2" y="80.33333333333334" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Act 61%</text>
+<text x="264.2" y="80.33333333333334" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Prop 39%</text>
+<text x="46" y="114.66666666666667" text-anchor="end" fill="var(--foreground)" font-size="11" font-weight="600">Late</text>
+<rect x="54" y="99.66666666666667" width="147.7" height="22" rx="4" fill="var(--chart-1)"/>
+<rect x="203.7" y="99.66666666666667" width="110.3" height="22" rx="4" fill="var(--chart-3)"/>
+<text x="127.8" y="114.66666666666667" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Act 57%</text>
+<text x="258.8" y="114.66666666666667" text-anchor="middle" fill="var(--background)" font-size="10" font-weight="700" font-family="var(--font-mono)">Prop 43%</text>
+</svg>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--chart-1)"></i>Call Action (strips JSN + bombs)</span>
+        <span><i class="dot" style="background:var(--chart-3)"></i>Call Property (grows late-game)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="overflow-x:auto">
+    <div style="font-size:12px;font-weight:700;margin-bottom:8px">Full 3P &amp; 5P Championship Summary (840 games/format) &amp; CFR+ JSN Baiting Contrast</div>
+    <table>
+      <thead>
+        <tr><th>Format</th><th>#1 Bot</th><th>Win Rate</th><th>BT-Elo</th><th>Seat-0 WR (Delta)</th><th>Key Discovery</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Classic 3P</td><td class="mono">apex_48</td><td class="mono">59.6%</td><td class="mono">1558</td><td class="mono">43.9% (+10.6 pp)</td><td>Defender w/ 2 JSNs stops bait 100% (3 JSN deck)</td></tr>
+        <tr><td>No Mercy 3P</td><td class="mono">apex_48</td><td class="mono">64.2%</td><td class="mono">1590</td><td class="mono">33.7% (+0.4 pp)</td><td>Defender w/ 2 JSNs lets bait pass 100% (5 JSN deck)</td></tr>
+        <tr><td>Classic 5P</td><td class="mono">apex_48</td><td class="mono">65.0%</td><td class="mono">1595</td><td class="mono">26.6% (+6.6 pp)</td><td>DarkBlue #1 (56.7%); first-mover edge persists</td></tr>
+        <tr><td>No Mercy 5P</td><td class="mono">apex_48</td><td class="mono">70.8%</td><td class="mono">1642</td><td class="mono">18.1% (-1.9 pp)</td><td>Seat 0 is a disadvantage; MarketCrash #1 (+12.3%), Brown 55.8%</td></tr>
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

@@ -68,17 +68,40 @@ Every bot plays strictly from its own imperfect-information set (own hand + publ
 
 ---
 
-## 3. Reproducing & Running the Bots
+## 3. Wave 3 Upgrades: PPO v2, ApexV2, 3P/5P Sweep & Exact CFR+ Nash Equilibria
+
+### Elite 8-Bot Showdown (60 Duplicate Pairs = 840 Games/Bot, Zero Hidden-Info Leakage)
+- **No Mercy 2P:** `apex_rl_v1` (**53.3% / 1520.3 Elo**) and **`ppo_v2` (53.2% / 1519.6 Elo — pure 0.05ms neural net, ZERO tree search!)** tied for #1 (448 vs 447 wins), followed by `apex_v2_rl_v2` (51.4%), `apex_v1` (51.1%), `alphadeal_48` & `apex_v2_48` (50.5%), `grandmaster` (45.6%), and `ppo_v1` (44.4%). Training `ppo_v2` (`hidden=192`) directly against `GrandmasterBot` + `TurnBeamBot` in PFSP delivered a **+53.8 Elo jump** over `ppo_v1` and **+46.5 Elo** over `grandmaster` with zero search!
+- **Classic 2P:** Evolved **`apex_v2_48` (#1: 52.5% / 1515.2 Elo)** and **`apex_v2_rl_v2` (#2: 51.3% / 1508.0 Elo)** swept the top two spots ahead of `apex_rl_v1` (51.0%), `apex_v1` (50.6%), `grandmaster` & `alphadeal_48` (50.5%), `ppo_v2` (48.9%, +25.4 Elo over `ppo_v1`), and `ppo_v1` (44.8%).
+
+### Full 2P–5P Scaling (`apex_48` #1 in All 3P & 5P Formats, 840 Games/Format)
+| Format | #1 Champion | Win Rate | BT-Elo | Seat-0 WR (vs Fair) | Key Shift |
+| --- | --- | ---: | ---: | --- | --- |
+| **Classic 3P** | `apex_48` | 59.6% | 1558.4 | **43.9%** (+10.6 pp) | Huge first-mover tempo edge |
+| **No Mercy 3P** | `apex_48` | 64.2% | 1590.0 | **33.7%** (+0.4 pp) | First-mover edge completely neutralized |
+| **Classic 5P** | `apex_48` | 65.0% | 1595.3 | **26.6%** (+6.6 pp) | `DarkBlue` 56.7% top winning color |
+| **No Mercy 5P** | `apex_48` | **70.8%** | **1642.1** | **18.1%** (**-1.9 pp**) | Going first is a *disadvantage* (`5.55` MarketCrash, `11.04` debt chips/game); `MarketCrash` is #1 card (+12.3%), `Brown` (55.8%) overtakes `DarkBlue` (51.5%) |
+
+### Exact CFR+ Imperfect-Information Nash Equilibria (`20,000` iters, exploitability `< 5e-5`)
+1. **JSN Stack & Baiting Equilibrium:** Baiting first with Bomb+Bait is **100% dominant** in both editions.
+   - **Classic (3 JSNs in deck):** Defender with 2 JSNs stops the bait **100%**; with 1 JSN saves it **97.8%** for the Bomb. If Defender JSNs the bait, a 0-JSN Attacker mixes (**27.7%** fire bomb / **72.3%** hold).
+   - **No Mercy (5 JSNs in deck):** Defender lets the bait through **100% even when holding 2 JSNs (`0.0%` JSN on bait!)** to survive counter-JSN wars on `Deal Breaker` / `Super Sly Deal`.
+2. **`Tough Luck` Mixed Nash Equilibrium:** Calling **Money is strictly dominated (`0.0%`)** in every phase. Optimal Attacker mix shifts smoothly from **`76.9% Action / 23.1% Property`** (early) → **`60.9% / 39.1%`** (mid) → **`56.8% / 43.2%`** (late).
+3. **No Mercy Debt-Chip Convexity Equilibrium:** Exact debtor EV cost is **strongly superlinear**: **1 chip = `14.63`** → **2 chips = `38.55` (`2.63×`)** → **3 chips = `69.91` (`4.78×`)**. Poison-rich debtors take 1–2 chips (`0%` JSN) and feed dead cards, but MUST JSN the **3rd chip (`100%`)** to avoid a full turn lockout. Without dead cards, gifting a spare `Just Say No` (`$4M` forced bank) **100% strictly dominates** gifting a Property or live Action.
+
+---
+
+## 4. Play Against ApexBot & Run the Live Coach
 
 ```bash
 cd projects/monopoly-deal
-cargo test --release            # 38 unit tests (rules, zero-leak, exact backprop, DP payments)
-cargo build --release
-./target/release/md-arena verify # 2,000-game card & debt-chip conservation fuzzer
+cargo test --release && cargo build --release
+./target/release/md-arena verify                # 2,000-game conservation fuzzer
+./target/release/md-arena serve 8787            # Open http://127.0.0.1:8787 — playable 2P–4P Classic & No Mercy + "Ask Apex Coach"
+./target/release/md-arena cfr-study results/cfr_equilibria.json
 
-# Run the Hybrid Champion (Apex + PPO + Linear-ES) in No Mercy 2P:
-./target/release/md-arena matrix no_mercy 2 40 4 results/test.json \
-  --mlp ppo_pfsp:checkpoints/ppo_no_mercy_2p_best.mdn1 \
-  --gm --alphadeal 48 --apex 48 \
-  --apex-hybrid 48:apex_rl_48:checkpoints/ppo_no_mercy_2p_best.mdn1:checkpoints/linear_no_mercy_2p_best.mdl1
+# Run the Elite V2 Showdown (Classic or No Mercy 2P):
+./target/release/md-arena matrix no_mercy 2 60 4 results/check.json --no-base \
+  --gm --alphadeal 48 --mlp ppo_v2:checkpoints/ppo_v2_no_mercy_2p_best.mdn1 \
+  --apex-profile-hybrid 48:apex_v2_rl_v2:checkpoints/apex_profile_no_mercy_2p.json:checkpoints/ppo_v2_no_mercy_2p_best.mdn1:checkpoints/linear_no_mercy_2p_best.mdl1
 ```

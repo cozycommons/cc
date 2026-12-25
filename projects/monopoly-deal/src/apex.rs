@@ -3085,7 +3085,7 @@ impl ApexBot {
             .profile
             .clone()
             .unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players));
-        let read = Read::new(state, me, profile);
+        let read = Read::new(state, me, profile, self.use_public_memory);
         let blind = blind_state(state, me);
         let baseline_utility = utility(&blind, me, &read);
         let baseline_win_prob = util_to_win_prob(baseline_utility);

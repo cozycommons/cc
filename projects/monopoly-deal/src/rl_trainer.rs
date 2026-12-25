@@ -657,6 +657,7 @@ pub fn fast_grandmaster() -> GrandmasterBot {
         root_width: 6,
         plan_budget: 120,
         lethal_budget: 80,
+        use_public_memory: true,
     }
 }
 
