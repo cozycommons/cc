@@ -893,14 +893,15 @@ The engine checks every entry and skips the ones it cannot use. A map without pa
 Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
 only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
 
-While players wait in a Multiplayer room, the lobby downloads the map for them. It embeds `/arcade/bo1/web/keep` hidden, because the
+While players wait in a room, the lobby downloads the map for them. It embeds `/arcade/bo1/web/keep` hidden, because the
 game reads its files from a browser store that belongs to the API address. `keep.mjs` fetches the 1 MB parts listed in
 `parts.mjs` under the names the game uses, checks each against the library's manifest, and tells the lobby how far it
 is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
 found in the store afterwards. The host can always start.
 
-- The lists are recorded from first visits. Every Multiplayer map a room can pick has one. A new map gets the common parts and its own file, the
-  game loads the rest, and the lobby says "Main files ready" instead of "Map ready". Zombies has no list yet.
+- The lists are recorded from first visits, for every map a room can pick. A new Multiplayer map gets the common parts and
+  its own file, the game loads the rest, and the lobby says "Main files ready" instead of "Map ready". A new Zombies map gets
+  no early download until it has a list. Scenery pictures come last, because Zombies loads most of them during play.
 - Phones, mobile data and data saving get no early download. After a failure the lobby tries again after 5 seconds, 30
   seconds and then every 2 minutes. When the browser has no room it stops for that map.
 - Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.

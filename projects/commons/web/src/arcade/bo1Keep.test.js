@@ -61,8 +61,9 @@ describe('Black Ops files kept from the lobby', () => {
     ]);
   });
 
-  it('knows Multiplayer maps only, and nothing when a file is missing', () => {
-    expect([knows('mp', 'mp_nuked'), knows('zm', 'zombie_theater'), knows('mp', '../x'), knows('mp', undefined)]).toEqual([true, false, false, false]);
+  it('knows Multiplayer maps and the Zombies maps it has a list for, and nothing when a file is missing', () => {
+    expect([knows('mp', 'mp_nuked'), knows('zm', 'zombie_theater'), knows('zm', 'zombietron')]).toEqual([true, true, true]);
+    expect([['mp', '../x'], ['mp', undefined], ['mp', 'zombie_theater'], ['zm', 'mp_nuked'], ['zm', 'zombie_moon'], ['zm', undefined], ['cp', 'mp_nuked']].filter(([mode, map]) => knows(mode, map))).toEqual([]);
     expect([knowsMap('mp_nuked'), knowsMap('mp_villa'), knowsMap('mp_later'), knowsMap('toString')]).toEqual([true, true, false, false]);
     expect(partsFor(manifests(), 'mp', 'mp_cairo')).toEqual([]);
     expect(partsFor({ ...manifests(), update: [] }, 'mp', 'mp_nuked')).toEqual([]);
@@ -84,6 +85,21 @@ describe('Black Ops files kept from the lobby', () => {
       expect(common.filter((name) => !parts.includes(name))).toEqual([]);
       expect(parts.length).toBeGreaterThan(common.length + 90);
     }
+  });
+
+  it('gets the Zombies program, the zone files of the map and its pictures last', () => {
+    const lists = (map) => ({
+      game: ['default.xex', 'code_post_gfx.ff', 'treyarch.bik', 'snd_dev.english.pak', 'snd_dev.all.pak', 'frontend.ff', 'common_zombie.ff', `${map}_load.bik`, `${map}.ff`,
+        'images_low.pak', 'snd.english.pak', 'snd.all.pak', 'images.pak'].map((p) => file(p, 30 * MB)),
+      update: ['default.xexp', 'patch.ff', 'patch_ui.ff', 'img_patch.pak', 'common_zombie_patch.ff', `${map}_patch.ff`].map((p) => file(p, 500)),
+    });
+    const paths = (map) => [...new Set(partsFor(lists(map), 'zm', map).map((p) => p.path))];
+    expect(paths('zombie_theater')).toHaveLength(19);
+    expect(paths('zombie_theater').at(-1)).toBe('images.pak');
+    expect(paths('zombietron')).not.toContain('common_zombie.ff');
+    expect(paths('zombietron')).toContain('zombietron_patch.ff');
+    expect(paths('zombie_pentagon').some((p) => /_mp|^mp_/.test(p))).toBe(false);
+    expect(partsFor({ ...lists('zombie_theater'), update: [] }, 'zm', 'zombie_theater')).toEqual([]);
   });
 
   it('downloads every part once and says ready only after they are all there', async () => {
