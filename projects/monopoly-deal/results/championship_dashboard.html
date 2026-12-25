@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Monopoly Deal AI &amp; RL Championship Report</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font-sans, system-ui, sans-serif); color: var(--foreground); }
+  .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .kpi-label { font-size: 11px; color: var(--muted-foreground); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 20px; font-weight: 700; margin-top: 3px; font-family: var(--font-mono); }
+  .kpi-sub { font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+  .full { margin-bottom: 12px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11px; color: var(--muted-foreground); margin-top: 6px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .rules-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .rule-box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 13px 15px; }
+  .rule-box h3 { margin: 0 0 8px 0; font-size: 13px; }
+  .rule-box ul { margin: 0; padding-left: 17px; font-size: 12px; line-height: 1.5; color: var(--foreground); }
+  .rule-box li { margin-bottom: 4px; }
+  @media (max-width: 640px) {
+    .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    .grid2, .rules-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <div class="kpi-row">
+    <div class="kpi">
+      <div class="kpi-label">No Mercy 2P #1</div>
+      <div class="kpi-val" style="color:var(--chart-1)">1597 Elo</div>
+      <div class="kpi-sub">apex_rl_48 · 64.2% WR · 99.9% Nash</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">No Mercy 4P #1</div>
+      <div class="kpi-val" style="color:var(--chart-1)">1633 Elo</div>
+      <div class="kpi-sub">apex_ppo_48 · 68.9% WR · 98.7% Nash</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Classic 2P #1</div>
+      <div class="kpi-val" style="color:var(--chart-2)">1574 Elo</div>
+      <div class="kpi-sub">apex_rl_48 · 61.0% WR · unbeaten H2H</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Classic 4P #1</div>
+      <div class="kpi-val" style="color:var(--chart-2)">1614 Elo</div>
+      <div class="kpi-sub">grandmaster / apex_ppo_48 (66.5% / 66.1%)</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><svg viewBox="0 0 340 272" style="width:100%;height:272px;display:block">
+<text x="0" y="16" fill="var(--foreground)" font-size="12.5" font-weight="700">No Mercy (G3071) 2P — BT-Elo (8,400 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_rl_48</text>
+<rect x="118" y="31" width="155.8" height="17" rx="4" fill="var(--chart-1)" fill-opacity="0.95"/>
+<text x="278.8" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1597</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_pfsp</text>
+<rect x="118" y="57" width="124.6" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.95"/>
+<text x="247.6" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1571</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="83" width="117.1" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="240.1" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1565</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_48</text>
+<rect x="118" y="109" width="98.6" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="221.6" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1550</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">evolved_genome</text>
+<rect x="118" y="135" width="75.9" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="198.9" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1531</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="161" width="75.9" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.45"/>
+<text x="198.9" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1531</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">beam_evolved</text>
+<rect x="118" y="187" width="68.7" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="191.7" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1525</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">turn_beam_4</text>
+<rect x="118" y="213" width="58.5" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="181.5" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1517</text>
+<text x="110" y="251" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">linear_es</text>
+<rect x="118" y="239" width="30.3" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="153.3" y="251" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1494</text>
+</svg></div>
+    <div class="card"><svg viewBox="0 0 340 272" style="width:100%;height:272px;display:block">
+<text x="0" y="16" fill="var(--foreground)" font-size="12.5" font-weight="700">Classic (&#x27;With Mercy&#x27;) 2P — BT-Elo (8,400 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_rl_48</text>
+<rect x="118" y="31" width="155.1" height="17" rx="4" fill="var(--chart-1)" fill-opacity="0.95"/>
+<text x="278.1" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1574</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="57" width="149.7" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="272.7" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1569</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_48</text>
+<rect x="118" y="83" width="149.7" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="272.7" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1569</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="109" width="136.6" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="259.6" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1559</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_pfsp</text>
+<rect x="118" y="135" width="94.2" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.82"/>
+<text x="217.2" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1525</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">turn_beam_4</text>
+<rect x="118" y="161" width="76.3" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="199.3" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1511</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">beam_evolved</text>
+<rect x="118" y="187" width="64.4" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="187.4" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1502</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">evolved_genome</text>
+<rect x="118" y="213" width="56.2" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="179.2" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1495</text>
+<text x="110" y="251" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">rush_builder</text>
+<rect x="118" y="239" width="31.5" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="154.5" y="251" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1476</text>
+</svg></div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><svg viewBox="0 0 340 272" style="width:100%;height:272px;display:block">
+<text x="0" y="16" fill="var(--foreground)" font-size="12.5" font-weight="700">No Mercy (G3071) 4P — BT-Elo (3,744 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_ppo_48</text>
+<rect x="118" y="31" width="161.8" height="17" rx="4" fill="var(--chart-1)" fill-opacity="0.95"/>
+<text x="284.8" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1633</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_48</text>
+<rect x="118" y="57" width="158.6" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="281.6" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1629</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="83" width="120.5" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="243.5" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1582</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="109" width="103.7" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="226.7" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1561</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_pfsp</text>
+<rect x="118" y="135" width="92.0" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.82"/>
+<text x="215.0" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1547</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">turn_beam_4</text>
+<rect x="118" y="161" width="52.8" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="175.8" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1499</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">no_mercy_predator</text>
+<rect x="118" y="187" width="32.8" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="155.8" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1474</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">evolved_genome</text>
+<rect x="118" y="213" width="29.9" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.45"/>
+<text x="152.9" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1470</text>
+<text x="110" y="251" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">balanced</text>
+<rect x="118" y="239" width="20.3" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="143.3" y="251" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1459</text>
+</svg></div>
+    <div class="card"><svg viewBox="0 0 340 272" style="width:100%;height:272px;display:block">
+<text x="0" y="16" fill="var(--foreground)" font-size="12.5" font-weight="700">Classic (&#x27;With Mercy&#x27;) 4P — BT-Elo (3,744 games)</text>
+<text x="110" y="43" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">grandmaster</text>
+<rect x="118" y="31" width="160.5" height="17" rx="4" fill="var(--chart-1)" fill-opacity="0.95"/>
+<text x="283.5" y="43" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1614</text>
+<text x="110" y="69" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_ppo_48</text>
+<rect x="118" y="57" width="158.2" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="281.2" y="69" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1611</text>
+<text x="110" y="95" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">alphadeal_48</text>
+<rect x="118" y="83" width="143.4" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="266.4" y="95" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1595</text>
+<text x="110" y="121" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">apex_48</text>
+<rect x="118" y="109" width="143.4" height="17" rx="4" fill="var(--chart-2)" fill-opacity="0.95"/>
+<text x="266.4" y="121" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1595</text>
+<text x="110" y="147" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">ppo_pfsp</text>
+<rect x="118" y="135" width="84.8" height="17" rx="4" fill="var(--chart-3)" fill-opacity="0.82"/>
+<text x="207.8" y="147" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1530</text>
+<text x="110" y="173" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">turn_beam_4</text>
+<rect x="118" y="161" width="38.4" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="161.4" y="173" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1479</text>
+<text x="110" y="199" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">balanced</text>
+<rect x="118" y="187" width="34.2" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="157.2" y="199" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1474</text>
+<text x="110" y="225" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">fortress_banker</text>
+<rect x="118" y="213" width="26.8" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="149.8" y="225" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1466</text>
+<text x="110" y="251" text-anchor="end" fill="var(--foreground)" font-size="11" font-family="var(--font-mono)">no_mercy_predator</text>
+<rect x="118" y="239" width="22.5" height="17" rx="4" fill="var(--muted-foreground)" fill-opacity="0.45"/>
+<text x="145.5" y="251" fill="var(--foreground)" font-size="10.5" font-weight="600" font-family="var(--font-mono)">1461</text>
+</svg></div>
+  </div>
+
+  <div class="card full">
+    <svg viewBox="0 0 680 170" style="width:100%;height:170px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">Pure-Rust PPO + PFSP Self-Play Learning Curves (formd-t1, ~550k env steps/sec)</text>
+<line x1="46" y1="80.3" x2="664" y2="80.3" stroke="var(--border)" stroke-dasharray="4,3"/>
+<text x="40" y="133.2" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-20%</text>
+<text x="40" y="108.5" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-10%</text>
+<text x="40" y="83.8" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+0%</text>
+<text x="40" y="59.1" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+10%</text>
+<text x="40" y="34.4" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+20%</text>
+<polyline fill="none" stroke="var(--chart-1)" stroke-width="2.3" points="107.8,68.0 169.6,59.7 231.4,65.9 293.2,63.8 355.0,48.4 416.8,62.8 478.6,44.3 540.4,46.4 602.2,46.4 664.0,51.5"/>
+<circle cx="664.0" cy="51.5" r="3.5" fill="var(--chart-1)"/>
+<polyline fill="none" stroke="var(--chart-3)" stroke-width="2.3" points="107.8,85.4 169.6,71.0 231.4,62.8 293.2,44.3 355.0,50.5 416.8,52.5 478.6,39.2 540.4,34.0 602.2,44.3 664.0,44.3"/>
+<circle cx="664.0" cy="44.3" r="3.5" fill="var(--chart-3)"/>
+<polyline fill="none" stroke="var(--chart-4)" stroke-width="2.3" points="107.8,76.2 169.6,77.2 231.4,59.7 293.2,54.6 355.0,55.6 416.8,52.5 478.6,43.3 540.4,48.4 602.2,47.4 664.0,51.5"/>
+<circle cx="664.0" cy="51.5" r="3.5" fill="var(--chart-4)"/>
+<polyline fill="none" stroke="var(--chart-2)" stroke-width="2.3" points="107.8,71.0 169.6,63.8 231.4,60.8 293.2,64.9 355.0,61.8 416.8,64.9 478.6,54.6 540.4,56.6 602.2,50.5 664.0,50.5"/>
+<circle cx="664.0" cy="50.5" r="3.5" fill="var(--chart-2)"/>
+<text x="46.0" y="162" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5">0%</text>
+<text x="200.5" y="162" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5">25%</text>
+<text x="355.0" y="162" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5">50%</text>
+<text x="509.5" y="162" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5">75%</text>
+<text x="664.0" y="162" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5">100% Training</text>
+</svg>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--chart-1)"></i>No Mercy 2P (lift vs 50%)</span>
+      <span><i class="dot" style="background:var(--chart-3)"></i>No Mercy 4P (lift vs 25%)</span>
+      <span><i class="dot" style="background:var(--chart-4)"></i>Classic 4P (lift vs 25%)</span>
+      <span><i class="dot" style="background:var(--chart-2)"></i>Classic 2P (lift vs 50%)</span>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card">
+      <svg viewBox="0 0 330 175" style="width:100%;height:175px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">Bank Cap Reversal (2P Win-Rate Delta)</text>
+<line x1="42" y1="68.2" x2="314" y2="68.2" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="139.2" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-4%</text>
+<text x="36" y="105.5" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-2%</text>
+<text x="36" y="71.7" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+0%</text>
+<text x="36" y="37.9" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+2%</text>
+<text x="42.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">$4M</text>
+<text x="110.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">$8M</text>
+<text x="178.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">$12M</text>
+<text x="246.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">$18M</text>
+<text x="314.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">$26M</text>
+<polyline fill="none" stroke="var(--chart-2)" stroke-width="2.4" points="42.0,131.5 110.0,106.2 178.0,68.2 246.0,80.9 314.0,64.0"/>
+<circle cx="42.0" cy="131.5" r="4.5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="110.0" cy="106.2" r="4.5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="178.0" cy="68.2" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="246.0" cy="80.9" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="314.0" cy="64.0" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<polyline fill="none" stroke="var(--chart-1)" stroke-width="2.4" points="42.0,47.1 110.0,59.8 178.0,64.0 246.0,64.0 314.0,80.9"/>
+<circle cx="42.0" cy="47.1" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="110.0" cy="59.8" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="178.0" cy="64.0" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="246.0" cy="64.0" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="314.0" cy="80.9" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+</svg>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--chart-2)"></i>Classic (fat bank wins; $4M = -3.8%*)</span>
+        <span><i class="dot" style="background:var(--chart-1)"></i>No Mercy (lean $4M wins; $26M loses)</span>
+      </div>
+    </div>
+    <div class="card">
+      <svg viewBox="0 0 330 175" style="width:100%;height:175px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">Just Say No Conservation Reversal (2P)</text>
+<line x1="42" y1="73.8" x2="314" y2="73.8" stroke="var(--border)" stroke-dasharray="3,3"/>
+<text x="36" y="114.8" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-2%</text>
+<text x="36" y="77.3" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+0%</text>
+<text x="36" y="39.8" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+2%</text>
+<text x="42.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">0.35</text>
+<text x="132.7" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">0.5</text>
+<text x="223.3" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">0.65</text>
+<text x="314.0" y="165" text-anchor="middle" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">0.8</text>
+<polyline fill="none" stroke="var(--chart-2)" stroke-width="2.4" points="42.0,73.8 132.7,73.8 223.3,73.8 314.0,130.0"/>
+<circle cx="42.0" cy="73.8" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="132.7" cy="73.8" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="223.3" cy="73.8" r="3.0" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="314.0" cy="130.0" r="4.5" fill="var(--chart-2)" stroke="var(--card)" stroke-width="1.2"/>
+<polyline fill="none" stroke="var(--chart-1)" stroke-width="2.4" points="42.0,106.6 132.7,87.8 223.3,41.0 314.0,64.4"/>
+<circle cx="42.0" cy="106.6" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="132.7" cy="87.8" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="223.3" cy="41.0" r="4.5" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+<circle cx="314.0" cy="64.4" r="3.0" fill="var(--chart-1)" stroke="var(--card)" stroke-width="1.2"/>
+</svg>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--chart-2)"></i>Classic (0.80 too stingy: -3.0%*)</span>
+        <span><i class="dot" style="background:var(--chart-1)"></i>No Mercy (strict 0.65 wins: +1.8%*)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card full">
+    <svg viewBox="0 0 680 175" style="width:100%;height:175px;display:block">
+<text x="0" y="15" fill="var(--foreground)" font-size="12" font-weight="700">First-Player (Seat 0) Advantage vs Fair Share (1/P) Across 2P–5P</text>
+<line x1="42" y1="121.2" x2="664" y2="121.2" stroke="var(--border)" stroke-width="1.2"/>
+<text x="36" y="140.6" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">-2%</text>
+<text x="36" y="124.7" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+0%</text>
+<text x="36" y="93.0" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+4%</text>
+<text x="36" y="61.2" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+8%</text>
+<text x="36" y="29.5" text-anchor="end" fill="var(--muted-foreground)" font-size="9.5" font-family="var(--font-mono)">+12%</text>
+<rect x="79.8" y="57.7" width="36" height="63.5" rx="4" fill="var(--chart-2)"/>
+<text x="97.8" y="53.7" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+8.0%</text>
+<rect x="123.8" y="53.8" width="36" height="67.4" rx="4" fill="var(--chart-1)"/>
+<text x="141.8" y="49.8" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+8.5%</text>
+<text x="119.8" y="167" text-anchor="middle" fill="var(--muted-foreground)" font-size="11" font-weight="600">2 Players</text>
+<rect x="235.2" y="70.3" width="36" height="50.9" rx="4" fill="var(--chart-2)"/>
+<text x="253.2" y="66.3" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+6.4%</text>
+<rect x="279.2" y="121.2" width="36" height="12.6" rx="4" fill="var(--chart-1)"/>
+<text x="297.2" y="144.8" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">-1.6%</text>
+<text x="275.2" y="167" text-anchor="middle" fill="var(--muted-foreground)" font-size="11" font-weight="600">3 Players</text>
+<rect x="390.8" y="67.7" width="36" height="53.5" rx="4" fill="var(--chart-2)"/>
+<text x="408.8" y="63.7" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+6.8%</text>
+<rect x="434.8" y="121.2" width="36" height="5.9" rx="4" fill="var(--chart-1)"/>
+<text x="452.8" y="138.1" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">-0.8%</text>
+<text x="430.8" y="167" text-anchor="middle" fill="var(--muted-foreground)" font-size="11" font-weight="600">4 Players</text>
+<rect x="546.2" y="49.8" width="36" height="71.4" rx="4" fill="var(--chart-2)"/>
+<text x="564.2" y="45.8" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+9.0%</text>
+<rect x="590.2" y="101.4" width="36" height="19.8" rx="4" fill="var(--chart-1)"/>
+<text x="608.2" y="97.4" text-anchor="middle" fill="var(--foreground)" font-size="10" font-family="var(--font-mono)">+2.5%</text>
+<text x="586.2" y="167" text-anchor="middle" fill="var(--muted-foreground)" font-size="11" font-weight="600">5 Players</text>
+</svg>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--chart-2)"></i>Classic ('With Mercy'): massive +6% to +9% Seat-0 advantage</span>
+      <span><i class="dot" style="background:var(--chart-1)"></i>No Mercy (G3071): Seat-0 advantage vanishes &amp; reverses in 3P/4P</span>
+    </div>
+  </div>
+
+  <div class="rules-grid">
+    <div class="rule-box">
+      <h3 style="color:var(--chart-1)">No Mercy (G3071) Winning Playbook</h3>
+      <ul>
+        <li><b>Tough Luck → Call ACTION (3.3× over Property):</b> Strips opponent JSN shields + steals Deal Breaker / Super Sly / Repossession / Go Again.</li>
+        <li><b>Bank Sizing:</b> Stay lean ($4M–$8M) in 2P (anti-Unfair Trade / Tax Collector / Heist); hold $10M–$16M in 4P to block Dual 2x Rent debt spirals.</li>
+        <li><b>Debt Chips:</b> Brutal weapon in 2P (pair Shack +5M + Double Rent = 2×), but <b>don't chase them in 4P</b> (-3.1%*). Repay debt with dead Dual Rents, Go Again, or JSN.</li>
+        <li><b>JSN Discipline:</b> Save strictly for Deal Breaker, Super Sly Deal, Repossession, or set-breaking Market Crash (+1.8%*).</li>
+      </ul>
+    </div>
+    <div class="rule-box">
+      <h3 style="color:var(--chart-2)">Classic ("With Mercy") Winning Playbook</h3>
+      <ul>
+        <li><b>Build a Thick Bank ($12M–$24M):</b> Untouchable cash shields your sets; capping bank at $4M loses -3.8%*.</li>
+        <li><b>Spend JSN on Tempo:</b> Only 2 Deal Breakers exist — hoarding JSN too strictly loses -3.0%*; block big Wild Rents &amp; Sly Deals.</li>
+        <li><b>Race 2-Card Sets First:</b> Dark Blue (#1), Utility (#2), and Brown (#3) win ~2× more often than 3-card sets; passive stealth-hoarding loses -3.2%*.</li>
+        <li><b>Turn Sequencing:</b> Draw first (Pass Go) → Lay/Flip/House → Rent → Bait JSN before lethal Deal Breaker (+21.9% lift!).</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>

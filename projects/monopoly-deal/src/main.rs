@@ -5,6 +5,7 @@
 use monopoly_deal::analytics::{
     run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
 };
+use monopoly_deal::apex::ApexBot;
 use monopoly_deal::arena::{play_game, run_league, train_genome_es};
 use monopoly_deal::bots::{
     Bot, GenomeBot, GreedyBot, IsMctsBot, MlpPolicyBot, RandomBot, StrategyGenome, TurnBeamBot,
@@ -127,6 +128,42 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
                             ));
                         }
                         Err(e) => eprintln!("Failed to load alphadeal-mlp {}: {e}", flags[i + 1]),
+                    }
+                }
+                i += 2;
+            }
+            "--apex" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(64);
+                bots.push(Arc::new(ApexBot::new(format!("apex_{sims}"), sims)));
+                i += 2;
+            }
+            "--apex-mlp" if i + 1 < flags.len() => {
+                let parts: Vec<&str> = flags[i + 1].splitn(3, ':').collect();
+                if parts.len() == 3 {
+                    let sims: usize = parts[0].parse().unwrap_or(64);
+                    match MlpPolicyBot::load_bin(parts[1], Path::new(parts[2])) {
+                        Ok(mlp) => {
+                            bots.push(Arc::new(ApexBot::new(parts[1], sims).with_mlp(mlp)));
+                        }
+                        Err(e) => eprintln!("Failed to load apex-mlp {}: {e}", flags[i + 1]),
+                    }
+                }
+                i += 2;
+            }
+            "--apex-hybrid" if i + 1 < flags.len() => {
+                let parts: Vec<&str> = flags[i + 1].splitn(4, ':').collect();
+                if parts.len() == 4 {
+                    let sims: usize = parts[0].parse().unwrap_or(64);
+                    match (
+                        MlpPolicyBot::load_bin(parts[1], Path::new(parts[2])),
+                        LinearPolicyBot::load_bin(parts[1], Path::new(parts[3])),
+                    ) {
+                        (Ok(mlp), Ok(lin)) => {
+                            bots.push(Arc::new(ApexBot::new(parts[1], sims).with_hybrid(mlp, lin)));
+                        }
+                        (Err(e), _) | (_, Err(e)) => {
+                            eprintln!("Failed to load apex-hybrid {}: {e}", flags[i + 1])
+                        }
                     }
                 }
                 i += 2;
