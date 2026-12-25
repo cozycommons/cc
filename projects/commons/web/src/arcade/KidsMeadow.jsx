@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, SunMoonArt} from './kidsArt.jsx';
+import {BalloonArt, CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, POKEMON, SunMoonArt} from './kidsArt.jsx';
 import {KIDS_SOUNDS, playNote, setKidsMuted, unlockKidsSound} from './kidsSounds.js';
 import {playerAssetUrl} from './playerOrigin';
 import './kids-meadow.css';
@@ -161,8 +161,9 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
   const byId = useMemo(() => new Map(games.map((game) => [game.id, game])), [games]);
   const showToys = ready && guest && games.length === 0;
   const places = Object.entries(PLACES).filter(([id]) => ready && (showToys || byId.has(id)));
+  const pokemon = byId.get(POKEMON);
   const cars = useMemo(() => [
-    ...games.filter((game) => !PLACES[game.id]).map((game) => ({key: game.id, game})),
+    ...games.filter((game) => !PLACES[game.id] && game.id !== POKEMON).map((game) => ({key: game.id, game})),
     ...fridgeItems.map((item) => ({key: item.library_id, item})),
   ], [games, fridgeItems]);
   const rows = places.length === 0 && cars.length > 3
@@ -215,7 +216,7 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
 
   return (
     <div
-      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${rows.length > 1 ? ' two-trains' : ''}${showToys ? ' has-note' : ''}`}
+      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${rows.length > 1 ? ' two-trains' : ''}${showToys ? ' has-note' : ''}${pokemon ? ' has-balloon' : ''}`}
       onPointerDown={sprinkle}
       onPointerMove={drag}
       onPointerUp={stopDrag}
@@ -244,6 +245,12 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
       {places.map(([id, place]) => (
         <PlaceButton key={id} place={place} game={byId.get(id)} opening={openingId === id} busy={Boolean(openingId)} onPlay={play} />
       ))}
+
+      {pokemon && (
+        <GameButton className="km-balloon" game={pokemon} opening={openingId === POKEMON} busy={Boolean(openingId)} onPlay={(game) => play(game, 'pop')}>
+          <BalloonArt />
+        </GameButton>
+      )}
 
       <div className="km-garden">
         {FLOWERS.map((fill, i) => (

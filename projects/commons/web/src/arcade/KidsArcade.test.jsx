@@ -178,14 +178,81 @@ describe('KidsArcade', () => {
     }
   });
 
-  it('says so when a game never loads', async () => {
+  const shelf = () => screen.queryAllByRole('button', {name: /^Play /}).map((el) => el.getAttribute('aria-label'));
+  const withFridge = (items) => {
+    const {games} = shared.bundle;
+    shared.bundle = {...shared.bundle, games: [...games, {id: 'pokemon-gen1', title: 'Pokémon', kind: 'web_bundle', group: 'Handheld Games'}]};
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/fridge/library')) return {ok: true, json: async () => ({items})};
+      if (options?.method === 'POST' && options.body.includes('pokemon-gen1')) {
+        return {ok: true, json: async () => ({id: 's', game: 'pokemon-gen1', kind: 'web_bundle', launch_url: 'http://localhost:8000/arcade/w/wl.abc.def/', profile_token: 'wp.a.b'})};
+      }
+      return answer(url, options);
+    });
+    return () => { shared.bundle = {...shared.bundle, games}; };
+  };
+
+  it.each(['all', 'toddler', 'older'])('gives Pokémon its own spot for a player whose Fridge can open it (%s)', async (preset) => {
+    shared.profile.kids.preset = preset;
+    const restore = withFridge([{library_id: 'p', app: 'arcade', label: 'pokemon-gen1-20261224', shared: true}]);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await waitFor(() => expect(shelf()).toContain('Play Pokémon'));
+      expect(within(screen.getByRole('list', {name: 'Game train'})).queryByRole('button', {name: 'Play Pokémon'})).toBeNull();
+      fireEvent.click(screen.getByRole('button', {name: 'Play Pokémon'}));
+      const url = new URL((await screen.findByTitle('Pokémon game')).src);
+      expect(url.search).toBe('?kids=1');
+      const hash = new URLSearchParams(url.hash.slice(1));
+      expect(hash.get('profile')).toBe('wp.a.b');
+      expect(hash.get('fridge_api')).toBe('/arcade/w/wl.abc.def/arcade/pokemon-gen1/fridge');
+      expect(hash.get('vault_api')).toBe('/arcade/w/wl.abc.def/arcade/pokemon-gen1/vault');
+    } finally {
+      restore();
+    }
+  });
+
+  it('leaves Pokémon off for a player with no copy of it', async () => {
+    const restore = withFridge([{library_id: 'h', app: 'arcade', label: 'halo-ce-maps'}]);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await waitFor(() => expect(shelf()).toHaveLength(3));
+      expect(shelf()).not.toContain('Play Pokémon');
+    } finally {
+      restore();
+    }
+  });
+
+  it('shows a loading page while a slow game is being asked for', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/arcade/sessions') ? new Promise(() => {}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const game = await screen.findByRole('button', {name: 'Play Bath Time'});
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      fireEvent.click(game);
+      act(() => { vi.advanceTimersByTime(1300); });
+      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(7000); });
+      expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(23000); });
+      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      expect(screen.getByText('Bath Time is taking too long. Tap it to try again.')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the loading page and offers Try again when a game never loads', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       await screen.findByTitle('Bath Time game');
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
       act(() => { vi.advanceTimersByTime(20500); });
-      expect(screen.getByText('Bath Time did not open.')).toBeInTheDocument();
+      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      expect(screen.getByText(/Still loading/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

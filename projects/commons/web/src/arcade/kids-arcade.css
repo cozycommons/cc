@@ -161,6 +161,7 @@
 .kids-stage {
   position: fixed;
   inset: 0;
+  z-index: 20;
   background: #F6F1E6;
 }
 
@@ -185,6 +186,21 @@
   font-size: 22px;
   font-weight: 800;
   text-align: center;
+}
+
+.kids-cover p { margin: 0; }
+.kids-cover .kids-cover-slow { margin-top: 6px; font-size: 15px; font-weight: 600; }
+.kids-cover-art { width: min(46vw, 34vh, 260px); animation: kids-bounce 1.3s ease-in-out infinite; }
+.kids-cover-art svg { display: block; width: 100%; height: auto; }
+.kids-cover-bar { width: min(60vw, 260px); height: 14px; border-radius: 999px; background: #FFFDF7; overflow: hidden; }
+.kids-cover-bar i { display: block; width: 36%; height: 100%; border-radius: inherit; background: #EFA63A; animation: kids-slide 1.4s ease-in-out infinite alternate; }
+
+@keyframes kids-bounce { 50% { transform: translateY(-7%); } }
+@keyframes kids-slide { to { transform: translateX(178%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .kids-cover-art { animation: none; }
+  .kids-cover-bar i { animation-duration: 4s; }
 }
 
 .kids-retry {
