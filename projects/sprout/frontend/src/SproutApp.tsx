@@ -24,10 +24,12 @@ import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
 import { courseLibraries, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
-import { forgetJoin, librarySections, loadPlace, openedPlace, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
+import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
 import { findCatalogLibrary } from "./roadmapModel";
 import type { ClipFocus, CourseTarget, ShadowRequest, ShellProps } from "./shell";
+import { SIGNED_OUT_EVENT, useOnline } from "./steady";
 import { Surface } from "./theme/Surface";
+import { Unavailable } from "./Unavailable";
 
 const chunks = {
   watch: () => import("./watch/WatchView"),
@@ -106,6 +108,8 @@ export default function SproutApp() {
   if (shadow) sheetsOpenedRef.current.shadow = true;
   if (displayOpen) sheetsOpenedRef.current.display = true;
   const [loading, setLoading] = useState(true);
+  const [boot, setBoot] = useState({ attempt: 0, failed: false });
+  const online = useOnline();
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -200,13 +204,15 @@ export default function SproutApp() {
         }
         const saved = opened.tab ? { tab: opened.tab, section: "courses" as const } : loadPlace();
         if (saved) setPlace(saved);
+        savePlace(saved ?? { tab: "journey", section: "courses" }, "replace");
+        setBoot((current) => ({ ...current, failed: false }));
       } catch (err) {
         if (!active) return;
         const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
         if (status === 401) {
           setNeedsSignIn(true);
         } else {
-          setError(err instanceof Error ? err.message : "Could not load Sprout");
+          setBoot((current) => ({ ...current, failed: true }));
         }
       } finally {
         if (active) setLoading(false);
@@ -215,7 +221,43 @@ export default function SproutApp() {
     return () => {
       active = false;
     };
-  }, [loadAll, opened]);
+  }, [loadAll, opened, boot.attempt]);
+
+  const retryBoot = useCallback(() => setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true })), []);
+
+  useEffect(() => {
+    if (!boot.failed) return;
+    window.addEventListener("online", retryBoot);
+    return () => window.removeEventListener("online", retryBoot);
+  }, [boot.failed, retryBoot]);
+
+  useEffect(() => {
+    const signedOut = () => setNeedsSignIn(true);
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
+  }, []);
+
+  const sheetOpen = shadow !== null || displayOpen || onboarding === "open";
+  useEffect(() => {
+    const moved = (event: PopStateEvent) => {
+      const next = placeOf(event.state);
+      if (!next) return;
+      setShadow(null);
+      setDisplayOpen(false);
+      if (sheetOpen) {
+        setOnboarding("closed");
+        savePlace(place);
+        return;
+      }
+      setPlace(next);
+      setClipFocus(null);
+      setCourseTarget(null);
+      setShowId(null);
+      savePlace(next, "replace");
+    };
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  }, [place, sheetOpen]);
 
   const lane: Lane = state?.prefs.primary_lane ?? "cantonese";
   const studioOpen = place.tab === "library" && place.section === "courses";
@@ -343,7 +385,7 @@ export default function SproutApp() {
   async function handleSaveLevelSet(input: Parameters<typeof sproutApi.saveLevelSet>[0]) {
     await sproutApi.saveLevelSet(input);
     await loadAll();
-    flash("Saved 4-axis level calibration.");
+    flash("Your starting level is saved.");
   }
 
   async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
@@ -439,7 +481,10 @@ export default function SproutApp() {
       {toast && <div className="sf-toast" role="status">{toast}</div>}
       {loading && <p className="sf-loading" role="status">Loading Sprout</p>}
 
-      {state && !loading && (
+      {!online && state && <p className="sf-offline" role="status">You are offline. New progress will not save until you are back.</p>}
+      {boot.failed && <Unavailable attempt={boot.attempt} online={online} onRetry={retryBoot} />}
+
+      {state && !loading && !boot.failed && (
         <Tabs
           value={place.tab}
           onValueChange={(value) => {
@@ -495,6 +540,8 @@ export default function SproutApp() {
                   courseItems={courseItems}
                   screening={libraryFor(SCREENING_LABEL)}
                   completedLessons={state.completed_lessons ?? []}
+                  cards={state.ear_cards}
+                  reviews={state.stats.total_reviews}
                   onOpenCourse={(courseId) => go({ tab: "library", section: "courses" }, { course: { courseId } })}
                   onOpenLibrary={(section) => go({ tab: "library", section })}
                   onOpenShow={(id) => go({ tab: "library", section: "movies" }, { show: id })}

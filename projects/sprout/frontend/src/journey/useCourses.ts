@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { FridgeLibraryItem } from "../api";
-import { courseModels, loadTouched } from "../courseProgress";
+import { courseLane, courseModels, loadTouched } from "../courseProgress";
 import { loadFridgeCatalog } from "../fridgeData";
 import type { CourseModel } from "../original/courses";
 import { findCatalogLibrary, type SproutFridgeCatalog } from "../roadmapModel";
@@ -9,6 +10,12 @@ export interface Courses {
   libraryId: string | null;
   loading: boolean;
   models: CourseModel[];
+  touched: ReadonlyMap<string, string>;
+  completedIds: ReadonlySet<string>;
+}
+
+export function lessonsDoneIn(models: readonly CourseModel[], lane: LaneType): number {
+  return models.reduce((sum, model) => sum + (courseLane(model.course) === lane ? model.lessonsDone : 0), 0);
 }
 
 export function useCourses(libraries: FridgeLibraryItem[], userId: string | null, completed: readonly string[]): Courses {
@@ -26,12 +33,15 @@ export function useCourses(libraries: FridgeLibraryItem[], userId: string | null
   }, [libraryId]);
 
   const current = loaded?.libraryId === libraryId ? loaded : null;
-  return useMemo(
-    () => ({
+  return useMemo(() => {
+    const completedIds = new Set(completed);
+    const touched = loadTouched(userId);
+    return {
       libraryId,
       loading: libraryId !== null && current === null,
-      models: current?.catalog ? courseModels(current.catalog, new Set(completed), loadTouched(userId)) : [],
-    }),
-    [libraryId, current, completed, userId],
-  );
+      models: current?.catalog ? courseModels(current.catalog, completedIds, touched) : [],
+      touched,
+      completedIds,
+    };
+  }, [libraryId, current, completed, userId]);
 }

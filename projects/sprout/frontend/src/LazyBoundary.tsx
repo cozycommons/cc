@@ -1,5 +1,6 @@
 import { Component, Suspense, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
+import { reloadForNewVersion } from "./steady";
 
 interface LazyBoundaryProps {
   children: ReactNode;
@@ -13,11 +14,16 @@ class LoadFailure extends Component<{ children: ReactNode }, { failed: boolean }
     return { failed: true };
   }
 
+  componentDidCatch(error: unknown) {
+    reloadForNewVersion(error);
+  }
+
   render() {
     if (!this.state.failed) return this.props.children;
     return (
       <section className="sf-empty" role="alert">
         <h1>This page did not load</h1>
+        <p>Sprout may have just been updated. Your place is saved.</p>
         <Button className="sf-btn" onClick={() => window.location.reload()}>Reload Sprout</Button>
       </section>
     );

@@ -26,8 +26,7 @@
   height: 22px;
   border-radius: 4px;
   background: #fffdf8;
-  rotate: 45deg;
-  scale: 0.8 1.1;
+  transform: rotate(45deg) scale(0.8, 1.1);
 }
 
 .cr-bubble small {
@@ -40,6 +39,8 @@
 }
 
 .cr-bubble span {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -47,5 +48,5 @@
 }
 
 @keyframes cr-speak {
-  from { opacity: 0; scale: 0.5; }
+  from { opacity: 0; transform: scale(0.5); }
 }

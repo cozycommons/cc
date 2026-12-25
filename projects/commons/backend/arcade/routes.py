@@ -48,6 +48,7 @@ from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
     ProfileConflict,
+    TooManySaves,
     WebProfileStore,
     issue_launch_ticket,
     issue_profile_token,
@@ -1152,6 +1153,30 @@ def get_web_profile(
     return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
 
 
+async def _save_profile(
+    profiles: WebProfileStore, user_id: str, game_id: str, request: Request, display_name: str | None, headers: dict[str, str],
+) -> JSONResponse:
+    try:
+        with profiles.saving(user_id):
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_RAW_JSON_BYTES:
+                    raise HTTPException(413, "Profile save state exceeds size limit")
+            try:
+                payload = json.loads(bytes(body).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise HTTPException(400, "Invalid JSON payload") from None
+            saved = await run_in_threadpool(profiles.put, user_id, game_id, payload, display_name=display_name)
+    except TooManySaves:
+        raise HTTPException(429, "Too many saves at once. Try again in a minute.") from None
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=headers)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=headers)
+
+
 @router.put("/web-profiles/{game_id}")
 async def put_web_profile(
     game_id: str,
@@ -1162,23 +1187,8 @@ async def put_web_profile(
 ):
     if not controls.GAME_ID.match(game_id):
         raise HTTPException(400, "Invalid game")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
     display_name = await run_in_threadpool(state.display_name, str(user.id))
-    try:
-        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+    return await _save_profile(profiles, str(user.id), game_id, request, display_name, {"Cache-Control": "no-store"})
 
 
 @router.post("/web-profiles/{game_id}/token")
@@ -1376,24 +1386,7 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
-    try:
-        saved = await run_in_threadpool(
-            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
-        )
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
+    return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
 def _serve_web_bundle_asset(
