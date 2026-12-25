@@ -4010,3 +4010,130 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
     display: none;
   }
 }
+
+.fridge-sharing {
+  max-width: 720px;
+}
+
+.fridge-sharing > p {
+  margin: 6px 0 0;
+}
+
+.fridge-share-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.fridge-share-people .fridge-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.fridge-sharing .fridge-share-add {
+  flex-wrap: nowrap;
+}
+
+.fridge-sharing .fridge-share-add input {
+  height: 44px;
+  font-size: 16px;
+}
+
+.fridge-vod-surface .fridge-share-add .cc-button {
+  height: 44px;
+}
+
+.fridge-sharing .fridge-share-notice {
+  min-height: 20px;
+  color: var(--yt-muted);
+  font-size: 14px;
+}
+
+.fridge-share-person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fridge-share-person h4 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fridge-share-section {
+  margin-top: 24px;
+}
+
+.fridge-share-section h5 {
+  margin: 0 0 4px;
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fridge-share-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--yt-border);
+}
+
+.fridge-share-row__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fridge-share-row [data-slot="switch"]:not([data-checked]) > * {
+  background: var(--yt-muted);
+}
+
+.fridge-share-row__text strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.fridge-share-row__text span,
+.fridge-share-row__fixed {
+  color: var(--yt-muted);
+  font-size: 13px;
+}
+
+.fridge-share-row__fixed {
+  flex: none;
+}
+
+.fridge-share-row__text .fridge-share-row__warn {
+  color: var(--yt-warm);
+}
+
+.fridge-shell .fridge-share-kids {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.fridge-share-kids[data-full] {
+  font-weight: 600;
+}

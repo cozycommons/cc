@@ -1,6 +1,8 @@
 // Bit offsets measured from saves the game wrote, kept apart from progress.mjs so a wrong offset there fails a test.
 const OFFSETS = {
   'class1.body': [5708, 8], 'class1.equipment': [5724, 8], 'class1.primary': [5756, 8], 'class1.top': [5788, 8],
+  'class1.camo': [5804, 8], 'class1.lens': [5828, 8], 'class1.reticle': [5836, 8], 'class1.tag': [5852, 8], 'class1.face': [5740, 8],
+  'mp5k.camo3': [304201, 1], 'mp5k.lens3': [304217, 1], 'mp5k.reticle26': [304246, 1], 'mp5k.tag': [304260, 1], 'face11.owned': [149043, 1],
   points: [288072, 32], spent: [288328, 32], prestige: [296360, 32], xp: [296424, 32],
   streak1: [7117, 8], streak2: [7125, 8], streak3: [7133, 8],
   'item29.owned': [89995, 1], 'weapon29.attachment4': [306168, 1], anyElbit: [297517, 1],

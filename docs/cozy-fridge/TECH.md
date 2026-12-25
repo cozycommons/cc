@@ -247,6 +247,9 @@ session. Errors are `{"error": {"code": <enum>}}` with no free text; a resumable
 
 | `GET /fridge/nodes` | browser | | `nodes` (`node_id`, `name`, `platform`, `fingerprint`, `has_drive`, `approved_at`, `last_seen_at`) |
 | `POST /fridge/nodes/{id}/revoke` | browser | | 204; clears the token, requeues its leases, drops its handoffs |
+| `GET /fridge/grants` | browser | | `grants`: every live read grant this owner has given |
+| `POST /fridge/grants/person` | browser | `grantee` (email, username or id), rate limited | `grantee_user_id`, `grantee_name` |
+| `PUT /fridge/grants` | browser | `grantee_user_id`, `shared`, `library_ids` (up to 100; leave out with `shared` false to remove everything) | `grants`, as above |
 
 Error codes and statuses: `invalid_request` 422, `unauthenticated` 401,
 `forbidden` 403, `not_found` 404, `conflict` 409, `lease_lost` 409,

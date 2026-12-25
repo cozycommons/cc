@@ -900,8 +900,13 @@ own tables and checked byte for byte against saves the game wrote after the same
 a pick touches and leaves the rest of the save alone. One difference is deliberate: dropping Warlord keeps the first
 attachment, where the game removes both. If the save changed since the page read it, the page reloads it
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
-would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
+would overwrite them. The emblem drawing and the clan tag text stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
+
+CoD Points come only from playing and never cost real money. Camos, reticles, lenses, face paint, and the clan tag and emblem
+on a gun sell at the game's own prices at any level. Weapons and perks still unlock by level. The Gold camo costs 50,000
+points and needs Prestige 1, and the last four face paints need 4, 8, 12 or 16 others first, as in the game. The game's four
+hidden Prestige 11 paints are not offered.
 
 `progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
 must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
@@ -1398,6 +1403,8 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
+- **No blank kids screen:** `/arcade/kids` covers a game until its page loads. `cozy-perf-auto.mjs`, which the server adds to each web game, then posts `cozy-game-ready` to the shelf. Without a page after 20 seconds, or without that message 8 seconds after one, the shelf offers Try again.
+- **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**
   - `POST /arcade/web-shares` (or MCP tool `arcade_create_web_share`) mints a 16-character URL-safe capability code (96 bits of OS entropy) pinned to a package version digest with a bounded TTL (`1..8760` hours, default `168`), returning `https://<player-origin>/arcade/s/{code}/` once.

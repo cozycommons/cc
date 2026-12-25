@@ -362,6 +362,38 @@ class Store:
                 counts[lib_id] = counts.get(lib_id, 0) + 1
         return counts
 
+    def owner_grants(self, owner_user_id: str) -> list[dict]:
+        moment = now()
+        rows = (self.table('library_grants').select(GRANT_COLUMNS).eq('owner_user_id', owner_user_id)
+                .is_('revoked_at', 'null').order('created_at').execute().data or [])
+        active = [row for row in rows if _grant_active(row, moment)]
+        names = self.display_names([row['grantee_user_id'] for row in active])
+        return [{**row, 'grantee_name': names.get(row['grantee_user_id'])} for row in active]
+
+    def share_libraries(self, owner_user_id: str, library_ids: list[str], grantee_user_id: str) -> None:
+        moment = now()
+        rows = (self.table('library_grants').select(GRANT_COLUMNS).eq('owner_user_id', owner_user_id)
+                .eq('grantee_user_id', grantee_user_id).in_('library_id', library_ids)
+                .is_('revoked_at', 'null').execute().data or [])
+        expired = [row['id'] for row in rows if not _grant_active(row, moment)]
+        if expired:
+            (self.table('library_grants').update({'expires_at': None}).in_('id', expired)
+             .eq('owner_user_id', owner_user_id).execute())
+        held = {row['library_id'] for row in rows}
+        missing = [library_id for library_id in library_ids if library_id not in held]
+        if missing:
+            self.table('library_grants').insert([{
+                'library_id': library_id, 'owner_user_id': owner_user_id,
+                'grantee_user_id': grantee_user_id, 'expires_at': None,
+            } for library_id in missing]).execute()
+
+    def unshare_libraries(self, owner_user_id: str, library_ids: list[str] | None, grantee_user_id: str) -> None:
+        query = (self.table('library_grants').update({'revoked_at': iso(now())})
+                 .eq('owner_user_id', owner_user_id).eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null'))
+        if library_ids is not None:
+            query = query.in_('library_id', library_ids)
+        query.execute()
+
     def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
                       expires_at: str | None) -> dict:
         existing = (self.table('library_grants').select(GRANT_COLUMNS)
