@@ -18,6 +18,7 @@ use monopoly_deal::rl_trainer::{
 use monopoly_deal::rng::Rng;
 use monopoly_deal::search_pro::{AlphaDealMctsBot, GrandmasterBot};
 use monopoly_deal::state::GameState;
+use monopoly_deal::web_server;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -36,8 +37,10 @@ fn main() {
         "train-ppo" => cmd_train_ppo(&args[2..]),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
+        "serve" => cmd_serve(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
+            eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
             eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");
             eprintln!("  bench                                                        Engine & GrandmasterBot speed benchmark");
             eprintln!("  tournament <classic|no_mercy> <2..5> <games> [bot flags...]  Multi-bot league");
@@ -563,5 +566,35 @@ fn cmd_train_genome(args: &[String]) {
     );
     for (opp, wr) in &res.best_heldout {
         println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_serve(args: &[String]) {
+    let mut port: u16 = 8787;
+    let mut checkpoints_dir: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--port" | "-p" if i + 1 < args.len() => {
+                if let Ok(p) = args[i + 1].parse::<u16>() {
+                    port = p;
+                }
+                i += 2;
+            }
+            "--checkpoints" if i + 1 < args.len() => {
+                checkpoints_dir = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            s => {
+                if let Ok(p) = s.parse::<u16>() {
+                    port = p;
+                }
+                i += 1;
+            }
+        }
+    }
+    if let Err(e) = web_server::run_server(port, checkpoints_dir) {
+        eprintln!("md-arena serve failed: {e}");
+        std::process::exit(1);
     }
 }
