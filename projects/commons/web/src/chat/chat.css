@@ -196,7 +196,19 @@ body.cozy-chat { min-width: 320px; line-height: var(--leading-body); }
 .chat-message__actions { margin-top: .15rem; }
 .chat-message__actions :is(button, a) { min-height: 32px; }
 .chat-message__actions [aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
+.chat-attachments { align-items: start; }
 .chat-attachments button { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+.chat-attachment {
+  display: grid;
+  justify-items: start;
+  max-inline-size: min(100%, 20rem);
+  padding: .25rem;
+  border-radius: var(--radius-small);
+  background: var(--muted);
+}
+.chat-attachment img { max-height: 16rem; border-radius: var(--radius-small); object-fit: contain; }
+.chat-attachment button { text-align: start; }
+.chat-attachment button span { min-width: 0; }
 .chat-task-actions, .chat-reply-count { padding: 12px clamp(14px, 2.5vw, 34px); border-bottom: 1px solid var(--border); }
 .chat-reply-count, .chat-muted, .chat-empty { color: var(--muted-foreground); }
 .chat-reply-count { font-size: .875rem; font-weight: 700; }

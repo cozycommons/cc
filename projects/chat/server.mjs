@@ -13,7 +13,7 @@ const API = '/api/chat';
 const API_PREFIXES = [API, '/api/board'];
 const BROWSER_PREFIXES = ['/chat', '/board'];
 const WEB_DIR = fileURLToPath(new URL('../commons/web/dist-chat/', import.meta.url));
-const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const PAGE_POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' https: data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const AGENT_SCOPE = '*=read,post,react,label';
 
 export const DEFAULT_CHANNELS = [
