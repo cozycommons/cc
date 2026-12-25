@@ -37,7 +37,7 @@ export function buildElementSelector(el) {
   if (el.id) return `#${CSS.escape ? CSS.escape(el.id) : el.id}`;
   const ariaLabel = el.getAttribute('aria-label');
   if (ariaLabel && ariaLabel.length <= 64) {
-    const escaped = ariaLabel.replace(/"/g, '\\"');
+    const escaped = ariaLabel.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     const candidate = `${el.tagName.toLowerCase()}[aria-label="${escaped}"]`;
     if (el.ownerDocument?.querySelectorAll(candidate).length === 1) return candidate;
   }
@@ -212,7 +212,7 @@ export function initCanvasFrameRuntime() {
     lastReported = height;
     window.parent?.postMessage(
       { type: 'cozy-canvas:resize', frameId: params.frameId, height },
-      '*',
+      window.location.origin,
     );
   };
 
@@ -278,7 +278,7 @@ export function initCanvasFrameRuntime() {
             clientX: e.clientX,
             clientY: e.clientY,
           },
-          '*',
+          window.location.origin,
         );
       }
     },
@@ -296,13 +296,13 @@ export function initCanvasFrameRuntime() {
       if (e.code === 'Space') e.preventDefault();
       window.parent?.postMessage(
         { type: 'cozy-canvas:keydown', code: e.code, key: e.key, shiftKey: e.shiftKey },
-        '*',
+        window.location.origin,
       );
     }
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space') {
-      window.parent?.postMessage({ type: 'cozy-canvas:keyup', code: e.code, key: e.key }, '*');
+      window.parent?.postMessage({ type: 'cozy-canvas:keyup', code: e.code, key: e.key }, window.location.origin);
     }
   });
 
@@ -310,7 +310,7 @@ export function initCanvasFrameRuntime() {
   const reportRoute = () => {
     window.parent?.postMessage(
       { type: 'cozy-canvas:route', frameId: params.frameId, pathname: window.location.pathname },
-      '*',
+      window.location.origin,
     );
   };
   const origPush = window.history.pushState.bind(window.history);
@@ -324,11 +324,12 @@ export function initCanvasFrameRuntime() {
   let trackedPins = [];
   const resolvePinRects = () => {
     if (!trackedPins.length) return;
-    const positions = {};
+    const positions = [];
     for (const pin of trackedPins) {
+      if (!pin || typeof pin.id !== 'string') continue;
       const sel = pin.anchor?.selector;
       if (!sel) {
-        positions[pin.id] = { attached: false };
+        positions.push({ id: pin.id, attached: false });
         continue;
       }
       let target = null;
@@ -338,36 +339,38 @@ export function initCanvasFrameRuntime() {
         target = null;
       }
       if (!target) {
-        positions[pin.id] = { attached: false };
+        positions.push({ id: pin.id, attached: false });
         continue;
       }
       const rect = target.getBoundingClientRect();
       if (rect.width === 0 && rect.height === 0) {
-        positions[pin.id] = { attached: false };
+        positions.push({ id: pin.id, attached: false });
         continue;
       }
       const ox = pin.anchor?.offsetPct?.x ?? 50;
       const oy = pin.anchor?.offsetPct?.y ?? 50;
-      positions[pin.id] = {
+      positions.push({
+        id: pin.id,
         attached: true,
         xPx: rect.left + (rect.width * ox) / 100,
         yPx: rect.top + (rect.height * oy) / 100,
-      };
+      });
     }
     window.parent?.postMessage(
       { type: 'cozy-canvas:pin-rects', frameId: params.frameId, positions },
-      '*',
+      window.location.origin,
     );
   };
 
   window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
     const data = event.data;
     if (!data?.type || data.frameId !== params.frameId) return;
     if (data.type === 'cozy-canvas:pick') {
       const anchor = captureElementAnchor(document, data.x, data.y);
       window.parent?.postMessage(
         { type: 'cozy-canvas:picked', frameId: params.frameId, requestId: data.requestId, anchor },
-        '*',
+        window.location.origin,
       );
     } else if (data.type === 'cozy-canvas:sync-pins') {
       trackedPins = Array.isArray(data.pins) ? data.pins : [];

@@ -67,10 +67,10 @@ export default function CanvasHost({ projects: propProjects }) {
   const [showCommentsPanel, setShowCommentsPanel] = useState(false);
   const [showResolved, setShowResolved] = useState(false);
 
-  const [frameHeights, setFrameHeights] = useState({});
-  const [frameRoutes, setFrameRoutes] = useState({});
-  const [frameResetKeys, setFrameResetKeys] = useState({});
-  const [pinRects, setPinRects] = useState({}); // frameId -> { [pinId]: { xPx, yPx, attached } }
+  const [frameHeights, setFrameHeights] = useState(() => new Map());
+  const [frameRoutes, setFrameRoutes] = useState(() => new Map());
+  const [frameResetKeys, setFrameResetKeys] = useState(() => new Map());
+  const [pinRects, setPinRects] = useState(() => new Map()); // frameId -> Map(pinId -> { xPx, yPx, attached })
   const iframeRefs = useRef(new Map());
   const pendingPickRef = useRef(null);
 
@@ -148,7 +148,7 @@ export default function CanvasHost({ projects: propProjects }) {
           ? 340
           : heightMode === 'viewport'
             ? vp.defaultHeight
-            : (frameHeights[fid] || vp.defaultHeight);
+            : (frameHeights.get(fid) || vp.defaultHeight);
         rowHeights.set(node.row, Math.max(rowHeights.get(node.row) || 0, h + 44));
       }
 
@@ -165,7 +165,7 @@ export default function CanvasHost({ projects: propProjects }) {
           ? 340
           : heightMode === 'viewport'
             ? vp.defaultHeight
-            : (frameHeights[fid] || vp.defaultHeight);
+            : (frameHeights.get(fid) || vp.defaultHeight);
         return {
           ...node,
           frameId: fid,
@@ -196,7 +196,7 @@ export default function CanvasHost({ projects: propProjects }) {
         );
         iframe.contentWindow.postMessage(
           { type: 'cozy-canvas:sync-pins', frameId: node.frameId, pins: matching },
-          '*',
+          window.location.origin,
         );
       }
     }
@@ -277,20 +277,39 @@ export default function CanvasHost({ projects: propProjects }) {
 
   useEffect(() => {
     const onMessage = (event) => {
+      if (event.origin !== window.location.origin) return;
       const data = event.data;
       if (!data?.type) return;
-      if (data.type === 'cozy-canvas:resize' && data.frameId) {
+      if (data.type === 'cozy-canvas:resize' && typeof data.frameId === 'string') {
         const next = Math.min(Math.max(Math.ceil(data.height), 320), 2200);
-        setFrameHeights((prev) => (Math.abs((prev[data.frameId] || 0) - next) < 8 ? prev : { ...prev, [data.frameId]: next }));
-      } else if (data.type === 'cozy-canvas:route' && data.frameId) {
-        setFrameRoutes((prev) => (prev[data.frameId] === data.pathname ? prev : { ...prev, [data.frameId]: data.pathname }));
+        setFrameHeights((prev) => {
+          if (Math.abs((prev.get(data.frameId) || 0) - next) < 8) return prev;
+          const copy = new Map(prev);
+          copy.set(data.frameId, next);
+          return copy;
+        });
+      } else if (data.type === 'cozy-canvas:route' && typeof data.frameId === 'string' && typeof data.pathname === 'string') {
+        setFrameRoutes((prev) => {
+          if (prev.get(data.frameId) === data.pathname) return prev;
+          const copy = new Map(prev);
+          copy.set(data.frameId, data.pathname);
+          return copy;
+        });
         syncPinsToFrames();
       } else if (data.type === 'cozy-canvas:picked' && pendingPickRef.current?.requestId === data.requestId) {
         const base = pendingPickRef.current.draft;
         pendingPickRef.current = null;
         setDraftPin({ ...base, anchor: data.anchor });
-      } else if (data.type === 'cozy-canvas:pin-rects' && data.frameId) {
-        setPinRects((prev) => ({ ...prev, [data.frameId]: data.positions }));
+      } else if (data.type === 'cozy-canvas:pin-rects' && typeof data.frameId === 'string' && Array.isArray(data.positions)) {
+        const posMap = new Map();
+        for (const item of data.positions) {
+          if (item && typeof item.id === 'string') posMap.set(item.id, item);
+        }
+        setPinRects((prev) => {
+          const copy = new Map(prev);
+          copy.set(data.frameId, posMap);
+          return copy;
+        });
       } else if (data.type === 'cozy-canvas:wheel') {
         const iframe = iframeRefs.current.get(data.frameId);
         const iframeRect = iframe?.getBoundingClientRect();
@@ -407,7 +426,7 @@ export default function CanvasHost({ projects: propProjects }) {
       pendingPickRef.current = { requestId, draft };
       iframe.contentWindow.postMessage(
         { type: 'cozy-canvas:pick', frameId: node.frameId, requestId, x: localX, y: localY },
-        '*',
+        window.location.origin,
       );
       window.setTimeout(() => {
         if (pendingPickRef.current?.requestId === requestId) {
@@ -458,7 +477,7 @@ export default function CanvasHost({ projects: propProjects }) {
     const el = viewportRef.current;
     if (lane && node && el) {
       const targetScale = Math.max(cameraRef.current.scale, 0.8);
-      const liveRect = pinRects[node.frameId]?.[pin.id];
+      const liveRect = pinRects.get(node.frameId)?.get(pin.id);
       const px = liveRect?.attached ? liveRect.xPx : (node.width * pin.xPct) / 100;
       const py = liveRect?.attached ? liveRect.yPx : (node.height * pin.yPct) / 100;
       const targetX = node.x + px;
@@ -475,10 +494,14 @@ export default function CanvasHost({ projects: propProjects }) {
   const visibleSidebarPins = showResolved ? pins : openPins;
 
   const resetFrame = (frameId) => {
-    setFrameResetKeys((prev) => ({ ...prev, [frameId]: (prev[frameId] || 0) + 1 }));
+    setFrameResetKeys((prev) => {
+      const next = new Map(prev);
+      next.set(frameId, (next.get(frameId) || 0) + 1);
+      return next;
+    });
     setFrameRoutes((prev) => {
-      const next = { ...prev };
-      delete next[frameId];
+      const next = new Map(prev);
+      next.delete(frameId);
       return next;
     });
   };
@@ -489,7 +512,7 @@ export default function CanvasHost({ projects: propProjects }) {
       for (const node of lane.nodes) {
         if (node.screen?.status === 'planned') continue;
         const intended = (node.screen.route || '/').split('?')[0];
-        const actual = frameRoutes[node.frameId];
+        const actual = frameRoutes.get(node.frameId);
         if (actual && actual !== intended) drifted.push(node.frameId);
       }
     }
@@ -498,13 +521,13 @@ export default function CanvasHost({ projects: propProjects }) {
 
   const resetAllDrifted = () => {
     setFrameResetKeys((prev) => {
-      const next = { ...prev };
-      for (const fid of driftedFrameIds) next[fid] = (next[fid] || 0) + 1;
+      const next = new Map(prev);
+      for (const fid of driftedFrameIds) next.set(fid, (next.get(fid) || 0) + 1);
       return next;
     });
     setFrameRoutes((prev) => {
-      const next = { ...prev };
-      for (const fid of driftedFrameIds) delete next[fid];
+      const next = new Map(prev);
+      for (const fid of driftedFrameIds) next.delete(fid);
       return next;
     });
   };
@@ -665,9 +688,9 @@ export default function CanvasHost({ projects: propProjects }) {
                   const isPlanned = screen?.status === 'planned';
                   const frameUrl = isPlanned ? null : buildFrameUrl(screen, node.state, stateDef, node.frameId);
                   const intendedPath = (screen.route || '/').split('?')[0];
-                  const actualPath = frameRoutes[node.frameId];
+                  const actualPath = frameRoutes.get(node.frameId);
                   const isDrifted = Boolean(!isPlanned && actualPath && actualPath !== intendedPath);
-                  const resetKey = frameResetKeys[node.frameId] || 0;
+                  const resetKey = frameResetKeys.get(node.frameId) || 0;
                   const framePins = pins.filter(
                     (p) => (!p.resolved || showResolved) && p.screenId === screen.id && p.stateId === node.state && p.flowId === lane.flow.id,
                   );
@@ -741,7 +764,7 @@ export default function CanvasHost({ projects: propProjects }) {
                           {framePins.map((pin) => {
                             const globalIndex = pins.findIndex((x) => x.id === pin.id) + 1;
                             const isOpen = activePinId === pin.id;
-                            const livePos = pinRects[node.frameId]?.[pin.id];
+                            const livePos = pinRects.get(node.frameId)?.get(pin.id);
                             const hasSelector = Boolean(pin.anchor?.selector);
                             const isDetached = hasSelector && livePos && livePos.attached === false;
                             const posStyle = livePos?.attached
