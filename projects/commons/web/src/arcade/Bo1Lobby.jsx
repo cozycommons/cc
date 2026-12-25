@@ -629,7 +629,7 @@ export default function Bo1Lobby({
       <LobbyBar title="Black Ops" />
 
       <div className="halo-lobby-wrap">
-        <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
+        <header className={`cod-hero ${session === null ? '' : 'cod-hero-small'}`}>
           <div>
             <p className="cod-hero-game">Call of Duty</p>
             <h1>Black Ops</h1>
