@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes } from 'react-router-dom';
 import SiteHeader from '../components/SiteHeader.jsx';
+import { lazyWithRecovery } from '../lazyWithRecovery.js';
 import { getUrl } from '../api.js';
 import { cachedSnapshot, loadSnapshot } from './source.js';
 import { favorite, orderMatchups } from './paths.js';
@@ -11,13 +12,14 @@ import { fetchOwners, leagueLinks } from './claims.js';
 import { acquiredLabel, finished, highlights, lowlights, matchupRead } from './analysis.js';
 import { Manager, OwnersContext, TeamLogo, WinChart, round, useNarrow, weekday, winPct } from './parts.jsx';
 import { LeagueLinksContext, PlayerLink } from './EspnLink.jsx';
-import { checkAdmin } from './admin.js';
-import FantasyAdmin from './FantasyAdmin.jsx';
-import { AdminEntry } from './AdminPanel.jsx';
+import { checkAdmin, getLeague, saveLeague } from './admin.js';
+import AdminEntry from './AdminEntry.jsx';
 import Basketball from './Basketball.jsx';
 import { Confetti, MotionLink, GameStatus, OddsBar, Score, sharedName } from './motion.jsx';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './fantasy.css';
+
+const FantasyAdmin = lazyWithRecovery(() => import('./FantasyAdmin.jsx'));
 
 function MatchupCard({ matchup, week, mine }) {
   const teams = [matchup.home, matchup.away];
@@ -218,8 +220,12 @@ function Fantasy() {
       <SiteHeader product="Fantasy" to="/fantasy" icon={<Basketball />}>
         {adminToken && <AdminEntry ref={adminEntry} open={adminOpen} onClick={() => adminOpen ? closeAdmin() : setAdminOpenFor(adminToken)} />}
       </SiteHeader>
-      {adminToken && adminOpen && <FantasyAdmin key={adminToken} apiUrl={apiUrl} token={adminToken} initialSeason={data?.year}
-        onSaved={() => setRevision(value => value + 1)} onClose={closeAdmin} />}
+      {adminToken && adminOpen && <Boundary message="Admin settings couldn’t load. Refresh the page to try again.">
+        <React.Suspense fallback={<p id="fx-admin-panel" className="fx-status" role="status">Loading admin settings…</p>}>
+          <FantasyAdmin key={adminToken} getLeague={getLeague} saveLeague={saveLeague} apiUrl={apiUrl} token={adminToken} initialSeason={data?.year}
+            onSaved={() => setRevision(value => value + 1)} onClose={closeAdmin} />
+        </React.Suspense>
+      </Boundary>}
       <main className="fx-main">
         <div className="fx-header">
           <h1>Fantasy Nelsoners</h1>
@@ -248,7 +254,7 @@ function Fantasy() {
 class Boundary extends React.Component {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? <p className="fx-status" role="alert">Predictions unavailable.</p> : this.props.children; }
+  render() { return this.state.failed ? <p className="fx-status" role="alert">{this.props.message || 'Predictions unavailable.'}</p> : this.props.children; }
 }
 
 export default function FantasyPage() {
