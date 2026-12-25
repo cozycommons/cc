@@ -122,6 +122,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const sawWaitingRef = useRef(false);
   const playOnArrivalRef = useRef(false);
   const handledPlayLinkRef = useRef(null);
+  const stopPollingRef = useRef(() => null);
   const music = useOrbitalChoirMusic();
   usePageTitle('Halo: Combat Evolved');
   useEffect(() => registerPageAgent(), []);
@@ -170,6 +171,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
 
   const openHalo = (query = {}) => run(async () => {
     const launch = await request('sessions', 'POST', { game: 'halo-ce' });
+    if (!launch?.launch_url) throw new Error('Halo is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
     url.hash = new URLSearchParams(webBundleHash(launch)).toString();
@@ -199,6 +201,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   }
 
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, '/leave'), 'POST').catch(() => {});
     navigate('/arcade/halo');
   });
@@ -261,6 +264,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
     }
     let cancelled = false;
     let id = null;
+    let pending = null;
     const poll = async () => {
       try {
         const state = await request(roomPath(code));
@@ -281,6 +285,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
         }
       } catch (err) {
         if (cancelled) return;
+        setToast('');
         if (ROOM_LOST.has(err.status)) {
           clearInterval(id);
           setRoom(null);
@@ -290,9 +295,12 @@ export default function HaloLobby({ navigateTo = openGame }) {
         }
       }
     };
-    id = setInterval(poll, 1800);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPollingRef.current = stop;
+    id = setInterval(tick, 1800);
+    tick();
+    return stop;
   }, [session, code, request, enter]);
 
   function change(patch) {
