@@ -137,6 +137,15 @@ describe('Black Ops settings in the game', () => {
     expect([game.view, game.commands.length]).toEqual(['65', 3]);
   });
 
+  it('follows a view slider that is still moving', () => {
+    const { game, now, controls } = start({});
+    for (const view of [70, 75, 80, 90, 70, 65]) {
+      now.view = view;
+      controls.apply();
+      expect(game.view).toBe(String(view));
+    }
+  });
+
   it('turns the mouse, aiming and keys the way the player asked', () => {
     const { game, now, controls } = start({ invert: true, aim: 70, adsToggle: true, keys: { KeyF: 'KeyE' } });
     controls.apply();

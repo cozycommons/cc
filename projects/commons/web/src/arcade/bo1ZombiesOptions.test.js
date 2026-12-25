@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ZOMBIES_RULES,
   appendRulesParam,
@@ -99,5 +99,12 @@ describe('Black Ops Zombies custom rules', () => {
     saveZombiesRules([], storage);
     expect(store.size).toBe(0);
     expect(loadZombiesRules(storage)).toEqual([]);
+  });
+
+  it('plays without kept rules in a browser that keeps nothing', () => {
+    const blocked = vi.spyOn(globalThis, 'localStorage', 'get').mockImplementation(() => { throw new DOMException('blocked', 'SecurityError'); });
+    expect(loadZombiesRules()).toEqual([]);
+    expect(saveZombiesRules(['freeDoors'])).toEqual(['freeDoors']);
+    blocked.mockRestore();
   });
 });

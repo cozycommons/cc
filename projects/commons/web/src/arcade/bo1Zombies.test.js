@@ -130,15 +130,16 @@ describe('Black Ops Zombies numbers', () => {
   });
 
   describe('for a player alone', () => {
-    const start = () => {
+    const start = ({ taken = null } = {}) => {
       const memory = fakeMemory();
-      const doc = Object.assign(new EventTarget(), { pointerLockElement: null, hidden: false });
+      const doc = Object.assign(new EventTarget(), { pointerLockElement: taken, hidden: false });
       const state = { menus: 0, client: 10, busy: false, shown: false };
-      const game = { ...memory.engine, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
+      const canvas = {};
+      const game = { ...memory.engine, canvas, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
       const away = pauseWhenAway({ game, doc, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
       const mouse = (taken) => { doc.pointerLockElement = taken ? {} : null; doc.dispatchEvent(new Event('pointerlockchange')); };
       const seen = () => [memory.paused(), state.shown];
-      return { memory, doc, state, game, away, mouse, seen, click: () => doc.dispatchEvent(new Event('mousedown')) };
+      return { memory, doc, state, game, away, mouse, seen, click: (target = canvas) => doc.dispatchEvent(Object.defineProperty(new Event('mousedown'), 'target', { value: target })) };
     };
 
     it('waits when Esc frees the mouse and goes on when the game has it again', () => {
@@ -165,6 +166,28 @@ describe('Black Ops Zombies numbers', () => {
       away.check();
       click();
       expect(seen()).toEqual([0, false]);
+    });
+
+    it('stays waiting while the player uses a button or the settings', () => {
+      const { doc, away, seen, click } = start();
+      doc.hidden = true;
+      away.check();
+      click({});
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('knows the game took the mouse while it was loading', () => {
+      const { mouse, seen, click } = start({ taken: {} });
+      mouse(false);
+      click();
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('says nothing in an older copy of the game that cannot wait', () => {
+      const { memory, mouse, seen } = start();
+      memory.unready();
+      mouse(false);
+      expect(seen()[1]).toBe(false);
     });
 
     it('keeps the pause when the game lifts it', () => {

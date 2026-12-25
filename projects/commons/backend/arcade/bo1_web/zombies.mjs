@@ -81,6 +81,7 @@ export function holdGame(game, held, heap = heapOf) {
   const from = memory(game, heap);
   const setting = from?.pointer(PAUSED);
   if (setting) from.write(setting + DVAR_VALUE, held ? 1 : 0);
+  return Boolean(setting);
 }
 
 function isHeld(game, heap) {
@@ -93,7 +94,7 @@ function isHeld(game, heap) {
 // alone waits until the player is back. The game's own pause menu is left to the player.
 export function pauseWhenAway({ game, show, busy = () => false, doc = document, heap = heapOf }) {
   let away = false;
-  let takesMouse = false;
+  let takesMouse = Boolean(doc.pointerLockElement);
   const playing = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= ACTIVE && !busy();
   const set = (next) => {
     away = next;
@@ -101,8 +102,7 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
   };
   const leave = () => {
     if (away || !playing() || isHeld(game, heap)) return;
-    holdGame(game, true, heap);
-    set(true);
+    if (holdGame(game, true, heap)) set(true);
   };
   const back = () => {
     if (!away) return;
@@ -115,7 +115,9 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
     back();
   });
   // A browser refuses the mouse for a second after Esc, so only a game that never takes it goes on without.
-  doc.addEventListener('mousedown', () => { if (!takesMouse || game.rexPointerLockEnabled === false) back(); });
+  doc.addEventListener('mousedown', ({ target }) => {
+    if (target === game.canvas && (!takesMouse || game.rexPointerLockEnabled === false)) back();
+  });
   return {
     back,
     check() {

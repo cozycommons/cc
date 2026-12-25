@@ -71,19 +71,20 @@ export function customStandingNote(rules) {
   return `Custom game (${summarizeRules(clean)}), so this game is not counted as a best round.`;
 }
 
-export function loadZombiesRules(storage = globalThis.localStorage, key = STORAGE_KEY) {
+export function loadZombiesRules(storage, key = STORAGE_KEY) {
   try {
-    return normalizeRules(JSON.parse(storage?.getItem?.(key) || '[]'));
+    return normalizeRules(JSON.parse((storage || globalThis.localStorage).getItem(key) || '[]'));
   } catch {
     return [];
   }
 }
 
-export function saveZombiesRules(rules, storage = globalThis.localStorage, key = STORAGE_KEY) {
+export function saveZombiesRules(rules, storage, key = STORAGE_KEY) {
   const clean = normalizeRules(rules);
   try {
-    if (clean.length) storage?.setItem?.(key, JSON.stringify(clean));
-    else storage?.removeItem?.(key);
+    const kept = storage || globalThis.localStorage;
+    if (clean.length) kept.setItem(key, JSON.stringify(clean));
+    else kept.removeItem(key);
   } catch { /* private window */ }
   return clean;
 }

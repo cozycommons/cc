@@ -150,12 +150,13 @@ describe('Black Ops shell boot', () => {
     const hud = { classList: { contains: () => true } };
     const timers = [];
     const make = (over = {}) => new Function(
-      'crashed', 'document', 'hud', 'window', 'KeyboardEvent', 'setTimeout',
+      'crashed', 'document', 'hud', 'controls', 'window', 'KeyboardEvent', 'setTimeout',
       `${code}; return pressSkipKey;`,
     )(
       over.crashed ?? false,
       over.doc ?? doc,
       over.hud ?? hud,
+      over.keys ? { get: () => ({ keys: over.keys }) } : null,
       win,
       class FakeKey { constructor(type, opts) { this.type = type; this.code = opts.code; } },
       (fn, ms) => timers.push([fn, ms]),
@@ -173,5 +174,7 @@ describe('Black Ops shell boot', () => {
     await make({ hud: { classList: { contains: () => false } } })();
     await make({ doc: { activeElement: { tagName: 'CANVAS' }, querySelector: () => ({}) } })();
     expect(events).toEqual([]);
+    make({ keys: { Space: 'KeyJ' } })();
+    expect(events).toEqual([['keydown', 'KeyJ']]);
   });
 });

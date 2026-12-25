@@ -141,7 +141,7 @@ export function gameText(page = globalThis) {
 }
 
 export function createGameControls({ game, get, text = gameText() }) {
-  let shown = USUAL_VIEW;
+  const ours = new Set([USUAL_VIEW]);
   let keys = '{}';
   const move = game._rex_input_on_raw_mouse_move;
   if (move) game._rex_input_on_raw_mouse_move = (dx, dy) => move(dx, get().invert ? -dy : dy);
@@ -149,14 +149,13 @@ export function createGameControls({ game, get, text = gameText() }) {
   // The game goes back to its usual view at every spawn, and has others for its own camera shots. Those are left alone.
   function keepView() {
     const { view } = get();
-    if (view === USUAL_VIEW && shown === USUAL_VIEW) return;
+    if (view === USUAL_VIEW && ours.size === 1) return;
     if (!game._rex_bo1_cmd_char || !(game._rex_bo1_client_state?.() >= IN_GAME) || game._rex_bo1_in_menus?.() === 1) return;
     const now = Number(queryDvar(game, 'cg_fov'));
-    if (now === view) shown = view;
-    else if (now === USUAL_VIEW || now === shown) {
-      for (const char of `set cg_fov ${view}`) game._rex_bo1_cmd_char(char.charCodeAt(0));
-      game._rex_bo1_cmd_char(0);
-    }
+    if (now === view || !ours.has(now)) return;
+    ours.add(view);
+    for (const char of `set cg_fov ${view}`) game._rex_bo1_cmd_char(char.charCodeAt(0));
+    game._rex_bo1_cmd_char(0);
   }
 
   function apply() {

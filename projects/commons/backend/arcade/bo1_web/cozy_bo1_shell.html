@@ -1635,7 +1635,8 @@
       var tag = active && active.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return Promise.resolve();
       if (!hud.classList.contains('collapsed')) return Promise.resolve();
-      var opts = { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, cancelable: true };
+      var jump = controls && controls.get().keys.Space || 'Space';
+      var opts = { key: ' ', code: jump, keyCode: 32, which: 32, bubbles: true, cancelable: true };
       return new Promise(function(done) {
         window.dispatchEvent(new KeyboardEvent('keydown', opts));
         setTimeout(function() {
