@@ -159,9 +159,56 @@ pub struct ApexProfile {
 }
 
 impl ApexProfile {
-    /// Classic 2P and No Mercy 2P/4P follow the measured ablations. Classic 3P+ and No Mercy 3P
-    /// are interpolated.
+    /// Weights that beat the untuned ones on held-out deals under the current rules. Classic 3P+
+    /// and No Mercy 3P keep cards for one big turn; the 2P profiles play them out.
     pub fn for_table(ruleset: Ruleset, num_players: usize) -> Self {
+        let untuned = Self::untuned(ruleset, num_players);
+        // Order of `hold`: see `hold_group`.
+        match (ruleset, num_players) {
+            (Ruleset::Classic, 2) => Self {
+                empty_hand_bonus: 8.0,
+                hold: [0.65, 1.0, 1.0, 1.0, 1.0, 0.65, 1.0, 1.0, 1.0],
+                ..untuned
+            },
+            (Ruleset::Classic, 3) => Self {
+                second_set_exposure: 1.5,
+                hand_value_scale: 1.5,
+                empty_hand_bonus: 8.0,
+                hold: [1.0, 1.5, 1.0, 1.5, 1.5, 1.5, 1.0, 1.0, 1.0],
+                ..untuned
+            },
+            (Ruleset::Classic, _) => Self {
+                second_set_bonus: 11.7,
+                opp_table_weight: 0.5525,
+                hand_value_scale: 1.5,
+                empty_hand_bonus: 32.0,
+                hold: [1.0, 1.5, 1.0, 1.5, 1.0, 1.5, 1.0, 1.0, 0.65],
+                ..untuned
+            },
+            (Ruleset::NoMercy, 2) => Self {
+                second_set_bonus: 11.7,
+                empty_hand_bonus: 8.0,
+                hold: [0.65, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.65, 1.0],
+                ..untuned
+            },
+            (Ruleset::NoMercy, 3) => Self {
+                second_set_exposure: 1.5,
+                hand_value_scale: 1.5,
+                empty_hand_bonus: 8.0,
+                hold: [1.0, 1.5, 1.0, 2.25, 1.5, 1.5, 1.0, 1.0, 1.0],
+                ..untuned
+            },
+            (Ruleset::NoMercy, _) => Self {
+                opp_table_weight: 0.5525,
+                empty_hand_bonus: 8.0,
+                hold: [0.65, 1.0, 1.0, 2.25, 1.0, 1.0, 1.5, 1.0, 1.0],
+                ..untuned
+            },
+        }
+    }
+
+    /// Hand-set weights from before the hill climb, kept as the reference opponent for tuning.
+    pub fn untuned(ruleset: Ruleset, num_players: usize) -> Self {
         let curve = |a, b, c, tail| BankCurve { knots: [a, b, c], tail };
         let base = Self {
             bank: curve((4.0, 1.7), (14.0, 1.2), (26.0, 0.55), 0.15),
