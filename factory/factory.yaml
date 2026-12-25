@@ -16,7 +16,7 @@ workerDefaults:
     - OPENROUTER_API_KEY
   mcpServers:
     Coolify:
-      warpId: 01a2214f-ab9a-70fd-a6de-c9d71526fb76
+      warpId: 01a2abe5-744a-7ace-bb29-4b07b25de2b5
 scorerDefaults:
   model: auto
 selfImprovement:
