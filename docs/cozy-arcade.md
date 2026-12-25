@@ -843,6 +843,10 @@ passes them as `rules=`, and the page sets all six, on or off, before every map,
 between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
 `last_round` but without `round`, so it never becomes a best round.
 
+**Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
+the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
+mouse back and goes on. A game with friends never pauses.
+
 **Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
 on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
 a setting changed in the lobby since the last game wins. The engine rebinds the keys itself. The game's scripts set the view

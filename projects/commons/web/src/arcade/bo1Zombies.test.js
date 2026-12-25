@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { followZombies, holdGame, openScore, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
+import { followZombies, holdGame, openScore, pauseWhenAway, readZombies } from '../../../backend/arcade/bo1_web/zombies.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { createMatches } from '../../../backend/arcade/game_web/cozy-match.mjs';
 
@@ -127,6 +127,73 @@ describe('Black Ops Zombies numbers', () => {
     holdGame(game.engine, true, () => game.bytes);
     holdGame({}, true, () => game.bytes);
     expect(game.bytes.every((byte, i) => byte === before[i])).toBe(true);
+  });
+
+  describe('for a player alone', () => {
+    const start = () => {
+      const memory = fakeMemory();
+      const doc = Object.assign(new EventTarget(), { pointerLockElement: null, hidden: false });
+      const state = { menus: 0, client: 10, busy: false, shown: false };
+      const game = { ...memory.engine, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
+      const away = pauseWhenAway({ game, doc, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
+      const mouse = (taken) => { doc.pointerLockElement = taken ? {} : null; doc.dispatchEvent(new Event('pointerlockchange')); };
+      const seen = () => [memory.paused(), state.shown];
+      return { memory, doc, state, game, away, mouse, seen, click: () => doc.dispatchEvent(new Event('mousedown')) };
+    };
+
+    it('waits when Esc frees the mouse and goes on when the game has it again', () => {
+      const { mouse, seen, click } = start();
+      mouse(true);
+      expect(seen()).toEqual([0, false]);
+      mouse(false);
+      expect(seen()).toEqual([1, true]);
+      click();
+      expect(seen()).toEqual([1, true]);
+      mouse(true);
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('waits in a hidden tab, and a controller or a click brings it back', () => {
+      const { doc, away, seen, click } = start();
+      doc.hidden = true;
+      away.check();
+      expect(seen()).toEqual([1, true]);
+      doc.hidden = false;
+      away.back();
+      expect(seen()).toEqual([0, false]);
+      doc.hidden = true;
+      away.check();
+      click();
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('keeps the pause when the game lifts it', () => {
+      const { memory, away, mouse, seen } = start();
+      mouse(false);
+      holdGame(memory.engine, false, () => memory.bytes);
+      away.check();
+      expect(seen()).toEqual([1, true]);
+    });
+
+    it('leaves the menus, the results and the pause menu of the game alone', () => {
+      const { memory, state, away, mouse, seen } = start();
+      for (const change of [{ menus: 1 }, { client: 7 }, { busy: true }]) {
+        Object.assign(state, { menus: 0, client: 10, busy: false }, change);
+        mouse(false);
+        expect(seen()).toEqual([0, false]);
+      }
+      Object.assign(state, { menus: 0, client: 10, busy: false });
+      holdGame(memory.engine, true, () => memory.bytes);
+      mouse(false);
+      expect(seen()).toEqual([1, false]);
+      mouse(true);
+      expect(seen()).toEqual([1, false]);
+      holdGame(memory.engine, false, () => memory.bytes);
+      mouse(false);
+      state.busy = true;
+      away.check();
+      expect(seen()).toEqual([1, false]);
+    });
   });
 
   it('counts seats in Dead Ops Arcade without the fields that mean something else there', () => {

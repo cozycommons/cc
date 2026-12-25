@@ -17,10 +17,14 @@
   #match-note[hidden] { display: none; }
   #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
   #stopped[hidden], #stopped button[hidden] { display: none; }
-  #stopped .splash-title { font-size: clamp(38px, 8vw, 72px); }
-  #stopped p { margin: 0; }
-  #stopped button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
-  #stopped button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  #stopped .splash-title, #paused .splash-title { font-size: clamp(38px, 8vw, 72px); }
+  #stopped p, #paused p { margin: 0; }
+  #stopped button, #paused button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
+  #stopped button.primary, #paused button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  /* A click anywhere goes to the game, which takes the mouse back. */
+  #paused { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; background: rgba(6, 5, 5, 0.6); color: #f7f1e6; font-size: 15px; pointer-events: none; }
+  #paused[hidden] { display: none; }
+  #paused #paused-lobby { pointer-events: auto; }
   .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
   .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
   .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
@@ -78,6 +82,16 @@
 <div id="stage">
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="match-note" role="status" hidden></div>
+  <div id="paused" role="status" hidden>
+    <div class="splash-card">
+      <div class="splash-title">Paused</div>
+      <p>Click to keep playing.</p>
+      <div class="row">
+        <button type="button" class="primary" id="paused-on">Keep playing</button>
+        <button type="button" id="paused-lobby">Back to the lobby</button>
+      </div>
+    </div>
+  </div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-over">Call of Duty</div>
@@ -519,7 +533,7 @@
     // A key held since the match still releases into the game.
     var panelKeys = new Set();
     window.addEventListener('keydown', function(event) {
-      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden])')) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden]), #paused:not([hidden])')) {
         panelKeys.delete(event.code);
         return;
       }
@@ -531,7 +545,7 @@
     }, true);
     window.addEventListener('gamepadconnected', function() {
       import('./pad-menu.mjs').then(function(menu) {
-        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden])'); };
+        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden]), #paused:not([hidden])'); };
         setInterval(menu.createPadMenu({ panel: panel, pads: menu.keepPadsFromGame(panel) }), 30);
       }).catch(function() {});
     }, { once: true });
@@ -1660,12 +1674,20 @@
       }
       var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
       if (params.get('mode') === 'zm') {
-        var score = openDeferredZombiesScore(
-          zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]),
-          Module,
-          match,
-          toLobby
-        );
+        var modulesPromise = zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
+        var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby);
+        if (match.solo) {
+          modulesPromise.then(function(modules) {
+            var away = modules[0].pauseWhenAway({
+              game: Module,
+              busy: function() { return crashed || score.showing(); },
+              show: function(on) { $('paused').hidden = !on; },
+            });
+            $('paused-on').addEventListener('click', away.back);
+            $('paused-lobby').addEventListener('click', toLobby);
+            setInterval(away.check, 1000);
+          }).catch(function() {});
+        }
         await matches.runMatch(Module, match, {
           score: score,
           say: say,

@@ -83,6 +83,49 @@ export function holdGame(game, held, heap = heapOf) {
   if (setting) from.write(setting + DVAR_VALUE, held ? 1 : 0);
 }
 
+function isHeld(game, heap) {
+  const from = memory(game, heap);
+  const setting = from?.pointer(PAUSED);
+  return Boolean(setting && from.whole(setting + DVAR_VALUE));
+}
+
+// In a browser, Esc only frees the mouse and another tab only hides the game, so the zombies would carry on. A game played
+// alone waits until the player is back. The game's own pause menu is left to the player.
+export function pauseWhenAway({ game, show, busy = () => false, doc = document, heap = heapOf }) {
+  let away = false;
+  let takesMouse = false;
+  const playing = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= ACTIVE && !busy();
+  const set = (next) => {
+    away = next;
+    show(next);
+  };
+  const leave = () => {
+    if (away || !playing() || isHeld(game, heap)) return;
+    holdGame(game, true, heap);
+    set(true);
+  };
+  const back = () => {
+    if (!away) return;
+    if (playing()) holdGame(game, false, heap);
+    set(false);
+  };
+  doc.addEventListener('pointerlockchange', () => {
+    if (!doc.pointerLockElement) { leave(); return; }
+    takesMouse = true;
+    back();
+  });
+  // A browser refuses the mouse for a second after Esc, so only a game that never takes it goes on without.
+  doc.addEventListener('mousedown', () => { if (!takesMouse || game.rexPointerLockEnabled === false) back(); });
+  return {
+    back,
+    check() {
+      if (away && !playing()) set(false);
+      else if (away) holdGame(game, true, heap);
+      else if (doc.hidden) leave();
+    },
+  };
+}
+
 const number = (value) => value.toLocaleString('en-US');
 
 // The score a player holds goes down when they buy, so earned points are counted here until the game shows its totals.
