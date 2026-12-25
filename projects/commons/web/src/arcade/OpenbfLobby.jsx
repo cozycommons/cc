@@ -37,7 +37,13 @@ const ARMIES = { rep: 'Republic', cis: 'Separatists', all: 'Rebels', imp: 'Empir
 const ERA_ARMIES = { cw: ['rep', 'cis'], gcw: ['all', 'imp'] };
 const MIXED_ARMIES = ['rep,imp', 'all,cis', 'rep,all', 'cis,imp'];
 const RULES_KEY = 'cozy.openbf.rules';
-const USUAL_RULES = { teams: '', reinforcements: '', time_limit: '', first: '', second: '' };
+const USUAL_RULES = { couch: '', teams: '', reinforcements: '', time_limit: '', first: '', second: '' };
+const COUCH = [
+  { id: '', label: 'Just you' },
+  { id: '2', label: '2: keyboard and a controller' }, { id: '2,pads', label: '2: a controller each' },
+  { id: '3', label: '3: keyboard and two controllers' }, { id: '3,pads', label: '3: a controller each' },
+  { id: '4', label: '4: keyboard and three controllers' }, { id: '4,pads', label: '4: a controller each' },
+];
 const REINFORCEMENTS = [
   { id: '', label: 'Usual' }, { id: '50', label: 'Half' }, { id: '200', label: 'Double' }, { id: '400', label: 'Four times' },
 ];
@@ -72,6 +78,7 @@ const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag', 'xl'].includes(mo
 
 function rulesQuery(rules, settings) {
   return {
+    couch: rules.couch || null,
     teams: (mixesArmies(settings) && rules.teams) || null,
     reinforcements: rules.reinforcements || null,
     time_limit: rules.time_limit || null,
@@ -161,6 +168,7 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
     <details className="cod-details">
       <summary>Custom rules{changed ? ` (${changed} on)` : ''}</summary>
       <div className="cod-picks">
+        <Pick label="On this screen" value={rules.couch} options={COUCH} disabled={disabled} onChange={(couch) => onChange({ couch })} />
         {mixes && (
           <Pick
             label="Armies"

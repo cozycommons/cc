@@ -243,22 +243,23 @@ describe('OpenbfLobby', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Play' }));
       await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(n));
       const query = new URL(navigateTo.mock.calls[n - 1][0]).searchParams;
-      return ['teams', 'reinforcements', 'time_limit', 'team_difficulty'].map((key) => query.get(key));
+      return ['couch', 'teams', 'reinforcements', 'time_limit', 'team_difficulty'].map((key) => query.get(key));
     };
     await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Map' }))).toHaveLength(3));
-    expect(await sent(1)).toEqual([null, null, null, null]);
+    expect(await sent(1)).toEqual([null, null, null, null, null]);
     fireEvent.click(screen.getByText('Custom rules'));
+    pick('On this screen', '2,pads');
     pick('Armies', 'rep,imp');
     pick('Reinforcements', '200');
     pick('Time limit', '10');
     pick('Empire bots', 'elite');
-    expect(screen.getByText('Custom rules (4 on)')).toBeInTheDocument();
-    expect(await sent(2)).toEqual(['rep,imp', '200', '10', 'normal,elite']);
+    expect(screen.getByText('Custom rules (5 on)')).toBeInTheDocument();
+    expect(await sent(2)).toEqual(['2,pads', 'rep,imp', '200', '10', 'normal,elite']);
     pick('Map', 'bf2_spa1');
     expect(screen.queryByRole('combobox', { name: 'Armies' })).toBeNull();
-    expect(await sent(3)).toEqual([null, '200', '10', 'normal,elite']);
+    expect(await sent(3)).toEqual(['2,pads', null, '200', '10', 'normal,elite']);
     fireEvent.click(screen.getByRole('button', { name: 'Back to the usual rules' }));
-    expect(await sent(4)).toEqual([null, null, null, null]);
+    expect(await sent(4)).toEqual([null, null, null, null, null]);
   });
 
   it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
