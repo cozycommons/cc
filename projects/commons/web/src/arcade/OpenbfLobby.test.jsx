@@ -777,6 +777,27 @@ describe('OpenbfLobby rooms', () => {
     expect(bodies[0]).toMatchObject({ kind: 'galactic', scenario: 'cis', map: 'tat2' });
   });
 
+  it('invites friends to the story on the page when the progress did not load', async () => {
+    signIn('u-host');
+    const bodies = [];
+    const { fetch: answered } = globalThis;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (url.endsWith('/arcade/matches?game=openbf')) return Promise.resolve(Response.json({ detail: 'Busy.' }, { status: 502 }));
+      if (opts.method === 'POST' && url.endsWith('/openbf/rooms')) {
+        bodies.push(JSON.parse(opts.body));
+        return Promise.resolve(Response.json(makeRoom()));
+      }
+      return answered(url, opts);
+    }));
+    renderAt('/arcade/openbf');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Story' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'empire' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ kind: 'story', mission: 25 });
+  });
+
   it('waits for the host to load, holds the seat, then goes in', async () => {
     signIn('u-guest');
     server.room = guestRoom({ hostIn: false });

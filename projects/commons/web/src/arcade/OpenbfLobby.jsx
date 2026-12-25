@@ -331,6 +331,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const mission = room ? MISSIONS[room.settings.mission]?.id : goesOnWith;
   const saga = (room && storyOf(mission)) || pickedSaga;
   const missionIndex = MISSIONS.findIndex((m) => m.id === mission);
+  // A room always has a mission, also while the player's progress is unknown.
+  const roomMission = MISSIONS.findIndex((m) => m.id === (goesOnWith || pickedSaga.missions[0].id));
 
   const loadProgress = useCallback(async () => {
     try {
@@ -559,7 +561,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   function pickKind(next) {
     if (!room) setKind(next);
-    else if (next === 'story' && goesOnWith) change({ kind: next, mission: MISSIONS.findIndex((m) => m.id === goesOnWith) });
+    else if (next === 'story') change({ kind: next, mission: roomMission });
     else change({ kind: next });
   }
 
@@ -586,7 +588,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   }
 
   const invite = () => run(async () => {
-    const plays = { kind, scenario: side, mission: Math.max(missionIndex, 0) };
+    const plays = { kind, scenario: side, mission: roomMission };
     const id = room ? room.code : (await request('openbf/rooms', 'POST', { ...fitDraft(roomRules, settings), ...plays })).code;
     const link = `${window.location.origin}/arcade/openbf/${id}?play=1`;
     if (!room) navigate(`/arcade/openbf/${id}`);
