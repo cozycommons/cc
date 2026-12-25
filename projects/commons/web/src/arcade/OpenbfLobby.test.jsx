@@ -227,6 +227,40 @@ describe('OpenbfLobby', () => {
     expect(url.hash).toBe('#profile=wp.tok');
   });
 
+  it('sends custom rules with your own battle, and mixes armies only where they can be mixed', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    }));
+    const navigateTo = renderAt('/arcade/openbf');
+    const pick = (name, value) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+    const sent = async (n) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+      await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(n));
+      const query = new URL(navigateTo.mock.calls[n - 1][0]).searchParams;
+      return ['teams', 'reinforcements', 'time_limit', 'team_difficulty'].map((key) => query.get(key));
+    };
+    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Map' }))).toHaveLength(3));
+    expect(await sent(1)).toEqual([null, null, null, null]);
+    fireEvent.click(screen.getByText('Custom rules'));
+    pick('Armies', 'rep,imp');
+    pick('Reinforcements', '200');
+    pick('Time limit', '10');
+    pick('Empire bots', 'elite');
+    expect(screen.getByText('Custom rules (4 on)')).toBeInTheDocument();
+    expect(await sent(2)).toEqual(['rep,imp', '200', '10', 'normal,elite']);
+    pick('Map', 'bf2_spa1');
+    expect(screen.queryByRole('combobox', { name: 'Armies' })).toBeNull();
+    expect(await sent(3)).toEqual([null, '200', '10', 'normal,elite']);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the usual rules' }));
+    expect(await sent(4)).toEqual([null, null, null, null]);
+  });
+
   it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
     signIn('u-host');
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {

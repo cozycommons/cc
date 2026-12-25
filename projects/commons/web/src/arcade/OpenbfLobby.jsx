@@ -33,6 +33,17 @@ const CONQUEST_SIDES = [
   { id: 'rep', label: 'Republic' },
   { id: 'cis', label: 'Separatists' },
 ];
+const ARMIES = { rep: 'Republic', cis: 'Separatists', all: 'Rebels', imp: 'Empire' };
+const ERA_ARMIES = { cw: ['rep', 'cis'], gcw: ['all', 'imp'] };
+const MIXED_ARMIES = ['rep,imp', 'all,cis', 'rep,all', 'cis,imp'];
+const RULES_KEY = 'cozy.openbf.rules';
+const USUAL_RULES = { teams: '', reinforcements: '', time_limit: '', first: '', second: '' };
+const REINFORCEMENTS = [
+  { id: '', label: 'Usual' }, { id: '50', label: 'Half' }, { id: '200', label: 'Double' }, { id: '400', label: 'Four times' },
+];
+const TIME_LIMITS = [
+  { id: '', label: 'Usual' }, ...['5', '10', '20', '30'].map((id) => ({ id, label: `${id} minutes` })),
+];
 const DEFAULT_NAVIGATE = (url) => {
   rememberGame('openbf');
   window.location.assign(url);
@@ -52,6 +63,22 @@ function loadSavedDraft() {
   const kept = Object.entries(saved).filter(([key, value]) => typeof value === typeof DEFAULT_DRAFT[key] && value !== '');
   const draft = { ...DEFAULT_DRAFT, ...Object.fromEntries(kept) };
   return { ...draft, bots: BOT_COUNTS.includes(draft.bots) ? draft.bots : DEFAULT_DRAFT.bots };
+}
+
+const loadSavedRules = () => ({ ...USUAL_RULES, ...loadMatch(RULES_KEY) });
+
+// Hunts, hero battles and space have armies of their own.
+const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag', 'xl'].includes(mode) && !map.includes('spa');
+
+function rulesQuery(rules, settings) {
+  return {
+    teams: (mixesArmies(settings) && rules.teams) || null,
+    reinforcements: rules.reinforcements || null,
+    time_limit: rules.time_limit || null,
+    team_difficulty: rules.first || rules.second
+      ? `${rules.first || settings.difficulty},${rules.second || settings.difficulty}`
+      : null,
+  };
 }
 
 function loadSavedSide() {
@@ -120,6 +147,36 @@ function BattleSettings({ meta, settings, disabled, onChange }) {
         <DifficultyPick meta={meta} value={settings.difficulty} disabled={disabled} onChange={onChange} />
       </div>
     </>
+  );
+}
+
+function CustomRules({ meta, settings, rules, disabled, onChange }) {
+  const usual = ERA_ARMIES[settings.era];
+  const mixes = mixesArmies(settings);
+  const armies = (mixes && rules.teams ? rules.teams.split(',') : usual).map((id) => ARMIES[id]);
+  const against = (pair) => pair.map((id) => ARMIES[id]).join(' against ');
+  const changed = Object.values(rulesQuery(rules, settings)).filter(Boolean).length;
+  const skills = [{ id: '', label: `Same (${capitalized(settings.difficulty)})` }, ...meta.difficulties.map((id) => ({ id, label: capitalized(id) }))];
+  return (
+    <details className="cod-details">
+      <summary>Custom rules{changed ? ` (${changed} on)` : ''}</summary>
+      <div className="cod-picks">
+        {mixes && (
+          <Pick
+            label="Armies"
+            value={rules.teams}
+            options={[{ id: '', label: against(usual) }, ...MIXED_ARMIES.map((id) => ({ id, label: against(id.split(',')) }))]}
+            disabled={disabled}
+            onChange={(teams) => onChange({ teams })}
+          />
+        )}
+        <Pick label="Reinforcements" value={rules.reinforcements} options={REINFORCEMENTS} disabled={disabled} onChange={(reinforcements) => onChange({ reinforcements })} />
+        <Pick label="Time limit" value={rules.time_limit} options={TIME_LIMITS} disabled={disabled} onChange={(time_limit) => onChange({ time_limit })} />
+        <Pick label={`${armies[0]} bots`} value={rules.first} options={skills} disabled={disabled} onChange={(first) => onChange({ first })} />
+        <Pick label={`${armies[1]} bots`} value={rules.second} options={skills} disabled={disabled} onChange={(second) => onChange({ second })} />
+      </div>
+      {changed > 0 && <button type="button" className="halo-btn" disabled={disabled} onClick={() => onChange(USUAL_RULES)}>Back to the usual rules</button>}
+    </details>
   );
 }
 
@@ -204,6 +261,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const [rejoins, setRejoins] = useState(0);
   const [draft, setDraft] = useState(loadSavedDraft);
   const [heroes, setHeroes] = useState(true);
+  const [custom, setCustom] = useState(loadSavedRules);
   const [kind, setKind] = useState(loadSavedKind);
   const [side, setSide] = useState(loadSavedSide);
   const [progress, setProgress] = useState(null);
@@ -279,7 +337,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
     play: 1, kind: 'instant', map, mode, era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
-  }), [draft, heroes, openGame]);
+    ...rulesQuery(custom, { map, mode, difficulty }),
+  }), [draft, heroes, custom, openGame]);
 
   // The game starts the picked mission. Without a pick it goes on by its own saves, which can be ahead of `next`.
   const launchCampaign = useCallback((pick) => openGame(story
@@ -569,6 +628,15 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                     <Check label="Awards" checked={settings.awards} disabled={busy} onChange={(awards) => change({ awards })} />
                     <Check label="Cheats" checked={settings.cheats} disabled={busy} onChange={(cheats) => change({ cheats })} />
                   </div>
+                  {!room && (
+                    <CustomRules
+                      meta={rules}
+                      settings={settings}
+                      rules={custom}
+                      disabled={busy}
+                      onChange={(patch) => { const next = { ...custom, ...patch }; saveMatch(RULES_KEY, next); setCustom(next); }}
+                    />
+                  )}
                 </>
               )}
               {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
