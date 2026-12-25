@@ -18,7 +18,7 @@
   #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
   #stopped[hidden], #stopped button[hidden] { display: none; }
   #stopped .splash-title, #paused .splash-title { font-size: clamp(38px, 8vw, 72px); }
-  #stopped p, #paused p { margin: 0; }
+  #stopped p { margin: 0; }
   #stopped button, #paused button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
   #stopped button.primary, #paused button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
   /* A click anywhere goes to the game, which takes the mouse back. */
@@ -85,7 +85,6 @@
   <div id="paused" role="status" hidden>
     <div class="splash-card">
       <div class="splash-title">Paused</div>
-      <p>Click to keep playing.</p>
       <div class="row">
         <button type="button" class="primary" id="paused-on">Keep playing</button>
         <button type="button" id="paused-lobby">Back to the lobby</button>
