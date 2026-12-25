@@ -386,17 +386,27 @@ describe('OpenbfLobby', () => {
     expect(query).toMatchObject({ play: '1', kind: 'instant', map: 'bf2_kas2', teams: 'rep,imp', time_limit: '10', daily: '20261221' });
   });
 
-  it('changes to the next battle of the day when the day ends, and asks once', async () => {
+  it('changes to the next battle of the day when the day ends, and asks again only while the old one is still there', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-25T09:59:00Z') });
     try {
-      const day = (title) => ({ title, text: '', map_label: 'Hoth', mode_label: 'Conquest', minutes: 10, ends_at: '2026-12-25T10:00:00Z', players: 0, scores: [], play: {} });
-      const request = vi.fn(async () => day(request.mock.calls.length > 1 ? 'Hero night' : 'Flag day'));
+      const day = (title, date) => ({ title, text: '', map_label: 'Hoth', mode_label: 'Conquest', minutes: 10, ends_at: `2026-12-${date}T10:00:00Z`, players: 0, scores: [], play: {} });
+      const request = vi.fn(async () => {
+        const asked = request.mock.calls.length;
+        if (asked === 3) throw new Error('offline');
+        return asked > 3 ? day('Hero night', 26) : day('Flag day', 25);
+      });
       render(<OpenbfDaily request={request} session={{ user: { id: 'me' } }} onPlay={() => {}} />);
       await act(() => vi.advanceTimersByTimeAsync(60_000));
       expect(screen.getByText('Flag day')).toBeTruthy();
+      expect(request).toHaveBeenCalledTimes(1);
       await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(screen.getByText('Hero night')).toBeTruthy();
+      expect(screen.getByText('Flag day')).toBeTruthy();
       expect(request).toHaveBeenCalledTimes(2);
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(screen.getByText('Hero night')).toBeTruthy();
+      expect(request).toHaveBeenCalledTimes(4);
+      await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+      expect(request).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }

@@ -5,11 +5,18 @@ export default function OpenbfDaily({ request, session, busy, onPlay }) {
   const [daily, setDaily] = useState(null);
   const load = useCallback(async () => setDaily(await request('openbf/daily')), [request]);
   useOnReturn(session, load);
-  // Some seconds late, so that a clock that runs ahead does not ask for the day that is ending.
+  // Some seconds late, for a clock that runs ahead, and each minute after that until the new day is there.
   const endsAt = daily?.ends_at;
   useEffect(() => {
     if (!endsAt) return undefined;
-    const timer = setTimeout(() => load().catch(() => {}), Math.max(new Date(endsAt) - Date.now(), 0) + 5000);
+    let timer;
+    const ask = (wait) => {
+      timer = setTimeout(() => {
+        load().catch(() => {});
+        ask(60000);
+      }, wait);
+    };
+    ask(Math.max(new Date(endsAt) - Date.now(), 0) + 5000);
     return () => clearTimeout(timer);
   }, [endsAt, load]);
   if (!daily?.play) return null;
