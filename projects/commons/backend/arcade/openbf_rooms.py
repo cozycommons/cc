@@ -119,8 +119,12 @@ MODES = {
     "ass": "Assault",
     "eli": "Hero Assault",
 }
+# What a room plays: one battle with the settings below, the galaxy planet by planet, or the story's missions.
+KINDS = ("battle", "galactic", "story")
+CONQUEST_SIDES = ("all", "imp", "rep", "cis")
+MISSION_COUNT = 18
 REFUSED_MODES = {
-    "campaign": "Campaign is single-player only in openbf.",
+    "campaign": "The story is a kind of room, not a game mode.",
     "xl": "XL is available in single-player Instant Action only.",
 }
 DIFFICULTIES = ("easy", "normal", "hard", "elite")
@@ -152,6 +156,9 @@ class RelayListener(Protocol):
 
 @dataclass
 class OpenbfSettings:
+    kind: str = "battle"
+    scenario: str = "all"
+    mission: int = 0
     map_name: str = "tat2"
     era: str = "gcw"
     mode: str = "con"
@@ -200,6 +207,12 @@ class RelaySeat:
 
 
 def validate_settings(settings: OpenbfSettings) -> None:
+    if settings.kind not in KINDS:
+        raise HTTPException(400, "Unknown kind of openbf room.")
+    if settings.scenario not in CONQUEST_SIDES:
+        raise HTTPException(400, "Unknown side for Galactic Conquest.")
+    if not 0 <= settings.mission < MISSION_COUNT:
+        raise HTTPException(400, "Unknown story mission.")
     if settings.mode in REFUSED_MODES:
         raise HTTPException(400, REFUSED_MODES[settings.mode])
     if settings.mode not in MODES:
@@ -256,10 +269,13 @@ class OpenbfRoomHub(BaseRoomHub):
         validate_settings(settings)
 
     def code_prefix(self, settings: Any) -> str:
-        return settings.map_name.replace("_", "-")
+        return {"galactic": "conquest", "story": "story"}.get(settings.kind, settings.map_name.replace("_", "-"))
 
     def describe(self, s: Any) -> dict[str, Any]:
         return {
+            "kind": s.kind,
+            "scenario": s.scenario,
+            "mission": s.mission,
             "map": s.map_name,
             "map_label": MAPS[s.map_name].label,
             "game": MAPS[s.map_name].game,
@@ -436,6 +452,9 @@ def relay_url(conn: HTTPConnection, code: str) -> str:
 
 class CreateOpenbfRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: str = "battle"
+    scenario: str = "all"
+    mission: int = Field(default=0, ge=0, lt=MISSION_COUNT)
     map: str = "tat2"
     era: str = "gcw"
     mode: str = "con"
@@ -448,13 +467,16 @@ class CreateOpenbfRoomRequest(BaseModel):
 
     def settings(self) -> OpenbfSettings:
         return OpenbfSettings(
-            map_name=self.map, era=self.era, mode=self.mode, bots=self.bots, difficulty=self.difficulty,
+            kind=self.kind, scenario=self.scenario, mission=self.mission, map_name=self.map, era=self.era, mode=self.mode, bots=self.bots, difficulty=self.difficulty,
             cheats=self.cheats, awards=self.awards, build_id=self.build_id, protocol=self.protocol,
         )
 
 
 class UpdateOpenbfRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: str | None = None
+    scenario: str | None = None
+    mission: int | None = Field(default=None, ge=0, lt=MISSION_COUNT)
     map: str | None = None
     era: str | None = None
     mode: str | None = None

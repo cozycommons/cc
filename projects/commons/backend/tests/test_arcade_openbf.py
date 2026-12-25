@@ -277,6 +277,20 @@ def test_openbf_room_lifecycle_rejects_campaign_and_xl_and_bans(openbf):
     assert env.as_user("bob").get(f"/arcade/openbf/rooms/{code}").status_code == 404
 
 
+def test_openbf_rooms_play_a_conquest_or_the_story(openbf):
+    alice = openbf().as_user("alice")
+    room = alice.post("/arcade/openbf/rooms", json={"kind": "galactic", "scenario": "imp"}).json()
+    assert ROOM_CODE_RE.fullmatch(room["code"]) and room["code"].startswith("conquest-")
+    assert (room["settings"]["kind"], room["settings"]["scenario"]) == ("galactic", "imp")
+    url = f"/arcade/openbf/rooms/{room['code']}"
+    story = alice.patch(url, json={"kind": "story", "mission": 17}).json()["settings"]
+    assert (story["kind"], story["mission"], story["scenario"]) == ("story", 17, "imp")
+    for wrong in ({"kind": "tournament"}, {"scenario": "hutts"}):
+        assert alice.patch(url, json=wrong).status_code == 400
+    assert alice.patch(url, json={"mission": 18}).status_code == 422
+    assert alice.get(url).json()["settings"]["mission"] == 17
+
+
 BF1_MAPS = {
     "tat1", "bf1_tat2", "bf1_bes1", "bf1_bes2", "bf1_end1", "bf1_geo1", "bf1_hot1", "bf1_kam1",
     "bf1_kas1", "bf1_kas2", "bf1_nab1", "bf1_nab2", "bf1_rhn1", "bf1_rhn2", "bf1_yav1", "bf1_yav2",

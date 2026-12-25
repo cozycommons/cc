@@ -473,7 +473,6 @@ describe('OpenbfLobby story', () => {
     expect(mission(/Amongst the Ruins.*1 · Mygeeto.*Done/)).toBeTruthy();
     expect(screen.getAllByText('Next')).toHaveLength(1);
     expect(mission(/A Desperate Rescue.*Next/).getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('region', { name: 'Party' })).toBeNull();
     expect(await launchedBy(navigateTo, 'Play mission 2')).toEqual({ play: '1', kind: 'campaign', next: '2', difficulty: 'normal' });
   });
 
@@ -595,6 +594,70 @@ describe('OpenbfLobby rooms', () => {
 
   const nextPoll = () => act(() => vi.advanceTimersByTimeAsync(2000));
   const kicked = () => Response.json({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }, { status: 403 });
+
+  const playing = (patch) => ({ ...makeRoom().settings, scenario: 'all', mission: 0, ...patch });
+
+  it.each([
+    [{ kind: 'galactic', scenario: 'imp' }, { mode: 'galactic', scenario: 'imp' }],
+    [{ kind: 'story', mission: 17 }, { mode: 'campaign', mission: '17' }],
+  ])('starts what the room plays: %o', async (plays, query) => {
+    signIn('u-host');
+    server.room = makeRoom({ settings: playing(plays) });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({
+      play: '1', room: 'bf2-kas2-abc123', ...query, difficulty: 'normal', awards: '1', players: '1', name: 'Rex',
+    });
+  });
+
+  it('lets the host change what the room plays, and shows it to the others', async () => {
+    signIn('u-host');
+    const sent = [];
+    const { fetch: answered } = globalThis;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (opts.method === 'PATCH') {
+        sent.push(JSON.parse(opts.body));
+        server.room = { ...server.room, settings: { ...server.room.settings, ...sent.at(-1) } };
+      }
+      return url.includes('/matches') ? Promise.resolve(Response.json({ recent: [], best_by_map: [] })) : answered(url, opts);
+    }));
+    server.room = makeRoom({ settings: playing({ kind: 'battle' }) });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Side' }), { target: { value: 'rep' } });
+    await waitFor(() => expect(sent).toEqual([{ kind: 'galactic' }, { scenario: 'rep' }]));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Story' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('radio', { name: 'Story' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Knightfall/ }));
+    await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 7 }));
+    cleanup();
+    signIn('u-guest');
+    server.room = guestRoom({ settings: playing({ kind: 'story', mission: 7 }), status: 'waiting', match_seq: 0 });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    expect(await screen.findByRole('heading', { name: 'Knightfall' })).toBeTruthy();
+    expect(screen.getByText('Story · Coruscant · Normal')).toBeTruthy();
+  });
+
+  it('invites friends to the kind of battle on the page', async () => {
+    signIn('u-host');
+    const bodies = [];
+    const { fetch: answered } = globalThis;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (opts.method === 'POST' && url.endsWith('/openbf/rooms')) {
+        bodies.push(JSON.parse(opts.body));
+        return Promise.resolve(Response.json(makeRoom()));
+      }
+      return answered(url, opts);
+    }));
+    renderAt('/arcade/openbf');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Side' }), { target: { value: 'cis' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ kind: 'galactic', scenario: 'cis', map: 'tat2' });
+  });
 
   it('waits for the host to load, holds the seat, then goes in', async () => {
     signIn('u-guest');

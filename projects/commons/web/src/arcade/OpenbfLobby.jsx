@@ -245,6 +245,19 @@ function StoryMissions({ progress, value, disabled, onChange }) {
   );
 }
 
+// What a room plays, for people who only look at it.
+function roomTitle({ kind, mission, map_label }) {
+  if (kind === 'galactic') return 'Galactic Conquest';
+  if (kind === 'story') return MISSIONS[mission].label;
+  return map_label;
+}
+
+function roomFacts({ kind, scenario, mission, mode_label, era_label }) {
+  if (kind === 'galactic') return `You fight for the ${CONQUEST_SIDES.find((s) => s.id === scenario).label}`;
+  if (kind === 'story') return `Story · ${MISSIONS[mission].place}`;
+  return `${mode_label} · ${era_label}`;
+}
+
 const roomPath = (code, suffix = '') => `openbf/rooms/${encodeURIComponent(code)}${suffix}`;
 const hostOf = (room) => room.members.find((m) => m.is_host);
 
@@ -300,8 +313,10 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const roomRules = meta || DEFAULT_META;
   const rules = room ? roomRules : withXl(roomRules);
   const settings = room ? room.settings : fitDraft(rules, draft);
-  const story = !code && kind === 'story';
-  const mission = picked || (progress && !progress.failed ? (nextMission(progress) || FIRST_MISSION).id : null);
+  const playing = room ? room.settings.kind || 'battle' : kind;
+  const story = room ? room.is_host && playing === 'story' : !code && kind === 'story';
+  const goesOnWith = picked || (progress && !progress.failed ? (nextMission(progress) || FIRST_MISSION).id : null);
+  const mission = room ? MISSIONS[room.settings.mission]?.id : goesOnWith;
   const missionIndex = MISSIONS.findIndex((m) => m.id === mission);
 
   const loadProgress = useCallback(async () => {
@@ -340,11 +355,14 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
     launchingRef.current = true;
     try {
-      const { map, mode, era, difficulty, bots, awards, cheats } = target.settings;
+      const { map, mode, era, difficulty, bots, awards, cheats, scenario, mission: index } = target.settings;
+      const plays = {
+        galactic: { mode: 'galactic', scenario },
+        story: { mode: 'campaign', mission: index },
+      }[target.settings.kind] || { map, mode, era, bots, cheats: cheats == null ? null : cheats ? 'all' : 'none' };
       const url = await gameUrl({
-        play: 1, room: target.code, map, mode, era, difficulty, bots,
+        play: 1, room: target.code, ...plays, difficulty,
         awards: awards == null ? null : Number(awards),
-        cheats: cheats == null ? null : cheats ? 'all' : 'none',
         players: target.is_host ? 1 : null,
         name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
       }, { relay: target.relay.url, relay_ticket: target.relay.ticket, role: target.is_host ? 'host' : 'guest' });
@@ -354,7 +372,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
       if (stopped()) return;
       if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
       enteredRef.current = { code: target.code, seq: target.match_seq };
-      saveMatch(KIND_KEY, { kind: 'battle' });
+      saveMatch(KIND_KEY, { kind: target.settings.kind || 'battle' });
       navigateTo(url);
     } finally {
       launchingRef.current = false;
@@ -512,9 +530,20 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     setDraft(next);
   }
 
+  function pickKind(next) {
+    if (!room) setKind(next);
+    else if (next === 'story' && goesOnWith) change({ kind: next, mission: MISSIONS.findIndex((m) => m.id === goesOnWith) });
+    else change({ kind: next });
+  }
+
+  function pickMission(id) {
+    if (room) change({ mission: MISSIONS.findIndex((m) => m.id === id) });
+    else setPicked(id);
+  }
+
   const running = room?.status === 'in_progress';
   const waitingForHost = Boolean(room) && !room.is_host && (!running || room.compatible === false);
-  const playLabel = !story || !mission ? 'Play' : mission === TRAINING.id ? 'Play training' : `Play mission ${missionIndex}`;
+  const playLabel = room || !story || !mission ? 'Play' : mission === TRAINING.id ? 'Play training' : `Play mission ${missionIndex}`;
   function play() {
     if (room) run(() => launchRoomInBrowser(room));
     else if (kind !== 'battle') run(() => launchCampaign(mission && { [picked ? 'mission' : 'next']: missionIndex }));
@@ -522,7 +551,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   }
 
   const invite = () => run(async () => {
-    const id = room ? room.code : (await request('openbf/rooms', 'POST', fitDraft(roomRules, settings))).code;
+    const plays = { kind, scenario: side, mission: Math.max(missionIndex, 0) };
+    const id = room ? room.code : (await request('openbf/rooms', 'POST', { ...fitDraft(roomRules, settings), ...plays })).code;
     const link = `${window.location.origin}/arcade/openbf/${id}?play=1`;
     if (!room) navigate(`/arcade/openbf/${id}`);
     setToast(await copyText(link) ? 'Invite link copied.' : link);
@@ -553,7 +583,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     <OpenRooms
       base="/arcade/openbf"
       rooms={rooms}
-      describe={(r) => `${r.settings.map_label} · ${r.settings.mode_label}${r.compatible === false ? ' · different version' : ''}`}
+      describe={(r) => `${roomTitle(r.settings)} · ${roomFacts(r.settings)}${r.compatible === false ? ' · different version' : ''}`}
       linkSuffix={(r) => (r.status === 'in_progress' ? '?play=1' : '')}
       onJoinCode={(id) => navigate(`/arcade/openbf/${encodeURIComponent(id)}`)}
     />
@@ -606,45 +636,48 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
         ) : (
           <div className="halo-grid cod-columns">
             <section className="halo-card halo-card-live" aria-label="Battle">
-              {!room && (
+              {(!room || room.is_host) && (
                 <SegmentedControl
                   className="cod-modes"
                   aria-label="Kind of battle"
-                  value={kind}
+                  value={playing}
                   disabled={busy}
-                  onValueChange={(next) => { if (next) setKind(next); }}
+                  onValueChange={(next) => { if (next) pickKind(next); }}
                 >
                   {KINDS.map(({ id, label }) => <SegmentedControlItem key={id} value={id}>{label}</SegmentedControlItem>)}
                 </SegmentedControl>
               )}
               {room && !room.is_host ? (
                 <>
-                  <h2>{settings.map_label}</h2>
-                  <p>{settings.mode_label} · {settings.era_label} · {capitalized(settings.difficulty)}</p>
+                  <h2>{roomTitle(settings)}</h2>
+                  <p>{roomFacts(settings)} · {capitalized(settings.difficulty)}</p>
                   <p>{roomNote(room)}</p>
                   {room.compatible === false && <Link to="/arcade/openbf" className="halo-btn" onClick={() => setKind('battle')}>Start your own battle</Link>}
                 </>
-              ) : !room && kind === 'galactic' ? (
+              ) : playing === 'galactic' ? (
                 <>
-                  <p>Take the galaxy planet by planet, on your own against the computer. Your campaign saves after every battle, and Play goes on from there.</p>
+                  <p>
+                    Take the galaxy planet by planet, {room ? 'together with your party. The host’s campaign' : 'on your own or with friends. Your campaign'} saves
+                    after every battle, and Play goes on from there.
+                  </p>
                   <div className="cod-picks">
                     <Pick
                       label="Side"
-                      value={side}
+                      value={room ? settings.scenario : side}
                       options={CONQUEST_SIDES}
                       disabled={busy}
-                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); }}
+                      onChange={(next) => { saveMatch(CONQUEST_KEY, { side: next }); setSide(next); if (room) change({ scenario: next }); }}
                     />
                     <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
                   </div>
                 </>
               ) : story ? (
                 <>
-                  <p>The Battlefront II story, one mission at a time, on your own against the computer.</p>
+                  <p>The Battlefront II story, one mission at a time, {room ? 'side by side with your party' : 'on your own or with friends'}.</p>
                   <div className="cod-picks">
                     <DifficultyPick meta={rules} value={settings.difficulty} disabled={busy} onChange={change} />
                   </div>
-                  <StoryMissions progress={progress} value={mission} disabled={busy} onChange={setPicked} />
+                  <StoryMissions progress={progress} value={mission} disabled={busy} onChange={pickMission} />
                 </>
               ) : (
                 <>
@@ -677,24 +710,15 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
               {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
             </section>
             <div className="cod-lobby-stack">
-              {(room || kind === 'battle') && (
-                <PartyPanel room={room} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
-                  {openRooms}
-                  {room?.relay && (
-                    <details>
-                      <summary>Playing in the desktop app?</summary>
-                      <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>
-                    </details>
-                  )}
-                </PartyPanel>
-              )}
-              {!room && kind !== 'battle' && (
-                <section className="halo-card" aria-label="Friends">
-                  <h2>Play with friends</h2>
-                  <p>Join a battle here, or start one under One battle.</p>
-                  {openRooms}
-                </section>
-              )}
+              <PartyPanel room={room} bots={playing === 'battle' ? room?.settings.bots : 0} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                {openRooms}
+                {room?.relay && (
+                  <details>
+                    <summary>Playing in the desktop app?</summary>
+                    <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>
+                  </details>
+                )}
+              </PartyPanel>
               {mouse && (
                 <section className="halo-card" aria-label="Mouse">
                   <h2>Mouse</h2>
