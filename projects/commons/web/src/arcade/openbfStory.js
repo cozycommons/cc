@@ -42,8 +42,8 @@ const EMPIRE = [
 ];
 export const STORIES = [
   { id: 'rise', label: 'Rise of the Empire', about: 'The Battlefront II story', unit: 'mission', missions: RISE },
-  { id: 'clones', label: 'The Clone Wars', about: 'The first Battlefront’s story', unit: 'battle', missions: CLONES },
-  { id: 'empire', label: 'The Galactic Civil War', about: 'The first Battlefront’s second story', unit: 'battle', missions: EMPIRE },
+  { id: 'clones', label: 'Clone Wars', about: 'The first Battlefront’s Clone Wars', unit: 'battle', missions: CLONES },
+  { id: 'empire', label: 'Galactic Civil War', about: 'The first Battlefront’s Galactic Civil War', unit: 'battle', missions: EMPIRE },
 ];
 export const MISSIONS = [...RISE, ...CLONES, ...EMPIRE];
 export const [TRAINING] = RISE;
