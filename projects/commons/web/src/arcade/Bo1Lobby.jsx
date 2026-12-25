@@ -20,6 +20,9 @@ import { withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
+import theater from './assets/bo1-map-theater.webp';
+import pentagon from './assets/bo1-map-pentagon.webp';
+import arena from './assets/bo1-map-arena.webp';
 import './bo1-lobby.css';
 
 const MATCH_KEY = 'arcade.bo1.match';
@@ -246,11 +249,16 @@ const MAP_NOTES = {
   zombietron: 'Twin sticks, seen from above. Clear each arena and pick up everything that glows.',
 };
 
+const MAP_PICTURES = { zombie_theater: theater, zombie_pentagon: pentagon, zombietron: arena };
+
 function MapCard({ map, label, best }) {
   return (
     <div className="bo1-map">
       <h3>{label}</h3>
-      <p className="bo1-best">{best ? <><b>{best}</b><span>Your best round</span></> : <span>No round saved yet</span>}</p>
+      <div className="bo1-picture">
+        {MAP_PICTURES[map] && <img src={MAP_PICTURES[map]} alt="" />}
+        <p className="bo1-best">{best ? <><b>{best}</b><span>Your best round</span></> : <span>No round saved yet</span>}</p>
+      </div>
       {MAP_NOTES[map] && <p>{MAP_NOTES[map]}</p>}
     </div>
   );
