@@ -25,6 +25,7 @@ import './arcade-profile.css';
 import './arcade-saves.css';
 
 const PLAYER = 'handheld';
+const playerOf = game => game.player || PLAYER;
 const SEARCH_FROM = 6;
 const DS = 'Nintendo DS';
 const MAX_SAVE_BYTES = 1024 * 1024;
@@ -209,7 +210,7 @@ function SaveRow({game, save, request, onChange, disabled, runMutation}) {
   });
   const download = () => run(async () => {
     const url = URL.createObjectURL(await (await request(`${path}/file`)).blob());
-    Object.assign(document.createElement('a'), {href: url, download: `${game.name}.sav`}).click();
+    Object.assign(document.createElement('a'), {href: url, download: `${game.name}.${game.player ? 'json' : 'sav'}`}).click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
   const time = exact(save.created_at);
@@ -245,7 +246,7 @@ function SaveRow({game, save, request, onChange, disabled, runMutation}) {
         {save.held && <Button ref={dismissTriggerRef} size="sm" variant="outline" disabled={locked} aria-label={`Ignore the save from ${time}`} onClick={() => setConfirming('dismiss')}>Ignore</Button>}
         {more && <>
           <Button size="sm" variant="outline" disabled={locked} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
-          <SaveBoxes {...{game, save, request, time}} />
+          {!game.player && <SaveBoxes {...{game, save, request, time}} />}
         </>}
         <Button size="sm" variant="outline" aria-expanded={more} aria-label={`${more ? 'Fewer' : 'More'} options for the save from ${time}`} onClick={() => setMore(!more)}>{more ? 'Less' : 'More'}</Button>
       </span>
@@ -293,18 +294,18 @@ function History({game, games, canPlay, request, reload}) {
     {game.held > 0 && <p className="saves-notice">A save on hold did not continue from your current one. Use it or ignore it. It can be dropped if your vault fills up.</p>}
     {saves?.length > 0 && <ol>{saves.map(save => <SaveRow key={save.id} {...{game, save, request, runMutation}} disabled={locked} onChange={changed} />)}</ol>}
     {more && <Button size="sm" variant="outline" disabled={locked} onClick={older}>Show older saves</Button>}
-    {saves?.length === 0 && <p>No saves yet. {canPlay ? 'Play it here, push' : 'Push'} from Manic EMU, or upload a .sav file.</p>}
+    {saves?.length === 0 && !game.player && <p>No saves yet. {canPlay ? 'Play it here, push' : 'Push'} from Manic EMU, or upload a .sav file.</p>}
     {!saves && !error && <p role="status">Loading saves…</p>}
     {error && <p role="alert">{error}</p>}
     <p role="status" aria-live="polite">{notice}</p>
-    <More label="Upload, copy or remove" defaultOpen={!game.saved_at}>
+    {!game.player && <More label="Upload, copy or remove" defaultOpen={!game.saved_at}>
       <Field className="saves-upload">
         <FieldLabel>Upload a .sav file</FieldLabel>
         <Input type="file" disabled={locked} onChange={upload} />
       </Field>
       <SaveCarryOver {...{game, games, request}} onCopied={changed} />
       {game.uploaded && <RemoveGame {...{game, request, reload}} />}
-    </More>
+    </More>}
   </div>;
 }
 
@@ -477,7 +478,7 @@ function Devices({devices, request, reload}) {
   </section>;
 }
 
-function Saves({vault, play, request, reload}) {
+function Saves({vault, play, installed, request, reload}) {
   const [query, setQuery] = useState('');
   const searchRef = useRef(null);
 
@@ -522,7 +523,7 @@ function Saves({vault, play, request, reload}) {
       </div>}
       {vault.games.length > 0 ? (
         shown.length > 0 ? (
-          <ul className="saves-games">{shown.map(game => <Game key={game.id} {...{game, play, request, reload}} games={vault.games} />)}</ul>
+          <ul className="saves-games">{shown.map(game => <Game key={game.id} {...{game, request, reload}} play={installed.includes(playerOf(game)) ? play : null} games={vault.games} />)}</ul>
         ) : (
           <div className="saves-empty">
             <p role="status">No games match.</p>
@@ -535,7 +536,7 @@ function Saves({vault, play, request, reload}) {
         </div>
       )}
     </section>
-    <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={Boolean(play)} games={vault.games} {...{request, reload}} />
+    <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={installed.includes(PLAYER)} games={vault.games} {...{request, reload}} />
     <Devices devices={vault.devices} {...{request, reload}} />
   </>;
 }
@@ -547,7 +548,7 @@ export default function ArcadeSaves() {
   const request = useCallback((path, options) => arcade(`/vault${path}`, options), [arcade]);
   const [theme, setTheme] = useState(savedArcadeTheme);
   const [vault, setVault] = useState(null);
-  const [installed, setInstalled] = useState(false);
+  const [installed, setInstalled] = useState([]);
   const {error, run} = useAction();
   const userId = session?.user?.id;
   usePageTitle('Your saves');
@@ -559,17 +560,17 @@ export default function ArcadeSaves() {
     if (userId) run(reload);
   }, [userId, run, reload]);
   useEffect(() => {
-    setInstalled(false);
+    setInstalled([]);
     if (!userId) return undefined;
     let live = true;
     arcade('/package').then(reply => reply.json())
-      .then(({games = []}) => {if (live) setInstalled(games.some(game => game.id === PLAYER && game.kind === 'web_bundle'));}).catch(() => {});
+      .then(({games = []}) => {if (live) setInstalled(games.filter(game => game.kind === 'web_bundle').map(game => game.id));}).catch(() => {});
     return () => {live = false;};
   }, [userId, arcade]);
   const play = useCallback(async game => {
-    const launch = await (await arcade('/sessions', {method: 'POST', json: {game: PLAYER}})).json();
-    rememberGame(PLAYER);
-    window.location.assign(`${launch.launch_url}#${webBundleHash(launch, game.id)}`);
+    const launch = await (await arcade('/sessions', {method: 'POST', json: {game: playerOf(game)}})).json();
+    rememberGame(playerOf(game));
+    window.location.assign(`${launch.launch_url}#${webBundleHash(launch, game.player ? null : game.id)}`);
   }, [arcade]);
 
   function toggleTheme() {
@@ -591,7 +592,7 @@ export default function ArcadeSaves() {
       <ArcadeSubNav active="saves" />
       <div className="arcade-profile arcade-saves">
         {session === null ? <SignInGate title="Sign in to see your saves">Saves from your phone and browser are stored in your Cozy Commons account.</SignInGate>
-          : vault ? <Saves {...{vault, request, reload}} play={installed ? play : null} />
+          : vault ? <Saves {...{vault, request, reload, play, installed}} />
             : error ? <div className="profile-empty"><p role="alert">{error}</p><Button variant="outline" onClick={() => run(reload)}>Try again</Button></div>
               : <p className="profile-loading" role="status">Loading your saves…</p>}
       </div>

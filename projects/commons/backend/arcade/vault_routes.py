@@ -30,12 +30,13 @@ from storage3.utils import StorageException
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
-from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable, describe
+from .save_vault import G1R, HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable, describe
 
 logger = logging.getLogger(__name__)
 
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
 ROM_LABEL = "roms"
+POKEMON = "pokemon-gen1"
 PLATFORMS = {"gba": (1, "Game Boy Advance"), "gbc": (2, "Game Boy Color"), "gb": (3, "Game Boy"),
              "nds": (4, "Nintendo DS")}
 PLATFORM_BY_ID = {number: platform for platform, (number, _) in PLATFORMS.items()}
@@ -298,6 +299,7 @@ def web_save(row: dict, head_save_id: int | None) -> dict:
 def vault_overview(request: Request, user=Depends(current_user)):
     user_id, state = str(user.id), vault(request)
     games, found, fridge = library_now(request, user_id)
+    pokemon = [game for game in state.pokemon(user_id) if game["head_at"]]
     waiting = Counter(row["game_id"] for row in state.held(user_id))
     return reply({
         "fridge": fridge,
@@ -307,7 +309,10 @@ def vault_overview(request: Request, user=Depends(current_user)):
             "cartridge_code": game.get("cartridge_code"), "current_save_id": game["head_save_id"],
             "available": is_available, "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
             "held": waiting[game["id"]],
-        } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting],
+        } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting] + [{
+            "id": game["id"], "name": title(game), "platform": "Cozy Arcade", "player": POKEMON, "current_save_id": game["head_save_id"],
+            "available": True, "uploaded": False, "saved_at": game["head_at"], "play_ms": 0, "held": waiting[game["id"]],
+        } for game in pokemon],
     })
 
 
@@ -361,7 +366,7 @@ def vault_remove_rom(game_id: int, request: Request, user=Depends(current_user_l
 def vault_history(game_id: int, request: Request, user=Depends(current_user),
                   before: int | None = Query(None, gt=0, le=MAX_ID)):
     state, user_id = vault(request), str(user.id)
-    game = answer(state.game, user_id, checked(game_id))
+    game = answer(state.any_game, user_id, checked(game_id))
     rows = state.saves(user_id, game["id"], "save", before)
     return reply({"saves": [web_save(row, game["head_save_id"]) for row in rows], "more": len(rows) == HISTORY_SHOWN})
 
@@ -424,11 +429,11 @@ def vault_carry_over(game_id: int, body: CarryOver, request: Request, user=Depen
 @router.get("/vault/games/{game_id}/saves/{save_id}/file")
 def vault_download(game_id: int, save_id: int, request: Request, user=Depends(current_user)):
     state, user_id = vault(request), str(user.id)
-    game = answer(state.game, user_id, checked(game_id))
+    game = answer(state.any_game, user_id, checked(game_id))
     save = answer(state.save, user_id, checked(save_id), "save")
     if save["game_id"] != game["id"]:
         raise HTTPException(404, "Not found", headers=HEADERS)
-    return attachment(state.read(user_id, save), f"{title(game)}.sav")
+    return attachment(state.read(user_id, save), game["file_name"] if game["platform"] == G1R else f"{title(game)}.sav")
 
 
 @router.post("/vault/games/{game_id}/saves/{save_id}/use")
@@ -623,10 +628,9 @@ async def romm_push(request: Request, user_id: str, rom_id: int, kind: str, limi
         raise HTTPException(422, "That file is empty", headers=HEADERS)
     if len(data) > limit:
         raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
-    if kind == "save" and len(data) > MAX_SAVE_BYTES:
-        game = await run_in_threadpool(answer, vault(request).game, user_id, checked(rom_id))
-        if len(data) > save_limit(game["platform"]):
-            raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
+    game = await run_in_threadpool(answer, vault(request).game, user_id, checked(rom_id))
+    if kind == "save" and len(data) > save_limit(game["platform"]):
+        raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
     push = partial(vault(request).push, device_id=request.state.vault_device)
     result = await run_in_threadpool(answer, push, user_id, checked(rom_id), kind, name, data, "device")
     head = result["save"]["id"] if result["current"] else None

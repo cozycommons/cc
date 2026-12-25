@@ -13,6 +13,7 @@ export function playerAssetUrl(path, origins) {
   return playerBase(origins) + path;
 }
 
+const SAVES_TO_VAULT = ['handheld', 'pokemon-gen1'];
 const DIRECT_LAUNCH = {mw2: {play: '1', bots: '4'}};
 
 export function webBundleQuery({game}, room) {
@@ -28,7 +29,7 @@ export function webBundleHash({launch_url: launchUrl, game, profile_token: profi
   if (game && /^[a-z0-9-]+$/.test(game)) {
     const api = `${new URL(launchUrl).pathname.replace(/\/?$/, '/')}arcade/${game}`;
     params.set('fridge_api', `${api}/fridge`);
-    if (game === 'handheld') params.set('vault_api', `${api}/vault`);
+    if (SAVES_TO_VAULT.includes(game)) params.set('vault_api', `${api}/vault`);
   }
   if (vaultGame) params.set('game', vaultGame);
   return params.toString();

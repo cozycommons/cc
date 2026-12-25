@@ -1140,9 +1140,10 @@ Keep game names and game art out of the shared file.
 
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
-routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
+routes, `handheld.py` the browser player's routes, `pokemon_saves.py` the [Pokémon web game's](#pokémon-progress-between-devices),
+`gen3_save.py` the save reader, and migrations
 `0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql`,
-`0120_dice_arcade_save_carry_over.sql` and `0122_dice_arcade_device_saves.sql` the tables.
+`0120_dice_arcade_save_carry_over.sql`, `0122_dice_arcade_device_saves.sql` and `0123_dice_arcade_game_saves.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
@@ -1261,6 +1262,24 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 
 Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
 download and upload `.sav` files on the page.
+
+### Pokémon progress between devices
+
+The `pokemon-gen1` web bundle keeps its progress in the same vault, under
+`#vault_api=/arcade/w/{ticket}/arcade/pokemon-gen1/vault`. It needs the launch ticket and the profile token, as above.
+
+| Request under `vault_api` | Answer |
+| --- | --- |
+| `GET /games` | `{games: [{id, slot, save}]}`, always with the slots `red`, `blue`, `yellow`, `firered` and `explore`. `save` is `{id, sha256, created_at}` or null |
+| `GET /games/{id}/save` | The current progress, with its id in `X-Cozy-Save`. 404 when there is none |
+| `PUT /games/{id}/save?based_on=<save id or 0>` | One slot's progress, up to 4 MiB. `{save, current}`. Add `&chosen=true` when the player picked it |
+| `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |
+
+- **Format:** JSON with `cozyG1R: 2` and `game: <slot>`. The API reads `about.trainer` and `about.play_seconds` for the Saves
+  page and stores the rest unread. Anything else gets 422. It holds progress only, never game files.
+- **Slots:** each is a vault game on the platform `g1r`, made on the first `GET /games`. The Saves page lists a slot once it has
+  progress, and can restore or download it but not upload to it. RomM devices and the `handheld` player never see these games.
+- **Two devices with newer progress:** `based_on` keeps both, as above, and the game asks which one to continue.
 
 ## Modern Warfare 3 rooms
 
