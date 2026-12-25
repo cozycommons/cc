@@ -13,6 +13,7 @@ use monopoly_deal::bots::{
 };
 use monopoly_deal::cards::{Color, Ruleset};
 use monopoly_deal::cfr_micro::{CfrReactionBot, CfrStudyReport};
+use monopoly_deal::cli_play::{run_interactive_cli, PlayConfig};
 use monopoly_deal::distill::{train_distill_pipeline, DistillConfig};
 use monopoly_deal::rl_trainer::{
     load_genome_json, train_genome_league_es, train_linear_es, train_ppo_rust, EsConfig,
@@ -43,10 +44,12 @@ fn main() {
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
         "train-apex" => cmd_train_apex(&args[2..]),
+        "play" => cmd_play(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "cfr-study" => cmd_cfr_study(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
+            eprintln!("  play <classic|no_mercy> [players=2] [bot=apex_rl]            Interactive terminal tabletop & Apex Coach");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
             eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");
             eprintln!("  bench                                                        Engine & GrandmasterBot speed benchmark");
@@ -960,6 +963,70 @@ fn cmd_train_apex(args: &[String]) {
         if d.abs() > 1e-3 {
             println!("    {:<22}: {:7.3} -> {:7.3} ({:+7.3})", name, bv[i], ev[i], d);
         }
+    }
+}
+
+fn cmd_play(args: &[String]) {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut seed: Option<u64> = None;
+    let mut bot_sims: Option<usize> = None;
+    let mut coach_sims: Option<usize> = None;
+    let mut checkpoints_dir: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--seed" if i + 1 < args.len() => {
+                seed = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--sims" if i + 1 < args.len() => {
+                bot_sims = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--coach-sims" if i + 1 < args.len() => {
+                coach_sims = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--checkpoints" if i + 1 < args.len() => {
+                checkpoints_dir = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            other => {
+                positional.push(other);
+                i += 1;
+            }
+        }
+    }
+
+    let ruleset = positional
+        .first()
+        .and_then(|s| Ruleset::from_str(s))
+        .unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = positional
+        .get(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2);
+    let bot_spec = positional
+        .get(2)
+        .copied()
+        .unwrap_or("apex_rl");
+
+    let mut cfg = PlayConfig::new(ruleset, num_players, bot_spec);
+    if let Some(s) = seed {
+        cfg.seed = s;
+    }
+    if let Some(s) = bot_sims {
+        cfg.bot_simulations = s;
+    }
+    if let Some(s) = coach_sims {
+        cfg.coach_simulations = s;
+    }
+    cfg.checkpoints_dir = checkpoints_dir;
+
+    if let Err(e) = run_interactive_cli(&cfg) {
+        eprintln!("md-arena play failed: {e}");
+        std::process::exit(1);
     }
 }
 
