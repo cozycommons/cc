@@ -272,3 +272,7 @@
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(75, 227, 255, 0.28);
 }
+
+.halo-lobby-page :is(a, button, input, select, summary, [role="tab"], [role="radio"]) {
+  scroll-margin-top: 76px;
+}

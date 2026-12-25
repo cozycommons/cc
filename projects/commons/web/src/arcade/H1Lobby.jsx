@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { rememberGame } from './recentGames';
@@ -183,6 +184,8 @@ export default function H1Lobby({ onLaunchUri } = {}) {
   const [botDifficulty, setBotDifficulty] = useState(1);
   const [maxClients, setMaxClients] = useState(12);
   const [fpsControls, setFpsControls] = useState(loadSavedFpsControls);
+
+  useEffect(() => registerPageAgent(), []);
 
   const updateFpsControls = useCallback((patch) => {
     setFpsControls((prev) => {

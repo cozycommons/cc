@@ -69,6 +69,11 @@ function scaffold(folder, { slug, scope }) {
   writeFileSync(join(folder, 'wrangler.jsonc'), json(config));
   const tsconfig = readJson(join(ping, 'tsconfig.json'));
   tsconfig.compilerOptions.allowImportingTsExtensions = true;
+  tsconfig.compilerOptions.paths = {
+    ...tsconfig.compilerOptions.paths,
+    '@cozy/canvas': ['../../packages/canvas/index.d.ts'],
+    '@cozy/canvas/mount': ['../../packages/canvas/mount.d.ts'],
+  };
   writeFileSync(join(folder, 'tsconfig.json'), json(tsconfig));
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], {
     cwd: folder, stdio: 'inherit',
