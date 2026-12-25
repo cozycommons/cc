@@ -1486,3 +1486,60 @@ def test_commons_fridge_bridge_scopes_requests_to_verified_app_and_user(edge, mo
     other_session = api.hosted_auth.new_session(app_host, "other-token")
     client.cookies.set(SESSION, other_session, domain=api.settings.portal, path="/")
     assert client.get("/_commons/fridge/library", headers=good_get).status_code == 403
+
+
+def test_commons_tester_login_exchanges_code_and_sets_host_bound_session(edge, monkeypatch):
+    client, api = edge
+    app_host = "trip.example.test"
+    edge_headers = {"X-Commons-Edge-Auth": EDGE_SECRET, "X-Commons-Edge-Host": app_host}
+
+    # Portal host cannot use /_commons/tester-login.
+    assert client.get("/_commons/tester-login").status_code == 400
+    assert client.post(
+        "/_commons/tester-login",
+        headers={"Origin": f"https://{api.settings.portal}", "Content-Type": "application/x-www-form-urlencoded"},
+        content="code=valid-code-1234567890",
+    ).status_code == 400
+
+    # App host serves CSP-clean HTML and static JS.
+    page = client.get("/_commons/tester-login", headers=edge_headers)
+    assert page.status_code == 200
+    assert 'src="/_commons/tester-login.js"' in page.text
+    assert "script-src 'self'" in page.headers["content-security-policy"]
+    script = client.get("/_commons/tester-login.js", headers=edge_headers)
+    assert script.status_code == 200 and "/_commons/tester-login" in script.text
+
+    seen = []
+
+    def fake_redeem(host, code, client_ip=None):
+        seen.append((host, code))
+        if code != "valid-code-1234567890":
+            from fastapi import HTTPException
+            raise HTTPException(401, "expired")
+        return "viewer-token"
+
+    monkeypatch.setattr(api.hosted_auth, "redeem_tester_code", fake_redeem)
+
+    # Cross-origin POST is rejected.
+    bad_origin = {
+        **edge_headers,
+        "Origin": "https://other.example.test",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    assert client.post("/_commons/tester-login", headers=bad_origin, content="code=valid-code-1234567890").status_code == 403
+
+    # Exact app origin with valid code issues host-bound __Host-commons-session cookie.
+    good_post = {
+        **edge_headers,
+        "Origin": f"https://{app_host}",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    ok = client.post("/_commons/tester-login", headers=good_post, content="code=valid-code-1234567890")
+    assert ok.status_code == 200 and ok.json() == {"ok": True, "redirect": "/"}
+    assert seen == [(app_host, "valid-code-1234567890")]
+    cookie_header = ok.headers.get("set-cookie", "")
+    assert f"{SESSION}=" in cookie_header and "HttpOnly" in cookie_header and "Secure" in cookie_header
+
+    # Invalid code returns 401.
+    bad = client.post("/_commons/tester-login", headers=good_post, content="code=wrong-code-1234567890")
+    assert bad.status_code == 401

@@ -63,6 +63,13 @@ def _require_owner(
         raise HTTPException(401, "Sign in with Google to view Cozy Home.")
     if not _verified_email(user):
         raise HTTPException(403, "Verify your account email to use Cozy Home.")
+    app_metadata = getattr(user, "app_metadata", None)
+    email = getattr(user, "email", None)
+    if (
+        (isinstance(app_metadata, dict) and app_metadata.get("commons_test_account") is True)
+        or (isinstance(email, str) and email.strip().lower().endswith("@testers.cozycommons.invalid"))
+    ):
+        raise HTTPException(403, "Test accounts cannot use Cozy Home.")
     return user
 
 

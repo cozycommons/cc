@@ -69,6 +69,7 @@ function KidsStatus({ rows, person }) {
 
 export default function FridgeSharing({ items }) {
   const [grants, setGrants] = useState(null);
+  const [testAccounts, setTestAccounts] = useState([]);
   const [added, setAdded] = useState([]);
   const [picked, setPicked] = useState(null);
   const [adding, setAdding] = useState(false);
@@ -81,20 +82,33 @@ export default function FridgeSharing({ items }) {
   useEffect(() => {
     let gone = false;
     setError('');
-    commonsRequest('/fridge/grants').then(
-      (answer) => { if (!gone) setGrants(answer.grants || []); },
+    Promise.all([
+      commonsRequest('/fridge/grants'),
+      commonsRequest('/account/test-accounts/summary').catch(() => ({ test_accounts: [] })),
+    ]).then(
+      ([answer, testers]) => {
+        if (!gone) {
+          setGrants(answer.grants || []);
+          setTestAccounts(Array.isArray(testers?.test_accounts) ? testers.test_accounts : []);
+        }
+      },
       (err) => { if (!gone) setError(problem(err)); },
     );
     return () => { gone = true; };
   }, [attempt]);
 
   const rows = useMemo(() => shareRows(items), [items]);
+  const testIds = useMemo(() => new Set(testAccounts.map((entry) => entry.user_id)), [testAccounts]);
   const people = useMemo(() => {
-    const listed = peopleOf(grants || []);
+    const listed = peopleOf(grants || []).map((entry) => ({ ...entry, isTestAccount: testIds.has(entry.id) }));
     const known = new Set(listed.map(({ id }) => id));
-    return [...listed, ...added.filter(({ id }) => !known.has(id))]
+    const testers = testAccounts
+      .filter((entry) => !known.has(entry.user_id))
+      .map((entry) => ({ id: entry.user_id, name: entry.label, grants: new Map(), isTestAccount: true }));
+    for (const entry of testers) known.add(entry.id);
+    return [...listed, ...testers, ...added.filter(({ id }) => !known.has(id))]
       .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  }, [grants, added]);
+  }, [grants, testAccounts, testIds, added]);
   const person = people.find(({ id }) => id === picked) || people[0] || null;
 
   const run = async (work, explain = problem) => {
@@ -160,7 +174,7 @@ export default function FridgeSharing({ items }) {
             disabled={busy}
             onClick={() => { setPicked(entry.id); setNotice(''); setError(''); }}
           >
-            {nameOf(entry)}
+            {nameOf(entry)}{entry.isTestAccount ? ' (Test)' : ''}
           </button>
         ))}
         {people.length > 0 && (

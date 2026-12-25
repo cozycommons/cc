@@ -90,7 +90,7 @@ describe('enforced CSP', () => {
   });
   it('gives the fridge library its own routes and the content path, and nothing else', () => {
     const directive = (policy, name) => policy.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1];
-    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://api.example.test/fridge/metrics https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/grants https://api.example.test/fridge/grants/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://api.example.test/fridge/metrics https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
     expect(directive(policies.fridge, 'media-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'frame-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'img-src')).toBe("'self' data: blob: https://auth.example.test/storage/v1/ https://lh3.googleusercontent.com https://api.example.test/fridge/c/");
@@ -112,7 +112,7 @@ describe('enforced CSP', () => {
   it.each(['https://user:pass@api.example.test', 'https://api.example.test/; img-src *', 'https://api.example.test/?x=1', 'http://external.example.test', 'https://api.example.test/$document_csp'])('rejects invalid service configuration %s', value => {
     expect(() => contentSecurityPolicies(value, 'https://auth.example.test')).toThrow();
   });
-  it.each(['/account', '/ACCOUNT/', '/%61ccount', '/oauth/consent', '/OAuth/Consent///'])('protects React route spelling %s', path => expect(credentialPage(path)).toBe(true));
+  it.each(['/account', '/ACCOUNT/', '/%61ccount', '/account/tester-login', '/oauth/consent', '/OAuth/Consent///'])('protects React route spelling %s', path => expect(credentialPage(path)).toBe(true));
 });
 
 describe('security headers survive nginx add_header inheritance', () => {
