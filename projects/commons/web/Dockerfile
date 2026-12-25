@@ -21,6 +21,7 @@ COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
 # The Black Ops page and the game page share these save rules.
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
+COPY projects/commons/backend/arcade/bo1_web/controls-config.mjs /repo/projects/commons/backend/arcade/bo1_web/controls-config.mjs
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
 
 # Browser-visible deployment configuration is supplied explicitly at build time.

@@ -8,7 +8,7 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
-const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
+const gameRules = ['bo1_web/progress.mjs', 'bo1_web/controls-config.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)

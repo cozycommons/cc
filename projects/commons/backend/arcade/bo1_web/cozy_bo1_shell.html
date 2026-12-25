@@ -129,6 +129,7 @@
         <button type="button" id="mute" aria-pressed="false">Mute</button>
         <button type="button" id="audio-unlock">Unlock audio</button>
         <button type="button" id="fullscreen">Fullscreen</button>
+        <button type="button" id="controls-open">Controls</button>
       </div>
       <div class="row">
         <span id="fridge-pill" class="pill" data-state="idle">Fridge token: none</span>
@@ -545,11 +546,30 @@
     // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0.
     var CS_PER_ENGINE = 5;
     var mouse = { get: function() { return 1; }, set: function() {} };
+    var controlsApi = null;
+    ['fov', 'invert_y', 'ads_toggle', 'ads_sens', 'key_preset', 'keys'].forEach(function(k) { reserved[k] = true; });
     import('/arcade/cozy-cs-sens.mjs').then(function(shared) {
       mouse = shared.createCsSens({ game: 'bo1', sent: paramOf('cs_sens'), before: { value: saved.sensitivity, usual: 1, scale: CS_PER_ENGINE } });
       sensitivity.value = String(mouse.get());
+      if (controlsApi) controlsApi.setMouse(mouse);
       applyInputPrefs();
     }).catch(function(err) { appendLog('[cozy] mouse sensitivity stays at 1.0: ' + err); });
+    import('./controls-ui.mjs').then(function(mod) {
+      controlsApi = mod.attachBo1Controls({
+        mouse: mouse,
+        paramOf: paramOf,
+        saved: saved,
+        reserved: reserved,
+        triggerEl: $('controls-open'),
+        adsToggleEl: adsToggle,
+        sensitivityEl: sensitivity,
+        sensValueEl: $('sens-value'),
+        canvas: canvas,
+        isStarted: function() { return started; },
+        setDrawer: setDrawer,
+      });
+      if (window.Module) controlsApi.attach();
+    }).catch(function(err) { appendLog('[cozy] controls card unavailable: ' + err); });
     function savePrefs() {
       saved.kbm = kbm.checked;
       saved.adsToggle = adsToggle.checked;
@@ -562,6 +582,7 @@
       if (!kbm.checked && document.pointerLockElement) document.exitPointerLock();
       if (Module._rex_input_set_mouse_sensitivity) Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
       if (Module._rex_input_set_ads_toggle) Module._rex_input_set_ads_toggle(adsToggle.checked ? 1 : 0);
+      if (controlsApi) controlsApi.apply();
     }
     kbm.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
     adsToggle.addEventListener('change', function() { savePrefs(); applyInputPrefs(); });
@@ -1492,7 +1513,7 @@
           print: function(text) { appendLog(text); console.log(text); },
           printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
-          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
+          onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); if (controlsApi) controlsApi.attach(); startMatch(); },
           onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
           onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
         };

@@ -11,10 +11,12 @@ import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
+import { withBo1Controls } from '../../../backend/arcade/bo1_web/controls-config.mjs';
+import Bo1ControlsCard from './Bo1ControlsCard.jsx';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
@@ -24,25 +26,6 @@ const MATCH_KEY = 'arcade.bo1.match';
 const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const WARM_WAIT_MS = 1500;
 const LEAVE_MS = 5000;
-
-const KEYS = [
-  ['Move', 'W A S D'],
-  ['Look', 'Mouse'],
-  ['Fire', 'Left click'],
-  ['Aim', 'Right click'],
-  ['Jump / Select', 'Space'],
-  ['Crouch / Back', 'C'],
-  ['Reload / Use', 'R or F'],
-  ['Switch weapon', '1, 2 or mouse wheel'],
-  ['Grenade', 'G or middle click'],
-  ['Tactical', 'Q'],
-  ['Knife', 'V or E'],
-  ['Sprint', 'Shift'],
-  ['Killstreaks and equipment', '3 to 6'],
-  ['Scores', 'Tab'],
-  ['Menus', 'Arrow keys'],
-  ['Start / Pause', 'Enter, P or Esc'],
-];
 
 const DEFAULT_META = {
   game: 'bo1',
@@ -305,6 +288,7 @@ export default function Bo1Lobby({
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
+  const [showControls, setShowControls] = useState(false);
   usePageTitle('Black Ops');
 
   const meta = liveMeta || DEFAULT_META;
@@ -507,7 +491,7 @@ export default function Bo1Lobby({
       if (current.is_host && !classes) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
       rememberGame('bo1');
-      navigateTo(withMouse(target, 'bo1'));
+      navigateTo(withBo1Controls(withMouse(target, 'bo1')));
       setLeaving(true);
     } catch (err) {
       setLaunching(false);
@@ -612,6 +596,12 @@ export default function Bo1Lobby({
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
+                <div className="halo-lobby-actions">
+                  <button type="button" className="halo-btn" aria-expanded={showControls} onClick={() => setShowControls((v) => !v)}>
+                    {showControls ? 'Hide controls' : 'Show controls'}
+                  </button>
+                </div>
+                {showControls && <Bo1ControlsCard mouse={mouse} compact />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
               <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
@@ -672,7 +662,7 @@ export default function Bo1Lobby({
               ) : <section className="halo-card"><p>Loading your classes…</p></section>}
             </TabsPanel>
 
-            <TabsPanel value="controls"><ControlsPanel mouse={mouse} keys={KEYS} /></TabsPanel>
+            <TabsPanel value="controls"><Bo1ControlsCard mouse={mouse} /></TabsPanel>
           </Tabs>
         )}
         {session && <p className="cod-foot">Cozy Commons does not host any Call of Duty files. The game runs from your own copy.</p>}
