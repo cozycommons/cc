@@ -30,6 +30,7 @@ from spotify.routes import router as spotify_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
 from floor_planner.scans import router as floor_planner_scans_router
+from smart_home.routes import router as smart_home_router
 from cc_mcp.server import create_agent_app
 from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
@@ -134,11 +135,12 @@ app.state.analytics_supabase: Client = _service_supabase
 app.state.readiness_supabase: Client = readiness_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 app.state.trips_supabase: Client = _service_supabase
 app.state.floor_planner_supabase: Client = _service_supabase
-# Partiful, Maple, and Spotify credential/token reads must never be cached so
-# rotated refresh tokens and deleted accounts take effect on the next request.
+# Partiful, Maple, Spotify, and Smart Home credential/token reads must never be
+# cached so rotated/revoked tokens and deleted accounts take effect immediately.
 app.state.partiful_supabase: Client = _service_supabase
 app.state.maple_supabase: Client = _service_supabase
 app.state.spotify_supabase: Client = _service_supabase
+app.state.smart_home_supabase: Client = _service_supabase
 
 
 _ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
@@ -150,6 +152,7 @@ async def private_admin_responses(request, call_next):
     response = await call_next(request)
     if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
             or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
+            or request.url.path == '/smart-home' or request.url.path.startswith('/smart-home/')
             or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path)
                 and request.url.path not in _ARCADE_PUBLIC_PATHS)
             or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
@@ -198,6 +201,7 @@ app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
+app.include_router(smart_home_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
