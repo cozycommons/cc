@@ -66,6 +66,7 @@ const XP_PER_LEVEL = [
 ];
 export const MAX_LEVEL = XP_PER_LEVEL.length + 1;
 const MAX_PRESTIGE = 15;
+const FULL_XP = 1262500;
 export const CLASS_LEVEL = 4;
 export const STREAK_LEVEL = 10;
 const PRO_COST = 3000;
@@ -309,6 +310,12 @@ export function laterProblem(kept, next) {
   if (prestiges < 0 || get(next, PRESTIGE, 32) > MAX_PRESTIGE) return 'prestige';
   return !prestiges && gain(kept, next, XP) < 0 ? 'xp' : '';
 }
+
+// The game keeps counting after the last level, and offers the next Prestige only when the count is full.
+export const xpToPrestige = (bytes) => (rankOf(bytes).prestige < MAX_PRESTIGE ? Math.max(0, FULL_XP - get(bytes, XP, 32)) : null);
+export const canPrestige = (bytes) => xpToPrestige(bytes) === 0;
+
+export const hasPrestiged = (bytes, from) => rankOf(bytes).prestige === from + 1 && !get(bytes, XP, 32);
 
 // Everyone for themselves. The save does not say who lost these.
 export const FREE_FOR_ALL = new Set(['dm', 'gun', 'oic', 'shrp', 'hlnd']);

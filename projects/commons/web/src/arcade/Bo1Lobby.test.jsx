@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -472,6 +472,75 @@ describe('Bo1Lobby', () => {
     expect(saves).toHaveLength(1);
     expect(saves[0].base_rev).toBe(3);
     expect(stat(readProgress(saves[0].files), 'class1.primary')).toBe(30);
+  });
+
+  describe('Prestige', () => {
+    const RANK_50 = 1262500;
+    function stubPrestige({ stats = {}, connected = false, copyWorks = true } = {}) {
+      signIn('u-host');
+      const files = savedGame({ xp: RANK_50, points: 400, ...stats });
+      const room = makeRoom();
+      room.settings = { ...room.settings, mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', gametype: 'tdm', bots: 7, bot_difficulty: 'hard' };
+      room.members[0].connected = connected;
+      let copies = { rev: 2, files: { 'save/prestige-9.bin': 'older' } };
+      const puts = [];
+      vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
+        const reply = (body) => ({ ok: true, json: async () => body });
+        if (url.endsWith('/arcade/web-profiles/bo1')) return reply({ rev: 7, files });
+        if (url.endsWith('/arcade/web-profiles/bo1-before-prestige')) {
+          if (options.method !== 'PUT') return reply(copies);
+          puts.push(JSON.parse(options.body));
+          if (copyWorks) copies = { rev: 3, files: puts[0].files };
+          return reply({ rev: 3 });
+        }
+        if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+        if (url.endsWith('/arcade/bo1/rooms') && options.method !== 'POST') return reply({ rooms: connected ? [room] : [] });
+        return reply(room);
+      }));
+      return { files, puts, navigateTo: renderAt('/arcade/bo1/mp-a1b2c3') };
+    }
+    const confirm = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Enter Prestige 1' }));
+      const panel = screen.getByRole('group', { name: 'Enter Prestige 1' });
+      fireEvent.click(within(panel).getByRole('button', { name: 'Enter Prestige 1' }));
+    };
+
+    it('says what starts over, keeps a copy and then opens the game for it', async () => {
+      const { files, puts, navigateTo } = stubPrestige();
+      fireEvent.click(await screen.findByRole('button', { name: 'Enter Prestige 1' }));
+      expect(screen.getByText(/^Level and XP, CoD Points/)).toBeTruthy();
+      expect(puts).toHaveLength(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await confirm();
+      await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+      expect(puts).toEqual([{ base_rev: 2, files: { 'save/prestige-9.bin': 'older', 'save/prestige-0.bin': files['save/progress.bin'] } }]);
+      const asked = new URL(navigateTo.mock.calls[0][0]).searchParams;
+      expect(['match', 'from', 'rev'].map((name) => asked.get(name))).toEqual(['prestige', '0', '7']);
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
+    });
+
+    it('resets nothing when the copy is not there', async () => {
+      const { navigateTo } = stubPrestige({ copyWorks: false });
+      await confirm();
+      expect((await screen.findByRole('alert')).textContent).toContain('nothing was reset');
+      expect(navigateTo).not.toHaveBeenCalled();
+    });
+
+    it('waits until the running game is closed', async () => {
+      const { puts, navigateTo } = stubPrestige({ connected: true });
+      await confirm();
+      expect((await screen.findByRole('alert')).textContent).toContain('Black Ops is open in another tab');
+      expect([puts.length, navigateTo.mock.calls.length]).toEqual([0, 0]);
+    });
+
+    it.each([
+      ['at level 49', { xp: 1202799 }, /59,701 XP to Prestige 1$/], ['before the last XP', { xp: RANK_50 - 1200 }, /1,200 XP to Prestige 1$/],
+      ['after the last Prestige', { prestige: 15 }, /Every level is unlocked$/],
+    ])('is not offered %s', async (_, stats, note) => {
+      stubPrestige({ stats });
+      expect(await screen.findByText(note)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Prestige/ })).toBeNull();
+    });
   });
 
   it('applies a class change to the newest save when a match saved first', async () => {
