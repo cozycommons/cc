@@ -441,3 +441,9 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0120: Cartridge codes on vault games for suggesting which earlier version to carry a save over from.
 -- arcade_readiness() above now attests the cartridge_code column.
+
+-- 0121: Active Arcade player directory and all-time Tetris totals aggregated in Postgres.
+-- arcade_readiness() above now attests arcade_player_directory() and arcade_tetris_totals(uuid) with service_role-only execute grants.
+
+-- 0122: The save each phone last sent or loaded, so one that missed a newer save cannot replace it.
+-- arcade_readiness() above now attests the table and function grants.

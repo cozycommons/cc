@@ -86,7 +86,7 @@ describe('SaveCarryOver', () => {
     await waitFor(() => expect(onCopied).toHaveBeenCalledTimes(1));
     expect(request).toHaveBeenLastCalledWith('/games/2/saves/carry-over', {
       method: 'POST',
-      json: {from_game_id: 1},
+      json: {from_game_id: 1, current_save_id: 0},
     });
   });
 
@@ -100,5 +100,15 @@ describe('SaveCarryOver', () => {
     expect(screen.getByText(/Patch Quest v2's current save stays in its history/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
     expect(await screen.findByText('Patch Quest v2 now uses the same save as Patch Quest v1.')).toBeTruthy();
+  });
+
+  it('says so when a newer save arrived after the page loaded', async () => {
+    const target = makeGame(2, 'Patch Quest v2', {current_save_id: 41, saved_at: '2026-12-23T12:00:00+00:00'});
+    const request = vi.fn().mockResolvedValueOnce(Response.json({id: 50, current: false, copied: true}));
+
+    render(<SaveCarryOver game={target} games={[target, makeGame(1, 'Patch Quest v1')]} request={request} onCopied={vi.fn()} defaultOpen />);
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    expect(await screen.findByText(/Patch Quest v2 got a newer save while you were here, so that one is still current/)).toBeTruthy();
+    expect(request.mock.calls[0][1].json).toEqual({from_game_id: 1, current_save_id: 41});
   });
 });

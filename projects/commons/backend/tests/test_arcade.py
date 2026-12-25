@@ -1,4 +1,5 @@
 """Profile ownership, per-launch run state, and the offline protocol boundary."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +19,9 @@ class Profiles:
     """Only profile/session inputs for route tests; persistence is exercised against PostgREST."""
     def __init__(self):
         self.profiles = {}
+
+    def user_lock(self, user_id):
+        return nullcontext()
 
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})

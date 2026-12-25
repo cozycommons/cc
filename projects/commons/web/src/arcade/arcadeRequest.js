@@ -1,0 +1,35 @@
+import { useCallback, useEffect } from 'react';
+import { getUrl } from '../api';
+
+export function useArcadeRequest(supabase, game) {
+  const api = getUrl().replace(/\/+$/, '');
+  return useCallback(async (path, method = 'GET', body) => {
+    const { data } = await supabase.auth.getSession();
+    if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
+    const resp = await fetch(`${api}/arcade/${path}`, {
+      method,
+      headers: {
+        Authorization: 'Bearer ' + data.session.access_token,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const payload = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const { detail } = payload;
+      const failure = new Error(typeof detail === 'string' ? detail : detail?.message || 'Request failed.');
+      failure.status = resp.status;
+      failure.code = detail?.code;
+      throw failure;
+    }
+    return payload;
+  }, [api, supabase, game]);
+}
+
+export function usePageTitle(title) {
+  useEffect(() => {
+    const before = document.title;
+    document.title = `${title} · Cozy Arcade`;
+    return () => { document.title = before; };
+  }, [title]);
+}
