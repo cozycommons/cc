@@ -1,6 +1,8 @@
 import hashlib
 import time
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 from uuid import uuid4
 
 import anyio
@@ -9,6 +11,7 @@ from starlette.requests import Request
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
+from espn.public_compression import PublicPredictionsCompression
 from fridge import cache, routes
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
@@ -978,8 +981,9 @@ def test_library_sidecar_access_limits_thawing_and_utf8(tmp_path):
 
     ok_owner = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
     assert ok_owner.status_code == 200 and ok_owner.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
-    for name, value in routes.CONTENT_HEADERS.items():
+    for name, value in routes.SIDECAR_HEADERS.items():
         assert ok_owner.headers[name] == value
+    assert ok_owner.headers['etag'] == f'"{hashlib.sha256(vod_bytes).hexdigest()}"'
 
     ok_grantee = bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'set/chapters.vtt'})
     assert ok_grantee.status_code == 200 and ok_grantee.json()['text'] == vtt_bytes.decode()
@@ -1037,3 +1041,362 @@ def test_library_sidecar_access_limits_thawing_and_utf8(tmp_path):
     ok_catalog = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'catalog.json'})
     assert ok_catalog.status_code == 200 and ok_catalog.json()['path'] == 'catalog.json'
     assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/catalog.json'}).status_code == 422
+
+
+def test_sidecar_etag_304_hot_cache_gzip_eviction_race_and_app_scope(tmp_path, monkeypatch):
+    alice, bob = str(uuid4()), str(uuid4())
+    lib_id, other_lib_id = str(uuid4()), str(uuid4())
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=4 << 20, max_item_bytes=4 << 20)
+
+    vod_bytes = b'{"version":1,"title":"Set"}'
+    big_catalog = ('{"version":1,"titles":[' + ','.join(f'{{"id":"t{i}","title":"Title {i}"}}' for i in range(120)) + ']}').encode()
+    upper_vtt = b'WEBVTT\n\n00:00.000 --> 00:05.000\nHello\n'
+    race_bytes = b'{"version":1,"title":"Race"}'
+    bad_utf8 = b'\xff\xfe\xfd'
+
+    class FakeRichSidecarStore:
+        def __init__(self):
+            self.bob_granted = True
+            self.open_calls: list[tuple[str, str, list[str]]] = []
+            self.usage_calls: list[dict] = []
+            self.libs = {
+                lib_id: {
+                    'id': lib_id, 'owner_user_id': alice, 'label': 'vods', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 6, 'bytes': 5000,
+                    'published_at': '2026-12-20T00:00:00+00:00',
+                },
+                other_lib_id: {
+                    'id': other_lib_id, 'owner_user_id': alice, 'label': 'other', 'kind': 'media',
+                    'entry': '', 'app': None, 'member_count': 1, 'bytes': len(vod_bytes),
+                    'published_at': '2026-12-20T00:00:00+00:00',
+                },
+            }
+            self.members_by_lib = {
+                lib_id: {
+                    'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': sha(vod_bytes), 'content_type': 'application/json'},
+                    'catalog.json': {'path': 'catalog.json', 'size': len(big_catalog), 'sha256': sha(big_catalog), 'content_type': 'application/json'},
+                    'sub/TRACK.VTT': {'path': 'sub/TRACK.VTT', 'size': len(upper_vtt), 'sha256': sha(upper_vtt), 'content_type': 'text/vtt'},
+                    'empty.vtt': {'path': 'empty.vtt', 'size': 0, 'sha256': cache.EMPTY_SHA256, 'content_type': 'text/vtt'},
+                    'race.vtt': {'path': 'race.vtt', 'size': len(race_bytes), 'sha256': sha(race_bytes), 'content_type': 'text/vtt'},
+                    'bad.vtt': {'path': 'bad.vtt', 'size': len(bad_utf8), 'sha256': sha(bad_utf8), 'content_type': 'text/vtt'},
+                    'cold.vtt': {'path': 'cold.vtt', 'size': 12, 'sha256': 'c' * 64, 'content_type': 'text/vtt'},
+                    'huge.vtt': {'path': 'huge.vtt', 'size': routes.MAX_SIDECAR_BYTES + 1, 'sha256': 'd' * 64, 'content_type': 'text/vtt'},
+                },
+                other_lib_id: {
+                    'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': sha(vod_bytes), 'content_type': 'application/json'},
+                },
+            }
+            self.states = {
+                'vod.json': 'hot', 'catalog.json': 'hot', 'sub/TRACK.VTT': 'hot',
+                'empty.vtt': 'hot', 'race.vtt': 'hot', 'bad.vtt': 'hot', 'cold.vtt': 'queued',
+            }
+            for lid, path, raw in [
+                (lib_id, 'vod.json', vod_bytes),
+                (lib_id, 'catalog.json', big_catalog),
+                (lib_id, 'sub/TRACK.VTT', upper_vtt),
+                (lib_id, 'bad.vtt', bad_utf8),
+                (other_lib_id, 'vod.json', vod_bytes),
+            ]:
+                dest = settings.item_path(cache.item_id(lid, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+
+        def accessible_library(self, viewer_id, lid):
+            row = self.libs.get(lid)
+            if not row:
+                return None
+            if viewer_id == alice:
+                return {**row, 'shared': False}
+            if viewer_id == bob and self.bob_granted and lid == lib_id:
+                return {**row, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.members_by_lib.get(lid, {}).get(path)
+
+        def members(self, lid, cursor, limit):
+            return [
+                {'path': f'ep-{i:03d}.mp4', 'size': 1024, 'sha256': 'e' * 64, 'content_type': 'video/mp4'}
+                for i in range(40)
+            ]
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            self.open_calls.append((owner_id, lid, list(paths)))
+            return {'evicted': [], 'items': [
+                {'path': p, 'item_id': i, 'state': self.states.get(p, 'queued')} for p, i in zip(paths, item_ids)
+            ]}
+
+        def sweep(self):
+            return []
+
+        def record_usage(self, owner_user_id, app_name, endpoint, library_label, **counters):
+            self.usage_calls.append({
+                'owner': owner_user_id, 'app': app_name, 'endpoint': endpoint, 'label': library_label, **counters,
+            })
+
+    fake = FakeRichSidecarStore()
+
+    def client_for(uid: str | None) -> TestClient:
+        application = app(None, settings, uid)
+        application.add_middleware(PublicPredictionsCompression)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http = client_for(alice)
+    bob_http = client_for(bob)
+    reader = client_for(None)
+
+    # 1. Strong, weak, wildcard, and comma-separated If-None-Match -> 304 with 0 open_members and 0 disk reads
+    vod_etag = f'"{sha(vod_bytes)}"'
+    for inm in [vod_etag, f'W/{vod_etag}', '*', f'"other", W/{vod_etag}']:
+        res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                             headers={'If-None-Match': inm})
+        assert res.status_code == 304 and res.content == b''
+        assert res.headers['etag'] == vod_etag
+        assert res.headers['cache-control'] == 'private, no-cache'
+        assert res.headers['vary'] == 'Authorization, Accept-Encoding'
+        assert res.headers['x-content-type-options'] == 'nosniff'
+        assert res.headers['referrer-policy'] == 'no-referrer'
+    assert fake.open_calls == []
+
+    # Even a cold member returns 304 without calling open_members if ETag matches
+    cold_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'cold.vtt'},
+                              headers={'If-None-Match': f'"{"c" * 64}"'})
+    assert cold_res.status_code == 304 and fake.open_calls == []
+
+    # Oversize member still fails 413 before 304 check
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'huge.vtt'},
+                          headers={'If-None-Match': '*'}).status_code == 413
+
+    # 2. Revoked grant returns 404 even with matching If-None-Match
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': vod_etag}).status_code == 304
+    fake.bob_granted = False
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': vod_etag}).status_code == 404
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': '*'}).status_code == 404
+
+    # 3. Bounded hot sidecar cache skips open_members & read_bytes on repeat owned loads, invalidated on drop
+    first = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert first.status_code == 200 and first.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    assert len(fake.open_calls) == 1
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, 'read_bytes', lambda self: (_ for _ in ()).throw(AssertionError('should not read disk')))
+        second = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert second.status_code == 200 and second.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    assert len(fake.open_calls) == 1
+    routes._hot_cache_drop_library(lib_id)
+    third = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert third.status_code == 200 and len(fake.open_calls) == 2
+
+    # 4. GZip compression on /sidecar and /members, NEVER on /fridge/c/...
+    gz_sidecar = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'catalog.json'},
+                                headers={'Accept-Encoding': 'gzip'})
+    assert gz_sidecar.status_code == 200
+    assert gz_sidecar.headers.get('content-encoding') == 'gzip'
+    assert gz_sidecar.json() == {'path': 'catalog.json', 'text': big_catalog.decode()}
+    vary_parts = [part.strip().lower() for part in gz_sidecar.headers['vary'].split(',')]
+    assert 'authorization' in vary_parts and vary_parts.count('accept-encoding') == 1
+
+    gz_members = alice_http.get(f'/fridge/library/{lib_id}/members', headers={'Accept-Encoding': 'gzip'})
+    assert gz_members.status_code == 200
+    assert gz_members.headers.get('content-encoding') == 'gzip'
+    assert 'accept-encoding' in gz_members.headers.get('vary', '').lower()
+
+    ticket = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    raw_content = reader.get(f'/fridge/c/{ticket}/catalog.json', headers={'Accept-Encoding': 'gzip'})
+    assert raw_content.status_code == 200 and raw_content.content == big_catalog
+    assert 'content-encoding' not in raw_content.headers
+
+    # 5. Uppercase .VTT and 0-byte sidecar
+    upper_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/TRACK.VTT'})
+    assert upper_res.status_code == 200 and upper_res.json()['text'] == upper_vtt.decode()
+
+    empty_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'empty.vtt'})
+    assert empty_res.status_code == 200 and empty_res.json() == {'path': 'empty.vtt', 'text': ''}
+    assert empty_res.headers['etag'] == f'"{cache.EMPTY_SHA256}"'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'empty.vtt'},
+                          headers={'If-None-Match': f'"{cache.EMPTY_SHA256}"'}).status_code == 304
+
+    # 6. Concurrent eviction race -> 503 thawing (not 500) + flushes usage_counts
+    usage_before = len(fake.usage_calls)
+    raced = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'race.vtt'})
+    assert (raced.status_code, raced.json(), raced.headers['retry-after']) == (503, {'error': {'code': 'thawing'}}, '5')
+    assert len(fake.usage_calls) == usage_before + 1
+    assert fake.usage_calls[-1]['hot_hits'] == 1
+
+    # UTF-8 decode 422 also flushes usage_counts
+    usage_before_utf8 = len(fake.usage_calls)
+    bad = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'bad.vtt'})
+    assert bad.status_code == 422
+    assert len(fake.usage_calls) == usage_before_utf8 + 1
+    assert fake.usage_calls[-1]['hot_hits'] == 1
+
+    # 7. App-scope isolation on /sidecar
+    app_headers = {
+        'X-Commons-Apps-Caller': 's' * 48,
+        'X-Commons-App-Slug': 'sprout',
+        'X-Commons-App-Origin': 'https://sprout.cozycommons.dev',
+    }
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                          headers=app_headers).status_code == 200
+    assert alice_http.get(f'/fridge/library/{other_lib_id}/sidecar', params={'path': 'vod.json'},
+                          headers={**app_headers, 'If-None-Match': '*'}).status_code == 404
+
+
+def test_content_head_etag_304_owned_image_cache_non_ascii_download_and_edges(tmp_path):
+    alice, bob = str(uuid4()), str(uuid4())
+    lib_id = str(uuid4())
+    settings = config(tmp_path, max_bytes=1 << 20, max_item_bytes=1 << 20)
+
+    poster_bytes = b'\xff\xd8\xff\xe0fake-jpeg-poster-data'
+    video_bytes = b'0123456789abcdef' * 4
+    unicode_path = 'sets/東京 ライブ.mp4'
+
+    class FakeContentStore:
+        def __init__(self):
+            self.bob_granted = True
+            self.usage_calls: list[dict] = []
+            self.members_map = {
+                'poster.jpg': {'path': 'poster.jpg', 'size': len(poster_bytes), 'sha256': sha(poster_bytes), 'content_type': 'image/jpeg'},
+                'clip.mp4': {'path': 'clip.mp4', 'size': len(video_bytes), 'sha256': sha(video_bytes), 'content_type': 'video/mp4'},
+                unicode_path: {'path': unicode_path, 'size': len(video_bytes), 'sha256': sha(video_bytes), 'content_type': 'video/mp4'},
+                'empty.txt': {'path': 'empty.txt', 'size': 0, 'sha256': cache.EMPTY_SHA256, 'content_type': 'text/plain'},
+                'cold.mp4': {'path': 'cold.mp4', 'size': 32, 'sha256': 'f' * 64, 'content_type': 'video/mp4'},
+            }
+            for path, raw in [('poster.jpg', poster_bytes), ('clip.mp4', video_bytes), (unicode_path, video_bytes)]:
+                dest = settings.item_path(cache.item_id(lib_id, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+            self.entry = {
+                'id': lib_id, 'owner_user_id': alice, 'label': 'posters', 'kind': 'media',
+                'entry': '', 'app': None, 'member_count': len(self.members_map), 'bytes': 500,
+                'published_at': '2026-12-20T00:00:00+00:00',
+            }
+
+        def accessible_library(self, viewer_id, lid):
+            if lid != lib_id:
+                return None
+            if viewer_id == alice:
+                return {**self.entry, 'shared': False}
+            if viewer_id == bob and self.bob_granted:
+                return {**self.entry, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.members_map.get(path) if lid == lib_id else None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            return {'evicted': [], 'items': [
+                {'path': p, 'item_id': i, 'state': 'queued' if p == 'cold.mp4' else 'hot'}
+                for p, i in zip(paths, item_ids)
+            ]}
+
+        def item(self, item_id):
+            return {'item_id': item_id, 'state': 'queued', 'size': 32, 'bytes_ready': 0}
+
+        def sweep(self):
+            return []
+
+        def record_usage(self, owner_user_id, app_name, endpoint, library_label, **counters):
+            self.usage_calls.append({
+                'owner': owner_user_id, 'app': app_name, 'endpoint': endpoint, 'label': library_label, **counters,
+            })
+
+    fake = FakeContentStore()
+    application = app(None, settings, None)
+    application.dependency_overrides[routes.store] = lambda: fake
+    reader = TestClient(application)
+
+    alice_ticket = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    bob_ticket = cache.mint_ticket(SECRET, bob, lib_id, int(time.time()) + 300)
+
+    # 1. HEAD full (200) and ranged (206) -> normal headers, empty body, no bytes_served logged
+    head_full = reader.head(f'/fridge/c/{alice_ticket}/clip.mp4')
+    assert head_full.status_code == 200 and head_full.content == b''
+    assert head_full.headers['content-length'] == str(len(video_bytes))
+    assert head_full.headers['etag'] == f'"{sha(video_bytes)}"'
+    assert head_full.headers['accept-ranges'] == 'bytes'
+    assert head_full.headers['content-type'] == 'video/mp4'
+    assert head_full.headers['cache-control'] == 'private, no-store'
+    assert 'bytes_served' not in fake.usage_calls[-1]
+
+    head_range = reader.head(f'/fridge/c/{alice_ticket}/clip.mp4', headers={'Range': 'bytes=0-9'})
+    assert head_range.status_code == 206 and head_range.content == b''
+    assert head_range.headers['content-length'] == '10'
+    assert head_range.headers['content-range'] == f'bytes 0-9/{len(video_bytes)}'
+    assert 'bytes_served' not in fake.usage_calls[-1]
+
+    # 2. Owned image/* 200 OK -> private, max-age=3600; download=1, 206, shared, errors -> private, no-store
+    poster_ok = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg')
+    assert poster_ok.status_code == 200 and poster_ok.content == poster_bytes
+    assert poster_ok.headers['cache-control'] == 'private, max-age=3600'
+
+    poster_dl = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg?download=1')
+    assert poster_dl.status_code == 200 and poster_dl.headers['cache-control'] == 'private, no-store'
+
+    poster_range = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'Range': 'bytes=0-3'})
+    assert poster_range.status_code == 206 and poster_range.headers['cache-control'] == 'private, no-store'
+
+    poster_shared = reader.get(f'/fridge/c/{bob_ticket}/poster.jpg')
+    assert poster_shared.status_code == 200 and poster_shared.headers['cache-control'] == 'private, no-store'
+
+    # 3. ETag / 304 on non-range requests without opening disk file; range + If-None-Match returns 206
+    poster_etag = f'"{sha(poster_bytes)}"'
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, 'open', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('should not open disk')))
+        not_mod = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'If-None-Match': f'W/{poster_etag}'})
+        assert not_mod.status_code == 304 and not_mod.content == b''
+        assert not_mod.headers['etag'] == poster_etag
+        assert not_mod.headers['cache-control'] == 'private, max-age=3600'
+
+        head_304 = reader.head(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'If-None-Match': poster_etag})
+        assert head_304.status_code == 304 and head_304.content == b''
+
+    ranged_with_inm = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg',
+                                 headers={'If-None-Match': poster_etag, 'Range': 'bytes=0-3'})
+    assert ranged_with_inm.status_code == 206 and ranged_with_inm.content == poster_bytes[:4]
+
+    # Revoked shared grant returns 404 with private, no-store even with If-None-Match
+    fake.bob_granted = False
+    revoked = reader.get(f'/fridge/c/{bob_ticket}/poster.jpg', headers={'If-None-Match': poster_etag})
+    assert revoked.status_code == 404 and revoked.headers['cache-control'] == 'private, no-store'
+
+    # 4. Non-ASCII ?download=1 filename encoding
+    encoded_path = quote(unicode_path, safe='/')
+    dl_unicode = reader.get(f'/fridge/c/{alice_ticket}/{encoded_path}?download=1')
+    assert dl_unicode.status_code == 200 and dl_unicode.content == video_bytes
+    expected_name = quote('東京 ライブ.mp4', safe='')
+    assert dl_unicode.headers['content-disposition'] == f"attachment; filename*=UTF-8''{expected_name}"
+
+    # 5. 0-byte member (GET, HEAD, 304, 416) and error Cache-Control invariants
+    empty_get = reader.get(f'/fridge/c/{alice_ticket}/empty.txt')
+    assert empty_get.status_code == 200 and empty_get.content == b'' and empty_get.headers['content-length'] == '0'
+    empty_head = reader.head(f'/fridge/c/{alice_ticket}/empty.txt')
+    assert empty_head.status_code == 200 and empty_head.content == b'' and empty_head.headers['content-length'] == '0'
+    empty_416 = reader.get(f'/fridge/c/{alice_ticket}/empty.txt', headers={'Range': 'bytes=0-0'})
+    assert (empty_416.status_code, empty_416.headers['content-range'], empty_416.headers['cache-control']) == (
+        416, 'bytes */0', 'private, no-store',
+    )
+
+    clip_416 = reader.get(f'/fridge/c/{alice_ticket}/clip.mp4', headers={'Range': 'bytes=999-'})
+    assert (clip_416.status_code, clip_416.headers['content-range'], clip_416.headers['cache-control']) == (
+        416, f'bytes */{len(video_bytes)}', 'private, no-store',
+    )
+
+    cold_503 = reader.get(f'/fridge/c/{alice_ticket}/cold.mp4')
+    assert (cold_503.status_code, cold_503.headers['cache-control']) == (503, 'private, no-store')
+
+    forged = cache.mint_ticket(b'wrong', alice, lib_id, int(time.time()) + 60)
+    assert reader.get(f'/fridge/c/{forged}/poster.jpg').headers['cache-control'] == 'private, no-store'
+    expired_t = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) - 1)
+    assert reader.get(f'/fridge/c/{expired_t}/poster.jpg').headers['cache-control'] == 'private, no-store'
+    assert reader.get(f'/fridge/c/{alice_ticket}/missing.jpg').headers['cache-control'] == 'private, no-store'

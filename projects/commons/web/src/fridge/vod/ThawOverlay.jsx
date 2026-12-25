@@ -7,17 +7,21 @@ import {
 import { Toggle } from '@/components/ui/toggle';
 import { Pin } from 'lucide-react';
 import { formatBytes } from '../fridgeContent.js';
-import { memberStateLabel } from '../LibraryFiles.jsx';
 
 export default function ThawOverlay({ member, etaText, canPin, pinned, pinBusy, onTogglePin }) {
   const isFilling = member.state === 'filling' && member.size > 0;
+  const hasBytes = isFilling && member.bytes_ready > 0;
   const pct = isFilling ? Math.min(99, Math.floor((member.bytes_ready / member.size) * 100)) : null;
+
+  const statusHeadline = member.state === 'queued' || member.state === 'cold'
+    ? 'Thawing from your freezer: Queued. Retrying every few seconds.'
+    : hasBytes
+      ? `Thawing from your freezer · ${pct}%. Retrying every few seconds.`
+      : 'Thawing from your freezer. Retrying every few seconds.';
 
   return (
     <div className="fridge-stage__scrim">
-      <p role="status">
-        Thawing from your freezer: {memberStateLabel(member)}. Retrying every few seconds.
-      </p>
+      <p role="status">{statusHeadline}</p>
       <div className="fridge-thaw-progress">
         <Progress value={pct} aria-label="Thawing progress">
           <ProgressTrack className="fridge-thaw-progress__track">

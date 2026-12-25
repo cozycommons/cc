@@ -1,14 +1,11 @@
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowUpDown } from 'lucide-react';
+import { Monitor, Moon, Shuffle, Sun } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
-import FridgeMetrics from './FridgeMetrics.jsx';
-import FridgeShares from './FridgeShares.jsx';
 import LibraryFiles from './LibraryFiles.jsx';
 import {
   NO_CONTENT_ORIGIN,
@@ -19,7 +16,6 @@ import {
   openEntry,
   problem,
 } from './fridgeContent.js';
-import BrowseTitles from './vod/BrowseTitles.jsx';
 import HeroSpotlight from './vod/HeroSpotlight.jsx';
 import { CatalogLoader, LibraryProbe } from './vod/LibraryProbe.jsx';
 import MediaTile from './vod/MediaTile.jsx';
@@ -27,17 +23,14 @@ import PosterCard from './vod/PosterCard.jsx';
 import PosterRail from './vod/PosterRail.jsx';
 import SearchBox from './vod/SearchBox.jsx';
 import SearchHits from './vod/SearchHits.jsx';
-import TitleDialog from './vod/TitleDialog.jsx';
 import VodCard from './vod/VodCard.jsx';
 import VodShelf from './vod/VodShelf.jsx';
-import VodTheater from './vod/VodTheater.jsx';
 import { ARTWORK_LABEL, buildCatalog, episodeIndex, isArtworkPack, searchTitles } from './vod/catalog.js';
 import { isLiveSet, presentLibrary, presentPlayable } from './vod/present.js';
 import { driveUrl, hasScreening } from './vod/screening.js';
 import { useArtwork } from './vod/useArtwork.js';
-import { resolveVideoOrder } from './vod/vodManifest.js';
-import { findPoster } from './vod/vodPosters.js';
-import { listUnfinished, readResumeStore } from './vod/vodResume.js';
+import { buildHeroSlides, pickSurprise } from './vod/vodDiscovery.js';
+import { clearResume, listUnfinished, readResumeStore, toggleWatched } from './vod/vodResume.js';
 import {
   SORTS,
   libraryHits,
@@ -50,12 +43,28 @@ import {
   stateBadge,
   videosOf,
 } from './vod/vodSearch.js';
+import { useRecentSearches } from './vod/vodSearchHistory.js';
+import { useFridgeTheme } from './vod/vodTheme.js';
+import { useWatchlist, watchlistKeyForLibrary, watchlistKeyForTitle } from './vod/vodWatchlist.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../account/account.css';
 import './fridge.css';
 
+const BrowseTitles = lazy(() => import('./vod/BrowseTitles.jsx'));
+const FridgeMetrics = lazy(() => import('./FridgeMetrics.jsx'));
+const FridgeShares = lazy(() => import('./FridgeShares.jsx'));
+const SortSelect = lazy(() => import('./vod/SortSelect.jsx'));
+const TitleDialog = lazy(() => import('./vod/TitleDialog.jsx'));
+const VodTheater = lazy(() => import('./vod/VodTheater.jsx'));
+
 const KINDS = { media: 'Media', site: 'Site', game: 'Game' };
 const VIEWS = { home: 'Home', shows: 'Shows', movies: 'Movies', live: 'Live Sets', files: 'All Files' };
+const THEME_NEXT_LABEL = {
+  system: 'Theme: System (switch to dark)',
+  dark: 'Theme: Dark (switch to light)',
+  light: 'Theme: Light (switch to system)',
+};
+const THEME_TITLE = { system: 'Theme: System', dark: 'Theme: Dark', light: 'Theme: Light' };
 const HERO_CANDIDATES = 5;
 const CONTINUE_LIMIT = 8;
 const RAIL_LIMIT = 24;
@@ -197,6 +206,9 @@ export default function FridgeLibrary() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const ticket = useTickets();
+  const watchlist = useWatchlist();
+  const recentSearches = useRecentSearches();
+  const { theme, cycleTheme } = useFridgeTheme();
 
   const [published, setPublished] = useState(null);
   const [libraryError, setLibraryError] = useState('');
@@ -218,14 +230,18 @@ export default function FridgeLibrary() {
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [query, setQuery] = useState('');
   const [searchReady, setSearchReady] = useState(false);
+  const [searchFilter, setSearchFilter] = useState('all');
   const [sort, setSort] = useState('recent');
   const [history, setHistory] = useState(readResumeStore);
   const [openCount, setOpenCount] = useState(0);
+  const [surprisePool, setSurprisePool] = useState(null);
 
   const cardRefs = useRef(new Map());
+  const refCallbacksRef = useRef(new Map());
   const returnKeyRef = useRef(null);
   const dialogPushedRef = useRef(false);
   const pageRef = useRef(null);
+  const mainRef = useRef(null);
 
   useEffect(() => {
     document.body.classList.add('cc-account-body', 'fridge-body');
@@ -235,6 +251,10 @@ export default function FridgeLibrary() {
       document.body.classList.remove('cc-account-body', 'fridge-body');
       document.title = previous;
     };
+  }, []);
+
+  const refreshHistory = useCallback(() => {
+    setHistory(readResumeStore());
   }, []);
 
   const loadLibrary = useCallback(async () => {
@@ -279,7 +299,7 @@ export default function FridgeLibrary() {
     }
   }, [urlLibraryId, urlFile, urlTimeRaw]);
 
-  useEffect(() => { setHistory(readResumeStore()); }, [selectedId]);
+  useEffect(() => { refreshHistory(); }, [selectedId, refreshHistory]);
 
   const artworkItem = useMemo(() => {
     const packs = (published || []).filter((entry) => isArtworkPack(vodMeta[entry.library_id]?.members));
@@ -301,8 +321,8 @@ export default function FridgeLibrary() {
 
   const labels = useMemo(() => Object.fromEntries((items || []).map((entry) => [
     entry.library_id,
-    displayTitle(entry, detailsOf(entry)),
-  ])), [items, detailsOf]);
+    displayTitle(entry, vodMeta[entry.library_id]?.manifest || detailsOf(entry)),
+  ])), [items, vodMeta, detailsOf]);
 
   const vodItems = useMemo(
     () => (items || []).filter((entry) => entry.kind === 'media' && !isAppOwnedLibrary(entry)),
@@ -336,33 +356,49 @@ export default function FridgeLibrary() {
     () => (items || []).filter((entry) => entry.kind === 'media' && hasScreening(vodMeta[entry.library_id]?.members)),
     [items, vodMeta],
   );
+  const multiTitleLibraryIds = useMemo(
+    () => new Set(catalogItems.map((entry) => entry.library_id)),
+    [catalogItems],
+  );
 
   const deferredQuery = useDeferredValue(query);
-  const words = useMemo(() => (watching ? [] : searchWords(deferredQuery)), [watching, deferredQuery]);
+  const words = useMemo(() => searchWords(deferredQuery), [deferredQuery]);
   const searching = words.length > 0;
+
+  useEffect(() => {
+    setSearchFilter('all');
+  }, [deferredQuery]);
 
   const unfinished = useMemo(() => {
     const mediaIds = (items || []).filter((entry) => entry.kind === 'media').map((entry) => entry.library_id);
-    return listUnfinished(history, mediaIds);
-  }, [items, history]);
+    return listUnfinished(history, mediaIds, multiTitleLibraryIds);
+  }, [items, history, multiTitleLibraryIds]);
 
   const recentVods = useMemo(() => sortLibraries(vodItems, 'recent', {}, {}), [vodItems]);
   const newest = useMemo(() => recentVods.slice(0, HERO_CANDIDATES), [recentVods]);
 
+  const priorityProbeSet = useMemo(() => {
+    const isLessonPack = (entry) => libraryTitle(entry.label) !== entry.label;
+    return new Set([
+      ...packIds,
+      ...(artworkId ? [artworkId] : []),
+      ...(published || [])
+        .filter((entry) => entry.kind === 'media' && isAppOwnedLibrary(entry) && !isLessonPack(entry))
+        .map((entry) => entry.library_id),
+    ]);
+  }, [packIds, artworkId, published]);
+
   const probeIds = useMemo(() => {
     if (!items) return [];
     const media = items.filter((entry) => entry.kind === 'media');
-    if (searchReady) return [...packIds, ...media.map((entry) => entry.library_id)];
-    const isLessonPack = (entry) => libraryTitle(entry.label) !== entry.label;
+    if (searchReady) return [...new Set([...priorityProbeSet, ...media.map((entry) => entry.library_id)])];
     return [...new Set([
-      ...packIds,
-      ...(artworkId ? [artworkId] : []),
-      ...(published || []).filter((entry) => entry.kind === 'media' && isAppOwnedLibrary(entry) && !isLessonPack(entry)).map((entry) => entry.library_id),
+      ...priorityProbeSet,
       ...newest.map((entry) => entry.library_id),
       ...unfinished.slice(0, CONTINUE_LIMIT + 1).map((entry) => entry.libraryId),
       ...vodItems.filter(detailsOf).map((entry) => entry.library_id),
     ])];
-  }, [items, published, packIds, artworkId, newest, unfinished, searchReady, vodItems, detailsOf]);
+  }, [items, priorityProbeSet, newest, unfinished, searchReady, vodItems, detailsOf]);
 
   const screenings = useMemo(
     () => catalogItems
@@ -374,14 +410,27 @@ export default function FridgeLibrary() {
     || (catalogItems.length === 0 && appItems.some((item) => probeIds.includes(item.library_id) && !vodMeta[item.library_id]));
   const catalogsFailed = catalogItems.some((item) => catalogs[item.library_id]?.entries === null);
 
+  // Stabilize rail libraries so buildCatalog does not re-run on unrelated vodMeta probes
+  const railLibraryKey = vodItems
+    .flatMap((item) => {
+      const details = detailsOf(item);
+      if (!details?.rail) return [];
+      const count = videosOf(vodMeta[item.library_id]?.members).length;
+      return [`${item.library_id}:${count}`];
+    })
+    .join('|');
+
+  const railLibraries = useMemo(() => vodItems.flatMap((item) => {
+    const details = detailsOf(item);
+    return details?.rail ? [{ item, details, episodeCount: videosOf(vodMeta[item.library_id]?.members).length }] : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [vodItems, detailsOf, railLibraryKey]);
+
   const catalog = useMemo(() => buildCatalog({
     screenings,
     artwork: artwork.catalog,
-    libraries: vodItems.flatMap((item) => {
-      const details = detailsOf(item);
-      return details?.rail ? [{ item, details, episodeCount: videosOf(vodMeta[item.library_id]?.members).length }] : [];
-    }),
-  }), [screenings, artwork.catalog, vodItems, detailsOf, vodMeta]);
+    libraries: railLibraries,
+  }), [screenings, artwork.catalog, railLibraries]);
   const titlesPending = catalogsLoading || (catalogItems.length > 0 && artworkLoading);
 
   const liveItems = useMemo(
@@ -401,7 +450,12 @@ export default function FridgeLibrary() {
   const railId = searchParams.get('rail');
   const rail = (view === 'movies' || view === 'shows') && catalog.rails.find(({ id }) => id === railId);
   const place = useMemo(() => ({ view: view === 'home' ? null : view, rail: rail ? rail.id : null }), [view, rail]);
-  const openTitle = titlesPending ? null : catalog.bySlug.get(searchParams.get('title')) || null;
+  const openTitleSlug = searchParams.get('title');
+  const openTitle = titlesPending ? null : catalog.bySlug.get(openTitleSlug) || null;
+
+  useEffect(() => {
+    if (!openTitleSlug) setSurprisePool(null);
+  }, [openTitleSlug]);
 
   const describe = useCallback((item, path, manifest = null) => {
     const playable = catalog.playables.find((entry) => entry.item.library_id === item.library_id && entry.path === path);
@@ -410,30 +464,57 @@ export default function FridgeLibrary() {
     return presentLibrary({ item, path, meta: manifest ? { ...meta, manifest } : meta, details: detailsOf(item), artwork });
   }, [catalog, artwork, vodMeta, detailsOf]);
 
-  const hero = useMemo(() => {
-    if (!items) return null;
-    if (unfinished.length > 0) {
-      const [resume] = unfinished;
-      const item = items.find((entry) => entry.library_id === resume.libraryId);
-      return vodMeta[resume.libraryId] ? { item, resume, path: resume.path } : { pending: true };
-    }
-    let portrait = null;
-    for (const item of newest) {
-      const meta = vodMeta[item.library_id];
-      if (!meta) return { pending: true };
-      const videos = resolveVideoOrder(videosOf(meta.members), meta.manifest);
-      if (videos.length === 0) continue;
-      const found = { item, resume: null, path: (videos.find((video) => video.path === item.entry) || videos[0]).path };
-      const details = detailsOf(item);
-      if (meta.posterPath || findPoster(item.library_id) || (details?.posterPath && details.wide)) return found;
-      if (artworkLoading) return { pending: true };
-      if (details?.posterPath && !portrait) portrait = found;
-    }
-    return portrait;
-  }, [items, unfinished, newest, vodMeta, detailsOf, artworkLoading]);
+  const heroState = useMemo(() => buildHeroSlides({
+    items,
+    unfinished,
+    newest,
+    vodMeta,
+    detailsOf,
+    artwork,
+    catalog,
+    titlesPending,
+    maxSlides: 5,
+  }), [items, unfinished, newest, vodMeta, detailsOf, artwork, catalog, titlesPending]);
 
   const showSpotlight = !chosen && !searching && view === 'home';
   const continueRow = showSpotlight ? unfinished.slice(1, CONTINUE_LIMIT + 1) : [];
+
+  const allDialogTitles = useMemo(
+    () => [...catalog.movies, ...catalog.shows],
+    [catalog.movies, catalog.shows],
+  );
+
+  const myListTitles = useMemo(() => {
+    if (watchlist.ids.length === 0) return [];
+    const vodByKey = new Map(vodItems.map((item) => [watchlistKeyForLibrary(item.library_id), item]));
+    const resolved = [];
+    for (const id of watchlist.ids) {
+      const fromCatalog = catalog.bySlug.get(id);
+      if (fromCatalog) {
+        resolved.push(fromCatalog);
+        continue;
+      }
+      const vodItem = vodByKey.get(id);
+      if (vodItem) {
+        const meta = vodMeta[vodItem.library_id];
+        const details = detailsOf(vodItem);
+        const info = presentLibrary({ item: vodItem, meta, details, artwork });
+        resolved.push({
+          slug: id,
+          type: 'library',
+          item: vodItem,
+          title: info.title,
+          year: info.year || null,
+          genres: details?.genres || [],
+          posterPath: details?.posterPath || '',
+          posterUrl: info.portrait || info.wide || '',
+          thumbIds: info.thumbIds || [],
+          playable: { item: vodItem },
+        });
+      }
+    }
+    return resolved;
+  }, [watchlist.ids, catalog.bySlug, vodItems, vodMeta, detailsOf, artwork]);
 
   const searchIndex = useMemo(
     () => (searchReady ? (items || []) : []).map((item) => {
@@ -446,7 +527,11 @@ export default function FridgeLibrary() {
     }),
     [items, vodMeta, catalogs, searchReady, detailsOf],
   );
-  const episodes = useMemo(() => (searchReady ? episodeIndex([...catalog.shows, ...catalog.folders]) : []), [searchReady, catalog]);
+  // Build episode search index lazily only when the user actually types a query (0ms focus stall)
+  const episodes = useMemo(
+    () => (words.length > 0 ? episodeIndex([...catalog.shows, ...catalog.folders]) : []),
+    [words.length, catalog],
+  );
   const found = useMemo(() => {
     if (!searching) return { titles: [], hits: [], libraries: new Set() };
     const matching = searchIndex.filter((entry) => matchesWords(words, entry.text)).map((entry) => entry.item);
@@ -459,6 +544,7 @@ export default function FridgeLibrary() {
       libraries: new Set(matching),
     };
   }, [searching, searchIndex, episodes, catalog, words]);
+
   const arrange = useCallback((list) => sortLibraries(
     searching ? list.filter((item) => found.libraries.has(item)) : list,
     searching ? 'recent' : sort,
@@ -491,10 +577,14 @@ export default function FridgeLibrary() {
     setInitialAutoStart(false);
     setSearchParams(fridgeParams(place), { replace: false });
     if (libraryIdToFocus) {
-      requestAnimationFrame(() => {
-        const target = cardRefs.current.get(returnKeyRef.current) || cardRefs.current.get(libraryIdToFocus);
-        target?.focus?.();
-      });
+      const focusBack = () => {
+        const target = cardRefs.current.get(returnKeyRef.current)
+          || cardRefs.current.get(libraryIdToFocus)
+          || mainRef.current?.querySelector('.fridge-hero__play')
+          || mainRef.current;
+        if (target && target.isConnected) target.focus?.();
+      };
+      requestAnimationFrame(() => requestAnimationFrame(focusBack));
     }
   }, [setSearchParams, place]);
 
@@ -518,7 +608,8 @@ export default function FridgeLibrary() {
     else openLibrary(item, { file: path, autoStart: true, returnKey });
   }, [history, openLibrary, playResume]);
 
-  const showTitle = useCallback((title) => {
+  const showTitle = useCallback((title, { fromSurprise = false } = {}) => {
+    if (!fromSurprise) setSurprisePool(null);
     if (title.type === 'library') {
       openLibrary(title.item, { returnKey: title.slug });
       return;
@@ -528,6 +619,7 @@ export default function FridgeLibrary() {
   }, [openLibrary, setSearchParams, place]);
 
   const hideTitle = useCallback(() => {
+    setSurprisePool(null);
     if (dialogPushedRef.current) {
       dialogPushedRef.current = false;
       navigate(-1);
@@ -535,6 +627,90 @@ export default function FridgeLibrary() {
       setSearchParams(fridgeParams(place), { replace: true });
     }
   }, [navigate, setSearchParams, place]);
+
+  const handleSurprise = useCallback((pool, excludeKey = null) => {
+    const candidates = Array.isArray(pool) ? pool : [];
+    const picked = pickSurprise(candidates, excludeKey);
+    if (!picked) return;
+    if (picked.library_id && !picked.slug) {
+      setSurprisePool(null);
+      openLibrary(picked, { autoStart: false });
+      return;
+    }
+    if (picked.type === 'library') {
+      setSurprisePool(null);
+      openLibrary(picked.item, { autoStart: false, returnKey: picked.slug });
+      return;
+    }
+    setSurprisePool(candidates);
+    showTitle(picked, { fromSurprise: true });
+  }, [openLibrary, showTitle]);
+
+  const handleRollSurprise = useCallback(() => {
+    const pool = surprisePool && surprisePool.length > 1 ? surprisePool : allDialogTitles;
+    const picked = pickSurprise(pool, openTitle?.slug || null);
+    if (!picked) return;
+    if (picked.type === 'library') {
+      setSurprisePool(null);
+      openLibrary(picked.item, { autoStart: false, returnKey: picked.slug });
+      return;
+    }
+    setSearchParams(fridgeParams({ ...place, title: picked.slug }), { replace: true });
+  }, [surprisePool, allDialogTitles, openTitle, openLibrary, setSearchParams, place]);
+
+  const handleToggleWatchlistKey = useCallback((key) => {
+    if (!key) return;
+    watchlist.toggle(key);
+  }, [watchlist]);
+
+  const handleToggleWatchlistTitle = useCallback((title) => {
+    const key = watchlistKeyForTitle(title);
+    if (key) watchlist.toggle(key);
+  }, [watchlist]);
+
+  const handleToggleWatchlistLibrary = useCallback((item) => {
+    const key = watchlistKeyForLibrary(item.library_id);
+    if (key) watchlist.toggle(key);
+  }, [watchlist]);
+
+  const handleDismissResume = useCallback((libraryId, path) => {
+    clearResume(libraryId, path);
+    refreshHistory();
+  }, [refreshHistory]);
+
+  const handleToggleWatched = useCallback((libraryId, path, duration = 1) => {
+    toggleWatched(libraryId, path, duration);
+    refreshHistory();
+  }, [refreshHistory]);
+
+  const handleResetProgress = useCallback((libraryId, path) => {
+    clearResume(libraryId, path);
+    refreshHistory();
+  }, [refreshHistory]);
+
+  const handlePlayHeroSlide = useCallback((slide) => {
+    if (!slide) return;
+    if ((slide.kind || slide.type) === 'title') {
+      const { title } = slide;
+      if (title.playable) {
+        playPath(title.playable.item, title.playable.entry.member.path, title.slug);
+      } else {
+        showTitle(title);
+      }
+      return;
+    }
+    if (slide.resume) playResume(slide.item, slide.resume);
+    else openLibrary(slide.item, { file: slide.path, autoStart: true });
+  }, [playPath, showTitle, playResume, openLibrary]);
+
+  const handleDetailsHeroSlide = useCallback((slide) => {
+    if (!slide) return;
+    if ((slide.kind || slide.type) === 'title') {
+      showTitle(slide.title);
+      return;
+    }
+    openLibrary(slide.item, { file: slide.path });
+  }, [showTitle, openLibrary]);
 
   const seeAll = (target) => {
     setSearchParams(fridgeParams({ view: target.titles[0].type === 'movie' ? 'movies' : 'shows', rail: target.id }));
@@ -573,10 +749,18 @@ export default function FridgeLibrary() {
     }
   };
 
-  const keepRef = (key) => (el) => {
-    if (el) cardRefs.current.set(key, el);
-    else cardRefs.current.delete(key);
-  };
+  const keepRef = useCallback((key) => {
+    let cb = refCallbacksRef.current.get(key);
+    if (!cb) {
+      cb = (el) => {
+        if (el) cardRefs.current.set(key, el);
+        else cardRefs.current.delete(key);
+      };
+      refCallbacksRef.current.set(key, cb);
+    }
+    return cb;
+  }, []);
+
   const cacheItems = cache?.items || [];
 
   const vodShelf = (list) => (
@@ -588,21 +772,32 @@ export default function FridgeLibrary() {
       selectedId={selectedId}
       ticket={ticket}
       cacheItems={cacheItems}
+      watchlistSet={watchlist.set}
+      onToggleWatchlist={handleToggleWatchlistLibrary}
       onToggle={toggleLibrary}
       onShare={setSharingItem}
       onMeta={rememberMeta}
       cardRefs={cardRefs}
     />
   );
-  const posterCards = (titles, prefix) => titles.map((title) => (
+
+  const posterCards = (titles, prefix, highlightWords = null) => titles.map((title) => (
     <PosterCard
       key={title.slug}
       title={title}
       artwork={artwork}
-      onOpen={showTitle}
+      posterUrl={title.posterUrl}
+      onOpen={(picked) => {
+        if (searching && query.trim().length >= 2) recentSearches.add(query.trim());
+        showTitle(picked);
+      }}
       buttonRef={keepRef(`${prefix}${title.slug}`)}
+      inWatchlist={watchlist.set.has(watchlistKeyForTitle(title))}
+      onToggleWatchlist={handleToggleWatchlistTitle}
+      highlightWords={highlightWords}
     />
   ));
+
   const compactRows = (title, list) => (
     <CompactRows
       title={title}
@@ -614,17 +809,13 @@ export default function FridgeLibrary() {
       buttonRefs={cardRefs}
     />
   );
+
   const sortLibrariesSelect = (
-    <Select value={sort} onValueChange={(value) => setSort(value)}>
-      <SelectTrigger className="fridge-pill fridge-sort" aria-label="Sort library">
-        <ArrowUpDown aria-hidden="true" />
-        <SelectValue>{SORTS[sort]}</SelectValue>
-      </SelectTrigger>
-      <SelectContent className="fridge-vod-surface fridge-select-content">
-        {Object.entries(SORTS).map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}
-      </SelectContent>
-    </Select>
+    <Suspense fallback={null}>
+      <SortSelect value={sort} onChange={setSort} options={SORTS} ariaLabel="Sort library" />
+    </Suspense>
   );
+
   const titlesNotice = (
     <>
       {catalogsFailed && (
@@ -644,13 +835,19 @@ export default function FridgeLibrary() {
     </>
   );
 
+  const homeSurprisePool = useMemo(
+    () => [...catalog.movies, ...catalog.shows],
+    [catalog.movies, catalog.shows],
+  );
+
   const home = (
     <>
       {continueRow.length > 0 && (
         <PosterRail title="Continue Watching" variant="wide">
           {continueRow.map((resume) => {
             const item = items.find((entry) => entry.library_id === resume.libraryId);
-            const key = `continue/${item.library_id}`;
+            if (!item) return null;
+            const key = `continue/${item.library_id}/${resume.path}`;
             return (
               <MediaTile
                 key={key}
@@ -660,14 +857,23 @@ export default function FridgeLibrary() {
                 artwork={artwork}
                 resume={resume}
                 onPlay={() => playResume(item, resume, key)}
+                onDismiss={() => handleDismissResume(item.library_id, resume.path)}
                 buttonRef={keepRef(key)}
               />
             );
           })}
         </PosterRail>
       )}
+      {myListTitles.length > 0 && (
+        <PosterRail title="My List" count={myListTitles.length}>
+          {posterCards(myListTitles, 'mylist/')}
+        </PosterRail>
+      )}
       {recentVods.length + catalog.playables.length > 0 && (
-        <PosterRail title="Stream Instantly in Fridge" variant="wide">
+        <PosterRail
+          title="Stream Instantly in Fridge"
+          variant="wide"
+        >
           {recentVods.map((item) => (
             <VodCard
               key={item.library_id}
@@ -678,6 +884,8 @@ export default function FridgeLibrary() {
               isSelected={selectedId === item.library_id}
               ticket={ticket}
               cacheItems={cacheItems}
+              inWatchlist={watchlist.set.has(watchlistKeyForLibrary(item.library_id))}
+              onToggleWatchlist={handleToggleWatchlistLibrary}
               onToggle={() => toggleLibrary(item)}
               onShare={() => setSharingItem(item)}
               onMeta={rememberMeta}
@@ -703,6 +911,19 @@ export default function FridgeLibrary() {
           })}
         </PosterRail>
       )}
+      {!titlesPending && homeSurprisePool.length > 1 && (
+        <div className="fridge-surprise-bar">
+          <Button
+            type="button"
+            variant="ghost"
+            className="fridge-pill"
+            onClick={() => handleSurprise(homeSurprisePool)}
+          >
+            <Shuffle aria-hidden="true" />
+            Surprise me
+          </Button>
+        </div>
+      )}
       {titlesNotice}
       {!titlesPending && catalog.rails.map((entry) => (
         <PosterRail key={entry.id} title={entry.title} count={entry.titles.length} onSeeAll={() => seeAll(entry)}>
@@ -718,16 +939,21 @@ export default function FridgeLibrary() {
     <>
       {titlesNotice}
       {!titlesPending && (
-        <BrowseTitles
-          key={`${view}:${rail ? rail.id : ''}`}
-          heading={VIEWS[view]}
-          titles={view === 'movies' ? catalog.movies : catalog.shows}
-          rail={rail}
-          onClearRail={() => setSearchParams(fridgeParams({ view }))}
-          artwork={artwork}
-          onOpen={showTitle}
-          keepRef={keepRef}
-        />
+        <Suspense fallback={<div className="fridge-lane fridge-lane--pending" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <Skeleton key={index} />)}</div>}>
+          <BrowseTitles
+            key={`${view}:${rail ? rail.id : ''}`}
+            heading={VIEWS[view]}
+            titles={view === 'movies' ? catalog.movies : catalog.shows}
+            rail={rail}
+            onClearRail={() => setSearchParams(fridgeParams({ view }))}
+            artwork={artwork}
+            onOpen={showTitle}
+            keepRef={keepRef}
+            watchlistSet={watchlist.set}
+            onToggleWatchlist={handleToggleWatchlistTitle}
+            onSurprise={(pool) => handleSurprise(pool)}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -737,6 +963,17 @@ export default function FridgeLibrary() {
       <div className="fridge-browse__head">
         <h3>Live Sets</h3>
         <span className="fridge-lane__count">{liveItems.length}</span>
+        {liveItems.length > 1 && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="fridge-pill"
+            onClick={() => handleSurprise(arrange(liveItems))}
+          >
+            <Shuffle aria-hidden="true" />
+            Surprise me
+          </Button>
+        )}
         {sortLibrariesSelect}
       </div>
       {vodShelf(arrange(liveItems))}
@@ -771,6 +1008,52 @@ export default function FridgeLibrary() {
     </>
   );
 
+  const matchedVods = searching ? arrange(vodItems) : [];
+  const matchedApps = searching ? arrange(appItems) : [];
+  const matchedOther = searching ? arrange(otherItems) : [];
+  const matchedShows = searching ? found.titles.filter((t) => t.type !== 'movie') : [];
+  const matchedMovies = searching ? found.titles.filter((t) => t.type === 'movie') : [];
+  const matchedPlayableTitles = searching ? found.titles.filter((t) => Boolean(t.playable)) : [];
+
+  const searchCategories = [
+    matchedVods.length + matchedPlayableTitles.length > 0 && { id: 'playable', label: 'Play in Fridge' },
+    matchedShows.length > 0 && { id: 'shows', label: 'Shows' },
+    matchedMovies.length > 0 && { id: 'movies', label: 'Movies' },
+    found.hits.length > 0 && { id: 'hits', label: 'Chapters & Episodes' },
+  ].filter(Boolean);
+
+  const activeSearchFilter = searchCategories.some((cat) => cat.id === searchFilter) ? searchFilter : 'all';
+  const visibleVods = activeSearchFilter === 'all' || activeSearchFilter === 'playable' ? matchedVods : [];
+  const visibleTitles = activeSearchFilter === 'all'
+    ? found.titles
+    : activeSearchFilter === 'playable'
+      ? matchedPlayableTitles
+      : activeSearchFilter === 'shows'
+        ? matchedShows
+        : activeSearchFilter === 'movies'
+          ? matchedMovies
+          : [];
+  const visibleHits = activeSearchFilter === 'all' || activeSearchFilter === 'hits' ? found.hits : [];
+
+  const handleSearchSubmit = () => {
+    const trimmed = query.trim();
+    if (trimmed.length >= 2) recentSearches.add(trimmed);
+    if (watching && trimmed) {
+      closeLibrary();
+      return;
+    }
+    if (!searching || resultCount === 0) return;
+    if (visibleTitles.length > 0 && (visibleVods.length === 0 || visibleTitles[0].type !== 'library')) {
+      showTitle(visibleTitles[0]);
+    } else if (visibleVods.length > 0) {
+      openLibrary(visibleVods[0], { autoStart: false });
+    } else if (visibleHits.length > 0 && !visibleHits[0].href) {
+      const hit = visibleHits[0];
+      if (hit.kind === 'episode') playPath(hit.item, hit.path);
+      else openLibrary(hit.item, { file: hit.path, time: hit.time, autoStart: hit.kind !== 'file' });
+    }
+  };
+
   const results = (
     <>
       <p role="status" className="fridge-results">
@@ -778,31 +1061,50 @@ export default function FridgeLibrary() {
           ? `${resultCount.toLocaleString()} ${resultCount === 1 ? 'result' : 'results'} for “${deferredQuery.trim()}”`
           : stillReading ? 'Searching your library…' : `Nothing matches “${deferredQuery.trim()}”`}
       </p>
-      {arrange(vodItems).length > 0 && (
-        <div className="fridge-group">
-          <h3>Stream in Fridge</h3>
-          {vodShelf(arrange(vodItems))}
+      {resultCount > 0 && searchCategories.length >= 2 && (
+        <div className="fridge-chips fridge-search-filters" role="group" aria-label="Filter search results">
+          {[{ id: 'all', label: 'All' }, ...searchCategories].map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              className="fridge-chip"
+              aria-pressed={activeSearchFilter === id}
+              onClick={() => setSearchFilter(id)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       )}
-      {found.titles.length > 0 && (
+      {visibleVods.length > 0 && (
+        <div className="fridge-group">
+          <h3>Stream in Fridge</h3>
+          {vodShelf(visibleVods)}
+        </div>
+      )}
+      {visibleTitles.length > 0 && (
         <div className="fridge-group">
           <h3>Movies and shows</h3>
-          <ul className="fridge-wall">{posterCards(found.titles, 'found/')}</ul>
+          <ul className="fridge-wall">{posterCards(visibleTitles, 'found/', words)}</ul>
         </div>
       )}
       <SearchHits
         key={words.join(' ')}
-        hits={found.hits}
-        onOpen={(hit) => (hit.kind === 'episode'
-          ? playPath(hit.item, hit.path)
-          : openLibrary(hit.item, { file: hit.path, time: hit.time, autoStart: hit.kind !== 'file' }))}
+        hits={visibleHits}
+        highlightWords={words}
+        onOpen={(hit) => {
+          if (query.trim().length >= 2) recentSearches.add(query.trim());
+          if (hit.kind === 'episode') playPath(hit.item, hit.path);
+          else openLibrary(hit.item, { file: hit.path, time: hit.time, autoStart: hit.kind !== 'file' });
+        }}
       />
-      {compactRows('From your apps', arrange(appItems))}
-      {compactRows('Sites and games', arrange(otherItems))}
+      {activeSearchFilter === 'all' && compactRows('From your apps', matchedApps)}
+      {activeSearchFilter === 'all' && compactRows('Sites and games', matchedOther)}
     </>
   );
 
   const content = searching ? results : { home, movies: browse, shows: browse, live, files }[view];
+  const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
     <div className="fridge-page fridge-vod-surface" ref={pageRef}>
@@ -832,9 +1134,16 @@ export default function FridgeLibrary() {
                   setQuery(value);
                 }}
                 onFocus={() => setSearchReady(true)}
-                onSubmit={() => {
-                  if (watching && query.trim()) closeLibrary();
+                onSubmit={handleSearchSubmit}
+                recent={recentSearches.recent}
+                onPickRecent={(term) => {
+                  setSearchReady(true);
+                  setQuery(term);
+                  recentSearches.add(term);
+                  if (watching) closeLibrary();
                 }}
+                onRemoveRecent={recentSearches.remove}
+                onClearRecent={recentSearches.clear}
               />
               {cache && (
                 <a
@@ -849,14 +1158,30 @@ export default function FridgeLibrary() {
                   {cacheMeter(cache)}
                 </a>
               )}
+              <Button
+                type="button"
+                variant="ghost"
+                className="fridge-pill fridge-pill--ghost fridge-pill--icon fridge-theme-toggle"
+                aria-label={THEME_NEXT_LABEL[theme]}
+                title={THEME_TITLE[theme]}
+                onClick={cycleTheme}
+              >
+                <ThemeIcon aria-hidden="true" />
+              </Button>
             </>
           )}
         </SiteHeader>
       </div>
-      <main id="fridge-main" className="fridge-shell">
+      <main id="fridge-main" ref={mainRef} tabIndex={-1} className="fridge-shell">
         {status === 'signed-in' && <h1 className="cc-fridge-visually-hidden">Your fridge</h1>}
         {status === 'signed-in' && probeIds.map((id) => (
-          <LibraryProbe key={id} libraryId={id} ticket={ticket} onMeta={rememberMeta} />
+          <LibraryProbe
+            key={id}
+            libraryId={id}
+            ticket={ticket}
+            onMeta={rememberMeta}
+            priority={priorityProbeSet.has(id)}
+          />
         ))}
         {status === 'signed-in' && catalogItems.map((item) => (
           <CatalogLoader
@@ -889,22 +1214,29 @@ export default function FridgeLibrary() {
             )}
 
             {watching && (
-              <VodTheater
-                key={`${chosen.library_id}:${openCount}`}
-                item={chosen}
-                catalog={catalogs[chosen.library_id]?.entries || null}
-                details={detailsOf(chosen)}
-                describe={(path, manifest) => describe(chosen, path, manifest)}
-                ticket={ticket}
-                cacheItems={cacheItems}
-                onReloadCache={loadCache}
-                initialFile={initialFile}
-                initialTime={initialTime}
-                initialAutoStart={initialAutoStart}
-                onSelectFile={handleSelectFile}
-                onShare={() => setSharingItem(chosen)}
-                onClose={() => closeLibrary(chosen.library_id)}
-              />
+              <Suspense fallback={<div className="fridge-stage fridge-stage--pending" aria-hidden="true" />}>
+                <VodTheater
+                  key={`${chosen.library_id}:${openCount}`}
+                  item={chosen}
+                  catalog={catalogs[chosen.library_id]?.entries || null}
+                  details={detailsOf(chosen)}
+                  initialMeta={vodMeta[chosen.library_id] || null}
+                  describe={(path, manifest) => describe(chosen, path, manifest)}
+                  ticket={ticket}
+                  cacheItems={cacheItems}
+                  onReloadCache={loadCache}
+                  initialFile={initialFile}
+                  initialTime={initialTime}
+                  initialAutoStart={initialAutoStart}
+                  inWatchlist={watchlist.set.has(watchlistKeyForLibrary(chosen.library_id))}
+                  onToggleWatchlist={() => handleToggleWatchlistLibrary(chosen)}
+                  history={history}
+                  onHistoryChange={refreshHistory}
+                  onSelectFile={handleSelectFile}
+                  onShare={() => setSharingItem(chosen)}
+                  onClose={() => closeLibrary(chosen.library_id)}
+                />
+              </Suspense>
             )}
 
             <section
@@ -913,20 +1245,19 @@ export default function FridgeLibrary() {
             >
               <h2 id="fridge-library-heading" className="cc-fridge-visually-hidden">Library</h2>
 
-              {showSpotlight && hero?.pending && <Skeleton className="fridge-hero fridge-hero--pending" />}
-              {showSpotlight && hero?.item && (
+              {showSpotlight && heroState.pending && <Skeleton className="fridge-hero fridge-hero--pending" />}
+              {showSpotlight && !heroState.pending && heroState.slides.length > 0 && (
                 <HeroSpotlight
-                  item={hero.item}
-                  path={hero.path}
-                  resume={hero.resume}
-                  meta={vodMeta[hero.item.library_id]}
-                  view={describe(hero.item, hero.path)}
+                  slides={heroState.slides}
+                  vodMeta={vodMeta}
+                  describe={describe}
                   artwork={artwork}
                   cacheItems={cacheItems}
-                  onPlay={() => (hero.resume
-                    ? playResume(hero.item, hero.resume)
-                    : openLibrary(hero.item, { file: hero.path, autoStart: true }))}
-                  onDetails={() => openLibrary(hero.item, { file: hero.path })}
+                  watchlistSet={watchlist.set}
+                  onPlaySlide={handlePlayHeroSlide}
+                  onDetailsSlide={handleDetailsHeroSlide}
+                  onToggleWatchlist={handleToggleWatchlistKey}
+                  onDismissResume={handleDismissResume}
                 />
               )}
 
@@ -951,21 +1282,36 @@ export default function FridgeLibrary() {
             </section>
 
             {openTitle && !watching && openTitle.type !== 'library' && (
-              <TitleDialog
-                key={openTitle.slug}
-                title={openTitle}
-                artwork={artwork}
-                onPlay={(item, entry) => playPath(item, entry.member.path)}
-                onClose={hideTitle}
-              />
+              <Suspense fallback={null}>
+                <TitleDialog
+                  key={openTitle.slug}
+                  title={openTitle}
+                  artwork={artwork}
+                  allTitles={allDialogTitles}
+                  history={history}
+                  inWatchlist={watchlist.set.has(watchlistKeyForTitle(openTitle))}
+                  onToggleWatchlist={handleToggleWatchlistTitle}
+                  onToggleWatched={handleToggleWatched}
+                  onResetProgress={handleResetProgress}
+                  onSelectTitle={showTitle}
+                  isSurprise={Boolean(surprisePool)}
+                  onRollSurprise={handleRollSurprise}
+                  onPlay={(item, entry) => playPath(item, entry.member.path)}
+                  onClose={hideTitle}
+                />
+              </Suspense>
             )}
 
-            <FridgeShares
-              item={sharingItem}
-              title={sharingItem ? displayTitle(sharingItem, vodMeta[sharingItem.library_id]?.manifest || detailsOf(sharingItem)) : ''}
-              open={Boolean(sharingItem)}
-              onOpenChange={(nextOpen) => { if (!nextOpen) setSharingItem(null); }}
-            />
+            {sharingItem && (
+              <Suspense fallback={null}>
+                <FridgeShares
+                  item={sharingItem}
+                  title={displayTitle(sharingItem, vodMeta[sharingItem.library_id]?.manifest || detailsOf(sharingItem))}
+                  open
+                  onOpenChange={(nextOpen) => { if (!nextOpen) setSharingItem(null); }}
+                />
+              </Suspense>
+            )}
 
             {showStorage && !searching && (
               <div id="fridge-storage" className="fridge-storage">
@@ -977,7 +1323,9 @@ export default function FridgeLibrary() {
                   labels={labels}
                   artworkId={artworkId}
                 />
-                <FridgeMetrics />
+                <Suspense fallback={null}>
+                  <FridgeMetrics />
+                </Suspense>
               </div>
             )}
           </>

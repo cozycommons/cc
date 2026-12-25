@@ -12,7 +12,15 @@ export function memberStateLabel(member) {
   return label;
 }
 
-export default function LibraryFiles({ item, members, videoCount, currentPath, onOpenMember, next, onLoadMore }) {
+const LibraryFiles = React.memo(function LibraryFiles({
+  item,
+  members,
+  videoCount,
+  currentPath,
+  onOpenMember,
+  next,
+  onLoadMore,
+}) {
   const caption = item.kind === 'media' && videoCount > 1
     ? `${videoCount} videos · ${item.member_count} files`
     : `${item.member_count} ${item.member_count === 1 ? 'file' : 'files'}`;
@@ -58,4 +66,6 @@ export default function LibraryFiles({ item, members, videoCount, currentPath, o
       )}
     </div>
   );
-}
+});
+
+export default LibraryFiles;

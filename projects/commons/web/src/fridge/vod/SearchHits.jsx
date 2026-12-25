@@ -2,13 +2,20 @@ import React, { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ArrowUpRight, File, ListVideo, Play } from 'lucide-react';
 import { formatTime } from '../fridgeContent.js';
+import { HighlightText } from './vodSearchHistory.js';
 
 const PAGE = 12;
 const ICONS = { chapter: ListVideo, video: Play, episode: Play, file: File };
 
-export default function SearchHits({ title = 'Chapters, episodes and files', hits, onOpen }) {
+const SearchHits = React.memo(function SearchHits({
+  title = 'Chapters, episodes and files',
+  hits,
+  onOpen,
+  highlightWords = null,
+}) {
   const [limit, setLimit] = useState(PAGE);
   if (hits.length === 0) return null;
+  const shouldHighlight = Boolean(highlightWords?.length > 0);
   return (
     <div className="fridge-group">
       <h3>{title}</h3>
@@ -19,8 +26,12 @@ export default function SearchHits({ title = 'Chapters, episodes and files', hit
             <>
               <span className="fridge-row__icon"><Icon aria-hidden="true" /></span>
               <span className="fridge-row__text">
-                <span className="fridge-row__title">{hit.title}</span>
-                <span className="fridge-row__sub">{hit.detail}</span>
+                <span className="fridge-row__title">
+                  {shouldHighlight ? <HighlightText text={hit.title} words={highlightWords} /> : hit.title}
+                </span>
+                <span className="fridge-row__sub">
+                  {shouldHighlight ? <HighlightText text={hit.detail} words={highlightWords} /> : hit.detail}
+                </span>
               </span>
               {hit.kind === 'chapter' && <span className="fridge-chapter__time">{formatTime(hit.time)}</span>}
             </>
@@ -46,4 +57,6 @@ export default function SearchHits({ title = 'Chapters, episodes and files', hit
       )}
     </div>
   );
-}
+});
+
+export default SearchHits;

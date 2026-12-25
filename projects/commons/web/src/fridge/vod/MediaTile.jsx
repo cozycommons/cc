@@ -1,10 +1,10 @@
 import React from 'react';
-import { Play } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 import { formatTime } from '../fridgeContent.js';
 import { useCapturedPoster } from './vodPosters.js';
 import WideArt from './WideArt.jsx';
 
-export default function MediaTile({ libraryId, path, view, artwork, badge, resume, onPlay, buttonRef }) {
+const MediaTile = React.memo(function MediaTile({ libraryId, path, view, artwork, badge, resume, onPlay, onDismiss, buttonRef }) {
   const captured = useCapturedPoster(libraryId, path);
   const progress = resume && !resume.done && resume.d > 0 ? Math.min(100, (resume.t / resume.d) * 100) : 0;
   return (
@@ -25,6 +25,17 @@ export default function MediaTile({ libraryId, path, view, artwork, badge, resum
           </span>
         )}
       </div>
+      {onDismiss && (
+        <button
+          type="button"
+          className="fridge-tile__dismiss"
+          aria-label={`Remove ${view.title} from Continue Watching`}
+          title="Remove from Continue Watching"
+          onClick={onDismiss}
+        >
+          <X aria-hidden="true" />
+        </button>
+      )}
       <div className="fridge-card__row">
         <button
           ref={buttonRef}
@@ -42,4 +53,6 @@ export default function MediaTile({ libraryId, path, view, artwork, badge, resum
       </div>
     </li>
   );
-}
+});
+
+export default MediaTile;

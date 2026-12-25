@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Play, Share2 } from 'lucide-react';
+import { Bookmark, Play, Share2 } from 'lucide-react';
 import { formatBytes, formatTime } from '../fridgeContent.js';
 import { formatRuntime, presentLibrary } from './present.js';
 import { useVodMeta } from './useVodMeta.js';
@@ -12,10 +12,25 @@ import WideArt from './WideArt.jsx';
 
 const KINDS = { media: 'Media', site: 'Site', game: 'Game' };
 
-export default function VodCard({ item, knownMeta, details, artwork, isSelected, ticket, cacheItems, onToggle, onShare, onMeta, buttonRef }) {
+const VodCard = React.memo(function VodCard({
+  item,
+  knownMeta,
+  details,
+  artwork,
+  isSelected,
+  ticket,
+  cacheItems,
+  inWatchlist = false,
+  onToggleWatchlist,
+  onToggle,
+  onShare,
+  onMeta,
+  buttonRef,
+}) {
   const cardRef = useRef(null);
-  const ownMeta = useVodMeta(item.library_id, true, ticket, cardRef);
-  const meta = ownMeta.loading && knownMeta ? knownMeta : ownMeta;
+  const needsMeta = !knownMeta || Boolean(knownMeta.loading);
+  const ownMeta = useVodMeta(item.library_id, needsMeta, ticket, cardRef);
+  const meta = !needsMeta ? knownMeta : (ownMeta.loading && knownMeta ? knownMeta : ownMeta);
   const { manifest } = meta;
   const view = presentLibrary({ item, meta, details, artwork });
   const { title } = view;
@@ -26,8 +41,8 @@ export default function VodCard({ item, knownMeta, details, artwork, isSelected,
   const wide = view.wide || (view.portrait ? '' : captured);
 
   useEffect(() => {
-    if (!meta.loading) onMeta?.(item.library_id, meta);
-  }, [item.library_id, meta, onMeta]);
+    if (needsMeta && !ownMeta.loading) onMeta?.(item.library_id, ownMeta);
+  }, [needsMeta, item.library_id, ownMeta, onMeta]);
 
   const runtime = manifest?.duration_s || resume?.d;
   const chapters = chapterCount(manifest);
@@ -74,6 +89,19 @@ export default function VodCard({ item, knownMeta, details, artwork, isSelected,
             <span className="fridge-state" data-tone={badge.tone}>{badge.label}</span>
           </span>
         </button>
+        {onToggleWatchlist && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="fridge-pill fridge-pill--ghost fridge-pill--icon fridge-card__save"
+            aria-pressed={Boolean(inWatchlist)}
+            aria-label={inWatchlist ? `Remove ${title} from My List` : `Add ${title} to My List`}
+            title={inWatchlist ? 'Remove from My List' : 'Add to My List'}
+            onClick={() => onToggleWatchlist(item)}
+          >
+            <Bookmark aria-hidden="true" fill={inWatchlist ? 'currentColor' : 'none'} />
+          </Button>
+        )}
         {!item.shared && (
           <Button
             type="button"
@@ -89,4 +117,6 @@ export default function VodCard({ item, knownMeta, details, artwork, isSelected,
       </div>
     </li>
   );
-}
+});
+
+export default VodCard;

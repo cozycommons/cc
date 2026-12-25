@@ -7,12 +7,22 @@ const FLAT = 3.5;
 const DARK_LUMA = 10;
 const DARK_CONTRAST = 8;
 
+let sampleContext = null;
+
+function getSampleContext() {
+  if (sampleContext) return sampleContext;
+  const canvas = document.createElement('canvas');
+  canvas.width = SAMPLE_WIDTH;
+  canvas.height = SAMPLE_HEIGHT;
+  sampleContext = canvas.getContext('2d', { willReadFrequently: true });
+  return sampleContext;
+}
+
 function isBlank(image) {
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = SAMPLE_WIDTH;
-    canvas.height = SAMPLE_HEIGHT;
-    const context = canvas.getContext('2d');
+    const context = getSampleContext();
+    if (!context) return false;
+    context.clearRect(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT);
     context.drawImage(image, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT);
     const { data } = context.getImageData(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT);
     let sum = 0;
@@ -30,7 +40,7 @@ function isBlank(image) {
   }
 }
 
-export default function DriveThumb({ src, ids = [], width, className, fallback = null }) {
+export default function DriveThumb({ src, ids = [], width, className, fallback = null, eager = false, fetchPriority }) {
   const idList = ids.join(' ');
   const key = `${src || ''} ${idList}`;
   const sources = useMemo(() => [
@@ -49,8 +59,9 @@ export default function DriveThumb({ src, ids = [], width, className, fallback =
       src={source.url}
       alt=""
       className={className}
-      loading="lazy"
+      loading={eager ? 'eager' : 'lazy'}
       decoding="async"
+      fetchPriority={fetchPriority}
       {...(source.drive ? { crossOrigin: 'anonymous', referrerPolicy: 'no-referrer' } : {})}
       onError={advance}
       onLoad={(event) => { if (source.drive && isBlank(event.currentTarget)) advance(); }}

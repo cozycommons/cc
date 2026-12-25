@@ -165,6 +165,8 @@ function searchable(title, extra = []) {
   const { genres = [] } = title;
   return {
     ...title,
+    normTitle: normalizeText(title.title),
+    normAltTitle: normalizeText(title.altTitle),
     text: normalizeText([
       title.title, title.altTitle, title.year, ...genres, ...genres.map((genre) => GENRE_WORDS[genre]),
       title.type === 'movie' ? 'movie film' : 'tv show series', ...extra,
@@ -355,11 +357,21 @@ export function seasonName(label) {
 }
 
 const LOOSE_EPISODE_RE = /^(.*?)\s*\bEP\.?\s?0*(\d{1,4})$/i;
+const episodeRowsCache = new WeakMap();
 
 export function episodeRows(series, shownAs = series.name) {
+  let byShownAs = episodeRowsCache.get(series);
+  if (!byShownAs) {
+    byShownAs = new Map();
+    episodeRowsCache.set(series, byShownAs);
+  }
+  const cached = byShownAs.get(shownAs);
+  if (cached) return cached;
+
   const show = normalizeText(series.name.replace(/\s*\([^)]*\)/g, '')).trim();
+  const sameName = shownAs === series.name;
   const rows = describeEpisodes(series).map((found) => {
-    const row = { ...found, title: withoutPrefix(found.title, shownAs, true) };
+    const row = sameName ? { ...found } : { ...found, title: withoutPrefix(found.title, shownAs, true) };
     if (row.number !== null) return row;
     const [, lead, number] = LOOSE_EPISODE_RE.exec(row.title) || [];
     if (!number) return row;
@@ -380,12 +392,14 @@ export function episodeRows(series, shownAs = series.name) {
       title: normalizeText(row.title) === show ? `Episode ${number}` : row.title,
     });
   }
-  return {
+  const result = {
     rows,
     seasons: series.seasons
       .map(({ name, label }) => ({ name, label: seasonName(label), count: rows.filter((row) => row.season === name).length }))
       .filter((season) => season.count > 0),
   };
+  byShownAs.set(shownAs, result);
+  return result;
 }
 
 const has = (...genres) => (title) => genres.some((genre) => title.genres.includes(genre));
@@ -401,11 +415,23 @@ export const GENRE_FILTERS = [
   { id: 'doraemon', label: 'Doraemon', test: (title) => /doraemon|哆啦a[夢梦]/.test(title.text) },
 ];
 
-export const TITLE_SORTS = { featured: 'Featured', newest: 'Newest', title: 'A–Z' };
+export const TITLE_SORTS = {
+  featured: 'Featured',
+  newest: 'Newest',
+  oldest: 'Oldest',
+  title: 'A–Z',
+  episodes: 'Most episodes',
+};
 
 export function sortTitles(titles, sort) {
   if (sort === 'newest') return [...titles].sort((a, b) => (b.year || 0) - (a.year || 0));
+  if (sort === 'oldest') {
+    return [...titles].sort((a, b) => (a.year || Infinity) - (b.year || Infinity) || compareNatural(a.title, b.title));
+  }
   if (sort === 'title') return [...titles].sort((a, b) => compareNatural(a.title, b.title));
+  if (sort === 'episodes') {
+    return [...titles].sort((a, b) => (b.episodeCount || 0) - (a.episodeCount || 0) || compareNatural(a.title, b.title));
+  }
   return titles;
 }
 
@@ -414,11 +440,12 @@ export function searchTitles(titles, words) {
   const phrase = words.join(' ');
   const joined = words.join('');
   const rank = (title) => {
-    const own = normalizeText(title.title);
+    const own = title.normTitle ?? normalizeText(title.title);
     if (own === phrase) return 0;
     if (own.startsWith(phrase)) return 1;
     if (words.every((word) => own.includes(word))) return 2;
-    return normalizeText(title.altTitle).includes(phrase) ? 3 : 4;
+    const alt = title.normAltTitle ?? normalizeText(title.altTitle);
+    return alt.includes(phrase) ? 3 : 4;
   };
   return titles
     .filter((title) => words.every((word) => title.text.includes(word)) || title.compact.includes(joined))
@@ -428,17 +455,25 @@ export function searchTitles(titles, words) {
 }
 
 export function episodeIndex(shows) {
-  return shows.filter((show) => show.series).flatMap((show) => episodeRows(show.series, show.title).rows.map((row) => ({
-    key: row.entry.id,
-    kind: 'episode',
-    item: show.item,
-    entry: row.entry,
-    path: row.entry.member?.path || null,
-    time: null,
-    href: row.entry.member ? null : driveUrl(row.entry.id),
-    title: row.title,
-    detail: [show.title, row.code || row.detail].filter(Boolean).join(' · '),
-    own: normalizeText(row.title),
-    context: ` ${normalizeText(`${show.title} ${show.series.name} ${row.code} ${row.detail}`).replace(/[^\p{L}\p{N}]+/gu, ' ')}`,
-  })));
+  return shows.filter((show) => show.series).flatMap((show) => {
+    const showContext = normalizeText(`${show.title} ${show.series.name}`).replace(/[^\p{L}\p{N}]+/gu, ' ');
+    return episodeRows(show.series, show.title).rows.map((row) => {
+      const rowMeta = row.code || row.detail
+        ? ` ${normalizeText(`${row.code} ${row.detail}`).replace(/[^\p{L}\p{N}]+/gu, ' ')}`
+        : '';
+      return {
+        key: row.entry.id,
+        kind: 'episode',
+        item: show.item,
+        entry: row.entry,
+        path: row.entry.member?.path || null,
+        time: null,
+        href: row.entry.member ? null : driveUrl(row.entry.id),
+        title: row.title,
+        detail: [show.title, row.code || row.detail].filter(Boolean).join(' · '),
+        own: normalizeText(row.title),
+        context: ` ${showContext}${rowMeta}`,
+      };
+    });
+  });
 }

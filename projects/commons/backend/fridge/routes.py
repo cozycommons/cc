@@ -62,9 +62,14 @@ READ_BLOCK = 1 << 20
 WHOLE_REPLY_BYTES = 16 << 20
 HOT_CONTENT_CACHE_TTL_S = 15.0
 HOT_CONTENT_CACHE_MAX = 512
+HOT_SIDECAR_CACHE_TTL_S = 15.0
+HOT_SIDECAR_CACHE_MAX = 64
 UPLOAD_HASH_CACHE_MAX = 128
 CONTENT_HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
                    'Referrer-Policy': 'no-referrer'}
+SIDECAR_HEADERS = {'Cache-Control': 'private, no-cache', 'Vary': 'Authorization, Accept-Encoding',
+                   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}
+IMAGE_CONTENT_CACHE_CONTROL = 'private, max-age=3600'
 REFUSALS = {'not_found': 404, 'too_large': 413, 'cache_full': 507, 'pin_limit': 507, 'unavailable': 503,
             'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410}
 
@@ -592,12 +597,25 @@ def cache_config(request: Request) -> CacheConfig:
 _last_sweep = [float('-inf')]
 _hot_cache_lock = threading.Lock()
 _hot_content_cache: dict[tuple[int, str, str, str], tuple[float, dict, dict, str]] = {}
+_hot_sidecar_cache: dict[tuple[int, str, str, str], tuple[float, str, str]] = {}
 _upload_hash_lock = threading.Lock()
 _upload_hashes: dict[tuple[str, str], tuple[int, object]] = {}
 
 
 def _fridge_scope_key(fridge: Store) -> int:
     return id(getattr(fridge, 'client', fridge))
+
+
+def _etag_matches(request: Request, etag: str) -> bool:
+    header = request.headers.get('if-none-match', '')
+    if not header:
+        return False
+    target = etag.removeprefix('W/')
+    return any(
+        tag == '*' or tag.removeprefix('W/') == target
+        for tag in (part.strip() for part in header.split(','))
+        if tag
+    )
 
 
 def _hot_cache_get(fridge: Store, viewer_user_id: str, library_id: str,
@@ -632,6 +650,38 @@ def _hot_cache_put(fridge: Store, viewer_user_id: str, library_id: str,
         _hot_content_cache[key] = (expires_at, entry, member, item_id)
 
 
+def _hot_sidecar_get(fridge: Store, library_id: str, member_path: str,
+                     item_id: str, expected_sha256: str) -> str | None:
+    key = (_fridge_scope_key(fridge), library_id, member_path, item_id)
+    moment = time.monotonic()
+    with _hot_cache_lock:
+        hit = _hot_sidecar_cache.get(key)
+        if hit is None:
+            return None
+        expires_at, sha256, text = hit
+        if expires_at <= moment or sha256 != expected_sha256:
+            _hot_sidecar_cache.pop(key, None)
+            return None
+        return text
+
+
+def _hot_sidecar_put(fridge: Store, library_id: str, member_path: str,
+                     item_id: str, entry: dict, sha256: str, text: str) -> None:
+    if entry.get('shared'):
+        return
+    key = (_fridge_scope_key(fridge), library_id, member_path, item_id)
+    expires_at = time.monotonic() + HOT_SIDECAR_CACHE_TTL_S
+    with _hot_cache_lock:
+        if len(_hot_sidecar_cache) >= HOT_SIDECAR_CACHE_MAX and key not in _hot_sidecar_cache:
+            moment = time.monotonic()
+            stale = [k for k, v in _hot_sidecar_cache.items() if v[0] <= moment]
+            for k in stale:
+                _hot_sidecar_cache.pop(k, None)
+            if len(_hot_sidecar_cache) >= HOT_SIDECAR_CACHE_MAX:
+                _hot_sidecar_cache.pop(next(iter(_hot_sidecar_cache)), None)
+        _hot_sidecar_cache[key] = (expires_at, sha256, text)
+
+
 def _hot_cache_drop_items(item_ids: list[str]) -> None:
     if not item_ids:
         return
@@ -639,12 +689,16 @@ def _hot_cache_drop_items(item_ids: list[str]) -> None:
     with _hot_cache_lock:
         for key in [k for k, v in _hot_content_cache.items() if v[3] in drop]:
             _hot_content_cache.pop(key, None)
+        for key in [k for k in _hot_sidecar_cache if k[3] in drop]:
+            _hot_sidecar_cache.pop(key, None)
 
 
 def _hot_cache_drop_library(library_id: str) -> None:
     with _hot_cache_lock:
         for key in [k for k in _hot_content_cache if k[2] == library_id]:
             _hot_content_cache.pop(key, None)
+        for key in [k for k in _hot_sidecar_cache if k[1] == library_id]:
+            _hot_sidecar_cache.pop(key, None)
 
 
 def _checkout_upload_hasher(item_id: str, task_id: str, start: int):
@@ -928,11 +982,43 @@ def library_sidecar(
         raise FridgeError(404, 'not_found')
     if member['size'] > size_limit:
         raise FridgeError(413, 'too_large')
+    etag = f'"{member["sha256"]}"'
+    sidecar_headers = {**SIDECAR_HEADERS, 'ETag': etag}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=sidecar_headers)
     config = cache_config(request)
-    maybe_sweep(fridge, config)
     library_owner_id = entry.get('owner_user_id') or str(user.id)
     app_name = entry.get('app') or app_slug or 'direct'
+    item_id = cache.item_id(str(library_id), clean_path)
+    disk_path = config.item_path(item_id)
+    if not entry.get('shared'):
+        cached_text = _hot_sidecar_get(fridge, str(library_id), clean_path, item_id, member['sha256'])
+        if cached_text is not None:
+            still_present = member['size'] == 0
+            if not still_present:
+                try:
+                    still_present = disk_path.stat().st_size == member['size']
+                except OSError:
+                    still_present = False
+            if still_present:
+                record_usage(
+                    fridge,
+                    library_owner_id,
+                    app_name,
+                    'fridge_content',
+                    entry['label'],
+                    hot_hits=1,
+                    **({'bytes_served': member['size']} if member['size'] else {}),
+                )
+                return JSONResponse({'path': clean_path, 'text': cached_text}, headers=sidecar_headers)
+            _hot_cache_drop_items([item_id])
+    maybe_sweep(fridge, config)
     usage_counts: dict[str, int] = {}
+
+    def flush_usage() -> None:
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+
     opened_items = open_members(
         fridge,
         config,
@@ -944,23 +1030,30 @@ def library_sidecar(
         library_label=entry['label'],
         defer_metrics=usage_counts,
     )
-    item_id = cache.item_id(str(library_id), clean_path)
-    disk_path = config.item_path(item_id)
     is_hot = bool(opened_items and opened_items[0].get('state') == 'hot')
     if member['size'] == 0:
         raw = b''
-    elif not is_hot or not disk_path.is_file():
-        if usage_counts:
-            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+    elif not is_hot:
+        flush_usage()
         raise thawing()
     else:
-        raw = disk_path.read_bytes()
+        try:
+            if disk_path.stat().st_size > size_limit:
+                flush_usage()
+                raise FridgeError(413, 'too_large')
+            raw = disk_path.read_bytes()
+        except FileNotFoundError:
+            flush_usage()
+            raise thawing() from None
         if len(raw) > size_limit:
+            flush_usage()
             raise FridgeError(413, 'too_large')
     try:
         text = raw.decode('utf-8')
     except UnicodeDecodeError:
+        flush_usage()
         raise FridgeError(422, 'invalid_request') from None
+    _hot_sidecar_put(fridge, str(library_id), clean_path, item_id, entry, member['sha256'], text)
     if usage_counts or raw:
         record_usage(
             fridge,
@@ -971,7 +1064,7 @@ def library_sidecar(
             **usage_counts,
             **({'bytes_served': len(raw)} if raw else {}),
         )
-    return JSONResponse({'path': clean_path, 'text': text}, headers=CONTENT_HEADERS)
+    return JSONResponse({'path': clean_path, 'text': text}, headers=sidecar_headers)
 
 
 @router.get('/library/{library_id}/grants')
@@ -1338,6 +1431,34 @@ def ticket_cors_headers(allowed_origin: str | None) -> dict[str, str]:
     }
 
 
+def _content_reply_headers(
+    entry: dict,
+    member: dict,
+    member_path: str,
+    config: CacheConfig,
+    cors: dict[str, str],
+    *,
+    force_download: bool,
+    is_partial: bool,
+) -> dict[str, str]:
+    headers = {
+        **CONTENT_HEADERS,
+        **cors,
+        'ETag': f'"{member["sha256"]}"',
+        'Accept-Ranges': 'bytes',
+        **cache.disposition_headers(
+            member['content_type'],
+            member_path,
+            config.content_origin is not None,
+            download=force_download,
+        ),
+    }
+    bare_type = member['content_type'].split(';', 1)[0].strip().lower()
+    if not is_partial and not entry.get('shared') and not force_download and bare_type.startswith('image/'):
+        headers['Cache-Control'] = IMAGE_CONTENT_CACHE_CONTROL
+    return headers
+
+
 def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Response:
     config = cache_config(request)
     if config.ticket_secret is None:
@@ -1350,6 +1471,8 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     if expires_at <= time.time():
         raise FridgeError(410, 'expired', headers=cors)
 
+    range_header = request.headers.get('range')
+    force_download = request.query_params.get('download') == '1'
     cached_hit = _hot_cache_get(fridge, viewer_user_id, library_id, member_path)
     usage_counts: dict[str, int] = {}
     row: dict | None = None
@@ -1378,6 +1501,12 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
         member = fridge.member(library_id, member_path)
         if not member:
             raise FridgeError(404, 'not_found', headers=cors)
+        etag = f'"{member["sha256"]}"'
+        if not range_header and _etag_matches(request, etag):
+            headers = _content_reply_headers(
+                entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
+            )
+            return Response(status_code=304, headers=headers)
         maybe_sweep(fridge, config)
         app_name = entry.get('app') or 'direct'
         try:
@@ -1401,17 +1530,26 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
                 row = {'item_id': item_id, 'state': 'hot', 'size': member['size'], 'bytes_ready': member['size']}
                 _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
 
+    etag = f'"{member["sha256"]}"'
+    if not range_header and _etag_matches(request, etag):
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+        headers = _content_reply_headers(
+            entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
+        )
+        return Response(status_code=304, headers=headers)
+
     size = member['size']
-    force_download = request.query_params.get('download') == '1'
-    headers = {**CONTENT_HEADERS, **cors, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
-               **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None,
-                                           download=force_download)}
-    wanted = cache.byte_range(request.headers.get('range'), size)
+    wanted = cache.byte_range(range_header, size)
     if wanted is False:
         if usage_counts:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         raise FridgeError(416, 'invalid_request', headers={**cors, 'Content-Range': f'bytes */{size}'})
+    headers = _content_reply_headers(
+        entry, member, member_path, config, cors, force_download=force_download, is_partial=bool(wanted),
+    )
     if size == 0:
+        headers['Content-Length'] = '0'
         if usage_counts:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         return Response(b'', status_code=200, headers=headers)
@@ -1430,6 +1568,11 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     headers['Content-Length'] = str(served_bytes)
     if wanted:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
+
+    if request.method == 'HEAD':
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+        return Response(b'', status_code=206 if wanted else 200, headers=headers)
 
     def finish_usage(actual_sent: int) -> None:
         counters = {**usage_counts}
@@ -1463,7 +1606,7 @@ def content_options(ticket: str, member_path: str, request: Request):
     return Response(status_code=204, headers=headers)
 
 
-@router.get('/c/{ticket}/{member_path:path}')
+@router.api_route('/c/{ticket}/{member_path:path}', methods=['GET', 'HEAD'])
 def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
     try:
         return content_response(ticket, member_path, request, fridge)

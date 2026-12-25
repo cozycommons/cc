@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
-export default function PosterRail({ title, count, variant = 'poster', onSeeAll, children }) {
+const PosterRail = React.memo(function PosterRail({ title, count, variant = 'poster', onSeeAll, children }) {
   const headingId = useId();
   const trackRef = useRef(null);
+  const rafRef = useRef(0);
   const [edges, setEdges] = useState({ start: true, end: true });
+  const childCount = React.Children.count(children);
 
   const measure = useCallback(() => {
     const track = trackRef.current;
@@ -14,15 +16,32 @@ export default function PosterRail({ title, count, variant = 'poster', onSeeAll,
     setEdges((current) => (current.start === start && current.end === end ? current : { start, end }));
   }, []);
 
+  const handleScroll = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = 0;
+      measure();
+    });
+  }, [measure]);
+
   useEffect(() => {
     measure();
+    if (typeof ResizeObserver !== 'function' || !trackRef.current) return undefined;
     const observer = new ResizeObserver(measure);
     observer.observe(trackRef.current);
     return () => observer.disconnect();
-  }, [measure, children]);
+  }, [measure, childCount]);
+
+  useEffect(() => () => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+  }, []);
 
   const page = (direction) => {
     const track = trackRef.current;
+    if (!track) return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     track.scrollBy({ left: direction * track.clientWidth * 0.82, behavior: reduced ? 'auto' : 'smooth' });
   };
@@ -39,7 +58,7 @@ export default function PosterRail({ title, count, variant = 'poster', onSeeAll,
         )}
       </div>
       <div className="fridge-lane__view" data-start={edges.start} data-end={edges.end}>
-        <ul ref={trackRef} className="fridge-lane__track" onScroll={measure}>{children}</ul>
+        <ul ref={trackRef} className="fridge-lane__track" onScroll={handleScroll}>{children}</ul>
         {!edges.start && (
           <button type="button" className="fridge-lane__step" data-side="left" tabIndex={-1} aria-hidden="true" onClick={() => page(-1)}>
             <ChevronLeft />
@@ -53,4 +72,6 @@ export default function PosterRail({ title, count, variant = 'poster', onSeeAll,
       </div>
     </section>
   );
-}
+});
+
+export default PosterRail;

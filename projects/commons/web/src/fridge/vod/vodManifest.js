@@ -5,11 +5,14 @@ export const MAX_TAGS = 12;
 export const MAX_TAG_LEN = 32;
 export const MAX_VIDEOS = 500;
 export const MAX_CHAPTERS = 500;
+export const MAX_SUBTITLES = 16;
 export const MAX_DURATION_S = 172800;
 
 const DUMMY_BASE = 'https://check.invalid/fridge/c/aaaaaaaa/';
+// oxlint-disable-next-line no-control-regex
 const STRIP_CHARS_RE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g;
 const RECORDED_AT_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/;
+const LANG_RE = /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/;
 const VTT_CUE_RE = /^(?:(\d{1,2}):)?(\d{2}):(\d{2})(?:\.(\d{1,3}))?\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})(?:\.(\d{1,3}))?/;
 
 function isPlainObject(value) {
@@ -78,6 +81,28 @@ export function validateChapters(raw, maxDuration = null) {
   return deduped;
 }
 
+export function validateSubtitles(raw, memberMap) {
+  if (!Array.isArray(raw) || !(memberMap instanceof Map)) return [];
+  const entries = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (entries.length >= MAX_SUBTITLES) break;
+    if (!isPlainObject(item)) continue;
+    const path = own(item, 'path');
+    if (!isSafeMemberPath(path) || !path.toLowerCase().endsWith('.vtt') || seen.has(path)) continue;
+    if (!memberMap.has(path)) continue;
+    seen.add(path);
+    const entry = { path };
+    const label = cleanText(own(item, 'label'), MAX_TEXT_LEN);
+    if (label) entry.label = label;
+    const rawLang = cleanText(own(item, 'lang'), 16);
+    if (rawLang && LANG_RE.test(rawLang)) entry.lang = rawLang.toLowerCase();
+    if (own(item, 'default') === true) entry.default = true;
+    entries.push(entry);
+  }
+  return entries;
+}
+
 function validPoster(value, memberMap) {
   if (!isSafeMemberPath(value)) return null;
   const member = memberMap.get(value);
@@ -136,11 +161,13 @@ export function parseVodManifest(text, members = []) {
       const entryTitle = cleanText(own(entry, 'title'), MAX_TEXT_LEN);
       const entryPoster = validPoster(own(entry, 'poster'), memberMap);
       const entryChapters = validateChapters(own(entry, 'chapters'), entryDuration ?? duration_s);
+      const entrySubtitles = validateSubtitles(own(entry, 'subtitles'), memberMap);
       const cleanEntry = { path };
       if (entryTitle) cleanEntry.title = entryTitle;
       if (entryDuration !== null) cleanEntry.duration_s = entryDuration;
       if (entryPoster) cleanEntry.poster = entryPoster;
       if (entryChapters.length > 0) cleanEntry.chapters = entryChapters;
+      if (entrySubtitles.length > 0) cleanEntry.subtitles = entrySubtitles;
       videos.push(cleanEntry);
     }
   }
@@ -148,8 +175,11 @@ export function parseVodManifest(text, members = []) {
   const chapters = videoMembers.length === 1
     ? validateChapters(own(parsed, 'chapters'), duration_s)
     : [];
+  const subtitles = videoMembers.length === 1
+    ? validateSubtitles(own(parsed, 'subtitles'), memberMap)
+    : [];
 
-  return {
+  const result = {
     version: 1,
     title,
     subtitle,
@@ -162,6 +192,8 @@ export function parseVodManifest(text, members = []) {
     chapters,
     videos,
   };
+  if (subtitles.length > 0) result.subtitles = subtitles;
+  return result;
 }
 
 export function parseVttChapters(text, maxDuration = null) {
@@ -276,7 +308,7 @@ export function hasNonVideoContent(members = [], manifest = null) {
     const kind = mediaKind(member.content_type);
     if (kind === 'video') continue;
     const p = member.path;
-    if (p === 'vod.json' || p === 'screening.json' || p.toLowerCase().endsWith('.vtt')) continue;
+    if (p === 'vod.json' || p === 'screening.json' || p === 'catalog.json' || p.toLowerCase().endsWith('.vtt')) continue;
     if (posters.has(p) || /^(?:poster|cover)\.(?:webp|jpg|jpeg|png)$/i.test(p)) continue;
     return true;
   }

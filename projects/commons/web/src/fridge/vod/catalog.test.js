@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import {
   GENRE_FILTERS,
+  TITLE_SORTS,
   buildCatalog,
   editionLabel,
   episodeIndex,
@@ -221,4 +222,22 @@ it('filters and sorts without touching the featured order', () => {
   expect(names(sortTitles(all, 'newest')).slice(0, 3)).toEqual(['Bluey', 'Cars', 'Bleach Kai']);
   expect(names(sortTitles(all, 'title'))).toEqual(['Bleach Kai', 'Bluey', 'Cars', 'Paddington 2014', 'Zoids']);
   expect(sortTitles(all, 'featured')).toBe(all);
+});
+
+it('supports oldest and most-episodes sorts and memoizes episodeRows per series', () => {
+  expect(TITLE_SORTS).toEqual({
+    featured: 'Featured',
+    newest: 'Newest',
+    oldest: 'Oldest',
+    title: 'A–Z',
+    episodes: 'Most episodes',
+  });
+  const { shows, movies } = build();
+  const all = [...shows, ...movies];
+  expect(names(sortTitles(all, 'oldest'))).toEqual(['Bleach Kai', 'Cars', 'Bluey', 'Paddington 2014', 'Zoids']);
+  expect(names(sortTitles(all, 'episodes')).slice(0, 3)).toEqual(['Bleach Kai', 'Bluey', 'Zoids']);
+
+  const blueySeries = shows[1].series;
+  expect(episodeRows(blueySeries)).toBe(episodeRows(blueySeries, blueySeries.name));
+  expect(episodeRows(blueySeries, 'Alt Name')).not.toBe(episodeRows(blueySeries));
 });

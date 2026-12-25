@@ -24,7 +24,7 @@ export default function PosterArt({ title, artwork }) {
   if (pending) return <Skeleton className="fridge-poster__pending" />;
   return (
     <div className="fridge-poster__plain" data-tint={tintOf(title.slug)} aria-hidden="true">
-      <DriveThumb ids={title.thumbIds.slice(0, 1)} width={160} />
+      <DriveThumb ids={title.thumbIds.slice(0, 1)} width={80} />
       <span className="fridge-poster__name" data-title={title.title} />
     </div>
   );

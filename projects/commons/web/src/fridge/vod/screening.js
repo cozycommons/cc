@@ -39,7 +39,7 @@ export function driveThumbUrl(id, width = 480) {
 export function catalogTitle(raw) {
   if (!VIDEO_NAME_RE.test(raw)) return raw;
   let title = videoTitle(raw);
-  if (/^\[/.test(title)) {
+  if (title.startsWith('[')) {
     title = raw.replace(/\.[^.]+$/, '').replace(/[[\]_]+/g, ' ').replace(/\b(?:tvb|dvdrip)\b/gi, '').replace(/\s+/g, ' ').trim() || title;
   }
   const clean = title
@@ -112,16 +112,27 @@ const groupPath = (group) => group.split(/\s*\/\s*/).map((part) => part.replace(
 
 const baseName = (name) => normalizeText(name.split(/\s+-\s+/)[0].replace(/\s*\([^)]*\)/g, '')).trim();
 
-export function withoutPrefix(text, name, needsSeparator) {
-  const base = baseName(name);
+function withoutPrefixBase(text, base, needsSeparator) {
   if (!base) return text;
-  for (let end = 1; end <= text.length; end += 1) {
-    if (normalizeText(text.slice(0, end)) !== base) continue;
+  const norm = normalizeText(text);
+  if (!norm.startsWith(base)) return text;
+  const stripAt = (end) => {
     const rest = text.slice(end);
     if (needsSeparator ? !/^\s*[-–:：·]/.test(rest) : /^[\p{L}\p{N}\p{M}]/u.test(rest)) return text;
     return rest.replace(/^[\s\-–:：·]+/, '') || text;
+  };
+  if (base.length <= text.length && normalizeText(text.slice(0, base.length)) === base) {
+    return stripAt(base.length);
+  }
+  for (let end = 1; end <= text.length; end += 1) {
+    if (normalizeText(text.slice(0, end)) !== base) continue;
+    return stripAt(end);
   }
   return text;
+}
+
+export function withoutPrefix(text, name, needsSeparator) {
+  return withoutPrefixBase(text, baseName(name), needsSeparator);
 }
 
 export function seasonLabel(season, show) {
@@ -129,12 +140,12 @@ export function seasonLabel(season, show) {
   return withoutPrefix(label, show, false).replace(/\s+-\s+(?:Remux|WEB-?Rip)$/i, '') || season;
 }
 
-export function describeEpisode(entry, show = '') {
+export function describeEpisode(entry, show = '', showBase = baseName(show)) {
   const found = EPISODE_RE.exec(entry.raw);
   const several = found && EPISODE_RE.test(entry.raw.slice(found.index + found[0].length));
   const number = found && !several ? Number(found[2]) : null;
   const bare = number === null ? entry.title : entry.title.replace(EPISODE_RE, ' - ').replace(/\s+/g, ' ').trim();
-  const title = withoutPrefix(bare, show, true)
+  const title = withoutPrefixBase(bare, showBase, true)
     .replace(/(?:\s*-\s*){2,}/g, ' - ')
     .replace(/^[\s\-–.,:·]+|[\s\-–]+$/g, '')
     .replace(/^\(([^()]*)\)$/, '$1');
@@ -142,14 +153,15 @@ export function describeEpisode(entry, show = '') {
   if (/^\d{1,4}$/.test(title)) {
     return { code, number, title: number === null ? `Episode ${Number(title)}` : `Episode ${number}, part ${Number(title)}` };
   }
-  const named = title && normalizeText(title) !== baseName(show);
+  const named = title && normalizeText(title) !== showBase;
   return { code, number, title: named || number === null ? title || entry.title : `Episode ${number}` };
 }
 
 export function describeEpisodes(show) {
   const labels = new Map(show.seasons.map(({ name, label }) => [name, name ? label : '']));
   const shortLabel = (season) => labels.get(season).replace(/^(?:S|Season )\d+(?:\s+-\s+|$)/i, '');
-  const rows = show.entries.map((entry) => ({ entry, ...describeEpisode(entry, show.name) }));
+  const showBase = baseName(show.name);
+  const rows = show.entries.map((entry) => ({ entry, ...describeEpisode(entry, show.name, showBase) }));
   const uses = new Map();
   for (const { title } of rows) uses.set(title, (uses.get(title) || 0) + 1);
   return rows.map(({ entry, code, number, title }) => {

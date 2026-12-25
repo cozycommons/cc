@@ -4,6 +4,7 @@ import { memberUrl } from '../fridgeContent.js';
 import { CATALOG_PATH, parseCatalog, posterPaths } from './catalog.js';
 import { fetchSidecarText } from './useVodMeta.js';
 
+const PRIORITY_WARM_BATCH = 30;
 const WARM_BATCH = 200;
 const POLL_MS = 3000;
 const MAX_POLLS = 40;
@@ -11,6 +12,35 @@ const REFRESH_MS = 60_000;
 const NOTHING = { status: 'none', catalog: null, base: '', hot: new Set(), known: new Set(), settled: true };
 
 const hotPaths = (members) => new Set(members.filter((member) => member.state === 'hot').map((member) => member.path));
+
+function sameSet(a, b) {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function prioritizedPosters(catalog, listed) {
+  const priorityRails = new Set(catalog.rails.slice(0, 2).map((rail) => rail.id));
+  const priority = [];
+  const seen = new Set();
+  const add = (posterPath, target) => {
+    if (!posterPath || seen.has(posterPath) || !listed.has(posterPath)) return;
+    seen.add(posterPath);
+    target.push(posterPath);
+  };
+  for (const title of catalog.libraries.values()) add(title.posterPath, priority);
+  for (const title of catalog.shows.values()) {
+    if (priorityRails.has(title.rail)) add(title.posterPath, priority);
+  }
+  for (const title of catalog.movies) {
+    if (priorityRails.has(title.rail)) add(title.posterPath, priority);
+  }
+  const rest = [];
+  for (const posterPath of posterPaths(catalog)) add(posterPath, rest);
+  return { needed: [...priority, ...rest], priorityCount: priority.length };
+}
 
 function wait(ms, signal) {
   return new Promise((resolve) => {
@@ -35,7 +65,10 @@ export function useArtwork(libraryId, members, ticket) {
 
     const load = async () => {
       setState({ ...NOTHING, status: 'loading', settled: false });
-      const text = await fetchSidecarText(libraryId, CATALOG_PATH, signal);
+      const [text, base] = await Promise.all([
+        fetchSidecarText(libraryId, CATALOG_PATH, signal),
+        ticket(libraryId).catch(() => ''),
+      ]);
       if (signal.aborted) return;
       const catalog = text === null ? null : parseCatalog(text);
       if (!catalog) {
@@ -43,17 +76,25 @@ export function useArtwork(libraryId, members, ticket) {
         return;
       }
       const listed = new Map(members.map((member) => [member.path, member]));
-      const needed = posterPaths(catalog).filter((poster) => listed.has(poster));
-      const base = await ticket(libraryId).catch(() => '');
+      const { needed, priorityCount } = prioritizedPosters(catalog, listed);
       let hot = hotPaths(members);
       const missing = () => needed.filter((poster) => !hot.has(poster));
       update({ status: 'ready', catalog, base, hot, known: new Set(needed), settled: !base || missing().length === 0 });
       if (!base || signal.aborted) return;
 
-      const cold = needed.filter((poster) => listed.get(poster).state === 'cold');
-      for (let at = 0; at < cold.length && !signal.aborted; at += WARM_BATCH) {
+      const coldPriority = needed.slice(0, priorityCount).filter((poster) => listed.get(poster).state === 'cold');
+      const coldRest = needed.slice(priorityCount).filter((poster) => listed.get(poster).state === 'cold');
+      const batches = [];
+      for (let at = 0; at < coldPriority.length; at += PRIORITY_WARM_BATCH) {
+        batches.push(coldPriority.slice(at, at + PRIORITY_WARM_BATCH));
+      }
+      for (let at = 0; at < coldRest.length; at += WARM_BATCH) {
+        batches.push(coldRest.slice(at, at + WARM_BATCH));
+      }
+      for (const batch of batches) {
+        if (signal.aborted) break;
         try {
-          await commonsRequest(`${path}/warm`, { method: 'POST', body: { paths: cold.slice(at, at + WARM_BATCH) } });
+          await commonsRequest(`${path}/warm`, { method: 'POST', body: { paths: batch } });
         } catch {
           break;
         }
@@ -63,8 +104,11 @@ export function useArtwork(libraryId, members, ticket) {
         if (signal.aborted) return;
         const page = await commonsRequest(`${path}/members`).catch(() => null);
         if (!page) break;
-        hot = hotPaths(page.members || []);
-        update({ hot });
+        const nextHot = hotPaths(page.members || []);
+        if (!sameSet(hot, nextHot)) {
+          hot = nextHot;
+          update({ hot });
+        }
       }
       update({ settled: true });
     };

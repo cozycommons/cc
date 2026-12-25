@@ -1,7 +1,22 @@
 import React from 'react';
 import VodCard from './VodCard.jsx';
+import { watchlistKeyForLibrary } from './vodWatchlist.js';
 
-export default function VodShelf({ items, metas, detailsOf, artwork, selectedId, ticket, cacheItems, onToggle, onShare, onMeta, cardRefs }) {
+export default function VodShelf({
+  items,
+  metas,
+  detailsOf,
+  artwork,
+  selectedId,
+  ticket,
+  cacheItems,
+  watchlistSet,
+  onToggleWatchlist,
+  onToggle,
+  onShare,
+  onMeta,
+  cardRefs,
+}) {
   if (!items || items.length === 0) return null;
   return (
     <ul className="fridge-shelf">
@@ -15,6 +30,8 @@ export default function VodShelf({ items, metas, detailsOf, artwork, selectedId,
           isSelected={selectedId === item.library_id}
           ticket={ticket}
           cacheItems={cacheItems}
+          inWatchlist={Boolean(watchlistSet?.has(watchlistKeyForLibrary(item.library_id)))}
+          onToggleWatchlist={onToggleWatchlist ? () => onToggleWatchlist(item) : undefined}
           onToggle={() => onToggle(item)}
           onShare={() => onShare(item)}
           onMeta={onMeta}

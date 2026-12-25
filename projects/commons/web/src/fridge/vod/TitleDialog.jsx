@@ -1,11 +1,15 @@
 import React, { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { ArrowUpRight, Play, X } from 'lucide-react';
+import { ArrowUpRight, Check, CheckCircle2, Play, Plus, RotateCcw, Shuffle, X } from 'lucide-react';
+import { formatTime } from '../fridgeContent.js';
 import { episodeRows, titleMeta } from './catalog.js';
 import EpisodeList from './EpisodeList.jsx';
 import PosterArt from './PosterArt.jsx';
+import PosterCard from './PosterCard.jsx';
 import { driveUrl } from './screening.js';
+import { relatedTitles } from './vodDiscovery.js';
+import { getResume } from './vodResume.js';
 
 function Editions({ title, onPlay }) {
   return (
@@ -32,17 +36,47 @@ function Editions({ title, onPlay }) {
   );
 }
 
-export default function TitleDialog({ title, artwork, onPlay, onClose }) {
+export default function TitleDialog({
+  title,
+  artwork,
+  onPlay,
+  onClose,
+  allTitles = [],
+  history = {},
+  inWatchlist = false,
+  onToggleWatchlist,
+  onToggleWatched,
+  onResetProgress,
+  onSelectTitle,
+  isSurprise = false,
+  onRollSurprise,
+}) {
   const isMovie = title.type === 'movie';
   const playRow = useMemo(() => {
     if (isMovie || !title.playable) return null;
     return episodeRows(title.series, title.title).rows.find((row) => row.entry === title.playable.entry);
   }, [title, isMovie]);
+
+  const playableLibId = title.playable?.item?.library_id || null;
+  const playablePath = title.playable?.entry?.member?.path || null;
+  const resume = useMemo(() => {
+    if (!playableLibId || !playablePath) return null;
+    return history?.[playableLibId]?.[playablePath] || getResume(playableLibId, playablePath);
+  }, [history, playableLibId, playablePath]);
+  const hasUnfinishedResume = Boolean(resume && !resume.done && resume.t > 0);
+  const isWatched = Boolean(resume?.done);
+
+  const related = useMemo(
+    () => (onSelectTitle && allTitles.length > 0 ? relatedTitles(title, allTitles, 8) : []),
+    [title, allTitles, onSelectTitle],
+  );
+
   const { url } = artwork.poster(title.posterPath);
   const files = isMovie && title.editions.length > 1 ? `${title.editions.length} editions` : '';
   const facts = [title.year, isMovie ? files : titleMeta(title)].filter(Boolean).join(' · ');
-  const playLabel = isMovie ? 'Play in Fridge'
+  const basePlayLabel = isMovie ? 'Play in Fridge'
     : playRow?.number ? `Play Episode ${playRow.number} in Fridge` : 'Play in Fridge';
+  const playLabel = hasUnfinishedResume ? `Resume ${formatTime(resume.t)}` : basePlayLabel;
   const description = title.synopsis || (isMovie ? 'A film from your Google Drive.' : 'From your Google Drive.');
 
   return (
@@ -74,6 +108,54 @@ export default function TitleDialog({ title, artwork, onPlay, onClose }) {
                   <ArrowUpRight aria-hidden="true" />
                 </a>
               )}
+              {hasUnfinishedResume && onResetProgress && playableLibId && playablePath && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="fridge-pill fridge-glass"
+                  onClick={() => onResetProgress(playableLibId, playablePath)}
+                >
+                  <RotateCcw aria-hidden="true" />
+                  Reset progress
+                </Button>
+              )}
+              {onToggleWatchlist && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="fridge-pill fridge-glass"
+                  aria-pressed={Boolean(inWatchlist)}
+                  aria-label={inWatchlist ? `Remove ${title.title} from My List` : `Add ${title.title} to My List`}
+                  onClick={() => onToggleWatchlist(title)}
+                >
+                  {inWatchlist ? <Check aria-hidden="true" /> : <Plus aria-hidden="true" />}
+                  {inWatchlist ? 'In My List' : 'My List'}
+                </Button>
+              )}
+              {title.playable && onToggleWatched && playableLibId && playablePath && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="fridge-pill fridge-glass"
+                  aria-pressed={isWatched}
+                  aria-label={isWatched ? `Mark ${title.title} as unwatched` : `Mark ${title.title} as watched`}
+                  onClick={() => onToggleWatched(playableLibId, playablePath)}
+                >
+                  <CheckCircle2 aria-hidden="true" />
+                  {isWatched ? 'Watched' : 'Mark watched'}
+                </Button>
+              )}
+              {isSurprise && onRollSurprise && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="fridge-pill fridge-glass"
+                  onClick={onRollSurprise}
+                >
+                  <Shuffle aria-hidden="true" />
+                  Pick another
+                </Button>
+              )}
             </div>
           </div>
           <DialogClose variant="ghost" className="fridge-pill fridge-pill--icon fridge-glass fridge-title__close" aria-label={`Close ${title.title}`}>
@@ -81,7 +163,32 @@ export default function TitleDialog({ title, artwork, onPlay, onClose }) {
           </DialogClose>
         </div>
         <div className="fridge-title__body">
-          {isMovie ? <Editions title={title} onPlay={onPlay} /> : <EpisodeList show={title} onPlay={(entry) => onPlay(title.item, entry)} />}
+          {isMovie ? (
+            <Editions title={title} onPlay={onPlay} />
+          ) : (
+            <EpisodeList
+              show={title}
+              libraryId={title.item?.library_id}
+              history={history}
+              onPlay={(entry) => onPlay(title.item, entry)}
+              onToggleWatched={onToggleWatched}
+            />
+          )}
+          {related.length > 0 && (
+            <section className="fridge-related" aria-label="More like this">
+              <h3>More like this</h3>
+              <ul className="fridge-related__grid">
+                {related.map((candidate) => (
+                  <PosterCard
+                    key={candidate.slug}
+                    title={candidate}
+                    artwork={artwork}
+                    onOpen={onSelectTitle}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       </DialogContent>
     </Dialog>

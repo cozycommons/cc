@@ -3,7 +3,7 @@ import { commonsRequest } from '../../components/commonsIdentity.js';
 import { mediaKind, memberUrl } from '../fridgeContent.js';
 import { parseVodManifest, resolvePosterPath } from './vodManifest.js';
 
-const MAX_CONCURRENT = 3;
+const MAX_CONCURRENT = 6;
 const SIDECAR_RETRY_MS = 2000;
 const SIDECAR_MAX_RETRIES = 15;
 const POSTER_POLL_MS = 5000;
@@ -12,17 +12,25 @@ const POSTER_MAX_POLLS = 12;
 const metaCache = new Map();
 const pendingLoads = new Map();
 const subscribers = new Map();
+const cacheCleaners = new Set();
 let activeCount = 0;
 let cacheGeneration = 0;
+const priorityQueue = [];
 const queue = [];
+
+export function registerMetaCacheCleaner(cleaner) {
+  if (typeof cleaner === 'function') cacheCleaners.add(cleaner);
+}
 
 export function clearVodMetaCache() {
   cacheGeneration += 1;
   metaCache.clear();
   pendingLoads.clear();
   subscribers.clear();
+  priorityQueue.length = 0;
   queue.length = 0;
   activeCount = 0;
+  for (const cleaner of cacheCleaners) cleaner();
 }
 
 function notify(libraryId, value) {
@@ -31,7 +39,7 @@ function notify(libraryId, value) {
   for (const listener of subs) listener(value);
 }
 
-function enqueue(fn) {
+function enqueue(fn, priority = false) {
   return new Promise((resolve, reject) => {
     const run = async () => {
       activeCount += 1;
@@ -41,11 +49,12 @@ function enqueue(fn) {
         reject(err);
       } finally {
         activeCount -= 1;
-        const next = queue.shift();
+        const next = priorityQueue.shift() || queue.shift();
         if (next) next();
       }
     };
     if (activeCount < MAX_CONCURRENT) run();
+    else if (priority) priorityQueue.push(run);
     else queue.push(run);
   });
 }
@@ -119,7 +128,7 @@ async function resolveHotPosterUrl(libraryId, members, posterPath, ticket, signa
   return null;
 }
 
-export function useVodMeta(libraryId, enabled, ticket, elementRef) {
+export function useVodMeta(libraryId, enabled, ticket, elementRef, priority = false) {
   const [visible, setVisible] = useState(() => !enabled || typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function');
   const [state, setState] = useState(() => {
     const cached = libraryId ? metaCache.get(libraryId) : null;
@@ -194,7 +203,7 @@ export function useVodMeta(libraryId, enabled, ticket, elementRef) {
           notify(libraryId, fallback);
           return fallback;
         }
-      }).finally(() => {
+      }, priority).finally(() => {
         if (gen === cacheGeneration) pendingLoads.delete(libraryId);
       });
       pendingLoads.set(libraryId, promise);
@@ -207,7 +216,7 @@ export function useVodMeta(libraryId, enabled, ticket, elementRef) {
         if (currentSubs.size === 0) subscribers.delete(libraryId);
       }
     };
-  }, [enabled, visible, libraryId, ticket]);
+  }, [enabled, visible, libraryId, ticket, priority]);
 
   return state;
 }

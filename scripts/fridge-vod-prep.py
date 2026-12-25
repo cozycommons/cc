@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
+import math
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,9 +22,17 @@ MAX_TAG_LEN = 32
 MAX_CHAPTERS = 500
 LABEL_RE = re.compile(r'^[a-z0-9-]{1,48}$')
 RECORDED_AT_RE = re.compile(r'^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$')
-TRACKLIST_RE = re.compile(r'^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s+(?:[-–—|•]\s+)?(.+?)\s*$')
+TRACKLIST_RE = re.compile(
+    r'^\s*'
+    r'(?:\d+[.)]\s+)?'
+    r'(?:\[(?P<b_ts>(?:\d{1,2}:)?\d{1,3}:\d{2})\]'
+    r'|\((?P<p_ts>(?:\d{1,2}:)?\d{1,3}:\d{2})\)'
+    r'|(?P<ts>(?:\d{1,2}:)?\d{1,3}:\d{2}))'
+    r'\s+(?:[-–—|•]\s+)?(?P<body>.+?)\s*$'
+)
 BROWSER_SAFE_VIDEO = frozenset({'h264', 'vp8', 'vp9', 'av1'})
 BROWSER_SAFE_AUDIO = frozenset({'aac', 'mp3', 'opus', 'vorbis', 'flac'})
+VTT_EXTENSIONS = frozenset({'.vtt', '.srt'})
 
 
 def slugify(text: str) -> str:
@@ -38,6 +49,43 @@ def clean_text(value: str | None, max_len: int = MAX_TEXT_LEN) -> str | None:
     return cleaned[:max_len]
 
 
+def valid_recorded_at(value: str) -> str | None:
+    cleaned = value.strip()
+    match = RECORDED_AT_RE.fullmatch(cleaned)
+    if not match:
+        return None
+    year = int(match.group(1))
+    if year < 1900 or year > 2100:
+        return None
+    if match.group(2) is None:
+        return cleaned
+    month = int(match.group(2))
+    if month < 1 or month > 12:
+        return None
+    if match.group(3) is None:
+        return cleaned
+    day = int(match.group(3))
+    try:
+        datetime.date(year, month, day)
+    except ValueError:
+        return None
+    return cleaned
+
+
+def parse_subtitle_spec(spec: str) -> tuple[Path, str | None, str | None]:
+    drive_prefix = ''
+    rest = spec
+    if len(spec) >= 2 and spec[0].isalpha() and spec[1] == ':':
+        drive_prefix = spec[:2]
+        rest = spec[2:]
+    parts = rest.split(':', 2)
+    path_str = drive_prefix + parts[0]
+    path = Path(path_str) if path_str else Path()
+    lang = clean_text(parts[1], 32) if len(parts) > 1 and parts[1].strip() else None
+    label = clean_text(parts[2], MAX_TEXT_LEN) if len(parts) > 2 and parts[2].strip() else None
+    return path, lang, label
+
+
 def parse_tracklist(text: str, duration_s: float | None = None) -> list[dict]:
     chapters: list[dict] = []
     seen_times: set[int] = set()
@@ -45,17 +93,23 @@ def parse_tracklist(text: str, duration_s: float | None = None) -> list[dict]:
         match = TRACKLIST_RE.match(line)
         if not match:
             continue
-        hours = int(match.group(1) or 0)
-        mins = int(match.group(2))
-        secs = int(match.group(3))
-        if mins >= 60 or secs >= 60:
-            continue
+        ts_str = match.group('b_ts') or match.group('p_ts') or match.group('ts')
+        parts = [int(part) for part in ts_str.split(':')]
+        if len(parts) == 3:
+            hours, mins, secs = parts
+            if mins >= 60 or secs >= 60:
+                continue
+        else:
+            hours = 0
+            mins, secs = parts
+            if secs >= 60:
+                continue
         ts = hours * 3600 + mins * 60 + secs
         if duration_s is not None and ts >= duration_s:
             continue
         if ts in seen_times:
             continue
-        body = clean_text(match.group(4))
+        body = clean_text(match.group('body'))
         if not body:
             continue
         seen_times.add(ts)
@@ -108,6 +162,9 @@ def probe_media(path: Path) -> dict:
 def check_codec_warnings(probe: dict, path: Path) -> list[str]:
     warnings: list[str] = []
     for stream in probe.get('streams') or []:
+        disposition = stream.get('disposition') or {}
+        if disposition.get('attached_pic') == 1:
+            continue
         kind = stream.get('codec_type')
         codec = (stream.get('codec_name') or '').lower()
         if kind == 'video' and codec and codec not in BROWSER_SAFE_VIDEO:
@@ -141,6 +198,23 @@ def extract_poster(video_path: Path, poster_path: Path, timestamp_s: float) -> N
     subprocess.run(cmd, check=True)
 
 
+def copy_or_convert_vtt(src: Path, dest: Path) -> None:
+    if src.suffix.lower() == '.vtt':
+        shutil.copyfile(src, dest)
+    else:
+        cmd = [
+            'ffmpeg', '-nostdin', '-y', '-v', 'error',
+            '-i', str(src),
+            '-f', 'webvtt',
+            str(dest),
+        ]
+        subprocess.run(cmd, check=True)
+
+
+def format_cmd(cmd: list[str]) -> str:
+    return subprocess.list2cmdline(cmd) if os.name == 'nt' else shlex.join(cmd)
+
+
 def write_json_atomic(path: Path, payload: dict) -> None:
     data = json.dumps(payload, indent=2, ensure_ascii=False) + '\n'
     fd, tmp_name = tempfile.mkstemp(prefix='.vod-', suffix='.tmp', dir=str(path.parent))
@@ -167,6 +241,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--recorded-at', dest='recorded_at', help='Optional YYYY, YYYY-MM, or YYYY-MM-DD date')
     parser.add_argument('--tag', action='append', default=[], help='Optional tag (repeatable, up to 12)')
     parser.add_argument('--tracklist', type=Path, help='Optional tracklist file (single input only)')
+    parser.add_argument(
+        '--subtitles',
+        action='append',
+        default=[],
+        help='Optional subtitle file PATH[:LANG[:LABEL]] (.vtt or .srt, repeatable)',
+    )
+    parser.add_argument('--chapters-vtt', dest='chapters_vtt', type=Path, help='Optional chapters .vtt (or .srt) file')
     parser.add_argument('--poster-at', dest='poster_at', type=float, help='Timestamp in seconds for poster frame')
     parser.add_argument('--name', help='Fridge object name ([a-z0-9-]{1,48})')
     parser.add_argument('--label', help='Fridge library label ([a-z0-9-]{1,48})')
@@ -182,13 +263,43 @@ def main(argv: list[str] | None = None) -> int:
         print('error: --title must be non-empty text', file=sys.stderr)
         return 2
 
-    if args.recorded_at and not RECORDED_AT_RE.fullmatch(args.recorded_at.strip()):
-        print('error: --recorded-at must be YYYY, YYYY-MM, or YYYY-MM-DD', file=sys.stderr)
+    recorded_at: str | None = None
+    if args.recorded_at is not None:
+        recorded_at = valid_recorded_at(args.recorded_at)
+        if recorded_at is None:
+            print('error: --recorded-at must be a valid YYYY, YYYY-MM, or YYYY-MM-DD date (1900-2100)', file=sys.stderr)
+            return 2
+
+    if args.poster_at is not None and (not math.isfinite(args.poster_at) or args.poster_at < 0):
+        print(f'error: --poster-at must be a finite number >= 0 (got {args.poster_at!r})', file=sys.stderr)
         return 2
 
     if args.tracklist and len(args.inputs) > 1:
         print('error: --tracklist is only supported with a single input file', file=sys.stderr)
         return 2
+
+    if args.tracklist and not args.tracklist.is_file():
+        print(f'error: tracklist file not found: {args.tracklist}', file=sys.stderr)
+        return 2
+
+    parsed_subtitles: list[tuple[Path, str | None, str | None]] = []
+    for raw_sub in args.subtitles:
+        sub_path, lang, label = parse_subtitle_spec(raw_sub)
+        if not sub_path.is_file():
+            print(f'error: subtitle file not found: {sub_path}', file=sys.stderr)
+            return 2
+        if sub_path.suffix.lower() not in VTT_EXTENSIONS:
+            print(f'error: subtitle file must be .vtt or .srt: {sub_path}', file=sys.stderr)
+            return 2
+        parsed_subtitles.append((sub_path, lang, label))
+
+    if args.chapters_vtt is not None:
+        if not args.chapters_vtt.is_file():
+            print(f'error: chapters VTT file not found: {args.chapters_vtt}', file=sys.stderr)
+            return 2
+        if args.chapters_vtt.suffix.lower() not in VTT_EXTENSIONS:
+            print(f'error: chapters VTT file must be .vtt or .srt: {args.chapters_vtt}', file=sys.stderr)
+            return 2
 
     name = args.name or slugify(title)
     label = args.label or name
@@ -210,28 +321,34 @@ def main(argv: list[str] | None = None) -> int:
     else:
         out_dir.mkdir(parents=True, exist_ok=True)
 
-    tracklist_text = args.tracklist.read_text(encoding='utf-8') if args.tracklist else None
+    tracklist_text = args.tracklist.read_text(encoding='utf-8-sig') if args.tracklist else None
 
     videos_meta: list[dict] = []
+    first_probe: dict | None = None
     first_duration: float | None = None
     first_output: Path | None = None
     used_names: set[str] = set()
 
-    for idx, src in enumerate(args.inputs):
+    for src in args.inputs:
         probe = probe_media(src)
+        if first_probe is None:
+            first_probe = probe
         for warning in check_codec_warnings(probe, src):
             print(f'warning: {warning}', file=sys.stderr)
 
         base_stem = slugify(src.stem) if len(args.inputs) > 1 else name
         out_name = f'{base_stem}.mp4'
-        if out_name in used_names:
-            out_name = f'{base_stem}-{idx + 1}.mp4'
+        suffix = 2
+        while out_name in used_names:
+            out_name = f'{base_stem}-{suffix}.mp4'
+            suffix += 1
         used_names.add(out_name)
         dest = out_dir / out_name
 
         remux_faststart(src, dest)
         size = dest.stat().st_size
         if size > MAX_ITEM_BYTES:
+            dest.unlink(missing_ok=True)
             print(
                 f'error: {dest.name} is {size} bytes, exceeding the 4 GiB Fridge hot-cache item limit',
                 file=sys.stderr,
@@ -258,16 +375,49 @@ def main(argv: list[str] | None = None) -> int:
         videos_meta.append(entry)
 
     poster_path = out_dir / 'poster.jpg'
-    poster_ts = args.poster_at if args.poster_at is not None else ((first_duration or 0) * 0.2)
+    if args.poster_at is not None:
+        poster_ts = args.poster_at
+        if first_duration is not None and poster_ts >= first_duration:
+            clamped = max(0.0, first_duration - 1.0)
+            print(
+                f'warning: --poster-at {poster_ts}s is >= duration {first_duration}s; clamping to {clamped:.3f}s',
+                file=sys.stderr,
+            )
+            poster_ts = clamped
+    else:
+        poster_ts = (first_duration or 0) * 0.2
     if first_output is not None:
         extract_poster(first_output, poster_path, poster_ts)
+
+    if args.chapters_vtt is not None:
+        copy_or_convert_vtt(args.chapters_vtt, out_dir / 'chapters.vtt')
+        used_names.add('chapters.vtt')
+
+    subtitles_meta: list[dict] = []
+    for sub_path, lang, sub_label in parsed_subtitles:
+        sub_stem = slugify(sub_path.stem)
+        if sub_stem == 'chapters':
+            sub_stem = 'subtitles'
+        sub_name = f'{sub_stem}.vtt'
+        sub_suffix = 2
+        while sub_name in used_names:
+            sub_name = f'{sub_stem}-{sub_suffix}.vtt'
+            sub_suffix += 1
+        used_names.add(sub_name)
+        copy_or_convert_vtt(sub_path, out_dir / sub_name)
+        sub_entry: dict = {'path': sub_name}
+        if lang:
+            sub_entry['lang'] = lang
+        if sub_label:
+            sub_entry['label'] = sub_label
+        subtitles_meta.append(sub_entry)
 
     manifest: dict = {'version': 1, 'title': title}
     for key, val in (
         ('subtitle', clean_text(args.subtitle)),
         ('event', clean_text(args.event)),
         ('venue', clean_text(args.venue)),
-        ('recorded_at', args.recorded_at.strip() if args.recorded_at else None),
+        ('recorded_at', recorded_at),
     ):
         if val:
             manifest[key] = val
@@ -277,17 +427,24 @@ def main(argv: list[str] | None = None) -> int:
     if poster_path.is_file():
         manifest['poster'] = 'poster.jpg'
 
-    clean_tags = [t for t in (clean_text(raw, MAX_TAG_LEN) for raw in args.tag) if t][:MAX_TAGS]
+    clean_tags = list(dict.fromkeys(
+        t for t in (clean_text(raw, MAX_TAG_LEN) for raw in args.tag) if t
+    ))[:MAX_TAGS]
     if clean_tags:
         manifest['tags'] = clean_tags
 
     if len(args.inputs) == 1:
         if tracklist_text is not None:
             chapters = parse_tracklist(tracklist_text, first_duration)
+        elif first_probe is not None:
+            chapters = parse_embedded_chapters(first_probe, first_duration)
         else:
-            chapters = parse_embedded_chapters(probe_media(args.inputs[0]), first_duration)
+            chapters = []
         if chapters:
             manifest['chapters'] = chapters
+
+    if subtitles_meta:
+        manifest['subtitles'] = subtitles_meta
 
     manifest['videos'] = videos_meta
     write_json_atomic(out_dir / 'vod.json', manifest)
@@ -301,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
         '--kind', 'media',
         '--label', label,
     ]
-    print(shlex.join(freeze_cmd))
+    print(format_cmd(freeze_cmd))
 
     if args.freeze:
         subprocess.run(freeze_cmd, check=True)

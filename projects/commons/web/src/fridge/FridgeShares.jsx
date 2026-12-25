@@ -103,7 +103,7 @@ export default function FridgeShares({ item, title, open, onOpenChange }) {
         </div>
         <section className="cc-fridge-shares" aria-label={`Share ${shownTitle}`}>
           <form className="cc-fridge-share-form" onSubmit={submit}>
-            <label>
+            <label className="cc-fridge-share-form__grantee">
               <span>Member email, username, or ID</span>
               <input
                 type="text"
@@ -114,7 +114,7 @@ export default function FridgeShares({ item, title, open, onOpenChange }) {
                 required
               />
             </label>
-            <label>
+            <label className="cc-fridge-share-form__expiry">
               <span>Expiration</span>
               <select value={days} onChange={(e) => setDays(e.target.value)} disabled={busy}>
                 <option value="">Never expires</option>
@@ -123,7 +123,7 @@ export default function FridgeShares({ item, title, open, onOpenChange }) {
                 <option value="90">90 days</option>
               </select>
             </label>
-            <button type="submit" className="cc-button cc-button--primary" disabled={busy || !grantee.trim()}>
+            <button type="submit" className="cc-button cc-button--primary cc-fridge-share-form__submit" disabled={busy || !grantee.trim()}>
               Grant access
             </button>
           </form>
