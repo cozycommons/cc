@@ -53,6 +53,7 @@ pub const APEX_PARAM_SCALES: [f64; APEX_PROFILE_DIM] = [
     0.35, // hold_wild_rent
     0.35, // hold_charge
     0.35, // hold_booster
+    4.0,  // empty_hand_bonus
 ];
 
 #[derive(Clone, Debug)]

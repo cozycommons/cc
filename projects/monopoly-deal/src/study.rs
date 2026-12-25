@@ -260,13 +260,14 @@ struct Study {
     players: usize,
     deals: usize,
     threads: usize,
+    seed: u64,
     without: Vec<CardKind>,
     bot: ApexBot,
 }
 
 impl Study {
     fn seed(&self, deal: usize) -> u64 {
-        mix_seed(20_261_225, DEAL_STREAM, deal as u64)
+        mix_seed(self.seed, DEAL_STREAM, deal as u64)
     }
 
     fn deal(&self, deal: usize, removed: &[CardKind]) -> GameState {
@@ -360,7 +361,7 @@ fn gift(mut s: GameState, seat: usize, kind: CardKind) -> Option<GameState> {
 }
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
-    let usage = "study <format|rules|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--budget plays] [--without Kind,...] [--only name,...]";
+    let usage = "study <format|rules|challenge|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--budget plays] [--seed n] [--without Kind,...] [--only name,...]";
     let [experiment, ruleset, players, deals, threads, out, flags @ ..] = args else {
         return Err(usage.into());
     };
@@ -373,6 +374,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     let kinds = kinds_in(ruleset);
     let mut bot = ApexBot::new("apex", 0);
     let mut without = Vec::new();
+    let mut seed = 20_261_225;
     let mut only: Vec<String> = Vec::new();
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
@@ -391,12 +393,13 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
                     without.extend(std::iter::repeat_n(kind, copies));
                 }
             }
+            "--seed" => seed = value.parse().map_err(|_| usage.to_string())?,
             "--budget" => bot = bot.with_plan_budget(count(value)?),
             "--only" => only = value.split(',').map(str::to_string).collect(),
             _ => return Err(usage.into()),
         }
     }
-    let study = Study { ruleset, players, deals, threads, without, bot };
+    let study = Study { ruleset, players, deals, threads, seed, without, bot };
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -426,6 +429,21 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
                     Some(play(study.deal(d, &study.without), &bots, study.seed(d)).winner)
                 });
                 emit(name, format!("\"gain\":{gain:.3},\"se\":{se:.3},\"deals\":{used}"))?;
+            }
+        }
+        "challenge" => {
+            let base = study.self_play(&study.without);
+            for path in &only {
+                let challenger = ApexBot::new("challenger", 0)
+                    .with_plan_budget(study.bot.plan_budget)
+                    .with_profile_file(Path::new(path))
+                    .map_err(|e| format!("{path}: {e}"))?;
+                let (gain, se, used) = study.gain(&base, |d, seat| {
+                    let mut bots: Vec<&dyn Bot> = vec![&study.bot; players];
+                    bots[seat] = &challenger;
+                    Some(play(study.deal(d, &study.without), &bots, study.seed(d)).winner)
+                });
+                emit(path, format!("\"gain\":{gain:.3},\"se\":{se:.3},\"deals\":{used}"))?;
             }
         }
         "power" => {
@@ -484,6 +502,7 @@ mod tests {
             players: 2,
             deals: 3,
             threads: 2,
+            seed: 1,
             without: Vec::new(),
             bot: ApexBot::new("apex", 0),
         };

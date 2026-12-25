@@ -53,7 +53,7 @@ impl BankCurve {
 }
 
 /// Number of continuous evaluator weights encoded by `ApexProfile::to_vec`.
-pub const APEX_PROFILE_DIM: usize = 20 + HOLD_GROUPS;
+pub const APEX_PROFILE_DIM: usize = 21 + HOLD_GROUPS;
 
 /// Card groups whose end-of-turn hold value is scaled separately. See `hold_group`.
 pub const HOLD_GROUPS: usize = 9;
@@ -89,6 +89,7 @@ pub const APEX_PROFILE_FIELD_NAMES: [&str; APEX_PROFILE_DIM] = [
     "hold_wild_rent",
     "hold_charge",
     "hold_booster",
+    "empty_hand_bonus",
 ];
 
 fn hold_group(kind: CardKind) -> Option<usize> {
@@ -146,6 +147,8 @@ pub struct ApexProfile {
     pub hand_value_scale: f64,
     /// Multipliers on the value of ending a turn with each `hold_group` of cards in hand.
     pub hold: [f64; HOLD_GROUPS],
+    /// Points for ending a turn with no cards, which draws five next turn instead of two.
+    pub empty_hand_bonus: f64,
     pub rollout_turns: u32,
     /// Utility gain, beyond noise, needed to override the planner.
     pub override_margin: f64,
@@ -176,6 +179,7 @@ impl ApexProfile {
             opp_two_sets_alarm: 14.0,
             hand_value_scale: 1.0,
             hold: [1.0; HOLD_GROUPS],
+            empty_hand_bonus: 0.0,
             rollout_turns: 3,
             override_margin: 0.03,
             override_z: 1.5,
@@ -265,6 +269,7 @@ impl ApexProfile {
             self.hand_value_scale,
         ];
         v.extend(self.hold);
+        v.push(self.empty_hand_bonus);
         v
     }
 
@@ -299,6 +304,7 @@ impl ApexProfile {
             opp_two_sets_alarm: get(18, self.opp_two_sets_alarm).clamp(0.0, 40.0),
             hand_value_scale: get(19, self.hand_value_scale).clamp(0.4, 1.8),
             hold: std::array::from_fn(|i| get(20 + i, self.hold[i]).clamp(0.0, 4.0)),
+            empty_hand_bonus: get(20 + HOLD_GROUPS, self.empty_hand_bonus).clamp(0.0, 40.0),
             rollout_turns: self.rollout_turns,
             override_margin: self.override_margin,
             override_z: self.override_z,
@@ -367,6 +373,7 @@ impl ApexProfile {
                     16 => 20.0,
                     17 => 0.85,
                     18 => 14.0,
+                    i if i == 20 + HOLD_GROUPS => 0.0,
                     _ => 1.0,
                 })
             };
@@ -1157,6 +1164,9 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     let (mut score, complete) = table_points(p, s, q, &read.outs);
     let view = HandView::new(p, s, q, read.unknown_value);
     score += p.hand_value_scale * view.total();
+    if ps.hand.is_empty() {
+        score += p.empty_hand_bonus;
+    }
 
     let rival = top_rival(s, q);
     let jsn = ps.hand.iter().filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo).count();
