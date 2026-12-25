@@ -99,6 +99,7 @@ def test_bo1_meta_and_player_origin_guard(bo1, monkeypatch):
     assert meta["frame_header_bytes"] == 12
     assert meta["max_datagram_bytes"] == MAX_DATAGRAM_BYTES
     modes = {m["id"]: m for m in meta["modes"]}
+    assert [m["id"] for m in meta["maps"] if m["mode"] == "zm"] == ["zombie_theater", "zombie_pentagon", "zombietron"]
     assert modes["zm"]["max_players"] == 4
     assert modes["mp"]["max_players"] == 18
     assert meta["client_url"] == "https://bo1.cozycommons.dev/"
@@ -115,9 +116,10 @@ def test_bo1_zm_room_lifecycle_and_4_player_cap(bo1):
     env = bo1()
     alice = env.as_user("alice")
 
-    # Rejects invalid mode, cross-mode map, or max_players above 4 for Zombies.
+    # Rejects invalid mode, cross-mode map, a map the library lacks, or max_players above 4 for Zombies.
     assert alice.post("/arcade/bo1/rooms", json={"mode": "campaign"}).status_code == 400
     assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "map": "mp_nuked"}).status_code == 400
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "map": "zombie_moon"}).status_code == 400
     assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "max_players": 5}).status_code == 400
 
     created = alice.post("/arcade/bo1/rooms", json={"mode": "zm"})
@@ -149,8 +151,8 @@ def test_bo1_zm_room_lifecycle_and_4_player_cap(bo1):
 
     # Ready, kick, ban, leave, start, close controls.
     assert env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"ready": True}).json()["members"][1]["ready"]
-    assert env.as_user("bob").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).status_code == 403
-    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).json()["settings"]["map"] == "zombie_moon"
+    assert env.as_user("bob").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).status_code == 403
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["settings"]["map"] == "zombie_pentagon"
 
     kicked = env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/kick", json={"user_id": "dan", "ban": True})
     assert kicked.status_code == 200 and kicked.json()["member_count"] == 3
@@ -181,7 +183,7 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
 
     env.hub.relay_attach(code, "alice")
-    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).json()["alone"] is True
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["alone"] is True
     env.hub.relay_detach(code, "alice")
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is False
     assert listed("carol") == [code]
