@@ -182,7 +182,10 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
     matchMedia: vi.fn((query) => ({
       media: query,
       addEventListener: (_evt, fn) => { dprListeners.push({ query, fn }); },
-      removeEventListener: vi.fn(),
+      removeEventListener: (_evt, fn) => {
+        const at = dprListeners.findIndex((l) => l.fn === fn);
+        if (at >= 0) dprListeners.splice(at, 1);
+      },
     })),
   };
   const el = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
@@ -197,16 +200,22 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
   const stop = observePhysicalSize(el, (sz) => sizes.push(sz), { win, Observer: SafariObserver });
   expect(sizes[0]).toEqual({ width: 1920, height: 1080, dpr: 1.5 });
   expect(dprListeners).toHaveLength(1);
-  expect(dprListeners[0].query).toBe('(resolution: 1.5dppx)');
+  expect(dprListeners[0].query).toBe('(resolution: 1.5dppx), (-webkit-device-pixel-ratio: 1.5)');
   win.devicePixelRatio = 2;
   dprListeners[0].fn();
   expect(sizes[1]).toEqual({ width: 2560, height: 1440, dpr: 2 });
-  expect(dprListeners).toHaveLength(2);
-  expect(dprListeners[1].query).toBe('(resolution: 2dppx)');
+  expect(dprListeners).toHaveLength(1);
+  expect(dprListeners[0].query).toBe('(resolution: 2dppx), (-webkit-device-pixel-ratio: 2)');
   stop();
-  win.devicePixelRatio = 1;
-  dprListeners[1].fn();
-  expect(sizes).toHaveLength(2);
+  expect(dprListeners).toHaveLength(0);
+
+  // A resize handler that throws must not end the watch
+  let fail = false;
+  const stopThrowing = observePhysicalSize(el, () => { if (fail) throw new Error('resize'); }, { win, Observer: SafariObserver });
+  fail = true;
+  expect(() => dprListeners[0].fn()).toThrow('resize');
+  expect(dprListeners).toHaveLength(1);
+  stopThrowing();
 });
 
 it('caches unsupported unadjustedMovement for Safari, tracks Esc cooldown, filters first-frame spike, and locks keyboard', async () => {
@@ -386,6 +395,86 @@ it('synchronizes lock state when requestPointerLock resolves before pointerlockc
   expect(onRefusedError).toHaveBeenCalledTimes(1);
   expect(onRefusedError).toHaveBeenCalledWith(wrongDoc);
   plDouble.destroy();
+});
+
+it('keeps reporting refusals when the browser fires lock events inside the call', async () => {
+  const doc = makeFakeDoc();
+  const onError = vi.fn();
+  const canvas = {
+    requestPointerLock: vi.fn(() => {
+      doc.pointerLockElement = canvas;
+      doc.emit('pointerlockchange');
+      return Promise.resolve();
+    }),
+  };
+  const pl = createPointerLock(canvas, { doc, onError });
+  expect(await pl.request()).toBe(true);
+  pl.release();
+  doc.emit('pointerlockerror', { type: 'pointerlockerror' });
+  expect(onError).toHaveBeenCalledTimes(1);
+  pl.destroy();
+});
+
+it('keeps the click after locking suppressed when the failed first try reports late', async () => {
+  const doc = makeFakeDoc();
+  const onError = vi.fn();
+  const notSupported = Object.assign(new Error('unsupported'), { name: 'NotSupportedError' });
+  const canvas = {
+    requestPointerLock: vi.fn((opts) => {
+      if (opts?.unadjustedMovement) return Promise.reject(notSupported);
+      doc.pointerLockElement = canvas;
+      doc.emit('pointerlockchange');
+      return Promise.resolve();
+    }),
+  };
+  const pl = createPointerLock(canvas, { doc, now: () => 1000, onError });
+  expect(await pl.request()).toBe(true);
+  doc.emit('pointerlockerror', { type: 'pointerlockerror' });
+  expect(onError).not.toHaveBeenCalled();
+  expect(pl.shouldSuppressClick()).toBe(true);
+  pl.destroy();
+});
+
+it('still falls back when another element changes the lock while the first try is pending', async () => {
+  const doc = makeFakeDoc();
+  const notSupported = Object.assign(new Error('unsupported'), { name: 'NotSupportedError' });
+  let rejectFirst;
+  const canvas = {
+    requestPointerLock: vi.fn((opts) => {
+      if (opts?.unadjustedMovement) return new Promise((_, reject) => { rejectFirst = reject; });
+      doc.pointerLockElement = canvas;
+      return Promise.resolve();
+    }),
+  };
+  const pl = createPointerLock(canvas, { doc });
+  const request = pl.request();
+  doc.emit('pointerlockchange');
+  rejectFirst(notSupported);
+  expect(await request).toBe(true);
+  expect(pl.unadjustedSupported).toBe(false);
+  pl.destroy();
+});
+
+it('calls nothing after destroy, even when a request settles later', async () => {
+  const doc = makeFakeDoc();
+  const onChange = vi.fn();
+  const onError = vi.fn();
+  let settle;
+  const canvas = { requestPointerLock: vi.fn(() => new Promise((resolve, reject) => { settle = { resolve, reject }; })) };
+  const granted = createPointerLock(canvas, { doc, onChange, onError });
+  const first = granted.request();
+  granted.destroy();
+  doc.pointerLockElement = canvas;
+  settle.resolve();
+  expect(await first).toBe(true);
+  doc.pointerLockElement = null;
+  const refused = createPointerLock(canvas, { doc, onChange, onError });
+  const second = refused.request();
+  refused.destroy();
+  settle.reject(new Error('refused'));
+  expect(await second).toBe(false);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
 });
 
 it('implements the full window.__cozyPerf contract with O(1) ring buffer, work metrics, and frames reset', () => {

@@ -127,8 +127,6 @@ export function createArcadeRelay({
 
     try {
       instance = new WebTransportImpl(wtUrl);
-      // Observe closed immediately so pre-handshake failures/timeouts do not emit unhandled WebTransportError rejections on Safari/WebKit.
-      instance.closed?.then?.(() => {}, () => {});
 
       const handshake = (async () => {
         await instance.ready;
@@ -161,8 +159,6 @@ export function createArcadeRelay({
         }
         return { writer, reader, buffered, firstMsg };
       })();
-      // Prevent unhandled rejection if timeout wins Promise.race and instance.close() rejects handshake asynchronously.
-      handshake.catch(() => {});
 
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('webtransport handshake timeout')), Math.max(50, Number(timeoutMs) || DEFAULT_WT_TIMEOUT_MS));

@@ -200,25 +200,17 @@ export function observePhysicalSize(element, onResize, {
     unwatchDpr?.();
     unwatchDpr = null;
     const dpr = Number(win?.devicePixelRatio) || 1;
-    let mql;
-    try {
-      mql = win.matchMedia(`(resolution: ${dpr}dppx)`);
-    } catch {
-      return;
-    }
-    if (!mql) return;
+    // Safari before 16 only knows the -webkit- form.
+    const query = win.matchMedia(`(resolution: ${dpr}dppx), (-webkit-device-pixel-ratio: ${dpr})`);
     const onDprChange = () => {
-      if (stopped) return;
-      fallbackRead();
-      watchDpr();
+      try {
+        fallbackRead();
+      } finally {
+        watchDpr();
+      }
     };
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', onDprChange, { once: true });
-      unwatchDpr = () => mql.removeEventListener?.('change', onDprChange);
-    } else if (typeof mql.addListener === 'function') {
-      mql.addListener(onDprChange);
-      unwatchDpr = () => mql.removeListener?.(onDprChange);
-    }
+    query.addEventListener('change', onDprChange, { once: true });
+    unwatchDpr = () => query.removeEventListener('change', onDprChange);
   };
   try {
     observer.observe(element, { box: 'device-pixel-content-box' });

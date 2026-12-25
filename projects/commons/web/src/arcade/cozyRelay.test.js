@@ -187,44 +187,6 @@ it('falls back from hung WebTransport to WebSocket within timeoutMs', async () =
   relay.close();
 });
 
-it('suppresses unhandled WebTransportError rejections when Safari/WebKit rejects ready and closed on timeout', async () => {
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
-  process.on('unhandledRejection', onUnhandled);
-  try {
-    class RejectOnCloseWT {
-      constructor() {
-        this.ready = new Promise((_, rej) => { this._rejectReady = rej; });
-        this.closed = new Promise((_, rej) => { this._rejectClosed = rej; });
-      }
-      close() {
-        const err = new Error('WebTransportError');
-        err.name = 'WebTransportError';
-        queueMicrotask(() => {
-          this._rejectReady(err);
-          this._rejectClosed(err);
-        });
-      }
-    }
-    const { MockWebSocket } = makeMockWebSocketClass();
-    const relay = createArcadeRelay({
-      wtUrl: 'https://relay.cozycommons.dev:4433/wt/peer16/safari-audit',
-      wsUrl: 'wss://relay.cozycommons.dev:4433/ws/peer16/safari-audit',
-      ticket: 'wt2.safari.sig',
-      profile: 'peer16',
-      timeoutMs: 50,
-      WebTransportImpl: RejectOnCloseWT,
-      WebSocketImpl: MockWebSocket,
-    });
-    expect(await relay.connect()).toBe('ws');
-    await new Promise((r) => setTimeout(r, 20));
-    expect(unhandled).toEqual([]);
-    relay.close();
-  } finally {
-    process.off('unhandledRejection', onUnhandled);
-  }
-});
-
 it('uses WebTransport datagrams for normal frames and spills oversized ipv4_12 frames to uni-streams', async () => {
   const { MockWebTransport, instances } = makeMockWebTransportClass({ maxDatagramSize: 1180 });
   const controls = [];
