@@ -210,11 +210,11 @@ export function parseVideoUrl(raw: string): UrlParseResult {
 }
 
 export function sanitizeCreator(raw: string): string {
-  return raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim().slice(0, 80);
+  return raw.replace(/\p{Cc}+/gu, " ").trim().slice(0, 80);
 }
 
 export function shellQuote(value: string): string {
-  const clean = value.replace(/[\x00-\x1f\x7f]+/g, "");
+  const clean = value.replace(/\p{Cc}+/gu, "");
   return `'${clean.replace(/'/g, "'\\''")}'`;
 }
 
