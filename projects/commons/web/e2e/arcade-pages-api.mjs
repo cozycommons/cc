@@ -1,4 +1,5 @@
 // Made-up replies for every arcade endpoint the pages read. No game files and no real people.
+import {buildSyntheticSave} from '../src/arcade/gen3Save.fixture.js';
 const flash = (id, title, extra) => ({id, title, kind: 'flash', group: 'Classic Games', frame_rates: [0], aspect: '640/480', coop: false, thumb_url: `/art/${id}.svg`, ...extra});
 const bundle = (id, title, extra) => ({id, title, kind: 'web_bundle', frame_rates: [0], ...extra});
 const blocks = (id, title, extra) => ({id, title, shell: true, frame_rates: [0, 60], card_url: `/art/${id}.svg`, ...extra});
@@ -77,6 +78,12 @@ const PLAYER = {
 };
 const OPENBF_STORY = ['bf2_geo1', 'bf2_myg1'].map(map => ({id: `m-${map}`, game: 'openbf', mode: 'campaign', map, started_at: day(1), ended_at: day(1), result: 'won', score: 40, kills: 12, deaths: 3, extras: {}, title: 'openbf', name: 'Star Wars: Battlefront', map_label: map, mode_label: 'Campaign'}));
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
+const mon = (box, slot, speciesId, nickname, level, extra) => ({box, slot, speciesId, nickname, level, otId: 0x00c80064, ...extra});
+export const SAVE_FILE = buildSyntheticSave({layout: 'cfru', slot0: {
+  counter: 2, trainer: {name: 'Ann', gender: 0, trainerId: 100, secretId: 200, hours: 2, minutes: 0, seconds: 0},
+  party: [{speciesId: 6, nickname: 'Blaze', level: 58, heldItemId: 200}, {speciesId: 25, nickname: 'PIKACHU', level: 31}],
+  boxes: [mon(1, 1, 777, 'Petal', 22), mon(1, 2, 1, 'Sprout', 9), mon(1, 9, 131, 'Nessie', 35), mon(3, 10, 94, 'Spooky', 54, {heldItemId: 196})],
+}});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
 const VAULT = {fridge: true, devices: [DEVICE], games: [
   {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', available: true, uploaded: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
@@ -122,6 +129,7 @@ export function reply(method, path, query, body, origin) {
       : {id: 's-1', game: wanted?.id, kind: wanted?.kind, title: wanted?.title, coop: wanted?.coop, aspect: wanted?.aspect, input: {targets: {}}};
   }
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
+  if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};
   if (path === 'coop/rooms') return {room: 'made-up-room'};
   return null;
