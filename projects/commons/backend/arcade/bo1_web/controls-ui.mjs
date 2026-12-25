@@ -2,6 +2,7 @@ import {
   BO1_ACTIONS, BO1_KEY_PRESETS, CONTROLLER_LAYOUT, FOV_PRESETS, MAX_ADS_SCALE, MAX_FOV, MIN_ADS_SCALE, MIN_FOV,
   createBo1ControlsStore, createBo1EngineBridge, createInputModeDetector, createKeybindTranslator, effectiveCodeFor, formatKeyCode,
 } from './controls-config.mjs';
+import { createTouchControls } from './touch-controls.mjs';
 
 export const CONTROLS_RESERVED_PARAMS = Object.freeze(['fov', 'invert_y', 'ads_toggle', 'ads_sens', 'key_preset', 'keys']);
 
@@ -72,7 +73,7 @@ export function createXboxBadge(xbox, doc = globalThis.document) {
   return wrap;
 }
 
-export function createControlsCard({ store, inputMode, doc = globalThis.document, win = globalThis.window, onOpen = () => {}, onClose = () => {} } = {}) {
+export function createControlsCard({ store, inputMode, doc = globalThis.document, win = globalThis.window, touch = null, onOpen = () => {}, onClose = () => {} } = {}) {
   const style = el(doc, 'style', { textContent: STYLE });
   const modePill = el(doc, 'span', { className: 'bo1-ctrl-pill' });
   const closeBtn = el(doc, 'button', { type: 'button', className: 'bo1-ctrl-btn', textContent: 'Close', on: { click: () => setOpen(false) } });
@@ -196,6 +197,7 @@ export function createControlsCard({ store, inputMode, doc = globalThis.document
       sens.field, ads.field, fov.field,
       check('Invert Y look (mouse)', s.invertY, (v) => store.update({ invertY: v })),
       check('Toggle ADS (right-click toggles aim)', s.adsToggle, (v) => store.update({ adsToggle: v })),
+      touch && check('Touch controls (prototype, off by default)', touch.isEnabled(), (v) => touch.setEnabled(v)),
     ));
   }
 
@@ -293,6 +295,11 @@ export function attachBo1Controls({
   const bridge = createBo1EngineBridge({ store, getModule });
 
   let card = null;
+  const touch = createTouchControls({
+    doc, win, getModule,
+    onActivity: () => inputMode.setMode('touch'),
+    onOpenControls: () => card?.open?.(),
+  });
   const translator = createKeybindTranslator({
     win, doc,
     getKeybinds: () => store.get().keybinds,
@@ -300,7 +307,7 @@ export function attachBo1Controls({
   });
 
   card = createControlsCard({
-    store, inputMode, doc, win,
+    store, inputMode, doc, win, touch,
     onOpen: () => translator.releaseAll(),
     onClose: () => { if (isStarted()) { setDrawer?.(false); canvas?.focus?.(); } },
   });
@@ -324,7 +331,7 @@ export function attachBo1Controls({
   sensitivityEl?.addEventListener('input', onSens);
 
   return {
-    store, bridge, card, translator, inputMode,
+    store, bridge, card, touch, translator, inputMode,
     setMouse: (nextMouse) => store.setMouse(nextMouse),
     attach() { bridge.apply(); bridge.startFovLoop(); },
     apply: () => bridge.apply(),
@@ -334,6 +341,7 @@ export function attachBo1Controls({
       adsToggleEl?.removeEventListener('change', onAds);
       sensitivityEl?.removeEventListener('input', onSens);
       card.destroy();
+      touch.destroy();
       translator.destroy();
       bridge.destroy();
       inputMode.destroy();

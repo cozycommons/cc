@@ -102,7 +102,7 @@ BO1_WEB_HEADERS: dict[str, str] = {
 }
 BO1_WEB_ASSETS.update({
     name: BO1_WEB_DIR / name
-    for name in ("controls-config.mjs", "controls-ui.mjs")
+    for name in ("controls-config.mjs", "controls-ui.mjs", "touch-controls.mjs")
 })
 
 _FALLBACK_FRIDGE_TOKEN_KEY = secrets.token_bytes(32)
