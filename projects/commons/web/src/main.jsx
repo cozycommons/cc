@@ -8,6 +8,11 @@ import { installChunkRecovery } from './chunkRecovery.js'
 installChunkRecovery()
 
 async function boot() {
+  if (window.location.pathname === '/chefs-compat') {
+    const { startLegacyBridge } = await import('./chefs/legacyBridge.js');
+    startLegacyBridge();
+    return;
+  }
   if (window.location.search.includes('__canvas_fixture=')) {
     const [{ initCanvasFrameRuntime }] = await Promise.all([
       import('@cozy/canvas/runtime.js'),

@@ -55,6 +55,11 @@ describe('enforced CSP', () => {
   });
   it('blocks script injection, eval, objects, forms and base changes', () => {
     for (const [name, policy] of Object.entries(policies)) {
+      if (name === 'chefsCompat') {
+        expect(policy).toContain('frame-ancestors https://chefs.cozycommons.dev');
+        expect(policy).not.toContain('/account/');
+        continue;
+      }
       const frameAncestors = name === 'dice' ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
       for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');

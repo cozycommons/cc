@@ -14,6 +14,7 @@ const NO_ACCOUNT_CONTROL = {
   '/canvas': 'central screen canvas',
   '/__canvas': 'dev/canvas screen preview host',
   '/vital': 'redirect',
+  '/chefs/*': 'redirect in production; the local self-host keeps ChefsRoutes',
   '/sousvide': 'redirect',
   '/crowd-set': 'redirect',
   '*': 'redirect',
