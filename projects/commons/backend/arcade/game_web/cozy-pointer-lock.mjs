@@ -27,27 +27,45 @@ export function createPointerLock(canvas, {
   let cooldownUntil = 0;
   let remainingDrop = 0;
   let wasLocked = Boolean(doc && doc.pointerLockElement === canvas);
+  let promiseRequestsInFlight = 0;
+  let sawErrorDuringPromise = false;
+  let pendingPromiseErrorEvents = 0;
+  let lastPromiseRejectAt = -Infinity;
 
   const locked = () => Boolean(doc && canvas && doc.pointerLockElement === canvas);
 
-  const handleChange = () => {
+  const syncLockState = () => {
     const isLocked = locked();
     if (isLocked && !wasLocked) {
       suppressUntil = now() + suppressClickMs;
       cooldownUntil = 0;
       remainingDrop = Math.max(0, dropInitialMoves);
-    }
-    if (!isLocked && wasLocked) {
+      wasLocked = true;
+      onChange?.(true);
+    } else if (!isLocked && wasLocked) {
       suppressUntil = 0;
       cooldownUntil = now() + escCooldownMs;
       remainingDrop = 0;
+      wasLocked = false;
+      onChange?.(false);
     }
-    wasLocked = isLocked;
-    onChange?.(isLocked);
+    return isLocked;
+  };
+
+  const handleChange = () => {
+    syncLockState();
   };
 
   const handleError = (event) => {
     suppressUntil = 0;
+    if (promiseRequestsInFlight > 0) {
+      sawErrorDuringPromise = true;
+      return;
+    }
+    if (pendingPromiseErrorEvents > 0 && now() - lastPromiseRejectAt <= 50) {
+      pendingPromiseErrorEvents -= 1;
+      return;
+    }
     onError?.(event);
   };
 
@@ -57,20 +75,26 @@ export function createPointerLock(canvas, {
   function invokeLock(options) {
     lastOptions = options ?? {};
     if (!doc?.addEventListener) {
-      return Promise.resolve(options ? nativeLock(options) : nativeLock()).then(() => locked());
+      return Promise.resolve(options ? nativeLock(options) : nativeLock()).then(() => syncLockState());
     }
     return new Promise((resolve, reject) => {
       let settled = false;
+      let tracksPromise = false;
       const cleanup = () => {
         clearTimeout(timer);
         doc.removeEventListener('pointerlockchange', onDoneChange);
         doc.removeEventListener('pointerlockerror', onDoneError);
+        if (tracksPromise) {
+          tracksPromise = false;
+          promiseRequestsInFlight = Math.max(0, promiseRequestsInFlight - 1);
+        }
       };
       const finish = (ok) => {
         if (settled) return;
         settled = true;
         cleanup();
-        resolve(ok);
+        const isLocked = syncLockState();
+        resolve(ok || isLocked);
       };
       const onDoneChange = () => finish(locked());
       const onDoneError = () => finish(false);
@@ -80,11 +104,21 @@ export function createPointerLock(canvas, {
       try {
         const res = options ? nativeLock(options) : nativeLock();
         if (res && typeof res.then === 'function') {
+          // Promise-returning browsers (Chrome, Safari/WebKit) settle authoritatively via the promise;
+          // detach pointerlockerror so it cannot race ahead and swallow NotSupportedError.
+          tracksPromise = true;
+          sawErrorDuringPromise = false;
+          promiseRequestsInFlight += 1;
+          doc.removeEventListener('pointerlockerror', onDoneError);
           res.then(
             () => finish(locked()),
             (err) => {
               if (settled) return;
               settled = true;
+              if (!sawErrorDuringPromise) {
+                pendingPromiseErrorEvents += 1;
+                lastPromiseRejectAt = now();
+              }
               cleanup();
               reject(err);
             },

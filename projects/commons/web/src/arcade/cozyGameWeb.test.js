@@ -55,7 +55,9 @@ it('detects laptop/iGPU as performance, Safari Apple GPU as balanced, and RTX 40
   expect(detectGpuTier({ renderer: 'Apple GPU', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple GPU', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('balanced');
+  expect(detectGpuTier({ vendor: 'apple', architecture: 'apple', device: 'apple', description: 'apple', dpr: 2 })).toBe('balanced');
   expect(detectGpuTier({ renderer: 'Apple M2', dpr: 2 })).toBe('performance');
+  expect(detectGpuTier({ renderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'Apple M2', vendor: 'apple', architecture: 'metal-3', dpr: 2 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'Intel(R) Iris(R) Xe Graphics', dpr: 1 })).toBe('performance');
   expect(detectGpuTier({ renderer: 'AMD Radeon(TM) Graphics', dpr: 2 })).toBe('performance');
@@ -172,8 +174,18 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
   for (let i = 0; i < 40 && drs.scale < 1.0; i += 1) drs.sample(16.67);
   expect(drs.scale).toBe(1.0);
 
-  // observePhysicalSize uses devicePixelContentBoxSize and falls back cleanly on Safari
+  // observePhysicalSize uses devicePixelContentBoxSize and falls back cleanly on Safari (including DPR changes via matchMedia)
   const sizes = [];
+  const dprListeners = [];
+  const win = {
+    devicePixelRatio: 1.5,
+    matchMedia: vi.fn((query) => ({
+      media: query,
+      addEventListener: (_evt, fn) => { dprListeners.push({ query, fn }); },
+      removeEventListener: vi.fn(),
+    })),
+  };
+  const el = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
   class SafariObserver {
     constructor(cb) { this.cb = cb; }
     observe(_el, opts) {
@@ -182,9 +194,19 @@ it('persists quality overrides, exports SGSR v1 and fixed [0,1] CAS shaders, and
     }
     disconnect() {}
   }
-  const stop = observePhysicalSize({}, (sz) => sizes.push(sz), { win: { devicePixelRatio: 1.5 }, Observer: SafariObserver });
+  const stop = observePhysicalSize(el, (sz) => sizes.push(sz), { win, Observer: SafariObserver });
   expect(sizes[0]).toEqual({ width: 1920, height: 1080, dpr: 1.5 });
+  expect(dprListeners).toHaveLength(1);
+  expect(dprListeners[0].query).toBe('(resolution: 1.5dppx)');
+  win.devicePixelRatio = 2;
+  dprListeners[0].fn();
+  expect(sizes[1]).toEqual({ width: 2560, height: 1440, dpr: 2 });
+  expect(dprListeners).toHaveLength(2);
+  expect(dprListeners[1].query).toBe('(resolution: 2dppx)');
   stop();
+  win.devicePixelRatio = 1;
+  dprListeners[1].fn();
+  expect(sizes).toHaveLength(2);
 });
 
 it('caches unsupported unadjustedMovement for Safari, tracks Esc cooldown, filters first-frame spike, and locks keyboard', async () => {
@@ -298,6 +320,72 @@ it('deduplicates concurrent pointer lock requests and falls back ONLY on NotSupp
   expect(errEventCanvas.requestPointerLock).toHaveBeenCalledTimes(1);
   expect(plErrEvent.unadjustedSupported).toBe(true);
   plErrEvent.destroy();
+});
+
+it('synchronizes lock state when requestPointerLock resolves before pointerlockchange and avoids pointerlockerror races', async () => {
+  let clock = 5000;
+  const doc = makeFakeDoc();
+  const changes = [];
+  // Chrome 159 macOS sets pointerLockElement and resolves the Promise before dispatching pointerlockchange.
+  const chromeCanvas = {
+    requestPointerLock: vi.fn(() => {
+      doc.pointerLockElement = chromeCanvas;
+      return Promise.resolve();
+    }),
+  };
+  const plChrome = createPointerLock(chromeCanvas, { doc, now: () => clock, onChange: (l) => changes.push(l) });
+  expect(await plChrome.request()).toBe(true);
+  expect(plChrome.shouldSuppressClick()).toBe(true);
+  expect(plChrome.filterDelta(500, -300)).toEqual([0, 0]);
+  expect(changes).toEqual([true]);
+  // Late pointerlockchange must not duplicate onChange(true)
+  doc.emit('pointerlockchange');
+  expect(changes).toEqual([true]);
+  plChrome.release();
+  expect(changes).toEqual([true, false]);
+  plChrome.destroy();
+
+  // WebKit/Chrome race: pointerlockerror fires BEFORE Promise rejects with NotSupportedError -> must STILL fall back cleanly with 0 onError calls.
+  const onFallbackError = vi.fn();
+  const notSupported = new Error('unadjustedMovement unsupported');
+  notSupported.name = 'NotSupportedError';
+  const racingCanvas = {
+    requestPointerLock: vi.fn((opts) => {
+      if (opts?.unadjustedMovement) {
+        return new Promise((_, reject) => {
+          queueMicrotask(() => {
+            doc.emit('pointerlockerror', { type: 'pointerlockerror' });
+            reject(notSupported);
+          });
+        });
+      }
+      doc.pointerLockElement = racingCanvas;
+      return Promise.resolve();
+    }),
+  };
+  const plRace = createPointerLock(racingCanvas, { doc, now: () => clock, onError: onFallbackError });
+  expect(await plRace.request()).toBe(true);
+  expect(plRace.unadjustedSupported).toBe(false);
+  expect(onFallbackError).not.toHaveBeenCalled();
+  plRace.release();
+  plRace.destroy();
+
+  // Real rejection + trailing pointerlockerror event must fire onError only ONCE.
+  const onRefusedError = vi.fn();
+  const wrongDoc = new Error('Pointer lock requires the window to have focus.');
+  wrongDoc.name = 'WrongDocumentError';
+  const doubleErrCanvas = {
+    requestPointerLock: vi.fn(() => {
+      setTimeout(() => doc.emit('pointerlockerror', { type: 'pointerlockerror' }), 5);
+      return Promise.reject(wrongDoc);
+    }),
+  };
+  const plDouble = createPointerLock(doubleErrCanvas, { doc, now: () => clock, onError: onRefusedError });
+  expect(await plDouble.request()).toBe(false);
+  await new Promise((r) => setTimeout(r, 15));
+  expect(onRefusedError).toHaveBeenCalledTimes(1);
+  expect(onRefusedError).toHaveBeenCalledWith(wrongDoc);
+  plDouble.destroy();
 });
 
 it('implements the full window.__cozyPerf contract with O(1) ring buffer, work metrics, and frames reset', () => {
