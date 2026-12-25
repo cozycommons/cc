@@ -17,6 +17,7 @@ import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
 import {ago} from './RunHistory';
 import SaveCarryOver from './SaveCarryOver.jsx';
+import SaveBoxes from './SaveBoxes.jsx';
 import {useArcadeSession} from './useArcadeSession.js';
 import './arcade.css';
 import './arcade-profile.css';
@@ -117,6 +118,7 @@ function SaveRow({game, save, request, onChange}) {
       {!save.current && <Button size="sm" variant="outline" disabled={busy} aria-label={`Use the save from ${time}`} onClick={() => post('use')}>Use this save</Button>}
       {save.held && <Button size="sm" variant="outline" disabled={busy} aria-label={`Ignore the save from ${time}`} onClick={() => post('dismiss')}>Ignore</Button>}
       <Button size="sm" variant="outline" disabled={busy} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
+      <SaveBoxes {...{game, save, request, time}} />
     </span>
     {error && <p role="alert">{error}</p>}
   </li>;
