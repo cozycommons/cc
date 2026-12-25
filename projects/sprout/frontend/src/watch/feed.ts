@@ -50,23 +50,6 @@ export function feedCards(scope: FeedScope & { filter: FeedFilter; earBand: numb
   return clips.filter((clip) => filter !== "kids" || clip.kidSafe).sort((a, b) => stretch(a) - stretch(b));
 }
 
-export function bestClip(
-  { feed, lane, kidsOnly }: FeedScope,
-  patternIds: readonly string[],
-): { clipId: string; lineId?: string; patternId: string } | null {
-  const clips = inScope({ feed, lane, kidsOnly });
-  const [moment] = feed.gluePacks
-    .flatMap((pack) => pack.moments)
-    .filter(({ patternId, clipId }) => patternIds.includes(patternId) && clips.some((clip) => clip.clipId === clipId))
-    .sort((a, b) => b.interestScore - a.interestScore);
-  if (moment) return { clipId: moment.clipId, lineId: moment.lineId, patternId: moment.patternId };
-  for (const patternId of patternIds) {
-    const clip = clips.find((entry) => entry.patternTags.includes(patternId));
-    if (clip) return { clipId: clip.clipId, patternId };
-  }
-  return null;
-}
-
 export type ExampleRef = ExamplesIndex["entries"][string]["refs"][number];
 
 export interface ClipExamples {

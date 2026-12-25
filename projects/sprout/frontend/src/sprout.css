@@ -154,6 +154,7 @@
   --color-media-text: #f4f5f8;
   --color-media-muted: #a9adbb;
   --color-media-accent: #aab7ff;
+  --color-media-on-accent: #202438;
   --color-scrim: #161b2e8c;
 
   /* Shape, depth, motion */
