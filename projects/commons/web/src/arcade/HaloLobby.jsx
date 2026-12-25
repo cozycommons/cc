@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { rememberGame } from './recentGames';
@@ -123,6 +124,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const handledPlayLinkRef = useRef(null);
   const music = useOrbitalChoirMusic();
   usePageTitle('Halo: Combat Evolved');
+  useEffect(() => registerPageAgent(), []);
 
   const settings = room ? { ...DEFAULT_SETTINGS, ...room.settings } : fitSettings(meta, draft);
   const running = room?.status === 'in_progress';

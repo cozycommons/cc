@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { rememberGame } from './recentGames';
@@ -52,6 +53,8 @@ export default function MinecraftLobby() {
   const [copiedPackUrl, setCopiedPackUrl] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => registerPageAgent(), []);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const { data: res } = await supabase.auth.getSession();
@@ -235,7 +238,7 @@ export default function MinecraftLobby() {
                   aria-label="Refresh server status"
                   title="Refresh status"
                 >
-                  <RefreshCw size={14} />
+                  <RefreshCw size={14} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -243,7 +246,7 @@ export default function MinecraftLobby() {
             <div className="mc-address-row">
               <code>{address}</code>
               <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyAddress}>
-                {copied ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}
+                {copied ? <><Check size={14} aria-hidden="true" /> Copied</> : <><Copy size={14} aria-hidden="true" /> Copy</>}
               </button>
             </div>
             {session && (
@@ -254,7 +257,7 @@ export default function MinecraftLobby() {
                   disabled={waking || server?.state === 'online' || server?.state === 'starting' || server?.state === 'unconfigured'}
                   onClick={handleWake}
                 >
-                  <Power size={15} />
+                  <Power size={15} aria-hidden="true" />
                   {waking ? 'Waking…' : server?.state === 'online' ? 'Server Online' : server?.state === 'starting' ? 'Waking up…' : 'Wake Server'}
                 </button>
               </div>
@@ -272,7 +275,7 @@ export default function MinecraftLobby() {
         ) : (
           <div className="mc-grid">
             <section className="mc-card" aria-labelledby="mc-link-heading">
-              <h2 id="mc-link-heading"><ShieldCheck size={18} /> Your Minecraft Account</h2>
+              <h2 id="mc-link-heading"><ShieldCheck size={18} aria-hidden="true" /> Your Minecraft Account</h2>
               <p className="mc-muted">
                 Enter your Minecraft Java username. Cozy checks it with Mojang so typos are caught
                 right away and keeps the server allowlist synced automatically.
@@ -307,7 +310,7 @@ export default function MinecraftLobby() {
                     onClick={handleUnlink}
                     disabled={saving}
                   >
-                    <Trash2 size={14} /> Unlink
+                    <Trash2 size={14} aria-hidden="true" /> Unlink
                   </button>
                 </div>
               )}
@@ -315,7 +318,7 @@ export default function MinecraftLobby() {
 
             <section className="mc-card" aria-labelledby="mc-allowlist-heading">
               <h2 id="mc-allowlist-heading">
-                <Users size={18} /> Cozy Allowlist
+                <Users size={18} aria-hidden="true" /> Cozy Allowlist
                 <span className="mc-count">{allowlist.length}</span>
               </h2>
               {loading ? (
@@ -372,13 +375,13 @@ export default function MinecraftLobby() {
             </div>
             <div className="mc-pack-actions">
               <a className="mc-btn mc-btn-primary" href={packUrl} download="cozy-beta-1.7.3-qol-prism.zip">
-                <Download size={15} /> Download Cozy QoL Pack
+                <Download size={15} aria-hidden="true" /> Download Cozy QoL Pack
               </a>
               <a className="mc-btn mc-btn-secondary" href={shadersPackUrl} download="cozy-beta-1.7.3-shaders-prism.zip">
-                <Download size={14} /> + Shaders Pack
+                <Download size={14} aria-hidden="true" /> + Shaders Pack
               </a>
               <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
-                {copiedPackUrl ? <><Check size={14} /> Copied URL</> : <><Copy size={14} /> Copy Import URL</>}
+                {copiedPackUrl ? <><Check size={14} aria-hidden="true" /> Copied URL</> : <><Copy size={14} aria-hidden="true" /> Copy Import URL</>}
               </button>
               <a className="mc-minimal-link" href={minimalPackUrl} download="cozy-beta-1.7.3-minimal-prism.zip">
                 Minimal vanilla pack

@@ -2,6 +2,7 @@
 the ticket in the address, and the profile token in a header, where it stays out of logs and copied links."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections import deque
@@ -12,7 +13,7 @@ from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 from storage3.utils import StorageException
 
-from .fridge_maps import stream_fridge_file
+from .fridge_maps import STORE_ERRORS, stream_fridge_file
 from .save_vault import VaultMissing, file_sha256
 from .vault_routes import (
     MAX_ID,
@@ -24,12 +25,15 @@ from .vault_routes import (
     library_now,
     read_capped,
     reply,
+    roms,
     save_limit,
     title,
     vault,
 )
 from .vault_routes import HEADERS as VAULT_HEADERS
 from .web_profiles import renew_launch_ticket, verify_launch_ticket, verify_profile_token
+
+logger = logging.getLogger(__name__)
 
 GAME = "handheld"
 HEADERS = {**VAULT_HEADERS, "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer"}
@@ -101,11 +105,13 @@ def handheld_rom(game_id: int, request: Request, claims: dict = Depends(launch))
     game = answer(vault(request).game, user_id, checked(game_id))
     if game["rom_blob"]:
         return added_rom(request, user_id, game, {**HEADERS, "Accept-Ranges": "none"})
-    _, found, fridge = library_now(request, user_id)
+    try:
+        found = roms(request, user_id)
+    except STORE_ERRORS:
+        logger.warning("arcade save vault could not read Fridge", exc_info=True)
+        raise HTTPException(503, "Cozy Fridge is not answering", headers=BUSY) from None
     if rom := found.get(game["rom_sha256"]):
         return stream_fridge_file(request, user_id, rom, HEADERS)
-    if not fridge:
-        raise HTTPException(503, "Cozy Fridge is not answering", headers=BUSY)
     raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)
 
 

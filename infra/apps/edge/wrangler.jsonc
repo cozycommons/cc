@@ -9,13 +9,15 @@
     { "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" },
     { "pattern": "ping.cozycommons.dev", "custom_domain": true },
     { "pattern": "vital.cozycommons.dev", "custom_domain": true },
-    { "pattern": "sprout.cozycommons.dev", "custom_domain": true }
+    { "pattern": "sprout.cozycommons.dev", "custom_domain": true },
+    { "pattern": "chefs.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
     { "binding": "WORKOUT", "service": "workout" },
     { "binding": "PING", "service": "ping" },
     { "binding": "VITAL", "service": "vital" },
-    { "binding": "SPROUT", "service": "sprout" }
+    { "binding": "SPROUT", "service": "sprout" },
+    { "binding": "CHEFS", "service": "chefs" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",

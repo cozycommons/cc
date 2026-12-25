@@ -119,7 +119,7 @@
 .arcade-runs-drawer .arcade-runs{padding:0;background:none;border:0}
 .arcade-runs-drawer .run-list{max-height:none}
 
-.arcade-drawer{position:fixed;z-index:20;inset:0 0 0 auto;width:min(460px,100vw);display:flex;flex-direction:column;gap:20px;padding:20px 22px;overflow:auto;background:#0e1320;border-left:1px solid var(--line);box-shadow:-24px 0 70px #000b}
+.arcade-drawer{position:fixed;z-index:45;inset:0 0 0 auto;width:min(460px,100vw);display:flex;flex-direction:column;gap:20px;padding:20px 22px;overflow:auto;background:#0e1320;border-left:1px solid var(--line);box-shadow:-24px 0 70px #000b}
 .arcade-drawer-head{display:flex;align-items:center;justify-content:space-between}
 .arcade-drawer-head h2{font-size:.95rem;font-weight:900;letter-spacing:.18em;text-transform:uppercase}
 .arcade-settings{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -287,7 +287,7 @@
 .arcade:not([data-portal]):not([data-shell-cabinet]) .arcade-theme-toggle{
   margin-left:auto;padding:6px 10px;font-size:.8rem;
 }
-.arcade[data-portal] :is(a,button):focus-visible{outline:3px solid #1382ce;outline-offset:2px}
+.arcade[data-portal] :is(a,button,input,select,summary):focus-visible{outline:3px solid #1382ce;outline-offset:2px}
 .arcade:is([data-portal],[data-shell-cabinet]) :is(.arcade-bar,.arcade-drawer) :is(a,button):focus-visible{
   outline:2px solid white;outline-offset:2px;box-shadow:0 0 0 5px #075699;
 }
@@ -346,7 +346,7 @@
 .portal-series-card strong{display:block;color:#075496;font:bold 15px/1.2 Arial,sans-serif}
 .portal-series-card span{display:block;margin-top:2px;color:#526574;font-size:12px}
 .portal-series-actions{display:flex;align-items:center;gap:8px}
-.arcade .portal-series-play{display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border:1px solid #265a07;border-radius:5px;background:linear-gradient(#95de45,#529c13);color:#fff;font:bold 12px/1.2 Arial,sans-serif;text-shadow:0 1px #164400;box-shadow:0 2px 0 #2f610d}
+.arcade .portal-series-play{display:inline-flex;align-items:center;gap:5px;padding:5px 12px;border:1px solid #1f4d06;border-radius:5px;background:linear-gradient(#3a8212,#255d08);color:#fff;font:bold 12px/1.2 Arial,sans-serif;text-shadow:0 1px #103300;box-shadow:0 2px 0 #1f4d06}
 .arcade .portal-series-play:hover:not(:disabled){filter:brightness(1.08)}
 .portal-card-foot{margin-top:auto;padding-top:7px;border-top:1px solid #d4e0ea;font-size:12px;color:#526574}
 .portal-card-foot span+span{display:flex;align-items:center;color:#065897;font-weight:bold}
@@ -365,8 +365,8 @@
 .portal-play{margin-top:14px;display:grid;justify-items:start;gap:10px}
 .portal-play .arcade-note,.portal-play label,.portal-panel-body label{font:inherit;color:var(--ink);text-transform:none;letter-spacing:normal}
 .arcade .portal-play .arcade-play{
-  margin:0;letter-spacing:.025em;text-transform:none;padding:9px 22px;border-radius:6px;border:1px solid #265a07;background:linear-gradient(#95de45,#70b829 48%,#529c13 51%,#64af19);
-  color:white;text-shadow:0 1px 2px #164400;box-shadow:inset 0 1px 1px #f1ffb9,0 3px #2f610d;font:bold 17px/1.25 'Trebuchet MS',Arial,sans-serif
+  margin:0;letter-spacing:.025em;text-transform:none;padding:9px 22px;border-radius:6px;border:1px solid #1f4d06;background:linear-gradient(#3a8212,#2f6e0c 48%,#255d08 51%,#2e6b0c);
+  color:white;text-shadow:0 1px 2px #103300;box-shadow:inset 0 1px 1px #b6ef78,0 3px #1f4d06;font:bold 17px/1.25 'Trebuchet MS',Arial,sans-serif
 }
 .arcade .portal-play .arcade-play:before{content:'▶';margin-right:9px;font-size:13px}
 .arcade .portal-play .arcade-play:hover:not(:disabled){filter:brightness(1.08)}
@@ -493,8 +493,8 @@
   box-shadow:inset 0 0 0 1px #6fd6ff33,inset 0 -3px 0 #4be3ff55,0 3px 0 #001a34,0 10px 26px #00112355
 }
 .portal-spot-copy{min-width:0}
-.portal-spot-eyebrow{display:inline-flex;align-items:center;gap:6px;margin:0;padding:3px 9px;border-radius:999px;
-  background:linear-gradient(#ffdd69,#ffb22a);color:#452908;font:bold 11px/1.3 Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.portal-spot-eyebrow{display:inline-flex;align-items:center;gap:6px;margin:0;padding:4px 10px;border-radius:8px;
+  background:linear-gradient(#ffdd69,#ffb22a);color:#452908;font:bold 11px/1.35 Arial,sans-serif;letter-spacing:.06em;text-transform:uppercase}
 .portal-spot-eyebrow svg{fill:currentColor}
 .portal-spotlight h2{margin:10px 0 0;color:#fff;font:italic 900 clamp(26px,3.6vw,38px)/1.05 'Arial Black',Arial,sans-serif;
   letter-spacing:-1px;text-shadow:0 3px #03101f,0 0 18px #4be3ff66}
@@ -551,10 +551,14 @@
   .portal-grid .portal-cover{grid-row:1 / span 3;align-self:start;width:96px}
   .portal-grid .portal-card-head{margin-top:0}
   .portal-grid .portal-summary{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:12px;line-height:1.35}
+  .portal-grid .launcher-game-card .portal-summary{display:block;overflow:visible;-webkit-line-clamp:unset}
   .portal-grid .portal-card-foot{padding-top:4px}
   .portal-spotlight{gap:8px;margin:8px 8px 0;padding:10px}
   .portal-spotlight h2{margin-top:0;font-size:22px}
   .portal-spot-summary{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-top:4px;font-size:13px;line-height:1.35}
+  .launcher-hero .portal-spot-summary{display:block;overflow:visible;-webkit-line-clamp:unset}
+  .launcher-cmd-bar{flex-wrap:wrap;padding:8px 10px}
+  .launcher-cmd-bar code{white-space:normal;overflow-wrap:anywhere}
 }
 .portal-main video{display:block;width:100%;margin-top:8px;background:#071e3b;aspect-ratio:4/3;object-fit:contain;border-radius:6px}
 
@@ -775,8 +779,11 @@
   background:linear-gradient(#f8fcff,#dceaf4);border-bottom:1px solid var(--edge);box-shadow:0 1px white;
 }
 .portal-subnav-link{
-  display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border:1px solid #8bb6d7;border-radius:999px;
+  display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:4px 12px;box-sizing:border-box;border:1px solid #8bb6d7;border-radius:999px;
   background:linear-gradient(#fff,#e4eef6);color:#145687;font:bold 12.5px/1.4 Arial,sans-serif;text-decoration:none;
+}
+@media(pointer:coarse){
+  .portal-subnav-link{min-height:40px}
 }
 .portal-subnav-link:hover{background:#fff5d4;border-color:#da8b15;color:#452908;text-decoration:none}
 .portal-subnav-link[aria-current=page]{
@@ -808,7 +815,7 @@
 }
 .portal-link-row{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:13px}
 .portal-link-row a:not(.portal-cta-btn){display:inline-flex;align-items:center;gap:4px;color:#075496;font-weight:bold}
-.portal-bullet-list{margin:0;padding-left:18px;display:grid;gap:8px;font-size:13px;color:#274258}
+.portal-bullet-list{margin:0;padding-left:18px;list-style:disc;display:grid;gap:8px;font-size:13px;color:#274258}
 .portal-details{margin-top:10px;padding-top:8px;border-top:1px solid #d4e0ea;font-size:12.5px;color:#355269}
 .portal-details summary{cursor:pointer;font-weight:bold;color:#075496}
 
