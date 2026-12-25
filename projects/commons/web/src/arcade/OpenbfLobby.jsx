@@ -37,7 +37,7 @@ const ARMIES = { rep: 'Republic', cis: 'Separatists', all: 'Rebels', imp: 'Empir
 const ERA_ARMIES = { cw: ['rep', 'cis'], gcw: ['all', 'imp'] };
 const MIXED_ARMIES = ['rep,imp', 'all,cis', 'rep,all', 'cis,imp'];
 const RULES_KEY = 'cozy.openbf.rules';
-const USUAL_RULES = { couch: '', teams: '', reinforcements: '', time_limit: '', first: '', second: '' };
+const USUAL_RULES = { couch: '', teams: '', reinforcements: '', time_limit: '', first: '', second: '', any_class: '' };
 const COUCH = [
   { id: '', label: 'Just you' },
   { id: '2', label: '2: keyboard and a controller' }, { id: '2,pads', label: '2: a controller each' },
@@ -71,6 +71,8 @@ function loadSavedDraft() {
   return { ...draft, bots: BOT_COUNTS.includes(draft.bots) ? draft.bots : DEFAULT_DRAFT.bots };
 }
 
+const PLAY_AS = [{ id: '', label: 'The army’s classes' }, { id: '1', label: 'Anyone, picked in the pause menu' }];
+
 const loadSavedRules = () => ({ ...USUAL_RULES, ...loadMatch(RULES_KEY) });
 
 // Hunts, hero battles, XL and space have armies of their own.
@@ -80,6 +82,7 @@ function rulesQuery(rules, settings) {
   return {
     couch: rules.couch || null,
     teams: (mixesArmies(settings) && rules.teams) || null,
+    any_class: (!rules.couch && rules.any_class) || null,
     reinforcements: rules.reinforcements || null,
     time_limit: rules.time_limit || null,
     team_difficulty: rules.first || rules.second
@@ -191,6 +194,7 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
             onChange={(teams) => onChange({ teams })}
           />
         )}
+        {!rules.couch && <Pick label="Play as" value={rules.any_class} options={PLAY_AS} disabled={disabled} onChange={(any_class) => onChange({ any_class })} />}
         <Pick label="Reinforcements" value={rules.reinforcements} options={REINFORCEMENTS} disabled={disabled} onChange={(reinforcements) => onChange({ reinforcements })} />
         <Pick label="Time limit" value={rules.time_limit} options={TIME_LIMITS} disabled={disabled} onChange={(time_limit) => onChange({ time_limit })} />
         <Pick label={`${armies[0]} bots`} value={rules.first} options={skills} disabled={disabled} onChange={(first) => onChange({ first })} />
