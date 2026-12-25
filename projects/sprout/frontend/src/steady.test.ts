@@ -67,4 +67,6 @@ test("a missing page after an update reloads once, never in a loop", () => {
   expect(reloadForNewVersion(stale)).toBe(true);
   expect(reloadForNewVersion(stale)).toBe(false);
   expect(reload).toHaveBeenCalledOnce();
+  window.sessionStorage.clear();
+  expect(reloadForNewVersion(new TypeError("'text/html' is not a valid JavaScript MIME type."))).toBe(true);
 });

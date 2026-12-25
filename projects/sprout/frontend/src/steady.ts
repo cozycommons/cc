@@ -7,7 +7,7 @@ const READ_RETRY_MS = [300, 900];
 const busy = new Set([502, 503, 504]);
 const reloadKey = "sprout:chunk-reload";
 const RELOAD_WINDOW_MS = 60_000;
-const chunkFailure = /dynamically imported module|importing a module script|unable to preload css/i;
+const chunkFailure = /dynamically imported module|importing a module script|unable to preload css|valid javascript mime type/i;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
