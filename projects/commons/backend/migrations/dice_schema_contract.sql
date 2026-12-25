@@ -438,3 +438,6 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0119: Browser play: Nintendo DS games, and vault saves pushed with the save they were played on from.
 -- arcade_readiness() above now attests the new save columns, the platforms, the save sources and the account check's grants.
+
+-- 0120: Cartridge codes on vault games for suggesting which earlier version to carry a save over from.
+-- arcade_readiness() above now attests the cartridge_code column.

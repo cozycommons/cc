@@ -769,6 +769,87 @@ describe('Black Ops match start', () => {
     expect(two.say).toHaveBeenCalledOnce();
   });
 
+  describe('with two tabs of one browser', () => {
+    const xpOf = (bytes) => [1000, 5000, 6000, 7000, 8000].find((xp) => String(save({ xp })) === String(bytes));
+
+    async function twoTabs(token = 'wp.x') {
+      const { account, request } = fakeAccount();
+      const storage = memoryStorage();
+      const start = await openProgress({ storage, token, request });
+      start.write(save());
+      await start.upload();
+      const said = [vi.fn(), vi.fn()];
+      const tabs = await Promise.all(said.map((say) => openProgress({ storage, token, request, say })));
+      return { account, request, tabs, said, saved: () => xpOf(savedBytes(account.files)), next: async () => xpOf((await openProgress({ storage, token, request })).read()) };
+    }
+
+    it('keeps the save of the tab that saved first, in the browser and the account', async () => {
+      const { tabs: [one, two], said, saved, next } = await twoTabs();
+      one.write(save({ xp: 6000 }));
+      await one.upload();
+      two.write(save({ xp: 7000 }));
+      await two.upload();
+      await one.upload();
+      expect(saved()).toBe(6000);
+      one.write(save({ xp: 7000 }));
+      two.write(save({ xp: 8000 }));
+      await one.upload();
+      expect(saved()).toBe(7000);
+      expect(await next()).toBe(7000);
+      expect(said.map((say) => say.mock.calls.length)).toEqual([0, 1]);
+    });
+
+    it('never uploads a save from the other tab', async () => {
+      const { tabs: [one, two], saved, next } = await twoTabs();
+      two.write(save({ xp: 7000 }));
+      one.write(save({ xp: 6000 }));
+      await one.upload();
+      expect(saved()).toBe(5000);
+      await two.upload();
+      expect(saved()).toBe(7000);
+      expect(await next()).toBe(7000);
+    });
+
+    it('works the same without an account', async () => {
+      const { request, tabs: [one, two], said, next } = await twoTabs('');
+      two.write(save({ xp: 7000 }));
+      one.write(save({ xp: 6000 }));
+      two.write(save({ xp: 8000 }));
+      expect(await next()).toBe(8000);
+      expect(said.map((say) => say.mock.calls.length)).toEqual([1, 0]);
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('does not call the other tab\'s newer save damaged', async () => {
+      const { tabs: [one, two], said } = await twoTabs();
+      one.write(save({ xp: 7000 }));
+      two.write(save({ xp: 1000 }));
+      expect(two.stopped()).toBe(false);
+      expect(said[1].mock.calls).toEqual([[expect.stringMatching(/another tab/)]]);
+    });
+  });
+
+  it('stops saving in the browser once another device has saved to the account', async () => {
+    const account = fakeAccount();
+    const [here, there] = [await session({ from: null, account }), await session({ from: null, account })];
+    there.progress.write(save({ xp: 7000 }));
+    await there.progress.upload();
+    here.progress.write(save());
+    await here.progress.upload();
+    here.progress.write(save({ xp: 6000 }));
+    expect(readProgress(here.storage, 'cozy-bo1-progress:abc')).toEqual(save());
+    expect((await here.open()).read()).toEqual(save({ xp: 7000 }));
+  });
+
+  it('keeps saving after the browser storage is cleared', async () => {
+    const { progress, storage, account } = await session({ from: null });
+    progress.write(save());
+    storage.setItem('cozy-bo1-progress:abc', '');
+    progress.write(save({ xp: 6000 }));
+    await progress.upload();
+    expect(savedBytes(account.files)).toEqual(save({ xp: 6000 }));
+  });
+
   it('still plays when the account cannot be reached', async () => {
     const say = vi.fn();
     const progress = await openProgress({ storage: memoryStorage(), token: 'wp.x', say, request: async () => { throw new Error('offline'); } });
