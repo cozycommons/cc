@@ -52,6 +52,7 @@ PAGE_FILES = {
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
+        "cozy-gamepad.mjs",
     )
 }
 

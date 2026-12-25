@@ -954,6 +954,14 @@ with `Cross-Origin-Resource-Policy: same-origin`):
   datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
   back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +
   `ARCADE_RELAY_TICKET_SECRET`.
+- `cozy-gamepad.mjs`: `createGamepadManager({ onConnect, onDisconnect, onInputModeChange })` provides zero-allocation
+  per-frame `poll()` snapshots (normalized sticks, analog triggers, and `pressed` / `justPressed` / `justReleased`
+  edges), controller family & glyph detection (`detectControllerFamily`, `getButtonLabel`, `getGlyphSet`,
+  `formatPrompt` for `xbox`, `playstation`, `nintendo`, and `generic`), radial stick shaping (`shapeStick` with inner
+  deadzone, outer threshold, exponential curve, and sensitivity with zero cardinal snapping), flicker-free KB/M ↔
+  Gamepad input mode switching (ignoring stick drift and sub-threshold mouse jitter), safe `rumble()` /
+  `rumbleGamepad()` haptics with intensity scaling and graceful Safari/unsupported no-ops, and optional
+  connect/disconnect HUD toasts (`toast: true`).
 
 ## Self-hosted games
 

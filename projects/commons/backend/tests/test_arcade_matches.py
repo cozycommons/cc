@@ -296,6 +296,7 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
+        "cozy-gamepad.mjs",
     ):
         for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
             reply = client.get(path)
