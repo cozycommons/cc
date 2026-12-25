@@ -119,6 +119,7 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
         "@cozy/canvas": cozyCanvas,
+        "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
       },
     },
     test: {
