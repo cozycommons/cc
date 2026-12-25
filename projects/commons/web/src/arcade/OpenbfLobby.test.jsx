@@ -256,6 +256,9 @@ describe('OpenbfLobby', () => {
     expect(hash.get('relay')).toBe(room.relay.url);
     expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
     expect(JSON.parse(hash.get('wt_relay'))).toEqual(wt);
+    // The desktop game would sit alone on the other relay.
+    expect(screen.getByText(/desktop app doesn’t have yet/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy room ticket' })).toBeNull();
   });
 
   it('starts your own battle with the settings on the page', async () => {

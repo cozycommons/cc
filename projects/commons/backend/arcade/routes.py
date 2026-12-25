@@ -1716,5 +1716,8 @@ def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
         return {"allow": False, "code": 4404, "reason": "not a member of this room"}
     if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
         return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    if not hub.on_wt_relay(room):
+        return {"allow": False, "code": 4401, "reason": "this room is on the other relay"}
+    hub.wt_joined(member)
     wt_relay_note_join(payload.room, payload.user_id)
     return {"allow": True, "code": 0, "reason": ""}

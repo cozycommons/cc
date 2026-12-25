@@ -754,7 +754,9 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
                 {room?.relay && (
                   <details>
                     <summary>Playing in the desktop app?</summary>
-                    <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>
+                    {room.relay.wt
+                      ? <p>This room uses the browser’s faster connection, which the desktop app doesn’t have yet. Play it here.</p>
+                      : <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>}
                   </details>
                 )}
               </PartyPanel>

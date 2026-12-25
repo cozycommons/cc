@@ -95,7 +95,7 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
     monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", secret)
 
     long_cjk_name = "猫" * 30  # 90 UTF-8 bytes
-    desc = wt_relay_descriptor(
+    asked = dict(
         code="bo1-zm01",
         user_id="user-42",
         profile="ipv4_12",
@@ -105,6 +105,10 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
         max_players=4,
         membership_seq=5,
     )
+    assert wt_relay_descriptor(**asked) is None, "without the admin bridge a kick would never reach the relay"
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://cozy-arcade-relay:8081")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "a" * 24)
+    desc = wt_relay_descriptor(**asked)
     assert desc is not None
     assert desc["profile"] == "ipv4_12"
     assert desc["wt_url"] == "https://relay.cozycommons.dev/wt/ipv4_12/bo1-zm01"
@@ -329,7 +333,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
             monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
 
             hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
-            code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+            code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
             hub.join(code, user_id="guest", name="Guest")
             if asked_before:
                 hub.sweep()
@@ -376,7 +380,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
     mono2 = [5000.0]
     monkeypatch.setattr(room_base.time, "monotonic", lambda: mono2[0])
     hub2 = openbf_rooms.OpenbfRoomHub(clock=lambda: now2[0])
-    code2 = hub2.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    code2 = hub2.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
     now2[0] += 600.0
     mono2[0] += 600.0
     hub2.sweep()
@@ -405,7 +409,7 @@ def test_one_failed_check_then_a_gap_does_not_close_match(monkeypatch):
     now, mono = [1000.0], [5000.0]
     monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
     hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
-    code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
     hub.join(code, user_id="b", name="B")
     now[0] += 1000.0
     mono[0] += 1000.0

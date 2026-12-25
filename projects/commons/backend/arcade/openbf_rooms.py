@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .origin import public_websocket_origin
@@ -28,8 +29,10 @@ from .room_base import (
     env_int,
     room_store,
     wt_relay_descriptor,
+    wt_relay_known_peers,
+    wt_relay_look,
     wt_relay_notify_start,
-    wt_relay_sweep_state,
+    wt_relay_ready,
 )
 from .store import Store
 from .web_profiles import verify_launch_ticket
@@ -42,6 +45,8 @@ MAX_PEER_ID = 0xFFFF
 MAX_BOTS = 32
 KICK_COOLDOWN_SECONDS = 60.0
 ENGINE_ASSET = "web/openbf/pkg/game_bg.wasm"
+# A package whose page can play over the Go relay has this file.
+WT_RELAY_ASSET = "web/openbf/wt-relay.json"
 RELAY_TICKET_PREFIX = "or."
 
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
@@ -201,6 +206,8 @@ class OpenbfRoom:
     banned: set[str] = field(default_factory=set)
     kicked: dict[str, float] = field(default_factory=dict)
     engine: str | None = None
+    # Every player of a room is on one relay, picked when the room is made: the Go one, or the one in this process.
+    wt_relay: bool = False
     members: dict[str, OpenbfMember] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
 
@@ -267,6 +274,13 @@ class OpenbfRoomHub(BaseRoomHub):
         self.rooms: dict[str, OpenbfRoom] = {}
         self.relay: RelayListener | None = None
         self.active_engine: str | None = None
+        self.engine_has_wt = False
+
+    def on_wt_relay(self, room: OpenbfRoom) -> bool:
+        return room.wt_relay
+
+    def wt_rooms(self) -> list[str]:
+        return [code for code, room in self.rooms.items() if room.wt_relay]
 
     def _relay_member_key(self, member: OpenbfMember) -> int:
         return member.peer_id
@@ -302,7 +316,7 @@ class OpenbfRoomHub(BaseRoomHub):
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
-        wt_peers, _ = wt_relay_sweep_state(room.code, need_fresh=False)
+        wt_peers = wt_relay_known_peers(room.code) if room.wt_relay else set()
         return {
             "code": room.code,
             "game": self.game_id,
@@ -321,7 +335,7 @@ class OpenbfRoomHub(BaseRoomHub):
                     "peer_id": m.peer_id,
                     "ready": m.ready,
                     "is_host": m.user_id == room.host_user_id,
-                    "connected": m.relay_connected or (bool(wt_peers) and m.user_id in wt_peers),
+                    "connected": m.relay_connected or m.user_id in wt_peers,
                 }
                 for m in members
             ],
@@ -332,12 +346,12 @@ class OpenbfRoomHub(BaseRoomHub):
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
 
-    def create(self, *, user_id: str, name: str, settings: Any) -> dict[str, Any]:
+    def create(self, *, user_id: str, name: str, settings: Any, wt_relay: bool = False) -> dict[str, Any]:
         self.validate(settings)
         self._check_create_capacity(user_id)
         now = self.clock()
         code = self._allocate_code(self.code_prefix(settings))
-        room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, created_at=now)
+        room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, wt_relay=wt_relay, created_at=now)
         room.members[user_id] = OpenbfMember(
             user_id=user_id, name=name, peer_id=HOST_PEER_ID, ready=True, joined_at=now, last_seen_at=now,
         )
@@ -450,7 +464,9 @@ async def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(
     packages = getattr(conn.app.state, "arcade_packages", None)
     bundle = packages.loaded.get(packages.active) if packages else None
     if bundle:
-        hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file")
+        assets = bundle.manifest["assets"]
+        hub.active_engine = assets.get(ENGINE_ASSET, {}).get("file")
+        hub.engine_has_wt = WT_RELAY_ASSET in assets
 
 
 def relay_url(conn: HTTPConnection, code: str) -> str:
@@ -544,7 +560,8 @@ async def create_openbf_room(
     hub: OpenbfRoomHub = Depends(openbf_hub),
 ):
     name = await display_name(state, str(user.id))
-    return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings())
+    wt_relay = hub.engine_has_wt and await run_in_threadpool(wt_relay_ready)
+    return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings(), wt_relay=wt_relay)
 
 
 @_openbf_router.patch("/rooms/{code}")
@@ -557,9 +574,15 @@ async def update_openbf_room(
     return hub.update_settings(checked_code(code), user_id=str(user.id), changes=payload.changes())
 
 
+async def look_at(codes: list[str]) -> None:
+    if codes:
+        await run_in_threadpool(wt_relay_look, codes)
+
+
 def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *, fallback_name: str) -> None:
     @router.get("/rooms")
     async def list_rooms(user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        await look_at(hub.wt_rooms())
         return {"rooms": hub.list_rooms(viewer_user_id=str(user.id))}
 
     @router.get("/rooms/{code}")
@@ -572,6 +595,7 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
     ):
         checked_code(code, hub.label)
         name = await display_name(state, str(user.id), fallback_name)
+        await look_at([code] if code in hub.wt_rooms() else [])
         room = hub.join(code, user_id=str(user.id), name=name)
         me = next(m for m in room["members"] if m["user_id"] == str(user.id))
         ticket = issue_relay_ticket(code, str(user.id))
@@ -592,7 +616,7 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             name=name,
             max_players=int(room.get("max_players") or 16),
             membership_seq=member_obj.membership_seq if member_obj is not None else 0,
-        )
+        ) if room_obj is not None and room_obj.wt_relay else None
         if wt_info is not None:
             relay_info["wt"] = wt_info
         return {
@@ -690,7 +714,7 @@ async def refresh_openbf_wt_ticket(
         name=member.name,
         max_players=hub.max_players,
         membership_seq=member.membership_seq,
-    )
+    ) if room.wt_relay else None
     if wt_info is None:
         raise HTTPException(404, "WebTransport relay is not configured.")
     return JSONResponse(wt_info, headers=_WT_REFRESH_HEADERS)
