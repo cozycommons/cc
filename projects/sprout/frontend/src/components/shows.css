@@ -2,6 +2,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
 }
 
 .sh :is(h1, h2, p) {
@@ -46,17 +47,6 @@
   cursor: pointer;
 }
 
-[data-surface] .sh-search {
-  width: 100%;
-  min-height: 52px;
-  padding: 0 20px;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  background: var(--card);
-  color: var(--text);
-  font: 16px/1.2 var(--font-ui);
-}
-
 .sh-filters {
   display: flex;
   gap: 8px;
@@ -68,14 +58,33 @@
 
 .sh-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(148px, 44%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(140px, 44%), 1fr));
   gap: 22px 14px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.sh-grid li {
+  min-width: 0;
+}
+
 .sh-grid a { text-decoration: none; }
+
+.sh-grid .rl-card > strong {
+  overflow-wrap: anywhere;
+}
+
+.sh-grid .rl-card > span:last-child:not(.cl-show-cover) {
+  overflow: hidden;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sh-grid .rl-play {
+  z-index: 2;
+}
 
 @media (min-width: 1024px) {
   .sh-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }

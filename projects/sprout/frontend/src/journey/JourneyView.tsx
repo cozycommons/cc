@@ -1,14 +1,14 @@
-import { useState } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { X } from "lucide-react";
-import type { FridgeLibraryItem } from "../api";
+import type { EarCard, FridgeLibraryItem } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { Critter } from "../critters/Critter";
 import { graphApi } from "../clients/graph";
 import { usePublished } from "../graph/feed";
-import { coursesOf } from "../graph/model";
+import { LazyBoundary } from "../LazyBoundary";
 import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { BitePlayer } from "../table/BitePlayer";
@@ -18,22 +18,28 @@ import { SeatForm } from "../table/SeatForm";
 import { useTable, type Playing } from "../table/useTable";
 import "../table/table.css";
 import { Surface } from "../theme/Surface";
-import { bestClip } from "../watch/feed";
 import { FamilyStrip } from "./FamilyStrip";
 import "./journey.css";
+import { NextStop } from "./NextStop";
+import { ProgressPanel } from "./ProgressPanel";
 import { ClipRail, CourseRail, ShowRail } from "./Rails";
 import { Road, stateNames, StopStone } from "./Road";
 import { StopDetails, type StopActions } from "./StopDetails";
-import { chapters, journeyOf, markKey, type StopProgress } from "./stops";
+import { stopLinksFor } from "./stopLinks";
+import { chapters, journeyOf, markKey, type Stop, type StopProgress } from "./stops";
 import { Today } from "./Today";
-import { useCourses } from "./useCourses";
-import { useProgress } from "./useProgress";
+import { lessonsDoneIn, useCourses } from "./useCourses";
+import { useLearnedWords, useProgress } from "./useProgress";
+
+const PlayCorner = lazy(() => import("../kids/PlayCorner").then((m) => ({ default: m.PlayCorner })));
 
 export interface JourneyViewProps extends ShellProps {
   feedLibrary: FridgeLibraryItem | null;
   courseItems: FridgeLibraryItem[];
   screening: FridgeLibraryItem | null;
   completedLessons: readonly string[];
+  cards: readonly EarCard[];
+  reviews: number;
   onOpenCourse: (courseId: string) => void;
   onOpenLibrary: (section: LibrarySection) => void;
   onOpenShow: (id: string) => void;
@@ -57,10 +63,13 @@ export function JourneyView({
   onOpenClip,
   onOpenCourseLesson,
   onShadow,
+  onStateChanged,
   feedLibrary,
   courseItems,
   screening,
   completedLessons,
+  cards,
+  reviews,
   onOpenCourse,
   onOpenLibrary,
   onOpenShow,
@@ -74,6 +83,7 @@ export function JourneyView({
   const { graph, feed } = published;
   const courses = useCourses(courseItems, userId, completedLessons);
   const progress = useProgress(graph);
+  const words = useLearnedWords(lane, cards);
   const { masteryOf } = progress;
   const journey = journeyOf(lane, prefs.journey_marks, masteryOf);
   const active = journey.find((entry) => entry.state === "active") ?? null;
@@ -102,6 +112,13 @@ export function JourneyView({
   const shown = journey.find((entry) => entry.stop.id === opened) ?? null;
   if (playing && day && playing.tableId !== day.id) setPlaying(null);
 
+  const heading = useRef<HTMLHeadingElement>(null);
+  const played = useRef(false);
+  useEffect(() => {
+    if (!playing && played.current) heading.current?.focus({ preventScroll: true });
+    played.current = playing !== null;
+  }, [playing]);
+
   function play(slot: number) {
     table.clearProblem();
     setPlaying(table.open(slot));
@@ -128,17 +145,13 @@ export function JourneyView({
   }
 
   const say = (request: ShadowRequest) => onShadow({ ...request, onProgress: () => void progress.refresh() });
+  const linksFor = (stop: Stop) =>
+    stopLinksFor(stop, lane, { graph, feed, kidsOnly, models: courses.models, completedIds: courses.completedIds });
   const actions: StopActions = {
     lane,
     prefs,
     masteryOf,
-    clipFor: (nodes) =>
-      feed &&
-      bestClip(
-        { feed, lane, kidsOnly },
-        nodes.flatMap((id) => (id.startsWith("pattern:") ? [id.slice("pattern:".length)] : [])),
-      ),
-    courseFor: (nodes) => coursesOf(graph, nodes)[0] ?? null,
+    linksFor,
     onWatch: onOpenClip,
     onSay: (request) => {
       setOpened(null);
@@ -201,7 +214,7 @@ export function JourneyView({
 
   return (
     <div className="jn">
-      <h1 className="jn-hidden">Home</h1>
+      <h1 className="jn-hidden" ref={heading} tabIndex={-1}>Home</h1>
         {alert}
         <Today
           lane={lane}
@@ -214,6 +227,20 @@ export function JourneyView({
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
+      {kidsOnly && (
+        <LazyBoundary>
+          <PlayCorner
+            lane={lane}
+            userId={userId}
+            prefs={prefs}
+            onPrefsChange={onPrefsChange}
+            onOpenClip={onOpenClip}
+            onOpenCourseLesson={onOpenCourseLesson}
+            onShadow={onShadow}
+            onStateChanged={onStateChanged}
+          />
+        </LazyBoundary>
+      )}
       <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
       <CourseRail lane={lane} userId={userId} courses={courses} onOpenLesson={onOpenCourseLesson} onOpenCourse={onOpenCourse} />
       {feed && feedLibrary && (
@@ -262,6 +289,19 @@ export function JourneyView({
           </p>
         )}
 
+        <ProgressPanel lane={lane} lessons={lessonsDoneIn(courses.models, lane)} words={words} reviews={reviews} />
+
+        {view === "simple" && active && (
+          <NextStop
+            lane={lane}
+            progress={active}
+            total={journey.length}
+            links={linksFor(active.stop)}
+            onOpen={() => setOpened(active.stop.id)}
+            onWatch={onOpenClip}
+            onCourse={onOpenCourseLesson}
+          />
+        )}
         {view === "simple" ? (
           <Road lane={lane} journey={journey} companion={companion} cheering={finished} onOpen={setOpened} />
         ) : (
