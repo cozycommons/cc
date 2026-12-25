@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { mountWithCanvas } from '@cozy/canvas/mount';
 import { registerPageAgent } from '@commons/components/ui/agent.js';
-import '@commons/index.css';
+import './index.css';
 import { restoreLegacyPreferences } from './legacy.js';
 import { restoreSignInLocation } from './identity.js';
 
