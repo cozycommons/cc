@@ -147,7 +147,9 @@ class SaveVault:
         """Keeps a game file. `packed` is the path of the gzipped ROM."""
         blob = str(uuid4())
         key = self._rom_key(user_id, blob)
-        known = any(game["rom_sha256"] == rom_sha256 and game["rom_blob"] for game in self.games(user_id))
+        existing = (self.client.table("arcade_vault_games").select("rom_blob").eq("user_id", user_id)
+                    .eq("rom_sha256", rom_sha256).limit(1).execute().data)
+        known = bool(existing and existing[0].get("rom_blob"))
         if not known:
             self._upload_file(key, packed)
         try:
