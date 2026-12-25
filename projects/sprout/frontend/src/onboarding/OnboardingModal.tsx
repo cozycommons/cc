@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
-import { ChevronLeft, Mic, Volume2 } from "lucide-react";
-import type { AudiencePreset } from "../../../src/contracts/words.ts";
+import { Check, ChevronLeft, Mic, Volume2 } from "lucide-react";
+import type { AudiencePreset, ReadingMode } from "../../../src/contracts/words.ts";
 import { sproutApi, type Lane } from "../api";
 import { AvatarPicker, companionOf } from "../Avatar";
-import { wordsApi } from "../clients/words";
 import { Bubble } from "../critters/Bubble";
 import { Critter, type CritterMood } from "../critters/Critter";
 import { Scene } from "../critters/Scene";
@@ -21,7 +20,7 @@ import {
   type LaneChoice,
   type LevelInput,
 } from "./calibrate";
-import { content, lines, stamps, type TryWord } from "./content";
+import { content, lines, stamps } from "./content";
 import { clipChecks, starterChecks, type ListenCheck } from "./listen";
 import { recordPitch } from "./voice";
 import "./onboarding.css";
@@ -53,42 +52,51 @@ export function OnboardingModal(props: OnboardingModalProps) {
   );
 }
 
-const steps = ["buddy", "lane", "who", "try", "read", "ear", "speak", "done"] as const;
+const steps = ["buddy", "lane", "who", "read", "ear", "speak", "done"] as const;
 type Step = (typeof steps)[number];
 
 const titles: Record<Step, string> = {
-  buddy: "Pick your buddy",
-  lane: "What are we learning?",
-  who: "Who is learning?",
-  try: "Tap a word",
-  read: "Can you read this?",
+  buddy: "Pick a buddy",
+  lane: "Pick a language",
+  who: "Adult or kid?",
+  read: "Which can you read?",
   ear: "What did you hear?",
   speak: "Say two things",
-  done: "You are ready",
+  done: "All set",
 };
 
 const moods: Record<Step, CritterMood> = {
   buddy: "wave",
   lane: "idle",
   who: "wave",
-  try: "idle",
   read: "check",
   ear: "listen",
   speak: "listen",
   done: "cheer",
 };
 
-const comfortChoices = ["I freeze up", "Single words", "Short sentences", "I chat away"];
+const comfortOptions: readonly [string, string][] = [
+  ["1", "I freeze up"],
+  ["2", "Single words"],
+  ["3", "Short sentences"],
+  ["4", "I chat away"],
+];
 
 const laneChoices: { id: LaneChoice; scenes: Lane[]; name: string; hanzi: string; note: string }[] = [
-  { id: "cantonese", scenes: ["cantonese"], name: "Cantonese", hanzi: "廣東話", note: "The way Hong Kong speaks" },
-  { id: "mandarin", scenes: ["mandarin"], name: "Mandarin", hanzi: "國語", note: "The way Taiwan speaks" },
-  { id: "both", scenes: ["cantonese", "mandarin"], name: "Both", hanzi: "廣東話 · 國語", note: "Switch at the top any time" },
+  { id: "cantonese", scenes: ["cantonese"], name: "Cantonese", hanzi: "廣東話", note: "Hong Kong" },
+  { id: "mandarin", scenes: ["mandarin"], name: "Mandarin", hanzi: "國語", note: "Taiwan" },
+  { id: "both", scenes: ["cantonese", "mandarin"], name: "Both", hanzi: "廣東話 · 國語", note: "Switch at the top" },
 ];
 
 const audience: { id: AudiencePreset; name: string; note: string }[] = [
   { id: "adult", name: "Adult", note: "Every clip, and honest tone feedback" },
-  { id: "kids", name: "Kid", note: "Kid-safe clips only, and gentle feedback" },
+  { id: "kids", name: "Kid", note: "Games, kid-safe clips and gentle feedback" },
+];
+
+const readingModeOptions = (lane: Lane): [ReadingMode, string][] => [
+  ["both", "Both"],
+  ["reading", lane === "cantonese" ? "Jyutping only" : "Pinyin only"],
+  ["hanzi", "Characters only"],
 ];
 
 function Flow({
@@ -111,11 +119,18 @@ function Flow({
     voice: null,
     avatar: companionOf(saved),
   });
+  const [readDraft, setReadDraft] = useState<boolean[]>([false, false, false, false]);
+  const [earIndex, setEarIndex] = useState<0 | 1>(0);
+  const [earPicks, setEarPicks] = useState<[string | null, string | null]>([null, null]);
+  const [heard, setHeard] = useState<Record<number, number[]>>({});
   const [checks, setChecks] = useState<ListenCheck[] | null>(null);
+  const [earChecks, setEarChecks] = useState<ListenCheck[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(null);
   const stage = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const mountedRef = useRef(false);
 
   const primary: Lane = answers.lane === "both" ? lane : answers.lane;
   const at = steps.indexOf(step);
@@ -129,7 +144,11 @@ function Flow({
   useEffect(() => {
     const sheet = stage.current?.closest(".ob-sheet");
     if (sheet) sheet.scrollTop = 0;
-  }, [step]);
+    const side = stage.current?.nextElementSibling;
+    if (side instanceof HTMLElement) side.scrollTop = 0;
+    if (mountedRef.current) titleRef.current?.focus({ preventScroll: true });
+    mountedRef.current = true;
+  }, [step, earIndex]);
 
   const started = at > steps.indexOf("lane");
   useEffect(() => {
@@ -148,6 +167,39 @@ function Flow({
     };
   }, [started, primary, audio.prepare]);
 
+  function pickLane(next: LaneChoice) {
+    const nextPrimary: Lane = next === "both" ? lane : next;
+    if (nextPrimary !== primary) {
+      setChecks(null);
+      setEarChecks(null);
+      setReadDraft([false, false, false, false]);
+      setEarIndex(0);
+      setEarPicks([null, null]);
+      setHeard({});
+      set({ lane: next, read: null, readingMode: null, ear: null, voice: null });
+    } else {
+      set({ lane: next });
+    }
+    go("who");
+  }
+
+  function startEar() {
+    setEarChecks(checks ?? starterChecks(primary));
+    setEarIndex(0);
+    setEarPicks([null, null]);
+    go("ear");
+  }
+
+  function back() {
+    if (step === "ear" && earIndex === 1) {
+      stopSpeaking();
+      setProblem(null);
+      setEarIndex(0);
+      return;
+    }
+    if (at > 0) go(steps[at - 1]);
+  }
+
   async function save() {
     setSaving(true);
     setProblem(null);
@@ -163,6 +215,8 @@ function Flow({
       setSaving(false);
     }
   }
+
+  const activeChecks = earChecks ?? starterChecks(primary);
 
   return (
     <Surface name="paper" className="ob" data-lane={primary}>
@@ -183,7 +237,7 @@ function Flow({
       <div className="ob-side">
         <div className="ob-head">
           {at > 0 && (
-            <Button className="sf-icon-btn" aria-label="Back" onClick={() => go(steps[at - 1])}>
+            <Button className="sf-icon-btn" aria-label="Back" onClick={back}>
               <ChevronLeft size={24} aria-hidden="true" />
             </Button>
           )}
@@ -193,12 +247,12 @@ function Flow({
           </Button>
         </div>
         <div key={step} className="ob-step">
-          <DialogTitle className="ob-title">{titles[step]}</DialogTitle>
+          <DialogTitle ref={titleRef} tabIndex={-1} className="ob-title">{titles[step]}</DialogTitle>
           {problem && <p className="ob-problem" role="alert">{problem}</p>}
 
           {step === "buddy" && (
             <>
-              <DialogDescription className="ob-lead">They come along on every lesson.</DialogDescription>
+              <DialogDescription className="ob-lead">They join you on every screen.</DialogDescription>
               <AvatarPicker legend="Buddies" value={answers.avatar} onPick={(avatar) => set({ avatar })} />
               <Button className="sf-btn" onClick={() => go("lane")}>
                 Let's go
@@ -208,18 +262,14 @@ function Flow({
 
           {step === "lane" && (
             <>
-              <DialogDescription className="ob-lead">You can change this later.</DialogDescription>
+              <DialogDescription className="ob-lead">Switch any time.</DialogDescription>
               <div className="ob-list">
                 {laneChoices.map(({ id, scenes, name, hanzi, note }) => (
                   <Button
                     key={id}
                     className="ob-choice"
                     aria-pressed={answers.lane === id}
-                    onClick={() => {
-                      setChecks(null);
-                      set({ lane: id });
-                      go("who");
-                    }}
+                    onClick={() => pickLane(id)}
                   >
                     <span className="ob-thumb">{scenes.map((scene) => <i key={scene}><Scene lane={scene} /></i>)}</span>
                     <span>
@@ -234,7 +284,7 @@ function Flow({
 
           {step === "who" && (
             <>
-              <DialogDescription className="ob-lead">Nothing else about you changes the lessons.</DialogDescription>
+              <DialogDescription className="ob-lead">You can change this later.</DialogDescription>
               <div className="ob-pair">
                 {audience.map(({ id, name, note }) => (
                   <Button
@@ -243,8 +293,8 @@ function Flow({
                     data-who={id}
                     aria-pressed={answers.preset === id}
                     onClick={() => {
-                      set({ preset: id });
-                      go("try");
+                      set({ preset: id, ...(id === "kids" ? { comfort: null } : {}) });
+                      go("read");
                     }}
                   >
                     <span className="ob-who"><Critter id={answers.avatar} /></span>
@@ -258,30 +308,57 @@ function Flow({
             </>
           )}
 
-          {step === "try" && <TryIt lane={primary} onNext={() => go("read")} />}
-
           {step === "read" && (
-            <ReadSwipe
+            <ReadPick
               cards={content[primary].readCards}
-              onDone={(read) => {
-                set({ read, readingMode: null });
-                go("ear");
+              selected={readDraft}
+              onToggle={(index) =>
+                setReadDraft((current) => current.map((value, i) => (i === index ? !value : value)))
+              }
+              onNext={() => {
+                set({ read: [...readDraft], readingMode: null });
+                startEar();
+              }}
+              onSkipCheck={() => {
+                set({ read: null, readingMode: null });
+                startEar();
               }}
             />
           )}
 
           {step === "ear" && (
             <EarCheck
-              key={primary}
               lane={primary}
-              checks={checks ?? starterChecks(primary)}
+              index={earIndex}
+              checks={activeChecks}
+              picks={earPicks}
               play={(check) => {
                 setProblem(null);
                 if (check.audio) void audio.play(check.audio).catch(() => setProblem("Clip audio is not available right now."));
                 else void playPhraseAudio(undefined, check.text, primary, check.rate);
               }}
-              onDone={(ear) => {
-                set({ ear });
+              onPick={(choice) => {
+                stopSpeaking();
+                const nextPicks: [string | null, string | null] = [earPicks[0], earPicks[1]];
+                nextPicks[earIndex] = choice;
+                setEarPicks(nextPicks);
+                if (earIndex === 0) {
+                  setEarIndex(1);
+                } else {
+                  set({
+                    ear: {
+                      slow: nextPicks[0] === activeChecks[0].english,
+                      natural: nextPicks[1] === activeChecks[1].english,
+                    },
+                  });
+                  go("speak");
+                }
+              }}
+              onSkipCheck={() => {
+                stopSpeaking();
+                setEarPicks([null, null]);
+                setEarIndex(0);
+                set({ ear: null });
                 go("speak");
               }}
             />
@@ -290,11 +367,16 @@ function Flow({
           {step === "speak" && (
             <SpeakCheck
               lane={primary}
+              heard={heard}
               comfort={answers.preset === "kids" ? undefined : answers.comfort}
               onComfort={(comfort) => set({ comfort })}
-              onVoice={(voice) => set({ voice })}
+              onHeard={(nextHeard) => {
+                setHeard(nextHeard);
+                set({ voice: voiceRefOf(Object.values(nextHeard).flat()) });
+              }}
               onNext={() => go("done")}
               onQuiet={() => {
+                setHeard({});
                 set({ comfort: null, voice: null });
                 go("done");
               }}
@@ -304,18 +386,16 @@ function Flow({
           {step === "done" && (
             <>
               <DialogDescription className="ob-lead">
-                Your first three bites are waiting on Home. They take three minutes.
+                {answers.preset === "kids"
+                  ? "Play games and daily bites on Home."
+                  : "Three daily bites are ready on Home."}
               </DialogDescription>
               {answers.read && (
                 <Choices
                   legend="Show me"
                   value={answers.readingMode ?? readingModeOf(answers.read)}
-                  options={[
-                    ["both", "Both"],
-                    ["reading", primary === "cantonese" ? "Jyutping only" : "Pinyin only"],
-                    ["hanzi", "Characters only"],
-                  ]}
-                  onPick={(value) => set({ readingMode: value as Answers["readingMode"] })}
+                  options={readingModeOptions(primary)}
+                  onPick={(value) => set({ readingMode: value })}
                 />
               )}
               <Button className="sf-btn" disabled={saving} onClick={() => void save()}>
@@ -342,16 +422,16 @@ function Confetti() {
   );
 }
 
-function Choices({
+function Choices<Value extends string>({
   legend,
   value,
   options,
   onPick,
 }: {
   legend: string;
-  value: string | null;
-  options: [string, string][];
-  onPick: (value: string) => void;
+  value: Value | null;
+  options: readonly (readonly [Value, string])[];
+  onPick: (value: Value) => void;
 }) {
   return (
     <fieldset className="ob-choices">
@@ -365,170 +445,92 @@ function Choices({
   );
 }
 
-function TryIt({ lane, onNext }: { lane: Lane; onNext: () => void }) {
-  const [picked, setPicked] = useState<TryWord | null>(null);
-  const [saved, setSaved] = useState<Record<string, "saving" | "saved" | "failed">>({});
-  const { sentence, english, words } = content[lane];
-
-  async function save(word: TryWord) {
-    setSaved((current) => ({ ...current, [word.word]: "saving" }));
-    const ok = await wordsApi
-      .save({
-        lane,
-        word: word.word,
-        reading: word.reading,
-        english: word.english,
-        clip_id: "",
-        line_id: "",
-        word_id: "",
-        line_text: sentence,
-        line_english: english,
-        clip_audio_ref: null,
-      })
-      .then(
-        () => true,
-        () => false,
-      );
-    setSaved((current) => ({ ...current, [word.word]: ok ? "saved" : "failed" }));
-  }
-
+function ReadPick({
+  cards,
+  selected,
+  onToggle,
+  onNext,
+  onSkipCheck,
+}: {
+  cards: readonly string[];
+  selected: readonly boolean[];
+  onToggle: (index: number) => void;
+  onNext: () => void;
+  onSkipCheck: () => void;
+}) {
+  const known = selected.filter(Boolean).length;
   return (
     <>
-      <DialogDescription className="ob-lead">Every word answers. Tap another to jump straight to it.</DialogDescription>
-      <p className="ob-sentence" lang="zh-Hant">
-        {words.map((word) => (
+      <DialogDescription className="ob-lead">Tap the ones you know.</DialogDescription>
+      <div className="ob-read-grid">
+        {cards.map((card, index) => (
           <Button
-            key={word.word}
-            className="ob-word"
-            aria-pressed={picked?.word === word.word}
-            onClick={() => {
-              setPicked(word);
-              void playPhraseAudio(undefined, word.word, lane);
-            }}
+            key={card}
+            className="ob-read-card"
+            aria-pressed={selected[index] ?? false}
+            onClick={() => onToggle(index)}
           >
-            {word.word}
+            <span lang="zh-Hant">{card}</span>
+            {selected[index] && <Check className="ob-read-check" size={18} strokeWidth={3} aria-hidden="true" />}
           </Button>
         ))}
-        {sentence.at(-1)}
-      </p>
-      <p className="ob-lead">{english}</p>
-      <div className="ob-lookup" aria-live="polite">
-        {picked ? (
-          <>
-            <strong>{picked.reading}</strong>
-            <span>{picked.english}</span>
-            <div className="ob-row">
-              <Button className="ob-chip" onClick={() => void playPhraseAudio(undefined, picked.word, lane)}>
-                <Volume2 size={18} aria-hidden="true" /> Device voice
-              </Button>
-              <Button
-                className="ob-chip"
-                disabled={saved[picked.word] === "saving" || saved[picked.word] === "saved"}
-                onClick={() => void save(picked)}
-              >
-                {saved[picked.word] === "saved" ? "Saved to Words" : "Save word"}
-              </Button>
-            </div>
-            {saved[picked.word] === "failed" && <span role="alert">Could not save. Tap to try again.</span>}
-          </>
-        ) : (
-          <span>Tap any word above</span>
-        )}
       </div>
       <Button className="sf-btn" onClick={onNext}>
-        Next
+        {known > 0 ? "Next" : "None yet"}
       </Button>
-    </>
-  );
-}
-
-function ReadSwipe({ cards, onDone }: { cards: string[]; onDone: (read: boolean[]) => void }) {
-  const [read, setRead] = useState<boolean[]>([]);
-  const startX = useRef<number | null>(null);
-  const card = cards[read.length];
-
-  function answer(known: boolean) {
-    const next = [...read, known];
-    if (next.length === cards.length) onDone(next);
-    else setRead(next);
-  }
-
-  return (
-    <>
-      <DialogDescription className="ob-lead">
-        Swipe right if you can read it, left if not. {read.length + 1} of {cards.length}
-      </DialogDescription>
-      <div
-        key={card}
-        className="ob-card"
-        lang="zh-Hant"
-        onPointerDown={(event) => {
-          startX.current = event.clientX;
-          event.currentTarget.setPointerCapture?.(event.pointerId);
-        }}
-        onPointerUp={(event) => {
-          const moved = startX.current === null ? 0 : event.clientX - startX.current;
-          startX.current = null;
-          if (Math.abs(moved) > 60) answer(moved > 0);
-        }}
-      >
-        {card}
-      </div>
-      <div className="ob-row">
-        <Button className="ob-chip" onClick={() => answer(false)}>
-          Not yet
-        </Button>
-        <Button className="sf-btn" onClick={() => answer(true)}>
-          I can read it
-        </Button>
-      </div>
+      <Button className="ob-text" onClick={onSkipCheck}>
+        Skip reading check
+      </Button>
     </>
   );
 }
 
 function EarCheck({
   lane,
+  index,
   checks,
+  picks,
   play,
-  onDone,
+  onPick,
+  onSkipCheck,
 }: {
   lane: Lane;
-  checks: ListenCheck[];
+  index: 0 | 1;
+  checks: readonly ListenCheck[];
+  picks: readonly [string | null, string | null];
   play: (check: ListenCheck) => void;
-  onDone: (ear: Answers["ear"]) => void;
+  onPick: (choice: string) => void;
+  onSkipCheck: () => void;
 }) {
-  const [shown] = useState(checks);
-  const [results, setResults] = useState<boolean[]>([]);
-  const check = shown[results.length];
-
-  function answer(correct: boolean) {
-    stopSpeaking();
-    const next = [...results, correct];
-    if (next.length === shown.length) onDone({ slow: next[0], natural: next[1] });
-    else setResults(next);
-  }
-
+  const check = checks[index];
+  const picked = picks[index];
   const choices = [check.english, ...check.wrong];
   const offset = (check.text.length + lane.length) % choices.length;
+  const ordered = [...choices.slice(offset), ...choices.slice(0, offset)];
 
   return (
     <>
       <DialogDescription className="ob-lead">
-        {results.length === 0 ? "A slow line first." : "Now at natural speed."}
+        {index === 0 ? "1 of 2 · Slow" : "2 of 2 · Natural"}
       </DialogDescription>
       <Button className="ob-play" onClick={() => play(check)}>
-        <Volume2 size={28} aria-hidden="true" />
-        {check.audio ? "Play clip" : "Play (device voice)"}
+        <Volume2 size={24} aria-hidden="true" />
+        <span>{check.audio ? "Play clip" : "Play (device voice)"}</span>
       </Button>
       <div className="ob-list">
-        {[...choices.slice(offset), ...choices.slice(0, offset)].map((choice) => (
-          <Button key={choice} className="ob-chip" onClick={() => answer(choice === check.english)}>
+        {ordered.map((choice) => (
+          <Button
+            key={choice}
+            className="ob-chip"
+            aria-pressed={picked === choice}
+            onClick={() => onPick(choice)}
+          >
             {choice}
           </Button>
         ))}
       </div>
-      <Button className="ob-text" onClick={() => onDone(null)}>
-        I can't play sound right now
+      <Button className="ob-text" onClick={onSkipCheck}>
+        Skip sound check
       </Button>
     </>
   );
@@ -536,21 +538,22 @@ function EarCheck({
 
 function SpeakCheck({
   lane,
+  heard,
   comfort,
   onComfort,
-  onVoice,
+  onHeard,
   onNext,
   onQuiet,
 }: {
   lane: Lane;
+  heard: Record<number, number[]>;
   comfort: number | null | undefined;
   onComfort: (comfort: number) => void;
-  onVoice: (voice: Answers["voice"]) => void;
+  onHeard: (next: Record<number, number[]>) => void;
   onNext: () => void;
   onQuiet: () => void;
 }) {
   const [recording, setRecording] = useState<number | null>(null);
-  const [heard, setHeard] = useState<Record<number, number[]>>({});
   const [status, setStatus] = useState("");
   const life = useRef(new AbortController());
 
@@ -565,15 +568,14 @@ function SpeakCheck({
     setRecording(index);
     setStatus("");
     try {
-      const samples = await recordPitch(3000, signal);
+      const samples = await recordPitch(2200, signal);
       if (signal.aborted) return;
       const next = { ...heard, [index]: samples };
-      setHeard(next);
+      onHeard(next);
       const voice = voiceRefOf(Object.values(next).flat());
-      onVoice(voice);
-      setStatus(voice ? "Got your voice." : "That was too quiet. Try again, a bit closer.");
+      setStatus(voice ? "Got your voice." : "Too quiet. Try again closer.");
     } catch {
-      setStatus("The microphone is not available. You can carry on without it.");
+      setStatus("Mic unavailable. You can skip this.");
     }
     setRecording(null);
   }
@@ -581,23 +583,29 @@ function SpeakCheck({
   return (
     <>
       <DialogDescription className="ob-lead">
-        So tone feedback fits your voice. The recording stays on this device; only your pitch range is saved.
+        This fits tone feedback to your voice. The recording stays on this device.
       </DialogDescription>
-      <div className="ob-list">
+      <div className="ob-say-grid">
         {content[lane].say.map((phrase, i) => (
-          <Button key={phrase} className="ob-play" disabled={recording !== null} onClick={() => void record(i)}>
-            <Mic size={22} aria-hidden="true" />
+          <Button
+            key={phrase}
+            className="ob-play"
+            aria-pressed={Boolean(heard[i])}
+            disabled={recording !== null}
+            onClick={() => void record(i)}
+          >
+            <Mic size={20} aria-hidden="true" />
             <span lang="zh-Hant">{phrase}</span>
-            <small>{recording === i ? "Listening" : heard[i] ? "Recorded" : "Tap, then say it"}</small>
+            <small>{recording === i ? "Listening" : heard[i] ? "Recorded" : "Tap to say"}</small>
           </Button>
         ))}
       </div>
-      <p className="ob-lead" role="status">{status}</p>
+      {status && <p className="ob-lead" role="status">{status}</p>}
       {comfort !== undefined && (
         <Choices
           legend="How does speaking feel?"
           value={comfort === null ? null : String(comfort)}
-          options={comfortChoices.map((name, i) => [String(i + 1), name])}
+          options={comfortOptions}
           onPick={(value) => onComfort(Number(value))}
         />
       )}
@@ -605,7 +613,7 @@ function SpeakCheck({
         Next
       </Button>
       <Button className="ob-text" onClick={onQuiet}>
-        I can't speak right now
+        Skip voice check
       </Button>
     </>
   );
