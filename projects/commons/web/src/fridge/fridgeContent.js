@@ -12,7 +12,7 @@ export const PROBLEMS = {
   rate_limited: 'Too many requests. Wait a minute and try again.',
 };
 
-export const problem = (err) => PROBLEMS[err?.code] || (err?.code ? `Something went wrong (${err.code}). Try again.` : err?.message || 'Something went wrong. Try again.');
+export const problem = (err) => PROBLEMS[err?.code] || (err instanceof TypeError ? 'Could not connect. Check your internet, then try again.' : err?.code ? `Something went wrong (${err.code}). Try again.` : err?.message || 'Something went wrong. Try again.');
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
 export function formatBytes(value) {

@@ -4103,6 +4103,10 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
   overflow-wrap: anywhere;
 }
 
+.fridge-share-row [data-slot="switch"]:not([data-checked]) > * {
+  background: var(--yt-muted);
+}
+
 .fridge-share-row__text strong {
   font-size: 16px;
   font-weight: 600;
