@@ -429,6 +429,7 @@
 
 @media (max-width: 560px) {
   .cod-lobby-page .halo-lobby-bar-inner { flex-wrap: nowrap; }
+  .cod-lobby-page .halo-lobby-bar-inner:has(.halo-lobby-actions > :nth-child(2)) { flex-wrap: wrap; padding-block: 6px; }
   .cod-lobby-page .halo-lobby-brand { min-width: 0; }
   .cod-lobby-page .halo-lobby-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cod-lobby-page .halo-lobby-bar .halo-btn { flex: none; padding: 8px 11px; white-space: nowrap; }

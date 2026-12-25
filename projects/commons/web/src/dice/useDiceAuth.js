@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { getCanvasAuth, isCanvasFrame } from '@cozy/canvas/runtime.js';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { diceApi } from './api.js';
 import { refreshCommonsIdentity } from '../components/commonsIdentity.js';
@@ -98,15 +99,17 @@ async function recoverResetSyntheticSession(supabase, session) {
 // homepage keeps you signed in inside /dice, and vice versa.
 export function useDiceAuth() {
   const { supabase } = useSupabase();
+  const canvasMode = isCanvasFrame();
+  const canvasAuth = canvasMode ? getCanvasAuth() : null;
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(null);
   const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!canvasMode);
   const activeToken = useRef(null);
   const loadedProfileUserId = useRef(null);
 
   useEffect(() => {
-    if (!supabase) return;
+    if (canvasMode || !supabase) return;
     let cancelled = false;
     let syncVersion = 0;
     let authEventVersion = 0;
@@ -170,7 +173,7 @@ export function useDiceAuth() {
       cancelled = true;
       subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, [supabase, canvasMode]);
 
   const refreshProfile = async () => {
     if (!token) return;
@@ -198,6 +201,20 @@ export function useDiceAuth() {
   const signOut = async () => {
     await supabase.auth.signOut();
   };
+
+  if (canvasMode) {
+    return {
+      user: canvasAuth?.user ?? null,
+      token: canvasAuth?.token ?? null,
+      profile: canvasAuth?.profile ?? null,
+      loading: false,
+      isAdmin: canvasAuth?.isAdmin === true,
+      features: canvasAuth?.features,
+      refreshProfile: async () => canvasAuth?.profile ?? null,
+      signIn: async () => {},
+      signOut: async () => {},
+    };
+  }
 
   return {
     user,

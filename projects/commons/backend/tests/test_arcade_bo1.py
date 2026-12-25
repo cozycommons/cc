@@ -544,6 +544,31 @@ def test_bo1_peer_backpressure_and_rate_limit():
     assert peer.allow_datagram(t0 + 0.15) is True
 
 
+def test_bo1_relay_answers_pings_but_closes_a_flood(bo1):
+    env = bo1(limits=Bo1RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    _ctx, ws, _hello = connect_bo1(env, code, ticket)
+    for _ in range(5):
+        ws.send_json({"type": "ping"})
+    assert ws.receive_json() == {"type": "pong"}
+    assert ws.receive_json() == {"type": "pong"}
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4429
+
+
+def test_bo1_unread_replies_are_bounded():
+    seat = Bo1RelaySeat(user_id="bob", ip=ip_from_octet(2), ip_text=ip_text(ip_from_octet(2)), is_host=False, name="Woods", max_players=4)
+    peer = Bo1Peer(websocket=None, code="zm-123456", seat=seat, limits=Bo1RelayLimits(control_queue=3))
+    for _ in range(3):
+        peer.send_control({"type": "pong"})
+    assert peer.closing is None
+    peer.send_control({"type": "pong"})
+    assert peer.closing == (4429, "control queue overflow")
+    assert not peer.control
+
+
 def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now = {"t": 2000.0}
     hub = Bo1RoomHub(clock=lambda: now["t"])
