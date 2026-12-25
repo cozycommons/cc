@@ -7,4 +7,5 @@ pub mod engine;
 pub mod features;
 pub mod ffi;
 pub mod rng;
+pub mod search_pro;
 pub mod state;
