@@ -19,6 +19,27 @@
   text-wrap: balance;
 }
 
+.arcade-portal .arcade-hub-surface .arcade-sign-in h2 {
+  color: #fff;
+  font-family: var(--serif);
+}
+
+.arcade-portal .arcade-hub-surface .arcade-sign-in p {
+  color: #dbeaf8;
+}
+
+.arcade-portal .arcade-hub-surface .arcade-sign-in .arcade-sign-in-note {
+  color: #c2daf0;
+}
+
+.arcade-portal .arcade-hub-surface .arcade-sign-in .arcade-sign-in-note a {
+  color: #9cd9ff;
+}
+
+.arcade-portal .arcade-hub-surface .arcade-sign-in .arcade-sign-in-button {
+  color: #2a1a00;
+}
+
 .arcade-hub-surface :is(a, button, [role="radio"], input):focus-visible {
   outline: 3px solid var(--ring);
   outline-offset: 2px;
@@ -33,7 +54,7 @@
   padding: 20px;
 }
 
-.arcade-portal .home.arcade-hub-surface h2 {
+.arcade-portal .home.arcade-hub-surface section:not(.arcade-sign-in) > h2 {
   color: var(--commons-heading);
   font-family: var(--serif);
   font-size: 1.25rem;
@@ -154,7 +175,7 @@
   box-shadow: none;
 }
 
-.arcade .home.arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"] {
+.arcade .arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"] {
   position: absolute;
   right: 6px;
   width: 30px;
@@ -168,7 +189,7 @@
   box-shadow: none;
 }
 
-.arcade .home.arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"]:hover {
+.arcade .arcade-hub-surface .arcade-hub-clear-btn[data-slot="button"]:hover {
   background: var(--accent);
   color: var(--accent-foreground);
 }
@@ -299,6 +320,7 @@
   background: var(--primary);
 }
 
+.arcade-portal .home.arcade-hub-surface a.home-play,
 .arcade .home.arcade-hub-surface .home-play {
   display: inline-flex;
   align-items: center;
@@ -323,6 +345,7 @@
   text-decoration: none;
 }
 
+.arcade-portal .home.arcade-hub-surface a.home-play--secondary,
 .arcade .home.arcade-hub-surface .home-play--secondary {
   border-color: var(--input);
   background: var(--card);
@@ -452,10 +475,18 @@
   padding: 20px;
 }
 
-.arcade-portal .arcade-saves.arcade-hub-surface h2,
+.arcade-portal .arcade-saves.arcade-hub-surface section:not(.arcade-sign-in) > h2,
 .arcade-portal .arcade-saves.arcade-hub-surface .saves-game h3 {
   color: var(--commons-heading);
   font-family: var(--serif);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface :is(.saves-copy code, .saves-devices b) {
+  color: var(--foreground);
+}
+
+.arcade-portal .arcade-saves.arcade-hub-surface .saves-copy dt {
+  color: var(--muted-foreground);
 }
 
 .arcade-portal .arcade-saves.arcade-hub-surface [role="alert"] {
@@ -726,6 +757,29 @@
   color: var(--accent-foreground);
 }
 
+.arcade .arcade-controls.arcade-hub-surface .arcade-presets button {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--input);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-presets button[aria-pressed="true"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-keyboard {
+  background: var(--commons-well);
+  border-color: var(--border);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-key-row :is(button, kbd) {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--input);
+}
+
 .arcade .arcade-controls.arcade-hub-surface .arcade-key-row [data-bound="game"] {
   background: var(--secondary);
   color: var(--secondary-foreground);
@@ -733,6 +787,39 @@
 }
 
 .arcade .arcade-controls.arcade-hub-surface .arcade-key-row [data-bound="extra"] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-head {
+  color: var(--muted-foreground);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-row > span {
+  color: var(--foreground);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-row kbd {
+  background: var(--commons-well);
+  color: var(--foreground);
+  border-color: var(--input);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-row button {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--input);
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-row button[data-empty]:not([aria-pressed="true"]) {
+  background: var(--commons-well);
+  color: var(--muted-foreground);
+  border-color: var(--input);
+  border-style: dashed;
+}
+
+.arcade .arcade-controls.arcade-hub-surface .arcade-bind-row button[aria-pressed="true"] {
   background: var(--primary);
   color: var(--primary-foreground);
   border-color: var(--primary);

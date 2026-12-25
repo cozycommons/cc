@@ -246,6 +246,7 @@ export default function ArcadeHome({
   const show = useCallback(next => {
     setSearch(previous => {
       const params = new URLSearchParams(previous);
+      params.delete('cat');
       if (next === 'all') params.delete('show'); else params.set('show', next);
       return params;
     }, {replace: true});
@@ -254,6 +255,7 @@ export default function ArcadeHome({
   const pickCategory = useCallback(next => {
     setSearch(previous => {
       const params = new URLSearchParams(previous);
+      params.delete('show');
       if (next === 'all') params.delete('cat'); else params.set('cat', next);
       return params;
     }, {replace: true});
