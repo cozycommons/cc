@@ -1,16 +1,24 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowUpRight, FileText, Headphones, Play } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type FridgeTicket } from "../api";
-import { isSafeFridgeBaseUrl, libraryTitle, safeFridgeMemberUrl } from "../fridgeData";
+import { isSafeFridgeBaseUrl, safeFridgeMemberUrl } from "../fridgeData";
+import {
+  cleanLibraryLabel,
+  cleanMediaFileName,
+  friendlyMediaError,
+  isHiddenMediaPath,
+  SLOW_MEDIA_NOTICE,
+} from "../library/displayText";
+import { extraMediaKey } from "../library/playbackStore";
 import { FridgeVideo } from "./FridgeVideo";
 import "../journey/journey.css";
+import "../library/library.css";
 
 const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 4000;
 const MAX_POLLS = 30;
 const MAX_MEDIA_RETRIES = 3;
-const SLOW_FILE = "This is taking too long. Check that the computer that keeps your Fridge is on, then try again.";
 
 function isIsolatedContentOrigin(ticket: FridgeTicket): boolean {
   if (typeof ticket.content_origin_isolated === "boolean") {
@@ -22,14 +30,6 @@ function isIsolatedContentOrigin(ticket: FridgeTicket): boolean {
   } catch {
     return false;
   }
-}
-
-const HIDDEN_NAME_RE = /^[0-9a-f]{8,}$/i;
-
-function lessonName(path: string): string {
-  const file = path.split("/").at(-1) ?? path;
-  const name = file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
-  return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 function mediaKind(contentType: string): "video" | "audio" | "image" | "pdf" | "other" {
@@ -51,18 +51,12 @@ function matchingSubtitle(members: FridgeMember[], videoPath: string): FridgeMem
   });
 }
 
-function friendlyFridgeError(err: unknown): string {
-  const code = err && typeof err === "object" && "code" in err ? err.code : "";
-  if (code === "cache_full") return "Your Fridge is busy with other videos right now. Try again in a few minutes.";
-  if (code === "too_large") return "This video is too big to play here.";
-  return "This did not open. Try again in a moment.";
-}
-
 interface FridgeCoursesProps {
   items: FridgeLibraryItem[];
+  userId?: string | null;
 }
 
-export function FridgeCourses({ items }: FridgeCoursesProps) {
+export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
   const [selectedId, setSelectedId] = useState<string>(items[0]?.library_id ?? "");
   const [members, setMembers] = useState<FridgeMember[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -74,9 +68,12 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [siteStatus, setSiteStatus] = useState<string | null>(null);
+  const [resumeSeekSec, setResumeSeekSec] = useState<number | undefined>(undefined);
   const ticketsRef = useRef<Map<string, FridgeTicket>>(new Map());
   const pollsRef = useRef(0);
   const mediaErrorsRef = useRef(0);
+  const forceRefreshRef = useRef(false);
+  const lastTimeRef = useRef(0);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -103,7 +100,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     }
     const issued = await fridgeApi.ticket(libraryId);
     if (!issued || !isSafeFridgeBaseUrl(issued.base_url)) {
-      throw new Error("Fridge returned an unusable ticket");
+      throw new Error("unusable");
     }
     ticketsRef.current.set(libraryId, issued);
     return issued;
@@ -117,7 +114,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       setMembers((prev) => (cursor ? [...prev, ...page.members] : page.members));
       setNextCursor(page.next);
     } catch (err) {
-      setError(friendlyFridgeError(err));
+      setError(friendlyMediaError(err, "courses"));
     } finally {
       if (!cursor) setLoadingMembers(false);
     }
@@ -127,6 +124,9 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     if (!activeCourse) return;
     pollsRef.current = 0;
     mediaErrorsRef.current = 0;
+    forceRefreshRef.current = false;
+    lastTimeRef.current = 0;
+    setResumeSeekSec(undefined);
     setActivePath(null);
     setPhase("idle");
     setSrc("");
@@ -157,10 +157,11 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
   }, [activeCourse]);
 
   const playableLessons = useMemo(
-    () => members.filter((m) => {
-      const k = mediaKind(m.content_type);
-      return (k === "video" || k === "audio" || k === "pdf") && !HIDDEN_NAME_RE.test(lessonName(m.path).replaceAll(" ", ""));
-    }),
+    () =>
+      members.filter((m) => {
+        const k = mediaKind(m.content_type);
+        return (k === "video" || k === "audio" || k === "pdf") && !isHiddenMediaPath(m.path);
+      }),
     [members],
   );
 
@@ -172,6 +173,9 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
   const openLesson = useCallback((member: FridgeMember) => {
     pollsRef.current = 0;
     mediaErrorsRef.current = 0;
+    forceRefreshRef.current = false;
+    lastTimeRef.current = 0;
+    setResumeSeekSec(undefined);
     setAttempt(0);
     setError(null);
     setSrc("");
@@ -180,23 +184,41 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
     setPhase("opening");
   }, []);
 
+  const retryActiveLesson = useCallback((resumeAtSec?: number) => {
+    const keepSec =
+      typeof resumeAtSec === "number" && Number.isFinite(resumeAtSec) && resumeAtSec > 0
+        ? resumeAtSec
+        : lastTimeRef.current;
+    pollsRef.current = 0;
+    mediaErrorsRef.current = 0;
+    forceRefreshRef.current = true;
+    setResumeSeekSec(keepSec > 0 ? keepSec : undefined);
+    setError(null);
+    setSrc("");
+    setSubtitleSrc(null);
+    setAttempt((n) => n + 1);
+    setPhase("opening");
+  }, []);
+
   useEffect(() => {
     if (phase !== "opening" || !activeCourse || !activeMember) return;
     let cancelled = false;
+    const forceRefresh = forceRefreshRef.current;
+    forceRefreshRef.current = false;
     (async () => {
       try {
         const toWarm = [activeMember, activeSubtitle]
           .filter((member): member is FridgeMember => member?.state === "cold")
           .map((member) => member.path);
         const [ticket] = await Promise.all([
-          getTicket(activeCourse.library_id),
+          getTicket(activeCourse.library_id, forceRefresh),
           toWarm.length > 0 ? fridgeApi.warm(activeCourse.library_id, toWarm) : null,
         ]);
         if (cancelled) return;
         const mediaUrl = safeFridgeMemberUrl(ticket.base_url, activeMember.path);
         if (!mediaUrl) {
           setPhase("failed");
-          setError("This lesson cannot be opened.");
+          setError(friendlyMediaError(null, "lesson"));
           return;
         }
         setSrc(mediaUrl);
@@ -216,14 +238,14 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       } catch (err) {
         if (!cancelled) {
           setPhase("failed");
-          setError(friendlyFridgeError(err));
+          setError(friendlyMediaError(err, "lesson"));
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [phase, activeCourse, activeMember, activeSubtitle, getTicket, refreshMembers]);
+  }, [phase, attempt, activeCourse, activeMember, activeSubtitle, getTicket, refreshMembers]);
 
   useEffect(() => {
     if (phase !== "thawing") return;
@@ -233,7 +255,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       pollsRef.current += 1;
       if (pollsRef.current > MAX_POLLS) {
         setPhase("failed");
-        setError(SLOW_FILE);
+        setError(SLOW_MEDIA_NOTICE);
         return;
       }
       void refreshMembers();
@@ -247,12 +269,14 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
 
   useEffect(() => {
     if (phase === "thawing" && activeMember && READY_STATES.has(activeMember.state)) {
+      if (lastTimeRef.current > 0) setResumeSeekSec(lastTimeRef.current);
       setPhase("playing");
     }
   }, [phase, activeMember]);
 
   const handleMediaError = useCallback(() => {
     if (!activeCourse || !activeMember) return;
+    if (lastTimeRef.current > 0) setResumeSeekSec(lastTimeRef.current);
     mediaErrorsRef.current += 1;
     if (mediaErrorsRef.current > MAX_MEDIA_RETRIES) {
       setPhase("failed");
@@ -270,7 +294,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
         const freshUrl = safeFridgeMemberUrl(ticket.base_url, pathAtError);
         if (!freshUrl) {
           setPhase("failed");
-          setError("This lesson cannot be opened.");
+          setError(friendlyMediaError(null, "lesson"));
           return;
         }
         setSrc(freshUrl);
@@ -294,7 +318,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       } catch (err) {
         if (!mountedRef.current) return;
         setPhase("failed");
-        setError(friendlyFridgeError(err));
+        setError(friendlyMediaError(err, "lesson"));
       }
     })();
   }, [activeCourse, activeMember, activeSubtitle, getTicket, refreshMembers]);
@@ -334,7 +358,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
       else window.open(entryUrl, "_blank", "noopener,noreferrer");
     } catch (err) {
       opened?.close();
-      setError(friendlyFridgeError(err));
+      setError(friendlyMediaError(err, "courses"));
     }
   }, [activeCourse, siteEntryPath, getTicket, members, refreshMembers]);
 
@@ -342,30 +366,32 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
 
   const lessonIdx = activeMember ? playableLessons.findIndex((m) => m.path === activeMember.path) : -1;
   const activeKind = activeMember ? mediaKind(activeMember.content_type) : "other";
+  const nextMember = lessonIdx >= 0 ? playableLessons[lessonIdx + 1] : undefined;
+  const activeTitle = activeMember ? cleanMediaFileName(activeMember.path, `Lesson ${lessonIdx + 1}`) : "";
 
   return (
     <section className="sf-more" aria-labelledby="more-courses">
       <h2 id="more-courses">More of your courses</h2>
       {items.length > 1 && (
         <div className="sf-more-picks">
-          {items.map((course) => (
+          {items.map((course, idx) => (
             <Button
               key={course.library_id}
               className="jn-pill"
               aria-pressed={course.library_id === activeCourse.library_id}
               onClick={() => setSelectedId(course.library_id)}
             >
-              {libraryTitle(course.label)}
+              {cleanLibraryLabel(course.label, `Course ${idx + 1}`)}
             </Button>
           ))}
         </div>
       )}
 
-      {error && <p className="sf-notice" role="alert">{error}</p>}
+      {error && !activeMember && <p className="sf-notice" role="alert">{error}</p>}
 
       <div className="sf-more-card">
         <header>
-          <h3>{libraryTitle(activeCourse.label)}</h3>
+          <h3>{cleanLibraryLabel(activeCourse.label, "Course")}</h3>
           {isInteractiveCourse && (
             <Button className="sf-btn" disabled={!siteEntryPath} onClick={() => void openInteractiveCourse()}>
               Open course <ArrowUpRight size={18} aria-hidden="true" />
@@ -376,10 +402,23 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
 
         {activeMember && (
           <div className={activeKind === "video" ? "sp-fridge-stage" : "sp-stack"} aria-label="Lesson player">
-            <strong>{lessonName(activeMember.path)}</strong>
+            <strong className="cl-lesson-title">{activeTitle}</strong>
             {phase === "opening" && <p role="status">Opening the lesson</p>}
             {phase === "thawing" && (
-              <p role="status">Getting this lesson out of the Fridge. It starts by itself.</p>
+              <div className="cl-player-status" role="status">
+                <p>Getting this lesson out of the Fridge. It starts by itself.</p>
+                <Button className="cl-player-btn" onClick={() => retryActiveLesson()}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {phase === "failed" && error && (
+              <div className="cl-alert-box" role="alert">
+                <p>{error}</p>
+                <Button className="cl-player-btn" onClick={() => retryActiveLesson()}>
+                  Try again
+                </Button>
+              </div>
             )}
             {phase === "playing" && src && (
               activeKind === "video" ? (
@@ -387,8 +426,24 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
                   key={`${activeMember.path}#${attempt}`}
                   src={src}
                   testId="sprout-fridge-video"
+                  userId={userId}
+                  mediaKey={extraMediaKey(activeCourse.library_id, activeMember.path)}
+                  initialTimeSec={resumeSeekSec}
+                  nextUp={
+                    nextMember
+                      ? {
+                          label: "Next lesson",
+                          title: cleanMediaFileName(nextMember.path, `Lesson ${lessonIdx + 2}`),
+                          onPlay: () => openLesson(nextMember),
+                        }
+                      : null
+                  }
+                  onTimeChange={(seconds) => {
+                    lastTimeRef.current = seconds;
+                  }}
                   onReady={() => void refreshMembers()}
                   onError={handleMediaError}
+                  onRetry={retryActiveLesson}
                 >
                   {subtitleSrc && <track kind="subtitles" src={subtitleSrc} label="Subtitles" default />}
                 </FridgeVideo>
@@ -408,7 +463,7 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
                   key={`${activeMember.path}#${attempt}`}
                   className="sp-fridge-pdf"
                   src={src}
-                  title={lessonName(activeMember.path)}
+                  title={activeTitle}
                   data-testid="sprout-fridge-pdf"
                 />
               )
@@ -434,18 +489,19 @@ export function FridgeCourses({ items }: FridgeCoursesProps) {
           <>
             {playableLessons.length > 0 && (
               <ul className="sf-lessons">
-                {playableLessons.map((member) => {
+                {playableLessons.map((member, idx) => {
                   const kind = mediaKind(member.content_type);
                   const Icon = kind === "pdf" ? FileText : kind === "audio" ? Headphones : Play;
+                  const title = cleanMediaFileName(member.path, `Lesson ${idx + 1}`);
                   return (
                     <li key={member.path}>
                       <Button
-                        aria-label={`Play ${lessonName(member.path)}`}
+                        aria-label={`Play ${title}`}
                         aria-pressed={member.path === activePath}
                         onClick={() => openLesson(member)}
                       >
                         <span><Icon size={18} aria-hidden="true" /></span>
-                        {lessonName(member.path)}
+                        {title}
                       </Button>
                     </li>
                   );
