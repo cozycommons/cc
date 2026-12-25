@@ -19,6 +19,7 @@ import {
 import { userPrefsApi } from "./clients/userPrefs";
 import { recordStudiedLane, syncStudiedLanes } from "./bridge/prefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
+import { registerOfflineLibrary } from "./offline/offlinePack";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
@@ -167,6 +168,7 @@ export default function SproutApp() {
     }
     syncStudiedLanes(studied);
     setOpenBank(bank);
+    for (const item of libraries) registerOfflineLibrary(item.library_id, item.label);
     setFridgeItems(libraries);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
 
@@ -641,6 +643,12 @@ export default function SproutApp() {
             lane={lane}
             opts={prefs.display_opts}
             readingMode={prefs.reading_mode}
+            offline={{
+              feedLibrary,
+              lane,
+              kidsOnly: prefs.audience_preset === "kids",
+              earBand: level?.ear_band ?? null,
+            }}
             onOpenChange={setDisplayOpen}
             onOptsChange={(display_opts) => void handlePrefsChange({ display_opts })}
             onReadingModeChange={(reading_mode) => void handlePrefsChange({ reading_mode })}

@@ -165,6 +165,19 @@
   white-space: nowrap;
 }
 
+.wt-offline-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #1d3a2f;
+  color: #b7f0d4;
+  font: 600 11px/1.2 var(--font-ui);
+  white-space: nowrap;
+}
+
 .wt-meta h2 {
   flex: 1;
   min-width: 0;
@@ -879,6 +892,11 @@ button.wt-rail-btn:not([aria-pressed]) {
 [data-orientation="portrait"] .wt-source {
   background: rgb(0 0 0 / 0.62);
   color: #fff;
+}
+
+[data-orientation="portrait"] .wt-offline-badge {
+  background: rgb(16 58 42 / 0.82);
+  color: #d3fae7;
 }
 
 [data-orientation="portrait"] .wt-course {

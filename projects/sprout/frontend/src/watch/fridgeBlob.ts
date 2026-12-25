@@ -1,5 +1,6 @@
 import { fridgeApi } from "../api";
 import { getFridgeTicket, safeFridgeMemberUrl } from "../fridgeData";
+import { labelForOfflineLibrary, readOfflineBlob } from "../offline/offlinePack";
 
 const MAX_ATTEMPTS = 18;
 const RETRY_MS = 2200;
@@ -17,7 +18,21 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", done);
   });
 
-export async function fetchFridgeBlob(libraryId: string, path: string, signal: AbortSignal): Promise<Blob> {
+export async function fetchFridgeBlob(
+  libraryId: string,
+  path: string,
+  signal: AbortSignal,
+  options?: { label?: string; bypassOfflineCache?: boolean },
+): Promise<Blob> {
+  signal.throwIfAborted();
+  if (!options?.bypassOfflineCache) {
+    const label = options?.label ?? labelForOfflineLibrary(libraryId);
+    if (label) {
+      const cached = await readOfflineBlob({ label, path });
+      signal.throwIfAborted();
+      if (cached) return cached;
+    }
+  }
   let refresh = false;
   let warmed = false;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {

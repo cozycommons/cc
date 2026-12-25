@@ -5,6 +5,7 @@ import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { X } from "lucide-react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import { OfflinePackSection, type OfflinePackSectionProps } from "../offline/OfflinePackSection";
 import { Surface } from "../theme/Surface";
 import { useBridgeVisible } from "../bridge/prefs";
 import type { SurfaceName } from "./palette";
@@ -17,6 +18,7 @@ export interface DisplaySheetProps {
   lane: LaneType;
   opts: DisplayOpts;
   readingMode: ReadingMode;
+  offline?: OfflinePackSectionProps;
   onOpenChange: (open: boolean) => void;
   onOptsChange: (patch: Partial<DisplayOpts>) => void;
   onReadingModeChange: (mode: ReadingMode) => void;
@@ -65,6 +67,7 @@ export function DisplaySheet({
   lane,
   opts,
   readingMode,
+  offline,
   onOpenChange,
   onOptsChange,
   onReadingModeChange,
@@ -134,6 +137,7 @@ export function DisplaySheet({
               onChange={setBridgeVisible}
             />
           </div>
+          {offline && <OfflinePackSection {...offline} />}
         </Surface>
       </DialogContent>
     </Dialog>

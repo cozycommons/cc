@@ -3,7 +3,7 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "@
 import { Toggle } from "@ui-sdk/react/toggle";
 import { ALargeSmall, Bookmark, Mic, RotateCcw } from "lucide-react";
 
-export const speeds = [1.5, 1.25, 1, 0.75, 0.5] as const;
+export const speeds = [1.5, 1.25, 1, 0.85, 0.75, 0.5] as const;
 export type Speed = (typeof speeds)[number];
 
 interface RailProps {

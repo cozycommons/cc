@@ -1,4 +1,5 @@
 import type { ExamplesIndex, FeedCard, FeedManifest, LaneType } from "../../../src/contracts/watch.ts";
+import { rankCardsForTargetBand, type NudgeDirection } from "../adaptive/tuner";
 
 export type FeedFilter = "all" | "kids" | `pattern:${string}` | `patterns:${string}`;
 
@@ -55,8 +56,10 @@ export function filterOptions(scope: FeedScope & { customFilter?: CustomPatternF
   return [all, ...customOption, ...words, ...(clips.some((clip) => clip.kidSafe) ? [kids] : [])];
 }
 
-export function feedCards(scope: FeedScope & { filter: FeedFilter; earBand: number | null }): FeedCard[] {
-  const { feed, filter, earBand } = scope;
+export function feedCards(
+  scope: FeedScope & { filter: FeedFilter; earBand: number | null; adaptiveDirection?: NudgeDirection | null },
+): FeedCard[] {
+  const { feed, filter, earBand, adaptiveDirection } = scope;
   const clips = inScope(scope);
   const multi = parseMultiPatternFilter(filter);
   if (multi) {
@@ -86,8 +89,12 @@ export function feedCards(scope: FeedScope & { filter: FeedFilter; earBand: numb
       );
     return clips.filter((clip) => clip.patternTags.includes(patternId)).sort((a, b) => score(b) - score(a));
   }
+  const filtered = clips.filter((clip) => filter !== "kids" || clip.kidSafe);
+  if (earBand !== null && adaptiveDirection) {
+    return rankCardsForTargetBand(filtered, earBand, adaptiveDirection);
+  }
   const stretch = (clip: FeedCard) => (earBand === null ? 0 : Math.max(0, clip.band - earBand));
-  return clips.filter((clip) => filter !== "kids" || clip.kidSafe).sort((a, b) => stretch(a) - stretch(b));
+  return filtered.sort((a, b) => stretch(a) - stretch(b));
 }
 
 export type ExampleRef = ExamplesIndex["entries"][string]["refs"][number];

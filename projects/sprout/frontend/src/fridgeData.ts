@@ -1,4 +1,5 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
+import { labelForOfflineLibrary, readOfflineJson } from "./offline/offlinePack";
 import type {
   CatalogCourse,
   CatalogLesson,
@@ -190,12 +191,23 @@ export async function fetchFridgeJson<T>(
     pollMs?: number;
     onThawing?: () => void;
     signal?: AbortSignal;
+    label?: string;
+    bypassOfflineCache?: boolean;
   },
 ): Promise<{ data: T; baseUrl: string }> {
   if (!isSafeFridgeMemberPath(memberPath)) {
     throw new Error(`Invalid Fridge member path: ${memberPath}`);
   }
   const normalizedPath = memberPath.trim();
+  if (!options?.bypassOfflineCache) {
+    const label = options?.label ?? labelForOfflineLibrary(libraryId);
+    if (label) {
+      const cached = await readOfflineJson<T>({ label, path: normalizedPath });
+      if (cached !== null) {
+        return { data: cached, baseUrl: peekFridgeTicket(libraryId)?.base_url ?? "" };
+      }
+    }
+  }
   const maxAttempts = Math.max(1, Math.min(options?.maxAttempts ?? 18, 60));
   const pollMs = Math.max(0, options?.pollMs ?? 2200);
 
@@ -287,8 +299,15 @@ export async function fetchFridgeJson<T>(
 export async function fetchOptionalFridgeJson(
   libraryId: string,
   memberPath: string,
-  options?: { maxAttempts?: number; signal?: AbortSignal },
+  options?: { maxAttempts?: number; signal?: AbortSignal; label?: string; bypassOfflineCache?: boolean },
 ): Promise<unknown> {
+  if (!options?.bypassOfflineCache && isSafeFridgeMemberPath(memberPath)) {
+    const label = options?.label ?? labelForOfflineLibrary(libraryId);
+    if (label) {
+      const cached = await readOfflineJson<unknown>({ label, path: memberPath.trim() });
+      if (cached !== null) return cached;
+    }
+  }
   const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
     ({ members }) => members.some((member) => member.path === memberPath),
     () => true,
