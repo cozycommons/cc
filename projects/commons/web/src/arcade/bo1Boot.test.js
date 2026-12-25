@@ -70,6 +70,26 @@ describe('Black Ops shell boot', () => {
     expect(marks).toEqual([['js', 'bo1zm.js']]);
   });
 
+  it('stops fetching the map after a crash and does not start again', async () => {
+    const signals = [];
+    const page = new Function('partsModulePromise', `
+      var crashed = false, fridgeToken = 't', params = new URLSearchParams('skip_intro=1');
+      var field = { value: '/arcade/bo1/fridge/game/' };
+      var form = { elements: { web_game_url: field, web_update_url: { value: '' } } };
+      var isSoloZombiesLaunch = () => true, isSameOriginFridgeUrl = () => true, packMap = () => 'zombie_theater', bootMark = () => {};
+      ${shellSlice('var soloPrefetchStop = null;', '// A crashed game cannot go on.').split('var crashed = false;')[0]}
+      return { start: startSoloFilePrefetch, crash() { crashed = true; stopSoloFilePrefetch(); } };
+    `)(Promise.resolve({ prefetchSoloParts: async (_, signal) => { signals.push(signal); } }));
+    page.start();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    page.crash();
+    expect(signals[0].aborted).toBe(true);
+    page.start();
+    await new Promise((done) => setTimeout(done));
+    expect(signals).toHaveLength(1);
+    expect(shellSlice('function showStopped(', 'stopBootSplash')).toContain('stopSoloFilePrefetch();');
+  });
+
   it('starts js preload, shader pack seed, and match module preloads at page load on Fridge autostart', () => {
     const tail = shellSlice('form.addEventListener(\'submit\'', '})();');
     expect(tail).toContain('startWasmPrecompile(');

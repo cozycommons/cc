@@ -109,6 +109,10 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
     if (playing()) holdGame(game, false, heap);
     set(false);
   };
+  // A browser slows the timer behind check() down in a hidden tab.
+  doc.addEventListener('visibilitychange', () => {
+    if (doc.hidden) leave();
+  });
   doc.addEventListener('pointerlockchange', () => {
     if (!doc.pointerLockElement) { leave(); return; }
     takesMouse = true;

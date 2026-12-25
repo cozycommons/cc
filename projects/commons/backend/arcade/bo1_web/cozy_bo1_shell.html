@@ -1481,7 +1481,7 @@
       }
     }
     function startSoloFilePrefetch() {
-      if (soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
+      if (crashed || soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
       var gameUrl = form.elements.web_game_url.value.trim();
       var updateUrl = form.elements.web_update_url.value.trim();
       if (!gameUrl || !isSameOriginFridgeUrl(gameUrl) || (updateUrl && !isSameOriginFridgeUrl(updateUrl))) return;

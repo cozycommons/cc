@@ -168,6 +168,16 @@ describe('Black Ops Zombies numbers', () => {
       expect(seen()).toEqual([0, false]);
     });
 
+    it('waits at once when the tab is hidden, and stays so when it is shown again', () => {
+      const { doc, seen } = start();
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([1, true]);
+      doc.hidden = false;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([1, true]);
+    });
+
     it('stays waiting while the player uses a button or the settings', () => {
       const { doc, away, seen, click } = start();
       doc.hidden = true;
