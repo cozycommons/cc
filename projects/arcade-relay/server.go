@@ -28,9 +28,12 @@ const (
 	// Max size of an oversized datagram spilled onto a unidirectional WebTransport stream.
 	maxUniSpillFrameBytes  = IPv412HeaderBytes + IPv412MaxPayloadBytes
 	maxConcurrentUniSpills = 8
-	controlWriteTimeout    = 5 * time.Second
-	DefaultMaxUnauthTotal  = 64
-	DefaultMaxUnauthPerIP  = 8
+	spillAttemptTimeout    = 2 * time.Second
+	// Time lost to failed spills in a row, with none succeeding in between, before the receiver is closed.
+	maxSpillStall         = 3 * spillAttemptTimeout
+	controlWriteTimeout   = 5 * time.Second
+	DefaultMaxUnauthTotal = 64
+	DefaultMaxUnauthPerIP = 8
 )
 
 var errControlFrameTooLarge = errors.New("control line exceeds limit")
@@ -876,6 +879,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 		}
 	}()
 
+	var spillStalled time.Duration
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
@@ -888,33 +892,47 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 			}
 		}
 		if !closed {
-			for _, frame := range datagrams {
+			for i, frame := range datagrams {
 				if peer.IsClosed() || ctx.Err() != nil {
 					break
 				}
-				if err := sess.SendDatagram(frame); err != nil {
-					if peer.IsClosed() || ctx.Err() != nil {
-						break
-					}
-					var tooLarge *quic.DatagramTooLargeError
-					if peer.Claims.Profile == ProfileIPv412 && errors.As(err, &tooLarge) && len(frame) <= maxUniSpillFrameBytes {
-						if s.sendWTUniSpill(spillCtx, sess, frame) {
-							s.uniSpillOut.Add(1)
-							continue
-						}
-						s.transportDroppedSends.Add(1)
-						if peer.IsClosed() || ctx.Err() != nil {
-							break
-						}
-						peer.Close(4408, "spill write stalled")
-						_ = sess.CloseWithError(4408, "spill write stalled")
-						return
-					}
+				err := sess.SendDatagram(frame)
+				if err == nil {
+					continue
+				}
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				var tooLarge *quic.DatagramTooLargeError
+				if !errors.As(err, &tooLarge) {
 					s.transportDroppedSends.Add(1)
 					peer.Close(4408, "datagram write failed")
 					_ = sess.CloseWithError(4408, "datagram write failed")
 					return
 				}
+				// Another player chose this frame's size, so it must never cost the receiver its connection.
+				if peer.Claims.Profile != ProfileIPv412 || len(frame) > maxUniSpillFrameBytes {
+					s.transportDroppedSends.Add(1)
+					continue
+				}
+				started := time.Now()
+				if s.sendWTUniSpill(spillCtx, sess, frame) {
+					s.uniSpillOut.Add(1)
+					spillStalled = 0
+					continue
+				}
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				spillStalled += time.Since(started)
+				s.transportDroppedSends.Add(uint64(len(datagrams) - i))
+				if spillStalled >= maxSpillStall {
+					peer.Close(4408, "spill write stalled")
+					_ = sess.CloseWithError(4408, "spill write stalled")
+					return
+				}
+				// Drop the rest of the batch so waiting control messages go out before the next try.
+				break
 			}
 		}
 		if closed || peer.IsClosed() {
@@ -947,7 +965,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 }
 
 func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) bool {
-	uCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	uCtx, cancel := context.WithTimeout(ctx, spillAttemptTimeout)
 	defer cancel()
 	st, err := sess.OpenUniStreamSync(uCtx)
 	if err != nil {
@@ -958,7 +976,7 @@ func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Ses
 		_ = st.SetWriteDeadline(time.Now())
 	})
 	defer stopAbort()
-	_ = st.SetWriteDeadline(time.Now().Add(2 * time.Second))
+	_ = st.SetWriteDeadline(time.Now().Add(spillAttemptTimeout))
 	buf := make([]byte, 2+len(frame))
 	binary.BigEndian.PutUint16(buf[:2], uint16(len(frame)))
 	copy(buf[2:], frame)
