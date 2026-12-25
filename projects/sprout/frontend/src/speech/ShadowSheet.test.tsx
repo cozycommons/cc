@@ -27,7 +27,7 @@ describe("ShadowSheet", () => {
   let container: HTMLDivElement;
   let handlers: MicHandlers;
   let clock: number;
-  let session: { close: ReturnType<typeof vi.fn>; chime: ReturnType<typeof vi.fn> };
+  let session: Record<"close" | "chime" | "play" | "playRecording" | "decode" | "stopPlaying", ReturnType<typeof vi.fn>>;
   let open: ReturnType<typeof vi.spyOn>;
   let coach: (turnId: string) => Response;
   let scored: number;
@@ -43,15 +43,19 @@ describe("ShadowSheet", () => {
     scored = 0;
     coachOnline = true;
     let kept: Float32Array[] = [];
-    session = { close: vi.fn(), chime: vi.fn() };
+    session = {
+      close: vi.fn(),
+      chime: vi.fn(),
+      play: vi.fn(async () => {}),
+      playRecording: vi.fn(async () => {}),
+      decode: vi.fn(async () => ({})),
+      stopPlaying: vi.fn(),
+    };
     open = vi.spyOn(MicSession, "open").mockImplementation(async (given) => {
       handlers = given;
       return {
         ...session,
         get now() { return clock; },
-        play: async () => {},
-        decode: async () => { throw new Error("no audio"); },
-        stopPlaying: () => {},
         discard: () => { kept = []; },
         record: () => { kept = []; return []; },
         finish: () => {
@@ -140,6 +144,7 @@ describe("ShadowSheet", () => {
     expect(document.querySelectorAll(".sh-wave")).toHaveLength(2);
     await sayLine();
     expect(phase()).toBe("pass");
+    expect(document.querySelector(".sh-replay")?.textContent).toBe("Hear yourself");
     const [[result]] = onResult.mock.calls;
     expect(ToneCoachResult.parse(result)).toMatchObject({ mode: "full", total: 4 });
     expect(session.chime).toHaveBeenCalledOnce();
@@ -303,5 +308,52 @@ describe("ShadowSheet", () => {
     ]);
     expect(onProgress).toHaveBeenCalledTimes(2);
     expect(onResult.mock.calls.map(([, passed]) => passed)).toEqual([false, true]);
+  });
+
+  test("compares the line with your own recording, then forgets it when a new turn starts", async () => {
+    const live = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/fridge/library")) return Response.json({ items: [{ library_id: "lib-1", label: "feed", published_at: "2026-12-20" }] });
+      if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/t/", expires_at: "2099-01-01T00:00:00Z" });
+      if (url.endsWith("/line.m4a")) return new Response(new Uint8Array([1, 2, 3, 4]));
+      return live(input, init);
+    });
+    await show({ ...request, audio: { ref: { label: "feed", path: "line.m4a" }, leadMs: 0, durationMs: 800 }, onResult });
+    await untilSpeak();
+    await sayLine();
+    expect(phase()).toBe("pass");
+
+    const ends: (() => void)[] = [];
+    const hold = () => new Promise<void>((resolve) => { ends.push(resolve); });
+    session.play.mockClear().mockImplementation(hold);
+    session.playRecording.mockImplementation(hold);
+    session.stopPlaying.mockImplementation(() => ends.splice(0).forEach((end) => end()));
+
+    await press("Compare with the line");
+    await wait(2_000);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(session.play).toHaveBeenCalledOnce();
+    expect(session.playRecording).not.toHaveBeenCalled();
+    await act(async () => ends.splice(0).forEach((end) => end()));
+    await wait(349);
+    expect(session.playRecording).not.toHaveBeenCalled();
+    await wait(1);
+    expect(session.playRecording).toHaveBeenCalledOnce();
+    expect((session.playRecording.mock.calls[0][0] as Float32Array).some((value) => value !== 0)).toBe(true);
+    await press("Stop your voice");
+
+    await press("Compare with the line");
+    await press("Stop the line");
+    await wait(1_000);
+    expect(session.playRecording).toHaveBeenCalledOnce();
+
+    await press("Hear yourself");
+    expect(session.playRecording).toHaveBeenCalledTimes(2);
+    session.play.mockImplementation(async () => {});
+    session.stopPlaying.mockClear();
+    await press("Say it again");
+    expect(session.stopPlaying).toHaveBeenCalled();
+    expect(document.querySelector(".sh-replay")).toBeNull();
   });
 });
