@@ -1317,11 +1317,12 @@
       history.replaceState(null, '', window.location.pathname + window.location.search + (launchExpired() ? '' : launchHash));
       window.location.reload();
     }
-    function showStopped(why, canStart) {
+    function showStopped(why, canStart, title) {
       clearTimeout(restartTimer);
       stopBootSplash();
       setDrawer(false);
       $('match-note').hidden = true;
+      $('stopped-title').textContent = title || 'Game stopped';
       $('stopped-why').textContent = why;
       $('stopped-again').hidden = !canStart;
       $('stopped-lobby').hidden = !lobbyUrl();
@@ -1425,6 +1426,23 @@
       // Before the speed report: a closing page may send 64 KB in all, and the save is most of that.
       document.addEventListener('visibilitychange', function() { if (document.hidden) progress.upload(true); }, true);
       window.addEventListener('pagehide', function() { progress.upload(true); }, true);
+      if (match.kind === 'prestige') {
+        var title = match.from >= 0 ? 'Prestige ' + (match.from + 1) : 'Prestige';
+        showStopped('Your rank is starting over. This takes a few seconds.', false, title);
+        $('stopped-lobby').hidden = true;
+        var ended;
+        try {
+          ended = await matches.runMatch(Module, match, { progress: progress, say: say, running: running });
+        } catch (err) {
+          appendLog('[cozy] Prestige stopped: ' + err);
+          ended = { problem: 'Something went wrong. Go back to the lobby to see your rank.' };
+        }
+        if (crashed) return;
+        crashed = true;
+        showStopped(ended.problem || 'You start again at level 1.', false, title);
+        if (!ended.problem) setTimeout(toLobby, 2500);
+        return;
+      }
       var after;
       var results;
       if (match.kind !== 'classes') {

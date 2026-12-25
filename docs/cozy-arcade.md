@@ -891,6 +891,13 @@ on a gun sell at the game's own prices at any level. Weapons and perks still unl
 points and needs Prestige 1, and the last four face paints need 4, 8, 12 or 16 others first, as in the game. The game's four
 hidden Prestige 11 paints are not offered.
 
+**Prestige.** The page offers the next Prestige once the save holds the game's full 1,262,500 XP, never while the player's game
+is connected to a room. After a confirmation the lobby copies the save to the player's own `web-profiles/bo1-before-prestige`
+(`save/prestige-<n>.bin`, one per Prestige), reads the copy back, and opens the game page with `match=prestige`, the Prestige
+the copy was made from and its revision. The game page checks all of that again, because the game's own
+`exec mp/prestige_reset.cfg` resets most of the rank at any level. It saves only a finished reset that kept the record, and
+otherwise leaves the old rank in place. To put a rank back, write the copy to `web-profiles/bo1` with the game closed.
+
 `progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
 must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
 that changes `progress.mjs` alone must touch the web app as well.

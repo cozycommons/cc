@@ -406,6 +406,12 @@
 .cod-dot { display: inline-block; margin-right: 8px; }
 .cod-foot { margin: 18px 0 0; font-size: 13px; color: var(--cod-soft); }
 
+.cod-lobby-page .cod-prestige { max-width: 620px; margin: 0 0 18px; border-color: var(--cod-accent); }
+.cod-lobby-page .cod-prestige-open { margin: 0 0 14px; }
+.cod-prestige dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.cod-prestige dt { color: var(--cod-accent); font-weight: 700; }
+.cod-prestige dd { margin: 0; }
+
 .cod-rank { display: flex; align-items: center; gap: 16px; }
 .cod-rank > div { flex: 1; min-width: 0; max-width: 400px; }
 .cod-rank p { margin: 0; font-size: 14px; color: var(--cod-soft); }

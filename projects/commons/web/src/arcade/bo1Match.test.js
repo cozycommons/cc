@@ -633,7 +633,7 @@ describe('Black Ops match start', () => {
     if (from) Object.assign(account.account, { rev: 1, files: { 'save/progress.bin': textOf(from) } });
     const [say, report] = [vi.fn(), vi.fn()];
     const open = () => openProgress({ storage, token: 'wp.x', request: account.request, say, report });
-    return { progress: await open(), open, say, report, storage, account: account.account };
+    return { progress: await open(), open, say, report, storage, account: account.account, request: account.request, online: account.request.getMockImplementation() };
   }
 
   it('carries rank to another device through the account, and back', async () => {
@@ -901,6 +901,81 @@ describe('Black Ops match start', () => {
     expect(report).toHaveBeenCalledOnce();
     expect(report.mock.calls[0][0]).toMatch(/^save refused \(\w+\): won \d+ lost \d+ .*, then won \d+ /);
     expect(report.mock.calls[0][0].length).toBeLessThan(160);
+  });
+
+  describe('entering the next Prestige', () => {
+    const top = save({ xp: RANK_50 });
+    const next = save({ xp: 0, prestige: 1 });
+    const reset = 'exec mp/prestige_reset.cfg';
+    async function enter({ from = top, asked = 'from=0&rev=1', outcome = [next], state = 0, during = () => {} } = {}) {
+      const run = await session({ from });
+      const game = fakeGame({ size: 39272, states: [state] });
+      const steps = [...outcome];
+      const sleep = async () => {
+        if (!game.ran.includes(reset) || !steps.length) return;
+        steps.shift().forEach((byte, i) => { game.block[i] = byte; });
+        game.version += 1;
+        during(run);
+      };
+      const ended = await runMatch(game, params(`mode=mp&match=prestige&${asked}`), { progress: run.progress, sleep });
+      return { ...run, game, ended, saved: savedBytes(run.account.files) };
+    }
+
+    it('lets the game reset the rank and saves it once the reset is complete', async () => {
+      const { ended, saved, game } = await enter({ outcome: [save({ xp: RANK_50, prestige: 1 }), next] });
+      expect([ended, saved]).toEqual([{}, next]);
+      expect(game.ran.filter((line) => line === reset)).toHaveLength(1);
+      expect(game.ran.some((line) => line.startsWith('map ') || line.startsWith('openmenu'))).toBe(false);
+    });
+
+    it.each([
+      ['before the last XP', { from: save({ xp: RANK_50 - 1 }) }],
+      ['past the last Prestige', { from: save({ xp: RANK_50, prestige: 15 }), asked: 'from=15&rev=1' }],
+      ['when another match was saved after the copy', { asked: 'from=0&rev=0' }],
+      ['without the save the copy was made from', { asked: 'from=0' }],
+      ['from another Prestige than the one asked about', { from: save({ xp: RANK_50, prestige: 2 }), asked: 'from=1&rev=1' }],
+      ['from a link with an empty or negative number', { from: next, asked: 'from=-1&rev=1' }],
+      ['while a match starts', { state: 3 }],
+    ])('never resets %s', async (_, given) => {
+      const { ended, saved, game, account } = await enter(given);
+      expect(ended.problem).toMatch(/Your rank (is as it was|changed in another tab)/);
+      expect(game.ran).not.toContain(reset);
+      expect([saved, account.rev]).toEqual([given.from || top, 1]);
+    });
+
+    it.each([['did nothing', []], ['lost the record too', [save({ xp: 0, prestige: 1, wins: 0 })]], ['stopped halfway', [save({ xp: RANK_50, prestige: 1 })]]])('keeps the old rank when the reset %s', async (_, outcome) => {
+      const { ended, saved, progress } = await enter({ outcome });
+      expect(ended.problem).toContain('Your rank is as it was.');
+      expect([saved, progress.read()]).toEqual([top, top]);
+    });
+
+    it('says that the rank moved when another device saved during the reset', async () => {
+      const elsewhere = save({ xp: RANK_50, losses: 5 });
+      const { ended, saved } = await enter({ during: ({ account }) => Object.assign(account, { rev: 2, files: { 'save/progress.bin': textOf(elsewhere) } }) });
+      expect(ended.problem).toMatch(/^Your rank changed in another tab or on another device/);
+      expect(saved).toEqual(elsewhere);
+    });
+
+    it('blames the connection when the account cannot be read', async () => {
+      const account = fakeAccount();
+      account.request.mockImplementation(async () => { throw new Error('offline'); });
+      const { progress } = await session({ account });
+      const game = fakeGame({ size: 39272 });
+      const ended = await runMatch(game, params('mode=mp&match=prestige&from=0&rev=1'), { progress, sleep: async () => {} });
+      expect(ended.problem).toBe('Your account could not be reached. Your rank is as it was.');
+      expect(game.ran).toEqual([]);
+    });
+
+    it('sends a reset that was done but not sent, without a second one', async () => {
+      const first = await enter({ during: ({ request }) => request.mockImplementation(async () => { throw new Error('offline'); }) });
+      expect(first.ended.problem).toMatch(/^You are Prestige 1 in this browser/);
+      expect(savedBytes(first.account.files)).toEqual(top);
+      first.request.mockImplementation(first.online);
+      const game = fakeGame({ size: 39272 });
+      const ended = await runMatch(game, params('mode=mp&match=prestige&from=0&rev=1'), { progress: await first.open(), sleep: async () => {} });
+      expect([ended, game.ran]).toEqual([{}, []]);
+      expect(savedBytes(first.account.files)).toEqual(next);
+    });
   });
 
   it('does not let losses drain away one match at a time', async () => {

@@ -16,7 +16,8 @@ import {
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
-import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
+import Bo1Prestige, { keepCopy } from './Bo1Prestige.jsx';
+import { canPrestige, points, rankOf, readProgress, withProgress, xpToPrestige } from '../../../backend/arcade/bo1_web/progress.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
@@ -132,7 +133,7 @@ function loadSavedClientUrl() {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, friends = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -148,7 +149,8 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
   target.searchParams.set('mode', mode);
   target.searchParams.set('autostart', '1');
   if (settings) {
-    target.searchParams.set('match', classes ? 'classes' : isHost ? 'host' : 'join');
+    target.searchParams.set('match', prestige ? 'prestige' : classes ? 'classes' : isHost ? 'host' : 'join');
+    if (prestige) for (const [name, value] of Object.entries(prestige)) target.searchParams.set(name, String(value));
     target.searchParams.set('map', settings.map);
     target.searchParams.set('players', String(players));
     if (friends) target.searchParams.set('friends', '1');
@@ -247,7 +249,9 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
 
 function RankSummary({ bytes }) {
   const { level, prestige, fraction, left, next, points: balance } = rankOf(bytes);
-  const unlocks = next ? `Level ${next.level} unlocks ${next.labels.join(' and ')}` : 'Every level is unlocked';
+  const more = bytes ? xpToPrestige(bytes) : null;
+  const last = more ? `${more.toLocaleString('en-US')} XP to Prestige ${prestige + 1}` : 'Every level is unlocked';
+  const unlocks = next ? `Level ${next.level} unlocks ${next.labels.join(' and ')}` : last;
   return (
     <RankBar
       level={level}
@@ -453,19 +457,30 @@ export default function Bo1Lobby({
   // The game keeps its own copy while it runs, and stops saving once the account copy changes under it.
   async function gameIsOpen() {
     const { rooms: open = [] } = await request('bo1/rooms');
-    const mine = room?.code || open.find((r) => r.is_host)?.code;
-    if (!mine) return false;
-    const { members } = await request(roomPath(mine));
-    return members.some((m) => m.user_id === session.user.id && m.connected);
+    return open.some(({ members = [] }) => members.some((m) => m.user_id === session.user.id && m.connected));
+  }
+
+  async function needsClosedGame() {
+    if (await gameIsOpen()) throw new Error('Black Ops is open in another tab or device. Close it first, or that match will not save.');
   }
 
   const editLoadout = (edit) => run(async () => {
-    if (await gameIsOpen()) throw new Error('Black Ops is open in another tab or device. Close it first, or that match will not save.');
+    await needsClosedGame();
     await updateSaved((files) => {
       const latest = readProgress(files);
       if (!latest) throw new Error('Your saved classes could not be read. Play a match, then try again.');
       return withProgress(files, edit(latest));
     });
+  });
+
+  const enterPrestige = () => run(async () => {
+    await needsClosedGame();
+    const { rev, files } = await request('web-profiles/bo1');
+    const latest = readProgress(files);
+    const from = rankOf(latest).prestige;
+    if (!canPrestige(latest) || from !== rankOf(progress).prestige) throw new Error('Your rank changed. Reload this page and try again.');
+    await keepCopy(request, files, from);
+    await play({ prestige: { from, rev } });
   });
 
   function resolvedClientUrl(mode) {
@@ -479,7 +494,7 @@ export default function Bo1Lobby({
     try { localStorage.setItem(CLIENT_URL_STORAGE_KEY, value); } catch { /* ignore */ }
   }
 
-  async function play({ classes = false } = {}) {
+  async function play({ classes = false, prestige = null } = {}) {
     setError(''); setToast('');
     setLaunching(true);
     try {
@@ -488,6 +503,7 @@ export default function Bo1Lobby({
         request(roomPath(id)),
         request('web-profiles/bo1/token', 'POST').catch(() => null),
       ]);
+      if (prestige && (!profile?.token || current.settings.mode !== 'mp')) throw new Error('Prestige could not start, so nothing was reset. Try again.');
       const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
       const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
         roomCode: current.code,
@@ -496,6 +512,7 @@ export default function Bo1Lobby({
         settings: current.settings,
         isHost: current.is_host,
         classes,
+        prestige,
         players: current.members?.length || 1,
         friends: Boolean(room) && current.settings.mode === 'zm',
         name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
@@ -510,7 +527,7 @@ export default function Bo1Lobby({
           new Promise((done) => { setTimeout(done, WARM_WAIT_MS); }),
         ]);
       }
-      if (current.is_host && !classes) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
+      if (current.is_host && !classes && !prestige) await request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {});
       await request(roomPath(id, '/launch'), 'POST').catch(() => {});
       rememberGame('bo1');
       navigateTo(withMouse(target, 'bo1'));
@@ -555,6 +572,7 @@ export default function Bo1Lobby({
           <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
         </header>
 
+        {settings.mode === 'mp' && liveMeta?.prestige && <Bo1Prestige bytes={progress} disabled={busy || cannotPlay} onEnter={enterPrestige} />}
         {error && <div className="halo-error" role="alert">{error}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
