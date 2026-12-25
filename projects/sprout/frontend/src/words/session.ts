@@ -40,9 +40,10 @@ export function isKnown(item: StudyItem, known: readonly KnownWord[]): boolean {
   return known.some((w) => w.lane === saved.lane && w.word === saved.word && w.reading === saved.reading);
 }
 
-export function dueSession(items: readonly StudyItem[], now: number): StudyItem[] {
+export function dueSession(items: readonly StudyItem[], known: readonly KnownWord[], now: number): StudyItem[] {
+  const tapped = known.filter((word) => word.source === "tap");
   return items
-    .filter((item) => item.card.due_at <= now)
+    .filter((item) => item.card.due_at <= now && !(item.saved && isKnown(item, tapped)))
     .sort((a, b) => a.card.due_at - b.card.due_at)
     .slice(0, SESSION_SIZE);
 }

@@ -27,6 +27,8 @@ export default function FridgeMetrics() {
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === 'undefined');
+  const sectionRef = useRef(null);
   const requestSeq = useRef(0);
 
   const load = useCallback(async (windowDays) => {
@@ -42,9 +44,35 @@ export default function FridgeMetrics() {
   }, []);
 
   useEffect(() => {
+    if (visible) return undefined;
+    const node = sectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return undefined;
+    }
+    const rect = node.getBoundingClientRect?.();
+    if (!rect || rect.top <= (window.innerHeight || 0) + 400) {
+      setVisible(true);
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return undefined;
     load(days);
     return () => { requestSeq.current += 1; };
-  }, [days, load]);
+  }, [visible, days, load]);
 
   const totals = data?.totals || {};
   const storage = data?.storage || {};
@@ -62,7 +90,7 @@ export default function FridgeMetrics() {
     ? `Cache hit rate ${pct(totals.hit_ratio)}: ${countLabel(hotHits, 'hot hit', 'hot hits')}, ${countLabel(coldThaws, 'cold thaw', 'cold thaws')}`
     : 'No cache reads recorded yet';
 
-  return <section className="cc-account-section cc-fridge-metrics" aria-labelledby="fridge-metrics-heading">
+  return <section ref={sectionRef} className="cc-account-section cc-fridge-metrics" aria-labelledby="fridge-metrics-heading">
     <div className="cc-account-connection cc-fridge-metrics__head">
       <div>
         <h2 id="fridge-metrics-heading">Cold-tier usage &amp; estimated savings</h2>
@@ -75,7 +103,7 @@ export default function FridgeMetrics() {
             type="button"
             className={`cc-button cc-button--small ${days === option ? 'cc-button--primary' : 'cc-button--ghost'}`}
             aria-pressed={days === option}
-            onClick={() => setDays(option)}
+            onClick={() => { setVisible(true); setDays(option); }}
           >
             {option}d
           </button>

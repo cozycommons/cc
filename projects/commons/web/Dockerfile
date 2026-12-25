@@ -47,10 +47,14 @@ RUN npm run build -- --mode ${BUILD_MODE} \
     && node scripts/check-bundle-size.js
 
 FROM nginx:stable-alpine AS production
+ARG GIT_SHA=
+ARG SOURCE_COMMIT=
 ENV PORT=80
 COPY --from=build /repo/projects/commons/web/dist /usr/share/nginx/html
 COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/templates/default.conf.template
-RUN rm /usr/share/nginx/html/nginx.conf
+RUN rm /usr/share/nginx/html/nginx.conf \
+    && sha="${GIT_SHA:-${SOURCE_COMMIT:-unknown}}" \
+    && printf '{"status":"ok","git_sha":"%s"}\n' "$sha" > /usr/share/nginx/html/version.json
 EXPOSE ${PORT}
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${PORT}/healthz\""]

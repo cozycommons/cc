@@ -114,6 +114,66 @@ describe("edge ingress", () => {
     },
   );
 
+  it.each([502, 503, 504, "network"] as const)("retries the authorization check after a brief %s failure", async (failure) => {
+    if (failure === "network") managerFetch.mockRejectedValueOnce(new Error("network"));
+    else managerFetch.mockResolvedValueOnce(new Response("restarting", { status: failure }));
+    managerFetch.mockResolvedValueOnce(Response.json(allow));
+    binding.mockResolvedValue(new Response("app"));
+    const response = await request("/save", { method: "POST", body: "one" });
+    expect(response.status).toBe(200);
+    expect(managerFetch).toHaveBeenCalledTimes(2);
+    expect(managerFetch.mock.calls[0]?.[1]?.body).toBe(managerFetch.mock.calls[1]?.[1]?.body);
+    expect(binding).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 401, 500])("does not repeat an authorization check answered with %s", async (status) => {
+    managerFetch.mockResolvedValue(new Response("{", { status }));
+    expect((await request()).status).toBe(503);
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("never repeats an app or sign-in request", async () => {
+    managerFetch.mockResolvedValueOnce(Response.json(allow));
+    binding.mockRejectedValue(new Error("app"));
+    expect((await request("/save", { method: "POST", body: "one" })).status).toBe(503);
+    expect(binding).toHaveBeenCalledTimes(1);
+    managerFetch.mockReset().mockRejectedValue(new Error("network"));
+    expect((await request("/_commons/complete?code=one")).status).toBe(503);
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a page visit a waiting page that reloads itself, without echoing the address", async () => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 500 }));
+    const response = await request("/road?x=%3Cscript%3E", { headers: { "Sec-Fetch-Dest": "document" } });
+    const page = await response.text();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(page).toContain('<meta http-equiv="refresh" content="5">');
+    expect(page).not.toMatch(/script|road/);
+    expect(page).not.toContain(manager);
+  });
+
+  it("restarts a failed sign-in from the app's front page", async () => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 502 }));
+    const page = await (await request("/_commons/complete?code=one", { headers: { Accept: "text/html" } })).text();
+    expect(page).toContain('content="5;url=/"');
+    expect(page).not.toContain("code=one");
+  });
+
+  it.each([
+    ["GET", { "Sec-Fetch-Dest": "empty", Accept: "text/html" }],
+    ["GET", { Accept: "application/json" }],
+    ["POST", { "Sec-Fetch-Dest": "document" }],
+  ])("keeps the plain 503 for a %s with %o", async (method, headers) => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 500 }));
+    const response = await request("/api/data", { method, headers });
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("Service Unavailable");
+  });
+
   it("fails closed when the manager request deadline fires", async () => {
     const signal = AbortSignal.abort(new DOMException("Timed out", "TimeoutError"));
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(signal);
@@ -220,7 +280,7 @@ describe("edge ingress", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self'");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self' https://cozycommons.dev");
     expect(response.headers.has("access-control-allow-origin")).toBe(false);
     expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     expect(response.headers.getSetCookie()).toEqual(["exact=1; Path=/", "preferences=light; Path=/"]);
@@ -319,7 +379,7 @@ describe("edge ingress", () => {
       expect(response.headers.has("surrogate-control")).toBe(false);
       expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://cozycommons.dev");
       expect(response.headers.has("access-control-allow-origin")).toBe(false);
       expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     },

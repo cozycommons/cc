@@ -37,7 +37,7 @@ logging.getLogger("httpx").addFilter(HideLinkTokens())
 TOKEN_PREFIX = "cozysave_"
 TOKEN_COLUMNS = "id,user_id,token_hash,last_used_at"
 DEVICE_COLUMNS = "id,label,created_at,last_used_at"
-GAME_COLUMNS = "id,rom_sha256,file_name,platform,head_save_id,head_at,play_ms,last_played_at,rom_blob,rom_bytes"
+GAME_COLUMNS = "id,rom_sha256,file_name,platform,cartridge_code,head_save_id,head_at,play_ms,last_played_at,rom_blob,rom_bytes"
 SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held,created_at,content_sha256,file_sha256"
 MAX_DEVICES = 10
 MAX_GAMES = 500
@@ -142,11 +142,14 @@ class SaveVault:
             raise VaultMissing
         return rows[0]
 
-    def add_rom(self, user_id: str, rom_sha256: str, file_name: str, platform: str, size: int, packed: str) -> int:
+    def add_rom(self, user_id: str, rom_sha256: str, file_name: str, platform: str, size: int, packed: str,
+                cartridge_code: str | None = None) -> int:
         """Keeps a game file. `packed` is the path of the gzipped ROM."""
         blob = str(uuid4())
         key = self._rom_key(user_id, blob)
-        known = any(game["rom_sha256"] == rom_sha256 and game["rom_blob"] for game in self.games(user_id))
+        existing = (self.client.table("arcade_vault_games").select("rom_blob").eq("user_id", user_id)
+                    .eq("rom_sha256", rom_sha256).limit(1).execute().data)
+        known = bool(existing and existing[0].get("rom_blob"))
         if not known:
             self._upload_file(key, packed)
         try:
@@ -166,6 +169,9 @@ class SaveVault:
             except Exception:
                 self.remove_rom(user_id, result["id"])
                 raise
+        if cartridge_code is not None:
+            (self.client.table("arcade_vault_games").update({"cartridge_code": cartridge_code})
+             .eq("user_id", user_id).eq("id", result["id"]).execute())
         return result["id"]
 
     def remove_rom(self, user_id: str, game_id: int) -> None:
@@ -260,6 +266,13 @@ class SaveVault:
                 self._drop(key)
         if result["dropped_blobs"]:
             self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
+        return result
+
+    def copy_save(self, user_id: str, game_id: int, file_name: str, data: bytes) -> dict:
+        result = self.push(user_id, game_id, "save", file_name, data, "web", chosen=True)
+        if not result["current"]:
+            self.use(user_id, game_id, result["save"]["id"])
+            result = {**result, "current": True}
         return result
 
     def read(self, user_id: str, save: dict) -> bytes:

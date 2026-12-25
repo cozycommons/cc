@@ -286,6 +286,17 @@ export class SproutApp {
     };
   }
 
+  private dueCards(cards: EarCardRow[], now: number): EarCardRow[] {
+    const tapped = new Set(
+      this.storage
+        .query<{ card_id: string }>(
+          `SELECT card_id FROM saved_words JOIN known_words USING (lane, word, reading) WHERE source = 'tap'`,
+        )
+        .map((row) => row.card_id),
+    );
+    return cards.filter((card) => card.due_at <= now && !tapped.has(card.id));
+  }
+
   private getState() {
     const prefs = this.formatPrefs(this.ensurePrefs());
     const levels = this.storage.query<LevelRow>("SELECT * FROM level_profiles ORDER BY lane");
@@ -294,7 +305,7 @@ export class SproutApp {
 
     const cards = this.storage.query<EarCardRow>("SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC");
     const nowMs = this.now();
-    const dueCards = cards.filter((c) => c.due_at <= nowMs);
+    const dueCards = this.dueCards(cards, nowMs);
     const masteredCount = cards.filter((c) => c.reps >= 2 && c.stability >= 3).length;
 
     const corpusCount =
@@ -724,7 +735,7 @@ export class SproutApp {
     const lane = state.prefs.primary_lane;
     const profile = state.level_profiles[lane] ?? null;
     const nowMs = this.now();
-    const dueCards = state.ear_cards.filter((c) => c.due_at <= nowMs).slice(0, 8);
+    const dueCards = this.dueCards(state.ear_cards, nowMs).slice(0, 8);
     const weakCards = [...state.ear_cards]
       .filter((c) => c.lapses > 0 || c.difficulty >= 5.5)
       .sort((a, b) => b.lapses - a.lapses || b.difficulty - a.difficulty)

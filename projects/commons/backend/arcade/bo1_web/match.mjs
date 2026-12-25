@@ -159,7 +159,9 @@ export function readProgress(storage, key = PROGRESS_KEY) {
 export function writeProgress(storage, bytes, key = PROGRESS_KEY) {
   let text = '';
   for (const byte of bytes) text += String.fromCharCode(byte);
-  storage.setItem(key, btoa(text));
+  const saved = btoa(text);
+  storage.setItem(key, saved);
+  return saved;
 }
 
 // The browser copy is newer only while it still carries the account's revision. Otherwise another device played since.
@@ -208,11 +210,23 @@ export async function openProgress({ storage, token = '', say = () => {}, report
       last = inAccount;
     }
   }
+  // Every tab of this browser shares the stored save. The first tab to save goes on; a tab that finds a save it did not write stops.
+  let own = storage.getItem(key) || '';
+  let elsewhere = false;
+  const playedElsewhere = () => {
+    elsewhere = true;
+    say('you are also playing in another tab or on another device, so rank from here is not being saved');
+  };
   return {
-    read: () => readProgress(storage, key),
+    read: () => readProgress({ getItem: () => own }),
     stopped: () => stopped,
     write(bytes) {
-      if (stopped) return;
+      if (stopped || elsewhere) return;
+      const stored = storage.getItem(key);
+      if (stored && stored !== own) {
+        playedElsewhere();
+        return;
+      }
       const next = asSave(bytes);
       const older = [first, inAccount].find((save) => save && recordProblem(save, next));
       const problem = (last && saveProblem(last, next)) || (older && recordProblem(older, next));
@@ -223,11 +237,11 @@ export async function openProgress({ storage, token = '', say = () => {}, report
       if (!next) return;
       first ??= next;
       last = next;
-      writeProgress(storage, next, key);
+      own = writeProgress(storage, next, key);
     },
     async upload(keepalive = false) {
-      const text = storage.getItem(key) || '';
-      if (stopped || rev === null || busy || text === uploaded) return;
+      const text = own;
+      if (stopped || elsewhere || rev === null || busy || text === uploaded) return;
       busy = true;
       try {
         const reply = await request({
@@ -237,8 +251,7 @@ export async function openProgress({ storage, token = '', say = () => {}, report
           body: JSON.stringify({ base_rev: rev, files: { [PROGRESS_FILE]: text } }),
         });
         if (reply.status === 409) {
-          rev = null;
-          say('you are also playing on another device, so rank from here will not be saved to your account');
+          playedElsewhere();
         } else if (reply.ok) {
           rev = (await reply.json()).rev;
           uploaded = text;

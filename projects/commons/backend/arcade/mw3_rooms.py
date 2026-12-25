@@ -120,10 +120,13 @@ router = APIRouter(prefix="/mw3", tags=["arcade-mw3"])
 def warm_mw3_map(payload: WarmMw3Request, request: Request, user=Depends(current_user)):
     if payload.map not in MAPS:
         raise HTTPException(400, "Unknown Modern Warfare 3 map.")
-    wanted = files_for_map(list_fridge_maps(request, str(user.id), Mw3RoomHub.game_id), payload.map)
+    files = list_fridge_maps(request, str(user.id), Mw3RoomHub.game_id)
+    wanted = files_for_map(files, payload.map)
     if not wanted:
         return {"items": [], "missing": []}
-    return warm_fridge_maps(request, str(user.id), Mw3RoomHub.game_id, wanted, {"Cache-Control": "private, no-store"})
+    return warm_fridge_maps(
+        request, str(user.id), Mw3RoomHub.game_id, wanted, {"Cache-Control": "private, no-store"}, assets=files,
+    )
 
 
 @router.get("/meta")

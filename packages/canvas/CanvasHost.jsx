@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeFlowLayout, listProjects } from './index.js';
+import { isTrustedCanvasOrigin } from './runtime.js';
 import './canvas.css';
 
 const VIEWPORTS = {
@@ -12,7 +13,7 @@ const ROW_GAP = 84;
 const SWIMLANE_GAP = 140;
 const SWIMLANE_PAD_TOP = 64;
 
-function buildFrameUrl(screen, stateId, stateDef, frameId) {
+function buildFrameUrl(screen, stateId, stateDef, frameId, baseUrl = '') {
   const base = screen.route || '/';
   const [pathname, existingQuery] = base.split('?');
   const params = new URLSearchParams(existingQuery || '');
@@ -28,7 +29,18 @@ function buildFrameUrl(screen, stateId, stateDef, frameId) {
   params.set('__canvas_frame', frameId);
   params.set('__canvas_screen', screen.id);
   params.set('__canvas_state', stateId);
-  return `${pathname}?${params.toString()}`;
+  return `${baseUrl}${pathname}?${params.toString()}`;
+}
+
+function resolveTargetOrigin(baseUrl) {
+  if (baseUrl) {
+    try {
+      return new URL(baseUrl).origin;
+    } catch {
+      // fall through
+    }
+  }
+  return typeof window !== 'undefined' ? window.location.origin : '*';
 }
 
 function loadLocal(key, fallback) {
@@ -186,6 +198,7 @@ export default function CanvasHost({ projects: propProjects }) {
 
   // Sync DOM-anchored pins to each mounted iframe so pins move with elements on layout changes
   const syncPinsToFrames = useCallback(() => {
+    const targetOrigin = resolveTargetOrigin(project?.baseUrl);
     for (const lane of swimlanes) {
       for (const node of lane.nodes) {
         if (node.screen?.status === 'planned') continue;
@@ -196,11 +209,11 @@ export default function CanvasHost({ projects: propProjects }) {
         );
         iframe.contentWindow.postMessage(
           { type: 'cozy-canvas:sync-pins', frameId: node.frameId, pins: matching },
-          window.location.origin,
+          targetOrigin,
         );
       }
     }
-  }, [swimlanes, pins]);
+  }, [swimlanes, pins, project?.baseUrl]);
 
   useEffect(() => {
     syncPinsToFrames();
@@ -277,7 +290,7 @@ export default function CanvasHost({ projects: propProjects }) {
 
   useEffect(() => {
     const onMessage = (event) => {
-      if (event.origin !== window.location.origin) return;
+      if (!isTrustedCanvasOrigin(event.origin)) return;
       const data = event.data;
       if (!data?.type) return;
       if (data.type === 'cozy-canvas:resize' && typeof data.frameId === 'string') {
@@ -426,7 +439,7 @@ export default function CanvasHost({ projects: propProjects }) {
       pendingPickRef.current = { requestId, draft };
       iframe.contentWindow.postMessage(
         { type: 'cozy-canvas:pick', frameId: node.frameId, requestId, x: localX, y: localY },
-        window.location.origin,
+        resolveTargetOrigin(project?.baseUrl),
       );
       window.setTimeout(() => {
         if (pendingPickRef.current?.requestId === requestId) {
@@ -686,7 +699,7 @@ export default function CanvasHost({ projects: propProjects }) {
                   const screen = node.screen;
                   const stateDef = screen?.states?.[node.state] || {};
                   const isPlanned = screen?.status === 'planned';
-                  const frameUrl = isPlanned ? null : buildFrameUrl(screen, node.state, stateDef, node.frameId);
+                  const frameUrl = isPlanned ? null : buildFrameUrl(screen, node.state, stateDef, node.frameId, project.baseUrl);
                   const intendedPath = (screen.route || '/').split('?')[0];
                   const actualPath = frameRoutes.get(node.frameId);
                   const isDrifted = Boolean(!isPlanned && actualPath && actualPath !== intendedPath);
