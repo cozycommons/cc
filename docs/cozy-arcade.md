@@ -788,7 +788,7 @@ The proxies in front of the API keep their own settings.
 ## One-click Play
 
 `/arcade/bo1` and `/arcade/mw3` open on a Play tab with the last map, mode and bots (kept in `localStorage` as
-`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
+`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Zombies, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
 
 1. `hostRoom` in `web/src/arcade/codLobby.jsx` looks for a room the player already hosts and `PATCH`es its settings.
    Otherwise it creates one. The API allows one hosted room per player.

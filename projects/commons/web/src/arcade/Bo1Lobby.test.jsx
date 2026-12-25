@@ -170,7 +170,7 @@ describe('Bo1Lobby', () => {
     await waitFor(() => expect(header.className).not.toContain('bo1-title-hidden'));
   });
 
-  it('starts on Multiplayer, switches to Zombies and back, and one Play opens the match', async () => {
+  it('starts on Zombies, switches to Multiplayer, and one Play opens the match', async () => {
     signIn('u-host');
     const fetchMock = vi.fn(async (url, opts = {}) => {
       const method = opts.method || 'GET';
@@ -197,8 +197,6 @@ describe('Bo1Lobby', () => {
     const navigateTo = renderAt('/arcade/bo1');
 
     expect((await screen.findByText(/ready in your Cozy Fridge/i)).textContent).not.toMatch(/could not find/i);
-    expect((await screen.findByRole('radio', { name: 'Nuketown' })).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Zombies' }));
     expect(await screen.findByRole('button', { name: 'Play Zombies' })).toBeTruthy();
     expect(screen.getByText(/Goes straight into your map/)).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Kino der Toten' }).getAttribute('aria-checked')).toBe('true');
@@ -552,6 +550,7 @@ describe('Bo1Lobby', () => {
     signIn('u-host');
     const saves = stubSavedGame();
     renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Multiplayer' }));
     expect(await screen.findByText('60,000 points to spend · Level 23 unlocks Uzi')).toBeTruthy();
     await buyFamas();
     expect(await screen.findByText('58,000 points')).toBeTruthy();
@@ -805,7 +804,7 @@ describe('Bo1Lobby', () => {
       cleanup();
       Object.defineProperty(navigator, 'gpu', { configurable: true, value: {} });
       renderAt('/arcade/bo1');
-      await screen.findByRole('radio', { name: 'Nuketown' });
+      await screen.findByRole('radio', { name: 'Kino der Toten' });
       expect(screen.queryByText(/WebGPU is unavailable/i)).toBeNull();
     } finally {
       if (prevGpu) Object.defineProperty(navigator, 'gpu', prevGpu);
@@ -833,7 +832,7 @@ describe('Bo1Lobby', () => {
       return { ok: true, json: async () => ({ rooms: [] }) };
     }));
     renderAt('/arcade/bo1');
-    await screen.findByRole('radio', { name: 'Nuketown' });
+    await screen.findByRole('radio', { name: 'Kino der Toten' });
     const join = screen.getByRole('button', { name: 'Join by code' });
     await waitFor(() => expect(join).toBeEnabled());
     fireEvent.click(join);

@@ -67,7 +67,7 @@ const DEFAULT_META = {
 };
 
 const DEFAULT_MP_BOTS = 9;
-const DEFAULT_DRAFT = { mode: 'mp', map: 'mp_nuked', gametype: 'tdm', bots: DEFAULT_MP_BOTS };
+const DEFAULT_DRAFT = { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' };
 const DEFAULT_BOT_DIFFICULTY = 'normal';
 // The game cannot play without bots yet. It fills the teams when asked for none, so an older choice of none gets the usual number.
 const botsOf = (settings) => (settings.mode === 'mp' ? settings.bots || DEFAULT_MP_BOTS : 0);
