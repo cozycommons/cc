@@ -6,5 +6,6 @@ pub mod cards;
 pub mod engine;
 pub mod features;
 pub mod ffi;
+pub mod rl_trainer;
 pub mod rng;
 pub mod state;
