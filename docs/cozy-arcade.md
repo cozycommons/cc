@@ -153,7 +153,9 @@ reports the result). Runs keep their history when their session is deleted.
   field names stay in this adapter and the private replay record. JSON run
   summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
   `level`, `won`, `kos` and `rank`. A session answers only its own game's start
-  and record calls.
+  and record calls. Numbers the movie cannot produce are left out of the summary,
+  so they never reach a standing. Scores still come from the browser, so this is
+  not cheat protection.
 - The installed Ruffle runtime rewrites package origin URLs to local asset and
   API routes. The serving code has no upstream downloader or hostname override.
 - The original website HTML, scripts, navigation, advertising and guest header
