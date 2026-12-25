@@ -909,4 +909,27 @@ describe('Black Ops files in a room', () => {
     await screen.findByText(/ready in your Cozy Fridge/i);
     expect(frame()).toBeNull();
   });
+
+  it('passes Zombies custom rules only for Classic Zombies host launches and hides them on Dead Ops Arcade', () => {
+    const hostUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5', 'freeDoors'],
+    }));
+    expect(hostUrl.searchParams.get('rules')).toBe('round5,freeDoors');
+
+    const guestUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: false,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5'],
+    }));
+    expect(guestUrl.searchParams.get('rules')).toBeNull();
+
+    const doaUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombietron', gametype: 'zdoa' },
+      rules: ['round5'],
+    }));
+    expect(doaUrl.searchParams.get('rules')).toBeNull();
+  });
 });
