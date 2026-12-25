@@ -5,6 +5,11 @@ import type { RouteHandler } from "./context";
 
 export const SPEECH_AGENT = "mini";
 export const speechAgentPath = "/api/speech/agent";
+export const STALE_PING_MS = 90_000;
+
+export function agentIsLive(connectedAt: number, lastPing: Date | null, now: number): boolean {
+  return now - (lastPing?.getTime() ?? connectedAt) < STALE_PING_MS;
+}
 
 async function readFrame(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   const tooLarge = () => new ApiError(413, "Recording is too long");

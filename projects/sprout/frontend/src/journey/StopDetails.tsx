@@ -1,5 +1,5 @@
 import { Button } from "@ui-sdk/react/button";
-import { BookOpen, Check, ChevronRight, Mic, Play, SkipForward, Sparkles, Undo2 } from "lucide-react";
+import { BookOpen, Check, ChevronRight, Mic, Network, Play, SkipForward, Undo2 } from "lucide-react";
 import type { CourseRef, LaneType } from "../../../src/contracts/watch.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import type { ClipFocus, ShadowRequest } from "../shell";
@@ -95,7 +95,7 @@ export function StopDetails({ progress, ...actions }: StopActions & { progress: 
           <Mic size={16} aria-hidden="true" /> Say it
         </Button>
         <Button className="jn-action" onClick={() => actions.onGraph(nodes[0])}>
-          <Sparkles size={16} aria-hidden="true" /> Graph
+          <Network size={16} aria-hidden="true" /> Graph
         </Button>
       </div>
 

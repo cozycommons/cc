@@ -63,6 +63,7 @@ export function WordsView({
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [graded, setGraded] = useState<ReadonlyMap<string, EarCard>>(new Map());
   const audio = useClipAudio(feedLibrary);
   const studied = useRef(false);
   const refresh = useRef(onStateChanged);
@@ -95,10 +96,14 @@ export function WordsView({
 
   const items = useMemo(() => {
     const saved = new Map(data.words.map((word) => [word.card_id, word]));
-    return cards.map((card) => studyItem(card, saved.get(card.id) ?? null, lane));
-  }, [cards, data.words, lane]);
+    return cards.map((card) => {
+      const latest = graded.get(card.id);
+      const newer = latest && (latest.last_reviewed_at ?? "") > (card.last_reviewed_at ?? "");
+      return studyItem(newer ? latest : card, saved.get(card.id) ?? null, lane);
+    });
+  }, [cards, graded, data.words, lane]);
 
-  const due = dueSession(items, Date.now());
+  const due = dueSession(items, data.known, Date.now());
   const fresh = due.filter((item) => item.card.reps === 0).length;
   const headline =
     due.length === 0
@@ -146,6 +151,7 @@ export function WordsView({
             words: current.words.map((entry) => (entry.card_id === word.card_id ? word : entry)),
           }))
         }
+        onGraded={(card) => setGraded((current) => new Map(current).set(card.id, card))}
         onClose={closeSession}
       />
     );
@@ -207,7 +213,10 @@ export function WordsView({
           }
         }}
         onKnow={({ lane: wordLane, word, reading }, known) =>
-          run(wordsApi.setKnown({ lane: wordLane, word, reading, known }), "Could not update that word.")
+          run(
+            wordsApi.setKnown({ lane: wordLane, word, reading, known }).then(() => void refresh.current()),
+            "Could not update that word.",
+          )
         }
         onDeleteCard={(cardId) => run(onDeleteCard(cardId), "Could not remove that word.")}
         onDeleteLine={(line) => run(wordsApi.deleteLine(line.clip_id, line.line_id), "Could not remove that sentence.")}

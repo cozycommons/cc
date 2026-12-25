@@ -1,6 +1,7 @@
 import { Miniflare } from "miniflare";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 import { decodeSpeechFrame, encodeSpeechFrame, SPEECH_FRAME_MAX_BYTES, type AsrScore, type SpeechTarget } from "../src/contracts/speech";
+import { agentIsLive, STALE_PING_MS } from "../src/routes/speech";
 import { bundleWorker, sproutWorker } from "./runtime";
 
 const KEY = "test-speech-key";
@@ -32,6 +33,15 @@ function scoreFor(turnId: string): AsrScore {
     latencyMs: 80,
   };
 }
+
+test("an agent that goes silent stops counting as online, even if it never pinged", () => {
+  const connected = 1_700_000_000_000;
+  const last = new Date(connected + STALE_PING_MS);
+  expect(agentIsLive(connected, null, connected + STALE_PING_MS - 1)).toBe(true);
+  expect(agentIsLive(connected, null, connected + STALE_PING_MS)).toBe(false);
+  expect(agentIsLive(connected, last, connected + STALE_PING_MS)).toBe(true);
+  expect(agentIsLive(connected, last, last.getTime() + STALE_PING_MS)).toBe(false);
+});
 
 describe("speech broker", () => {
   let runtime: Miniflare;
