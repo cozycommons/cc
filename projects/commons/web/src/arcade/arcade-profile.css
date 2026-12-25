@@ -60,7 +60,7 @@
 
 .arcade-profile :is(ul,ol,dl,dd){margin:0;padding:0;list-style:none}
 .arcade-profile .arcade-sign-in{margin:0}
-.arcade-profile h2{
+.arcade-profile :where(section:not(.arcade-sign-in),.profile-who>div,.profile-section-head,.profile-recent-head,.profile-dossier-head)>h2{
   margin:0;color:var(--p-ink);font:900 18px/1.15 'Trebuchet MS',Arial,sans-serif;
   letter-spacing:-.01em;text-transform:none;
 }
