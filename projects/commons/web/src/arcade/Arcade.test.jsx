@@ -1,7 +1,7 @@
 import React from 'react';
 import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-import {MemoryRouter} from 'react-router-dom';
+import {MemoryRouter,useLocation} from 'react-router-dom';
 import Arcade from './Arcade';
 const shared=vi.hoisted(()=>({signIn:vi.fn(()=>Promise.resolve()),session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
@@ -710,6 +710,37 @@ it('starts a classic from its card once, and leaves the player on its page', asy
  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
 });
 
+it('switches from one classic to another without going back to the lobby', async () => {
+ shared.bundle = {installed: true, games: [...shellGames,
+  {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash'}, {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'}]};
+ const titles = {'boxhead-2play': 'Boxhead 2Play Rooms', 'armor-mayhem': 'Armor Mayhem'};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => {
+  if (!url.endsWith('/sessions')) return base(url, options);
+  const {game} = JSON.parse(options.body);
+  return {ok: true, json: async () => ({id: `launch-${game}`, game, kind: 'flash', title: titles[game]})};
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Boxhead 2Play Rooms game');
+ fireEvent.change(screen.getByRole('combobox', {name: 'Switch game'}), {target: {value: 'armor-mayhem'}});
+ expect(await screen.findByTitle('Armor Mayhem game')).toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions')).map(([, options]) => JSON.parse(options.body).game))
+  .toEqual(['boxhead-2play', 'armor-mayhem']);
+});
+it('asks a guest to sign in for a friend\u2019s room, and keeps the invitation if they play alone', async () => {
+ shared.session = null;
+ fetch.mockImplementation(async url => ({ok: true, json: async () => url.endsWith('/guest/catalog')
+  ? {installed: true, games: [{id: 'sprint', title: 'Sprint'}, {id: 'battle', title: 'Battle'}]}
+  : {id: 'guest-1', game: 'battle', title: 'Battle'}}));
+ let address;
+ const Address = () => {address = useLocation(); return null;};
+ render(<MemoryRouter initialEntries={['/arcade?game=battle&room=room-1.invite-1']}><Arcade /><Address /></MemoryRouter>);
+ expect(await screen.findByText(/^Sign in to join /)).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button', {name: 'Play as guest'}));
+ await screen.findByTitle('Battle game');
+ expect(new URLSearchParams(address.search).get('room')).toBe('room-1.invite-1');
+});
 it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {
  shared.bundle = {installed: true, games: shellGames};
  const base = fetch.getMockImplementation();

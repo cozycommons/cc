@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from arcade import agent_tools
 from arcade.origin import PlayerOriginGuard
 from arcade.package_store import PackageStore, unpack
-from arcade.routes import current_user, current_user_live, router
+from arcade.routes import current_user, current_user_live, router, store
 from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
 from tests.test_arcade_agent_tools import Client
 
@@ -128,7 +128,7 @@ def test_web_bundle_validation_accepts_valid_and_rejects_bad_roots(tmp_path):
         )
 
 
-def _make_app(monkeypatch, origin: str | None = PLAYER):
+def _make_app(monkeypatch, origin: str | None = PLAYER, game_id: str = "halo-ce"):
     client = Client()
     pkg_store = PackageStore(client)
     share_store = WebShareStore(client)
@@ -144,7 +144,7 @@ def _make_app(monkeypatch, origin: str | None = PLAYER):
     monkeypatch.setattr(arcade_routes, "user_role", lambda _c, uid: roles.get(uid, "member"))
     monkeypatch.setattr("arcade.shares.shared_web_shares", lambda _c: share_store)
 
-    raw_pkg = web_bundle_package_bytes()
+    raw_pkg = web_bundle_package_bytes(game_id=game_id)
     published = pkg_store.publish(raw_pkg, admin.id)
 
     app = FastAPI()
@@ -214,6 +214,8 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     assert redir.status_code == 307
     assert redir.headers["location"] == f"/arcade/s/{code}/"
     assert redir.headers["referrer-policy"] == "no-referrer"
+    invited = player.get(f"/arcade/s/{code}?room=HALO-42&next=%0d%0aSet-Cookie:x", follow_redirects=False)
+    assert invited.headers["location"] == f"/arcade/s/{code}/?room=HALO-42&next=%0D%0ASet-Cookie%3Ax"
 
     # Loading the index HTML sends COOP, COEP, CORP, no-referrer, and strict CSP.
     index = player.get(f"/arcade/s/{code}/", headers={"cookie": "commons=secret"})
@@ -445,6 +447,25 @@ def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
     assert bad_path.status_code == 400
 
 
+def test_a_share_link_signs_the_player_in_to_its_own_game(monkeypatch):
+    from arcade.web_profiles import WebProfileStore
+
+    env = _make_app(monkeypatch, origin=PLAYER, game_id="openbf")
+    env.app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=lambda _uid: "Alice")
+    env.app.state.arcade_web_profiles = WebProfileStore(env.client)
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+    share = api.post("/arcade/web-shares", json={"game": "openbf"}).json()
+    issued = api.post(f"/arcade/web-shares/{share['code']}/profile-token")
+    assert issued.status_code == 200 and issued.headers["cache-control"] == "no-store"
+    profile = f"/arcade/s/{share['code']}/profile"
+    assert player.get(profile, headers={"x-profile-token": issued.json()["token"]}).status_code == 200
+    assert player.post(f"/arcade/web-shares/{share['code']}/profile-token").status_code == 404
+    assert api.post("/arcade/web-shares/nonexistent1234/profile-token").status_code == 404
+    assert api.delete(f"/arcade/web-shares/{share['id']}").status_code == 200
+    assert api.post(f"/arcade/web-shares/{share['code']}/profile-token").status_code == 404
+
+
 def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     from arcade.ephemeral_cache import EphemeralAssetCache
     from arcade.web_profiles import WebProfileStore, issue_launch_ticket
@@ -487,6 +508,8 @@ def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     redir = player.get(f"/arcade/w/{ticket}", follow_redirects=False)
     assert redir.status_code == 307
     assert redir.headers["location"] == f"/arcade/w/{ticket}/"
+    invited = player.get(f"/arcade/w/{ticket}?room=HALO-42&play=1", follow_redirects=False)
+    assert invited.headers["location"] == f"/arcade/w/{ticket}/?room=HALO-42&play=1"
 
     # Serves HTML + WASM with COOP/COEP/CORP/CSP isolation.
     index = player.get(ticket_path)

@@ -1033,6 +1033,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("GET", "/arcade/ephemeral-cache"),
         ("POST", "/arcade/ephemeral-cache/sweep"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
+        ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
 
