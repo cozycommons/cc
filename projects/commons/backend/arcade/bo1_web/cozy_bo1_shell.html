@@ -519,6 +519,13 @@
     window.addEventListener('keyup', function(event) {
       if (panelKeys.delete(event.code)) event.stopImmediatePropagation();
     }, true);
+    window.addEventListener('gamepadconnected', function() {
+      import('./pad-menu.mjs').then(function(menu) {
+        setInterval(menu.createPadMenu({
+          panel: function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden])'); },
+        }), 100);
+      }).catch(function() {});
+    }, { once: true });
     $('fullscreen').addEventListener('click', function() {
       var stage = $('stage');
       if (document.fullscreenElement) document.exitFullscreen();
