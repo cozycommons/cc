@@ -56,7 +56,8 @@ logger = logging.getLogger(__name__)
 
 BO1_FRIDGE_TOKEN_PREFIX = "bo1f."
 BO1_FRIDGE_TOKEN_PURPOSE = "bo1-fridge-thaw"
-BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 2 * 3600
+# The game loads parts of a map during play, so this has to outlast a long match, like the room ticket.
+BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 6 * 3600
 BO1_FRIDGE_TOKEN_TTL_SECONDS = BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS
 BO1_FRIDGE_TOKEN_RE = re.compile(r"^bo1f\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
 WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
