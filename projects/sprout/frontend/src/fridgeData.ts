@@ -92,9 +92,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function libraryTitle(label: string): string {
-  const topic = /^sprout-canto-mando-(.+)$/.exec(label)?.[1];
-  if (!topic) return label;
-  return `Sprout ${topic.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")}`;
+  const words = label.replace(/^sprout-/, "").split(/[-_\s]+/).filter(Boolean);
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || label;
 }
 
 export function isSafeFridgeBaseUrl(baseUrl: unknown): baseUrl is string {

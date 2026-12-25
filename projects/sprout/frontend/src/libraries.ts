@@ -4,7 +4,9 @@ export const WATCH_FEED_LABEL = "sprout-watch-feed";
 export const SCREENING_LABEL = "sprout-movies-tv";
 export const DICT_LABEL = "sprout-dict";
 
-const dataLabels = new Set(["sprout-packs", "sprout-corpus", "sprout-movies-tv", WATCH_FEED_LABEL, DICT_LABEL]);
+const dataLabels = new Set([
+  "sprout-packs", "sprout-corpus", "sprout-show-units", "course-layout", SCREENING_LABEL, WATCH_FEED_LABEL, DICT_LABEL,
+]);
 
 const publishedAt = (item: FridgeLibraryItem) => Date.parse(item.published_at) || 0;
 

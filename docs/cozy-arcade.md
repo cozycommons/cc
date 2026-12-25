@@ -28,7 +28,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/saves` | Emulator saves from the player's own phone and browser: history, restore, download, device passwords | Sign-in prompt | Your own saves | Play opens the `handheld` web bundle; Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
-| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, story missions, party, Fridge maps; `?play=1` goes on with the last kind of battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 (not on the home page; old links still open) | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
 | `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
@@ -803,8 +803,12 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
   everyone at once and guests go in on their own. Campaign opens the picked mission with
   `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
 - **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
-  A room starts only through Invite friends, and its host runs the match. Campaign missions come from the player's own map
-  catalog, so they stay on the game's start page.
+  A room starts only through Invite friends, and its host runs the match.
+- **Battlefront's story** opens with `?play=1&kind=campaign&mission=<0-17>&difficulty=<id>`. The number is the mission's
+  place in `web/src/arcade/openbfStory.js`, which has the engine's order; 0 is the training. Nothing is locked. The page
+  marks a mission as done when the player's [match results](#match-results-and-the-player-profile) hold a win on its map
+  (every mission has its own), and offers the one after the furthest win. If the player picks none, Play sends that one
+  as `next` in place of `mission`, and the game may start a later one when its own saves are ahead.
 
 ## Black Ops matches
 
@@ -1095,7 +1099,9 @@ replaces the numbers under the same id.
 | `extras` | Up to 16 more facts, 4 KB in all: numbers (kept to 4 decimals), booleans or text up to 64 characters |
 
 Extras with a label in the shared panel are `round`, `assists`, `headshots`, `streak`, `revives`, `downs`, `points`,
-`captures` and `xp`. `round` also decides the best match on a map; other games use the score, then the kills.
+`captures` and `xp`. `round` also decides the best match on a map; other games use the score, then the kills. So the game
+page saves a Battlefront mission that was not won without a `score`: a better score in a lost try would otherwise hide the
+win from `best_by_map`, and the lobby would stop marking the mission as done.
 
 - **Where:** `PUT /arcade/matches/{uuid}` and `GET /arcade/matches?game=` on the API host take a Commons session or an
   `x-profile-token`. Launched and shared pages use `matches/{uuid}` and `matches` under their own `/arcade/w/{ticket}/` or

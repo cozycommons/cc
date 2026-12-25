@@ -92,7 +92,7 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
@@ -177,7 +177,7 @@ const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
   'mw2-maps': {title: 'Modern Warfare 2', tag: 'Experimental', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
-  openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
+  openbf: {title: 'Battlefront', tag: 'Story · Friends', line: 'Full story and 8-player Conquest', words: 'Star Wars openbf'},
 };
 
 // The page lists the mw2 bundle as Modern Warfare 2. Its own title and cover are Modern Warfare 3's.

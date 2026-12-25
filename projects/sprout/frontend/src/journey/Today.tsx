@@ -1,12 +1,17 @@
+import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Check, Lightbulb, MessageCircle, Play, Quote } from "lucide-react";
 import type { AvatarId, TableDetail } from "../../../src/contracts/table.ts";
 import type { LaneType } from "../../../src/contracts/watch.ts";
-import { Avatar } from "../Avatar";
+import { Bubble, greeting, praise } from "../critters/Bubble";
+import { Critter } from "../critters/Critter";
+import { Scene } from "../critters/Scene";
 import { dishName } from "../table/bites";
 import type { Playing } from "../table/useTable";
 import type { StopProgress } from "./stops";
 
+const WAVE_MS = 3_800;
+const places: Record<LaneType, string> = { cantonese: "Hong Kong Cantonese", mandarin: "Taiwan Mandarin" };
 const icons = { Watch: Play, Phrase: Quote, Culture: Lightbulb, Reply: MessageCircle };
 
 interface TodayProps {
@@ -33,9 +38,26 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
   const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
   const focus = !next ? stop : null;
 
+  const [waving, setWaving] = useState(true);
+
+  useEffect(() => {
+    setWaving(true);
+    const timer = setTimeout(() => setWaving(false), WAVE_MS);
+    return () => clearTimeout(timer);
+  }, [lane]);
+
   return (
     <section className="jn-today" aria-labelledby="jn-today">
-      <p className="jn-eyebrow">{next ? "Today · 3 min" : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
+      <div className="jn-stage">
+        <Scene lane={lane} />
+        <div className="jn-buddy" data-critter={companion}>
+          <Bubble lane={lane} saying={next ? greeting(lane) : praise(lane)} />
+          <Critter id={companion} mood={next ? (waving ? "wave" : "idle") : "cheer"} />
+        </div>
+      </div>
+      <div className="jn-panel">
+      <p className="jn-place">{places[lane]}</p>
+      <p className="jn-eyebrow">{next ? `${done.size === 0 ? "Start here" : "Keep going"} · 3 min` : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
       <div className="jn-today-head">
         <div>
           <h2 id="jn-today">
@@ -59,7 +81,6 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
                 : "Pick any stop to say it again."}
           </p>
         </div>
-        <Avatar id={companion} size={72} mood={next ? "idle" : "cheer"} />
       </div>
       <ol className="jn-bites" aria-label="Today's three bites">
         {bites.map(({ name, slot, Icon, done: finished, bite }) => (
@@ -92,6 +113,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
           See your graph
         </Button>
       )}
+      </div>
     </section>
   );
 }

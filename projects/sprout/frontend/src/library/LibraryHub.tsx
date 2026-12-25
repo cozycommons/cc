@@ -1,19 +1,13 @@
 import type { ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { FridgeLibraryItem, OpenBank, SproutState } from "../api";
 import { CorpusView } from "../components/CorpusView";
-import { CoursesView, LibraryView, RoadmapView } from "../components/ReferenceViews";
+import { CoursesView } from "../components/CoursesView";
+import { EmptyShelf } from "../components/EmptyShelf";
 import { ScreeningLibrary } from "../components/ScreeningLibrary";
 import { librarySections, type LibrarySection } from "../navigation";
-
-const sectionNames: Record<LibrarySection, string> = {
-  courses: "Courses",
-  roadmap: "Roadmap",
-  movies: "Movies",
-  practice: "Practice",
-  corpus: "Corpus",
-};
+import type { CourseTarget } from "../shell";
+import { sectionNames } from "./sections";
 
 export interface LibraryHubProps {
   section: LibrarySection;
@@ -24,7 +18,8 @@ export interface LibraryHubProps {
   courseItems: FridgeLibraryItem[];
   screening: FridgeLibraryItem | null;
   corpusLibrary: FridgeLibraryItem | null;
-  courseLesson: CourseRef | null;
+  courseTarget: CourseTarget | null;
+  showId: string | null;
   practice: ReactNode;
   onToggleLessonDone: (lessonId: string, courseId: string, completed: boolean) => Promise<void>;
   onOpenWords: () => void;
@@ -40,20 +35,13 @@ export function LibraryHub({
   courseItems,
   screening,
   corpusLibrary,
-  courseLesson,
+  courseTarget,
+  showId,
   practice,
   onToggleLessonDone,
   onOpenWords,
   onRefreshState,
 }: LibraryHubProps) {
-  const courseProps = {
-    fridgeCourses: courseItems,
-    userId,
-    completedLessons: state.completed_lessons,
-    onToggleLessonDone,
-    onJumpSpeak: () => onSectionChange("practice"),
-    onJumpReview: onOpenWords,
-  };
   return (
     <Tabs
       value={section}
@@ -69,14 +57,23 @@ export function LibraryHub({
       </TabsList>
       <div className="sp-page sf-legacy">
         <TabsPanel value="courses">
-          <CoursesView {...courseProps} openLesson={courseLesson} />
-        </TabsPanel>
-        <TabsPanel value="roadmap">
-          <RoadmapView {...courseProps} />
+          <CoursesView
+            lane={state.prefs.primary_lane}
+            libraries={courseItems}
+            userId={userId}
+            completedLessons={state.completed_lessons ?? []}
+            target={courseTarget}
+            onToggleLessonDone={onToggleLessonDone}
+            onJumpSpeak={() => onSectionChange("practice")}
+            onJumpReview={onOpenWords}
+          />
         </TabsPanel>
         <TabsPanel value="movies">
-          {screening && <ScreeningLibrary key={screening.library_id} libraryId={screening.library_id} />}
-          <LibraryView onJumpCorpus={() => onSectionChange("corpus")} />
+          {screening ? (
+            <ScreeningLibrary key={`${screening.library_id} ${showId}`} libraryId={screening.library_id} openId={showId} />
+          ) : (
+            <EmptyShelf title="No shows here yet">Movies and episodes you add to Cozy Fridge for Sprout show up here.</EmptyShelf>
+          )}
         </TabsPanel>
         <TabsPanel value="practice">{practice}</TabsPanel>
         <TabsPanel value="corpus">

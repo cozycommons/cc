@@ -110,18 +110,11 @@ class Bo1Map:
     gametypes: tuple[str, ...]
 
 
+# Only maps the game library has: the map packs are not in it.
 MAPS: dict[str, Bo1Map] = {
     "zombie_theater": Bo1Map("Kino der Toten", "zm", ("zclassic",)),
     "zombie_pentagon": Bo1Map("Five", "zm", ("zclassic",)),
     "zombietron": Bo1Map("Dead Ops Arcade", "zm", ("zdoa",)),
-    "zombie_cosmodrome": Bo1Map("Ascension", "zm", ("zclassic",)),
-    "zombie_coast": Bo1Map("Call of the Dead", "zm", ("zclassic",)),
-    "zombie_temple": Bo1Map("Shangri-La", "zm", ("zclassic",)),
-    "zombie_moon": Bo1Map("Moon", "zm", ("zclassic",)),
-    "zombie_cod5_prototype": Bo1Map("Nacht der Untoten", "zm", ("zclassic",)),
-    "zombie_cod5_asylum": Bo1Map("Verruckt", "zm", ("zclassic",)),
-    "zombie_cod5_sumpf": Bo1Map("Shi No Numa", "zm", ("zclassic",)),
-    "zombie_cod5_factory": Bo1Map("Der Riese", "zm", ("zclassic",)),
     "mp_nuked": Bo1Map("Nuketown", "mp", MP_GAMETYPES),
     "mp_firingrange": Bo1Map("Firing Range", "mp", MP_GAMETYPES),
     "mp_mountain": Bo1Map("Summit", "mp", MP_GAMETYPES),

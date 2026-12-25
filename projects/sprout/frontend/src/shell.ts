@@ -8,6 +8,10 @@ export interface ClipFocus {
   patternId?: string;
 }
 
+export interface CourseTarget extends Partial<Pick<CourseRef, "lessonId" | "timestampSec">> {
+  courseId?: string;
+}
+
 export type ShadowSyllable = SpeechTarget["syllables"][number] & { startMs?: number; endMs?: number };
 
 export interface ShadowRequest {
@@ -31,7 +35,7 @@ export interface ShellProps {
   prefs: UserPrefs;
   onPrefsChange: (patch: UserPrefsPatch) => Promise<void>;
   onOpenClip: (focus: ClipFocus) => void;
-  onOpenCourseLesson: (ref: CourseRef) => void;
+  onOpenCourseLesson: (target: CourseTarget) => void;
   onShadow: (request: ShadowRequest) => void;
   onStateChanged: () => Promise<void>;
 }

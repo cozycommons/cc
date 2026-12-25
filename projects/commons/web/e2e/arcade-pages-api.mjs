@@ -75,6 +75,7 @@ const PLAYER = {
   recent: [{id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'}],
   tetris: {standings: {sprint: {best_time_ms: 61234}}, runs: []},
 };
+const OPENBF_STORY = ['bf2_geo1', 'bf2_myg1'].map(map => ({id: `m-${map}`, game: 'openbf', mode: 'campaign', map, started_at: day(1), ended_at: day(1), result: 'won', score: 40, kills: 12, deaths: 3, extras: {}, title: 'openbf', name: 'Star Wars: Battlefront', map_label: map, mode_label: 'Campaign'}));
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
 const VAULT = {fridge: true, devices: [DEVICE], games: [
@@ -91,7 +92,7 @@ const REPLIES = {
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
   'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
-  'GET player': PLAYER, 'GET matches': {recent: [], best_by_map: []},
+  'GET player': PLAYER,
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
@@ -107,6 +108,7 @@ export function reply(method, path, query, body, origin) {
   const [game, area, code] = path.split('/');
   if (method === 'GET' && area === 'meta' && META[game]) return META[game];
   if (ROOMS[game] && area === 'rooms') return method === 'GET' && !code ? {rooms: [ROOMS[game]]} : ROOMS[game];
+  if (path === 'matches') return {recent: [], best_by_map: query.get('game') === 'openbf' ? OPENBF_STORY : []};
   if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
   if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
   if (path === 'profile/name') return {nickname: body.nickname, name: body.nickname || 'Ann Example'};
