@@ -190,11 +190,21 @@ function GameFiles({ fridgeStatus }) {
   ].filter(Boolean);
 
   if (fridgeStatus === null) return <p>Checking your Cozy Fridge…</p>;
+  if (fridgeStatus.reason === 'unavailable' || fridgeStatus.reason === 'fridge_unavailable') {
+    return <p>Could not check your Cozy Fridge right now. Try again in a moment.</p>;
+  }
+  if (fridgeStatus.ready && missing.length > 0) {
+    return (
+      <p>
+        <span className="halo-dot cod-dot" aria-hidden="true" />
+        Your Cozy Fridge is missing {missing.join(' and ')}.
+      </p>
+    );
+  }
   return fridgeStatus.ready ? (
     <p>
       <span className="halo-dot ok cod-dot" aria-hidden="true" />
       Black Ops is ready in your Cozy Fridge.
-      {missing.length > 0 && ` Could not find ${missing.join(' or ')}.`}
     </p>
   ) : (
     <p>
@@ -207,6 +217,7 @@ function GameFiles({ fridgeStatus }) {
 function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
   const gametypes = meta.gametypes || DEFAULT_META.gametypes;
+  const maps = mapsForMode(meta, settings.mode);
   return (
     <>
       <SegmentedControl
@@ -219,13 +230,17 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
         <SegmentedControlItem value="mp">Multiplayer</SegmentedControlItem>
         <SegmentedControlItem value="zm">Zombies</SegmentedControlItem>
       </SegmentedControl>
-      <Tiles
-        label="Map"
-        value={settings.map}
-        options={mapsForMode(meta, settings.mode).map((map) => ({ ...map, note: bestRounds[map.id] && `Best round ${bestRounds[map.id]}` }))}
-        disabled={disabled}
-        onChange={(map) => change({ map })}
-      />
+      {maps.length > 0 ? (
+        <Tiles
+          label="Map"
+          value={settings.map}
+          options={maps.map((map) => ({ ...map, note: bestRounds[map.id] && `Best round ${bestRounds[map.id]}` }))}
+          disabled={disabled}
+          onChange={(map) => change({ map })}
+        />
+      ) : (
+        <p>No {modeInfo(meta, settings.mode).label} maps are available right now.</p>
+      )}
       {settings.mode === 'mp' && (
         <div className="cod-picks">
           <Pick
@@ -271,7 +286,7 @@ function RankSummary({ bytes }) {
 
 function ZombiesNote({ room }) {
   const host = room?.members.find((m) => m.is_host);
-  if (room && !room.is_host && room.alone) return <p>{host.name} is playing a solo game, and nobody can join those. Ask them to come back to this page and press Play.</p>;
+  if (room && !room.is_host && room.alone) return <p>{host?.name || 'The host'} is playing a solo game, and nobody can join those. Ask them to come back to this page and press Play.</p>;
   if (room && !room.is_host && host?.connected) return <p>If the game is already running, you join when the round ends or in the next game.</p>;
   if (!room) return <p>Goes straight into your map. To play with friends, invite them first, then press Play.</p>;
   if (room.members.length < 2) return <p>Nobody else is here yet. Press Play whenever you like. Friends who come later join from the same link.</p>;
@@ -570,7 +585,10 @@ export default function Bo1Lobby({
   }
 
   const activeClientUrl = resolvedClientUrl(settings.mode);
-  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || (room?.alone && !room.is_host);
+  const modeMaps = mapsForMode(meta, settings.mode);
+  const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
+  const soloBlocked = Boolean(room?.alone && !room.is_host);
+  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || soloBlocked || (!room && modeMaps.length === 0);
 
   return (
     <main className="halo-lobby-page cod-lobby-page bo1-lobby-page">
@@ -651,24 +669,30 @@ export default function Bo1Lobby({
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
                   {launching ? 'Opening Black Ops…' : `Play ${gameName}`}
                 </button>
+                {noWebGpu && (
+                  <p className="cod-warn">
+                    This browser cannot run Black Ops because WebGPU is unavailable. Try Chrome or Edge on a computer.
+                  </p>
+                )}
                 {room && <MapFiles room={room} userId={session.user.id} percent={filesPercent} />}
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
-              <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsMap(settings.map)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsMap(settings.map)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
                 {!room && (
                   <OpenRooms
                     base="/arcade/bo1"
                     rooms={rooms}
+                    disabled={busy || launching || !liveMeta}
                     describe={(r) => `${r.settings.mode_label} · ${r.settings.map_label} · ${r.settings.gametype_label}`}
                     onJoinCode={(id) => navigate(`/arcade/bo1/${encodeURIComponent(id)}`)}
                   />
                 )}
                 {room && (
                   <details className="cod-details">
-                    <summary>System Link and Windows details</summary>
+                    <summary>Room address and Windows setup</summary>
                     {room.is_host && (
                       <Pick
                         label="Room size"
@@ -685,8 +709,8 @@ export default function Bo1Lobby({
                     </ul>
                     <div className="halo-lobby-actions">
                       {room.relay?.url && (
-                        <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'System Link address copied.')}>
-                          Copy System Link address
+                        <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'Room relay address copied.')}>
+                          Copy room relay address
                         </button>
                       )}
                       {room.fridge?.token && (
@@ -712,7 +736,7 @@ export default function Bo1Lobby({
                     </>
                   )}
                 </Bo1Loadouts>
-              ) : <section className="halo-card"><p>Loading your classes…</p></section>}
+              ) : <section className="halo-card"><p>{error ? 'Could not load your classes right now.' : 'Loading your classes…'}</p></section>}
             </TabsPanel>
 
             <TabsPanel value="controls"><ControlsPanel mouse={mouse} keys={KEYS} /></TabsPanel>
