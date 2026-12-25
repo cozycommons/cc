@@ -52,6 +52,8 @@ PAGE_FILES = {
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
+        "cozy-opfs-cache.mjs",
+        "cozy-audio-ring.mjs",
     )
 }
 
@@ -335,8 +337,16 @@ def history(state: Store, user_id: str, game: str) -> JSONResponse:
 
 
 def page_file(name: str) -> FileResponse:
-    return FileResponse(PAGE_FILES[name], media_type="text/javascript; charset=utf-8",
-                        headers={**HEADERS, "Cross-Origin-Resource-Policy": "same-origin"})
+    return FileResponse(
+        PAGE_FILES[name],
+        media_type="text/javascript; charset=utf-8",
+        headers={
+            **HEADERS,
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            "Cross-Origin-Resource-Policy": "same-origin",
+        },
+    )
 
 
 router = APIRouter()

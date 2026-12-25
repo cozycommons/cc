@@ -954,6 +954,16 @@ with `Cross-Origin-Resource-Policy: same-origin`):
   datagrams (spilling oversized `ipv4_12` frames onto fire-and-forget unidirectional streams) and automatically falls
   back to WebSocket within `<=1.5 s` (or immediately on Safari/iOS). Opt-in behind `ARCADE_WT_RELAY_URL` +
   `ARCADE_RELAY_TICKET_SECRET`.
+- `cozy-opfs-cache.mjs`: `createOpfsBlockCache({ dir, blockSize, quotaFloorBytes, maxBytes })` implements a 4 MiB sparse
+  OPFS block cache with strict lowercase key validation (`validateCacheKey`), per-block SHA-256 integrity verification
+  (with automatic eviction and refetch on mismatch or index corruption), a serialized `lru.json` metadata queue,
+  per-key serialized bitset read-modify-write, temp-file atomic metadata swaps, and short-lived single-handle
+  `FileSystemSyncAccessHandle` access for Safari/Firefox/Chromium OPFS compatibility.
+- `cozy-audio-ring.mjs`: zero-dependency lock-free SPSC `SharedArrayBuffer` ring buffer (`createAudioRingBuffer`,
+  `createAudioWorkletCore`, `createAudioRingSink`) and self-registering `cozy-audio-ring-processor` AudioWorklet with
+  power-of-two frame capacity, configurable channels, atomic underrun/dropped-frame counters, click-free fade-in/out,
+  zero allocations in `process()`, and automatic `MessagePort` fallback when `SharedArrayBuffer` or
+  `crossOriginIsolated` is unavailable.
 
 ## Self-hosted games
 

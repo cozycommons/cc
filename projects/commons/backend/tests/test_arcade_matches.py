@@ -285,6 +285,7 @@ def test_the_profile_belongs_to_the_signed_in_player(arcade):
 
 def test_page_files_sit_beside_the_save_address(arcade):
     launch = issue_launch_ticket("alice", "mw2", DIGEST)["ticket"]
+    share = arcade.app.state.arcade_web_shares.create(game="mw2", digest=DIGEST, created_by="admin")["code"]
     for name in (
         "cozy-match.mjs",
         "cozy-after-match.mjs",
@@ -296,10 +297,18 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
+        "cozy-opfs-cache.mjs",
+        "cozy-audio-ring.mjs",
     ):
-        for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
+        for client, path in (
+            (arcade.api, f"/arcade/{name}"),
+            (arcade.player, f"/arcade/w/{launch}/{name}"),
+            (arcade.player, f"/arcade/s/{share}/{name}"),
+        ):
             reply = client.get(path)
             assert reply.status_code == 200, path
             assert reply.headers["content-type"].startswith("text/javascript")
+            assert reply.headers["cross-origin-opener-policy"] == "same-origin"
+            assert reply.headers["cross-origin-embedder-policy"] == "require-corp"
             assert reply.headers["cross-origin-resource-policy"] == "same-origin"
     assert arcade.player.get(f"/arcade/s/{'x' * 16}/cozy-match.mjs").status_code == 404
