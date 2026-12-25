@@ -178,6 +178,17 @@ describe('Black Ops Zombies numbers', () => {
       expect(seen()).toEqual([1, true]);
     });
 
+    it('goes on with a click when the game still has the mouse after a hidden tab', () => {
+      const { doc, mouse, seen, click } = start();
+      mouse(true);
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([1, true]);
+      doc.hidden = false;
+      click();
+      expect(seen()).toEqual([0, false]);
+    });
+
     it('stays waiting while the player uses a button or the settings', () => {
       const { doc, away, seen, click } = start();
       doc.hidden = true;

@@ -120,7 +120,7 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
   });
   // A browser refuses the mouse for a second after Esc, so only a game that never takes it goes on without.
   doc.addEventListener('mousedown', ({ target }) => {
-    if (target === game.canvas && (!takesMouse || game.rexPointerLockEnabled === false)) back();
+    if (target === game.canvas && (doc.pointerLockElement || !takesMouse || game.rexPointerLockEnabled === false)) back();
   });
   return {
     back,
