@@ -451,6 +451,7 @@ describe('Bo1Lobby', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
     fireEvent.click(await screen.findByText('Camo'));
     fireEvent.click(await screen.findByText('Tiger'));
+    expect(screen.getByRole('group', { name: 'Buy Tiger' }).textContent).toContain('Buy Tiger for the MP5K for 250 points?');
     const buy = screen.getByText('Buy and equip');
     fireEvent.click(buy);
     fireEvent.click(buy);
