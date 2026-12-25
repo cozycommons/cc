@@ -153,7 +153,9 @@ reports the result). Runs keep their history when their session is deleted.
   field names stay in this adapter and the private replay record. JSON run
   summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
   `level`, `won`, `kos` and `rank`. A session answers only its own game's start
-  and record calls.
+  and record calls. Numbers the movie cannot produce are left out of the summary,
+  so they never reach a standing. Scores still come from the browser, so this is
+  not cheat protection.
 - The installed Ruffle runtime rewrites package origin URLs to local asset and
   API routes. The serving code has no upstream downloader or hostname override.
 - The original website HTML, scripts, navigation, advertising and guest header
@@ -1136,7 +1138,8 @@ Keep game names and game art out of the shared file.
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
 routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
-`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql` and `0119_dice_arcade_browser_play.sql` the tables.
+`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql` and
+`0120_dice_arcade_save_carry_over.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
@@ -1158,6 +1161,7 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
   asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
   vault already has changes nothing. Other games have no counter, so their newest push is current.
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
+- **Carry over:** `POST /arcade/vault/games/{id}/saves/carry-over` copies another same-platform game's current save to become this game's current save (leaving the old game untouched and keeping any previous current save in this game's history). Blank saves are refused and copying identical bytes twice adds nothing. Uploaded ROMs record their 4-character `cartridge_code` when present so the Saves page lists those games first. Hacks of one game share a code, so only a similar name is called a likely earlier version.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day. Before
   compression there is 512 MiB for saves from phones and the Saves page (about 4,000 Game Boy Advance saves), 256 MiB for
@@ -1173,6 +1177,42 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
 - **Storage:** Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
+
+### Reading Generation 3 party and PC boxes
+
+Each Generation 3 save row on `/arcade/saves` shows a **Pokemon** button (`SaveBoxes.jsx`) when the vault recognised a
+Generation 3 save counter and full 128 KiB battery save. Opening it downloads that save's bytes in the browser and lazily
+loads `gen3Boxes.js` and `gen3Species.js` to display the player's party, PC boxes, and species/nickname search (for example
+"Box 3, row 2, slot 4"). It is read-only and never modifies saves or bundles game sprites or logos.
+
+- **Format references (written clean-room from specs and headers):**
+  - Bulbapedia: *Save data structure (Generation III)*, *Pokémon data structure (Generation III)*, *Pokémon data substructures
+    (Generation III)*, and *Character encoding (Generation III)* (CC BY-NC-SA 2.5 documentation reference).
+  - `pret/pokefirered` and `pret/pokeemerald`: vanilla FireRed/LeafGreen and Emerald `SaveBlock1`, `SaveBlock2`, `PokemonStorage`,
+    checksum section sizes, and English `charmap.txt`.
+  - `Skeli789/Complete-Fire-Red-Upgrade` (CFRU; non-commercial source read for format layout only, no code copied): `src/save.c`,
+    `src/pokemon_storage_system.c`, `include/new/pokemon_storage_system.h`, `include/pokemon.h`, and `bytereplacement`.
+  - `Skeli789/Dynamic-Pokemon-Expansion` (`include/species.h`, WTFPL-2.0) and `Zannael/PUSE` (`backend/data/games/radical-red-4.1/pokemon.txt`,
+    `species_growth_rates.json`, and `backend/data/profiles/radical-red-4.1.json`, MIT): Radical Red 4.1 species IDs (1–1375),
+    growth rates, and verified layout cross-check. Its item list, in `gen3Items.js`, matches the one in `radicalred-savehack`.
+- **CFRU facts proven directly from source:**
+  - `src/save.c` expands `SECTOR_DATA_SIZE` from `0xF80` (3,968) to `0xFF0` (4,080), sets checksum lengths to `0xF24` (sec 0),
+    `0xD98` (sec 4), `0x450` (sec 13), and `0xFF0` (all others), stores parasite data in the unchecked tails of sectors 0, 4,
+    and 13, and writes expanded RAM across physical sectors 30 and 31 (`SAVE_BLOCK_PARASITE + 0xEC4`).
+  - `bytereplacement` (`##Decryption##`) and `include/pokemon.h` disable substructure shuffling (`GetSubstruct` forced to order 0)
+    and XOR encryption (`EncryptBoxMon` / `DecryptBoxMon` NOPped), storing party Pokémon unencrypted (100 bytes) with `u16 backupSpecies`
+    at `0x1C` instead of a checksum.
+  - `include/new/pokemon_storage_system.h` and `src/pokemon_storage_system.c` pack 25 PC boxes of 30 `CompressedPokemon` records
+    (58 bytes each, unencrypted, no per-Pokémon checksum): Boxes 1–19 in logical sections 5–13, Boxes 20–22 in physical sectors
+    30–31 (`[30, 2828..4080)` and `[31, 0..3968)`), Boxes 23–24 in logical sections 2–3 (`[2, 3864..4080)` and `[3, 0..3264)`),
+    Box 25 in logical section 0 (`[0, 176..1916)`), and box names in section 13 starting at `0x3C4` (forward for Boxes 1–14,
+    backward for Boxes 15–25).
+- **Assumptions not tested against a real Radical Red save here:**
+  - Synthetic saves alone were used in tests because no commercial ROM or player save is kept in this public repository.
+  - Radical Red 4.1 is assumed to keep the standard `0x08012025` sector signature, the CFRU box pointer table above, the
+    shiny threshold `< 8`, and `PID % 25` nature (corroborated by PUSE's Radical Red 4.1 ROM audit, not independently tested on a
+    real save dump here). Earlier Radical Red versions or other CFRU hacks with custom signatures, different species ID tables,
+    or custom box pointer relocations may mislabel high species IDs or return "Cannot read this save."
 
 ### Playing in the browser
 

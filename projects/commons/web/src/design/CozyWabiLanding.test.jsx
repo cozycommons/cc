@@ -11,7 +11,10 @@ describe('home shelves', () => {
       .getAllByRole('link').map((link) => link.getAttribute('href'));
     expect(destinations('Play')).toEqual(['/arcade', '/dice', '/fantasy', '/tape']);
     expect(destinations('City & trips')).toEqual(['/bikes', 'https://vital.cozycommons.dev', '/trips', '/crowdset']);
-    expect(destinations('Home & tools')).toEqual(['/chefs', '/floor-planner', '/fridge', 'https://sprout.cozycommons.dev']);
-    expect(screen.getByRole('link', { name: 'Open Cozy Apps directory' })).toHaveAttribute('href', 'https://apps.cozycommons.dev');
+    expect(destinations('Home & tools')).toEqual([
+      'https://workout.cozycommons.dev', 'https://chefs.cozycommons.dev', '/floor-planner', '/fridge',
+      'https://sprout.cozycommons.dev', 'https://ping.cozycommons.dev', '/canvas',
+    ]);
+    expect(screen.queryByRole('link', { name: 'Open Cozy Apps directory' })).not.toBeInTheDocument();
   });
 });

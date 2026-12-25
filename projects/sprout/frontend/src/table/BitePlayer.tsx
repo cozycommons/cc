@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, ChevronLeft, Mic, Volume2, VolumeX, X } from "lucide-react";
 import type { AvatarId } from "../../../src/contracts/table.ts";
@@ -50,6 +50,9 @@ export function BitePlayer({
   const [finished, setFinished] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(feedLibrary);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
 
   useEffect(() => {
     if (bite.kind !== "clip" || !feedLibrary) return;
@@ -165,7 +168,7 @@ export function BitePlayer({
         >
           <ChevronLeft size={22} aria-hidden="true" />
         </Button>
-        <h2>{bite.title}</h2>
+        <h2 ref={heading} tabIndex={-1}>{bite.title}</h2>
         <Button className="sf-icon-btn" aria-label="Back to Journey" onClick={onClose}>
           <X size={20} aria-hidden="true" />
         </Button>

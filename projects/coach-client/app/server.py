@@ -583,12 +583,13 @@ VALORANT_PROCESSES = {b"valorant.exe", b"valorant-win64-shipping.exe"}
 GAME_PROCESSES = VALORANT_PROCESSES | {b"csgo.exe", b"cs2.exe"}
 
 
-def _windows_process_names() -> set[bytes]:
-    """Enumerate running process image names via Win32 Toolhelp without spawning tasklist.exe."""
-    from ctypes import wintypes
+_TH32CS_SNAPPROCESS = 0x00000002
 
-    th32cs_snapprocess = 0x00000002
-    invalid_handle = ctypes.c_void_p(-1).value
+
+@cache
+def _win32_toolhelp() -> tuple[Any, type[ctypes.Structure], int, int | None]:
+    """Initialize Win32 Toolhelp ctypes definitions once to avoid per-call type leaks."""
+    from ctypes import wintypes
 
     class ProcessEntry32W(ctypes.Structure):
         _fields_ = [
@@ -605,22 +606,28 @@ def _windows_process_names() -> set[bytes]:
         ]
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    entry_ptr = ctypes.POINTER(ProcessEntry32W)
     kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, entry_ptr]
     kernel32.Process32FirstW.restype = wintypes.BOOL
-    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, entry_ptr]
     kernel32.Process32NextW.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32, ProcessEntry32W, ctypes.sizeof(ProcessEntry32W), ctypes.c_void_p(-1).value
 
-    snap = kernel32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+
+def _windows_process_names() -> set[bytes]:
+    """Enumerate running process image names via Win32 Toolhelp without spawning tasklist.exe."""
+    kernel32, entry_cls, entry_size, invalid_handle = _win32_toolhelp()
+    snap = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     if snap in (None, 0, invalid_handle):
         raise ctypes.WinError(ctypes.get_last_error())
     names: set[bytes] = set()
     try:
-        entry = ProcessEntry32W()
-        entry.dwSize = ctypes.sizeof(ProcessEntry32W)
+        entry = entry_cls()
+        entry.dwSize = entry_size
         if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
             while True:
                 names.add(entry.szExeFile.lower().encode("utf-8", "ignore"))

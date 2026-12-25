@@ -2,6 +2,7 @@ import * as z from "zod/mini";
 
 import manifest from "../apps.json";
 import { parseManifest } from "./manifest";
+import { unavailable } from "./waiting";
 
 const apps = new Map(parseManifest(manifest).map((app) => [app.host, app]));
 
@@ -16,6 +17,7 @@ const edgeAuth = "X-Commons-Edge-Auth";
 const edgeHost = "X-Commons-Edge-Host";
 const privateCache = { "Cache-Control": "private, no-store" };
 const managerTimeoutMs = 12_000;
+const authorizeRetryMs = [250, 750];
 const sessionCookie = "__Host-commons-session";
 const loginCookie = "__Host-commons-login";
 
@@ -30,10 +32,6 @@ const decisionSchema = z.discriminatedUnion("action", [
     caller: z.optional(z.enum(["browser", "mcp"])),
   }),
 ]);
-
-function unavailable() {
-  return new Response("Service Unavailable", { status: 503, headers: privateCache });
-}
 
 function badRequest() {
   return new Response("Bad Request", { status: 400, headers: privateCache });
@@ -86,7 +84,21 @@ async function relay(request: Request, url: URL, manager: URL, secret: string) {
     redirect: "manual",
     signal: AbortSignal.timeout(managerTimeoutMs),
   });
-  return response.status >= 500 ? unavailable() : response;
+  return response.status >= 500 ? unavailable(request) : response;
+}
+
+async function askManager(target: URL, init: RequestInit) {
+  for (const wait of [...authorizeRetryMs, null]) {
+    try {
+      const response = await fetch(target, { ...init, signal: AbortSignal.timeout(managerTimeoutMs) });
+      if (wait === null || ![502, 503, 504].includes(response.status)) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (wait === null || (error instanceof Error && error.name === "TimeoutError")) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  throw new Error("Manager unavailable");
 }
 
 async function authorize(request: Request, url: URL, manager: URL, secret: string) {
@@ -95,7 +107,7 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
   const credentials = authorization !== null && appsCaller !== null
     ? { authorization, apps_caller: appsCaller }
     : {};
-  const response = await fetch(new URL("/api/internal/edge/authorize", manager), {
+  const response = await askManager(new URL("/api/internal/edge/authorize", manager), {
     method: "POST",
     headers: { [edgeAuth]: secret, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -112,7 +124,6 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
       upgrade: request.headers.get("upgrade"),
     }),
     redirect: "manual",
-    signal: AbortSignal.timeout(managerTimeoutMs),
   });
   if (!response.ok) return null;
   const body: unknown = await response.json();
@@ -191,7 +202,7 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
     }
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
-    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
+    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self' https://cozycommons.dev");
     for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
       outgoing.headers.delete(header);
     }
@@ -216,7 +227,7 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
     const secret = env.APPS_EDGE_AUTH_SECRET;
-    if (!secret) return unavailable();
+    if (!secret) return unavailable(request);
     if (hasAmbiguousCookieHeader(request)) return badRequest();
 
     try {
@@ -224,10 +235,10 @@ export default {
       if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
 
       const decision = await authorize(request, url, manager, secret);
-      if (!decision) return unavailable();
+      if (!decision) return unavailable(request);
       switch (decision.action) {
         case "redirect":
-          if (!safeRedirect(decision.location, url, manager)) return unavailable();
+          if (!safeRedirect(decision.location, url, manager)) return unavailable(request);
           return new Response(null, {
             status: 302,
             headers: { ...privateCache, Location: decision.location },
@@ -236,7 +247,7 @@ export default {
           return new Response(decision.detail, { status: decision.status, headers: privateCache });
         case "allow": {
           const anonymous = decision.role === "public";
-          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable();
+          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable(request);
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);
@@ -244,14 +255,14 @@ export default {
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
           const forwarded = new Request(request, { headers, redirect: "manual" });
           const service = env[app.binding];
-          if (!service || typeof service === "string") return unavailable();
+          if (!service || typeof service === "string") return unavailable(request);
           const response = await service.fetch(forwarded);
           const cacheablePublic = decision.public_route && decision.user_id === null;
           return appResponse(response, host, cacheablePublic, url.pathname);
         }
       }
     } catch {
-      return unavailable();
+      return unavailable(request);
     }
   },
 };

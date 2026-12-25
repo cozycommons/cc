@@ -791,6 +791,54 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("a busy server shows a friendly screen, never a status code, and opens once it recovers", async () => {
+    vi.useFakeTimers();
+    const healthy = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      down ? new Response("Service Unavailable", { status: 503 }) : healthy(input, init)));
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    await act(async () => vi.advanceTimersByTimeAsync(1_500));
+    expect(container.textContent).toContain("Sprout is taking a moment");
+    expect(container.textContent).not.toMatch(/503|Request failed/);
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+
+    down = false;
+    await act(async () => vi.advanceTimersByTimeAsync(4_100));
+    vi.useRealTimers();
+    await act(async () => vi.dynamicImportSettled());
+    expect(container.textContent).not.toContain("Sprout is taking a moment");
+    expect(container.querySelectorAll('[role="tab"]').length).toBeGreaterThan(3);
+    await act(async () => root.unmount());
+  });
+
+  test("browser back walks through places, and closes an open sheet before leaving one", async () => {
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    const places = () => window.history.state?.place;
+    const back = (place: string) =>
+      act(async () => window.dispatchEvent(new PopStateEvent("popstate", { state: { place } })));
+    const selected = () =>
+      [...container.querySelectorAll('.sf-nav [role="tab"][aria-selected="true"]')].map((tab) => tab.textContent);
+
+    expect(places()).toBe("journey/courses");
+    await openTab("Words");
+    expect(places()).toBe("words/courses");
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="Display settings"]')?.click());
+    await act(async () => vi.dynamicImportSettled());
+    const sheet = () => document.querySelector('[aria-label="Close display settings"]');
+    expect(sheet()).toBeTruthy();
+
+    await back("journey/courses");
+    expect(sheet()).toBeNull();
+    expect(selected()).toEqual(["Words"]);
+
+    await back("journey/courses");
+    expect(selected()).toEqual(["Home"]);
+    await act(async () => root.unmount());
+  });
+
   test("prompts signed-out visitors to sign in via /_commons/login on 401", async () => {
     vi.stubGlobal(
       "fetch",
@@ -826,7 +874,7 @@ describe("Sprout frontend", () => {
         {
           id: "course-foundations",
           rank: 0,
-          title: "The Canto to Mando Blueprint - Foundations",
+          title: "Sample Course - Foundations",
           fridgeLabel: "sprout-canto-mando-foundations",
           pdfLabel: "sprout-pdfs",
           lessons: [
@@ -1067,7 +1115,7 @@ describe("Sprout frontend", () => {
 
     expect(container.querySelector('[data-testid="sprout-original-courses"]')).toBeTruthy();
     expect(container.textContent).toContain("Mandarin");
-    expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
+    expect(container.textContent).toContain("Sample Course - Foundations");
     expect(container.textContent).not.toContain("More of your courses");
 
     await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');

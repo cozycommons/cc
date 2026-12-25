@@ -185,6 +185,15 @@ describe('MinecraftLobby', () => {
     fireEvent.click(screen.getByRole('button', { name: /Start Audio Companion/i }));
 
     expect(await screen.findByText(/Synced with Sprout · 1 due FSRS cards/i)).toBeTruthy();
+    const cantoBtn = screen.getByRole('button', { name: 'HK Cantonese' });
+    const mandoBtn = screen.getByRole('button', { name: 'TW Mandarin' });
+    expect(cantoBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(mandoBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(mandoBtn);
+    expect(mandoBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(cantoBtn.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(cantoBtn);
+
     fireEvent.click(screen.getByRole('button', { name: /Speak Sprout Card/i }));
     expect(await screen.findByText(/Listen first/i)).toBeTruthy();
 

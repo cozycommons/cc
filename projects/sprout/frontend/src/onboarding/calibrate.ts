@@ -23,7 +23,9 @@ export interface Answers {
 }
 
 export function readBandOf(read: readonly boolean[]): number {
-  return [1, 1, 2, 2, 3, 4][read.filter(Boolean).length] ?? 4;
+  const known = read.filter(Boolean).length;
+  if (known === 0 || read.length === 0) return 1;
+  return Math.min(4, Math.max(1, Math.round((known / read.length) * 4)));
 }
 
 export function readingModeOf(read: readonly boolean[]): ReadingMode {

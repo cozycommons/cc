@@ -18,7 +18,7 @@ describe("calibration", () => {
     const voice = voiceRefOf(Array.from({ length: 21 }, (_, i) => 180 + i));
     expect(voice).toEqual({ medianHz: 190, p10Hz: 182, p90Hz: 198 });
     const { levels, prefs } = calibrate(
-      { ...base, read: [true, true, true, false, false], ear: { slow: true, natural: false }, comfort: 3, voice },
+      { ...base, read: [true, true, false, false], ear: { slow: true, natural: false }, comfort: 3, voice },
       {},
     );
     expect(levels.map((level) => LevelSetInput.parse(level))).toEqual([
@@ -28,7 +28,13 @@ describe("calibration", () => {
       audience_preset: "adult", reading_mode: "both",
       voice_ref: voice, onboarding_completed: true, avatar_id: "shiba",
     });
-    expect([readBandOf([false, false, false, false, false]), readBandOf([true, true, true, true, true])]).toEqual([1, 4]);
+    expect([
+      readBandOf([false, false, false, false]),
+      readBandOf([true, false, false, false]),
+      readBandOf([true, true, false, false]),
+      readBandOf([true, true, true, false]),
+      readBandOf([true, true, true, true]),
+    ]).toEqual([1, 1, 2, 3, 4]);
     expect(earBandOf({ slow: true, natural: true })).toBe(4);
     expect(voiceRefOf([200, 200])).toBeNull();
   });
@@ -96,12 +102,9 @@ describe("onboarding flow", () => {
     expect(document.querySelector(".scene")?.getAttribute("data-lane")).toBe("mandarin");
     expect([...document.querySelectorAll(".ob-choice strong")].map((name) => name.textContent)).toEqual(["Adult", "Kid"]);
     await choose("Kid");
-    await act(async () => document.querySelector<HTMLElement>(".ob-word")?.click());
-    expect(document.body.textContent).toContain("to eat");
-    await click("Next");
-    for (let i = 0; i < 5; i += 1) await click("Not yet");
-    await click("I can't play sound right now");
-    await click("I can't speak right now");
+    await click("None yet");
+    await click("Skip sound check");
+    await click("Skip voice check");
     await click("Save and start");
 
     expect(calls.onLaneChange).toHaveBeenCalledWith("mandarin");
@@ -115,13 +118,54 @@ describe("onboarding flow", () => {
     expect(calls.onClose).toHaveBeenCalled();
   });
 
-  test("Back returns to the step before with the answer kept", async () => {
+  test("every check can be skipped individually", async () => {
+    const calls = handlers();
+    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
+    await click("Let's go");
+    await choose("Cantonese");
+    await choose("Adult");
+    await click("Skip reading check");
+    await click("Skip sound check");
+    await click("Skip voice check");
+    await click("Save and start");
+
+    expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({
+      audience_preset: "adult",
+      onboarding_completed: true,
+      avatar_id: "red-panda",
+    });
+  });
+
+  test("Back keeps reading, ear and language answers intact", async () => {
     await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
     await click("Let's go");
     await choose("Mandarin");
+    await choose("Adult");
+    await click("你");
+    await click("吃飯");
+    await click("Next");
+    await click("Have you eaten yet?");
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
+    expect(document.querySelector('.ob-chip[aria-pressed="true"]')?.textContent?.trim()).toBe("Have you eaten yet?");
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
+    const readPicked = [...document.querySelectorAll('.ob-read-card[aria-pressed="true"]')].map((el) => el.textContent?.trim());
+    expect(readPicked).toEqual(["你", "吃飯"]);
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
     await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
     const picked = [...document.querySelectorAll('.ob-choice[aria-pressed="true"] strong')].map((name) => name.textContent);
     expect(picked).toEqual(["Mandarin"]);
+    await choose("Mandarin");
+    await choose("Adult");
+    const stillPicked = [...document.querySelectorAll('.ob-read-card[aria-pressed="true"]')].map((el) => el.textContent?.trim());
+    expect(stillPicked).toEqual(["你", "吃飯"]);
+  });
+
+  test("advancing steps moves focus to the new step heading", async () => {
+    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
+    await click("Let's go");
+    expect(document.activeElement?.textContent).toBe("Pick a language");
+    await choose("Cantonese");
+    expect(document.activeElement?.textContent).toBe("Adult or kid?");
   });
 
   test("leaving the voice step stops the microphone", async () => {
@@ -138,14 +182,12 @@ describe("onboarding flow", () => {
     await click("Let's go");
     await choose("Cantonese");
     await choose("Kid");
-    await click("飯");
-    await click("Next");
-    for (let i = 0; i < 5; i += 1) await click("Not yet");
-    await click("I can't play sound right now");
+    await click("Skip reading check");
+    await click("Skip sound check");
     await act(async () => document.querySelector<HTMLElement>(".ob-play")?.click());
     expect(document.querySelector(".ob-play")?.textContent).toContain("Listening");
     expect(stop).not.toHaveBeenCalled();
-    await click("I can't speak right now");
+    await click("Skip voice check");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
     expect(stop).toHaveBeenCalledOnce();
   });

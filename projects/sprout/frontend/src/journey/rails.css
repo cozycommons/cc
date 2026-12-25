@@ -10,6 +10,7 @@
   align-items: end;
   justify-content: space-between;
   gap: 12px;
+  min-height: 44px;
 }
 
 .rl.rl h2 {
@@ -24,6 +25,7 @@
   align-items: center;
   gap: 10px;
   margin: 6px 0 0;
+  min-height: 20px;
   color: var(--dim);
   font-size: 14px;
   white-space: nowrap;
@@ -56,22 +58,36 @@
   cursor: pointer;
 }
 
+.jr-rail-more-skel {
+  display: inline-block;
+  flex: none;
+  width: 92px;
+  height: 44px;
+}
+
 .rl-more svg { transition: translate 180ms var(--settle); }
 .rl-more:hover svg { translate: 3px 0; }
 
-.rl.rl > ul {
+.jr-rail-viewport {
+  position: relative;
+  min-width: 0;
+}
+
+.rl.rl .jr-rail-track {
   display: flex;
   gap: 14px;
   margin: -8px calc(var(--gutter) * -1);
   padding: 8px var(--gutter) 10px;
   overflow-x: auto;
-  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-snap-type: x mandatory;
   scroll-padding-inline: var(--gutter);
   scrollbar-width: none;
   list-style: none;
 }
 
-.rl > ul::-webkit-scrollbar { display: none; }
+.rl .jr-rail-track::-webkit-scrollbar { display: none; }
 
 .rl li {
   --w: 224px;
@@ -82,6 +98,10 @@
 
 .rl li[data-shape="tall"] { --w: 148px; }
 .rl li[data-first="true"] { --w: min(300px, 74vw); }
+
+[data-surface] .jr-rail-arrow {
+  display: none;
+}
 
 [data-surface] .rl-card {
   display: grid;
@@ -221,6 +241,28 @@ li[data-first="true"] .rl-tag {
   animation: rl-wait 1.4s ease-in-out infinite;
 }
 
+.jr-skel-card {
+  display: grid;
+  gap: 3px;
+}
+
+.jr-skel-line {
+  display: block;
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+
+.jr-skel-title {
+  width: 78%;
+  height: 39px;
+  margin-top: 7px;
+}
+
+.jr-skel-sub {
+  width: 52%;
+  height: 18px;
+}
+
 @keyframes rl-wait { 50% { opacity: 0.5; } }
 
 @media (min-width: 1024px) {
@@ -229,4 +271,69 @@ li[data-first="true"] .rl-tag {
   .rl li[data-shape="tall"] { --w: 172px; }
   .rl li[data-first="true"] { --w: 380px; }
   .rl li[data-first="true"] .rl-title-art { font-size: 26px; }
+
+  [data-surface] .jr-rail-arrow {
+    position: absolute;
+    top: 74px;
+    z-index: 3;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--card);
+    color: var(--text);
+    box-shadow: 0 8px 20px rgb(42 33 27 / 0.16);
+    cursor: pointer;
+    transition: opacity 160ms ease-out, scale 180ms var(--spring), background-color 140ms ease-out;
+  }
+
+  .jr-rail-viewport[data-shape="tall"] .jr-rail-arrow {
+    top: 94px;
+  }
+
+  [data-surface] .jr-rail-arrow[data-dir="prev"] {
+    left: 6px;
+  }
+
+  [data-surface] .jr-rail-arrow[data-dir="next"] {
+    right: 6px;
+  }
+
+  [data-surface] .jr-rail-arrow:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  [data-surface] .jr-rail-arrow:active {
+    scale: 0.94;
+  }
+
+  [data-surface] .jr-rail-arrow:disabled {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+}
+
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .rl.rl .jr-rail-track {
+    scroll-snap-type: x proximity;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rl-waiting {
+    animation: none;
+  }
+
+  .rl-poster,
+  .rl-poster img,
+  .rl-play,
+  .rl-more svg,
+  [data-surface] .jr-rail-arrow {
+    transition: none;
+  }
 }
