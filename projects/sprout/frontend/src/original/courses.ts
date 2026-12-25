@@ -51,7 +51,11 @@ export type LessonKind =
   | "page";
 type KindIcon = "headphones" | "list" | "quiz" | "mic" | "task" | "video" | "page";
 
-const EXTRA_MODULE = /\b(mindset|tools)\b/i;
+const SETUP_MODULE = /\b(mindset|tools)\b/i;
+const STUDY_ADVICE =
+  /\bcongrats\b|\bnext step\b|^intro to the\b|\bhow to practice\b|\bto practice listening\b|\bwhen practicing\b|\bpractice tactics\b|\bmemoriz|\bimprove your\b/i;
+const WRITTEN_CHINESE = /\p{Script=Han}/gu;
+const MIN_WRITTEN_CHINESE = 8;
 const SCENE = /\s*\((Breakdown|Listening|Vocal Hacks?)\)\s*$/i;
 const BREAKDOWN = /\(Breakdown\)/i;
 
@@ -59,13 +63,10 @@ export function isListening(lesson: Lesson) {
   return /^Intensive Listening\b/i.test(lesson?.title || "");
 }
 
-export function isExtra({ sourceModule = "", week, videos, pdfs }: CatalogLesson) {
-  return EXTRA_MODULE.test(sourceModule) || (week === 0 && videos.length === 0 && !pdfs?.length);
-}
-
-function moduleTitle(lesson: CatalogLesson) {
-  const title = lesson.sourceModule || "Other";
-  return isExtra(lesson) && !EXTRA_MODULE.test(title) ? "Welcome notes" : title;
+export function teachesLanguage({ title, sourceModule = "", videos, pdfs = [], notes = [] }: CatalogLesson) {
+  if (SETUP_MODULE.test(sourceModule) || STUDY_ADVICE.test(title)) return false;
+  if (videos.length > 0 || pdfs.length > 0) return true;
+  return (notes.join("").match(WRITTEN_CHINESE)?.length ?? 0) >= MIN_WRITTEN_CHINESE;
 }
 
 export function lessonNumber(title: string) {
@@ -86,25 +87,18 @@ type RunStop = StopStructure & {
 type RunGroup = GroupStructure & { n?: number | null; stops: RunStop[] };
 
 export function structure(course: Course): { stops: RunStop[]; groups: RunGroup[] } {
-  const lessons = [...course.lessons].sort(
-    (a, b) => Number(isExtra(a)) - Number(isExtra(b)) || (a.order ?? 0) - (b.order ?? 0),
-  );
+  const lessons = [...course.lessons].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   const stops: RunStop[] = [];
   const groups: RunGroup[] = [];
   if (lessons.some((l) => l.sourceModule)) {
     for (const l of lessons) {
       const last = stops.at(-1);
-      if (last && last.title === moduleTitle(l)) last.lessons.push(l);
-      else stops.push({ title: moduleTitle(l), week: isExtra(l) ? null : l.week, lessons: [l] });
+      if (last && last.title === (l.sourceModule || "Other")) last.lessons.push(l);
+      else stops.push({ title: l.sourceModule || "Other", week: l.week, lessons: [l] });
     }
     for (const s of stops) {
-      const label = isExtra(s.lessons[0]!)
-        ? "Extras"
-        : s.week === 0
-          ? "Day 1–3"
-          : Number.isInteger(s.week)
-            ? "Week " + s.week
-            : "Bonus";
+      const label =
+        s.week === 0 ? "Day 1–3" : Number.isInteger(s.week) ? "Week " + s.week : "Bonus";
       const last = groups.at(-1);
       if (last?.label === label) last.stops.push(s);
       else groups.push({ label, week: Number.isInteger(s.week) ? s.week : null, stops: [s] });
@@ -177,19 +171,19 @@ export function courseModel(course: Course, progress: Progress): CourseModel {
   const order = groups.flatMap((group) => group.stops.flatMap((stop) => stop.lessons));
   const done = new Map(order.map((lesson) => [lesson.id, progress.done.has(lesson.id)]));
   const open = (lesson: Lesson) => lesson.available && !done.get(lesson.id);
-  const main = order.filter((lesson) => !isExtra(lesson));
   let recent: Lesson | undefined;
   let recentAt = "";
   for (const lesson of order) {
     const last = progress.touchedAt.get(lesson.id) ?? "";
-    if (last <= recentAt) continue;
-    recentAt = last;
-    if (!isExtra(lesson)) recent = lesson;
+    if (last > recentAt) {
+      recent = lesson;
+      recentAt = last;
+    }
   }
   const next =
     recent && open(recent)
       ? recent
-      : (main.slice(recent ? main.indexOf(recent) + 1 : 0).find(open) ?? main.find(open) ?? order.find(open));
+      : (order.slice(recent ? order.indexOf(recent) + 1 : 0).find(open) ?? order.find(open));
   const available = order.filter((lesson) => lesson.available);
   const lessonsDone = available.filter((lesson) => done.get(lesson.id)).length;
   let index = 0;
