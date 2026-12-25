@@ -164,14 +164,16 @@ pub struct ApexProfile {
 
 impl ApexProfile {
     /// Weights that beat the untuned ones on held-out deals under the current rules. Classic 3P+
-    /// and No Mercy 3P keep cards for one big turn; the 2P profiles play them out.
+    /// keeps cards for one big turn. The other profiles play their hands out, holding steals at
+    /// larger No Mercy tables.
     pub fn for_table(ruleset: Ruleset, num_players: usize) -> Self {
         let untuned = Self::untuned(ruleset, num_players);
         // Order of `hold`: see `hold_group`.
         match (ruleset, num_players) {
             (Ruleset::Classic, 2) => Self {
                 empty_hand_bonus: 8.0,
-                hold: [0.65, 1.0, 1.0, 1.0, 1.0, 0.65, 1.0, 1.0, 1.0],
+                near_empty: 0.5,
+                hold: [0.65, 1.4, 1.0, 1.0, 1.0, 0.65, 1.0, 1.0, 1.0],
                 ..untuned
             },
             (Ruleset::Classic, 3) => Self {
@@ -191,14 +193,16 @@ impl ApexProfile {
             },
             (Ruleset::NoMercy, 2) => Self {
                 second_set_bonus: 11.7,
-                empty_hand_bonus: 8.0,
+                empty_hand_bonus: 16.0,
+                near_empty: 0.65,
                 hold: [0.65, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.65, 1.0],
                 ..untuned
             },
             (Ruleset::NoMercy, 3) => Self {
                 second_set_exposure: 1.5,
                 hand_value_scale: 1.5,
-                empty_hand_bonus: 8.0,
+                empty_hand_bonus: 40.0,
+                near_empty: 0.7,
                 hold: [1.0, 1.5, 1.0, 2.25, 1.5, 1.5, 1.0, 1.0, 1.0],
                 ..untuned
             },
