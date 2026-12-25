@@ -18,6 +18,7 @@ export default function AccountMenu({ items = [], onSignIn, returnTo, showName =
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const root = useRef(null);
+  const accountUrl = window.location.hostname === 'chefs.cozycommons.dev' ? 'https://cozycommons.dev/account' : '/account';
 
   useEffect(() => {
     if (!open) return undefined;
@@ -61,8 +62,8 @@ export default function AccountMenu({ items = [], onSignIn, returnTo, showName =
             <PlayerAvatar profile={profile} size={40} linkToProfile={false} />
             <div><strong>{profile.display_name}</strong>{profile.email && <span>{profile.email}</span>}</div>
           </div>
-          {window.location.pathname !== '/account' && <a href="/account" onClick={close}>Your account</a>}
-          <a href="/account#agents" onClick={close}>Connected agents</a>
+          {window.location.pathname !== '/account' && <a href={accountUrl} onClick={close}>Your account</a>}
+          <a href={`${accountUrl}#agents`} onClick={close}>Connected agents</a>
           {items.length > 0 && <hr />}
           {items.map((item) => (item.to
             ? <Link key={item.label} to={item.to} onClick={close}>{item.label}</Link>
