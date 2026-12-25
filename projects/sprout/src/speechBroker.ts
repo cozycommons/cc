@@ -16,6 +16,7 @@ interface Job {
 const refuse = (detail: string, status: number, headers: Record<string, string> = {}) =>
   Response.json({ detail }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 const offline = () => refuse("coach_offline", 503);
+const aborted = () => refuse("request_aborted", 499);
 
 function readReply(message: string | ArrayBuffer): { turnId: string; failed: boolean; text: string } | null {
   const size = typeof message === "string" ? message.length : message.byteLength;
@@ -97,6 +98,8 @@ export class SpeechBrokerDO extends DurableObject {
     const turnId = request.headers.get("X-Sprout-Turn");
     if (!userId || !turnId) return json({ detail: "Not Found" }, 404);
     const frame = await request.arrayBuffer();
+    const { signal } = request;
+    if (signal.aborted) return aborted();
 
     const socket = this.agent();
     if (!socket) return offline();
@@ -109,10 +112,13 @@ export class SpeechBrokerDO extends DurableObject {
     return new Promise<Response>((resolve) => {
       const settle = (response: Response) => {
         clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
         this.jobs.delete(turnId);
         resolve(response);
       };
+      const cancel = () => settle(aborted());
       const timer = setTimeout(() => settle(refuse("coach_timeout", 504)), SPEECH_TIMEOUT_MS);
+      signal.addEventListener("abort", cancel, { once: true });
       this.jobs.set(turnId, { userId, socket, settle });
       try {
         socket.send(frame);

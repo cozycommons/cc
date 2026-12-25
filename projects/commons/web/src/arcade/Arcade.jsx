@@ -387,7 +387,7 @@ export default function Arcade() {
       try {
         const issued = await request(`web-profiles/${linkWebGame}/token`, 'POST');
         if (cancelled || !issued?.token) return;
-        const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
+        const safeRoom = /^[A-Za-z0-9_-]{4,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
         window.location.replace(`${player}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
       } catch (err) {
         if (!cancelled) setError(err?.message || 'Could not link your Cozy Commons profile.');
@@ -649,7 +649,7 @@ export default function Arcade() {
         return;
       }
       // The code is used once: Play again starts without it.
-      if (joinRoom) setSearch(previous => {
+      if (joinRoom && room) setSearch(previous => {
         const kept = new URLSearchParams(previous);
         kept.delete('room');
         return kept;
@@ -768,8 +768,7 @@ export default function Arcade() {
       next.set('game', nextId);
       next.delete('coop'); next.delete('role');
       return next;
-    }, {replace: true});
-    play({game: nextId});
+    }, {replace: true, state: {play: true}});
   }
   function goToCatalog() {
     returnToModes();
@@ -957,6 +956,8 @@ export default function Arcade() {
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
               <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
+            ) : guest && joinRoom && detail ? (
+              <SignInGate title={`Sign in to join ${detail.title}`}>Your friend’s room opens as soon as you’re signed in.</SignInGate>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}

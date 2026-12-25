@@ -10,7 +10,7 @@ import time
 import unicodedata
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -1210,14 +1210,32 @@ def arcade_home():
     return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
 
 
+@router.post("/web-shares/{code}/profile-token")
+def create_web_share_profile_token(
+    code: str,
+    user=Depends(current_user_live),
+    state: Store = Depends(store),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return create_web_profile_token(share["game"], user, state)
+
+
+def _with_query(path: str, request: Request) -> str:
+    query = urlencode(request.query_params.multi_items())
+    return f"{path}?{query}" if query else path
+
+
 @router.get("/s/{code}")
-def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_redirect(code: str, request: Request, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
         raise HTTPException(404)
     # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
     safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
     return RedirectResponse(
-        url=f"/arcade/s/{safe_code}/",
+        url=_with_query(f"/arcade/s/{safe_code}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1513,12 +1531,12 @@ def web_share_asset(
 
 
 @router.get("/w/{ticket}")
-def member_web_launch_redirect(ticket: str):
+def member_web_launch_redirect(ticket: str, request: Request):
     if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
         raise HTTPException(404)
     safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return RedirectResponse(
-        url=f"/arcade/w/{safe_ticket}/",
+        url=_with_query(f"/arcade/w/{safe_ticket}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
