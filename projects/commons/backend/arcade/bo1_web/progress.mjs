@@ -312,7 +312,7 @@ export function laterProblem(kept, next) {
 }
 
 // The game keeps counting after the last level, and offers the next Prestige only when the count is full.
-export const xpToPrestige = (bytes) => (rankOf(bytes).prestige < MAX_PRESTIGE ? Math.max(0, FULL_XP - get(bytes, XP, 32)) : null);
+export const xpToPrestige = (bytes) => (bytes && rankOf(bytes).prestige < MAX_PRESTIGE ? Math.max(0, FULL_XP - get(bytes, XP, 32)) : null);
 export const canPrestige = (bytes) => xpToPrestige(bytes) === 0;
 
 export const hasPrestiged = (bytes, from) => rankOf(bytes).prestige === from + 1 && !get(bytes, XP, 32);

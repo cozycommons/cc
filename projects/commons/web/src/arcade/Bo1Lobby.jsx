@@ -457,10 +457,7 @@ export default function Bo1Lobby({
   // The game keeps its own copy while it runs, and stops saving once the account copy changes under it.
   async function gameIsOpen() {
     const { rooms: open = [] } = await request('bo1/rooms');
-    const mine = room?.code || open.find((r) => r.is_host)?.code;
-    if (!mine) return false;
-    const { members } = await request(roomPath(mine));
-    return members.some((m) => m.user_id === session.user.id && m.connected);
+    return open.some(({ members = [] }) => members.some((m) => m.user_id === session.user.id && m.connected));
   }
 
   async function needsClosedGame() {
@@ -506,6 +503,7 @@ export default function Bo1Lobby({
         request(roomPath(id)),
         request('web-profiles/bo1/token', 'POST').catch(() => null),
       ]);
+      if (prestige && (!profile?.token || current.settings.mode !== 'mp')) throw new Error('Prestige could not start, so nothing was reset. Try again.');
       const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
       const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
         roomCode: current.code,
@@ -574,7 +572,7 @@ export default function Bo1Lobby({
           <figure className="cod-hero-art"><ModeArt mode="bo1" thumb={coverOf('bo1')} /></figure>
         </header>
 
-        {settings.mode === 'mp' && <Bo1Prestige bytes={progress} disabled={busy || cannotPlay} onEnter={enterPrestige} />}
+        {settings.mode === 'mp' && liveMeta?.prestige && <Bo1Prestige bytes={progress} disabled={busy || cannotPlay} onEnter={enterPrestige} />}
         {error && <div className="halo-error" role="alert">{error}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 

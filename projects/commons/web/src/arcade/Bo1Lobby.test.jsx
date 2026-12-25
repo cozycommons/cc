@@ -476,7 +476,7 @@ describe('Bo1Lobby', () => {
 
   describe('Prestige', () => {
     const RANK_50 = 1262500;
-    function stubPrestige({ stats = {}, connected = false, copyWorks = true } = {}) {
+    function stubPrestige({ stats = {}, connected = false, guest = false, copyWorks = true, token = true, prestige = true } = {}) {
       signIn('u-host');
       const files = savedGame({ xp: RANK_50, points: 400, ...stats });
       const room = makeRoom();
@@ -493,8 +493,9 @@ describe('Bo1Lobby', () => {
           if (copyWorks) copies = { rev: 3, files: puts[0].files };
           return reply({ rev: 3 });
         }
-        if (url.endsWith('/arcade/bo1/meta')) return reply(META);
-        if (url.endsWith('/arcade/bo1/rooms') && options.method !== 'POST') return reply({ rooms: connected ? [room] : [] });
+        if (url.endsWith('/arcade/bo1/meta')) return reply({ ...META, prestige });
+        if (url.endsWith('/arcade/web-profiles/bo1/token')) return token ? reply({ token: 'wp.x' }) : { ok: false, status: 503, json: async () => ({}) };
+        if (url.endsWith('/arcade/bo1/rooms') && options.method !== 'POST') return reply({ rooms: connected ? [{ ...room, is_host: !guest }] : [] });
         return reply(room);
       }));
       return { files, puts, navigateTo: renderAt('/arcade/bo1/mp-a1b2c3') };
@@ -526,11 +527,24 @@ describe('Bo1Lobby', () => {
       expect(navigateTo).not.toHaveBeenCalled();
     });
 
-    it('waits until the running game is closed', async () => {
-      const { puts, navigateTo } = stubPrestige({ connected: true });
+    it.each([['hosted', false], ['joined as a guest', true]])('waits until a game the player %s is closed', async (_, guest) => {
+      const { puts, navigateTo } = stubPrestige({ connected: true, guest });
       await confirm();
       expect((await screen.findByRole('alert')).textContent).toContain('Black Ops is open in another tab');
       expect([puts.length, navigateTo.mock.calls.length]).toEqual([0, 0]);
+    });
+
+    it('opens no game that could not save the new rank', async () => {
+      const { navigateTo } = stubPrestige({ token: false });
+      await confirm();
+      expect((await screen.findByRole('alert')).textContent).toContain('nothing was reset');
+      expect(navigateTo).not.toHaveBeenCalled();
+    });
+
+    it('waits for the game page that can do it', async () => {
+      stubPrestige({ prestige: false });
+      await screen.findByText(/Every level is unlocked$/);
+      expect(screen.queryByRole('button', { name: /Prestige/ })).toBeNull();
     });
 
     it.each([

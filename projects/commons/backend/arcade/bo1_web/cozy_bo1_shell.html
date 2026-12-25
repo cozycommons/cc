@@ -1427,10 +1427,16 @@
       document.addEventListener('visibilitychange', function() { if (document.hidden) progress.upload(true); }, true);
       window.addEventListener('pagehide', function() { progress.upload(true); }, true);
       if (match.kind === 'prestige') {
-        var title = 'Prestige ' + (match.from + 1);
+        var title = match.from >= 0 ? 'Prestige ' + (match.from + 1) : 'Prestige';
         showStopped('Your rank is starting over. This takes a few seconds.', false, title);
         $('stopped-lobby').hidden = true;
-        var ended = await matches.runMatch(Module, match, { progress: progress, say: say, running: running });
+        var ended;
+        try {
+          ended = await matches.runMatch(Module, match, { progress: progress, say: say, running: running });
+        } catch (err) {
+          appendLog('[cozy] Prestige stopped: ' + err);
+          ended = { problem: 'Something went wrong. Go back to the lobby to see your rank.' };
+        }
         if (crashed) return;
         crashed = true;
         showStopped(ended.problem || 'You start again at level 1.', false, title);

@@ -934,10 +934,11 @@ describe('Black Ops match start', () => {
       ['when another match was saved after the copy', { asked: 'from=0&rev=0' }],
       ['without the save the copy was made from', { asked: 'from=0' }],
       ['from another Prestige than the one asked about', { from: save({ xp: RANK_50, prestige: 2 }), asked: 'from=1&rev=1' }],
+      ['from a link with an empty or negative number', { from: next, asked: 'from=-1&rev=1' }],
       ['while a match starts', { state: 3 }],
     ])('never resets %s', async (_, given) => {
       const { ended, saved, game, account } = await enter(given);
-      expect(ended.problem).toContain('Your rank is as it was.');
+      expect(ended.problem).toMatch(/Your rank (is as it was|changed in another tab)/);
       expect(game.ran).not.toContain(reset);
       expect([saved, account.rev]).toEqual([given.from || top, 1]);
     });
@@ -946,6 +947,23 @@ describe('Black Ops match start', () => {
       const { ended, saved, progress } = await enter({ outcome });
       expect(ended.problem).toContain('Your rank is as it was.');
       expect([saved, progress.read()]).toEqual([top, top]);
+    });
+
+    it('says that the rank moved when another device saved during the reset', async () => {
+      const elsewhere = save({ xp: RANK_50, losses: 5 });
+      const { ended, saved } = await enter({ during: ({ account }) => Object.assign(account, { rev: 2, files: { 'save/progress.bin': textOf(elsewhere) } }) });
+      expect(ended.problem).toMatch(/^Your rank changed in another tab or on another device/);
+      expect(saved).toEqual(elsewhere);
+    });
+
+    it('blames the connection when the account cannot be read', async () => {
+      const account = fakeAccount();
+      account.request.mockImplementation(async () => { throw new Error('offline'); });
+      const { progress } = await session({ account });
+      const game = fakeGame({ size: 39272 });
+      const ended = await runMatch(game, params('mode=mp&match=prestige&from=0&rev=1'), { progress, sleep: async () => {} });
+      expect(ended.problem).toBe('Your account could not be reached. Your rank is as it was.');
+      expect(game.ran).toEqual([]);
     });
 
     it('sends a reset that was done but not sent, without a second one', async () => {
