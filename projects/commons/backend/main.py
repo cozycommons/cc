@@ -13,6 +13,7 @@ from supabase import Client, ClientOptions, create_client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
+from admin.factory import router as factory_admin_router
 from project_access import router as project_access_router
 from ig_logger.routes import router as ig_logger_router
 from ig_logger.sinks.beli.mcp_server import mcp as beli_mcp
@@ -203,6 +204,7 @@ app.include_router(smart_home_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
+app.include_router(factory_admin_router, prefix="/admin")
 app.include_router(project_access_router)
 app.include_router(ig_logger_router, prefix="/ig-logger")
 app.include_router(beli_router, prefix="/beli")

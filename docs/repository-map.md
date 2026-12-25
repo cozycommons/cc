@@ -12,6 +12,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 | Feature | Backend (`projects/commons/backend/`) | Pages | Doc |
 | --- | --- | --- | --- |
+| Factory Admin | `admin/factory.py` at `/admin/factory`, tools in `cc_mcp/factory_admin.py` | `/admin?section=factory` | [Factory Admin](mcp/README.md#factory-admin) |
 | Arcade | `arcade/` at `/arcade` | `/arcade` | [Cozy Arcade](cozy-arcade.md) |
 | Beli | `ig_logger/sinks/beli/` at `/beli`, MCP at `/beli/mcp` | | [Beli](beli.md) |
 | Bikes | `bikes/` at `/bikes` | `/bikes` | [Cozy Bikes](cozy-bikes.md) |

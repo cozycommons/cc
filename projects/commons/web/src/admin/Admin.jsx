@@ -10,10 +10,11 @@ import { Loading, RequestError } from './AdminControls.jsx';
 import Analytics from './Analytics.jsx';
 import Projects from './Projects.jsx';
 import Users from './Users.jsx';
+import FactoryAdmin from './FactoryAdmin.jsx';
 import '../design/commons-theme.css';
 import './admin.css';
 
-const sections = { projects: 'Projects', users: 'People', analytics: 'Analytics' };
+const sections = { projects: 'Projects', users: 'People', analytics: 'Analytics', factory: 'Factory' };
 
 export default function Admin() {
   const [params, setParams] = useSearchParams();
@@ -105,6 +106,7 @@ export default function Admin() {
         </nav>
         <Analytics active={section === 'analytics'} onAccessLost={accessLost} />
         {section === 'users' && <Users onAccessLost={recheck} onRoleChanged={recheck} />}
+        {section === 'factory' && <FactoryAdmin onAccessLost={accessLost} />}
         {section === 'projects' && <Projects project={project} peopleLink={sectionLink('users')} onAccessLost={recheck} onSelect={(slug) => {
           const search = new URLSearchParams(params);
           search.set('section', 'projects');
