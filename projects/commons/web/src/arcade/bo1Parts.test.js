@@ -3,11 +3,14 @@ import { PART_BYTES, prefetchSoloParts, soloBootParts } from '../../../backend/a
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
-function browser({ taken = false, quota = 11e9 } = {}) {
+function browser({ taken = false, quota = 11e9, room = Infinity } = {}) {
   const kept = new Map();
   const store = {
     keys: async () => [...kept.keys()].map((url) => ({ url })),
-    put: async (url, reply) => { kept.set(url, reply); },
+    put: async (url, reply) => {
+      if (kept.size >= room) throw new DOMException('full', 'QuotaExceededError');
+      kept.set(url, reply);
+    },
     delete: async (url) => kept.delete(url),
     match: async (url) => kept.get(url),
   };
@@ -79,6 +82,34 @@ describe('Black Ops map parts', () => {
     const warm = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
     expect(warm).toEqual({ total: first.total, fetched: 0 });
     expect(asked).toHaveLength(askedBefore);
+  });
+
+  const many = () => ({
+    game: ['default.xex', 'code_post_gfx.ff', 'common_zombie.ff', 'zombie_theater.ff', 'zombie_theater_load.bik'].map((p) => file(p, 8 * MB)),
+    update: [],
+  });
+  const load = () => prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater' }, signal());
+
+  it('stops when the storage is full, and counts only what it stored', async () => {
+    const kept = browser({ room: 3 });
+    const asked = server(many());
+    expect(await load()).toEqual({ total: 40, fetched: 3 });
+    expect(kept.size).toBe(3);
+    expect(asked.length).toBeLessThan(10);
+  });
+
+  it.each([401, 403, 429])('stops when the server answers %i', async (status) => {
+    browser();
+    const asked = server(many(), () => new Response('', { status }));
+    expect(await load()).toEqual({ total: 40, fetched: 0 });
+    expect(asked).toHaveLength(4);
+  });
+
+  it('leaves the download to another tab that is already doing it', async () => {
+    browser({ taken: true });
+    const asked = server(many());
+    expect(await load()).toEqual({ total: 0, fetched: 0 });
+    expect(asked).toEqual([]);
   });
 
   it('leaves out a part the game stored itself in the meantime', async () => {

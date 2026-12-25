@@ -172,6 +172,16 @@ describe('Black Ops settings in the game', () => {
 describe('Black Ops controls in the lobby', () => {
   const show = () => render(<Bo1Controls mouse={{ mouse: { sensitivity: 1, dpi: null }, change: vi.fn(), keep: async () => {} }} />);
 
+  it('stops waiting for a key when the player goes somewhere else', () => {
+    show();
+    const jump = screen.getByRole('button', { name: /^Jump/ });
+    fireEvent.click(jump);
+    expect(jump.textContent).toBe('Press a key');
+    fireEvent.blur(jump);
+    fireEvent.keyDown(window, { code: 'KeyJ', key: 'j' });
+    expect(jump.textContent).toBe('Space');
+  });
+
   it('changes a key, refuses one it cannot use, and resets', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Use, buy, revive: F' }));

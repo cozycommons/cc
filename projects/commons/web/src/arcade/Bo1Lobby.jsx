@@ -449,7 +449,9 @@ export default function Bo1Lobby({
   }
 
   function change(next) {
-    const remembered = { ...next, max_players: undefined };
+    const keep = (choice) => ({ ...choice, max_players: undefined });
+    const byMode = { ...draft?.byMode, [settings.mode]: keep(settings), [next.mode]: keep(next) };
+    const remembered = { ...byMode[next.mode], byMode };
     saveMatch(MATCH_KEY, remembered);
     setDraft(remembered);
     if (!room) return;
@@ -588,7 +590,7 @@ export default function Bo1Lobby({
   function openTab(next) {
     if (next !== 'mp' && next !== 'zm') { setTab(next); return; }
     setTab('play');
-    if (next !== settings.mode && !modeLocked) change(snapSettings(meta, settings, { mode: next }));
+    if (next !== settings.mode && !modeLocked) change(snapSettings(meta, settings, { ...draft?.byMode?.[next], mode: next }));
   }
   const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || soloBlocked || (!room && modeMaps.length === 0);
 
@@ -632,7 +634,7 @@ export default function Bo1Lobby({
             <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
           </section>
         ) : (
-          <Tabs value={tab === 'play' ? settings.mode : tab} onValueChange={openTab} orientation="vertical" className="bo1-menu">
+          <Tabs value={tab === 'play' ? settings.mode : tab} onValueChange={openTab} activation="manual" orientation="vertical" className="bo1-menu">
             <div className="bo1-tv">
               <TabsList aria-label="Black Ops">
                 <TabsTab value="zm" disabled={modeLocked && settings.mode !== 'zm'}>Zombies</TabsTab>

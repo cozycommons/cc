@@ -122,8 +122,20 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
   doc.addEventListener('mousedown', ({ target }) => {
     if (target === game.canvas && (doc.pointerLockElement || !takesMouse || game.rexPointerLockEnabled === false)) back();
   });
+  // A game that takes the mouse goes on once it has it, and the browser may still refuse in the first second after Esc.
+  const resume = async () => {
+    if (!away) return;
+    game.canvas.focus?.();
+    if (doc.pointerLockElement || !takesMouse || game.rexPointerLockEnabled === false) { back(); return; }
+    try {
+      await game.canvas.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (['NotSupportedError', 'TypeError'].includes(error?.name)) await Promise.resolve(game.canvas.requestPointerLock()).catch(() => {});
+    }
+  };
   return {
     back,
+    resume,
     check() {
       if (away && !playing()) set(false);
       else if (away) holdGame(game, true, heap);

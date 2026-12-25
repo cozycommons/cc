@@ -154,6 +154,34 @@ describe('Black Ops Zombies numbers', () => {
       expect(seen()).toEqual([0, false]);
     });
 
+    it('takes the mouse from the Resume button, and goes on only once the game has it', async () => {
+      const { game, mouse, seen, away } = start();
+      game.canvas.focus = vi.fn();
+      game.canvas.requestPointerLock = vi.fn(async () => { throw new DOMException('too soon after Esc', 'SecurityError'); });
+      mouse(true);
+      mouse(false);
+      await away.resume();
+      expect(seen()).toEqual([1, true]);
+      expect(game.canvas.requestPointerLock).toHaveBeenCalledTimes(1);
+      game.canvas.requestPointerLock = vi.fn(async (options) => {
+        if (options) throw new DOMException('no raw mouse here', 'NotSupportedError');
+        mouse(true);
+      });
+      await away.resume();
+      expect(seen()).toEqual([0, false]);
+      expect(game.canvas.focus).toHaveBeenCalledTimes(2);
+    });
+
+    it('goes on from the Resume button without the mouse when the game does not take it', async () => {
+      const { doc, game, seen, away } = start();
+      game.canvas.requestPointerLock = vi.fn();
+      doc.hidden = true;
+      away.check();
+      await away.resume();
+      expect(seen()).toEqual([0, false]);
+      expect(game.canvas.requestPointerLock).not.toHaveBeenCalled();
+    });
+
     it('waits in a hidden tab, and a controller or a click brings it back', () => {
       const { doc, away, seen, click } = start();
       doc.hidden = true;

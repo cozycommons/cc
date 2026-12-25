@@ -494,8 +494,18 @@ def test_warming_zombies_skips_campaign_common_and_covers_five_and_dead_ops():
     assert five.index("game/zombie_pentagon.ff") < five.index("game/frontend.ff")
     assert {"snden.c34", "sndall.c7", "images.c273"} <= set(five)
     assert {"snden.c0", "sndall.c75", "images.c279"} <= set(doa)
-    assert len(five) == len(set(five)) <= 160
-    assert len(doa) == len(set(doa)) <= 160
+    assert len(five) == len(set(five))
+    assert len(doa) == len(set(doa))
+
+
+def test_warming_keeps_the_last_picture_block_of_the_longest_lists():
+    # The real library, split into 8 MB blocks, asks for 70 members besides the pictures of Five and 62 for Dead Ops.
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(280)]}
+    update = [{"path": f"u{i}", "member": f"update/{i}"} for i in range(69)]
+    index = {"areas": {"game": {"files": [images]}, "update": {"files": update}}}
+
+    assert "images.c273" in _warm_members_for_map(index, "zm", "zombie_pentagon")
+    assert "images.c279" in _warm_members_for_map(index, "zm", "zombietron")
 
 
 def _program_library(monkeypatch, tmp_path):

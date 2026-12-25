@@ -38,6 +38,7 @@ const nameOf = (sha256, start, length) => `https://bo1-range-cache.local/${encod
 
 const SOLO_PREFETCH_AT_ONCE = 4;
 const SOLO_PREFETCH_SPARE_BYTES = 200e6;
+const REFUSED = new Set([401, 403, 429]);
 const SOLO_MAP_RE = /^zombie[a-z0-9_]{1,25}$/;
 
 // Critical boot + zone files a solo Zombies player reads before gameplay, ahead of frontend.ff and scenery pictures.
@@ -72,7 +73,7 @@ export function soloBootParts(manifests, map, { skipIntro = false } = {}) {
 }
 
 // Prefetches missing solo boot + map blocks into the game's own Range Cache API store during WASM compile.
-export async function prefetchSoloParts(
+async function fetchSoloParts(
   { token, map, skipIntro = false, gameUrl = '/arcade/bo1/fridge/game/', updateUrl = '/arcade/bo1/fridge/update/' },
   signal,
 ) {
@@ -101,8 +102,9 @@ export async function prefetchSoloParts(
   }
   const queue = [...missing];
   let fetched = 0;
+  let stopped = false;
   await Promise.all(Array.from({ length: SOLO_PREFETCH_AT_ONCE }, async () => {
-    for (let part = queue.shift(); part && !signal?.aborted; part = queue.shift()) {
+    for (let part = queue.shift(); part && !stopped && !signal?.aborted; part = queue.shift()) {
       // The game stores what it reads itself.
       if (await store.match(part.name)) continue;
       const encoded = part.path.split('/').map(encodeURIComponent).join('/');
@@ -111,15 +113,27 @@ export async function prefetchSoloParts(
         credentials: 'omit',
         headers: { ...headers, Range: `bytes=${part.start}-${part.start + part.length - 1}` },
       }).catch(() => null);
+      if (reply && REFUSED.has(reply.status)) stopped = true;
       if (!reply || reply.status !== 206) continue;
       const bytes = await reply.arrayBuffer().catch(() => null);
       const tag = (reply.headers.get('ETag') || '').replace(/^W\//, '').replaceAll('"', '');
       if (!bytes || bytes.byteLength !== part.length || tag !== part.sha256) continue;
-      await store.put(part.name, new Response(bytes, {
-        headers: { 'Content-Type': 'application/octet-stream', 'X-Total-Size': String(part.total) },
-      })).catch(() => {});
-      fetched += 1;
+      try {
+        await store.put(part.name, new Response(bytes, {
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Total-Size': String(part.total) },
+        }));
+        fetched += 1;
+      } catch {
+        stopped = true;
+      }
     }
   }));
   return { total: parts.length, fetched };
+}
+
+// One tab at a time, since they all fill the same store.
+export function prefetchSoloParts(options, signal) {
+  const locks = typeof navigator === 'undefined' ? null : navigator.locks;
+  if (!locks) return fetchSoloParts(options, signal);
+  return locks.request('cozy-bo1-prefetch', { ifAvailable: true }, (lock) => (lock ? fetchSoloParts(options, signal) : { total: 0, fetched: 0 }));
 }

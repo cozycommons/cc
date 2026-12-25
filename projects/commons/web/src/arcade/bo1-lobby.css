@@ -222,7 +222,8 @@
 /* On a narrow screen the television comes along as a crop of the same picture. */
 @media (max-width: 1000px) {
   .bo1-lobby-page.cod-lobby-page {
-    --bo-w: min(228vw, 1280px);
+    --bo-w: clamp(850px, 228vw, 1280px);
+    --bo-crop: max(0px, (var(--bo-w) * 0.4386 - 100vw) / 2);
     & .halo-lobby-wrap:has(> .bo1-menu) { padding-inline: 0; }
     & .bo1-menu { gap: 18px; padding-top: 0; }
     & .bo1-menu > :not(.bo1-tv), & .bo1-menu ~ .cod-foot { margin-inline: clamp(12px, 3vw, 28px); }
@@ -233,13 +234,13 @@
       width: min(100%, calc(var(--bo-w) * 0.4386));
       height: calc(var(--bo-w) * 0.305);
       transform: none;
-      background: var(--bo-room) calc(var(--bo-w) * -0.006) calc(var(--bo-w) * -0.066) / var(--bo-w) auto no-repeat;
+      background: var(--bo-room) calc(var(--bo-w) * -0.006 - var(--bo-crop)) calc(var(--bo-w) * -0.066) / var(--bo-w) auto no-repeat;
       mask: linear-gradient(#000 86%, transparent);
     }
     & .bo1-tv [data-slot="tabs-list"] {
       position: absolute;
       top: calc(var(--bo-w) * 0.0508);
-      left: calc(var(--bo-w) * 0.094);
+      left: calc(var(--bo-w) * 0.094 - var(--bo-crop));
       width: calc(var(--bo-w) * 0.249);
       height: calc(var(--bo-w) * 0.2075);
       transform: skewY(0.35deg);

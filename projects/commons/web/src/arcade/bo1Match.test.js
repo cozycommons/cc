@@ -290,8 +290,8 @@ describe('Black Ops match start', () => {
 
   it('skips the solo opening film for returning players once on the target map, and leaves first visits untouched', async () => {
     const storage = memoryStorage();
-    const runSolo = async (query, steps) => {
-      const game = fakeRoom(steps);
+    const runSolo = async (query, steps, build = {}) => {
+      const game = Object.assign(fakeRoom(steps), build);
       let mapname = 'frontend';
       let left = steps.length;
       let stepIndex = 0;
@@ -331,6 +331,10 @@ describe('Black Ops match start', () => {
     // Returning visit: skips only after mapname switches to zombie_pentagon, stops immediately when inGame.
     const returning = await runSolo('map=zombie_pentagon', loadSteps);
     expect(returning.presses).toBe(2);
+
+    // A build that cannot say whether it is in the menus must not get Space pressed for the whole game.
+    const older = await runSolo('map=zombie_pentagon', loadSteps, { _rex_bo1_in_menus: undefined });
+    expect(older.presses).toBe(0);
 
     // Explicit opt-out (?skip_intro=0) lets a returning player watch the film again.
     const rewatch = await runSolo('map=zombie_pentagon&skip_intro=0', loadSteps);

@@ -54,7 +54,7 @@ export default function Bo1Controls({ mouse }) {
             <div key={id}>
               <dt>{label}{pad !== label && <small>{pad}</small>}</dt>
               <dd>
-                <button type="button" aria-label={`${label}: ${key}`} aria-pressed={asking === id} onClick={() => ask(id)}>
+                <button type="button" aria-label={`${label}: ${key}`} aria-pressed={asking === id} onClick={() => ask(id)} onBlur={() => setAsking(null)}>
                   {asking === id ? 'Press a key' : key}
                 </button>
               </dd>

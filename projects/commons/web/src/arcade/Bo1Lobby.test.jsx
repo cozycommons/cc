@@ -793,6 +793,26 @@ describe('Bo1Lobby', () => {
     }
   });
 
+  it('keeps the last choice of each mode, and only opens a mode when its line is pressed', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/arcade/bo1/meta') ? META : { rooms: [] }) })));
+    renderAt('/arcade/bo1');
+    const line = (name) => screen.getByRole('tab', { name });
+    const map = (name) => screen.getByRole('radio', { name });
+    await screen.findByRole('button', { name: 'Play Zombies' });
+    await waitFor(() => expect(line('Multiplayer')).not.toHaveAttribute('data-disabled'));
+    fireEvent.click(map('Dead Ops Arcade'));
+    line('Zombies').focus();
+    fireEvent.keyDown(line('Zombies'), { key: 'ArrowDown' });
+    expect(screen.getByRole('button', { name: 'Play Zombies' })).toBeTruthy();
+    fireEvent.click(line('Multiplayer'));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Bots' }), { target: { value: '4' } });
+    fireEvent.click(line('Zombies'));
+    expect(map('Dead Ops Arcade').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(line('Multiplayer'));
+    expect((await screen.findByRole('combobox', { name: 'Bots' })).value).toBe('4');
+  });
+
   it('disables Play and explains when no maps are available for the chosen mode', async () => {
     signIn('u-host');
     const mpOnlyMeta = { ...META, maps: META.maps.filter((m) => m.mode === 'mp') };

@@ -554,7 +554,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
       markIntroSeen(storage, match.map);
       if (skipPresses > 0) bootMark('intro-skip', `${match.map} presses=${skipPresses}`);
       bootMark('in-game', match.map);
-    } else if (!entered && pressSkip && shouldSkip() && onTargetMap(startFrames)) {
+    } else if (!entered && pressSkip && game._rex_bo1_in_menus && shouldSkip() && onTargetMap(startFrames)) {
       if (skipTicks % SKIP_PRESS_STEPS === 0) {
         skipPresses += 1;
         await pressSkip();

@@ -64,7 +64,7 @@ WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
 
 ALLOWED_AREAS = frozenset({"game", "update", "content", "bin"})
 INDEX_MEMBER_PATH = "bo1-fridge-index.json"
-MAX_WARM_CHUNKS = 160
+MAX_WARM_CHUNKS = fridge_routes.MAX_WARM
 ZOMBIES_BOOT_CHUNKS: dict[str, tuple[int, ...] | None] = {
     "images_low.pak": None,
     "snd_dev.all.pak": None,
