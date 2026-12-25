@@ -244,7 +244,7 @@ describe('Arcade profile', () => {
     expect(screen.queryByRole('button', {name: /Pick an arcade name/i})).toBeNull();
     expect(screen.getByRole('navigation', {name: 'Arcade players'})).toBeTruthy();
     // Document title must not duplicate "Cozy Arcade" (#23)
-    expect(document.title).toBe('Bo · Cozy Arcade');
+    await vi.waitFor(() => expect(document.title).toBe('Bo · Cozy Arcade'));
   });
 
   it('clears previous account private state and cache on sign-out and account switch (#1)', async () => {

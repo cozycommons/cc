@@ -19,7 +19,7 @@ describe('Black Ops saved progress', () => {
 
   it('reports a won match, its best gun and the unlocks', () => {
     const before = load({ xp: 163400, points: 100, kills: 40, deaths: 30, wins: 2, losses: 5 });
-    const after = load({ xp: 182100, points: 1990, kills: 57, deaths: 38, wins: 3, losses: 5, matchStreak: 6, matchGun: 15, matchGunKills: 11 });
+    const after = load({ xp: 182100, points: 1990, kills: 57, deaths: 38, wins: 3, losses: 5, completed: 1, matchStreak: 6, mp5kKills: 11 });
     expect(matchReport(before, after)).toMatchObject({
       result: 'won', kills: 17, deaths: 8, xp: 18700, points: 1890, streak: 6, weapon: { label: 'MP5K', kills: 11 },
       before: { level: 22 }, after: { level: 23 }, unlocks: ['Uzi'],
@@ -30,7 +30,10 @@ describe('Black Ops saved progress', () => {
     const before = load({ wins: 2, losses: 5, ties: 1 });
     expect(matchReport(before, load({ wins: 2, losses: 6, ties: 1 })).result).toBe('lost');
     expect(matchReport(before, load({ wins: 2, losses: 5, ties: 2 })).result).toBe('tied');
-    const leftover = load({ wins: 2, losses: 5, ties: 1, matchStreak: 9, matchGun: 15, matchGunKills: 4 });
+    // The save from before the match can already hold the loss the game takes back after a win.
+    expect(matchReport(load({ losses: 6, completed: 8 }), load({ losses: 6, completed: 9 })).result).toBe('lost');
+    expect(matchReport(load({ losses: 5, completed: 8 }), load({ losses: 6, completed: 9 }), 'dm')).toMatchObject({ result: null, finished: true });
+    const leftover = load({ wins: 2, losses: 5, ties: 1, matchStreak: 9, mp5kKills: 4 });
     expect(matchReport(before, leftover)).toMatchObject({ result: null, streak: 0, weapon: null, unlocks: [] });
   });
 

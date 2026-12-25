@@ -92,7 +92,7 @@ BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
 BO1_WEB_ASSETS: dict[str, Path] = {
     name: BO1_WEB_DIR / name
     for name in (
-        "after.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
         "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
     )
 }

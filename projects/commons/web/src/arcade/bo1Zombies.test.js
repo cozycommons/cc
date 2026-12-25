@@ -322,9 +322,11 @@ describe('Black Ops Zombies results', () => {
       ['update', { kills: 6, extras: { points: 1000, players: 1, headshots: 2, downs: 1, revives: 0, round: 3 } }],
       ['end', { kills: 6, extras: { points: 1010, players: 1, headshots: 2, downs: 1, revives: 0, round: 3 } }],
     ]);
-    expect(last(panel)).toEqual({
-      title: 'Round 3', note: 'Your best round on this map.', saved: { match: {}, rank: { level: 2 } },
-      rows: [['Points earned', '1,010'], ['Kills', '6'], ['Headshots', '2'], ['Downs', '1']],
+    expect(last(panel)).toMatchObject({
+      title: 'Round 3', news: 'Game over', note: 'Your best round on this map.', saved: { match: {}, rank: { level: 2 } },
+      highlights: [
+        { label: 'Points', value: '1,010' }, { label: 'Kills', value: '6' }, { label: 'Headshots', value: '2' }, { label: 'Downs', value: '1' },
+      ],
     });
     expect(panel.seen).toContainEqual(['open', { waitingFor: '' }]);
     expect(score.showing()).toBe(true);
@@ -370,9 +372,15 @@ describe('Black Ops Zombies results', () => {
     see({ me: 1, time: 1000, round: 1, seats: [{ points: 500, kills: 1 }, nikolai] });
     see({ me: 1, time: 2000, round: 1, seats: [nikolai] });
     see({ me: 1, time: 3000, over: 1, totals: true, seats: [{ ...nikolai, revives: 1 }] });
-    expect(last(panel).rows).toEqual([
-      ['Points earned', '700'], ['Kills', '4'], ['Headshots', '0'], ['Downs', '0'], ['Revives', '1'], ['Dempsey', '1 kill · 500 points'],
-    ]);
+    expect(last(panel).board).toEqual({
+      columns: ['Player', 'Points', 'Kills', 'Headshots', 'Downs', 'Revives'],
+      teams: [{
+        name: '2 players', ours: true, players: [
+          { name: 'Nikolai', me: true, cells: ['700', '4', '0', '0', '1'] },
+          { name: 'Dempsey', me: false, cells: ['500', '1', '0', '0', '0'] },
+        ],
+      }],
+    });
     expect(panel.seen).toContainEqual(['open', { waitingFor: 'Waiting for the host' }]);
     expect(saves[0].sent.at(-1)[1].extras.players).toBe(2);
   });
@@ -514,7 +522,7 @@ describe('Black Ops Zombies results', () => {
     play({ time: 1000, round: 1, seats: [{ points: 500 }] });
     play({ time: 2000, over: 1, totals: true, seats: [{ points: 700, kills: 2 }] });
     await vi.waitFor(() => expect(shown().textContent).toContain('Saved to your profile'));
-    expect(shown().textContent).toMatch(/Round 1Points earned700Kills2Headshots0Downs0.*Level 3.*Your best on this map is round 9\./);
+    expect(shown().textContent).toMatch(/Round 1Game overPoints700Kills2Headshots0Downs0.*Level 3.*Your best on this map is round 9\./);
     expect(JSON.parse(request.mock.calls.at(-1)[1].body)).toMatchObject({ game: 'bo1', mode: 'zclassic', room: 'zm-abc123', kills: 2, extras: { round: 1, points: 700 } });
     button('Change map').click();
     expect(onLobby).toHaveBeenCalled();
@@ -524,7 +532,8 @@ describe('Black Ops Zombies results', () => {
     score.close();
     expect([shown().hidden, score.pressed()]).toEqual([true, false]);
     score.wait('Waiting for your friends', 'Keep this page open.');
-    expect(shown().textContent).not.toMatch(/Saving|Saved|Kills/);
+    expect(shown().querySelector('.cozy-after-box').textContent).not.toMatch(/Saving|Saved|Kills/);
+    expect(shown().querySelector('.cozy-after-board').hidden).toBe(true);
     vi.unstubAllGlobals();
   });
 });

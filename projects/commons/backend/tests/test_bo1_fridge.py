@@ -328,7 +328,7 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
 
     # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
     for asset in (
-        "after.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "progress.mjs",
         "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs",
     ):
         res = client.get(f"/arcade/bo1/web/{asset}")
