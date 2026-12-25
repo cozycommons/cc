@@ -42,6 +42,7 @@ SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held
 MAX_DEVICES = 10
 MAX_GAMES = 500
 G1R = "g1r"
+G1R_SLOTS = 5
 MAX_ROMS = 10
 ROM_LINK_SECONDS = 60
 MAX_STATES_PER_GAME = 20
@@ -124,8 +125,9 @@ class SaveVault:
 
     def games(self, user_id: str) -> list[dict]:
         """The player's cartridge games."""
-        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).neq("platform", G1R)
-                .order("file_name").limit(MAX_GAMES).execute().data)
+        rows = (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id)
+                .order("file_name").limit(MAX_GAMES + G1R_SLOTS).execute().data)
+        return [row for row in rows if row.get("platform") != G1R]
 
     def pokemon(self, user_id: str) -> list[dict]:
         """The slots of the Pokémon web game, which keeps saves in a format no emulator reads."""
