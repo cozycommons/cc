@@ -130,9 +130,17 @@ it('sends the newest numbers when saves overlap', async () => {
 it('answers every call when one request carried both saves', async () => {
   const request = server();
   const match = open(request).start({ mode: 'tdm', map: 'mp_nuked' });
-  const replies = await Promise.all([match.update({ kills: 1 }), match.end({ kills: 2 })]);
-  expect(request).toHaveBeenCalledTimes(1);
-  expect(replies.map((reply) => reply.match.kills)).toEqual([2, 2]);
+  const replies = await Promise.all([match.update({ kills: 1 }), match.update({ kills: 2 }), match.end({ kills: 3 })]);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(replies.map((reply) => reply.match.kills)).toEqual([1, 3, 3]);
+});
+
+it('sends a result before the turn is over, as a closing page has no later one', async () => {
+  const request = server();
+  const match = open(request).start({ mode: 'tdm', map: 'mp_nuked' });
+  await match.update({ kills: 1 });
+  match.end({ kills: 2 });
+  expect(sent(request).at(-1).body.kills).toBe(2);
 });
 
 it('saves nothing for a guest and works without storage', async () => {
