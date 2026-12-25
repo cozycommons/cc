@@ -13,7 +13,7 @@ vi.mock('../components/commonsIdentity.js', () => ({
   signInToCommons: vi.fn(), signOutOfCommons: vi.fn(),
 }));
 
-import ArcadeSaves, {formatBytes, inlineRelative, relativeWhen} from './ArcadeSaves.jsx';
+import ArcadeSaves, {inlineRelative, relativeWhen, saveDate} from './ArcadeSaves.jsx';
 
 // jsdom has no Blob.arrayBuffer.
 File.prototype.arrayBuffer ??= function read() {
@@ -94,7 +94,6 @@ describe('Your saves', () => {
     await screen.findByRole('heading', {name: 'Radical Red'});
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/package'))).toBe(true));
     expect(screen.queryByRole('button', {name: /^Play/})).toBeNull();
-    expect(screen.queryByText(/in the Game Boy & DS player/)).toBeNull();
   });
 
   it('opens the game in the browser with its save', async () => {
@@ -126,6 +125,7 @@ describe('Your saves', () => {
 
   it('takes a DS game up to 32 MB and says where a larger one can come from', async () => {
     open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Add a game'}));
     const large = new File(['x'], 'big.nds');
     Object.defineProperty(large, 'size', {value: 32 * 1024 * 1024 + 1});
     fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [large]}});
@@ -156,6 +156,7 @@ describe('Your saves', () => {
 
   it('names a patched game after its patch and never sends one that does not fit', async () => {
     open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Add a game'}));
     fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['hello'], 'clean.gba')]}});
     fireEvent.change(screen.getByLabelText(/^Patch/), {target: {files: [new File(['not a patch'], 'radical.ups')]}});
     fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
@@ -171,21 +172,23 @@ describe('Your saves', () => {
   it('removes a game file only after asking', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', {name: 'Show saves for Radical Red'}));
-    fireEvent.click(await screen.findByRole('button', {name: 'Remove the game file for Radical Red'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Upload, copy or remove'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Remove the game file for Radical Red'}));
     expect(sent).toEqual([]);
     fireEvent.click(screen.getByRole('button', {name: 'Remove game file'}));
     await waitFor(() => expect(sent).toEqual([['DELETE', '/games/7/rom', undefined]]));
   });
 
-  it('shows every save with size and confirms before switching or ignoring a save', async () => {
+  it('shows every save, keeps extras behind More, and confirms before switching or ignoring a save', async () => {
     open();
-    expect(await screen.findByText(/2 h 5 min on your devices/)).toBeTruthy();
-    expect(screen.getByText('1 on hold')).toBeTruthy();
+    expect(await screen.findByText('1 on hold')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Show saves for Radical Red'}));
     const rows = () => screen.getAllByText('Trainer Red, 12 h 34 min played').map(text => within(text.closest('li')));
     await screen.findAllByText('Trainer Red, 12 h 34 min played');
     expect(rows()[0].getByText('On hold')).toBeTruthy();
-    expect(rows()[0].getByText('128 KB')).toBeTruthy();
+    expect(rows()[0].queryByRole('button', {name: /^Download/})).toBeNull();
+    fireEvent.click(rows()[0].getByRole('button', {name: /^More options/}));
+    expect(rows()[0].getByRole('button', {name: /^Download/})).toBeTruthy();
     expect(rows()[0].getByRole('button', {name: /^Ignore/})).toBeTruthy();
     expect(rows()[1].getByText('Current')).toBeTruthy();
     expect(rows()[1].queryByRole('button', {name: /^Use/})).toBeNull();
@@ -210,39 +213,7 @@ describe('Your saves', () => {
     await waitFor(() => expect(screen.queryByText('1 on hold')).toBeNull());
   });
 
-  it('auto-resets the On hold filter back to All after ignoring the last held save', async () => {
-    vault = {
-      ...vault,
-      games: [
-        vault.games[0],
-        {id: 8, name: 'HeartGold', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: '2026-12-20T18:00:00Z', play_ms: 0, held: 0},
-      ],
-    };
-    open();
-    await screen.findByRole('heading', {name: 'Radical Red'});
-    const pills = () => within(screen.getByRole('group', {name: 'Filter saves by platform'}));
-    fireEvent.click(pills().getByRole('button', {name: 'On hold'}));
-    expect(pills().getByRole('button', {name: 'On hold'})).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.queryByRole('heading', {name: 'HeartGold'})).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', {name: 'Show saves for Radical Red'}));
-    const heldRow = () => within(screen.getAllByText('Trainer Red, 12 h 34 min played')[0].closest('li'));
-    await screen.findAllByText('Trainer Red, 12 h 34 min played');
-    fireEvent.click(heldRow().getByRole('button', {name: /^Ignore/}));
-    fireEvent.click(heldRow().getByRole('button', {name: /^Confirm ignoring/}));
-
-    await waitFor(() => expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy());
-    expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
-    expect(screen.queryByText('No saved games match your filter.')).toBeNull();
-    expect(pills().getByRole('button', {name: 'All'})).toHaveAttribute('aria-pressed', 'true');
-    expect(pills().queryByRole('button', {name: 'On hold'})).toBeNull();
-  });
-
-  it('filters saved games by search text and platform, and formats bytes and relative times', async () => {
-    expect(formatBytes(512)).toBe('512 B');
-    expect(formatBytes(131072)).toBe('128 KB');
-    expect(formatBytes(1048500)).toBe('1 MB');
-    expect(formatBytes(1572864)).toBe('1.5 MB');
+  it('says when a save was made', () => {
     const now = new Date(2026, 11, 25, 9, 0, 0).getTime();
     expect(relativeWhen(new Date(2026, 11, 25, 8, 59, 30).toISOString(), now)).toBe('Just now');
     expect(relativeWhen(new Date(2026, 11, 25, 6, 0, 0).toISOString(), now)).toBe('3 hours ago');
@@ -259,31 +230,30 @@ describe('Your saves', () => {
     expect(relativeWhen(new Date(2026, 11, 27, 12, 0, 0).toISOString(), now)).not.toBe('Just now');
     expect(relativeWhen('not-a-date', now)).toBe('');
 
-    vault = {
-      ...vault,
-      games: [
-        vault.games[0],
-        {id: 8, name: 'HeartGold', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: '2026-12-20T18:00:00Z', play_ms: 0, held: 0},
-      ],
-    };
-    open();
-    await screen.findByRole('heading', {name: 'Radical Red'});
-    expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy();
+    expect(saveDate(new Date(2026, 11, 25, 8, 0, 0).toISOString(), now)).toMatch(/^Today, 8:00/);
+    expect(saveDate(new Date(2026, 11, 24, 22, 0, 0).toISOString(), now)).toMatch(/^Yesterday, /);
+    expect(saveDate(new Date(2025, 11, 20, 12, 0, 0).toISOString(), now)).toMatch(/2025/);
+    expect(saveDate('not-a-date', now)).toBe('');
+  });
 
-    const search = screen.getByRole('searchbox', {name: 'Filter saved games'});
-    fireEvent.change(search, {target: {value: 'heart'}});
+  it('offers a search only once the list is long', async () => {
+    const more = ['HeartGold', 'Two', 'Three', 'Four', 'Five', 'Six'].map((name, index) => ({...vault.games[0], id: 8 + index, name, platform: 'Nintendo DS', held: 0}));
+    vault = {...vault, games: [vault.games[0], ...more.slice(0, 5)]};
+    const {unmount} = open();
+    await screen.findByRole('heading', {name: 'HeartGold'});
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    unmount();
+
+    vault = {...vault, games: [vault.games[0], ...more]};
+    open();
+    const search = await screen.findByRole('searchbox', {name: 'Filter saved games'});
+    fireEvent.change(search, {target: {value: 'heart nintendo'}});
     expect(screen.queryByRole('heading', {name: 'Radical Red'})).toBeNull();
     expect(screen.getByRole('heading', {name: 'HeartGold'})).toBeTruthy();
-
     fireEvent.change(search, {target: {value: 'missing'}});
-    expect(screen.getByText('No saved games match your filter.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', {name: 'Clear filter'}));
+    expect(screen.getByText('No games match.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Show all games'}));
     expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
-
-    const platforms = within(screen.getByRole('group', {name: 'Filter saves by platform'}));
-    fireEvent.click(platforms.getByRole('button', {name: 'On hold'}));
-    expect(screen.getByRole('heading', {name: 'Radical Red'})).toBeTruthy();
-    expect(screen.queryByRole('heading', {name: 'HeartGold'})).toBeNull();
   });
 
   it('reaches saves older than the first page', async () => {
@@ -311,6 +281,7 @@ describe('Your saves', () => {
   it('shows a new password once and removes a device after asking', async () => {
     open();
     fireEvent.change(await screen.findByLabelText('Device name'), {target: {value: ' iPhone '}});
+    fireEvent.click(screen.getByRole('button', {name: 'Connect a phone or tablet'}));
     const addDeviceBtn = screen.getByRole('button', {name: 'Add device'});
     expect(addDeviceBtn.getAttribute('data-agent-confirm')).toBeTruthy();
     fireEvent.click(addDeviceBtn);
@@ -335,6 +306,7 @@ describe('Your saves', () => {
         saved_at: '2026-12-23T18:00:00+00:00', play_ms: 0, held: 0},
     ]};
     open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Add a game'}));
     fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['GBA'], 'Patch Quest v4.2.gba')]}});
     fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
     expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
@@ -357,7 +329,8 @@ describe('Your saves', () => {
     await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
 
     fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
-    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Upload, copy or remove'}));
+    fireEvent.click(screen.getByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
     expect(screen.getByText(/Patch Quest v4.1's current save stays in its history/)).toBeTruthy();
   });
 

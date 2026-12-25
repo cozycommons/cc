@@ -1,8 +1,9 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Moon, Search, Sun, X} from 'lucide-react';
+import {ChevronDown, Moon, Search, Sun, X} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
+import {Collapsible, CollapsiblePanel, CollapsibleTrigger} from '@/components/ui/collapsible';
 import {Field, FieldLabel} from '@/components/ui/field';
 import {Input} from '@/components/ui/input';
 import {registerPageAgent} from '@/components/ui/agent';
@@ -24,6 +25,7 @@ import './arcade-profile.css';
 import './arcade-saves.css';
 
 const PLAYER = 'handheld';
+const SEARCH_FROM = 6;
 const DS = 'Nintendo DS';
 const MAX_SAVE_BYTES = 1024 * 1024;
 const MAX_DS_SAVE_BYTES = 8 * 1024 * 1024 + 1024;
@@ -36,17 +38,6 @@ const exact = iso => {
   if (!Number.isFinite(stamp)) return '';
   return new Date(stamp).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 };
-
-export function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) return '';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  const kb = bytes / 1024;
-  if (Math.round(kb) < 1024) {
-    return `${(kb < 10 ? kb.toFixed(1) : Math.round(kb).toString()).replace(/\.0$/, '')} KB`;
-  }
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1).replace(/\.0$/, '')} MB`;
-}
 
 function localDayStart(timestamp) {
   const date = new Date(timestamp);
@@ -92,6 +83,18 @@ export function inlineRelative(iso, now = Date.now()) {
   if (!label) return '';
   if (label === 'Just now' || label === 'Yesterday') return label.toLowerCase();
   return label;
+}
+
+export function saveDate(iso, now = Date.now()) {
+  const stamp = Date.parse(iso);
+  if (!Number.isFinite(stamp)) return '';
+  const date = new Date(stamp);
+  const time = date.toLocaleTimeString(undefined, {timeStyle: 'short'});
+  const days = Math.round((localDayStart(now) - localDayStart(stamp)) / 86_400_000);
+  if (days === 0) return `Today, ${time}`;
+  if (days === 1) return `Yesterday, ${time}`;
+  const year = date.getFullYear() !== new Date(now).getFullYear() ? 'numeric' : undefined;
+  return `${date.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year})}, ${time}`;
 }
 
 function played(milliseconds) {
@@ -160,8 +163,16 @@ function about(save) {
     {web: 'Uploaded here', play: 'Played in the browser'}[save.source]].filter(Boolean).join(', ') || 'Synced from device';
 }
 
+function More({label, defaultOpen, children}) {
+  return <Collapsible className="saves-more" defaultOpen={defaultOpen}>
+    <CollapsibleTrigger className="saves-more-trigger">{label}<ChevronDown size={16} aria-hidden="true" /></CollapsibleTrigger>
+    <CollapsiblePanel className="saves-more-panel" keepMounted>{children}</CollapsiblePanel>
+  </Collapsible>;
+}
+
 function SaveRow({game, save, request, onChange, disabled, runMutation}) {
   const [confirming, setConfirming] = useState(null);
+  const [more, setMore] = useState(false);
   const {busy, error, run} = useAction();
   const useTriggerRef = useRef(null);
   const dismissTriggerRef = useRef(null);
@@ -202,20 +213,16 @@ function SaveRow({game, save, request, onChange, disabled, runMutation}) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   });
   const time = exact(save.created_at);
-  const relative = relativeWhen(save.created_at);
-  const sizeLabel = formatBytes(save.bytes);
   return <li data-held={save.held || undefined}>
     <span className="saves-when">
-      <time dateTime={save.created_at} title={time || undefined}>{relative || time}</time>
-      {time && relative && <span className="saves-exact">{time}</span>}
+      <time dateTime={save.created_at} title={time || undefined}>{saveDate(save.created_at)}</time>
       {save.current && <Badge className="saves-badge-current">Current</Badge>}
       {save.held && <Badge>On hold</Badge>}
     </span>
     <span className="saves-about">{about(save)}</span>
-    {sizeLabel && <span className="saves-size">{sizeLabel}</span>}
     {activeConfirm ? (
       <span className="saves-confirm">
-        <span>{activeConfirm === 'use' ? 'Use this save instead? Your current save stays in the list.' : 'Ignore this held save?'}</span>
+        <span>{activeConfirm === 'use' ? 'Switch to this save? The current one stays in the list.' : 'Ignore this held save?'}</span>
         <Button
           size="sm"
           variant="outline"
@@ -225,7 +232,7 @@ function SaveRow({game, save, request, onChange, disabled, runMutation}) {
           aria-label={activeConfirm === 'use' ? `Confirm using the save from ${time}` : `Confirm ignoring the save from ${time}`}
           onClick={() => post(activeConfirm)}
         >
-          {activeConfirm === 'use' ? 'Switch to this save' : 'Ignore save'}
+          {activeConfirm === 'use' ? 'Switch' : 'Ignore'}
         </Button>
         <Button ref={cancelRef} size="sm" variant="outline" disabled={locked} onClick={() => {
           restoreTrigger.current = activeConfirm;
@@ -236,8 +243,11 @@ function SaveRow({game, save, request, onChange, disabled, runMutation}) {
       <span className="saves-actions">
         {!save.current && <Button ref={useTriggerRef} size="sm" variant="outline" disabled={locked} aria-label={`Use the save from ${time}`} onClick={() => setConfirming('use')}>Use this save</Button>}
         {save.held && <Button ref={dismissTriggerRef} size="sm" variant="outline" disabled={locked} aria-label={`Ignore the save from ${time}`} onClick={() => setConfirming('dismiss')}>Ignore</Button>}
-        <Button size="sm" variant="outline" disabled={locked} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
-        <SaveBoxes {...{game, save, request, time}} />
+        {more && <>
+          <Button size="sm" variant="outline" disabled={locked} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
+          <SaveBoxes {...{game, save, request, time}} />
+        </>}
+        <Button size="sm" variant="outline" aria-expanded={more} aria-label={`${more ? 'Fewer' : 'More'} options for the save from ${time}`} onClick={() => setMore(!more)}>{more ? 'Less' : 'More'}</Button>
       </span>
     )}
     {error && <p role="alert">{error}</p>}
@@ -276,23 +286,25 @@ function History({game, games, canPlay, request, reload}) {
       if (file.size > (game.platform === DS ? MAX_DS_SAVE_BYTES : MAX_SAVE_BYTES)) throw new Error('That file is too large to be a game save.');
       const {current} = await (await request(`/games/${game.id}/saves`, {method: 'POST', body: file})).json();
       await changed();
-      setNotice(current ? 'Uploaded. Your devices load it next.' : 'That save is in your history, but it is not newer than your current one. Choose Use this save to switch to it.');
+      setNotice(current ? 'Uploaded. Your devices load it next.' : 'Uploaded, but it is older than your current save. Choose Use this save to switch to it.');
     });
   };
   return <div className="saves-history">
-    {game.held > 0 && <p className="saves-notice">A save on hold is empty, or was not played on from your current one. Your devices keep loading the current save until you choose. If your vault fills up, saves that are not current can be dropped, also ones on hold.</p>}
+    {game.held > 0 && <p className="saves-notice">A save on hold did not continue from your current one. Use it or ignore it. It can be dropped if your vault fills up.</p>}
     {saves?.length > 0 && <ol>{saves.map(save => <SaveRow key={save.id} {...{game, save, request, runMutation}} disabled={locked} onChange={changed} />)}</ol>}
     {more && <Button size="sm" variant="outline" disabled={locked} onClick={older}>Show older saves</Button>}
     {saves?.length === 0 && <p>No saves yet. {canPlay ? 'Play it here, push' : 'Push'} from Manic EMU, or upload a .sav file.</p>}
     {!saves && !error && <p role="status">Loading saves…</p>}
     {error && <p role="alert">{error}</p>}
-    <Field className="saves-upload">
-      <FieldLabel>Upload a .sav file</FieldLabel>
-      <Input type="file" disabled={locked} onChange={upload} />
-    </Field>
-    <SaveCarryOver {...{game, games, request}} onCopied={changed} />
     <p role="status" aria-live="polite">{notice}</p>
-    {game.uploaded && <RemoveGame {...{game, request, reload}} />}
+    <More label="Upload, copy or remove" defaultOpen={!game.saved_at}>
+      <Field className="saves-upload">
+        <FieldLabel>Upload a .sav file</FieldLabel>
+        <Input type="file" disabled={locked} onChange={upload} />
+      </Field>
+      <SaveCarryOver {...{game, games, request}} onCopied={changed} />
+      {game.uploaded && <RemoveGame {...{game, request, reload}} />}
+    </More>
   </div>;
 }
 
@@ -349,21 +361,21 @@ function AddGame({count, canPlay, games, request, reload}) {
     });
   };
   const addedGame = addedId ? games.find(item => item.id === addedId) : null;
-  return <section aria-labelledby="saves-add">
-    <h2 id="saves-add">Add a game</h2>
-    <p>Choose a game you dumped from your own cartridge. If it needs a patch, add that too and it is applied on this device. Only you can download it.</p>
-    <p>Games added here can be up to 32 MB. {LARGER}{canPlay && ' You can also open one from this device in the Game Boy & DS player, and it stays on this device.'}</p>
+  return <section aria-label="Add a game">
+    <More label="Add a game" defaultOpen={games.length === 0}>
+    <p>Use a game you dumped from your own cartridge, up to 32 MB. Only you can download it.</p>
     {count >= MAX_GAMES ? <p>You have {MAX_GAMES} games here, which is the most. Remove a game file to add another.</p> : <form key={round} onSubmit={add}>
       <Field>
-        <FieldLabel>Game file (.gba, .gbc, .gb or .nds)</FieldLabel>
+        <FieldLabel>Game file</FieldLabel>
         <Input type="file" disabled={busy} onChange={choose('game')} />
       </Field>
       <Field>
-        <FieldLabel>Patch, if it needs one (.ups, .bps or .ips)</FieldLabel>
+        <FieldLabel>Patch (optional)</FieldLabel>
         <Input type="file" disabled={busy} onChange={choose('patch')} />
       </Field>
       <Button type="submit" variant="outline" disabled={busy || !files.game}>{busy ? 'Adding…' : 'Add game'}</Button>
     </form>}
+    </More>
     {progress !== null && <label className="saves-progress">Uploading. Keep this page open.<progress max={1} value={progress} /></label>}
     <p role="status" aria-live="polite">{notice}</p>
     {addedGame && !addedGame.saved_at && <SaveCarryOver key={addedGame.id} game={addedGame} games={games} request={request} defaultOpen
@@ -383,7 +395,6 @@ function Game({game, games, play, request, reload}) {
       <div className="saves-meta-row">
         {game.platform && <span>{game.platform}</span>}
         <span title={game.saved_at ? exact(game.saved_at) || undefined : undefined}>{savedLabel}</span>
-        {game.play_ms >= 60000 && <span className="saves-tabular">{played(game.play_ms)} on your devices</span>}
         {!game.available && <span>Game file removed</span>}
       </div>
     </div>
@@ -421,7 +432,7 @@ function Device({device, request, reload}) {
   const remove = () => run(async () => {await request(`/devices/${device.id}`, {method: 'DELETE'}); await reload();});
   const lastUsed = device.last_used_at ? inlineRelative(device.last_used_at) : '';
   return <li>
-    <span><b>{device.label}</b> Added {exact(device.created_at)}. {lastUsed ? `Last used ${lastUsed}` : 'Not used yet'}</span>
+    <span title={`Added ${exact(device.created_at)}`}><b>{device.label}</b> {lastUsed ? `Last used ${lastUsed}` : 'Not used yet'}</span>
     {asking ? <span className="saves-confirm">
       <span>Stop {device.label} from syncing?</span>
       <Button size="sm" variant="outline" className="saves-danger" data-agent-confirm={`Remove ${device.label} from syncing`} disabled={busy} onClick={remove}>Remove {device.label}</Button>
@@ -443,66 +454,42 @@ function Devices({devices, request, reload}) {
       await reload();
     });
   };
-  return <section aria-labelledby="saves-devices">
-    <h2 id="saves-devices">Phones and tablets</h2>
+  return <section aria-label="Phones and tablets">
+    {devices.length > 0 && <h2>Phones and tablets</h2>}
     {devices.length > 0 && <ul className="saves-devices">{devices.map(device => <Device key={device.id} {...{device, request, reload}} />)}</ul>}
     {added ? <div className="saves-added">
-      <p><b>Connect {added.label}.</b> In Manic EMU, add a RomM server and copy these in. The password is shown only once.</p>
+      <p><b>Connect {added.label}.</b> In Manic EMU, add a RomM server with these details. The password is shown only once.</p>
       <dl>
         <CopyRow label="Server" value={`${getUrl().replace(/\/+$/, '')}/arcade/vault/romm`} />
         <CopyRow label="Username" value="cozy" />
         <CopyRow label="Password" value={added.token} secret />
       </dl>
-      <p>Download your game from that server, and only that copy will sync. To sync, hold the server in Manic EMU and choose Push Changes to RomM or Pull Data from RomM. Manic EMU needs its Premium upgrade to use a RomM server.</p>
+      <p>Download your game from that server; only that copy syncs. To sync, hold the server and choose Push Changes to RomM or Pull Data from RomM. This needs Manic EMU Premium.</p>
       <Button size="sm" variant="outline" onClick={() => setAdded(null)}>Done</Button>
-    </div> : <form onSubmit={add}>
+    </div> : <More label="Connect a phone or tablet"><form onSubmit={add}>
       <Field>
         <FieldLabel>Device name</FieldLabel>
         <Input value={label} maxLength={40} required placeholder="iPhone" autoComplete="off" onChange={event => setLabel(event.target.value)} />
       </Field>
       <Button type="submit" variant="outline" data-agent-confirm="Create a new device sync password" disabled={busy || !label.trim()}>Add device</Button>
-    </form>}
+    </form></More>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
 
 function Saves({vault, play, request, reload}) {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState('all');
   const searchRef = useRef(null);
 
-  const platforms = useMemo(
-    () => [...new Set(vault.games.map(game => game.platform).filter(Boolean))],
-    [vault.games],
-  );
-  const hasHeld = useMemo(() => vault.games.some(game => game.held > 0), [vault.games]);
-  const showPills = platforms.length > 1 || hasHeld;
-  const activeFilter = !showPills || filter === 'all'
-    ? 'all'
-    : (filter === 'held' && hasHeld) || platforms.includes(filter)
-      ? filter
-      : 'all';
-
-  useEffect(() => {
-    if (activeFilter !== filter) setFilter('all');
-  }, [activeFilter, filter]);
-
-  const filteredGames = useMemo(() => {
-    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return vault.games.filter(game => {
-      if (activeFilter === 'held' && !(game.held > 0)) return false;
-      if (activeFilter !== 'all' && activeFilter !== 'held' && game.platform !== activeFilter) return false;
-      if (!terms.length) return true;
-      const haystack = `${game.name} ${game.platform || ''}`.toLowerCase();
-      return terms.every(term => haystack.includes(term));
-    });
-  }, [vault.games, query, activeFilter]);
+  const showSearch = vault.games.length > SEARCH_FROM;
+  const terms = showSearch ? query.trim().toLowerCase().split(/\s+/).filter(Boolean) : [];
+  const shown = vault.games.filter(game => terms.every(term => `${game.name} ${game.platform || ''}`.toLowerCase().includes(term)));
 
   return <>
     <section aria-labelledby="saves-games">
       <h2 id="saves-games">Your saves</h2>
       {!vault.fridge && <p role="alert">Cozy Fridge is not answering, so new games may be missing. Your saves are still here.</p>}
-      {vault.games.length > 0 && <div className="saves-toolbar">
+      {showSearch && <div className="saves-toolbar">
         <div className="saves-search-wrap">
           <Search size={15} className="saves-search-icon" aria-hidden="true" />
           <Input
@@ -532,26 +519,19 @@ function Saves({vault, play, request, reload}) {
             </Button>
           )}
         </div>
-        {showPills && <div className="saves-filter-pills" role="group" aria-label="Filter saves by platform">
-          <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === 'all'} onClick={() => setFilter('all')}>All</Button>
-          {platforms.map(platform => (
-            <Button key={platform} type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === platform} onClick={() => setFilter(platform)}>{platform}</Button>
-          ))}
-          {hasHeld && <Button type="button" size="sm" variant="outline" className="saves-pill" aria-pressed={activeFilter === 'held'} onClick={() => setFilter('held')}>On hold</Button>}
-        </div>}
       </div>}
       {vault.games.length > 0 ? (
-        filteredGames.length > 0 ? (
-          <ul className="saves-games">{filteredGames.map(game => <Game key={game.id} {...{game, play, request, reload}} games={vault.games} />)}</ul>
+        shown.length > 0 ? (
+          <ul className="saves-games">{shown.map(game => <Game key={game.id} {...{game, play, request, reload}} games={vault.games} />)}</ul>
         ) : (
           <div className="saves-empty">
-            <p role="status">No saved games match your filter.</p>
-            <Button type="button" size="sm" variant="outline" onClick={() => {setQuery(''); setFilter('all');}}>Clear filter</Button>
+            <p role="status">No games match.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => setQuery('')}>Show all games</Button>
           </div>
         )
       ) : (
         <div className="saves-empty">
-          <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
+          <p>No games yet. Add one below, or put it in a Cozy Fridge library named roms.</p>
         </div>
       )}
     </section>

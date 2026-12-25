@@ -73,7 +73,7 @@ it('points shell players to in-game handling without removing the other drawer c
  };
  renderArcade('/arcade/sprint');
  fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
- expect(await screen.findByText(/set in the game’s own Settings, from its pause menu/)).toBeInTheDocument();
+ expect(await screen.findByText(/Set DAS, ARR and frame rate in the game’s pause menu/)).toBeInTheDocument();
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
@@ -686,7 +686,6 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  const shelf = within(await screen.findByRole('region', {name: 'Play now'}));
  expect(shelf.getAllByRole('link', {name: /^(?!About )/}).map(link => link.getAttribute('href'))).toEqual(
   ['rstris', 'armor-mayhem', 'boxhead-2play', 'strike-force-heroes-2'].map(id => '/arcade?game=' + id));
- expect(shelf.getByText('Puzzle · 4 modes')).toBeVisible();
  expect(shelf.getByText('2 player co-op')).toBeVisible();
  expect(screen.queryByRole('button', {name: /Play/})).toBeNull();
  fireEvent.click(shelf.getByRole('link', {name: 'Tetris Friends'}));

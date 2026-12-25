@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {render, screen, fireEvent, cleanup, act, within} from '@testing-library/react';
+import {render, screen, fireEvent, cleanup, act} from '@testing-library/react';
 import {afterEach, it, expect, vi} from 'vitest';
 import Controls, {keyLabel, buttonLabel} from './Controls';
 
@@ -94,23 +94,16 @@ it('offers Boxhead solo WASD and classic 2P presets when editing Boxhead control
   expect(latest.keys).toEqual({});
 });
 
-it('distinguishes game defaults from extra keys, shows controller status, and confirms before clearing custom bindings', () => {
-  const pad = {index: 0, connected: true, buttons: Array.from({length: 17}, () => ({pressed: false})), axes: [0, 0]};
-  vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
+it('distinguishes game defaults from extra keys and confirms before clearing custom bindings', () => {
   render(<Harness initial={{keys: {left: 'KeyJ'}, pad: {right: 15}}}/>);
 
-  const legend = within(screen.getByLabelText('Keyboard and gamepad legend'));
-  expect(legend.getByText('Game default')).toBeVisible();
-  expect(legend.getByText('Extra key')).toBeVisible();
-  expect(legend.getByText('Controller connected')).toBeVisible();
   expect(document.querySelector('[data-code="ArrowLeft"]')).toHaveAttribute('data-bound', 'game');
   expect(document.querySelector('[data-code="KeyJ"]')).toHaveAttribute('data-bound', 'extra');
-  expect(screen.queryByLabelText('Gamepad summary')).toBeNull();
 
   // First click opens inline confirmation; data-agent-confirm sits only on the confirm button
-  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear my keys'}));
   expect(latest).toEqual({keys: {left: 'KeyJ'}, pad: {right: 15}});
-  const confirmBtn = screen.getByRole('button', {name: 'Clear bindings'});
+  const confirmBtn = screen.getByRole('button', {name: 'Clear all'});
   const cancelBtn = screen.getByRole('button', {name: 'Cancel'});
   expect(confirmBtn.getAttribute('data-agent-confirm')).toBeTruthy();
   expect(cancelBtn.closest('[data-agent-confirm]')).toBeNull();
@@ -125,19 +118,19 @@ it('distinguishes game defaults from extra keys, shows controller status, and co
     window.removeEventListener('keydown', drawerEsc);
   }
   expect(drawerEsc).not.toHaveBeenCalled();
-  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
-  expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  expect(screen.queryByRole('button', {name: 'Clear all'})).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', {name: 'Clear my keys'}));
 
   // #12: Stale confirmingClear does not self-reopen after choosing Game defaults and rebinding
-  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear my keys'}));
   fireEvent.click(screen.getByRole('button', {name: 'Game defaults'}));
-  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Clear all'})).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'WASD'}));
-  expect(screen.queryByRole('button', {name: 'Clear bindings'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Clear all'})).toBeNull();
 
   // Confirming clears all extra bindings
-  fireEvent.click(screen.getByRole('button', {name: 'Clear extra keys and buttons'}));
-  fireEvent.click(screen.getByRole('button', {name: 'Clear bindings'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear my keys'}));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear all'}));
   expect(latest).toEqual({keys: {}, pad: {}});
-  expect(screen.queryByRole('button', {name: 'Clear extra keys and buttons'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Clear my keys'})).toBeNull();
 });

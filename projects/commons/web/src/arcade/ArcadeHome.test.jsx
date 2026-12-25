@@ -231,16 +231,13 @@ describe('Arcade home', () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it('marks the latest game in Continue playing, avoids duplicate registerPageAgent, guards / in overlays, and handles grid keys cleanly', () => {
+  it('avoids duplicate registerPageAgent, guards / in overlays, and handles grid keys cleanly', () => {
     registerPageAgentSpy.mockClear();
     rememberGame('armor-mayhem');
     rememberGame('halo-ce');
     open();
     // #4: Arcade.jsx owns registerPageAgent(); ArcadeHome must not call it again.
     expect(registerPageAgentSpy).not.toHaveBeenCalled();
-
-    const continueRegion = within(screen.getByRole('region', {name: 'Continue playing'}));
-    expect(continueRegion.getByText('Last played')).toBeTruthy();
 
     // #8: "/" must not steal focus when a drawer, dialog, or menu is open.
     const search = screen.getByRole('searchbox', {name: 'Search games'});

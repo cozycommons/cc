@@ -103,7 +103,7 @@ function CardLink({card, className, children, label, opening, onLaunchExternal})
   return <Link className={className} aria-label={label} to={card.to} state={card.autoplay ? {play: true} : undefined}>{children}</Link>;
 }
 
-function ContinueCard({card, at, rank, latest, ...launch}) {
+function ContinueCard({card, at, rank, ...launch}) {
   return <li className="home-continue-card">
     <GameCover game={card.game} priority />
     <div>
@@ -112,21 +112,18 @@ function ContinueCard({card, at, rank, latest, ...launch}) {
         <span>Level {rank.level}{rank.left > 0 && ` · ${rank.left.toLocaleString('en-US')} XP to ${rank.level + 1}`}</span>
         <progress aria-label="Progress to the next level" max={1} value={rank.fraction} />
       </>}
-      <span className="home-continue-meta">
-        <span>{playedWhen(at)}</span>
-        {latest && <span className="home-last-played">Last played</span>}
-      </span>
+      <span>{playedWhen(at)}</span>
     </div>
     <CardLink card={card.resume ? {...card, to: card.resume} : card} className="home-play" label={`Continue ${card.title}`} {...launch}>Continue</CardLink>
   </li>;
 }
 
-export function HomeCard({card, priority, ...launch}) {
+export function HomeCard({card, priority, brief, ...launch}) {
   return <li className="home-card">
     <GameCover game={card.game} priority={priority} />
     <strong><CardLink card={card} className="home-card-link" {...launch}>{card.title}</CardLink></strong>
     <span className="portal-tag">{card.tag}</span>
-    <span className="home-card-line">{card.line}</span>
+    {!brief && <span className="home-card-line">{card.line}</span>}
     <span className="home-card-foot">
       <span aria-hidden="true">{launch.opening === card.id ? 'Opening…' : card.action}</span>
       {card.about && <Link to={card.about} aria-label={`About ${card.title}`}>Details</Link>}
@@ -228,7 +225,7 @@ export default function ArcadeHome({
       {resume.length > 0 && browsing && <section aria-labelledby="home-continue">
         <h2 id="home-continue">Continue playing</h2>
         <ul className="home-continue">
-          {resume.map((entry, index) => <ContinueCard key={entry.id} card={entry.card} at={entry.at} latest={index === 0} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
+          {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
         </ul>
       </section>}
       <LiveRooms rooms={rooms} coopRooms={coopRooms} games={games} />
@@ -245,7 +242,7 @@ export default function ArcadeHome({
             onChange={event => setText(event.target.value)}
             onKeyDown={onSearchKeyDown}
           />
-          {text ? (
+          {text && (
             <button
               type="button"
               className="home-search-clear"
@@ -254,8 +251,6 @@ export default function ArcadeHome({
             >
               <X size={15} aria-hidden="true" />
             </button>
-          ) : (
-            <kbd className="home-search-kbd" aria-hidden="true">/</kbd>
           )}
         </div>
         <SegmentedControl className="home-filters" aria-label="Show" value={filter} onValueChange={next => {if (next) show(next);}}>
@@ -265,9 +260,9 @@ export default function ArcadeHome({
       </div>
       {shown.map((shelf, index) => <section key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
         <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>
-        <p className="home-note">{shelf.note}{shelf.id === 'pc' && <> <Link to="/arcade/launcher">Set up Cozy Launcher</Link></>}</p>
+        {shelf.note && <p className="home-note">{shelf.note}{shelf.id === 'pc' && <> <Link to="/arcade/launcher">Set up Cozy Launcher</Link></>}</p>}
         <ul className="home-grid" data-cols={4} onKeyDown={onGridKeyDown}>
-          {shelf.cards.map((card, place) => <HomeCard key={card.id} card={card} priority={index === 0 && place < 4} {...launch} />)}
+          {shelf.cards.map((card, place) => <HomeCard key={card.id} brief card={card} priority={index === 0 && place < 4} {...launch} />)}
         </ul>
       </section>)}
       {shown.length === 0 && <p role="status">No games match “{text.trim()}”.</p>}

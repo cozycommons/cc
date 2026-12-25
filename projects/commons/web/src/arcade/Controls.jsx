@@ -1,5 +1,4 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Gamepad2, RotateCcw} from 'lucide-react';
 
 // Extra inputs only: the game's own keys always keep working.
 export const PRESETS = {
@@ -74,20 +73,11 @@ function presetOf(keys, presets) {
   return Object.keys(presets).find(name => same(presets[name].keys, keys)) ?? 'custom';
 }
 
-function connectedGamepadCount() {
-  try {
-    return [...(navigator.getGamepads?.() ?? [])].filter(pad => pad && pad.connected !== false).length;
-  } catch {
-    return 0;
-  }
-}
-
 /** Click-to-bind table for one game's extra keys and gamepad buttons. */
 export default function Controls({game, actions, binding, onChange}) {
   const presets = presetsFor(game);
   const [listening, setListening] = useState(null); // {action, kind: 'keys' | 'pad'}
   const [note, setNote] = useState('');
-  const [padCount, setPadCount] = useState(connectedGamepadCount);
   const [confirmingClear, setConfirmingClear] = useState(false);
   const latest = useRef(binding);
   latest.current = binding;
@@ -125,17 +115,6 @@ export default function Controls({game, actions, binding, onChange}) {
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [showClearConfirm]);
-
-  useEffect(() => {
-    const syncPads = () => setPadCount(connectedGamepadCount());
-    syncPads();
-    window.addEventListener('gamepadconnected', syncPads);
-    window.addEventListener('gamepaddisconnected', syncPads);
-    return () => {
-      window.removeEventListener('gamepadconnected', syncPads);
-      window.removeEventListener('gamepaddisconnected', syncPads);
-    };
-  }, []);
 
   function bind(kind, action, value) {
     setConfirmingClear(false);
@@ -209,17 +188,6 @@ export default function Controls({game, actions, binding, onChange}) {
         onChange({...binding, keys: Object.fromEntries(Object.entries(value.keys).filter(([, code]) => !gameKeys[code]))});
       }}>{value.label}</button>)}
     </div>
-    <div className="controls-legend-bar" role="group" aria-label="Keyboard and gamepad legend">
-      <div className="controls-legend-items">
-        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--game" aria-hidden="true" />Game default</span>
-        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--extra" aria-hidden="true" />Extra key</span>
-        <span className="controls-legend-item"><span className="controls-swatch controls-swatch--listen" aria-hidden="true" />Listening</span>
-      </div>
-      <span className="controls-pad-status" data-connected={padCount > 0 ? 'true' : 'false'}>
-        <Gamepad2 size={14} aria-hidden="true" />
-        {padCount > 0 ? (padCount === 1 ? 'Controller connected' : `${padCount} controllers connected`) : 'No controller detected'}
-      </span>
-    </div>
     <div className="arcade-keyboard" role="group" aria-label="Keyboard map">
       {keyboardRows.map((row, index) => <div className="arcade-key-row" key={index}>
         {row.map(code => {
@@ -239,7 +207,7 @@ export default function Controls({game, actions, binding, onChange}) {
       </div>)}
     </div>
     <div className="arcade-bind-list">
-      <div className="arcade-bind-head" aria-hidden="true"><span>Action</span><span>Game key</span><span>Extra key</span><span>Gamepad</span></div>
+      <div className="arcade-bind-head" aria-hidden="true"><span>Action</span><span>Game key</span><span>Your key</span><span>Gamepad</span></div>
       {actions.map(({id, name, game_key}) => <div className="arcade-bind-row" key={id}>
         <span>{name}</span><kbd title={game_key ? `Game default: ${keyLabel(game_key)}` : undefined}>{keyLabel(game_key)}</kbd>
         {['keys', 'pad'].map(kind => {
@@ -254,17 +222,17 @@ export default function Controls({game, actions, binding, onChange}) {
       </div>)}
     </div>
     <div className="controls-foot">
-      <p ref={statusRef} tabIndex={-1} role="status">{note || (listening ? 'Press a key or button. Escape clears the binding.' : 'Choose an action to bind a key or controller button.')}</p>
+      <p ref={statusRef} tabIndex={-1} role="status">{note || (listening ? 'Escape clears it.' : '')}</p>
       {hasCustom && (showClearConfirm ? (
         <div className="controls-confirm">
-          <span>Clear all extra keys and gamepad buttons for this game?</span>
+          <span>Clear all your keys and buttons for this game?</span>
           <button type="button" className="controls-confirm-danger" data-agent-confirm="Clear all extra keys and gamepad buttons for this game" onClick={() => {
             setListening(null);
             setConfirmingClear(false);
-            setNote('Extra bindings cleared.');
+            setNote('Cleared.');
             onChange({...binding, keys: {}, pad: {}});
             statusRef.current?.focus();
-          }}>Clear bindings</button>
+          }}>Clear all</button>
           <button ref={clearCancelRef} type="button" onClick={() => {
             restoreClearFocus.current = true;
             setConfirmingClear(false);
@@ -275,8 +243,7 @@ export default function Controls({game, actions, binding, onChange}) {
           setListening(null);
           setConfirmingClear(true);
         }}>
-          <RotateCcw size={13} aria-hidden="true" />
-          Clear extra keys and buttons
+          Clear my keys
         </button>
       ))}
     </div>
