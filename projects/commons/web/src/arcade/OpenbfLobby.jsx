@@ -73,8 +73,8 @@ function loadSavedDraft() {
 
 const loadSavedRules = () => ({ ...USUAL_RULES, ...loadMatch(RULES_KEY) });
 
-// Hunts, hero battles and space have armies of their own.
-const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag', 'xl'].includes(mode) && !map.includes('spa');
+// Hunts, hero battles, XL and space have armies of their own.
+const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag'].includes(mode) && !map.includes('spa');
 
 function rulesQuery(rules, settings) {
   return {
@@ -110,6 +110,19 @@ function modesFor(meta, mapId) {
 function erasFor(meta, mapId, mode) {
   const map = meta.maps.find((m) => m.id === mapId);
   return map?.mode_eras?.[mode] || map?.eras || meta.eras.map((e) => e.id);
+}
+
+// Far more soldiers at once and a race to 350 points. The game has it on three maps, and not in rooms.
+const XL_ERAS = { bf2_geo1: ['cw'], bf2_hot1: ['gcw'], bf2_kas2: ['gcw', 'cw'] };
+
+function withXl(meta) {
+  return {
+    ...meta,
+    modes: [...meta.modes, { id: 'xl', label: 'XL' }],
+    maps: meta.maps.map((map) => (map.id in XL_ERAS
+      ? { ...map, modes: [...map.modes, 'xl'], mode_eras: { ...map.mode_eras, xl: XL_ERAS[map.id] } }
+      : map)),
+  };
 }
 
 function snapSettings(meta, settings, patch) {
@@ -280,7 +293,8 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   const [toast, setToast] = useState('');
   usePageTitle('Star Wars: Battlefront');
 
-  const rules = meta || DEFAULT_META;
+  const roomRules = meta || DEFAULT_META;
+  const rules = room ? roomRules : withXl(roomRules);
   const settings = room ? room.settings : fitDraft(rules, draft);
   const story = !code && kind === 'story';
   const mission = picked || (progress && !progress.failed ? (nextMission(progress) || FIRST_MISSION).id : null);
@@ -504,7 +518,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   }
 
   const invite = () => run(async () => {
-    const id = room ? room.code : (await request('openbf/rooms', 'POST', settings)).code;
+    const id = room ? room.code : (await request('openbf/rooms', 'POST', fitDraft(roomRules, settings))).code;
     const link = `${window.location.origin}/arcade/openbf/${id}?play=1`;
     if (!room) navigate(`/arcade/openbf/${id}`);
     setToast(await copyText(link) ? 'Invite link copied.' : link);

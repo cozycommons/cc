@@ -262,6 +262,34 @@ describe('OpenbfLobby', () => {
     expect(await sent(4)).toEqual([null, null, null, null, null]);
   });
 
+  it('offers XL on the maps that have it, and an invite falls back to a kind of battle rooms have', async () => {
+    signIn('u-host');
+    const fetchMock = vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/openbf/rooms') && opts.method === 'POST') return { ok: true, json: async () => makeRoom() };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/openbf/rooms/bf2-kas2-abc123')) return { ok: true, json: async () => makeRoom() };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const navigateTo = renderAt('/arcade/openbf');
+    const pick = (name, value) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Map' }))).toHaveLength(3));
+    expect(optionValues(screen.getByRole('combobox', { name: 'Mode' }))).not.toContain('xl');
+    pick('Map', 'bf2_kas2');
+    pick('Mode', 'xl');
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('mode')).toBe('xl');
+    fireEvent.click(screen.getByRole('button', { name: /invite/i }));
+    const created = () => fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/openbf/rooms') && opts?.method === 'POST');
+    await waitFor(() => expect(created()).toBeTruthy());
+    expect(JSON.parse(created()[1].body)).toMatchObject({ map: 'bf2_kas2', mode: 'con' });
+  });
+
   it('launches straight into solo Battlefront from /arcade/openbf?play=1 when no room is running', async () => {
     signIn('u-host');
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
