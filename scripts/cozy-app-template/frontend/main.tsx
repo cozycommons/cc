@@ -1,4 +1,5 @@
 import { createClient } from "@cozy/app/client";
+import { mountWithCanvas } from "@cozy/canvas/mount";
 import { createAgent, registerTools } from "@ui-sdk/react/agent";
 import { Button } from "@ui-sdk/react/button";
 import { useEffect, useState } from "react";
@@ -37,7 +38,13 @@ function Counter() {
 }
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<Counter />);
-if ("modelContext" in document) {
-  registerTools(createAgent(), { allow: (step) => !step.confirm || window.confirm(step.confirm) });
-}
+void mountWithCanvas({
+  root,
+  loadCanvas: () => import("./canvas.ts"),
+  renderApp: () => {
+    if (root) createRoot(root).render(<Counter />);
+    if ("modelContext" in document) {
+      registerTools(createAgent(), { allow: (step) => !step.confirm || window.confirm(step.confirm) });
+    }
+  },
+});
