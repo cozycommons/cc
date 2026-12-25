@@ -319,6 +319,11 @@ body:has(.sf-app[data-surface="paper"]) {
     position: static;
     margin-left: auto;
   }
+
+  .sf-rail [data-selected] .sf-badge {
+    background: var(--on-accent);
+    color: var(--accent);
+  }
 }
 
 .sf-badge {
@@ -328,8 +333,8 @@ body:has(.sf-app[data-surface="paper"]) {
   min-width: 18px;
   padding: 2px 5px;
   border-radius: 999px;
-  background: #a8322a;
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   font: 700 11px/14px var(--font-ui);
   font-variant-numeric: tabular-nums;
 }

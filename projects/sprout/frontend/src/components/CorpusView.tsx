@@ -307,7 +307,7 @@ export function CorpusView({
             style={{ flex: "1 1 240px" }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search your phrases and everyday examples"
+            placeholder="Search phrases"
           />
           <Button type="submit">
             <Search size={16} aria-hidden="true" />

@@ -255,6 +255,8 @@ export function reviewWord(storage: SproutStorage, input: z.infer<typeof ReviewI
 function setKnown(storage: SproutStorage, input: KnownWordInput, now: number): KnownWord | null {
   if (!input.known) {
     forgetKnown(storage, input);
+    const saved = findSavedWord(storage, input);
+    if (saved) storage.query("UPDATE ear_cards SET due_at = ? WHERE id = ?", now, saved.card_id);
     return null;
   }
   storage.query(
@@ -319,8 +321,7 @@ export const wordsRoutes: RouteHandler = async ({ request, path, method, storage
       return json({ known: setKnown(storage, await parseBody(request, KnownWordInput), now()) });
     }
     if (method === "DELETE") {
-      forgetKnown(storage, await parseBody(request, WordRef));
-      return json({ known: null });
+      return json({ known: setKnown(storage, { ...(await parseBody(request, WordRef)), known: false }, now()) });
     }
     return null;
   }

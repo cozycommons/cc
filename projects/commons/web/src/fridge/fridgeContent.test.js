@@ -1,5 +1,18 @@
 import { expect, it, vi } from 'vitest';
-import { contentBase, formatBytes, libraryTitle, mediaKind, memberUrl, servedOnApiOrigin } from './fridgeContent.js';
+import {
+  compareNatural,
+  contentBase,
+  displayTitle,
+  downloadUrl,
+  formatBytes,
+  formatTime,
+  isAppOwnedLibrary,
+  libraryTitle,
+  mediaKind,
+  memberUrl,
+  servedOnApiOrigin,
+  videoTitle,
+} from './fridgeContent.js';
 
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
 
@@ -14,6 +27,11 @@ it.each([
 
 it.each(['../x', 'a/../../b', './a', 'a//b', '/abs', '%2e%2e/x', '.%2E/x', 'a/'])('refuses path %s', (path) => {
   expect(memberUrl(BASE, path)).toBeNull();
+  expect(downloadUrl(BASE, path)).toBeNull();
+});
+
+it('builds download URLs with ?download=1', () => {
+  expect(downloadUrl(BASE, 'sets/coachella 2023.mp4')).toBe(`${BASE}sets/coachella%202023.mp4?download=1`);
 });
 
 it.each([
@@ -42,3 +60,23 @@ it.each([
   ['sprout-pdfs', 'sprout-pdfs'],
   ['canto-101', 'canto-101'],
 ])('titles library %s as %s', (label, title) => expect(libraryTitle(label)).toBe(title));
+
+it('computes display titles, clean video titles, times, natural sort, and app ownership', () => {
+  expect(displayTitle({ label: 'bleach-kai-2022' }, { title: 'Bleach Kai' })).toBe('Bleach Kai');
+  expect(displayTitle({ label: 'bleach-kai-2022' }, null)).toBe('Bleach Kai 2022');
+  expect(displayTitle({ label: 'sprout-canto-mando-foundations' }, null)).toBe('Sprout Foundations');
+  expect(displayTitle({ label: '<img src=x>' }, null)).toBe('<img src=x>');
+
+  expect(videoTitle('sets/[SubGroup] Episode_02 [1080p x265] [A1B2C3D4].mkv')).toBe('Episode 02');
+  expect(videoTitle('coachella.2023.omg.tba.mp4')).toBe('coachella 2023 omg tba');
+  expect(videoTitle('[1080p].mp4')).toBe('[1080p].mp4');
+
+  expect(formatTime(0)).toBe('0:00');
+  expect(formatTime(2530)).toBe('42:10');
+  expect(formatTime(5525)).toBe('1:32:05');
+
+  expect(['ep10.mp4', 'ep2.mp4', 'ep1.mp4'].sort(compareNatural)).toEqual(['ep1.mp4', 'ep2.mp4', 'ep10.mp4']);
+  expect(isAppOwnedLibrary({ label: 'x', app: 'sprout' })).toBe(true);
+  expect(isAppOwnedLibrary({ label: 'sprout-canto-mando-foundations', app: null })).toBe(true);
+  expect(isAppOwnedLibrary({ label: 'coachella-2023', app: null })).toBe(false);
+});
