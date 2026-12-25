@@ -589,7 +589,13 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
 
   const invite = () => run(async () => {
     const plays = { kind, scenario: side, mission: roomMission };
-    const id = room ? room.code : (await request('openbf/rooms', 'POST', { ...fitDraft(roomRules, settings), ...plays })).code;
+    let id = room?.code;
+    if (!id) {
+      const mine = (await request('openbf/rooms')).rooms?.find((r) => r.is_host);
+      const next = { ...fitDraft(roomRules, settings), ...plays };
+      if (mine?.status === 'in_progress') id = mine.code;
+      else id = (await (mine ? request(roomPath(mine.code), 'PATCH', next) : request('openbf/rooms', 'POST', next))).code;
+    }
     const link = `${window.location.origin}/arcade/openbf/${id}?play=1`;
     if (!room) navigate(`/arcade/openbf/${id}`);
     setToast(await copyText(link) ? 'Invite link copied.' : link);

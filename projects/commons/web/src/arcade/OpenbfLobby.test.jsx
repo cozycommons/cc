@@ -777,6 +777,29 @@ describe('OpenbfLobby rooms', () => {
     expect(bodies[0]).toMatchObject({ kind: 'galactic', scenario: 'cis', map: 'tat2' });
   });
 
+  it.each([
+    ['waiting', [['PATCH', '/openbf/rooms/bf2-kas2-abc123', 'tat2']]],
+    ['in_progress', []],
+  ])('invites friends to the room the player already hosts (%s)', async (status, expected) => {
+    signIn('u-host');
+    const sent = [];
+    const { fetch: answered } = globalThis;
+    vi.stubGlobal('fetch', vi.fn((url, opts = {}) => {
+      if (['POST', 'PATCH'].includes(opts.method) && url.includes('/openbf/rooms')) {
+        sent.push([opts.method, url.slice(url.indexOf('/openbf/')), JSON.parse(opts.body || '{}').map]);
+        return Promise.resolve(Response.json(makeRoom()));
+      }
+      if (url.endsWith('/arcade/openbf/rooms')) return Promise.resolve(Response.json({ rooms: [makeRoom({ status })] }));
+      return answered(url, opts);
+    }));
+    renderAt('/arcade/openbf');
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Map' }), { target: { value: 'tat2' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
+    expect(await screen.findByText(/Invite link copied|openbf\/bf2-kas2-abc123\?play=1/)).toBeTruthy();
+    expect(sent.filter(([method, url]) => method === 'PATCH' || url.endsWith('/rooms'))).toEqual(expected);
+  });
+
   it('invites friends to the story on the page when the progress did not load', async () => {
     signIn('u-host');
     const bodies = [];
