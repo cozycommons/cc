@@ -92,7 +92,8 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    input: 'Keyboard, gamepad or touch',
+    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves. Up to 4 people can share one screen.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
