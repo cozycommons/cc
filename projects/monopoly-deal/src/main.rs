@@ -13,6 +13,7 @@ use monopoly_deal::bots::{
 };
 use monopoly_deal::cards::{Color, Ruleset};
 use monopoly_deal::cfr_micro::{CfrReactionBot, CfrStudyReport};
+use monopoly_deal::distill::{train_distill_pipeline, DistillConfig};
 use monopoly_deal::rl_trainer::{
     load_genome_json, train_genome_league_es, train_linear_es, train_ppo_rust, EsConfig,
     LinearPolicyBot, PpoConfig,
@@ -38,6 +39,7 @@ fn main() {
         "train-es" => cmd_train_es(&args[2..]),
         "train-ppo" => cmd_train_ppo(&args[2..], false),
         "train-ppo-pro" => cmd_train_ppo(&args[2..], true),
+        "train-distill" => cmd_train_distill(&args[2..]),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
         "train-apex" => cmd_train_apex(&args[2..]),
@@ -54,6 +56,7 @@ fn main() {
             eprintln!("  cfr-study <out.json> [iterations=20000]                      Exact CFR+ micro-game Nash equilibria");
             eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--strong-pool] [--init <mdn1>]");
             eprintln!("  train-ppo-pro <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag] [--init <mdn1>]");
+            eprintln!("  train-distill <classic|no_mercy> <2..5> <teacher_games> <epochs> <ppo_iters> <hidden> <threads> <out_dir> [tag]");
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
@@ -747,6 +750,68 @@ fn cmd_train_ppo(args: &[String], pro_mode: bool) {
     );
     for (opp, wr) in &res.best_heldout {
         println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_train_distill(args: &[String]) {
+    let ruleset = args.first().and_then(|s| Ruleset::from_str(s)).unwrap_or(Ruleset::NoMercy);
+    let num_players: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(2);
+    let teacher_games: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(800);
+    let distill_epochs: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let ppo_iters: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(140);
+    let hidden: usize = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(192);
+    let threads: usize = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(4);
+    let out_dir = PathBuf::from(args.get(7).map(|s| s.as_str()).unwrap_or("checkpoints"));
+    let tag = args
+        .get(8)
+        .cloned()
+        .unwrap_or_else(|| format!("az_distill_{}_{}p", ruleset.name(), num_players));
+
+    let mut cfg = DistillConfig::new(ruleset, num_players, out_dir);
+    cfg.teacher_games = teacher_games;
+    cfg.distill_epochs = distill_epochs;
+    cfg.ppo_iterations = ppo_iters;
+    cfg.hidden = hidden;
+    cfg.critic_hidden = hidden;
+    cfg.num_threads = threads;
+    cfg.tag = tag;
+
+    let res = train_distill_pipeline(&cfg).expect("train_distill_pipeline failed");
+    let distilled_mean = res.distill.fixed_win_rates.iter().map(|(_, v)| *v).sum::<f64>()
+        / res.distill.fixed_win_rates.len().max(1) as f64;
+    println!(
+        "AZ-DISTILL DONE ({:?} {}P) in {:.1}s | samples={} (apex={}, gm={}, gen={:.1}s) | \
+         val_ce {:.4}->{:.4} | val_top1 {:.1}%->{:.1}% (apex={:.1}%, gm={:.1}%) | \
+         distilled_fixed={:.1}% | best={}",
+        ruleset,
+        num_players,
+        res.total_secs,
+        res.teacher_samples,
+        res.apex_samples,
+        res.gm_samples,
+        res.generation_secs,
+        res.distill.initial_val.ce_loss,
+        res.distill.best_val.ce_loss,
+        res.distill.initial_val.top1_acc * 100.0,
+        res.distill.best_val.top1_acc * 100.0,
+        res.distill.best_val.top1_apex * 100.0,
+        res.distill.best_val.top1_gm * 100.0,
+        distilled_mean * 100.0,
+        res.best_mdn1_path.display(),
+    );
+    if let Some(ppo) = &res.ppo {
+        let mean_best = ppo.best_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+            / ppo.best_heldout.len().max(1) as f64;
+        let mean_latest = ppo.latest_heldout.iter().map(|(_, v)| *v).sum::<f64>()
+            / ppo.latest_heldout.len().max(1) as f64;
+        println!(
+            "  PPO Stage 3 heldout_best={:.1}% | heldout_latest={:.1}%",
+            mean_best * 100.0,
+            mean_latest * 100.0,
+        );
+        for (opp, wr) in &ppo.best_heldout {
+            println!("    vs {:<20}: {:.1}%", opp, wr * 100.0);
+        }
     }
 }
 

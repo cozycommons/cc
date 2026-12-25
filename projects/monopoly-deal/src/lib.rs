@@ -7,6 +7,7 @@ pub mod arena;
 pub mod bots;
 pub mod cards;
 pub mod cfr_micro;
+pub mod distill;
 pub mod engine;
 pub mod features;
 pub mod ffi;
