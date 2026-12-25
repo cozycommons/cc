@@ -1476,7 +1476,7 @@
     var CRASHED = 'The game crashed.';
     var NOT_LOADED = 'The game could not load. Check your connection, then try again.';
     var fromLobby = Boolean(fridgeToken) && params.get('autostart') === '1';
-    // The launch token lasts two hours. After that, a page opened without one goes to the lobby for a new one.
+    // The launch token lasts six hours. After that, a page opened without one goes to the lobby for a new one.
     function launchExpired() {
       try {
         return JSON.parse(atob(fridgeToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).e * 1000 < Date.now() + 600000;

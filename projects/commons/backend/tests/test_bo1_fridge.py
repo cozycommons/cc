@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.bo1_fridge import (
+    BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS,
     INDEX_MEMBER_PATH,
     _INDEX_CACHE,
     _warm_members_for_map,
@@ -529,7 +530,7 @@ def test_a_bad_token_never_learns_that_its_copy_is_current(monkeypatch, tmp_path
     _, client, _, _ = _program_library(monkeypatch, tmp_path)
     etag = _program(client, "web/bo1mp.wasm").headers["etag"]
     expired = issue_bo1_fridge_token("alice")["token"]
-    late = time.time() + 7201
+    late = time.time() + BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS + 1
 
     assert _program(client, "web/bo1mp.wasm", etag, token="bo1f.not-a-token").status_code == 401
     assert _program(client, "web/bo1mp.wasm", "*", token="bo1f.not-a-token").status_code == 401
