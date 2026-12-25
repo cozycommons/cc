@@ -2,6 +2,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Volume2 } from "lucide-react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import { playPhraseAudio } from "../speech";
+import { timeOfDayOf } from "./timeOfDay";
 import "./bubble.css";
 
 export interface Saying {
@@ -26,7 +27,7 @@ const sayings: Record<LaneType, Record<Moment, Saying>> = {
 };
 
 export const greeting = (lane: LaneType, hour = new Date().getHours()) =>
-  sayings[lane][hour >= 5 && hour < 11 ? "morning" : "day"];
+  sayings[lane][timeOfDayOf(hour) === "morning" ? "morning" : "day"];
 export const praise = (lane: LaneType) => sayings[lane].praise;
 
 export function Bubble({ lane, saying: { text, reading, english } }: { lane: LaneType; saying: Saying }) {
