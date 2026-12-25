@@ -147,9 +147,7 @@ export default function App() {
           <Route path="/crowd-set" element={<LegacyCrowdsetRedirect />} />
           <Route path="/design" element={<React.Suspense fallback={null}><DesignIndex /></React.Suspense>} />
           <Route path="/design/dice" element={<React.Suspense fallback={null}><DiceDesignApp /></React.Suspense>} />
-          {CANVAS_ENABLED && (
-            <Route path="/__canvas" element={<React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense>} />
-          )}
+          <Route path="/__canvas" element={CANVAS_ENABLED ? <React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense> : <Navigate replace to="/" />} />
           <Route
             path="/dice/*"
             element={(
