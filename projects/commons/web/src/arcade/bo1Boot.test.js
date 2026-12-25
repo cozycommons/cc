@@ -78,4 +78,58 @@ describe('Black Ops shell boot', () => {
     expect(tail).toContain('preloadMatchModules()');
     expect(tail).toContain('useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()');
   });
+
+  it('waits for the first real presented frame at 50ms cadence instead of 30 frames at 250ms', async () => {
+    const code = shellSlice('function waitForFirstFrame()', 'function openDeferredZombiesScore');
+    expect(shell()).not.toContain('_rex_webgpu_presented_frames() > 30');
+    let frames = 0;
+    const mod = { _rex_webgpu_presented_frames: () => frames };
+    const timers = [];
+    const run = new Function(
+      'window', 'Module', 'crashed', 'setTimeout',
+      `${code}; return waitForFirstFrame();`,
+    );
+    let done = false;
+    const promise = run({ Module: mod }, mod, false, (fn, ms) => { timers.push({ fn, ms }); });
+    promise.then(() => { done = true; });
+    await Promise.resolve();
+    expect(done).toBe(false);
+    expect(timers).toHaveLength(1);
+    expect(timers[0].ms).toBe(50);
+    frames = 1;
+    timers[0].fn();
+    await promise;
+    expect(done).toBe(true);
+  });
+
+  it('does not block solo Zombies map launch while results modules finish loading', async () => {
+    const code = shellSlice('function openDeferredZombiesScore', 'async function startMatch()');
+    let resolveModules;
+    const pending = new Promise((resolve) => { resolveModules = resolve; });
+    const checked = vi.fn();
+    const kept = vi.fn();
+    const listeners = [];
+    const openDeferred = new Function(
+      'profileToken', 'params', 'window', 'appendLog',
+      `${code}; return openDeferredZombiesScore;`,
+    )('wp.tok', new URLSearchParams('room=zm-1'), { addEventListener: (e, fn) => listeners.push([e, fn]) }, () => {});
+
+    const score = openDeferred(pending, {}, { solo: true, map: 'zombie_theater' }, () => {});
+    expect(score.showing()).toBe(false);
+    expect(score.pressed()).toBe(false);
+    score.check();
+    expect(checked).not.toHaveBeenCalled();
+
+    resolveModules([
+      { openScore: () => ({ check: checked, keep: kept, showing: () => true, pressed: () => false, waitingToSpawn: () => false, leave() {}, next() {}, wait() {}, close() {}, hold() {} }) },
+      { createMatches: () => ({}) },
+      { createAfterMatch: () => ({}) },
+    ]);
+    await pending;
+    await Promise.resolve();
+    score.check();
+    expect(checked).toHaveBeenCalledTimes(1);
+    expect(score.showing()).toBe(true);
+    expect(listeners).toEqual([['pagehide', kept]]);
+  });
 });

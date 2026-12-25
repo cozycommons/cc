@@ -1417,13 +1417,52 @@
       setDrawer(true);
     }
 
+    function waitForFirstFrame() {
+      return new Promise(function(done) {
+        function check() {
+          if (crashed || (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0)) {
+            done();
+            return;
+          }
+          setTimeout(check, 50);
+        }
+        check();
+      });
+    }
+
+    function openDeferredZombiesScore(modulesPromise, game, match, toLobby) {
+      var real = null;
+      modulesPromise.then(function(modules) {
+        real = modules[0].openScore(game, match, {
+          matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
+          createPanel: modules[2].createAfterMatch,
+          room: params.get('room') || '',
+          onLobby: toLobby,
+        });
+        window.addEventListener('pagehide', real.keep);
+      }).catch(function(err) {
+        appendLog('[cozy] results will not be saved: ' + err);
+      });
+      return {
+        check: function() { if (real) real.check(); },
+        leave: function(why) { if (real) real.leave(why); },
+        next: function(seconds) { if (real) real.next(seconds); },
+        wait: function(title, note) { if (real) real.wait(title, note); },
+        close: function() { if (real) real.close(); },
+        hold: function(held) { if (real) real.hold(held); },
+        showing: function() { return real ? real.showing() : false; },
+        pressed: function() { return real ? real.pressed() : false; },
+        waitingToSpawn: function() { return real ? real.waitingToSpawn() : false; },
+      };
+    }
+
     async function startMatch() {
       var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
       if (!match) return;
-      while (!(Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 30)) {
-        await new Promise(function(done) { setTimeout(done, 250); });
-      }
+      await waitForFirstFrame();
+      if (crashed) return;
+      bootMark('match-ready', match.map || '');
       var note = $('match-note');
       var noteTimer = 0;
       var running = function() { return !crashed; };
@@ -1442,19 +1481,12 @@
       }
       var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
       if (params.get('mode') === 'zm') {
-        var score;
-        try {
-          var modules = await (zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]));
-          score = modules[0].openScore(Module, match, {
-            matches: modules[1].createMatches({ game: 'bo1', token: profileToken }),
-            createPanel: modules[2].createAfterMatch,
-            room: params.get('room') || '',
-            onLobby: toLobby,
-          });
-          window.addEventListener('pagehide', score.keep);
-        } catch (err) {
-          appendLog('[cozy] results will not be saved: ' + err);
-        }
+        var score = openDeferredZombiesScore(
+          zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]),
+          Module,
+          match,
+          toLobby
+        );
         await matches.runMatch(Module, match, { score: score, say: say, running: running });
         return;
       }
