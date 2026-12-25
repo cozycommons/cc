@@ -543,3 +543,127 @@ func TestNinePlayersSameIPConnectWithRetry(t *testing.T) {
 		t.Fatalf("host did not receive datagram from 9th same-IP player: got=%q err=%v", string(got), err)
 	}
 }
+
+func TestSingleTicketReplaceCannotBypassPerIPTotalCap(t *testing.T) {
+	verifier, err := NewTicketVerifier("replace-cap-secret-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewHub(DefaultLimits())
+	relay := NewRelayServer(hub, verifier, []string{"https://play.cozycommons.dev"}, "replace-admin-secret")
+	relay.quicGuard = newQUICConnGuard(QUICGuardLimits{
+		MaxBareTotal:     16,
+		MaxBarePerIP:     8,
+		MaxTotalConns:    64,
+		MaxTotalPerIP:    6,
+		RetryThreshold:   16,
+		HandshakeTimeout: 2 * time.Second,
+		BareTimeout:      5 * time.Second,
+	})
+	cert := selfSignedTLS(t)
+	tlsCfg := &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{http3.NextProtoH3, "http/1.1"},
+	}
+	udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wtCtx, wtCancel := context.WithCancel(context.Background())
+	wtRunner, err := relay.StartWTPacketConn(wtCtx, udpConn, tlsCfg)
+	if err != nil {
+		wtCancel()
+		_ = udpConn.Close()
+		t.Fatal(err)
+	}
+	defer func() {
+		wtCancel()
+		_ = wtRunner.Close()
+		_ = udpConn.Close()
+	}()
+
+	wtAddr := udpConn.LocalAddr().String()
+	now := time.Now().Unix()
+	tok, _ := verifier.Issue(TicketClaims{
+		Room: "openbf-rep", UserID: "attacker", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "Attacker", MaxPlayers: 4,
+	})
+
+	// Rapidly replay the same valid ticket on new QUIC connections from 127.0.0.1:
+	// activeTotal must never exceed MaxTotalPerIP (6), and replaced underlying QUIC conns drain promptly.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for i := 0; i < 10; i++ {
+		d := webtransport.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, NextProtos: []string{http3.NextProtoH3}},
+		}
+		dCtx, dCancel := context.WithTimeout(ctx, 600*time.Millisecond)
+		_, s, err := d.Dial(dCtx, "https://"+wtAddr+"/wt/peer16/openbf-rep", nil)
+		dCancel()
+		if err != nil {
+			_ = d.Close()
+			continue
+		}
+		if st, err := s.OpenStreamSync(ctx); err == nil {
+			hello, _ := json.Marshal(map[string]string{"t": "hello", "ticket": tok})
+			_, _ = st.Write(append(hello, '\n'))
+			_, _ = bufio.NewReader(st).ReadBytes('\n')
+		}
+		if snap := relay.quicGuard.Snapshot(); snap.ActiveTotal > 6 {
+			_ = d.Close()
+			t.Fatalf("per-IP total QUIC cap exceeded on iter %d: active_total=%d max=6", i, snap.ActiveTotal)
+		}
+		defer d.Close()
+	}
+
+	// Replaced underlying QUIC connections drain promptly (<= 1.5s), leaving only the latest active conn.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if relay.quicGuard.Snapshot().ActiveTotal <= 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if snap := relay.quicGuard.Snapshot(); snap.ActiveTotal > 1 {
+		t.Fatalf("expected replaced QUIC connections to drain promptly, got %+v", snap)
+	}
+}
+
+func TestLocalRevocationBlocksBeforeExternalAuthorizerAndIPv6Slash64(t *testing.T) {
+	hub := NewHub(DefaultLimits())
+	authCalls := 0
+	hub.SetAuthorizer(func(TicketClaims) (bool, int, string) {
+		authCalls++
+		return true, 0, ""
+	})
+	hub.KickUser("openbf-rev", "banned-u", "banned")
+	hub.CloseRoom("openbf-closed", "host_left")
+
+	now := time.Now().Unix()
+	bannedPeer := NewPeer(TicketClaims{
+		Room: "openbf-rev", UserID: "banned-u", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "Banned", MaxPlayers: 4,
+	}, "ws", hub.limits)
+	if ok, code, _ := hub.Register(bannedPeer); ok || code != 4403 {
+		t.Fatalf("expected banned peer rejected with 4403, got ok=%v code=%d", ok, code)
+	}
+	closedPeer := NewPeer(TicketClaims{
+		Room: "openbf-closed", UserID: "alice", IssuedAt: now, ExpiresAt: now + 90,
+		Profile: ProfilePeer16, SeatID: 0, Host: true, Name: "Alice", MaxPlayers: 4,
+	}, "ws", hub.limits)
+	if ok, code, _ := hub.Register(closedPeer); ok || code != 4410 {
+		t.Fatalf("expected closed room rejected with 4410, got ok=%v code=%d", ok, code)
+	}
+	if authCalls != 0 {
+		t.Fatalf("expected local revocations to reject BEFORE calling external authorizer, got %d calls", authCalls)
+	}
+
+	// IPv6 /64 bucketing groups distinct addresses in the same /64 into one key.
+	a := remoteAddrIP(&net.UDPAddr{IP: net.ParseIP("2001:db8:abcd:1234::1"), Port: 5000})
+	b := remoteAddrIP(&net.UDPAddr{IP: net.ParseIP("2001:db8:abcd:1234:ffff::99"), Port: 5001})
+	c := remoteAddrIP(&net.UDPAddr{IP: net.ParseIP("2001:db8:abcd:5678::1"), Port: 5002})
+	if a != b || a == c {
+		t.Fatalf("unexpected IPv6 /64 bucketing: a=%q b=%q c=%q", a, b, c)
+	}
+}

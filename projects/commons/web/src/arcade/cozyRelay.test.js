@@ -416,3 +416,108 @@ it('preserves WebTransport session close code (e.g. 4409 replaced) when control 
 
   expect(closedEvents).toEqual([{ code: 4409, reason: 'replaced by a newer connection' }]);
 });
+
+it('drains coalesced control frames in the hello chunk, aborts in-flight connects on close(), and enforces wsTimeoutMs', async () => {
+  const controls = [];
+  class CoalescedWebTransport {
+    constructor() {
+      this.ready = Promise.resolve();
+      this.closed = new Promise(() => {});
+      this.datagrams = {
+        maxDatagramSize: 1200,
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: { getReader: () => ({ read: () => new Promise(() => {}) }) },
+      };
+      this.incomingUnidirectionalStreams = {
+        getReader: () => ({ read: () => new Promise(() => {}) }),
+      };
+    }
+
+    async createBidirectionalStream() {
+      const encoder = new TextEncoder();
+      let sent = false;
+      return {
+        writable: { getWriter: () => ({ write: async () => {} }) },
+        readable: {
+          getReader: () => ({
+            read: () => {
+              if (!sent) {
+                sent = true;
+                return Promise.resolve({
+                  value: encoder.encode('{"t":"hello","peer_id":0,"transport":"wt"}\n{"t":"joined","peer_id":1}\n'),
+                  done: false,
+                });
+              }
+              return new Promise(() => {});
+            },
+          }),
+        },
+      };
+    }
+
+    close() {}
+  }
+
+  const coalRelay = createArcadeRelay({
+    wtUrl: 'https://relay.cozycommons.dev/wt/peer16/openbf-coal',
+    wsUrl: null,
+    ticket: 'wt2.coal.sig',
+    profile: 'peer16',
+    pingIntervalMs: 0,
+    onControl: (m) => controls.push(m),
+    WebTransportImpl: CoalescedWebTransport,
+    WebSocketImpl: undefined,
+  });
+  expect(await coalRelay.connect()).toBe('wt');
+  await Promise.resolve();
+  expect(controls).toEqual([
+    { t: 'hello', peer_id: 0, transport: 'wt' },
+    { t: 'joined', peer_id: 1 },
+  ]);
+  coalRelay.close();
+
+  // Aborting an in-flight WT connect via close() immediately closes the pending transport.
+  const { MockWebTransport, instances: wtInstances } = makeMockWebTransportClass({ hang: true });
+  const abortRelay = createArcadeRelay({
+    wtUrl: 'https://relay.cozycommons.dev/wt/peer16/openbf-abort',
+    wsUrl: null,
+    ticket: 'wt2.abort.sig',
+    timeoutMs: 5000,
+    connectRetries: 0,
+    WebTransportImpl: MockWebTransport,
+    WebSocketImpl: undefined,
+  });
+  const pendingConnect = abortRelay.connect();
+  await Promise.resolve();
+  expect(wtInstances).toHaveLength(1);
+  abortRelay.close();
+  expect(wtInstances[0].closedCalls).toBeGreaterThanOrEqual(1);
+  expect(await pendingConnect).toBeNull();
+
+  // Blackholed WebSocket connect times out within wsTimeoutMs instead of hanging indefinitely.
+  class HungWebSocket {
+    constructor() {
+      this.closedCalls = 0;
+      this.listeners = new Map();
+    }
+
+    addEventListener(name, fn) {
+      if (!this.listeners.has(name)) this.listeners.set(name, new Set());
+      this.listeners.get(name).add(fn);
+    }
+
+    close() {
+      this.closedCalls += 1;
+    }
+  }
+  const hungRelay = createArcadeRelay({
+    wtUrl: null,
+    wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-hung',
+    ticket: 'wt2.hung.sig',
+    wsTimeoutMs: 60,
+    connectRetries: 0,
+    WebTransportImpl: undefined,
+    WebSocketImpl: HungWebSocket,
+  });
+  expect(await hungRelay.connect()).toBeNull();
+});

@@ -384,7 +384,9 @@ func (p *Peer) EnqueueDatagram(frame []byte) (dropped bool) {
 		return false
 	}
 	if len(p.datagramQueue) >= p.limits.QueueCap {
-		// Drop oldest datagram on backpressure so gameplay stays low-latency.
+		// Drop oldest datagram on backpressure so gameplay stays low-latency,
+		// and clear the evicted slot so the backing array does not pin dropped buffers.
+		p.datagramQueue[0] = nil
 		p.datagramQueue = p.datagramQueue[1:]
 		p.dropped++
 		dropped = true
@@ -650,11 +652,45 @@ func (h *Hub) RoomPeerUserIDs(code string) []string {
 	return ids
 }
 
+func (h *Hub) checkLocalRevocationLocked(c TicketClaims, now time.Time) (rejected bool, code int, reason string) {
+	h.pruneRevocationsLocked(now)
+	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
+		return true, 4410, "room is closed"
+	}
+	if bans := h.bannedUsers[c.Room]; bans != nil {
+		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
+			return true, 4403, "banned from room"
+		}
+	}
+	if kicks := h.kickedUsers[c.Room]; kicks != nil {
+		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.Expires) {
+			if rec.Seq > 0 {
+				if c.MembershipSeq <= rec.Seq {
+					return true, 4403, "removed from room"
+				}
+			} else if c.IssuedAt <= rec.AtUnix {
+				return true, 4403, "removed from room"
+			}
+		}
+	}
+	return false, 0, ""
+}
+
 func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string) {
 	c := peer.Claims
-	h.mu.RLock()
+	now := h.now()
+
+	// Check locally cached revocations BEFORE invoking any blocking external authorizer
+	// so revoked tickets cannot trigger FastAPI fan-out.
+	h.mu.Lock()
+	if rejected, code, reason := h.checkLocalRevocationLocked(c, now); rejected {
+		h.mu.Unlock()
+		h.authRejections.Add(1)
+		return false, code, reason
+	}
 	auth := h.authorizer
-	h.mu.RUnlock()
+	h.mu.Unlock()
+
 	if auth != nil {
 		if allow, code, reason := auth(c); !allow {
 			if code == 0 {
@@ -668,36 +704,12 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		}
 	}
 
-	now := h.now()
+	now = h.now()
 	h.mu.Lock()
-	h.pruneRevocationsLocked(now)
-
-	if exp, isClosed := h.closedRooms[c.Room]; isClosed && now.Before(exp) {
+	if rejected, code, reason := h.checkLocalRevocationLocked(c, now); rejected {
 		h.mu.Unlock()
 		h.authRejections.Add(1)
-		return false, 4410, "room is closed"
-	}
-	if bans := h.bannedUsers[c.Room]; bans != nil {
-		if exp, isBanned := bans[c.UserID]; isBanned && now.Before(exp) {
-			h.mu.Unlock()
-			h.authRejections.Add(1)
-			return false, 4403, "banned from room"
-		}
-	}
-	if kicks := h.kickedUsers[c.Room]; kicks != nil {
-		if rec, wasKicked := kicks[c.UserID]; wasKicked && now.Before(rec.Expires) {
-			if rec.Seq > 0 {
-				if c.MembershipSeq <= rec.Seq {
-					h.mu.Unlock()
-					h.authRejections.Add(1)
-					return false, 4403, "removed from room"
-				}
-			} else if c.IssuedAt <= rec.AtUnix {
-				h.mu.Unlock()
-				h.authRejections.Add(1)
-				return false, 4403, "removed from room"
-			}
-		}
+		return false, code, reason
 	}
 
 	room := h.rooms[c.Room]
@@ -910,6 +922,14 @@ func (h *Hub) RouteDatagram(sender *Peer, data []byte) {
 		}
 		return
 	}
+	h.routePrecheckedDatagram(sender, data)
+}
+
+func (h *Hub) routePrecheckedDatagram(sender *Peer, data []byte) {
+	if sender == nil || sender.IsClosed() {
+		return
+	}
+	sender.Touch()
 	if sender.Claims.Profile == ProfilePeer16 {
 		h.routePeer16(sender, data)
 		return

@@ -48,9 +48,21 @@ func parseAllowedOrigins(raw string) []string {
 	return out
 }
 
+const (
+	minAdminSecretBytes   = 16
+	maxConcurrentAuthReqs = 16
+)
+
 func newAPIAuthorizer(verifyURL, secret string) JoinAuthorizer {
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	sem := make(chan struct{}, maxConcurrentAuthReqs)
 	return func(claims TicketClaims) (bool, int, string) {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-time.After(400 * time.Millisecond):
+			return false, 4429, "lobby verification busy"
+		}
 		body, err := json.Marshal(map[string]any{
 			"room":           claims.Room,
 			"user_id":        claims.UserID,
@@ -116,6 +128,9 @@ func main() {
 		if err := hub.SetStateFile(stateFile); err != nil {
 			log.Fatalf("arcade-relay: load state file: %v", err)
 		}
+	}
+	if adminSecret != "" && len(adminSecret) < minAdminSecretBytes {
+		log.Fatalf("arcade-relay: ARCADE_RELAY_ADMIN_SECRET must be at least %d characters", minAdminSecretBytes)
 	}
 	if verifyURL != "" && adminSecret != "" {
 		hub.SetAuthorizer(newAPIAuthorizer(verifyURL, adminSecret))

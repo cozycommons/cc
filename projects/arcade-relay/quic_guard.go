@@ -18,9 +18,11 @@ const (
 	DefaultMaxBareQUICTotal     = DefaultMaxUnauthTotal
 	DefaultMaxBareQUICPerIP     = DefaultMaxUnauthPerIP
 	DefaultMaxTotalQUICConns    = MaxRooms*MaxPeersPerRoom + DefaultMaxBareQUICTotal
+	DefaultMaxTotalQUICPerIP    = 32
 	DefaultQUICRetryThreshold   = 16
 	DefaultQUICHandshakeTimeout = 3 * time.Second
-	DefaultBareQUICTimeout      = DefaultHelloTimeout
+	DefaultBareQUICTimeout      = 10 * time.Second
+	postAuthIdleDrainTimeout    = 250 * time.Millisecond
 )
 
 var errQUICConnLimitExceeded = errors.New("quic connection limit exceeded")
@@ -29,6 +31,7 @@ type QUICGuardLimits struct {
 	MaxBareTotal     int
 	MaxBarePerIP     int
 	MaxTotalConns    int
+	MaxTotalPerIP    int
 	RetryThreshold   int
 	HandshakeTimeout time.Duration
 	BareTimeout      time.Duration
@@ -39,6 +42,7 @@ func DefaultQUICGuardLimits() QUICGuardLimits {
 		MaxBareTotal:     DefaultMaxBareQUICTotal,
 		MaxBarePerIP:     DefaultMaxBareQUICPerIP,
 		MaxTotalConns:    DefaultMaxTotalQUICConns,
+		MaxTotalPerIP:    DefaultMaxTotalQUICPerIP,
 		RetryThreshold:   DefaultQUICRetryThreshold,
 		HandshakeTimeout: DefaultQUICHandshakeTimeout,
 		BareTimeout:      DefaultBareQUICTimeout,
@@ -60,11 +64,13 @@ type quicConnGuard struct {
 	limits      QUICGuardLimits
 	activeTotal int
 	activeBare  int
+	totalByIP   map[string]int
 	bareByIP    map[string]int
 
-	rejected       atomic.Uint64
-	bareTimeouts   atomic.Uint64
-	retryTriggered atomic.Uint64
+	activeBareAtomic atomic.Int64
+	rejected         atomic.Uint64
+	bareTimeouts     atomic.Uint64
+	retryTriggered   atomic.Uint64
 }
 
 func newQUICConnGuard(limits QUICGuardLimits) *quicConnGuard {
@@ -80,6 +86,12 @@ func newQUICConnGuard(limits QUICGuardLimits) *quicConnGuard {
 	if limits.MaxTotalConns < limits.MaxBareTotal {
 		limits.MaxTotalConns = limits.MaxBareTotal
 	}
+	if limits.MaxTotalPerIP <= 0 {
+		limits.MaxTotalPerIP = DefaultMaxTotalQUICPerIP
+	}
+	if limits.MaxTotalPerIP < limits.MaxBarePerIP {
+		limits.MaxTotalPerIP = limits.MaxBarePerIP
+	}
 	if limits.RetryThreshold <= 0 {
 		limits.RetryThreshold = DefaultQUICRetryThreshold
 	}
@@ -90,21 +102,54 @@ func newQUICConnGuard(limits QUICGuardLimits) *quicConnGuard {
 		limits.BareTimeout = DefaultBareQUICTimeout
 	}
 	return &quicConnGuard{
-		limits:   limits,
-		bareByIP: make(map[string]int),
+		limits:    limits,
+		totalByIP: make(map[string]int),
+		bareByIP:  make(map[string]int),
 	}
+}
+
+// ipRateBucket normalizes client IPs for per-client rate/connection limits:
+// IPv4 addresses key on the exact IP; non-loopback IPv6 addresses bucket by /64
+// so a single /64 allocation cannot trivially bypass per-IP caps.
+func ipRateBucket(ip net.IP) string {
+	if ip == nil {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	if ip.IsLoopback() {
+		return ip.String()
+	}
+	v6 := ip.To16()
+	if v6 == nil {
+		return ip.String()
+	}
+	masked := make(net.IP, net.IPv6len)
+	copy(masked[:8], v6[:8])
+	return masked.String() + "/64"
 }
 
 func remoteAddrIP(addr net.Addr) string {
 	if addr == nil {
 		return ""
 	}
-	if udp, ok := addr.(*net.UDPAddr); ok && udp.IP != nil {
-		return udp.IP.String()
+	switch a := addr.(type) {
+	case *net.UDPAddr:
+		if a.IP != nil {
+			return ipRateBucket(a.IP)
+		}
+	case *net.TCPAddr:
+		if a.IP != nil {
+			return ipRateBucket(a.IP)
+		}
 	}
 	raw := addr.String()
 	if host, _, err := net.SplitHostPort(raw); err == nil {
-		return host
+		raw = host
+	}
+	if parsed := net.ParseIP(raw); parsed != nil {
+		return ipRateBucket(parsed)
 	}
 	return raw
 }
@@ -112,11 +157,18 @@ func remoteAddrIP(addr net.Addr) string {
 // VerifySourceAddress triggers stateless QUIC Retry address validation under load
 // so spoofed-IP QUIC Initial floods cannot allocate handshake or TLS state.
 func (g *quicConnGuard) VerifySourceAddress(addr net.Addr) bool {
-	ip := remoteAddrIP(addr)
+	if g.activeBareAtomic.Load() >= int64(g.limits.RetryThreshold) {
+		g.retryTriggered.Add(1)
+		return true
+	}
 	perIPThreshold := g.limits.MaxBarePerIP / 2
 	if perIPThreshold < 2 {
 		perIPThreshold = 2
 	}
+	if g.activeBareAtomic.Load() < int64(perIPThreshold) {
+		return false
+	}
+	ip := remoteAddrIP(addr)
 	g.mu.Lock()
 	trigger := g.activeBare >= g.limits.RetryThreshold || g.bareByIP[ip] >= perIPThreshold
 	g.mu.Unlock()
@@ -126,22 +178,27 @@ func (g *quicConnGuard) VerifySourceAddress(addr net.Addr) bool {
 	return trigger
 }
 
-// ConnContext enforces bare-QUIC (total + per-IP) and total-QUIC ceilings before
-// TLS/HTTP3 state is allocated. Slots are deterministically released when ctx closes.
+// ConnContext enforces bare-QUIC (total + per-IP) and total-QUIC (total + per-IP)
+// ceilings before TLS/HTTP3 state is allocated. Slots are deterministically released when ctx closes.
 func (g *quicConnGuard) ConnContext(ctx context.Context, info *quic.ClientInfo) (context.Context, error) {
 	var ip string
 	if info != nil {
 		ip = remoteAddrIP(info.RemoteAddr)
 	}
 	g.mu.Lock()
-	if g.activeTotal >= g.limits.MaxTotalConns || g.activeBare >= g.limits.MaxBareTotal || g.bareByIP[ip] >= g.limits.MaxBarePerIP {
+	if g.activeTotal >= g.limits.MaxTotalConns ||
+		g.totalByIP[ip] >= g.limits.MaxTotalPerIP ||
+		g.activeBare >= g.limits.MaxBareTotal ||
+		g.bareByIP[ip] >= g.limits.MaxBarePerIP {
 		g.mu.Unlock()
 		g.rejected.Add(1)
 		return nil, errQUICConnLimitExceeded
 	}
 	g.activeTotal++
+	g.totalByIP[ip]++
 	g.activeBare++
 	g.bareByIP[ip]++
+	g.activeBareAtomic.Store(int64(g.activeBare))
 	g.mu.Unlock()
 
 	entry := &quicConnEntry{
@@ -197,6 +254,7 @@ func (g *quicConnGuard) releaseBareSlot(ip string) {
 	if g.bareByIP[ip] <= 0 {
 		delete(g.bareByIP, ip)
 	}
+	g.activeBareAtomic.Store(int64(g.activeBare))
 	g.mu.Unlock()
 }
 
@@ -205,6 +263,10 @@ func (g *quicConnGuard) releaseTotalSlot(ip string, wasBare bool) {
 	g.activeTotal--
 	if g.activeTotal < 0 {
 		g.activeTotal = 0
+	}
+	g.totalByIP[ip]--
+	if g.totalByIP[ip] <= 0 {
+		delete(g.totalByIP, ip)
 	}
 	if wasBare {
 		g.activeBare--
@@ -215,6 +277,7 @@ func (g *quicConnGuard) releaseTotalSlot(ip string, wasBare bool) {
 		if g.bareByIP[ip] <= 0 {
 			delete(g.bareByIP, ip)
 		}
+		g.activeBareAtomic.Store(int64(g.activeBare))
 	}
 	g.mu.Unlock()
 }
@@ -288,8 +351,14 @@ func (e *quicConnEntry) onPeerDisconnected() {
 	if e.activePeers > 0 {
 		e.activePeers--
 	}
+	// Once an authenticated WT session ends, drain briefly and close the underlying QUIC conn
+	// so a single-ticket auth-then-replace loop cannot accumulate idle QUIC stacks past bare caps.
 	if e.activePeers == 0 && !e.releasedTotal && e.conn != nil && e.bareTimer == nil {
-		e.bareTimer = time.AfterFunc(e.guard.limits.BareTimeout, e.onBareTimeout)
+		drain := postAuthIdleDrainTimeout
+		if e.guard.limits.BareTimeout < drain {
+			drain = e.guard.limits.BareTimeout
+		}
+		e.bareTimer = time.AfterFunc(drain, e.onBareTimeout)
 	}
 }
 

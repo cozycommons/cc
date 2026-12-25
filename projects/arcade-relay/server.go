@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,10 +26,11 @@ import (
 
 const (
 	// Max size of an oversized datagram spilled onto a unidirectional WebTransport stream.
-	maxUniSpillFrameBytes = IPv412HeaderBytes + IPv412MaxPayloadBytes
-	controlWriteTimeout   = 5 * time.Second
-	DefaultMaxUnauthTotal = 64
-	DefaultMaxUnauthPerIP = 8
+	maxUniSpillFrameBytes  = IPv412HeaderBytes + IPv412MaxPayloadBytes
+	maxConcurrentUniSpills = 8
+	controlWriteTimeout    = 5 * time.Second
+	DefaultMaxUnauthTotal  = 64
+	DefaultMaxUnauthPerIP  = 8
 )
 
 var errControlFrameTooLarge = errors.New("control line exceeds limit")
@@ -59,6 +61,9 @@ func (l *unauthLimiter) acquire(remoteAddr string) (release func(), ok bool) {
 	ip := remoteAddr
 	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		ip = host
+	}
+	if parsed := net.ParseIP(ip); parsed != nil {
+		ip = ipRateBucket(parsed)
 	}
 	l.mu.Lock()
 	if l.total >= l.maxTotal || l.byIP[ip] >= l.maxPerIP {
@@ -197,14 +202,45 @@ type StatsRuntimeMem struct {
 	NumGC          uint32 `json:"num_gc"`
 }
 
+func readNonSTWRuntimeMem() StatsRuntimeMem {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/heap/unused:bytes"},
+		{Name: "/memory/classes/heap/free:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(samples)
+	val := func(i int) uint64 {
+		if samples[i].Value.Kind() == metrics.KindUint64 {
+			return samples[i].Value.Uint64()
+		}
+		return 0
+	}
+	heapObjects := val(0)
+	heapUnused := val(1)
+	heapFree := val(2)
+	heapReleased := val(3)
+	heapInuse := heapObjects + heapUnused
+	heapSys := heapInuse + heapFree + heapReleased
+	return StatsRuntimeMem{
+		Goroutines:     runtime.NumGoroutine(),
+		HeapAllocBytes: heapObjects,
+		HeapInuseBytes: heapInuse,
+		HeapSysBytes:   heapSys,
+		SysBytes:       val(4),
+		RSSBytes:       currentRSSBytes(),
+		NumGC:          uint32(val(5)),
+	}
+}
+
 func (s *RelayServer) StatsSnapshot() StatsResponse {
 	hm := s.hub.Metrics()
 	qm := s.quicGuard.Snapshot()
 	tm := s.tcpGuard.Snapshot()
 	uniIn := s.uniSpillIn.Load()
 	uniOut := s.uniSpillOut.Load()
-	var ms runtime.MemStats
-	runtime.ReadMemStats(&ms)
 	return StatsResponse{
 		OK:            true,
 		UptimeSeconds: time.Since(s.startedAt).Seconds(),
@@ -229,15 +265,7 @@ func (s *RelayServer) StatsSnapshot() StatsResponse {
 		Auth: StatsAuth{
 			UnauthRejections: s.unauthRejections.Load() + hm.AuthRejections,
 		},
-		Runtime: StatsRuntimeMem{
-			Goroutines:     runtime.NumGoroutine(),
-			HeapAllocBytes: ms.HeapAlloc,
-			HeapInuseBytes: ms.HeapInuse,
-			HeapSysBytes:   ms.HeapSys,
-			SysBytes:       ms.Sys,
-			RSSBytes:       currentRSSBytes(),
-			NumGC:          ms.NumGC,
-		},
+		Runtime: readNonSTWRuntimeMem(),
 	}
 }
 
@@ -366,17 +394,15 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		preVerified = &claims
 	}
 
-	releaseUnauth := func() {}
-	if preVerified == nil {
-		var allowed bool
-		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
-		if !allowed {
-			s.unauthRejections.Add(1)
-			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
-			return
-		}
-		defer releaseUnauth()
+	// Always hold an unauthLimiter slot until hub.Register succeeds (including ?ticket=),
+	// so revoked/stale query tickets cannot bypass pending connection caps or flood authorize.
+	releaseUnauth, allowed := s.unauth.acquire(r.RemoteAddr)
+	if !allowed {
+		s.unauthRejections.Add(1)
+		http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+		return
 	}
+	defer releaseUnauth()
 
 	var originPatterns []string
 	if len(s.allowedOrigins) > 0 {
@@ -412,7 +438,6 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			_ = conn.Close(websocket.StatusCode(4401), "relay ticket required")
 			return
 		}
-		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "ws", s.hub.limits)
@@ -420,6 +445,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusCode(closeCode), closeReason)
 		return
 	}
+	releaseUnauth()
 	if tcpEntry := tcpConnEntryFromContext(ctx); tcpEntry != nil {
 		tcpEntry.onPeerAuthenticated()
 	}
@@ -589,15 +615,11 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		preVerified = &claims
 	}
 
-	releaseUnauth := func() {}
-	if preVerified == nil {
-		var allowed bool
-		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
-		if !allowed {
-			s.unauthRejections.Add(1)
-			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
-			return
-		}
+	releaseUnauth, allowed := s.unauth.acquire(r.RemoteAddr)
+	if !allowed {
+		s.unauthRejections.Add(1)
+		http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+		return
 	}
 
 	quicEntry := quicConnEntryFromContext(r.Context())
@@ -656,7 +678,6 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 			_ = sess.CloseWithError(4401, "relay ticket required")
 			return
 		}
-		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "wt", s.hub.limits)
@@ -664,6 +685,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		_ = sess.CloseWithError(webtransport.SessionErrorCode(closeCode), closeReason)
 		return
 	}
+	releaseUnauth()
 	if quicEntry != nil {
 		quicEntry.onPeerAuthenticated()
 		defer quicEntry.onPeerDisconnected()
@@ -688,7 +710,9 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	}()
 
 	go s.wtDatagramReadLoop(readCtx, sess, peer)
-	go s.wtUniSpillReadLoop(readCtx, sess, peer)
+	if peer.Claims.Profile == ProfileIPv412 {
+		go s.wtUniSpillReadLoop(readCtx, sess, peer)
+	}
 	s.wtControlReadLoop(readCtx, ctrlStream, reader, &pending, peer)
 
 	peer.Close(1000, "")
@@ -786,15 +810,29 @@ func (s *RelayServer) wtDatagramReadLoop(ctx context.Context, sess *webtransport
 
 // wtUniSpillReadLoop accepts fire-and-forget unidirectional streams used for rare oversized
 // ipv4_12 frames (> QUIC maxDatagramSize, <= 4096 B payload), framed as [u16 BE len][frame].
-// Reads to EOF (bounded) and calls CancelRead on every exit so QUIC stream slots never leak.
+// Concurrency is bounded per peer and rate-limited before payload allocation; CancelRead
+// always runs so QUIC stream slots never leak.
 func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport.Session, peer *Peer) {
+	sem := make(chan struct{}, maxConcurrentUniSpills)
 	for {
 		stream, err := sess.AcceptUniStream(ctx)
 		if err != nil {
 			return
 		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			stream.CancelRead(0)
+			continue
+		}
 		go func(st *webtransport.ReceiveStream) {
-			defer st.CancelRead(0)
+			defer func() {
+				st.CancelRead(0)
+				<-sem
+			}()
+			if peer.IsClosed() {
+				return
+			}
 			_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 			var hdr [2]byte
 			if _, err := io.ReadFull(st, hdr[:]); err != nil {
@@ -805,13 +843,22 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 				peer.Close(4413, "oversized spill frame")
 				return
 			}
+			allowed, kick := peer.AllowDatagram(s.hub.now())
+			if !allowed {
+				s.hub.rateLimitedDrops.Add(1)
+				if kick {
+					peer.Close(4429, "rate limit exceeded")
+				}
+				return
+			}
 			buf := make([]byte, n)
 			if _, err := io.ReadFull(st, buf); err != nil {
 				return
 			}
 			s.uniSpillIn.Add(1)
-			s.hub.RouteDatagram(peer, buf)
-			// Consume trailing FIN when the client closes shortly after writing so QUIC releases the stream slot.
+			s.hub.routePrecheckedDatagram(peer, buf)
+			// Consume trailing FIN briefly when the client closes right after writing.
+			_ = st.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 			var extra [1]byte
 			_, _ = st.Read(extra[:])
 		}(stream)
@@ -850,7 +897,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 						break
 					}
 					var tooLarge *quic.DatagramTooLargeError
-					if errors.As(err, &tooLarge) && len(frame) <= maxUniSpillFrameBytes {
+					if peer.Claims.Profile == ProfileIPv412 && errors.As(err, &tooLarge) && len(frame) <= maxUniSpillFrameBytes {
 						if s.sendWTUniSpill(spillCtx, sess, frame) {
 							s.uniSpillOut.Add(1)
 							continue
