@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AdminPanel from './AdminPanel.jsx';
-import { getLeague, saveLeague } from './admin.js';
 
 const validSeason = value => /^[0-9]{4}$/.test(value) && Number(value) >= 2000 && Number(value) <= 2100;
 const validId = value => /^[0-9]{1,12}$/.test(value);
 
-// Mounted only while open; the header's admin icon owns open/closed.
-export default function FantasyAdmin({ apiUrl, token, initialSeason, onSaved, onClose }) {
+// Loaded and mounted only while open; the header's admin icon owns open/closed.
+// The page passes its API calls in, because importing them here would tie this file into its chunk.
+export default function FantasyAdmin({ getLeague, saveLeague, apiUrl, token, initialSeason, onSaved, onClose }) {
   const [season, setSeason] = useState(String(initialSeason || new Date().getFullYear() + (new Date().getMonth() >= 6 ? 1 : 0)));
   const [leagueId, setLeagueId] = useState('');
   const [state, setState] = useState({ loading: true });
@@ -28,7 +28,7 @@ export default function FantasyAdmin({ apiUrl, token, initialSeason, onSaved, on
       if (request === generation.current && error.name !== 'AbortError') setState({ error: 'Could not load settings.' });
     });
     return () => { controller.abort(); };
-  }, [apiUrl, token, season]);
+  }, [getLeague, apiUrl, token, season]);
   const save = async () => {
     if (!validSeason(season) || !validId(leagueId)) {
       setState({ error: 'Enter a season and a league ID of 1–12 digits.' });
