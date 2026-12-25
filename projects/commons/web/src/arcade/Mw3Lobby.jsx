@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { useArcadeSession } from './useArcadeSession.js';
 import { MW3_MAPS } from './games';
@@ -122,6 +123,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   usePageTitle(title);
+  useEffect(() => registerPageAgent(), []);
 
   const rules = meta || DEFAULT_META;
   const maps = rules.maps.filter((m) => gameOf(m.id) === game || m.id === room?.settings.map);
