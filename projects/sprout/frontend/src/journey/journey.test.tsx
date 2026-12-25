@@ -164,7 +164,7 @@ describe("JourneyView", () => {
           version: 2,
           courses: [["m", "Everyday Mandarin", "sprout-canto-mando-one"], ["c", "Everyday Cantonese", "sprout-cantonese-one"]].map(([id, title, fridgeLabel], rank) => ({
             id, rank, title, fridgeLabel,
-            lessons: [{ id: `${id}-1`, title: `${title} hello`, order: 0, week: 0, sourceModule: "Start", available: true, pdfs: [], videos: [] }],
+            lessons: [{ id: `${id}-1`, title: `${title} hello`, order: 0, week: 0, sourceModule: "Start", available: true, pdfs: [{ id: "words", title: "Word list", bytes: 1, fridgePath: "pdfs/words.pdf" }], videos: [] }],
           })),
         });
       }
