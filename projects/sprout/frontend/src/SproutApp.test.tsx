@@ -889,7 +889,7 @@ describe("Sprout frontend", () => {
               title: "The Best Decision of Your Life",
               order: 1,
               week: 0,
-              sourceModule: "Chapter 1: Mindset",
+              sourceModule: "Chapter 1: First Words",
               available: true,
               videos: [
                 {
@@ -1127,7 +1127,7 @@ describe("Sprout frontend", () => {
     await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');
     expect(container.querySelector('[data-testid="sprout-original-roadmap"]')).toBeTruthy();
     expect(container.textContent).toContain("COURSE ROADMAP");
-    expect(container.textContent).toContain("Chapter 1: Mindset");
+    expect(container.textContent).toContain("Chapter 1: First Words");
     expect(container.textContent).toContain("WEEK");
     expect(container.textContent).toContain("CONTINUE");
     expect(container.querySelector(".desk-road-row")).toBeTruthy();
@@ -1207,6 +1207,34 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("mindset and setup chapters wait at the end and are never offered first", () => {
+    const video = { id: "v", mediaId: "m", title: "v", seconds: 60, bytes: 1, fridgePath: "videos/m.mp4", thumbPath: "" };
+    const lesson = (id: string, order: number, week: number, sourceModule: string, videos = [video]) => ({
+      id, title: id, order, week, sourceModule, available: true, videos,
+    });
+    const course = asCourse({
+      id: "c", rank: 0, title: "Sample Course", fridgeLabel: "sprout-sample",
+      lessons: [
+        lesson("pep-talk", 1, 0, "Chapter 1: Mindset"),
+        lesson("keyboard", 2, 0, "Chapter 2: Tools"),
+        lesson("letter", 3, 0, "Chapter 3: Head Start", []),
+        lesson("starting-point", 4, 0, "Chapter 3: Head Start"),
+        lesson("pronouns", 5, 1, "Lesson 1: Pronouns", []),
+      ],
+    });
+    const next = (done: string[], touched: [string, string][] = []) =>
+      courseModel(course, { done: new Set(done), touchedAt: new Map(touched) }).next?.id;
+
+    const { groups } = structure(course);
+    expect(groups.map((group) => group.label)).toEqual(["Day 1–3", "Week 1", "Extras"]);
+    expect(groups.at(-1)?.stops.map((stop) => stop.title)).toEqual(["Chapter 1: Mindset", "Chapter 2: Tools", "Welcome notes"]);
+    expect(next([])).toBe("starting-point");
+    expect(next([], [["pep-talk", "2026-12-25T09:00:00Z"]])).toBe("starting-point");
+    expect(next(["starting-point"], [["starting-point", "2026-12-25T08:00:00Z"], ["pep-talk", "2026-12-25T09:00:00Z"]])).toBe("pronouns");
+    expect(next(["pronouns"], [["pronouns", "2026-12-25T08:00:00Z"]])).toBe("starting-point");
+    expect(next(["starting-point", "pronouns"])).toBe("pep-talk");
   });
 
   test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
