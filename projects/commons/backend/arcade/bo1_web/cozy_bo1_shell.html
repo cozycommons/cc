@@ -15,6 +15,12 @@
   #boot-splash[hidden] { display: none; }
   #match-note { position: fixed; z-index: 2; top: 16px; left: 50%; transform: translateX(-50%); max-width: min(520px, 88vw); padding: 8px 16px; border-radius: 999px; background: rgba(6, 5, 5, 0.82); color: #f7f1e6; font-size: 14px; text-align: center; pointer-events: none; }
   #match-note[hidden] { display: none; }
+  #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
+  #stopped[hidden], #stopped button[hidden] { display: none; }
+  #stopped .splash-title { font-size: clamp(38px, 8vw, 72px); }
+  #stopped p { margin: 0; }
+  #stopped button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
+  #stopped button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
   .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
   .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
   .splash-title { font: 400 clamp(52px, 11vw, 104px)/0.9 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.02em; text-transform: uppercase; color: #f7f1e6; }
@@ -103,6 +109,17 @@
     </div>
   </div>
   <section id="after" aria-label="After the match" hidden></section>
+</div>
+<div id="stopped" role="alertdialog" aria-labelledby="stopped-title" aria-describedby="stopped-why" hidden>
+  <div class="splash-card">
+    <div class="splash-over">Black Ops</div>
+    <div class="splash-title" id="stopped-title">Game stopped</div>
+    <p id="stopped-why"></p>
+    <div class="row">
+      <button type="button" class="primary" id="stopped-again">Start again</button>
+      <button type="button" id="stopped-lobby">Back to the lobby</button>
+    </div>
+  </div>
 </div>
 <div id="banner" role="alert" hidden></div>
 <button type="button" id="corner" aria-controls="hud" title="Toggle the BO1 drawer (F9)"><span id="corner-text">BO1</span><kbd>F9</kbd></button>
@@ -470,6 +487,12 @@
 
     if (!window.crossOriginIsolated) {
       block('Not cross-origin isolated: serve this page with Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp.');
+    } else {
+      try {
+        new WebAssembly.Memory({ initial: BigInt(1), maximum: BigInt(1), shared: true, address: 'i64' });
+      } catch (e) {
+        block('This browser has no 64-bit WebAssembly memory.');
+      }
     }
     var gpuCheck = !navigator.gpu
         ? Promise.resolve(block('WebGPU is unavailable in this browser.'))
@@ -499,7 +522,7 @@
     // A key held since the match still releases into the game.
     var panelKeys = new Set();
     window.addEventListener('keydown', function(event) {
-      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden])')) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #after:not([hidden]), #stopped:not([hidden])')) {
         panelKeys.delete(event.code);
         return;
       }
@@ -1286,23 +1309,66 @@
       return precompiledWasmPromise;
     }
 
-    // A crashed game cannot go on. The page starts it again by itself, but not twice within five minutes.
     var crashed = false;
-    function afterCrash() {
+    var CRASHED = 'The game crashed.';
+    var NOT_LOADED = 'The game could not load. Check your connection, then try again.';
+    var fromLobby = Boolean(fridgeToken) && params.get('autostart') === '1';
+    // The launch token lasts two hours. After that, a page opened without one goes to the lobby for a new one.
+    function launchExpired() {
+      try {
+        return JSON.parse(atob(fridgeToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).e * 1000 < Date.now() + 600000;
+      } catch (e) { return false; }
+    }
+    var restartTimer = 0;
+    function reloadGame() {
+      history.replaceState(null, '', window.location.pathname + window.location.search + (launchExpired() ? '' : launchHash));
+      window.location.reload();
+    }
+    function showStopped(why, canStart) {
+      clearTimeout(restartTimer);
+      stopBootSplash();
+      setDrawer(false);
+      $('match-note').hidden = true;
+      $('stopped-why').textContent = why;
+      $('stopped-again').hidden = !canStart;
+      $('stopped-lobby').hidden = !lobbyUrl();
+      $('stopped').hidden = false;
+      if (document.pointerLockElement) document.exitPointerLock();
+      if (document.fullscreenElement) document.exitFullscreen();
+      $(canStart ? 'stopped-again' : 'stopped-lobby').focus();
+    }
+    $('stopped-again').addEventListener('click', reloadGame);
+    $('stopped-lobby').addEventListener('click', function() {
+      clearTimeout(restartTimer);
+      window.location.assign(lobbyUrl());
+    });
+
+    // A crashed game cannot go on. The page starts it again by itself, but not twice within five minutes.
+    function afterCrash(why) {
       if (crashed) return;
       crashed = true;
       var again = false;
       try {
-        again = Boolean(fridgeToken) && params.get('autostart') === '1' && !(Date.now() - Number(sessionStorage.getItem('cozy-bo1-crash')) < 300000);
+        again = fromLobby && !(Date.now() - Number(sessionStorage.getItem('cozy-bo1-crash')) < 300000);
         sessionStorage.setItem('cozy-bo1-crash', String(Date.now()));
       } catch (e) { again = false; }
-      $('match-note').textContent = again ? 'The game crashed. Starting it again' : 'The game crashed. Reload the page to go back to the lobby';
-      $('match-note').hidden = false;
-      if (again) setTimeout(function() {
-        history.replaceState(null, '', window.location.pathname + window.location.search + launchHash);
-        window.location.reload();
-      }, 2000);
+      showStopped(again ? why + ' Starting it again.' : why, true);
+      if (again) restartTimer = setTimeout(reloadGame, 2000);
     }
+    // Most crashes never reach onAbort: the last picture stays up, and all the page gets is an uncaught error or a line in the log.
+    function crashIn(text) {
+      if (/rexgpu-webgpu: device lost: /.test(text)) return 'Your graphics card stopped answering.';
+      return /\[Sys_Error\] from |^worker sent an error!.*RuntimeError/.test(text) ? CRASHED : '';
+    }
+    function checkForCrash(text) {
+      var why = crashIn(text);
+      if (why) afterCrash(why);
+    }
+    function crashFrom(error) {
+      if (started && error instanceof WebAssembly.RuntimeError) afterCrash(CRASHED);
+    }
+    window.addEventListener('error', function(e) { crashFrom(e.error); });
+    window.addEventListener('unhandledrejection', function(e) { crashFrom(e.reason); });
 
     function resetStartState() {
       stopBootSplash();
@@ -1310,7 +1376,8 @@
       modeSelect.disabled = false;
       Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = false; });
       showBanner();
-      setDrawer(true);
+      if (fromLobby) showStopped(NOT_LOADED, true);
+      else setDrawer(true);
     }
 
     async function startMatch() {
@@ -1489,19 +1556,29 @@
           },
           rexAudioMuted: muteButton.getAttribute('aria-pressed') === 'true',
           rexPointerLockEnabled: kbm.checked,
-          print: function(text) { appendLog(text); console.log(text); },
-          printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); },
+          print: function(text) { appendLog(text); console.log(text); checkForCrash(text); },
+          printErr: function(text) { recordPerfError(text); appendLog(text); console.error(text); checkForCrash(text); },
           setStatus: function(text) { if (text) setStatus(text, 'loading'); },
           onRuntimeInitialized: function() { setStatus('running', 'running'); applyInputPrefs(); startMatch(); },
-          onExit: function(code) { stopBootSplash(); setStatus('exited (' + code + ')', code ? 'error' : 'idle'); },
-          onAbort: function(what) { recordPerfError('abort: ' + what); stopBootSplash(); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(); },
+          onExit: function(code) {
+            setStatus('exited (' + code + ')', code ? 'error' : 'idle');
+            if (code) afterCrash('The game stopped with an error.');
+            else if (!crashed) { crashed = true; showStopped('The game closed.', true); }
+          },
+          onAbort: function(what) { recordPerfError('abort: ' + what); setStatus('aborted', 'error'); appendLog('abort: ' + what); afterCrash(CRASHED); },
         };
 
         setStatus('starting ' + binName, 'loading');
         var script = document.createElement('script');
         script.src = jsBlobUrl;
         script.async = true;
-        script.onload = function() { URL.revokeObjectURL(jsBlobUrl); };
+        // A program that stops on its first lines, such as when there is no room for its memory, still counts as loaded.
+        var stoppedEarly = function(event) { if (event.filename === jsBlobUrl) resetStartState(); };
+        window.addEventListener('error', stoppedEarly);
+        script.onload = function() {
+          window.removeEventListener('error', stoppedEarly);
+          URL.revokeObjectURL(jsBlobUrl);
+        };
         script.onerror = function() {
           URL.revokeObjectURL(jsBlobUrl);
           recordPerfError('failed to execute ' + binName + '.js');
@@ -1522,13 +1599,15 @@
     }
 
     form.addEventListener('submit', function(event) { event.preventDefault(); start(); });
-    if (fridgeToken && params.get('autostart') === '1') {
+    if (fromLobby) {
+      setDrawer(false);
       startWasmPrecompile(deriveFridgeBinBase() + targetBinName() + '.wasm', targetBinName() + '.wasm').catch(function() {});
     }
     var storageCheck = refreshStorage().catch(function() { return opfsGame; });
     Promise.all([gpuCheck, storageCheck]).then(function() {
       if (!blockers.length) setStatus('ready', 'idle');
-      if (params.get('autostart') === '1' && haveGame() && fridgeToken) start();
+      if (fromLobby && blockers.length) showStopped('This browser cannot run Black Ops. Try Chrome or Edge on a computer.', false);
+      else if (fromLobby && haveGame()) start();
       else setDrawer(true);
     });
   })();
