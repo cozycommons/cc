@@ -21,10 +21,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
+from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
-from .origin import player_origin, public_origin, public_websocket_origin
+from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
 from .shares import (
     DEFAULT_TTL_HOURS,
     MAX_TTL_HOURS,
@@ -48,6 +49,7 @@ from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
     ProfileConflict,
+    TooManySaves,
     WebProfileStore,
     issue_launch_ticket,
     issue_profile_token,
@@ -594,11 +596,6 @@ def _portal_extras(request: Request) -> dict:
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
 
 
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
-
-
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
@@ -844,14 +841,6 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
         if shell_run:
             headers["X-Arcade-Run-Id"] = shell_run
     return Response(reply, media_type="text/xml", headers=headers)
-
-def frame_parents(request: Request) -> list[str]:
-    """Commons pages allowed to embed the frame and exchange messages with it."""
-    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
-    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
-    # On the API origin the frame is embedded by itself in legacy setups; the
-    # player origin is never its own parent.
-    return origins if player_origin() else [public_origin(request), *origins]
 
 def rooms_stream_url(request: Request) -> str:
     """The rooms byte stream on the frame's own host (wss, or ws on loopback)."""
@@ -1152,6 +1141,30 @@ def get_web_profile(
     return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
 
 
+async def _save_profile(
+    profiles: WebProfileStore, user_id: str, game_id: str, request: Request, display_name: str | None, headers: dict[str, str],
+) -> JSONResponse:
+    try:
+        with profiles.saving(user_id):
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_RAW_JSON_BYTES:
+                    raise HTTPException(413, "Profile save state exceeds size limit")
+            try:
+                payload = json.loads(bytes(body).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise HTTPException(400, "Invalid JSON payload") from None
+            saved = await run_in_threadpool(profiles.put, user_id, game_id, payload, display_name=display_name)
+    except TooManySaves:
+        raise HTTPException(429, "Too many saves at once. Try again in a minute.") from None
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=headers)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=headers)
+
+
 @router.put("/web-profiles/{game_id}")
 async def put_web_profile(
     game_id: str,
@@ -1162,23 +1175,8 @@ async def put_web_profile(
 ):
     if not controls.GAME_ID.match(game_id):
         raise HTTPException(400, "Invalid game")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
     display_name = await run_in_threadpool(state.display_name, str(user.id))
-    try:
-        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+    return await _save_profile(profiles, str(user.id), game_id, request, display_name, {"Cache-Control": "no-store"})
 
 
 @router.post("/web-profiles/{game_id}/token")
@@ -1376,24 +1374,7 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
-    try:
-        saved = await run_in_threadpool(
-            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
-        )
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
+    return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
 def _serve_web_bundle_asset(

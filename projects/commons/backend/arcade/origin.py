@@ -47,6 +47,15 @@ def public_origin(conn: HTTPConnection) -> str:
     return f"{'https' if secure else 'http'}://{conn.url.netloc}"
 
 
+def frame_parents(conn: HTTPConnection) -> list[str]:
+    """Commons pages allowed to embed the frame and exchange messages with it."""
+    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
+    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
+    # On the API origin the frame is embedded by itself in legacy setups; the
+    # player origin is never its own parent.
+    return origins if player_origin() else [public_origin(conn), *origins]
+
+
 def public_websocket_origin(conn: HTTPConnection) -> str:
     return "ws" + public_origin(conn).removeprefix("http")
 

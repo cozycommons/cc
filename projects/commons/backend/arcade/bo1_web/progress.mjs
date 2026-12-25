@@ -11,6 +11,7 @@ const NO_STREAK = 192;
 const ITEMS = 70532;
 const ITEM_BITS = 671;
 const OWNED = 4;
+const ITEM_KILLS = 417;
 const POINTS = 288072;
 const SPENT = 288328;
 const PRESTIGE = 296360;
@@ -20,7 +21,28 @@ const DEATHS = 288360;
 const WINS = 297384;
 const LOSSES = 292264;
 const TIES = 296872;
-const REPORT = { streak: 288, weapon: 881, weaponKills: 889 };
+// The game's own after action report on the last match it finished.
+const REPORT = {
+  streak: 288, headshots: 416, matchBonus: 448, nemesisKilledYou: 480, nemesisKills: 496, nemesisName: 512,
+};
+const NAME_SIZE = 32;
+const CLAN_TAG = /^\[[^\]]*\]/;
+const STATS = 287464;
+const SCORE = 296584;
+const COMPLETED = 292520;
+// Lifetime counts by position. The game files the headshot medal under two names.
+const MEDALS = [
+  [[183], 'First Blood', 'star'], [[187, 188], 'Headshot', 'sight'], [[192], 'Longshot', 'sight'], [[195], 'One Shot, One Kill', 'sight'],
+  [[181], 'Double Kill', 'skull'], [[224], 'Triple Kill', 'skull'], [[193], 'Multi Kill', 'skull'], [[167], 'Backstabber', 'blade'],
+  [[170], 'Scalper', 'blade'], [[222], 'Skewer', 'blade'], [[168], 'Bank Shot', 'blade'], [[223], 'Stuck', 'bomb'], [[182], 'Execution', 'skull'],
+  [[196], 'Payback', 'skull'], [[166], 'Avenger', 'skull'], [[198], 'Rescuer', 'cross'], [[171], 'Buzz Kill', 'skull'], [[172], 'Comeback', 'star'],
+  [[161], 'Afterlife', 'skull'], [[164], 'Assisted Suicide', 'skull'], [[190], 'Above and Beyond', 'star'], [[165], 'Assist', 'cross'],
+  [[184], 'Flag Capture', 'flag'], [[185], 'Flag Return', 'flag'], [[186], 'Flag Runner', 'flag'], [[197], 'Position Secure', 'flag'],
+  [[194], 'Offense', 'flag'], [[173], 'Defense', 'flag'], [[169], 'Bomber', 'bomb'], [[163], 'Anti-Bomber', 'bomb'], [[189], 'Hero', 'bomb'],
+  [[200], 'Saboteur', 'bomb'], [[180], 'Spy Plane destroyed', 'plane'], [[174], 'Counter-Spy Plane destroyed', 'plane'],
+  [[175, 176], 'Helicopter destroyed', 'plane'], [[162], 'Aircraft Assist', 'plane'], [[177], 'Off The Air', 'bomb'], [[178], 'Road Rage', 'bomb'],
+  [[179], 'Turret Kill', 'bomb'], [[191], 'Hijacker', 'cross'], [[201], 'Share Package', 'cross'], [[199], 'Revive', 'cross'],
+];
 const ANY_WEAPON_ATTACHMENTS = 297512;
 const WEAPONS = 301982;
 const WEAPON_BITS = 143;
@@ -176,10 +198,21 @@ function set(bytes, bit, width, value) {
   }
 }
 
+function text(bytes, bit, size) {
+  let value = '';
+  for (let i = 0; i < size; i += 1) {
+    const code = get(bytes, bit + 8 * i, 8);
+    if (!code) break;
+    value += String.fromCharCode(code);
+  }
+  return value;
+}
+
+export const asSave = (bytes) => (bytes.length === SIZE && new DataView(bytes.buffer).getUint32(4) === VERSION ? bytes : null);
+
 export function readProgress(files) {
   try {
-    const bytes = Uint8Array.from(atob(files[PROGRESS_FILE]), (c) => c.charCodeAt(0));
-    return bytes.length === SIZE && new DataView(bytes.buffer).getUint32(4) === VERSION ? bytes : null;
+    return asSave(Uint8Array.from(atob(files[PROGRESS_FILE]), (c) => c.charCodeAt(0)));
   } catch {
     return null;
   }
@@ -210,6 +243,31 @@ export function rankOf(bytes) {
   };
 }
 
+const TOTALS = { won: WINS, lost: LOSSES, drawn: TIES, finished: COMPLETED, xp: XP, prestige: PRESTIGE };
+
+export const finishedAnother = (before, after) => Boolean(before && after) && gain(before, after, COMPLETED) > 0;
+
+export const saveTotals = (bytes) => (!bytes ? 'unreadable' : Object.entries(TOTALS).map(([name, bit]) => `${name} ${get(bytes, bit, 32)}`).join(' '));
+
+const gain = (kept, next, bit) => get(next, bit, 32) - get(kept, bit, 32);
+
+// The part of a save's record that playing cannot have taken away since an earlier one, or ''.
+export function recordProblem(kept, next) {
+  if (!next) return 'unreadable';
+  // The game counts a loss when a match starts, and takes it back after a win or a draw.
+  return ['won', 'drawn', 'finished'].find((name) => gain(kept, next, TOTALS[name]) < 0) || (gain(kept, next, LOSSES) < -1 ? 'lost' : '');
+}
+
+// The same for the save that directly follows another, with its level and Prestige.
+export function saveProblem(kept, next) {
+  const record = recordProblem(kept, next);
+  if (record) return record;
+  if (!gain(kept, next, PRESTIGE)) return gain(kept, next, XP) < 0 ? 'xp' : '';
+  return gain(kept, next, PRESTIGE) === 1 && rankOf(kept).level === MAX_LEVEL && !get(next, XP, 32) ? '' : 'prestige';
+}
+
+const REPORT_WEAPONS = [...GUNS, ...GEAR.lethal, ...STREAK_ITEMS];
+
 const UNLOCKS = [
   ...GUNS,
   { label: 'Create a Class', level: CLASS_LEVEL },
@@ -223,20 +281,35 @@ function nextUnlock(level) {
   return unlocks.length ? { level: at, labels: unlocks.filter((item) => item.level === at).map((item) => item.label) } : null;
 }
 
-export function matchReport(before, after) {
+export function matchReport(before, after, gametype = '') {
   const gained = (bit) => Math.max(0, get(after, bit, 32) - get(before, bit, 32));
   const [from, to] = [rankOf(before), rankOf(after)];
-  const result = (gained(WINS) && 'won') || (gained(TIES) && 'tied') || (gained(LOSSES) && 'lost') || null;
-  const weapon = GUNS.find((gun) => gun.id === get(after, REPORT.weapon, 8));
-  const weaponKills = get(after, REPORT.weaponKills, 16);
+  const completed = gained(COMPLETED) > 0;
+  // The loss counts from the start of a match, so the save from before it can hold it already. Free-for-All has no result.
+  const result = gametype === 'dm' ? null
+    : (gained(WINS) && 'won') || (gained(TIES) && 'tied') || ((gained(LOSSES) || completed) && 'lost') || null;
+  const finished = Boolean(result) || completed;
+  // The report only names a top weapon in wager matches, but the save counts kills for each one.
+  const weapon = REPORT_WEAPONS.map(({ id, label }) => ({ label, kills: gained(itemBit(id) + ITEM_KILLS) })).reduce((a, b) => (b.kills > a.kills ? b : a));
+  const nemesis = {
+    name: text(after, REPORT.nemesisName, NAME_SIZE).replace(CLAN_TAG, ''), killedYou: get(after, REPORT.nemesisKilledYou, 16), kills: get(after, REPORT.nemesisKills, 16),
+  };
   return {
     result,
     kills: gained(KILLS),
     deaths: gained(DEATHS),
     xp: gained(XP),
     points: gained(POINTS),
-    streak: result ? get(after, REPORT.streak, 16) : 0,
-    weapon: result && weapon && weaponKills ? { label: weapon.label, kills: weaponKills } : null,
+    finished,
+    streak: finished ? get(after, REPORT.streak, 16) : 0,
+    weapon: finished && weapon.kills ? weapon : null,
+    // These come with the game's own report, which stays from an earlier match when this one did not finish.
+    ...(finished && {
+      score: gained(SCORE), headshots: get(after, REPORT.headshots, 16), bonus: get(after, REPORT.matchBonus, 16),
+      nemesis: nemesis.name && nemesis.killedYou + nemesis.kills ? nemesis : null,
+    }),
+    medals: MEDALS.map(([at, label, art]) => ({ label, art, count: Math.max(...at.map((index) => gained(STATS + 32 * index))) }))
+      .filter(({ count }) => count > 0),
     before: from,
     after: to,
     unlocks: UNLOCKS.filter((item) => item.level > from.level && item.level <= to.level).map((item) => item.label),
@@ -244,9 +317,9 @@ export function matchReport(before, after) {
 }
 
 // The arcade profile's format. Nothing for a match that ended before anyone scored.
-export function matchResult(before, after) {
-  const { result, kills, deaths, streak, xp } = matchReport(before, after);
-  if (!result && !kills && !deaths && !xp) return null;
+export function matchResult(before, after, gametype) {
+  const { result, finished, kills, deaths, streak, xp } = matchReport(before, after, gametype);
+  if (!finished && !kills && !deaths && !xp) return null;
   return { ...(result && { result: result === 'tied' ? 'draw' : result }), kills, deaths, extras: { streak, xp } };
 }
 

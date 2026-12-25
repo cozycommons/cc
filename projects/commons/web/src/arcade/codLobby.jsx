@@ -14,14 +14,19 @@ export function useArcadeRequest(supabase, game) {
   return useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
     if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
-    const resp = await fetch(`${api}/arcade/${path}`, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + data.session.access_token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    let resp;
+    try {
+      resp = await fetch(`${api}/arcade/${path}`, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + data.session.access_token,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      throw new Error('Could not reach Cozy Commons. Check your connection and try again.');
+    }
     const payload = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const { detail } = payload;
@@ -50,9 +55,11 @@ export function useOnReturn(session, load) {
 // Another tab, device or the game itself can save first, so a refused save is applied again to the newest copy.
 export function useSavedGame(request, path, session) {
   const [saved, setSaved] = useState(null);
+  const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
-    const doc = await request(path);
+    const doc = await request(path).catch((err) => { setFailed(true); throw err; });
     const next = { rev: doc.rev, files: doc.files || {} };
+    setFailed(false);
     setSaved(next);
     return next;
   }, [request, path]);
@@ -73,7 +80,7 @@ export function useSavedGame(request, path, session) {
     }
   }, [request, path, saved, load]);
 
-  return [saved, update];
+  return [saved, update, failed];
 }
 
 // The browser copy is what the launch uses. The account copy brings it to the player's other PCs.
@@ -185,7 +192,7 @@ export function ControlsPanel({ mouse, keys, children }) {
 }
 
 export function PartyPanel({
-  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, leaveLabel, busy, onInvite, onKick, onLeave, children,
+  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, wholeMap = true, leaveLabel, busy, onInvite, onKick, onLeave, children,
 }) {
   return (
     <section className="halo-card" aria-label="Party">
@@ -198,7 +205,12 @@ export function PartyPanel({
               <div className="halo-lobby-actions">
                 {m.is_host && <span className="halo-tag host">Host</span>}
                 {m.local_players > 1 && <span className="halo-tag">{m.local_players} on one screen</span>}
-                {m.connected != null && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
+                {m.files != null && !m.connected && (
+                  <span className={`halo-tag ${m.files === 100 && wholeMap ? 'ready' : ''}`}>
+                    {m.files < 100 ? `Getting map ${m.files}%` : wholeMap ? 'Map ready' : 'Main files ready'}
+                  </span>
+                )}
+                {m.connected != null && (m.connected || m.files == null) && <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>{m.connected ? 'In game' : 'Lobby'}</span>}
                 {onKick && room.is_host && !m.is_host && (
                   <>
                     <button type="button" className="halo-btn" onClick={() => onKick(m.user_id, false)} disabled={busy}>Kick</button>
@@ -214,9 +226,11 @@ export function PartyPanel({
         <p>Just you for now. Friends who open your link land in your match.</p>
       )}
       <div className="halo-lobby-actions">
-        <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
-          {room ? 'Copy invite link' : 'Invite friends'}
-        </button>
+        {onInvite && (
+          <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
+            {room ? 'Copy invite link' : 'Invite friends'}
+          </button>
+        )}
         {room && (
           <button type="button" className="halo-btn halo-btn-danger" onClick={onLeave} disabled={busy}>
             {leaveLabel || (room.is_host ? 'Close room' : 'Leave room')}
@@ -228,11 +242,12 @@ export function PartyPanel({
   );
 }
 
-export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoinCode }) {
+export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabled = false, onJoinCode }) {
   function submit(event) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
     if (code) onJoinCode(code);
+    else event.currentTarget.elements.code?.focus();
   }
   return (
     <>
@@ -253,8 +268,8 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoin
         </>
       )}
       <form className="halo-lobby-actions" onSubmit={submit}>
-        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" />
-        <button type="submit" className="halo-btn">Join by code</button>
+        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" disabled={disabled} />
+        <button type="submit" className="halo-btn" disabled={disabled}>Join by code</button>
       </form>
     </>
   );

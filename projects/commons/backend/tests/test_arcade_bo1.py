@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +20,7 @@ from arcade.bo1_relay import (
 from arcade.bo1_rooms import (
     BROADCAST_IP,
     FRAME_HEADER_BYTES,
+    MAPS,
     MAX_DATAGRAM_BYTES,
     ROOM_CODE_RE,
     SUBNET_BROADCAST_IP,
@@ -544,6 +546,31 @@ def test_bo1_peer_backpressure_and_rate_limit():
     assert peer.allow_datagram(t0 + 0.15) is True
 
 
+def test_bo1_relay_answers_pings_but_closes_a_flood(bo1):
+    env = bo1(limits=Bo1RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    _ctx, ws, _hello = connect_bo1(env, code, ticket)
+    for _ in range(5):
+        ws.send_json({"type": "ping"})
+    assert ws.receive_json() == {"type": "pong"}
+    assert ws.receive_json() == {"type": "pong"}
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4429
+
+
+def test_bo1_unread_replies_are_bounded():
+    seat = Bo1RelaySeat(user_id="bob", ip=ip_from_octet(2), ip_text=ip_text(ip_from_octet(2)), is_host=False, name="Woods", max_players=4)
+    peer = Bo1Peer(websocket=None, code="zm-123456", seat=seat, limits=Bo1RelayLimits(control_queue=3))
+    for _ in range(3):
+        peer.send_control({"type": "pong"})
+    assert peer.closing is None
+    peer.send_control({"type": "pong"})
+    assert peer.closing == (4429, "control queue overflow")
+    assert not peer.control
+
+
 def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now = {"t": 2000.0}
     hub = Bo1RoomHub(clock=lambda: now["t"])
@@ -555,3 +582,35 @@ def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now["t"] += 120.0
     hub.sweep()
     assert code not in hub.rooms
+
+
+def test_bo1_page_names_every_multiplayer_map():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for key, entry in MAPS.items():
+        if entry.mode == "mp":
+            assert f"{key}: '{entry.label}'" in page
+
+
+def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
+    env = bo1()
+    created = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp", "map": "mp_nuked"}).json()
+    path = f"/arcade/bo1/rooms/{created['code']}"
+    env.as_user("bob").get(path)
+
+    def files():
+        return {m["user_id"]: m["files"] for m in env.as_user("alice").get(path).json()["members"]}
+
+    def report(user, map_name, percent):
+        return env.as_user(user).post(f"{path}/files", json={"map": map_name, "percent": percent}).status_code
+
+    assert files() == {"alice": None, "bob": None}
+    assert report("bob", "mp_nuked", 64) == 200
+    assert files() == {"alice": None, "bob": 64}
+    env.as_user("alice").patch(path, json={"map": "mp_villa"})
+    assert files()["bob"] is None
+    assert report("bob", "mp_villa", 100) == 200
+    assert files()["bob"] == 100
+    assert report("bob", "mp_villa", None) == 200
+    assert files()["bob"] is None
+    assert report("cara", "mp_villa", 1) == 403
+    assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]

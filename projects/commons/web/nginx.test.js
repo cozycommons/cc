@@ -60,12 +60,12 @@ describe('enforced CSP', () => {
       expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);
     }
   });
-  it('permits only the Arcade player frame on general pages and no frames on credentials', () => {
+  it('permits only the Arcade player frame and the Black Ops file page on general pages and no frames on credentials', () => {
     const frameSources = policy => policy.match(/(?:^|; )frame-src ([^;]+)/)[1];
-    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame');
+    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(policies.credentials)).toBe("'none'");
     const separate = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'https://play.example.test/');
-    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame');
+    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(separate.credentials)).toBe("'none'");
     expect(separate.general).not.toMatch(/connect-src[^;]*play\.example/);
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'http://play.example.test')).toThrow();
@@ -126,7 +126,7 @@ it('lets only the Arcade document start a same-origin coach worker and frame web
   expect(documentKind('/arcade/kids')).toBe('arcade');
   expect(policies.arcade).toBe(
     policies.general
-      .replace('frame-src https://api.example.test/arcade/frame', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
+      .replace('frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
       .replace("worker-src 'none'", "worker-src 'self'"),
   );
   expect(policies.credentials).toContain("worker-src 'none'");

@@ -812,7 +812,8 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
 
 ## Black Ops matches
 
-A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
+A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. The lobby offers no match without bots, because
+the game fills the teams when it is asked for none, and shows an older choice of 0 as the usual 9. **Play Multiplayer** passes them to the
 game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console commands, so nobody uses the game's
 menus:
 
@@ -843,15 +844,30 @@ can take over 20 seconds.
 If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
 minutes, it stops and says to reload, which leads back to the lobby.
 
-Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
-deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
-the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
+Between Multiplayer matches the page covers the game's lobby with the shared `cozy-after-match.mjs` panel. `after.mjs`
+fills it from two places, and leaves a line out when the game did not report it:
+
+- `matchReport` in `progress.mjs` compares the save from before the match with the newest one: result, score, kills,
+  deaths, top weapon, XP, CoD Points, unlocks and medals. Headshots, best streak, Nemesis and match bonus come from the after
+  action report the game writes into that save. The panel redraws if the game saves late.
+- `board.mjs` reads the scoreboard and team scores from the running game every three seconds, with the two last columns that mode has in
+  the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
+
+**Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
+`after-look.mjs` holds the Multiplayer and Zombies looks and draws their backdrops and medals, so there are no image files.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
 save wins and the other says that its rank is not being saved.
+
+The page refuses a save the game cannot have reached by playing (`saveProblem` in `progress.mjs`): fewer wins, draws, finished
+matches or XP, more than one loss less, or a Prestige that skips a level or keeps its XP. The game counts a loss when a match
+starts and takes that one back later. Each save is compared with the one the session started from, the last one the account
+took and the last one written. A save that cannot be read is refused too. The last good save then stays, nothing more is
+saved until the page is opened again, the player is told, and the numbers go into a performance report. A stats reset in
+the game's own menus is refused the same way.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
@@ -862,22 +878,39 @@ and applies the pick once more. It refuses edits while the player's game is conn
 would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
 
-`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
-must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
-that changes `progress.mjs` alone must touch the web app as well.
+`progress.mjs` and `parts.mjs` live beside the game page and the web app imports them too, so the web image copies them and both services
+must be redeployed when they change. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes only those must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
 own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
 
-`bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
-translate while you play. The page fetches the pack once per `shaderPackVersion` and gives up five seconds after the
-game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
-game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+`bin/web/` can also hold packs that spare the game work while you play. The page fetches three for the map it starts on:
 
-`pipeline-pack-bo1mp.bin.gz` and `pipeline-pack-bo1zm.bin.gz` sit beside them and list the draw setups a match uses. The
-engine prepares those while the match loads, so the first fight does not stop to build them. Publish both kinds together:
-a list only helps with the shaders it was recorded with.
+- `shader-pack-bo1mp-common.bin.gz` or `shader-pack-bo1zm-common.bin.gz`: shaders most maps share, already translated.
+- `shader-pack-<map>.bin.gz`: the rest of that map's shaders.
+- `pipeline-pack-<map>.bin.gz`: the draw setups that map uses. The engine prepares them while the match loads.
+
+Each pack is fetched once per `shaderPackVersion`, and the page gives up five seconds after the game's own code is ready.
+The engine checks every entry and skips the ones it cannot use. A map without packs builds its own list as it is played.
+Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
+only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
+
+While players wait in a room, the lobby downloads the map for them. It embeds `/arcade/bo1/web/keep` hidden, because the
+game reads its files from a browser store that belongs to the API address. `keep.mjs` fetches the 1 MB parts listed in
+`parts.mjs` under the names the game uses, checks each against the library's manifest, and tells the lobby how far it
+is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
+found in the store afterwards. The host can always start.
+
+- The lists are recorded from first visits, for every map a room can pick. A new Multiplayer map gets the common parts and
+  its own file, the game loads the rest, and the lobby says "Main files ready" instead of "Map ready". A new Zombies map gets
+  no early download until it has a list. Scenery pictures come last, because Zombies loads most of them during play.
+- Phones, mobile data and data saving get no early download. After a failure the lobby tries again after 5 seconds, 30
+  seconds and then every 2 minutes. When the browser has no room it stops for that map.
+- Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.
+- The store is trimmed to 1.5 GB: files of older versions first, then the parts downloaded longest ago, even if that map was played recently. Nothing is dropped while a game is open
+  (the game page holds the `cozy-bo1-playing` lock). Saves and settings are kept elsewhere and never touched.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.

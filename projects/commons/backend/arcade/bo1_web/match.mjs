@@ -1,11 +1,18 @@
-import { matchResult } from './progress.mjs';
+import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
+import { asSave, finishedAnother, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
+const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
+const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
 const STEP_MS = 250;
+const SOLO_LOAD_CHECK_MS = 250;
+const SKIP_PRESS_STEPS = 2;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
+// The host sends about 20 updates a second, also while the final scores are up.
+const HOST_GONE_STEPS = 8;
 const RETRY_CHECKS = 3;
 const NEXT_MATCH_CHECKS = 10;
 const UPLOAD_CHECKS = 10;
@@ -87,7 +94,10 @@ export function matchFromParams(params) {
     const alone = players === 1 && params.get('friends') !== '1';
     const asked = params.get('map') || '';
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
-    return alone ? { solo: true, map } : { zombies: true, kind, map, players };
+    if (!alone) return { zombies: true, kind, map, players };
+    const skipParam = params.get('skip_intro');
+    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1' };
+    return { solo: true, map };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes'].includes(kind)) return null;
   const map = params.get('map') || 'mp_nuked';
@@ -113,6 +123,11 @@ export function botTeams({ bots, players, gametype }) {
   const friends = Math.max(players, Math.ceil((bots + players) / 2));
   return { friends, enemies: bots + players - friends };
 }
+
+// With no number the game fills the teams by itself.
+const botWords = ({ bots }) => (bots ? `${bots} bot${bots === 1 ? '' : 's'}` : 'with bots');
+
+export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
 export function hostCommands(match) {
   const { friends, enemies } = botTeams(match);
@@ -145,12 +160,21 @@ export function writeProgress(storage, bytes, key = PROGRESS_KEY) {
 }
 
 // The browser copy is newer only while it still carries the account's revision. Otherwise another device played since.
-export async function openProgress({ storage, token = '', say = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
+// A save the game cannot have reached from the last good ones by playing is never written.
+export async function openProgress({ storage, token = '', say = () => {}, report = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
   const headers = { 'x-profile-token': token };
   let key = PROGRESS_KEY;
   let rev = null;
   let uploaded = '';
+  let inAccount = null;
   let busy = false;
+  let stopped = false;
+  const refuse = (problem, kept, next) => report(`save refused (${problem}): ${saveTotals(kept)}, then ${saveTotals(next)}`);
+  const stop = (...facts) => {
+    stopped = true;
+    say(NOT_SAVED);
+    refuse(...facts);
+  };
   if (token) {
     try {
       const reply = await request({ headers });
@@ -159,18 +183,48 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
       key = `${PROGRESS_KEY}:${saved.user_key}`;
       rev = saved.rev;
       uploaded = saved.files?.[PROGRESS_FILE] || '';
-      if (uploaded && storage.getItem(`${key}:rev`) !== String(rev)) storage.setItem(key, uploaded);
-      storage.setItem(`${key}:rev`, String(rev));
+      inAccount = readSave({ [PROGRESS_FILE]: uploaded });
+      if (inAccount && storage.getItem(`${key}:rev`) !== String(rev)) storage.setItem(key, uploaded);
+      if (inAccount || !uploaded) storage.setItem(`${key}:rev`, String(rev));
     } catch {
       say('could not reach your account, so this rank stays in this browser');
     }
   }
+  const inBrowser = readSave({ [PROGRESS_FILE]: storage.getItem(key) });
+  let first = inBrowser;
+  let last = inBrowser;
+  if ((uploaded && !inAccount) || (!uploaded && storage.getItem(key) && !inBrowser)) {
+    stop('unreadable', inAccount, inBrowser);
+  } else if (inAccount) {
+    const problem = saveProblem(inAccount, inBrowser);
+    if (problem) {
+      refuse(problem, inAccount, inBrowser);
+      storage.setItem(`${key}:refused`, storage.getItem(key) || '');
+      storage.setItem(key, uploaded);
+      first = inAccount;
+      last = inAccount;
+    }
+  }
   return {
     read: () => readProgress(storage, key),
-    write: (bytes) => writeProgress(storage, bytes, key),
+    stopped: () => stopped,
+    write(bytes) {
+      if (stopped) return;
+      const next = asSave(bytes);
+      const older = [first, inAccount].find((save) => save && recordProblem(save, next));
+      const problem = (last && saveProblem(last, next)) || (older && recordProblem(older, next));
+      if (problem) {
+        stop(problem, older || last, next);
+        return;
+      }
+      if (!next) return;
+      first ??= next;
+      last = next;
+      writeProgress(storage, next, key);
+    },
     async upload(keepalive = false) {
       const text = storage.getItem(key) || '';
-      if (rev === null || busy || text === uploaded) return;
+      if (stopped || rev === null || busy || text === uploaded) return;
       busy = true;
       try {
         const reply = await request({
@@ -185,6 +239,7 @@ export async function openProgress({ storage, token = '', say = () => {}, reques
         } else if (reply.ok) {
           rev = (await reply.json()).rev;
           uploaded = text;
+          inAccount = readSave({ [PROGRESS_FILE]: text });
           storage.setItem(`${key}:rev`, String(rev));
         }
       } catch {
@@ -207,6 +262,29 @@ const NO_RESULTS = { start: () => null };
 const nothing = () => false;
 const NO_SCORE = { check: nothing, leave: nothing, next: nothing, wait: nothing, close: nothing, showing: nothing, pressed: nothing, waitingToSpawn: nothing, hold: nothing };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+export function readSeenIntros(storage, key = SEEN_INTROS_KEY) {
+  try {
+    const parsed = JSON.parse(storage?.getItem?.(key) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed.filter((m) => ZOMBIES_MAP.test(m)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markIntroSeen(storage, map, key = SEEN_INTROS_KEY) {
+  if (!storage?.setItem || !ZOMBIES_MAP.test(map || '')) return;
+  const seen = readSeenIntros(storage, key);
+  if (seen.has(map)) return;
+  seen.add(map);
+  try { storage.setItem(key, JSON.stringify([...seen])); } catch { /* private mode */ }
+}
+
+function readDvar(game, name) {
+  if (!game._rex_bo1_dvar_query || !game._rex_bo1_dvar_char) return null;
+  for (const char of name) game._rex_bo1_cmd_char(char.charCodeAt(0));
+  return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
+}
 
 function commandRunner(game) {
   return (line) => {
@@ -241,12 +319,9 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     }
     return done();
   };
-  const notice = () => {
-    if (!game._rex_bo1_dvar_query) return '';
-    for (const char of 'com_errorMessage') game._rex_bo1_cmd_char(char.charCodeAt(0));
-    return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
-  };
-  // The game stays on an error notice until its text is gone, then returns to the menus by itself.
+  const notice = () => readDvar(game, 'com_errorMessage') || '';
+  // The game stays on an error notice until its text is gone, then returns to the menus by itself. A map that starts loading
+  // on top of a notice stops the game, and the host can start the next one at any moment, so the notice goes at once.
   // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
   const settledInMenus = async (started) => {
     let settled = 0;
@@ -254,9 +329,11 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return until(() => {
       const text = notice();
       if (text) {
-        if (!noticed) say(`${text}. Going back to the menus`);
+        if (!noticed) {
+          say(`${text}. Going back to the menus`);
+          run('set com_errorMessage ""');
+        }
         noticed = (noticed + 1) % NOTICE_CHECKS;
-        if (!noticed) run('set com_errorMessage ""');
       }
       settled = !text && inMenus() ? settled + 1 : 0;
       return settled > MENU_SETTLE_CHECKS || (started && inGame());
@@ -314,9 +391,10 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         const count = game._rex_bo1_party_count();
         if (count !== shown && count < match.players) say(`waiting for friends: ${friends(count)}`);
         shown = count;
-        return count >= match.players || (count > 0 && score.pressed());
+        return count >= match.players || (count > 0 && score.pressed()) || notice();
       }, kept ? SEARCH_CHECKS : patience);
       if (!running()) return;
+      if (notice()) continue;
       const count = game._rex_bo1_party_count();
       if (!count) {
         say('the room did not open, trying again');
@@ -329,13 +407,26 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         ZOMBIES_LINK.forEach(run);
         say('looking for the host');
       }
-      for (let search = 0; running() && !game._rex_bo1_party_count(); search += 1) {
-        game._rex_bo1_join_begin();
-        if (await until(() => game._rex_bo1_party_count() > 0, SEARCH_CHECKS)) break;
+      let refused = false;
+      let answering = false;
+      for (let search = 0; running() && !refused && !game._rex_bo1_party_count(); search += 1) {
+        if (!answering) game._rex_bo1_join_begin();
+        await until(() => game._rex_bo1_party_count() > 0 || notice(), SEARCH_CHECKS);
+        refused = Boolean(notice());
+        // A search that has found the host waits for its answer. Another search on top would join again during the game.
+        answering = !answering && !game._rex_bo1_join_searching();
+        if (!refused && game._rex_bo1_party_count() > 0) break;
         say('no open game yet. You join as soon as the host opens one');
         if (!search && !score.showing()) score.wait('Waiting for your friends', 'You get in as soon as the host has a game open for you. Keep this page open.');
       }
       if (!running()) return;
+      // The host was just starting. The refusal leaves a notice, and joining on top of it stops the game: the join closes the
+      // notice, and the game then goes back to its menus while the map is loading.
+      if (refused) {
+        run('set com_errorMessage ""');
+        await until(() => !notice(), NOTICE_CHECKS);
+        continue;
+      }
       say('in the room, waiting for the host to start');
       if (!score.showing()) score.close();
       await until(() => !inMenus() || !game._rex_bo1_party_count(), Infinity);
@@ -365,36 +456,68 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
 
 // The game starts the map again by itself about 25 seconds after everyone dies, unless it is paused. It lifts a pause
 // when it opens its own scoreboard, so the page asks again at every check.
-async function runZombiesAlone(game, match, { score, say, sleep, running }) {
+async function runZombiesAlone(game, match, { score, say, sleep, running, storage = null, pressSkip = null, bootMark = () => {} }) {
   const run = commandRunner(game);
   const inMenus = () => game._rex_bo1_in_menus?.() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
   const inGame = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
+  const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
+  const shouldSkip = () => match.skipIntro === true || (match.skipIntro !== false && readSeenIntros(storage).has(match.map));
+  const onTargetMap = (startFrames) => {
+    if (inMenus() || inGame()) return false;
+    const currentMap = readDvar(game, 'mapname');
+    if (currentMap !== null) return currentMap === match.map;
+    return frames() > startFrames;
+  };
   let settled = 0;
   let playing = 0;
+  let entered = false;
+  let skipTicks = 0;
+  let skipPresses = 0;
+  let startFrames = frames();
   run(`map ${match.map}`);
+  bootMark('map-sent', match.map);
   say('starting your map');
   while (running()) {
-    await sleep(LOBBY_CHECK_MS);
+    await sleep(playing < 2 && !settled ? SOLO_LOAD_CHECK_MS : LOBBY_CHECK_MS);
     score.check();
     settled = inMenus() ? settled + 1 : 0;
     playing = inGame() ? playing + 1 : 0;
+    if (!entered && playing > 0) {
+      entered = true;
+      markIntroSeen(storage, match.map);
+      if (skipPresses > 0) bootMark('intro-skip', `${match.map} presses=${skipPresses}`);
+      bootMark('in-game', match.map);
+    } else if (!entered && pressSkip && shouldSkip() && onTargetMap(startFrames)) {
+      if (skipTicks % SKIP_PRESS_STEPS === 0) {
+        skipPresses += 1;
+        await pressSkip();
+      }
+      skipTicks += 1;
+    }
     if (playing === 2) say('in the game');
     if (settled > MENU_SETTLE_CHECKS) score.leave();
     if (!score.showing()) continue;
     if (!settled) score.hold(!score.pressed());
     if (!score.pressed()) continue;
     score.close();
-    run(settled ? `map ${match.map}` : 'fast_restart');
+    const fromMenus = settled > 0;
+    run(fromMenus ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
     playing = 0;
-    await sleep(LOBBY_CHECK_MS * MENU_SETTLE_CHECKS);
+    if (fromMenus) {
+      entered = false;
+      skipTicks = 0;
+      skipPresses = 0;
+      startFrames = frames();
+    }
+    await sleep(LOBBY_CHECK_MS);
   }
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true, storage = null, pressSkip = null, bootMark = () => {} }) {
   const run = commandRunner(game);
   if (match.solo) {
-    await runZombiesAlone(game, match, { score, say, sleep, running });
+    await runZombiesAlone(game, match, { score, say, sleep, running, storage, pressSkip, bootMark });
     return;
   }
   if (match.zombies) {
@@ -421,7 +544,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
 
   const host = () => {
     hostCommands(match).forEach(run);
-    say(`starting ${match.map} (${match.gametype}) with ${match.bots} bots`);
+    say(matchLine(match));
   };
   const join = (text) => {
     [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);
@@ -431,6 +554,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   if (match.kind === 'classes') CLASSES.forEach(run);
   else if (match.kind === 'host') host();
   else join('looking for the host');
+  if (progress.stopped?.()) say(NOT_SAVED);
 
   const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
   let drawn = 0;
@@ -439,15 +563,38 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let resting = false;
   let before = null;
   let result = null;
+  let seen = null;
   const report = () => {
-    after.show(before, latest);
-    const facts = before && latest ? matchResult(before, latest) : null;
-    if (facts) result?.end(facts);
+    if (progress.stopped?.()) {
+      after.show(null, null, { seen, saved: NOT_SAVED });
+      return;
+    }
+    const facts = before && latest ? matchResult(before, latest, match.gametype) : null;
+    const sending = facts && result?.end(facts);
+    const [ended, from, to] = [result, before, latest];
+    after.show(from, to, { seen, saved: sending ? undefined : false });
+    sending?.then((saved) => {
+      if (resting && ended === result && to === latest) after.show(from, to, { seen, saved });
+    });
+  };
+  let ending = null;
+  // Without this the game waits for a host who has left a finished match, and then says the connection was lost.
+  const leftFinished = () => {
+    if (!ending) return false;
+    if (ending.left) return game._rex_bo1_client_state() < CONNECTING;
+    const heard = lastUpdate(game);
+    ending.quiet = heard && heard === ending.heard ? ending.quiet + 1 : 0;
+    ending.heard = heard;
+    if (ending.quiet >= HOST_GONE_STEPS) {
+      ending.left = true;
+      run('disconnect');
+    }
+    return false;
   };
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) await sleep(STEP_MS);
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
@@ -461,6 +608,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         playing = true;
         before = latest;
         result = results.start();
+        seen = null;
         steady = 0;
         run('set cl_timeout 60');
         say('in the match');
@@ -470,8 +618,11 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         if (steady === STEADY_MATCH_CHECKS) run('set cl_timeout 10');
       }
       drawn = frames();
+      if (state >= IN_MATCH) seen = readBoard(game) || seen;
+      if (match.kind === 'join' && finishedAnother(before, latest)) ending ??= { heard: 0, quiet: 0 };
       continue;
     }
+    ending = null;
     if (playing && !resting) {
       resting = true;
       report();

@@ -1,94 +1,71 @@
 import { matchReport } from './progress.mjs';
+import { matchLook, medalRow } from './after-look.mjs';
+import { modeName, scoreboard } from './board.mjs';
 
 const TITLES = { won: 'Victory', lost: 'Defeat', tied: 'Draw' };
-const plus = (n) => `+${n.toLocaleString('en-US')}`;
+const number = (n) => n.toLocaleString('en-US');
+const plus = (n) => `+${number(n)}`;
+const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${number(n)} times`);
 
-export function afterLines(report) {
-  if (!report) return { title: 'Match over', rows: [], rank: null, unlocks: '' };
-  const { result, kills, deaths, xp, points, streak, weapon, before, after, unlocks } = report;
-  return {
+function nemesisLine({ name, killedYou, kills }) {
+  if (!kills) return `${name} · killed you ${times(killedYou)}`;
+  if (!killedYou) return `${name} · you killed them ${times(kills)}`;
+  return `${name} · got you ${killedYou}, you got them ${kills}`;
+}
+
+// What the panel says about a match. `seen` is the last scoreboard read, `report` comes from the player's save.
+export function afterMatch(report, seen, gametype = '') {
+  const board = seen ? scoreboard(seen, gametype) : null;
+  const mine = seen?.seats.find((seat) => seat.me);
+  const { result = null, finished = false, streak = 0, headshots = 0 } = report || {};
+  const shown = finished || !mine ? report || {} : mine;
+  const { xp = 0, bonus = 0, points = 0, nemesis = null, weapon = null, medals = [], unlocks = [], before, after } = report || {};
+  const view = {
     title: TITLES[result] || 'Match over',
-    rows: [
-      ['Kills / deaths', `${kills} / ${deaths}`],
-      streak > 1 && ['Best streak', String(streak)],
-      weapon && ['Best weapon', `${weapon.label} · ${weapon.kills} ${weapon.kills === 1 ? 'kill' : 'kills'}`],
-      ['Match XP', plus(xp)],
-      points > 0 && ['Points earned', plus(points)],
+    news: [board?.news, modeName(gametype)].filter(Boolean).join(' · '),
+    highlights: [
+      typeof shown.score === 'number' && { label: 'Score', value: number(shown.score) },
+      typeof shown.kills === 'number' && { label: 'Kills / deaths', value: `${number(shown.kills)} / ${number(shown.deaths)}` },
+      finished && { label: 'Best streak', value: number(streak) },
+      finished && { label: 'Headshots', value: number(headshots) },
     ].filter(Boolean),
-    rank: {
-      level: after.level,
-      title: after.level > before.level ? `Level up: ${before.level} to ${after.level}` : `Level ${after.level}`,
-      left: after.left,
-      fraction: after.fraction,
-    },
-    unlocks: unlocks.length ? `Unlocked ${unlocks.join(', ')}` : '',
+    medals,
+    rows: [
+      nemesis && ['Nemesis', nemesisLine(nemesis)],
+      weapon && ['Top weapon', `${weapon.label} · ${number(weapon.kills)} ${weapon.kills === 1 ? 'kill' : 'kills'}`],
+      xp > 0 && ['Match XP', bonus > 0 ? `${plus(xp)} · ${number(bonus)} match bonus` : plus(xp)],
+      points > 0 && ['CoD Points', plus(points)],
+    ].filter(Boolean),
+    board,
   };
+  if (after) {
+    view.rank = {
+      level: after.level, level_before: before.level, left: after.left, fraction: after.fraction,
+      ...(unlocks.length && { note: `Unlocked ${unlocks.join(', ')}` }),
+    };
+  }
+  return view;
 }
 
-function element(tag, className, ...children) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-}
-
-export function createAfterPanel(root, { onLobby }) {
+export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
   let skip = false;
-  let timer = 0;
-  let focused = null;
-  const report = element('div', 'after-box');
-  const count = element('p', 'after-count');
-  const play = element('button', 'after-play', 'Play now');
-  const lobby = element('button', '', 'Change map or class');
-  play.type = 'button';
-  lobby.type = 'button';
-  play.addEventListener('click', () => { skip = true; play.disabled = true; play.textContent = 'Starting…'; });
-  lobby.addEventListener('click', () => { lobby.disabled = true; onLobby(); });
-  const nextTitle = element('p', 'after-dim');
-  const next = element('div', 'after-box after-next', nextTitle, count, play, lobby);
-  root.replaceChildren(report, next);
-  // The game listens for keys on the page, so keys pressed on these buttons must stop here.
-  for (const type of ['keydown', 'keyup']) root.addEventListener(type, (event) => event.stopPropagation());
-
+  const look = matchLook();
+  const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after) {
-      const { title, rows, rank, unlocks } = afterLines(before && after ? matchReport(before, after) : null);
-      const list = element('dl', '');
-      for (const [label, value] of rows) list.append(element('div', '', element('dt', '', label), element('dd', '', value)));
-      report.replaceChildren(element('h2', '', title), list);
-      if (!rank) return;
-      const bar = element('progress', '');
-      bar.max = 1;
-      bar.value = rank.fraction;
-      bar.setAttribute('aria-label', 'Progress to the next level');
-      const left = rank.left ? `${rank.left.toLocaleString('en-US')} XP to level ${rank.level + 1}` : 'Top level';
-      report.append(element('div', 'after-rank',
-        element('strong', '', String(rank.level)),
-        element('div', '', element('b', '', rank.title), bar, element('span', '', unlocks || left))));
+    show(before, after, { seen = null, saved = false } = {}) {
+      const report = before && after ? matchReport(before, after, gametype) : null;
+      const { medals, ...view } = afterMatch(report, seen, gametype);
+      const result = report?.result === 'tied' ? 'draw' : report?.result || '';
+      panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });
     },
     open(seconds) {
       skip = false;
-      play.disabled = false;
-      play.textContent = 'Play now';
-      play.hidden = seconds === null;
-      nextTitle.textContent = seconds === null ? 'Next match' : 'Next match in';
-      let left = seconds;
-      const tick = () => { count.textContent = seconds === null ? 'Waiting for the host' : `0:${String(Math.max(0, left)).padStart(2, '0')}`; left -= 1; };
-      tick();
-      clearInterval(timer);
-      timer = setInterval(tick, 1000);
-      root.hidden = false;
-      if (document.pointerLockElement) document.exitPointerLock();
-      focused = document.activeElement;
-      (play.hidden ? lobby : play).focus();
+      panel.open(seconds === null ? { waitingFor: 'Waiting for the host' } : { seconds });
     },
     close() {
       skip = false;
-      clearInterval(timer);
-      if (root.hidden) return;
-      root.hidden = true;
-      focused?.focus?.();
+      panel.close();
     },
   };
 }
