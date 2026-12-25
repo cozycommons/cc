@@ -249,6 +249,7 @@ export async function openProgress({ storage, token = '', say = () => {}, report
         const now = await account();
         if (now.text === unanswered) keep(now.text, now.rev);
         unanswered = '';
+        if (text === uploaded) return;
       }
       storage.setItem(`${key}:sent`, text);
       const reply = await request({
@@ -259,6 +260,7 @@ export async function openProgress({ storage, token = '', say = () => {}, report
       });
       if (reply.status === 409) playedElsewhere();
       else if (reply.ok) keep(text, (await reply.json()).rev);
+      else if (reply.status >= 500) unanswered ||= text;
     } catch {
       unanswered ||= text;
     }

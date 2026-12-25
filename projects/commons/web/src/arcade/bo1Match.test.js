@@ -735,6 +735,7 @@ describe('Black Ops match start', () => {
         if (mode === 'offline') throw new Error('offline');
         const reply = await request(options);
         if (mode === 'lost') throw new Error('no answer');
+        if (mode === 'cut off by the proxy') return { ok: false, status: 502 };
         return new Promise((done) => { answers.push(() => done(reply)); });
       });
       return Object.assign(account, { set: (next) => { mode = next; }, answer: () => { mode = 'now'; answers.shift()(); } });
@@ -773,7 +774,7 @@ describe('Black Ops match start', () => {
       expect(savedBytes(account.account.files)).toEqual(save({ wins: 6, xp: 6000 }));
     });
 
-    it.each(['lost', 'offline'])('goes on saving after an upload that was %s', async (how) => {
+    it.each(['lost', 'offline', 'cut off by the proxy'])('goes on saving after an upload that was %s', async (how) => {
       const account = slowAccount();
       const { progress, say } = await session({ account });
       account.set(how);
@@ -886,6 +887,7 @@ describe('Black Ops match start', () => {
     ['fewer wins', { wins: 4 }], ['fewer draws', { ties: 0 }], ['fewer finished matches', { completed: 9 }], ['less XP', { xp: 4999 }],
     ['two losses gone', { losses: 2 }], ['a lower Prestige', { prestige: 1 }, { prestige: 2, xp: 0 }],
     ['two Prestiges at once', { xp: 0, prestige: 2 }, { xp: RANK_50 }], ['a Prestige before level 50', { xp: 0, prestige: 1 }],
+    ['a Prestige past the last one', { xp: 0, prestige: 16 }, { xp: RANK_50, prestige: 15 }],
     ['a Prestige that keeps its XP', { xp: RANK_50, prestige: 1 }, { xp: RANK_50 }],
     ['a Prestige that loses wins', { xp: 0, prestige: 1, wins: 0 }, { xp: RANK_50 }],
   ])('keeps the last good save after %s, says so once and stops saving', async (_, bad, before = {}) => {

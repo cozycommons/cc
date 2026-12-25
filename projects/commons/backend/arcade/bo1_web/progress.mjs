@@ -267,7 +267,7 @@ export function saveProblem(kept, next) {
   const record = recordProblem(kept, next);
   if (record) return record;
   if (!gain(kept, next, PRESTIGE)) return gain(kept, next, XP) < 0 ? 'xp' : '';
-  return gain(kept, next, PRESTIGE) === 1 && rankOf(kept).level === MAX_LEVEL && !get(next, XP, 32) ? '' : 'prestige';
+  return gain(kept, next, PRESTIGE) === 1 && get(next, PRESTIGE, 32) <= MAX_PRESTIGE && rankOf(kept).level === MAX_LEVEL && !get(next, XP, 32) ? '' : 'prestige';
 }
 
 // The same for a save that any number of matches can lie between, such as the account's and the browser's.
