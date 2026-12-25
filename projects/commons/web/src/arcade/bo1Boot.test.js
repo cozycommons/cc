@@ -1,0 +1,81 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+const shellPath = resolve(process.cwd(), '../backend/arcade/bo1_web/cozy_bo1_shell.html');
+const shell = () => readFileSync(shellPath, 'utf8');
+const shellSlice = (from, to) => {
+  const text = shell();
+  const start = text.indexOf(from);
+  const end = to ? text.indexOf(to, start) : text.length;
+  if (start < 0 || end < 0) throw new Error(`missing shell slice: ${from} .. ${to}`);
+  return text.slice(start, end);
+};
+
+describe('Black Ops shell boot', () => {
+  it('parses the inline script cleanly with no syntax errors', () => {
+    const html = shell();
+    const match = html.match(/<script>\s*([\s\S]*?)<\/script>/);
+    expect(match).toBeTruthy();
+    expect(() => new Function(match[1])).not.toThrow();
+  });
+
+  it('checks OPFS DLC presence quickly without walking bo1-game or importing STFS extractors', async () => {
+    const visited = [];
+    const directory = async (path) => {
+      visited.push(path);
+      return {
+        async *entries() {
+          yield ['pack1', { kind: 'file' }];
+        },
+      };
+    };
+    const gameSource = { textContent: '' };
+    const code = shellSlice('var storageRefreshed = false;', 'async function refreshStorage()');
+    const run = new Function(
+      'directory', 'contentDir', 'dlcDir', 'form', '$', 'opfsGame',
+      `let opfsDlc = 0; ${code}; return checkOpfsDlcQuick().then(() => ({ opfsDlc, text: $('game-source').textContent }));`,
+    );
+    const result = await run(
+      directory, 'bo1-content', 'dlc',
+      { elements: { web_game_url: { value: '/arcade/bo1/fridge/game/' } } },
+      () => gameSource, { xex: false },
+    );
+    expect(visited).toEqual(['bo1-content/dlc']);
+    expect(result.opfsDlc).toBe(1);
+    expect(result.text).toContain('/arcade/bo1/fridge/game/');
+  });
+
+  it('deduplicates bo1zm.js preloads and resets the cache on failure so retries work', async () => {
+    const calls = [];
+    let fail = true;
+    const fetchFridgeAsset = vi.fn(async (url) => {
+      calls.push(url);
+      if (fail) { fail = false; throw new Error('transient'); }
+      return { text: async () => 'console.log("ok");' };
+    });
+    const marks = [];
+    const code = shellSlice('var preloadedJsUrl = null;', 'var shaderSeedKey = null;');
+    const startJsPreload = new Function(
+      'fetchFridgeAsset', 'bootMark',
+      `${code}; return startJsPreload;`,
+    )(fetchFridgeAsset, (...args) => marks.push(args));
+
+    await expect(startJsPreload('/arcade/bo1/fridge/bin/web/bo1zm.js', 'bo1zm.js')).rejects.toThrow('transient');
+    const p1 = startJsPreload('/arcade/bo1/fridge/bin/web/bo1zm.js', 'bo1zm.js');
+    const p2 = startJsPreload('/arcade/bo1/fridge/bin/web/bo1zm.js', 'bo1zm.js');
+    expect(p1).toBe(p2);
+    expect(await p1).toBe('console.log("ok");');
+    expect(calls).toHaveLength(2);
+    expect(marks).toEqual([['js', 'bo1zm.js']]);
+  });
+
+  it('starts js preload, shader pack seed, and match module preloads at page load on Fridge autostart', () => {
+    const tail = shellSlice('form.addEventListener(\'submit\'', '})();');
+    expect(tail).toContain('startWasmPrecompile(');
+    expect(tail).toContain('startJsPreload(');
+    expect(tail).toContain('startShaderPackSeed(');
+    expect(tail).toContain('preloadMatchModules()');
+    expect(tail).toContain('useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()');
+  });
+});
