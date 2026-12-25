@@ -843,6 +843,11 @@ passes them as `rules=`, and the page sets all six, on or off, before every map,
 between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
 `last_round` but without `round`, so it never becomes a best round.
 
+**Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
+on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
+a setting changed in the lobby since the last game wins. The engine rebinds the keys itself. The game's scripts set the view
+back to 65 at every spawn and use others for camera shots, so the page only ever replaces 65 or the view it set before.
+
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
 

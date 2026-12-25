@@ -280,6 +280,13 @@
 .cod-keys dt { color: var(--cod-soft); }
 .cod-keys dd { margin: 0; text-align: right; }
 .cod-keys kbd { font: 600 12px/1.4 ui-monospace, Consolas, monospace; color: var(--cod-accent); white-space: nowrap; }
+.cod-binds div { align-items: center; }
+.cod-binds dt small { display: block; font-size: 11.5px; opacity: 0.8; }
+.cod-binds kbd, .cod-binds button { display: inline-block; min-width: 54px; padding: 6px 9px; text-align: center; }
+.cod-binds button { border: 1px solid var(--cod-line); border-radius: 2px; background: var(--cod-field); color: var(--cod-accent); font: 600 12px/1.4 ui-monospace, Consolas, monospace; cursor: pointer; }
+.cod-binds button:hover { border-color: var(--cod-accent); }
+.cod-binds button[aria-pressed="true"] { background: var(--cod-accent); color: #140d05; }
+.cod-binds button:focus-visible { outline: 2px solid var(--cod-accent); outline-offset: 2px; }
 .cod-lobby-page details { color: var(--cod-soft); font-size: 13.5px; }
 .cod-lobby-page details summary { cursor: pointer; color: inherit; font-weight: 600; }
 .cod-lobby-page details[open] summary { margin-bottom: 10px; }
@@ -453,6 +460,7 @@
   .cod-lobby-page .halo-select { min-height: 42px; }
   .cod-lobby-page details summary { padding-block: 10px; }
   .cod-lobby-page .cod-check { min-height: 42px; }
+  .cod-binds button { min-height: 40px; }
   .cod-lobby-page .cod-tabs [role="tab"] { flex: 1; padding: 0 8px; }
   .cod-lobby-page .cod-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
