@@ -666,4 +666,27 @@ func TestLocalRevocationBlocksBeforeExternalAuthorizerAndIPv6Slash64(t *testing.
 	if a != b || a == c {
 		t.Fatalf("unexpected IPv6 /64 bucketing: a=%q b=%q c=%q", a, b, c)
 	}
+
+	// Distinct close codes: 4411 = room is full, 4412 = seat already in use, 4414 = room profile mismatch (leaving 4409 strictly for replacement).
+	fullHub := NewHub(DefaultLimits())
+	pA := NewPeer(TicketClaims{Room: "bf-full", UserID: "a", IssuedAt: now, ExpiresAt: now + 90, Profile: ProfilePeer16, SeatID: 0, Host: true, Name: "A", MaxPlayers: 2}, "wt", fullHub.limits)
+	pB := NewPeer(TicketClaims{Room: "bf-full", UserID: "b", IssuedAt: now, ExpiresAt: now + 90, Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "B", MaxPlayers: 2}, "wt", fullHub.limits)
+	pC := NewPeer(TicketClaims{Room: "bf-full", UserID: "c", IssuedAt: now, ExpiresAt: now + 90, Profile: ProfilePeer16, SeatID: 2, Host: false, Name: "C", MaxPlayers: 2}, "wt", fullHub.limits)
+	pDupSeat := NewPeer(TicketClaims{Room: "bf-full", UserID: "d", IssuedAt: now, ExpiresAt: now + 90, Profile: ProfilePeer16, SeatID: 1, Host: false, Name: "D", MaxPlayers: 4}, "wt", fullHub.limits)
+	pWrongProf := NewPeer(TicketClaims{Room: "bf-full", UserID: "e", IssuedAt: now, ExpiresAt: now + 90, Profile: ProfileIPv412, SeatID: 3, Host: false, Name: "E", MaxPlayers: 4}, "wt", fullHub.limits)
+	if ok, _, _ := fullHub.Register(pA); !ok {
+		t.Fatal("pA register failed")
+	}
+	if ok, _, _ := fullHub.Register(pB); !ok {
+		t.Fatal("pB register failed")
+	}
+	if ok, code, _ := fullHub.Register(pC); ok || code != 4411 {
+		t.Fatalf("expected 4411 room is full, got ok=%v code=%d", ok, code)
+	}
+	if ok, code, _ := fullHub.Register(pDupSeat); ok || code != 4412 {
+		t.Fatalf("expected 4412 seat already in use, got ok=%v code=%d", ok, code)
+	}
+	if ok, code, _ := fullHub.Register(pWrongProf); ok || code != 4414 {
+		t.Fatalf("expected 4414 room profile mismatch, got ok=%v code=%d", ok, code)
+	}
 }

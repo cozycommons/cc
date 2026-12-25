@@ -341,8 +341,8 @@ func TestReviewSameSeatRejected(t *testing.T) {
 	if ok, _, why := h.Register(a); !ok {
 		t.Fatalf("a register failed: %s", why)
 	}
-	if ok, code, _ := h.Register(b); ok || code != 4409 {
-		t.Fatalf("expected second player on seat 2 to be rejected with 4409, got ok=%v code=%d", ok, code)
+	if ok, code, _ := h.Register(b); ok || code != 4412 {
+		t.Fatalf("expected second player on seat 2 to be rejected with 4412, got ok=%v code=%d", ok, code)
 	}
 	f := make([]byte, 16)
 	copy(f[4:8], a.IPBytes[:])

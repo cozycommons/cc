@@ -729,7 +729,7 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		h.rooms[c.Room] = room
 	} else if room.profile != c.Profile {
 		h.mu.Unlock()
-		return false, 4409, "room profile mismatch"
+		return false, 4414, "room profile mismatch"
 	} else if c.MaxPlayers > room.maxPlayers {
 		// Allow host-raised player limits on newer tickets without restarting the room.
 		room.maxPlayers = c.MaxPlayers
@@ -738,12 +738,12 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 	// Refuse seat/IP collisions with a different user so an active player can never be silently shadowed.
 	if holder := room.bySeat[c.SeatID]; holder != nil && holder.Claims.UserID != c.UserID {
 		h.mu.Unlock()
-		return false, 4409, "seat already in use"
+		return false, 4412, "seat already in use"
 	}
 	if room.profile == ProfileIPv412 {
 		if holder := room.byIP[peer.IP]; holder != nil && holder.Claims.UserID != c.UserID {
 			h.mu.Unlock()
-			return false, 4409, "seat already in use"
+			return false, 4412, "seat already in use"
 		}
 	}
 
@@ -776,7 +776,7 @@ func (h *Hub) Register(peer *Peer) (ok bool, rejectCode int, rejectReason string
 		if replaced != nil {
 			h.notifyReplaced(replaced)
 		}
-		return false, 4409, "room is full"
+		return false, 4411, "room is full"
 	}
 
 	room.byUser[c.UserID] = peer

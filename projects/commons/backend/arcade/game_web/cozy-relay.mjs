@@ -5,15 +5,10 @@
 // Oversized ipv4_12 frames (> transport.datagrams.maxDatagramSize) automatically spill onto a
 // fire-and-forget unidirectional WebTransport stream ([u16 BE len][frame]) without blocking datagrams.
 
-const DEFAULT_WT_TIMEOUT_MS = 2000;
-const DEFAULT_WS_TIMEOUT_MS = 5000;
+const DEFAULT_WT_TIMEOUT_MS = 1500;
 const DEFAULT_PING_INTERVAL_MS = 25000;
 const DEFAULT_MAX_DATAGRAM_BYTES = 1200;
 const MAX_SPILL_FRAME_BYTES = 12 + 4096;
-const DEFAULT_CONNECT_RETRIES = 3;
-const DEFAULT_RETRY_BASE_MS = 200;
-const DEFAULT_RETRY_MAX_MS = 2000;
-const TERMINAL_CLOSE_CODES = new Set([4401, 4403, 4404, 4409, 4410]);
 
 function toBytes(input) {
   if (input instanceof Uint8Array) return input;
@@ -22,18 +17,20 @@ function toBytes(input) {
   throw new TypeError('datagram payload must be a TypedArray or ArrayBuffer');
 }
 
+function appendTicket(url, ticket) {
+  if (!url || !ticket) return url;
+  const parsed = new URL(url, globalThis.location?.href || 'https://cozycommons.dev');
+  if (!parsed.searchParams.has('ticket')) parsed.searchParams.set('ticket', ticket);
+  return parsed.toString();
+}
+
 export function createArcadeRelay({
   wtUrl = null,
   wsUrl = null,
   ticket = '',
   profile = 'peer16',
   timeoutMs = DEFAULT_WT_TIMEOUT_MS,
-  wsTimeoutMs = DEFAULT_WS_TIMEOUT_MS,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
-  connectRetries = DEFAULT_CONNECT_RETRIES,
-  retryBaseMs = DEFAULT_RETRY_BASE_MS,
-  retryMaxMs = DEFAULT_RETRY_MAX_MS,
-  random = Math.random,
   onControl = () => {},
   onDatagram = () => {},
   onState = () => {},
@@ -44,18 +41,10 @@ export function createArcadeRelay({
   let state = 'idle'; // idle | connecting | open | closed
   let activeTransport = null; // 'wt' | 'ws' | null
   let wt = null;
-  let pendingWt = null;
-  let pendingWtTimer = null;
-  let pendingWtAbort = null;
   let wtCtrlWriter = null;
   let wtDgramWriter = null;
   let ws = null;
-  let pendingWs = null;
-  let pendingWsTimer = null;
-  let pendingWsAbort = null;
   let pingTimer = null;
-  let retryTimer = null;
-  let retryCancel = null;
   let maxDatagramSize = DEFAULT_MAX_DATAGRAM_BYTES;
   let closed = false;
 
@@ -63,7 +52,6 @@ export function createArcadeRelay({
     wtAttempts: 0,
     wtFallbacks: 0,
     wsAttempts: 0,
-    connectRetries: 0,
     datagramsSent: 0,
     datagramsReceived: 0,
     uniSpillsSent: 0,
@@ -115,74 +103,9 @@ export function createArcadeRelay({
     }, ms);
   }
 
-  function stopRetrySleep() {
-    if (retryTimer !== null) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    if (retryCancel) {
-      const fn = retryCancel;
-      retryCancel = null;
-      fn();
-    }
-  }
-
-  function sleepRetry(ms) {
-    if (closed || ms <= 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      retryCancel = resolve;
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        retryCancel = null;
-        resolve();
-      }, ms);
-    });
-  }
-
-  function abortPendingConnects(code = 1000, reason = 'closed') {
-    if (pendingWtTimer !== null) {
-      clearTimeout(pendingWtTimer);
-      pendingWtTimer = null;
-    }
-    if (pendingWsTimer !== null) {
-      clearTimeout(pendingWsTimer);
-      pendingWsTimer = null;
-    }
-    const pWt = pendingWt;
-    const pWs = pendingWs;
-    const abortWt = pendingWtAbort;
-    const abortWs = pendingWsAbort;
-    pendingWt = null;
-    pendingWs = null;
-    pendingWtAbort = null;
-    pendingWsAbort = null;
-    try {
-      pWt?.close?.({ closeCode: code, reason });
-    } catch {
-      // ignore
-    }
-    try {
-      pWs?.close?.(code, reason);
-    } catch {
-      // ignore
-    }
-    try {
-      abortWt?.();
-    } catch {
-      // ignore
-    }
-    try {
-      abortWs?.();
-    } catch {
-      // ignore
-    }
-  }
-
   function safeClose(code, reason) {
     if (closed) return;
     closed = true;
-    stopRetrySleep();
-    abortPendingConnects(code, reason);
     stopPing();
     activeTransport = null;
     setState('closed', { code, reason });
@@ -194,7 +117,7 @@ export function createArcadeRelay({
   }
 
   async function tryWebTransport() {
-    if (!wtUrl || typeof WebTransportImpl !== 'function') return { ok: false, terminal: false };
+    if (!wtUrl || typeof WebTransportImpl !== 'function') return false;
     counters.wtAttempts += 1;
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
@@ -204,18 +127,14 @@ export function createArcadeRelay({
 
     try {
       instance = new WebTransportImpl(wtUrl);
-      pendingWt = instance;
-      instance.closed?.catch?.(() => {});
 
       const handshake = (async () => {
         await instance.ready;
-        if (closed) throw new Error('relay closed');
         const reportedMax = Number(instance.datagrams?.maxDatagramSize);
         if (Number.isFinite(reportedMax) && reportedMax >= 256) {
           maxDatagramSize = Math.floor(reportedMax);
         }
         const bidi = await instance.createBidirectionalStream();
-        if (closed) throw new Error('relay closed');
         const writer = bidi.writable.getWriter();
         const reader = bidi.readable.getReader();
 
@@ -240,20 +159,14 @@ export function createArcadeRelay({
         }
         return { writer, reader, buffered, firstMsg };
       })();
-      handshake.catch(() => {});
 
       const timeout = new Promise((_, reject) => {
-        pendingWtAbort = () => reject(new Error('relay closed'));
         timer = setTimeout(() => reject(new Error('webtransport handshake timeout')), Math.max(50, Number(timeoutMs) || DEFAULT_WT_TIMEOUT_MS));
-        pendingWtTimer = timer;
       });
 
       const { writer, reader, buffered: initialBuf, firstMsg } = await Promise.race([handshake, timeout]);
       clearTimeout(timer);
-      if (pendingWtTimer === timer) pendingWtTimer = null;
-      pendingWtAbort = null;
       timer = null;
-      if (pendingWt === instance) pendingWt = null;
 
       if (closed) {
         try {
@@ -261,7 +174,7 @@ export function createArcadeRelay({
         } catch {
           // ignore
         }
-        return { ok: true, terminal: false };
+        return true;
       }
 
       helloResolved = true;
@@ -272,64 +185,32 @@ export function createArcadeRelay({
       setState('open', { transport: 'wt', maxDatagramSize });
       safeControl(firstMsg);
 
-      // Control stream read loop (drain any frames coalesced with hello before awaiting next read).
+      // Control stream read loop.
       (async () => {
         let buf = initialBuf;
-        const drainLines = () => {
-          let nl = buf.indexOf('\n');
-          while (nl !== -1) {
-            const line = buf.slice(0, nl).trim();
-            buf = buf.slice(nl + 1);
-            if (line) {
-              try {
-                safeControl(JSON.parse(line));
-              } catch {
-                // ignore malformed server frame
-              }
-            }
-            nl = buf.indexOf('\n');
-          }
-        };
         try {
-          drainLines();
           while (!closed && wt === instance) {
             const { value, done } = await reader.read();
-            if (done) {
-              const tail = (buf + decoder.decode()).trim();
-              if (tail) {
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let nl = buf.indexOf('\n');
+            while (nl !== -1) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (line) {
                 try {
-                  safeControl(JSON.parse(tail));
+                  safeControl(JSON.parse(line));
                 } catch {
-                  // ignore malformed trailing frame
+                  // ignore malformed server frame
                 }
               }
-              break;
+              nl = buf.indexOf('\n');
             }
-            buf += decoder.decode(value, { stream: true });
-            drainLines();
           }
         } catch {
           // stream closed
         } finally {
-          if (!closed && wt === instance) {
-            let code = 1000;
-            let reason = 'wt_control_closed';
-            if (instance.closed) {
-              try {
-                const info = await Promise.race([
-                  instance.closed.catch(() => ({ closeCode: 1006, reason: 'wt_error' })),
-                  new Promise((r) => setTimeout(() => r(null), 250)),
-                ]);
-                if (info) {
-                  code = info.closeCode ?? code;
-                  reason = info.reason || (code === 1000 ? reason : 'wt_closed');
-                }
-              } catch {
-                // fall back to wt_control_closed
-              }
-            }
-            if (!closed && wt === instance) safeClose(code, reason);
-          }
+          if (!closed && wt === instance) safeClose(1000, 'wt_control_closed');
         }
       })();
 
@@ -373,42 +254,18 @@ export function createArcadeRelay({
           if (!closed && wt === instance) safeClose(1006, 'wt_error');
         },
       );
-      return { ok: true, terminal: false };
-    } catch (err) {
-      if (timer !== null) {
-        clearTimeout(timer);
-        if (pendingWtTimer === timer) pendingWtTimer = null;
-      }
-      pendingWtAbort = null;
-      if (pendingWt === instance) pendingWt = null;
-      let closeCode = Number(err?.closeCode);
-      let closeReason = typeof err?.reason === 'string' ? err.reason : '';
+      return true;
+    } catch {
+      if (timer !== null) clearTimeout(timer);
       if (instance && !helloResolved) {
-        if (!Number.isFinite(closeCode) && instance.closed) {
-          try {
-            const info = await Promise.race([
-              instance.closed.catch(() => null),
-              new Promise((r) => setTimeout(() => r(null), 0)),
-            ]);
-            if (info && Number.isFinite(Number(info.closeCode))) {
-              closeCode = Number(info.closeCode);
-              closeReason = info.reason || closeReason;
-            }
-          } catch {
-            // ignore
-          }
-        }
         try {
           instance.close();
         } catch {
           // ignore
         }
       }
-      if (TERMINAL_CLOSE_CODES.has(closeCode)) {
-        return { ok: false, terminal: true, code: closeCode, reason: closeReason || 'wt_rejected' };
-      }
       counters.wtFallbacks += 1;
-      return { ok: false, terminal: false };
+      return false;
     }
   }
 
@@ -443,72 +300,41 @@ export function createArcadeRelay({
   }
 
   function tryWebSocketUrl(rawUrl) {
-    if (!rawUrl || typeof WebSocketImpl !== 'function') return Promise.resolve({ ok: false, terminal: false });
+    if (!rawUrl || typeof WebSocketImpl !== 'function') return Promise.resolve(false);
     counters.wsAttempts += 1;
-    // Send hello ticket in-band as the first WS text frame for both profiles so reusable
-    // wt2. tickets are never exposed in URL query strings or access logs.
-    const targetUrl = rawUrl;
+    const targetUrl = profile === 'ipv4_12' ? appendTicket(rawUrl, ticket) : rawUrl;
     return new Promise((resolve) => {
       let settled = false;
       let opened = false;
       let socket;
-      let timer = null;
       try {
         socket = new WebSocketImpl(targetUrl);
       } catch {
-        resolve({ ok: false, terminal: false });
+        resolve(false);
         return;
       }
-      pendingWs = socket;
       socket.binaryType = 'arraybuffer';
 
-      const finish = (result) => {
+      const finish = (ok) => {
         if (settled) return;
         settled = true;
-        if (timer !== null) {
-          clearTimeout(timer);
-          if (pendingWsTimer === timer) pendingWsTimer = null;
-          timer = null;
-        }
-        if (pendingWs === socket) pendingWs = null;
-        pendingWsAbort = null;
-        resolve(result);
+        resolve(ok);
       };
-      pendingWsAbort = () => finish({ ok: false, terminal: false, code: 1000, reason: 'closed' });
-
-      const limitMs = Math.max(50, Number(wsTimeoutMs) || DEFAULT_WS_TIMEOUT_MS);
-      timer = setTimeout(() => {
-        if (settled || opened) return;
-        try {
-          socket.close(1000, 'ws_connect_timeout');
-        } catch {
-          // ignore
-        }
-        finish({ ok: false, terminal: false, code: 1006, reason: 'ws_connect_timeout' });
-      }, limitMs);
-      pendingWsTimer = timer;
 
       socket.addEventListener('open', () => {
-        if (closed || settled) {
-          try {
-            socket.close(1000, 'closed');
-          } catch {
-            // ignore
-          }
-          finish({ ok: false, terminal: false });
+        if (closed) {
+          socket.close(1000, 'closed');
+          finish(true);
           return;
         }
         opened = true;
         ws = socket;
         activeTransport = 'ws';
-        if (ticket) {
-          const helloFrame = profile === 'ipv4_12'
-            ? { type: 'hello', ticket }
-            : { t: 'hello', ticket };
-          socket.send(JSON.stringify(helloFrame));
+        if (profile !== 'ipv4_12' && ticket) {
+          socket.send(JSON.stringify({ t: 'hello', ticket }));
         }
         setState('open', { transport: 'ws' });
-        finish({ ok: true, terminal: false });
+        finish(true);
       });
 
       socket.addEventListener('message', (event) => {
@@ -526,19 +352,12 @@ export function createArcadeRelay({
       });
 
       socket.addEventListener('error', () => {
-        // Wait for the accompanying close event when available so close codes are preserved.
+        if (!opened) finish(false);
       });
 
       socket.addEventListener('close', (event) => {
         if (!opened) {
-          const code = Number(event?.code ?? 1006);
-          const reason = event?.reason || '';
-          finish({
-            ok: false,
-            terminal: TERMINAL_CLOSE_CODES.has(code),
-            code,
-            reason,
-          });
+          finish(false);
           return;
         }
         if (!closed && ws === socket) safeClose(event?.code ?? 1000, event?.reason || '');
@@ -549,46 +368,15 @@ export function createArcadeRelay({
   async function connect() {
     if (closed) return null;
     setState('connecting');
-    const maxRetries = Math.max(0, Math.floor(Number(connectRetries) || 0));
-    const baseMs = Math.max(0, Number(retryBaseMs) || 0);
-    const maxMs = Math.max(baseMs, Number(retryMaxMs) || baseMs);
-    const randFn = typeof random === 'function' ? random : Math.random;
-
-    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-      if (attempt > 0) {
-        counters.connectRetries += 1;
-        const r = Math.min(1, Math.max(0, Number(randFn()) || 0));
-        const exp = Math.min(maxMs, baseMs * (2 ** (attempt - 1)));
-        const delayMs = Math.max(0, Math.round(exp * (0.5 + r)));
-        await sleepRetry(delayMs);
-        if (closed) return null;
-      }
-
-      const wtRes = await tryWebTransport();
-      if (closed) return null;
-      if (wtRes.ok) {
-        startPing();
-        return 'wt';
-      }
-      if (wtRes.terminal) {
-        safeClose(wtRes.code, wtRes.reason);
-        return null;
-      }
-
-      if (wsUrl) {
-        const wsRes = await tryWebSocketUrl(wsUrl);
-        if (closed) return null;
-        if (wsRes.ok) {
-          startPing();
-          return 'ws';
-        }
-        if (wsRes.terminal) {
-          safeClose(wsRes.code, wsRes.reason);
-          return null;
-        }
-      }
+    if (await tryWebTransport()) {
+      startPing();
+      return 'wt';
     }
-
+    if (closed) return null;
+    if (wsUrl && (await tryWebSocketUrl(wsUrl))) {
+      startPing();
+      return 'ws';
+    }
     if (closed) return null;
     safeClose(1006, 'all_transports_failed');
     return null;
