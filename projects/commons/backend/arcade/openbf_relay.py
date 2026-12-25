@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, WebSocket
 from fastapi.requests import HTTPConnection
 
+from .budget import Budget
 from .mw3_rooms import CODE_PREFIX as MW3_CODE_PREFIX, mw3_hub
 from .openbf_rooms import (
     HOST_PEER_ID,
@@ -22,6 +23,7 @@ from .openbf_rooms import (
 )
 
 PEER_ID_BYTES = 2
+CLOSE_WAIT_S = 2.0
 CLOSE_CODES = {"host_left": 4410, "closed_by_host": 4410, "kicked": 4403, "banned": 4403, "left": 1000, "timeout": 4408}
 
 
@@ -33,6 +35,12 @@ class RelayLimits:
     hello_s: float = 5.0
     idle_s: float = 60.0
     grace_slack_s: float = 0.05
+    control_queue: int = 64
+    controls_per_s: float = 20.0
+    control_burst: int = 40
+    max_control_drops: int = 100
+    # Longer than the 15 s after which a game itself gives up on a silent peer.
+    write_timeout_s: float = 25.0
 
 
 class Peer:
@@ -43,15 +51,22 @@ class Peer:
         self.peer_id = seat.peer_id
         self.is_host = seat.is_host
         self.name = seat.name
+        self.limits = limits
         self.control: deque[str] = deque()
         self.datagrams: deque[bytes] = deque(maxlen=limits.queue)
         self.dropped = 0
+        self.control_budget = Budget(limits.controls_per_s, limits.control_burst)
+        self.control_dropped = 0
         self.closing: tuple[int, str] | None = None
         self.warned_peer = False
         self.wake = asyncio.Event()
 
     def send_control(self, message: dict[str, Any]) -> None:
         if self.closing is not None:
+            return
+        if len(self.control) >= self.limits.control_queue:
+            self.control.clear()
+            self.close(4429, "control queue overflow")
             return
         self.control.append(json.dumps(message, separators=(",", ":")))
         self.wake.set()
@@ -77,14 +92,20 @@ class Peer:
             self.wake.clear()
             while self.control or self.datagrams:
                 if self.control:
-                    await self.websocket.send_text(self.control.popleft())
+                    sending = self.websocket.send_text(self.control.popleft())
                 elif self.closing is None:
-                    await self.websocket.send_bytes(self.datagrams.popleft())
+                    sending = self.websocket.send_bytes(self.datagrams.popleft())
                 else:
                     self.datagrams.clear()
+                    continue
+                try:
+                    await asyncio.wait_for(sending, self.limits.write_timeout_s)
+                except asyncio.TimeoutError:
+                    self.control.clear()
+                    self.close(4408, "write timeout")
             if self.closing is not None:
                 with suppress(Exception):
-                    await self.websocket.close(*self.closing)
+                    await asyncio.wait_for(self.websocket.close(*self.closing), CLOSE_WAIT_S)
                 return
 
 
@@ -202,6 +223,11 @@ class OpenbfRelay:
             data = message.get("bytes")
             if data is not None:
                 self.route(peer, data)
+                continue
+            if not peer.control_budget.take():
+                peer.control_dropped += 1
+                if peer.control_dropped > self.limits.max_control_drops:
+                    peer.close(4429, "control rate limit exceeded")
                 continue
             text = message.get("text")
             control = _parse(text) if isinstance(text, str) and len(text) <= self.limits.control_frame_bytes else None

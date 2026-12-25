@@ -21,8 +21,10 @@ from .bo1_rooms import (
     is_broadcast_ip,
     verify_bo1_relay_ticket,
 )
+from .budget import Budget
 
 HEADER_STRUCT = struct.Struct("!IIHH")
+CLOSE_WAIT_S = 2.0
 CLOSE_CODES = {
     "host_left": 4410,
     "closed_by_host": 4410,
@@ -56,6 +58,12 @@ class Bo1RelayLimits:
     max_datagrams_per_sec: float = 500.0
     datagram_burst: float = 1000.0
     max_rate_limit_drops: int = 2000
+    control_queue: int = 64
+    controls_per_s: float = 20.0
+    control_burst: int = 40
+    max_control_drops: int = 100
+    # Longer than the 15 s after which a game itself gives up on a silent peer.
+    write_timeout_s: float = 25.0
 
 
 class Bo1Peer:
@@ -73,6 +81,8 @@ class Bo1Peer:
         self.datagrams: deque[bytes] = deque(maxlen=limits.queue)
         self.dropped = 0
         self.rate_limited = 0
+        self.control_budget = Budget(limits.controls_per_s, limits.control_burst)
+        self.control_dropped = 0
         self._tokens = limits.datagram_burst
         self._last_refill = time.monotonic()
         self.closing: tuple[int, str] | None = None
@@ -94,6 +104,10 @@ class Bo1Peer:
 
     def send_control(self, message: dict[str, Any]) -> None:
         if self.closing is not None:
+            return
+        if len(self.control) >= self.limits.control_queue:
+            self.control.clear()
+            self.close(4429, "control queue overflow")
             return
         self.control.append(json.dumps(message, separators=(",", ":")))
         self.wake.set()
@@ -119,14 +133,20 @@ class Bo1Peer:
             self.wake.clear()
             while self.control or self.datagrams:
                 if self.control:
-                    await self.websocket.send_text(self.control.popleft())
+                    sending = self.websocket.send_text(self.control.popleft())
                 elif self.closing is None:
-                    await self.websocket.send_bytes(self.datagrams.popleft())
+                    sending = self.websocket.send_bytes(self.datagrams.popleft())
                 else:
                     self.datagrams.clear()
+                    continue
+                try:
+                    await asyncio.wait_for(sending, self.limits.write_timeout_s)
+                except asyncio.TimeoutError:
+                    self.control.clear()
+                    self.close(4408, "write timeout")
             if self.closing is not None:
                 with suppress(Exception):
-                    await self.websocket.close(*self.closing)
+                    await asyncio.wait_for(self.websocket.close(*self.closing), CLOSE_WAIT_S)
                 return
 
 
@@ -269,6 +289,11 @@ class Bo1Relay:
             data = message.get("bytes")
             if data is not None:
                 self.route(peer, data)
+                continue
+            if not peer.control_budget.take():
+                peer.control_dropped += 1
+                if peer.control_dropped > self.limits.max_control_drops:
+                    peer.close(4429, "control rate limit exceeded")
                 continue
             text = message.get("text")
             control = _parse(text) if isinstance(text, str) and len(text) <= self.limits.control_frame_bytes else None

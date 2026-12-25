@@ -1,5 +1,8 @@
+import asyncio
 import base64
-from contextlib import suppress
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -8,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from arcade.bo1_relay import Bo1Peer, Bo1RelayLimits
+from arcade.bo1_rooms import Bo1RelaySeat
 from arcade.openbf_relay import OpenbfRelay, Peer, RelayLimits
 from arcade.openbf_relay import router as relay_router
 from arcade.openbf_rooms import (
@@ -23,7 +28,7 @@ from arcade.openbf_rooms import router as rooms_router
 from arcade.origin import PLAYER_PATH, PlayerOriginGuard
 from arcade.package_store import PackageStore
 from arcade.routes import current_user, router as arcade_router
-from arcade.web_profiles import WebProfileStore, issue_launch_ticket, issue_profile_token, user_key
+from arcade.web_profiles import ProfileConflict, TooManySaves, WebProfileStore, issue_launch_ticket, issue_profile_token, user_key
 from tests.test_arcade_agent_tools import Client
 from tests.test_arcade_web_shares import API, PLAYER, _make_app, web_bundle_package_bytes
 
@@ -542,3 +547,171 @@ def test_room_requests_never_wait_for_the_package_store(openbf, monkeypatch):
     assert env.as_user("alice").post(f"{path}/launch").status_code == 200
     assert env.hub.rooms[code].engine == engine
     assert waits == []
+
+
+def test_relay_answers_pings_but_closes_a_flood(openbf):
+    env = openbf()
+    OpenbfRelay(env.hub, RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
+    room = env.as_user("alice").post("/arcade/openbf/rooms", json={"map": "tat2", "era": "gcw", "mode": "con"}).json()
+    ws = connect(env, env.as_user("alice").get(f"/arcade/openbf/rooms/{room['code']}").json()["relay"]["ticket"])
+    expect(ws, "hello")
+    for _ in range(5):
+        ws.send_json({"t": "ping"})
+    assert ws.receive_json() == {"t": "pong"}
+    assert ws.receive_json() == {"t": "pong"}
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4429
+
+
+def test_unread_replies_are_bounded():
+    peer = Peer(websocket=None, code="tat2-abcdef", user_id="bob", seat=RelaySeat(peer_id=1, is_host=False, name="Bob"), limits=RelayLimits(control_queue=3))
+    for _ in range(3):
+        peer.send_control({"t": "pong"})
+    assert peer.closing is None
+    peer.send_control({"t": "pong"})
+    assert peer.closing == (4429, "control queue overflow")
+    assert not peer.control
+
+
+class SlowSocket:
+    """A player whose connection takes nothing for the first ``stall`` seconds."""
+
+    def __init__(self, stall):
+        self.stall = stall
+        self.sent = []
+        self.closed = None
+
+    async def send_bytes(self, data):
+        await asyncio.sleep(self.stall)
+        self.stall = 0
+        self.sent.append(data)
+
+    send_text = send_bytes
+
+    async def close(self, code, reason):
+        self.closed = (code, reason)
+
+
+def slow_peer(game, stall, timeout):
+    socket = SlowSocket(stall)
+    if game == "openbf":
+        return socket, Peer(websocket=socket, code="tat2-abcdef", user_id="bob", seat=RelaySeat(peer_id=1, is_host=False, name="Bob"), limits=RelayLimits(write_timeout_s=timeout))
+    seat = Bo1RelaySeat(user_id="bob", ip=2, ip_text="10.36.0.2", is_host=False, name="Bob", max_players=4)
+    return socket, Bo1Peer(websocket=socket, code="zm-123456", seat=seat, limits=Bo1RelayLimits(write_timeout_s=timeout))
+
+
+@pytest.mark.parametrize("game", ["openbf", "bo1"])
+def test_a_short_dropout_keeps_the_player_and_a_dead_connection_is_closed(game):
+    async def play(stall, timeout):
+        socket, peer = slow_peer(game, stall, timeout)
+        writer = asyncio.create_task(peer.write())
+        peer.send_datagram(b"first")
+        await asyncio.sleep(0.02)
+        peer.send_datagram(b"second")
+        await asyncio.wait({writer}, timeout=0.5)
+        writer.cancel()
+        return socket, peer
+
+    socket, peer = asyncio.run(play(stall=0.1, timeout=5.0))
+    assert peer.closing is None and socket.sent == [b"first", b"second"]
+    socket, peer = asyncio.run(play(stall=5.0, timeout=0.1))
+    assert socket.sent == [] and socket.closed == (4408, "write timeout")
+    assert RelayLimits().write_timeout_s > 15 and Bo1RelayLimits().write_timeout_s > 15
+
+
+class SlowBucket:
+    """Storage where one player's downloads wait until they are let through."""
+
+    def __init__(self):
+        self.blobs = {}
+        self.slow = ""
+        self.waiting = threading.Event()
+        self.go = threading.Event()
+
+    def from_(self, _bucket):
+        return self
+
+    def download(self, key):
+        if self.slow and key.startswith(self.slow):
+            self.waiting.set()
+            assert self.go.wait(5)
+        return self.blobs.get(key, b"")
+
+    def upload(self, key, blob, file_options=None):
+        self.blobs[key] = blob
+
+    def list(self, folder, options=None):
+        return [{"name": key.removeprefix(f"{folder}/")} for key in self.blobs if key.startswith(f"{folder}/")]
+
+
+def test_one_players_slow_save_does_not_hold_up_another():
+    bucket = SlowBucket()
+    profiles = WebProfileStore(SimpleNamespace(storage=bucket))
+    alice = profiles._key_lock(profiles._key("alice", "bo1"))
+    other = next(name for name in (f"bob{i}" for i in range(200)) if profiles._key_lock(profiles._key(name, "bo1")) is not alice)
+    bucket.slow = "web-profiles/alice/"
+    with ThreadPoolExecutor(2) as pool:
+        slow = pool.submit(profiles.put, "alice", "bo1", {"preset": "crisp"})
+        assert bucket.waiting.wait(5)
+        assert pool.submit(profiles.put, other, "bo1", {}).result(5)["rev"] == 1
+        bucket.go.set()
+        assert slow.result(5)["rev"] == 1
+
+
+def test_two_tabs_saving_the_same_game_cannot_overwrite_each_other():
+    bucket = SlowBucket()
+    profiles = WebProfileStore(SimpleNamespace(storage=bucket))
+    assert profiles.put("alice", "bo1", {})["rev"] == 1
+
+    def save(_tab):
+        try:
+            return profiles.put("alice", "bo1", {"base_rev": 1})["rev"]
+        except ProfileConflict:
+            return "conflict"
+
+    bucket.slow = "web-profiles/alice/"
+    with ThreadPoolExecutor(4) as pool:
+        tabs = [pool.submit(save, tab) for tab in range(4)]
+        assert bucket.waiting.wait(5)
+        bucket.go.set()
+        assert sorted(str(tab.result(5)) for tab in tabs) == ["2", "conflict", "conflict", "conflict"]
+
+
+def test_saves_are_limited_per_player_and_refused_before_the_upload_is_read(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    profiles = env.app.state.arcade_web_profiles = WebProfileStore(None)
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Alice")
+    api = TestClient(env.app, base_url=API)
+    assert [api.put("/arcade/web-profiles/bo1", json={}).status_code for _ in range(60)] == [200] * 60
+    profiles._budgets[env.admin.id].tokens = 0
+    profiles._budgets[env.admin.id].per_second = 0
+    assert api.put("/arcade/web-profiles/bo1", content=b"not json").status_code == 429
+    assert api.get("/arcade/web-profiles/bo1").json()["rev"] == 60
+
+    with profiles.saving("bob"):
+        pass
+    with pytest.raises(TooManySaves), ExitStack() as uploads:
+        for _ in range(7):
+            uploads.enter_context(profiles.saving("bob"))
+    assert "bob" not in profiles._open_saves
+    with profiles.saving("bob"):
+        pass
+
+
+def test_a_player_can_keep_saves_for_a_bounded_number_of_games(monkeypatch):
+    monkeypatch.setattr("arcade.web_profiles.MAX_SAVED_GAMES", 2)
+    profiles = WebProfileStore(SimpleNamespace(storage=SlowBucket()))
+    profiles.put("alice", "bo1", {})
+    profiles.put("alice", "mw2", {})
+    with pytest.raises(ValueError):
+        profiles.put("alice", "anything", {})
+    assert profiles.put("alice", "bo1", {})["rev"] == 2
+    assert profiles.put("bob", "anything", {})["rev"] == 1
+
+
+def test_a_save_still_works_when_saved_games_cannot_be_counted(monkeypatch):
+    monkeypatch.setattr("arcade.web_profiles.MAX_SAVED_GAMES", 1)
+    bucket = SlowBucket()
+    bucket.list = None
+    assert WebProfileStore(SimpleNamespace(storage=bucket)).put("alice", "bo1", {})["rev"] == 1
