@@ -694,6 +694,7 @@ impl GameState {
             PendingDecision::Discard { player } => {
                 if let Action::DiscardCard { hand_idx } = action {
                     let id = self.players[player].hand.remove(hand_idx as usize);
+                    self.public_memory.forget_card(player, id);
                     self.discard_pile.push(id);
                     if self.players[player].hand.len() <= 7 {
                         self.advance_to_next_player();
@@ -728,6 +729,7 @@ impl GameState {
             }
             Action::SettleDebt { hand_idx, debt_idx } => {
                 let card_id = self.players[p].hand.remove(hand_idx as usize);
+                self.public_memory.forget_card(p, card_id);
                 let creditor = self.players[p].debt_owed_to.remove(debt_idx as usize) as usize;
                 self.players[p].debt_chips_available += 1;
                 self.plays_left = self.plays_left.saturating_sub(1);
@@ -748,6 +750,7 @@ impl GameState {
                 // Normal card play from hand
                 let hand_idx = action_hand_idx(other).expect("expected hand card action");
                 let card_id = self.players[p].hand.remove(hand_idx as usize);
+                self.public_memory.forget_card(p, card_id);
                 self.plays_left = self.plays_left.saturating_sub(1);
                 self.telemetry.total_actions_played += 1;
                 let kind = self.catalog[card_id as usize].kind;
@@ -841,6 +844,7 @@ impl GameState {
                             .position(|&id| self.catalog[id as usize].kind == CardKind::DoubleTheRent)
                         {
                             let d_id = self.players[p].hand.remove(d_pos);
+                            self.public_memory.forget_card(p, d_id);
                             self.discard_pile.push(d_id);
                             self.plays_left = self.plays_left.saturating_sub(1);
                             mult = mult.saturating_mul(2);
@@ -1061,6 +1065,7 @@ impl GameState {
             }
             Action::PlayJsn { hand_idx } => {
                 let id = self.players[whose_turn].hand.remove(hand_idx as usize);
+                self.public_memory.record_jsn_played(whose_turn, id);
                 self.discard_pile.push(id);
                 self.telemetry.jsn_played += 1;
                 let next_count = jsn_count + 1;
@@ -1087,12 +1092,46 @@ impl GameState {
         }
     }
 
+    /// Strictly public check (never reads any player's hand): whether `effect` landing
+    /// unblocked on `defender` is a catastrophic bomb that a player holding Just Say No
+    /// would almost always block.
+    pub fn is_catastrophic_bomb(&self, defender: usize, effect: &PendingEffect) -> bool {
+        let def = &self.players[defender];
+        let cat = &self.catalog;
+        match effect {
+            PendingEffect::DealBreaker { color } => def.is_complete_set(*color, cat),
+            PendingEffect::SuperSlyDeal { color } => {
+                let mut taken = 0usize;
+                let mut breaks_complete = false;
+                for c in Color::ALL {
+                    let hits = def.sets[c.idx()]
+                        .iter()
+                        .filter(|&&id| cat[id as usize].kind.can_sit_on_color(*color))
+                        .count();
+                    taken += hits;
+                    if hits > 0 && def.is_complete_set(c, cat) {
+                        breaks_complete = true;
+                    }
+                }
+                breaks_complete || taken >= 3
+            }
+            PendingEffect::Repossession => {
+                def.complete_sets_count(cat) > 0 || def.total_properties() >= 3
+            }
+            PendingEffect::MarketCrash => def.complete_sets_count(cat) > 0,
+            _ => false,
+        }
+    }
+
     fn resolve_unblocked_effect(
         &mut self,
         attacker: usize,
         defender: usize,
         effect: PendingEffect,
     ) {
+        if self.is_catastrophic_bomb(defender, &effect) {
+            self.public_memory.record_no_jsn(defender, false);
+        }
         match effect {
             PendingEffect::ChargeRent { amount }
             | PendingEffect::DebtCollector { amount }
@@ -1272,8 +1311,13 @@ impl GameState {
                     }
                 }
                 self.players[defender].hand = kept;
+                self.public_memory.record_empty_category(defender, category);
                 if !stolen.is_empty() {
                     self.telemetry.tough_luck_landed += 1;
+                    for &id in &stolen {
+                        self.public_memory.forget_card(defender, id);
+                        self.public_memory.reveal_in_hand(attacker, id);
+                    }
                     self.players[attacker].hand.append(&mut stolen);
                 }
                 self.check_win_and_continue();
@@ -1520,24 +1564,34 @@ impl GameState {
     }
 
     /// Creates a determinized clone of the game state from `observer`'s information set!
-    /// All hidden cards (other players' hands + draw pile) are pooled and randomly redistributed
-    /// while preserving exact hand sizes and all public information (banks, sets, discard, own hand).
+    /// All hidden cards (other players' unknown hand cards + draw pile) are pooled and randomly
+    /// redistributed while preserving exact hand sizes, publicly-known hand cards, and all public
+    /// information (banks, sets, discard, own hand).
     pub fn determinize(&self, observer: usize, rng: &mut crate::rng::Rng) -> GameState {
         let mut clone = self.clone();
         let mut hidden_pool: Vec<u16> = Vec::with_capacity(clone.draw_pile.len() + 30);
         hidden_pool.append(&mut clone.draw_pile);
 
-        let mut sizes = [0usize; 5];
+        let mut unknown_sizes = [0usize; 5];
         for p in 0..clone.num_players {
             if p != observer {
-                sizes[p] = clone.players[p].hand.len();
-                hidden_pool.append(&mut clone.players[p].hand);
+                let known = &self.public_memory.known_hand[p];
+                let mut pinned = Vec::with_capacity(known.len());
+                for id in clone.players[p].hand.drain(..) {
+                    if known.contains(&id) {
+                        pinned.push(id);
+                    } else {
+                        hidden_pool.push(id);
+                    }
+                }
+                unknown_sizes[p] = self.players[p].hand.len().saturating_sub(pinned.len());
+                clone.players[p].hand = pinned;
             }
         }
         rng.shuffle(&mut hidden_pool);
         for p in 0..clone.num_players {
             if p != observer {
-                for _ in 0..sizes[p] {
+                for _ in 0..unknown_sizes[p] {
                     if let Some(id) = hidden_pool.pop() {
                         clone.players[p].hand.push(id);
                     }

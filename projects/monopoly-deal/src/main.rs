@@ -90,6 +90,33 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
                 bots.push(Arc::new(RandomBot));
                 i += 1;
             }
+            "--greedy" => {
+                bots.push(Arc::new(GreedyBot));
+                i += 1;
+            }
+            "--balanced" => {
+                bots.push(Arc::new(GenomeBot::new("balanced", StrategyGenome::balanced())));
+                i += 1;
+            }
+            "--predator" => {
+                bots.push(Arc::new(GenomeBot::new(
+                    "no_mercy_predator",
+                    StrategyGenome::no_mercy_predator(),
+                )));
+                i += 1;
+            }
+            "--beam4" => {
+                bots.push(Arc::new(TurnBeamBot::new(
+                    "turn_beam_4",
+                    if ruleset == Ruleset::NoMercy {
+                        StrategyGenome::no_mercy_predator()
+                    } else {
+                        StrategyGenome::balanced()
+                    },
+                    4,
+                )));
+                i += 1;
+            }
             "--mcts" if i + 1 < flags.len() => {
                 let sims: usize = flags[i + 1].parse().unwrap_or(24);
                 bots.push(Arc::new(IsMctsBot::new(
@@ -135,6 +162,20 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
             "--apex" if i + 1 < flags.len() => {
                 let sims: usize = flags[i + 1].parse().unwrap_or(64);
                 bots.push(Arc::new(ApexBot::new(format!("apex_{sims}"), sims)));
+                i += 2;
+            }
+            "--apex-v1" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(48);
+                bots.push(Arc::new(
+                    ApexBot::new("apex_v1", sims).with_public_memory(false),
+                ));
+                i += 2;
+            }
+            "--apex-belief-v2" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(48);
+                bots.push(Arc::new(
+                    ApexBot::new("apex_belief_v2", sims).with_public_memory(true),
+                ));
                 i += 2;
             }
             "--apex-mlp" if i + 1 < flags.len() => {

@@ -10,7 +10,7 @@ use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rl_trainer::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
-use crate::search_pro::{Belief, GrandmasterBot};
+use crate::search_pro::{public_memory_sampling_multiplier, Belief, GrandmasterBot};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
 
@@ -229,8 +229,8 @@ fn p_any(total: usize, copies: usize, hand: usize, bias: f64) -> f64 {
 }
 
 impl Read {
-    fn new(state: &GameState, me: usize, profile: ApexProfile) -> Self {
-        let belief = Belief::new(state, me);
+    fn new(state: &GameState, me: usize, profile: ApexProfile, use_public_memory: bool) -> Self {
+        let belief = Belief::with_memory(state, me, use_public_memory);
         let mut outs = [0usize; NUM_COLORS];
         let mut count = [0usize; 3];
         let mut sum = [0.0f64; 3];
@@ -250,14 +250,38 @@ impl Read {
             + threats.super_sly_deal
             + threats.market_crash
             + threats.repossession;
-        let hold = |copies: usize| -> [f64; MAX_PLAYERS] {
-            std::array::from_fn(|o| {
-                state
-                    .players
-                    .get(o)
-                    .map_or(0.0, |ps| p_any(total, copies, ps.hand.len() + 2, 1.25))
+        let holds_steal: [f64; MAX_PLAYERS] = std::array::from_fn(|o| {
+            state.players.get(o).map_or(0.0, |ps| {
+                let has_known = belief.known_hands[o].iter().any(|&id| {
+                    matches!(
+                        state.catalog[id as usize].kind,
+                        CardKind::DealBreaker
+                            | CardKind::SuperSlyDeal
+                            | CardKind::MarketCrash
+                            | CardKind::Repossession
+                    )
+                });
+                if has_known {
+                    1.0
+                } else {
+                    let unknown_slots = ps.hand.len().saturating_sub(belief.known_hands[o].len());
+                    p_any(total, steals, unknown_slots + 2, 1.25)
+                }
             })
-        };
+        });
+        let holds_sweep: [f64; MAX_PLAYERS] = std::array::from_fn(|o| {
+            state.players.get(o).map_or(0.0, |ps| {
+                let has_known = belief.known_hands[o]
+                    .iter()
+                    .any(|&id| state.catalog[id as usize].kind == CardKind::SuperSlyDeal);
+                if has_known {
+                    1.0
+                } else {
+                    let unknown_slots = ps.hand.len().saturating_sub(belief.known_hands[o].len());
+                    p_any(total, threats.super_sly_deal, unknown_slots + 2, 1.25)
+                }
+            })
+        });
         let any_other = |held: [f64; MAX_PLAYERS]| -> [f64; MAX_PLAYERS] {
             std::array::from_fn(|q| {
                 1.0 - (0..state.num_players)
@@ -266,8 +290,8 @@ impl Read {
                     .product::<f64>()
             })
         };
-        let set_theft = any_other(hold(steals));
-        let wild_sweep = any_other(hold(threats.super_sly_deal));
+        let set_theft = any_other(holds_steal);
+        let wild_sweep = any_other(holds_sweep);
         Self {
             outs,
             set_theft,
@@ -280,8 +304,8 @@ impl Read {
         }
     }
 
-    /// Samples a world from public information, weighting each opponent's hand towards cards
-    /// they would still be holding given what they could have done with them.
+    /// Samples a world from public information, pinning publicly-known opponent cards and
+    /// weighting unknown slots using retention odds plus negative JSN / ToughLuck evidence.
     fn sample_world(&self, state: &GameState, rng: &mut Rng) -> GameState {
         let me = self.belief.me;
         let mut world = blind_shell(state, me, state.catalog.clone());
@@ -292,20 +316,41 @@ impl Read {
             if o == me {
                 continue;
             }
+            world.players[o].hand.extend_from_slice(&self.belief.known_hands[o]);
+            let unknown_slots = state.players[o]
+                .hand
+                .len()
+                .saturating_sub(world.players[o].hand.len());
             let mut weights: Vec<f64> = pool
                 .iter()
-                .map(|&id| retention(state, o, state.catalog[id as usize].kind))
+                .map(|&id| {
+                    let kind = state.catalog[id as usize].kind;
+                    retention(state, o, kind)
+                        * public_memory_sampling_multiplier(
+                            state,
+                            o,
+                            kind,
+                            unknown_slots,
+                            self.belief.use_public_memory,
+                        )
+                })
                 .collect();
-            for _ in 0..state.players[o].hand.len().min(pool.len()) {
-                let mut roll = rng.next_f64() * weights.iter().sum::<f64>();
-                let mut pick = pool.len() - 1;
-                for (i, &w) in weights.iter().enumerate() {
-                    if roll < w {
-                        pick = i;
-                        break;
+            for _ in 0..unknown_slots.min(pool.len()) {
+                let total_w: f64 = weights.iter().sum();
+                let pick = if total_w <= 1e-12 {
+                    rng.gen_range(pool.len())
+                } else {
+                    let mut roll = rng.next_f64() * total_w;
+                    let mut chosen = pool.len() - 1;
+                    for (i, &w) in weights.iter().enumerate() {
+                        if roll < w {
+                            chosen = i;
+                            break;
+                        }
+                        roll -= w;
                     }
-                    roll -= w;
-                }
+                    chosen
+                };
                 world.players[o].hand.push(pool.swap_remove(pick));
                 weights.swap_remove(pick);
             }
@@ -411,6 +456,7 @@ fn blind_shell(state: &GameState, me: usize, catalog: Vec<CardDef>) -> GameState
         is_draw: state.is_draw,
         rng: Rng::from_seed(1),
         telemetry: Telemetry::new(),
+        public_memory: state.public_memory.clone(),
     }
 }
 
@@ -919,6 +965,7 @@ struct Tactics<'a> {
     view: HandView<'a>,
     leader: usize,
     weight: [f64; MAX_PLAYERS],
+    use_public_memory: bool,
 }
 
 impl<'a> Tactics<'a> {
@@ -935,6 +982,7 @@ impl<'a> Tactics<'a> {
             view: HandView::new(profile, s, p, read.unknown_value),
             leader,
             weight,
+            use_public_memory: read.belief.use_public_memory,
         }
     }
 
@@ -1131,13 +1179,41 @@ impl<'a> Tactics<'a> {
                 holdings * (0.7 * share + 0.85 * self.weight[t]) - cost
             }
             Action::PlayToughLuck { target, category, .. } => {
+                let t = target as usize;
                 let share = match category {
                     CardCategory::Property => 0.33,
                     CardCategory::Action => 0.48,
                     CardCategory::Money => 0.12,
                 };
                 let info = if s.plays_left > 1 { 2.0 } else { 0.0 };
-                s.players[target as usize].hand.len() as f64 * share * 6.5 + info - cost
+                if !self.use_public_memory {
+                    return s.players[t].hand.len() as f64 * share * 6.5 + info - cost;
+                }
+                let known_hits = s.public_memory.known_hand[t]
+                    .iter()
+                    .filter(|&&id| {
+                        (id as usize) < cat.len() && cat[id as usize].kind.category() == category
+                    })
+                    .count();
+                let known_val: f64 = s.public_memory.known_hand[t]
+                    .iter()
+                    .filter(|&&id| {
+                        (id as usize) < cat.len() && cat[id as usize].kind.category() == category
+                    })
+                    .map(|&id| self.view.value(cat[id as usize].kind) + 2.0)
+                    .sum();
+                let unknown_slots = s.players[t]
+                    .hand
+                    .len()
+                    .saturating_sub(s.public_memory.known_hand[t].len());
+                let eligible_unknown = match s.public_memory.draws_since_empty_category[t]
+                    [category as usize]
+                {
+                    Some(d) => unknown_slots.min(d as usize),
+                    None => unknown_slots,
+                };
+                let unknown_est = eligible_unknown as f64 * share * 6.5;
+                known_val + unknown_est + if known_hits > 0 || eligible_unknown > 0 { info } else { 0.0 } - cost
             }
             Action::SettleDebt { debt_idx, .. } => {
                 let creditor = ps.debt_owed_to[debt_idx as usize] as usize;
@@ -1797,13 +1873,44 @@ impl<'a> Planner<'a> {
         let mut bonus = 0.0;
         let mut landed_beliefs = *beliefs;
         let landed = if let Action::PlayToughLuck { target, category, .. } = a {
+            let t = target as usize;
             let k = category as usize;
             let room = 8usize.saturating_sub(s.players[self.me].hand.len()) + s.plays_left as usize;
-            let expected = s.players[target as usize].hand.len() as f64 * self.read.category_share[k];
-            bonus = expected.min(room as f64) * (self.read.category_value[k] + 2.0)
-                + 0.5 * expected * s.plays_left.saturating_sub(1) as f64;
+            let (expected, expected_val) = if self.read.belief.use_public_memory {
+                let view = HandView::new(&self.read.profile, s, self.me, self.read.unknown_value);
+                let mut known_cnt = 0usize;
+                let mut known_sum = 0.0f64;
+                for &id in &self.read.belief.known_hands[t] {
+                    let kind = s.catalog[id as usize].kind;
+                    if kind.category() == category {
+                        known_cnt += 1;
+                        known_sum += view.value(kind) + 2.0;
+                    }
+                }
+                let unknown_slots = s.players[t]
+                    .hand
+                    .len()
+                    .saturating_sub(self.read.belief.known_hands[t].len());
+                let eligible_unknown = match s.public_memory.draws_since_empty_category[t][k] {
+                    Some(d) => unknown_slots.min(d as usize),
+                    None => unknown_slots,
+                };
+                let unk_exp = eligible_unknown as f64 * self.read.category_share[k];
+                let total_exp = known_cnt as f64 + unk_exp;
+                let room_scale = if total_exp > room as f64 && total_exp > 1e-9 {
+                    room as f64 / total_exp
+                } else {
+                    1.0
+                };
+                let val = (known_sum + unk_exp * (self.read.category_value[k] + 2.0)) * room_scale;
+                (total_exp, val)
+            } else {
+                let exp = s.players[t].hand.len() as f64 * self.read.category_share[k];
+                (exp, exp.min(room as f64) * (self.read.category_value[k] + 2.0))
+            };
+            bonus = expected_val + 0.5 * expected * s.plays_left.saturating_sub(1) as f64;
             if category == CardCategory::Action {
-                landed_beliefs[target as usize] = [1.0, 0.0, 0.0, 0.0];
+                landed_beliefs[t] = [1.0, 0.0, 0.0, 0.0];
             }
             self.spent(s, a)
         } else {
@@ -2215,6 +2322,8 @@ pub struct ApexBot {
     pub plan_budget: usize,
     /// Replaces the profile chosen from the ruleset and player count.
     pub profile: Option<ApexProfile>,
+    /// Whether to use `GameState::public_memory` in belief inference & determinization.
+    pub use_public_memory: bool,
     pub mlp: Option<MlpPolicyBot>,
     pub linear: Option<LinearPolicyBot>,
     lethal: GrandmasterBot,
@@ -2231,10 +2340,17 @@ impl ApexBot {
             root_width: 8,
             plan_budget: 360,
             profile: None,
+            use_public_memory: true,
             mlp: None,
             linear: None,
             lethal: GrandmasterBot::new("lethal"),
         }
+    }
+
+    pub fn with_public_memory(mut self, enabled: bool) -> Self {
+        self.use_public_memory = enabled;
+        self.lethal.use_public_memory = enabled;
+        self
     }
 
     /// Adds a PPO policy (`MDN1`) to the root prior.
@@ -2268,7 +2384,7 @@ impl ApexBot {
             .profile
             .clone()
             .unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players));
-        let read = Read::new(state, me, profile);
+        let read = Read::new(state, me, profile, self.use_public_memory);
         let blind = blind_state(state, me);
         let mut planner = Planner::new(&read);
         match &state.decision {
@@ -3020,5 +3136,144 @@ mod tests {
         assert_eq!(select_move(&moves(&|_| 0.1), &effort), Action::AcceptEffect);
         assert_eq!(select_move(&moves(&|_| 0.02), &effort), Action::EndTurn);
         assert_eq!(select_move(&moves(&|i| if i == 0 { 1.2 } else { 0.0 }), &effort), Action::EndTurn);
+    }
+
+    #[test]
+    fn public_memory_tracks_tough_luck_and_forgets_on_exit() {
+        let mut s = Setup::new(Ruleset::NoMercy, 2)
+            .hand(0, &[CardKind::ToughLuck, CardKind::Money(1)])
+            .hand(1, &[CardKind::DealBreaker, CardKind::Money(2), CardKind::Money(3)])
+            .done();
+        let db_id = s.players[1].hand[0];
+
+        // P0 plays ToughLuck(Action) on P1 -> steals DealBreaker face-up into P0's hand.
+        s.step(Action::PlayToughLuck {
+            hand_idx: 0,
+            target: 1,
+            category: CardCategory::Action,
+        });
+        s.verify_invariants().unwrap();
+        assert_eq!(s.public_memory.known_hand[0], vec![db_id]);
+        assert!(s.public_memory.known_hand[1].is_empty());
+        assert_eq!(s.public_memory.draws_since_no_jsn[1], Some(0));
+        assert!(s.public_memory.hard_no_jsn[1]);
+        assert_eq!(s.public_memory.draws_since_empty_category[1][CardCategory::Action as usize], Some(0));
+
+        // From P1's perspective, DealBreaker is pinned in P0's known hand and NOT in unseen!
+        let b1 = Belief::new(&s, 1);
+        assert_eq!(b1.known_hands[0], vec![db_id]);
+        assert!(!b1.unseen.contains(&db_id));
+
+        // From P0's perspective, P1 has hard 0.0 JSN probability until P1 draws!
+        let b0 = Belief::new(&s, 0);
+        assert_eq!(b0.p_has_jsn(1), 0.0);
+
+        // When P0 banks the stolen DealBreaker, PublicMemory forgets it immediately.
+        let db_pos = s.players[0].hand.iter().position(|&id| id == db_id).unwrap();
+        s.step(Action::BankCard { hand_idx: db_pos as u8 });
+        s.verify_invariants().unwrap();
+        assert!(s.public_memory.known_hand[0].is_empty());
+
+        // When P0 ends turn, P1 draws 2 cards -> draws_since_no_jsn[1] advances to 2, p_has_jsn > 0!
+        s.step(Action::EndTurn);
+        assert_eq!(s.public_memory.draws_since_no_jsn[1], Some(2));
+        let b0_after = Belief::new(&s, 0);
+        assert!(b0_after.p_has_jsn(1) > 0.0);
+        assert!(b0_after.p_has_jsn(1) < Belief::with_memory(&s, 0, false).p_has_jsn(1));
+    }
+
+    #[test]
+    fn public_memory_tracks_declined_bombs_and_has_zero_hidden_info_leakage() {
+        // Case A: P1 has NO JSN (fast path in begin_single_target)
+        let mut s_no_jsn = Setup::new(Ruleset::NoMercy, 2)
+            .set(1, Color::Brown, &[natural(Color::Brown); 2])
+            .hand(0, &[CardKind::DealBreaker, CardKind::Money(1)])
+            .hand(1, &[CardKind::Money(1), CardKind::Money(2), CardKind::Money(3), CardKind::Money(4)])
+            .done();
+        s_no_jsn.step(Action::PlayDealBreaker {
+            hand_idx: 0,
+            target: 1,
+            color: Color::Brown,
+        });
+        assert_eq!(s_no_jsn.public_memory.draws_since_no_jsn[1], Some(0));
+        assert!(!s_no_jsn.public_memory.hard_no_jsn[1]);
+
+        // Case B: P1 DOES hold a JSN, receives RespondJsn, and chooses AcceptEffect!
+        let mut s_declined = Setup::new(Ruleset::NoMercy, 2)
+            .set(1, Color::Brown, &[natural(Color::Brown); 2])
+            .hand(0, &[CardKind::DealBreaker, CardKind::Money(1)])
+            .hand(1, &[CardKind::JustSayNo, CardKind::Money(2), CardKind::Money(3), CardKind::Money(4)])
+            .done();
+        s_declined.step(Action::PlayDealBreaker {
+            hand_idx: 0,
+            target: 1,
+            color: Color::Brown,
+        });
+        assert!(matches!(s_declined.decision, PendingDecision::RespondJsn { .. }));
+        s_declined.step(Action::AcceptEffect);
+
+        // Strictly zero hidden-info leakage: PublicMemory is IDENTICAL in both cases!
+        assert_eq!(s_no_jsn.public_memory, s_declined.public_memory);
+
+        // Belief v2 sharply lowers P1's JSN probability compared to v1!
+        let p_v1 = Belief::with_memory(&s_declined, 0, false).p_has_jsn(1);
+        let p_v2 = Belief::with_memory(&s_declined, 0, true).p_has_jsn(1);
+        assert!(p_v2 < p_v1 * 0.25, "expected sharp drop: v2={p_v2:.4} vs v1={p_v1:.4}");
+
+        // And ApexBot::decide produces byte-for-byte identical output on both states
+        // (even though P1's private hand differs: one holds JSN, one holds Money(1))!
+        let bot = ApexBot::new("apex_v2", 12);
+        let d_a = bot.decide(&s_no_jsn, &s_no_jsn.legal_actions(), &mut Rng::from_seed(99));
+        let d_b = bot.decide(&s_declined, &s_declined.legal_actions(), &mut Rng::from_seed(99));
+        assert_eq!(d_a, d_b);
+
+        // Non-bomb (Birthday) does NOT trigger negative-JSN evidence, nor MarketCrash with no complete set.
+        let mut s_non_bomb = Setup::new(Ruleset::NoMercy, 2)
+            .set(1, Color::Red, &[natural(Color::Red)])
+            .hand(0, &[CardKind::MarketCrash])
+            .hand(1, &[CardKind::Money(1), CardKind::Money(2)])
+            .done();
+        s_non_bomb.step(Action::PlayMarketCrash { hand_idx: 0 });
+        assert_eq!(s_non_bomb.public_memory.draws_since_no_jsn[1], None);
+    }
+
+    #[test]
+    fn determinization_pins_known_cards_and_respects_negative_jsn() {
+        let mut s = Setup::new(Ruleset::NoMercy, 2)
+            .set(0, Color::Brown, &[natural(Color::Brown); 2])
+            .hand(0, &[CardKind::ToughLuck, CardKind::Money(5)])
+            .hand(1, &[CardKind::JustSayNo, CardKind::DealBreaker, CardKind::Money(1), CardKind::Money(2)])
+            .done();
+        // P0 steals P1's Action cards (JSN + DealBreaker) via ToughLuck(Action)!
+        // First P1 declines JSN (AcceptEffect) so ToughLuck resolves.
+        s.step(Action::PlayToughLuck {
+            hand_idx: 0,
+            target: 1,
+            category: CardCategory::Action,
+        });
+        s.step(Action::AcceptEffect);
+        s.verify_invariants().unwrap();
+        assert_eq!(s.public_memory.known_hand[0].len(), 2);
+
+        // From P1's perspective, P0 is publicly known to hold that JSN & DealBreaker!
+        let read1 = Read::new(&s, 1, ApexProfile::for_table(Ruleset::NoMercy, 2), true);
+        assert!((read1.belief.p_has_jsn(0) - 1.0).abs() < 1e-9);
+        assert!((read1.set_theft[1] - 1.0).abs() < 1e-9);
+        let mut rng = Rng::from_seed(77);
+        for _ in 0..30 {
+            let w = read1.sample_world(&s, &mut rng);
+            w.verify_invariants().unwrap();
+            for &kid in &s.public_memory.known_hand[0] {
+                assert!(w.players[0].hand.contains(&kid), "known card {kid} must be pinned");
+            }
+        }
+
+        // From P0's perspective, P1 has hard_no_jsn with 0 draws -> sampled worlds never give P1 a JSN!
+        let read0 = Read::new(&s, 0, ApexProfile::for_table(Ruleset::NoMercy, 2), true);
+        for _ in 0..50 {
+            let w = read0.sample_world(&s, &mut rng);
+            w.verify_invariants().unwrap();
+            assert!(!w.players[1].has_jsn(&w.catalog));
+        }
     }
 }
