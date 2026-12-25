@@ -29,6 +29,7 @@ const (
 	maxUniSpillFrameBytes  = IPv412HeaderBytes + IPv412MaxPayloadBytes
 	maxConcurrentUniSpills = 8
 	controlWriteTimeout    = 5 * time.Second
+	closeGrace             = 500 * time.Millisecond
 	DefaultMaxUnauthTotal  = 64
 	DefaultMaxUnauthPerIP  = 8
 )
@@ -933,7 +934,7 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 			if sig.Code >= 0 {
 				code = webtransport.SessionErrorCode(sig.Code)
 			}
-			_ = sess.CloseWithError(code, sig.Reason)
+			endWTSession(ctx, sess, ctrl, peer.Claims.Profile, code, sig.Reason)
 			return
 		}
 		select {
@@ -944,6 +945,25 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 			return
 		}
 	}
+}
+
+// endWTSession says why on the control stream and lets the player's page hang up. CloseWithError resets the
+// session's streams along with its close code, and Chrome often reports that as a lost connection without a code,
+// so a replaced tab or a kicked player would connect again.
+func endWTSession(ctx context.Context, sess *webtransport.Session, ctrl *webtransport.Stream, profile string, code webtransport.SessionErrorCode, reason string) {
+	kind := "t"
+	if profile == ProfileIPv412 {
+		kind = "type"
+	}
+	line, _ := json.Marshal(map[string]any{kind: "closed", "code": code, "reason": reason})
+	_ = ctrl.SetWriteDeadline(time.Now().Add(closeGrace))
+	if _, err := ctrl.Write(append(line, '\n')); err == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(closeGrace):
+		}
+	}
+	_ = sess.CloseWithError(code, reason)
 }
 
 func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) bool {

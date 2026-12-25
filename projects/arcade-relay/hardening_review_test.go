@@ -553,7 +553,7 @@ func TestSingleTicketReplaceCannotBypassPerIPTotalCap(t *testing.T) {
 	relay := NewRelayServer(hub, verifier, []string{"https://play.cozycommons.dev"}, "replace-admin-secret")
 	relay.quicGuard = newQUICConnGuard(QUICGuardLimits{
 		MaxBareTotal:     16,
-		MaxBarePerIP:     8,
+		MaxBarePerIP:     6,
 		MaxTotalConns:    64,
 		MaxTotalPerIP:    6,
 		RetryThreshold:   16,
