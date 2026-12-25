@@ -17,6 +17,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Bikes | `bikes/` at `/bikes` | `/bikes` | [Cozy Bikes](cozy-bikes.md) |
 | Chefs | `chefs/` at `/chefs` | `/chefs`, `/chefs/roast`, `/chefs/science` | [Cozy Chefs](cozy-chefs.md) |
 | Instagram logger | `ig_logger/` at `/ig-logger` | | [Beli](beli.md) |
+| Smart Home | `smart_home/` at `/smart-home` | `/smart-home` | |
 | Sous vide | `sousvide/` at `/sousvide` | `/chefs/sousvide` (`/sousvide` redirects) | [Sous vide](cozy-sous-vide.md) |
 | Tape | `coach/` | [`/tape`](https://cozycommons.dev/tape), in `web/src/coach` | [Tape](tape-architecture.md) |
 

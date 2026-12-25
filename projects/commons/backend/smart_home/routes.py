@@ -15,7 +15,8 @@ from datetime import datetime, timezone
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from gotrue.errors import AuthApiError
 from pydantic import BaseModel, ConfigDict, StringConstraints
@@ -77,14 +78,12 @@ def _require_ingest_home(
         raise HTTPException(401, "Invalid ingest bearer token.")
 
 
-@router.get("/state")
-def get_home_state(request: Request, user=Depends(_require_owner)):
-    db = _home_db(request)
-    profile = logic.get_or_create_profile(db, str(user.id))
+def _build_state_payload(db, owner_user_id: str) -> tuple[dict[str, Any], str]:
+    profile = logic.get_or_create_profile(db, owner_user_id)
     pins = profile.get("device_pins") if isinstance(profile.get("device_pins"), dict) else {}
     snapshot = logic.apply_pin_overrides(logic.get_latest_snapshot(db, profile["id"]), pins)
-
-    return {
+    etag = logic.compute_state_etag(profile, snapshot)
+    payload = {
         "profile": {
             "id": profile["id"],
             "name": profile.get("name") or "My Home",
@@ -94,7 +93,19 @@ def get_home_state(request: Request, user=Depends(_require_owner)):
             "ingest_token_prefix": profile.get("ingest_token_prefix"),
         },
         "snapshot": snapshot,
+        "room_summary": logic.compute_room_summary(snapshot),
     }
+    return payload, etag
+
+
+@router.get("/state")
+def get_home_state(request: Request, user=Depends(_require_owner)):
+    db = _home_db(request)
+    payload, etag = _build_state_payload(db, str(user.id))
+    headers = {"ETag": etag, "Cache-Control": "private, no-store"}
+    if logic.etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(content=payload, headers=headers)
 
 
 @router.put("/profile")
@@ -126,7 +137,8 @@ def update_home_profile(
     db.table("smart_home_profiles").update(updates).eq("id", profile["id"]).eq(
         "owner_user_id", str(user.id)
     ).execute()
-    return get_home_state(request, user=user)
+    payload, etag = _build_state_payload(db, str(user.id))
+    return JSONResponse(content=payload, headers={"ETag": etag, "Cache-Control": "private, no-store"})
 
 
 @router.post("/token")
@@ -145,9 +157,16 @@ def ingest_snapshot(
     body: dict = Body(...),
     home: dict = Depends(_require_ingest_home),
 ):
+    allowed, retry_after = logic.check_ingest_rate_limit(home["id"])
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Ingest rate limit exceeded.",
+            headers={"Retry-After": str(retry_after)},
+        )
     try:
         validated = logic.validate_ingest_payload(body)
     except HomeError:
-        logger.warning("home ingest rejected for home %s", home["id"])
+        logger.warning("smart_home ingest payload rejected")
         raise HTTPException(422, "Invalid home telemetry payload.")
     return logic.save_snapshot(_home_db(request), home["id"], validated)

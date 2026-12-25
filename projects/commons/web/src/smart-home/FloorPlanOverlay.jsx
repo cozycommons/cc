@@ -3,25 +3,59 @@ import React, { useRef, useState } from 'react';
 const VB_W = 100;
 const VB_H = 62;
 
-function pinColor(device) {
-  if (device.category === 'leak') return device.state === 'wet' ? '#c9342b' : '#2e7d57';
+const LAYER_CATEGORIES = {
+  all: null,
+  climate: new Set(['climate', 'window', 'presence']),
+  lighting: new Set(['light', 'plug', 'media']),
+  air: new Set(['air_quality', 'leak', 'vacuum']),
+  cutover: null,
+};
+
+function matchesLayer(device, layer) {
+  const allowed = LAYER_CATEGORIES[layer];
+  if (!allowed) return true;
+  return allowed.has(device.category);
+}
+
+function pinTone(device, layer) {
+  if (layer === 'cutover') {
+    return device.hardware_status === 'live' ? 'var(--moss-600)' : 'var(--walnut)';
+  }
+  if (device.category === 'leak') {
+    return device.state === 'wet' ? 'var(--destructive)' : 'var(--moss-600)';
+  }
   if (device.category === 'climate') {
-    if (device.state === 'heating') return '#d45d2a';
-    if (device.state === 'cooling') return '#2b7bb9';
-    return '#7b7268';
+    if (device.state === 'heating') return 'var(--clay)';
+    if (device.state === 'cooling') return 'var(--blue-dusk)';
+    if (device.state === 'paused_window') return 'var(--chart-5)';
+    return 'var(--muted-foreground)';
   }
   if (device.category === 'light' || device.category === 'plug') {
-    if (device.state === 'on') {
-      const kelvin = device.attributes?.kelvin ?? 3000;
-      return kelvin <= 2800 ? '#e39a3b' : '#eab64d';
-    }
-    return '#8f867b';
+    return device.state === 'on' ? 'var(--chart-5)' : 'var(--muted-foreground)';
   }
-  if (device.category === 'vacuum') return device.state === 'cleaning' ? '#2c7a7b' : '#6f665d';
-  if (device.category === 'air_quality') return device.state === 'alert' ? '#c9342b' : '#3a7d7c';
-  if (device.category === 'window') return device.state === 'open' ? '#d4822a' : '#6f665d';
-  if (device.category === 'presence') return device.state === 'occupied' ? '#4a6fa5' : '#8f867b';
-  return '#5c534a';
+  if (device.category === 'vacuum') {
+    return device.state === 'cleaning' ? 'var(--moss-600)' : 'var(--muted-foreground)';
+  }
+  if (device.category === 'air_quality') {
+    return device.state === 'alert' ? 'var(--destructive)' : 'var(--blue-dusk)';
+  }
+  if (device.category === 'window') {
+    return device.state === 'open' ? 'var(--clay)' : 'var(--muted-foreground)';
+  }
+  if (device.category === 'presence') {
+    return device.state === 'occupied' ? 'var(--moss-600)' : 'var(--muted-foreground)';
+  }
+  return 'var(--walnut)';
+}
+
+function roomThermalClass(roomStat, layer) {
+  if (!roomStat) return '';
+  if (roomStat.active_leaks > 0) return 'is-room-alert';
+  if (layer !== 'climate' && layer !== 'all') return '';
+  if (typeof roomStat.temp_f !== 'number') return '';
+  if (roomStat.temp_f >= 72) return 'is-room-warm';
+  if (roomStat.temp_f <= 63) return 'is-room-cool';
+  return 'is-room-mild';
 }
 
 function pinGlyph(device) {
@@ -35,7 +69,7 @@ function pinGlyph(device) {
     case 'window': return 'D';
     case 'presence': return 'M';
     case 'media': return 'S';
-    default: return '•';
+    default: return 'I';
   }
 }
 
@@ -46,6 +80,8 @@ function clamp(v, lo, hi) {
 export default function FloorPlanOverlay({
   layout,
   devices,
+  roomSummary,
+  layer = 'all',
   selectedId,
   onSelect,
   editing,
@@ -98,11 +134,13 @@ export default function FloorPlanOverlay({
     if (drag) setDrag(null);
   }
 
+  const visibleDevices = devices.filter((d) => matchesLayer(d, layer));
+
   return (
-    <div className="home-plan-wrap">
+    <div className="sh-plan-wrap">
       <svg
         ref={svgRef}
-        className={`home-plan-svg ${editing ? 'is-editing' : ''}`}
+        className={`sh-plan-svg ${editing ? 'is-editing' : ''}`}
         viewBox={`0 0 ${VB_W} ${VB_H}`}
         role="img"
         aria-label="Apartment layout and devices"
@@ -112,20 +150,22 @@ export default function FloorPlanOverlay({
       >
         {editing && (
           <defs>
-            <pattern id="home-edit-grid" width="5" height="5" patternUnits="userSpaceOnUse">
-              <path d="M 5 0 L 0 0 0 5" fill="none" stroke="#dfd5c4" strokeWidth="0.2" />
+            <pattern id="sh-edit-grid" width="5" height="5" patternUnits="userSpaceOnUse">
+              <path d="M 5 0 L 0 0 0 5" fill="none" stroke="var(--border)" strokeWidth="0.22" />
             </pattern>
           </defs>
         )}
-        {editing && <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#home-edit-grid)" />}
+        {editing && <rect x="0" y="0" width={VB_W} height={VB_H} fill="url(#sh-edit-grid)" />}
 
-        <g className="home-rooms">
+        <g className="sh-rooms">
           {rooms.map((room) => {
             const rx = (room.x / 100) * VB_W;
             const ry = (room.y / 100) * VB_H;
             const rw = (room.w / 100) * VB_W;
             const rh = (room.h / 100) * VB_H;
             const isSel = editing && room.id === selectedRoomId;
+            const stat = roomSummary?.[room.id];
+            const thermalClass = roomThermalClass(stat, layer);
             return (
               <g key={room.id}>
                 <rect
@@ -133,8 +173,8 @@ export default function FloorPlanOverlay({
                   y={ry}
                   width={rw}
                   height={rh}
-                  rx={0.8}
-                  className={`home-room-rect ${isSel ? 'is-selected' : ''}`}
+                  rx={0.75}
+                  className={`sh-room-rect ${thermalClass} ${isSel ? 'is-selected' : ''}`}
                   onPointerDown={(e) => {
                     if (!editing) return;
                     e.stopPropagation();
@@ -154,16 +194,21 @@ export default function FloorPlanOverlay({
                     }
                   }}
                 />
-                <text x={rx + 1.6} y={ry + 3.4} className="home-room-label">
+                <text x={rx + 1.6} y={ry + 3.4} className="sh-room-label">
                   {room.name}
                 </text>
+                {typeof stat?.temp_f === 'number' && rw >= 16 && (
+                  <text x={rx + rw - 1.6} y={ry + 3.4} textAnchor="end" className="sh-room-reading">
+                    {stat.temp_f}°F
+                  </text>
+                )}
                 {editing && (
                   <rect
-                    x={rx + rw - 2.4}
-                    y={ry + rh - 2.4}
-                    width={2.4}
-                    height={2.4}
-                    className="home-room-handle"
+                    x={rx + rw - 2.6}
+                    y={ry + rh - 2.6}
+                    width={2.6}
+                    height={2.6}
+                    className="sh-room-handle"
                     aria-label={`Resize ${room.name}`}
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -189,20 +234,19 @@ export default function FloorPlanOverlay({
           })}
         </g>
 
-        <g className="home-pins">
-          {devices.map((dev) => {
+        <g className="sh-pins">
+          {visibleDevices.map((dev) => {
             const cx = (dev.x_pct / 100) * VB_W;
             const cy = (dev.y_pct / 100) * VB_H;
-            const fill = pinColor(dev);
+            const fill = pinTone(dev, layer);
             const selected = dev.entity_id === selectedId;
-            const isGlowing = (dev.category === 'light' || dev.category === 'plug') && dev.state === 'on';
             const isAlert = (dev.category === 'leak' && dev.state === 'wet') || dev.state === 'alert';
-            const r = selected ? 2.4 : 2.0;
+            const r = selected ? 2.35 : 2.0;
             return (
               <g
                 key={dev.entity_id}
                 transform={`translate(${cx} ${cy})`}
-                className={`home-pin ${selected ? 'is-selected' : ''} ${editing ? 'is-draggable' : ''}`}
+                className={`sh-pin ${selected ? 'is-selected' : ''} ${editing ? 'is-draggable' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-label={`${dev.name}: ${dev.state} (${dev.hardware_status})`}
@@ -220,20 +264,38 @@ export default function FloorPlanOverlay({
                   }
                 }}
               >
-                {(isGlowing || isAlert) && (
-                  <circle r={r * 1.85} fill={fill} opacity={isAlert ? 0.35 : 0.22} />
+                {selected && (
+                  <circle
+                    r={r + 0.9}
+                    fill="none"
+                    stroke="var(--ring)"
+                    strokeWidth={0.55}
+                  />
                 )}
-                <circle
-                  r={r}
-                  fill={fill}
-                  stroke={dev.hardware_status === 'live' ? '#1f1a16' : '#fbf8f2'}
-                  strokeWidth={selected ? 0.55 : 0.35}
-                />
+                {isAlert ? (
+                  <rect
+                    x={-r}
+                    y={-r}
+                    width={r * 2}
+                    height={r * 2}
+                    rx={0.4}
+                    fill={fill}
+                    stroke="var(--card)"
+                    strokeWidth={0.4}
+                  />
+                ) : (
+                  <circle
+                    r={r}
+                    fill={fill}
+                    stroke={dev.hardware_status === 'live' ? 'var(--foreground)' : 'var(--card)'}
+                    strokeWidth={selected ? 0.55 : 0.35}
+                  />
+                )}
                 <text
                   textAnchor="middle"
                   dominantBaseline="central"
                   fontSize={1.85}
-                  fill="#ffffff"
+                  fill="var(--primary-foreground)"
                   fontWeight="700"
                 >
                   {pinGlyph(dev)}

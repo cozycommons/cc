@@ -1,11 +1,15 @@
 """Token hashing, self-contained layout helpers, and snapshot validation for Cozy Home."""
 from __future__ import annotations
 
+from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import hmac
+import math
 import re
 import secrets
+import threading
+import time
 from typing import Any
 
 
@@ -15,7 +19,11 @@ MAX_DEVICES = 120
 MAX_ROOMS = 20
 MAX_HISTORY = 240
 MAX_EVENTS = 100
+INGEST_RATE_LIMIT_MAX = 120
+INGEST_RATE_LIMIT_WINDOW_SECONDS = 60.0
 _PRIVATE_IP_RE = re.compile(r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")
+_rate_lock = threading.Lock()
+_ingest_timestamps: dict[str, deque[float]] = {}
 
 DEFAULT_LAYOUT: dict[str, Any] = {
     "rooms": [
@@ -173,7 +181,7 @@ def revoke_ingest_token(supabase, owner_user_id: str) -> dict[str, Any]:
 def resolve_home_by_token(supabase, token: str) -> dict[str, Any]:
     """Resolve an outbound ingest bearer token via constant-time hash match.
 
-    Callers must pass an uncached Supabase client (`app.state.home_supabase`)
+    Callers must pass an uncached Supabase client (`app.state.smart_home_supabase`)
     so revoked tokens stop working immediately (docs/security.md).
     """
     if not token or not token.startswith(TOKEN_PREFIX) or len(token) < 20 or len(token) > 128:
@@ -182,6 +190,7 @@ def resolve_home_by_token(supabase, token: str) -> dict[str, Any]:
     res = (
         supabase.table("smart_home_profiles")
         .select("id,owner_user_id,name,ingest_token_hash")
+        .eq("ingest_token_hash", wanted)
         .execute()
     )
     for row in res.data or []:
@@ -189,6 +198,117 @@ def resolve_home_by_token(supabase, token: str) -> dict[str, Any]:
         if stored and hmac.compare_digest(str(stored), wanted):
             return {"id": row["id"], "owner_user_id": row["owner_user_id"], "name": row.get("name")}
     raise HomeAuthError("unknown ingest token")
+
+
+def check_ingest_rate_limit(
+    home_id: str,
+    *,
+    now: float | None = None,
+    limit: int = INGEST_RATE_LIMIT_MAX,
+    window_seconds: float = INGEST_RATE_LIMIT_WINDOW_SECONDS,
+) -> tuple[bool, int]:
+    """Enforce a per-home sliding-window ingest rate limit.
+
+    Returns `(allowed, retry_after_seconds)`.
+    """
+    ts = time.monotonic() if now is None else now
+    cutoff = ts - window_seconds
+    key = str(home_id)
+    with _rate_lock:
+        if len(_ingest_timestamps) > 1000:
+            stale = [k for k, dq in _ingest_timestamps.items() if not dq or dq[-1] <= cutoff]
+            for k in stale:
+                del _ingest_timestamps[k]
+        bucket = _ingest_timestamps.get(key)
+        if bucket is None:
+            bucket = deque()
+            _ingest_timestamps[key] = bucket
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            retry_after = max(1, math.ceil(bucket[0] + window_seconds - ts))
+            return False, retry_after
+        bucket.append(ts)
+        return True, 0
+
+
+def reset_rate_limits() -> None:
+    with _rate_lock:
+        _ingest_timestamps.clear()
+
+
+def compute_state_etag(profile: dict[str, Any], snapshot: dict[str, Any] | None) -> str:
+    parts = (
+        str(profile.get("id") or ""),
+        str(profile.get("updated_at") or ""),
+        str((snapshot or {}).get("received_at") or ""),
+        str((snapshot or {}).get("captured_at") or ""),
+    )
+    digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:32]
+    return f'W/"{digest}"'
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    if not if_none_match:
+        return False
+    target = etag.removeprefix("W/")
+    for raw in if_none_match.split(","):
+        candidate = raw.strip()
+        if not candidate:
+            continue
+        if candidate == "*" or candidate.removeprefix("W/") == target:
+            return True
+    return False
+
+
+def _extract_numeric(attrs: dict[str, Any], *keys: str) -> float | None:
+    for key in keys:
+        val = attrs.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return float(val)
+    return None
+
+
+def compute_room_summary(snapshot: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    if not snapshot:
+        return {}
+    devices = snapshot.get("devices") or []
+    summary: dict[str, dict[str, Any]] = {}
+    for dev in devices:
+        if not isinstance(dev, dict):
+            continue
+        room = str(dev.get("room") or "living_room")
+        entry = summary.get(room)
+        if entry is None:
+            entry = {
+                "count": 0,
+                "live_count": 0,
+                "lights_on": 0,
+                "active_leaks": 0,
+            }
+            summary[room] = entry
+
+        entry["count"] += 1
+        if dev.get("hardware_status") == "live":
+            entry["live_count"] += 1
+
+        category = dev.get("category")
+        state = dev.get("state")
+        attrs = dev.get("attributes") if isinstance(dev.get("attributes"), dict) else {}
+
+        if category in ("light", "plug") and state == "on":
+            entry["lights_on"] += 1
+        elif category == "leak" and state == "wet":
+            entry["active_leaks"] += 1
+        elif category == "climate":
+            temp = _extract_numeric(attrs, "temp_f", "current_temp_f", "current_temperature", "temperature")
+            if temp is not None and "temp_f" not in entry:
+                entry["temp_f"] = round(temp, 1)
+        elif category == "air_quality":
+            co2 = _extract_numeric(attrs, "co2_ppm", "co2")
+            if co2 is not None and "co2_ppm" not in entry:
+                entry["co2_ppm"] = round(co2, 1) if co2 % 1 else int(co2)
+    return summary
 
 
 def validate_ingest_payload(payload: Any) -> dict[str, Any]:
@@ -227,7 +347,12 @@ def validate_ingest_payload(payload: Any) -> dict[str, Any]:
             raise HomeError("every device requires an entity_id")
         x_pct = item.get("x_pct", 50)
         y_pct = item.get("y_pct", 50)
-        if not isinstance(x_pct, (int, float)) or not isinstance(y_pct, (int, float)):
+        if (
+            not isinstance(x_pct, (int, float))
+            or isinstance(x_pct, bool)
+            or not isinstance(y_pct, (int, float))
+            or isinstance(y_pct, bool)
+        ):
             raise HomeError("device pin coordinates must be numeric")
         sanitized_devices.append(
             {

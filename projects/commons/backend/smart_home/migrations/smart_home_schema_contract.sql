@@ -15,8 +15,19 @@ begin
       raise exception 'Home schema contract: RLS disabled on public.%', object_name;
     end if;
     if pg_catalog.has_any_column_privilege('anon', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
-        or pg_catalog.has_any_column_privilege('authenticated', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES') then
+        or pg_catalog.has_any_column_privilege('authenticated', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
+        or pg_catalog.has_table_privilege('anon', 'public.' || object_name, 'DELETE,TRUNCATE,TRIGGER')
+        or pg_catalog.has_table_privilege('authenticated', 'public.' || object_name, 'DELETE,TRUNCATE,TRIGGER') then
       raise exception 'Home schema contract: unsafe browser access to public.%', object_name;
+    end if;
+    if not pg_catalog.has_table_privilege('service_role', 'public.' || object_name, 'SELECT')
+        or not pg_catalog.has_table_privilege('service_role', 'public.' || object_name, 'INSERT')
+        or not pg_catalog.has_table_privilege('service_role', 'public.' || object_name, 'UPDATE')
+        or not pg_catalog.has_table_privilege('service_role', 'public.' || object_name, 'DELETE') then
+      raise exception 'Home schema contract: missing service_role CRUD grants on public.%', object_name;
+    end if;
+    if pg_catalog.has_table_privilege('service_role', 'public.' || object_name, 'TRUNCATE,TRIGGER') then
+      raise exception 'Home schema contract: unexpected service_role TRUNCATE/TRIGGER grants on public.%', object_name;
     end if;
   end loop;
 
