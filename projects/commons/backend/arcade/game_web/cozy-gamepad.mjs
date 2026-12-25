@@ -457,8 +457,8 @@ export function createGamepadManager({
   // Pre-allocated slot tracking for zero-allocation poll() scans.
   const slotConnected = new Uint8Array(MAX_SLOTS);
   const slotSeen = new Uint8Array(MAX_SLOTS);
-  const slotIds = new Array(MAX_SLOTS);
-  const slotMeta = new Array(MAX_SLOTS);
+  const slotIds = [];
+  const slotMeta = [];
   for (let i = 0; i < MAX_SLOTS; i += 1) {
     slotIds[i] = '';
     slotMeta[i] = {
