@@ -130,6 +130,8 @@ export function createArcadeRelay({
     try {
       instance = new WebTransportImpl(wtUrl);
       pending = instance;
+      // Safari reports a promise that fails unheard as an error of the page.
+      instance.closed?.then?.(() => {}, () => {});
 
       const handshake = (async () => {
         await instance.ready;
@@ -164,6 +166,7 @@ export function createArcadeRelay({
         }
         return { writer, reader, buffered, firstMsg };
       })();
+      handshake.catch(() => {});
 
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('webtransport handshake timeout')), Math.max(50, Number(timeoutMs) || DEFAULT_WT_TIMEOUT_MS));

@@ -190,6 +190,25 @@ it('falls back from hung WebTransport to WebSocket within timeoutMs', async () =
   relay.close();
 });
 
+it('leaves no failed promise unheard when WebTransport is refused after the timeout', async () => {
+  const unheard = vi.fn();
+  process.on('unhandledRejection', unheard);
+  const { MockWebSocket } = makeMockWebSocketClass();
+  let refuse;
+  class Refused {
+    ready = new Promise((_, reject) => { refuse = reject; });
+    closed = this.ready.then(() => {});
+    close() {}
+  }
+  const relay = wtRelay({ wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/openbf-1', timeoutMs: 50, WebTransportImpl: Refused, WebSocketImpl: MockWebSocket });
+  expect(await relay.connect()).toBe('ws');
+  refuse(new Error('UDP blocked'));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off('unhandledRejection', unheard);
+  relay.close();
+  expect(unheard).not.toHaveBeenCalled();
+});
+
 it('uses WebTransport datagrams for normal frames and spills oversized ipv4_12 frames to uni-streams', async () => {
   const { MockWebTransport, instances } = makeMockWebTransportClass({ maxDatagramSize: 1180 });
   const controls = [];
