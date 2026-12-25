@@ -14,10 +14,9 @@ const shellSlice = (from, to) => {
 
 describe('Black Ops shell boot', () => {
   it('parses the inline script cleanly with no syntax errors', () => {
-    const html = shell();
-    const match = html.match(/<script>\s*([\s\S]*?)<\/script>/);
-    expect(match).toBeTruthy();
-    expect(() => new Function(match[1])).not.toThrow();
+    const script = new DOMParser().parseFromString(shell(), 'text/html').querySelector('script:not([src])');
+    expect(script.textContent).toContain('startMatch');
+    expect(() => new Function(script.textContent)).not.toThrow();
   });
 
   it('checks OPFS DLC presence quickly without walking bo1-game or importing STFS extractors', async () => {
