@@ -417,6 +417,38 @@ def test_room_links_use_the_scheme_the_browser_sees(monkeypatch, tmp_path, base_
     assert room["relay"]["url"].startswith(f"{ws}/arcade/bo1/relay/{code}")
 
 
+def test_game_files_stay_on_the_commons_api_when_a_player_origin_is_set(monkeypatch, tmp_path):
+    _store_, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    client.base_url = "http://api.example.test"
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", "https://play.example.test")
+    code = client.post("/arcade/bo1/rooms", json={}).json()["code"]
+
+    room = client.get(f"/arcade/bo1/rooms/{code}").json()
+
+    assert room["fridge"]["game_url"] == "https://api.example.test/arcade/bo1/fridge/game/"
+    assert room["relay"]["url"].startswith(f"wss://play.example.test/arcade/bo1/relay/{code}")
+
+
+def test_warming_goes_on_past_a_library_that_cannot_be_read(monkeypatch, tmp_path):
+    index = {
+        "version": 1, "game": "bo1", "chunk_bytes": 8 << 20,
+        "areas": {"game": {"files": [{"path": "default.xex", "size": 1, "sha256": "0" * 64, "member": "game/default.xex"}]}},
+    }
+    libs = [
+        {"id": "lib-game", "owner_user_id": "alice", "app": "arcade", "label": "bo1-game", "published_at": "2026-12-21T01:00:00Z"},
+        {"id": "lib-broken", "owner_user_id": "alice", "app": "arcade", "label": "bo1-web", "published_at": "2026-12-21T02:00:00Z"},
+    ]
+    files = {"lib-game": {INDEX_MEMBER_PATH: json.dumps(index).encode(), "game/default.xex": b"x"}}
+    client = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, libs, files), user_id="alice")
+    headers = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
+
+    warm = client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm", "map": "zombie_theater"})
+    assert warm.status_code == 200 and "game/default.xex" in warm.json()["states"]
+
+    files.clear()
+    assert client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm", "map": "zombie_theater"}).status_code >= 400
+
+
 def test_warming_kino_queues_the_image_blocks_it_reads():
     images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(280)]}
     index = {"areas": {"game": {"files": [images, {"path": "zombie_theater_load.bik", "member": "load.bik"}]}}}

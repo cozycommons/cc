@@ -193,6 +193,40 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert listed("carol") == [code]
 
 
+def test_bo1_solo_game_the_host_left_before_it_connected_opens_when_they_change_the_match(bo1):
+    env = bo1()
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
+    assert env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/launch").json()["alone"] is True
+
+    changed = env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"mode": "zm", "map": "zombie_theater"})
+
+    assert changed.json()["alone"] is False
+    assert [room["code"] for room in env.as_user("bob").get("/arcade/bo1/rooms").json()["rooms"]] == [code]
+
+
+def test_bo1_kicked_player_comes_back_only_by_asking_after_a_cooldown(bo1):
+    now = [1000.0]
+    env = bo1(Bo1RoomHub(max_rooms=8, clock=lambda: now[0]))
+    path = f"/arcade/bo1/rooms/{env.as_user('alice').post('/arcade/bo1/rooms', json={'mode': 'mp'}).json()['code']}"
+    env.as_user("bob").get(path)
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+
+    polled = env.as_user("bob").get(path)
+    assert polled.status_code == 403 and polled.json()["detail"]["code"] == "arcade_room.kicked"
+    assert env.as_user("bob").post(f"{path}/join").status_code == 429
+    assert env.as_user("alice").get(path).json()["member_count"] == 1
+
+    now[0] += 61
+    assert env.as_user("bob").get(path).status_code == 403
+    assert env.as_user("bob").post(f"{path}/join").status_code == 200
+    assert env.as_user("bob").get(path).json()["member_count"] == 2
+
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob", "ban": True})
+    now[0] += 61
+    assert env.as_user("bob").post(f"{path}/join").status_code == 403
+
+
 def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
     env = bo1()
     zm = env.as_user("host-zm").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()
