@@ -1,4 +1,5 @@
 import { getUrl } from '../api.js';
+import { openWaitingTab } from '../newTab.js';
 
 export const PROBLEMS = {
   cache_full: 'The hot cache is full of pinned or thawing files. Unpin or evict something, then try again.',
@@ -107,8 +108,7 @@ export function mediaKind(contentType) {
 }
 
 export function openInNewTab(urlPromise) {
-  const opened = window.open('', '_blank');
-  if (opened) opened.opener = null;
+  const opened = openWaitingTab();
   return urlPromise.then((url) => {
     if (!url) { opened?.close(); return false; }
     if (opened) opened.location.href = url;

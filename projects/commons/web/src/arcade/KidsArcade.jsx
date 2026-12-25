@@ -20,6 +20,8 @@ const DEFAULT_KIDS_SETTINGS = {
   preset: 'all',
 };
 const OPENING_MS = 550;
+const OPEN_LIMIT_MS = 20000;
+const READY_LIMIT_MS = 8000;
 
 export function isKidsGame(game) {
   return String(game?.group || '').trim().toLowerCase() === 'kids';
@@ -164,6 +166,29 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
   );
 }
 
+// Covers the stage until the game's page is there. A page that loads but never says it is ready may still be
+// playing, so that only offers a retry below it.
+function useStage(launch, frameRef, frameOrigin) {
+  const [stage, setStage] = useState('opening');
+  useLayoutEffect(() => {
+    setStage('opening');
+    if (!launch) return undefined;
+    const receive = (event) => {
+      if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
+      if (['cozy-game-ready', 'arcade-ready'].includes(event.data?.type)) setStage('ready');
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [launch, frameRef, frameOrigin]);
+  useEffect(() => {
+    if (!launch || !['opening', 'loaded'].includes(stage)) return undefined;
+    const timer = setTimeout(() => setStage(stage === 'opening' ? 'stuck' : 'unsure'), stage === 'opening' ? OPEN_LIMIT_MS : READY_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [launch, stage]);
+  const loaded = useCallback(() => setStage((now) => (now === 'ready' ? now : 'loaded')), []);
+  return [stage, loaded];
+}
+
 export default function KidsArcade() {
   const {supabase} = useSupabase();
   const session = useArcadeSession(supabase);
@@ -247,6 +272,8 @@ export default function KidsArcade() {
       restore.forEach((undo) => undo());
     };
   }, []);
+
+  const [stage, stageLoaded] = useStage(launch, frameRef, frameOrigin);
 
   const request = useCallback(async (path, method = 'GET', body) => {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
@@ -375,11 +402,12 @@ export default function KidsArcade() {
         const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
         setLaunch({
           ...next,
+          source: game,
           title: game.title,
           embed_url: `${next.launch_url}${hash}`,
         });
       } else {
-        setLaunch({...next, title: game.title});
+        setLaunch({...next, source: game, title: game.title});
       }
     } catch (err) {
       setNotice(err?.message || 'Could not start this game right now.');
@@ -442,14 +470,21 @@ export default function KidsArcade() {
       {launch && (
         <div className="kids-stage" role="region" aria-label={launch.title || 'Game'}>
           <iframe
-            key={launch.id}
+            key={launch.embed_url || launch.id}
             ref={frameRef}
             className="kids-frame"
             title={`${launch.title || launch.game} game`}
             src={frameSource}
-            onLoad={sendMute}
+            onLoad={() => { stageLoaded(); sendMute(); }}
             allow="autoplay; fullscreen; gamepad"
           />
+          {stage === 'opening' && <div className="kids-cover" role="status">Opening {launch.title}…</div>}
+          {(stage === 'stuck' || stage === 'unsure') && (
+            <div className={stage === 'stuck' ? 'kids-cover' : 'kids-retry'} role="status">
+              <span>{stage === 'stuck' ? `${launch.title} did not open.` : 'Can’t see the game?'}</span>
+              <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={() => { exitGame(); void playGame(launch.source); }}>Try again</button>
+            </div>
+          )}
           <HoldButton
             durationMs={1800}
             requireHold={kidsSettings.hold_to_exit}

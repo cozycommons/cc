@@ -171,6 +171,40 @@
   display: block;
 }
 
+.kids-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px;
+  background: linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%);
+  color: #3B322B;
+  font-size: 22px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.kids-retry {
+  position: absolute;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 18px;
+  border: 2px solid #D8C7AC;
+  border-radius: 999px;
+  background: #FFFDF7;
+  color: #3B322B;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .kids-exit-btn {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));

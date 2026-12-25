@@ -156,6 +156,42 @@ describe('KidsArcade', () => {
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
   });
 
+  it('covers a game until it opens, and offers another go when it does not', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    vi.useFakeTimers();
+    try {
+      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      fireEvent.load(frame);
+      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      act(() => { vi.advanceTimersByTime(8000); });
+      expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-ready'}}));
+      });
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+      act(() => { vi.advanceTimersByTime(60000); });
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says so when a game never loads', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      await screen.findByTitle('Bath Time game');
+      act(() => { vi.advanceTimersByTime(20500); });
+      expect(screen.getByText('Bath Time did not open.')).toBeInTheDocument();
+      expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([true, false])('tells a web bundle game whether the shelf is muted (%s)', async (muted) => {
     shared.profile.kids.muted = muted;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
