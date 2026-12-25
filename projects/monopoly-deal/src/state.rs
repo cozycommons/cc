@@ -319,6 +319,84 @@ impl Telemetry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicMemory {
+    /// Exact card IDs publicly known to sit in each player's hand (e.g. stolen via ToughLuck).
+    /// Removed as soon as the card leaves that player's hand.
+    pub known_hand: [Vec<u16>; MAX_PLAYERS],
+    /// Cards drawn by player `p` since their last public negative-JSN event.
+    /// `None` means no negative-JSN evidence is active.
+    pub draws_since_no_jsn: [Option<u8>; MAX_PLAYERS],
+    /// True when the active negative-JSN evidence is a hard certainty (e.g. `ToughLuck(Action)`
+    /// stripped all Action cards from `p`), false for strong Bayesian evidence (declining a bomb).
+    pub hard_no_jsn: [bool; MAX_PLAYERS],
+    /// Cards drawn by player `p` since `ToughLuck` stripped all cards of category `c` (0..3).
+    pub draws_since_empty_category: [[Option<u8>; 3]; MAX_PLAYERS],
+}
+
+impl Default for PublicMemory {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PublicMemory {
+    pub fn new() -> Self {
+        Self {
+            known_hand: std::array::from_fn(|_| Vec::new()),
+            draws_since_no_jsn: [None; MAX_PLAYERS],
+            hard_no_jsn: [false; MAX_PLAYERS],
+            draws_since_empty_category: [[None; 3]; MAX_PLAYERS],
+        }
+    }
+
+    pub fn reveal_in_hand(&mut self, player: usize, card_id: u16) {
+        if !self.known_hand[player].contains(&card_id) {
+            self.known_hand[player].push(card_id);
+        }
+    }
+
+    pub fn forget_card(&mut self, player: usize, card_id: u16) {
+        if let Some(pos) = self.known_hand[player].iter().position(|&id| id == card_id) {
+            self.known_hand[player].swap_remove(pos);
+        }
+    }
+
+    pub fn record_draw(&mut self, player: usize) {
+        if let Some(d) = &mut self.draws_since_no_jsn[player] {
+            *d = d.saturating_add(1);
+        }
+        for slot in &mut self.draws_since_empty_category[player] {
+            if let Some(d) = slot {
+                *d = d.saturating_add(1);
+            }
+        }
+    }
+
+    pub fn record_no_jsn(&mut self, player: usize, hard: bool) {
+        if hard {
+            self.draws_since_no_jsn[player] = Some(0);
+            self.hard_no_jsn[player] = true;
+        } else if !(self.hard_no_jsn[player] && self.draws_since_no_jsn[player] == Some(0)) {
+            self.draws_since_no_jsn[player] = Some(0);
+            self.hard_no_jsn[player] = false;
+        }
+    }
+
+    pub fn record_empty_category(&mut self, player: usize, category: CardCategory) {
+        self.draws_since_empty_category[player][category as usize] = Some(0);
+        if category == CardCategory::Action {
+            self.record_no_jsn(player, true);
+        }
+    }
+
+    pub fn record_jsn_played(&mut self, player: usize, card_id: u16) {
+        self.forget_card(player, card_id);
+        self.draws_since_no_jsn[player] = None;
+        self.hard_no_jsn[player] = false;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct GameState {
     pub ruleset: Ruleset,
@@ -337,6 +415,7 @@ pub struct GameState {
     pub is_draw: bool,
     pub rng: Rng,
     pub telemetry: Telemetry,
+    pub public_memory: PublicMemory,
 }
 
 impl GameState {
@@ -377,6 +456,7 @@ impl GameState {
             is_draw: false,
             rng,
             telemetry: Telemetry::new(),
+            public_memory: PublicMemory::new(),
         };
         // Player 0 draws 2 cards at start of Turn 1.
         state.draw_cards(0, 2);
@@ -415,6 +495,7 @@ impl GameState {
             }
             if let Some(id) = self.draw_pile.pop() {
                 self.players[player].hand.push(id);
+                self.public_memory.record_draw(player);
             }
         }
     }
@@ -498,6 +579,21 @@ impl GameState {
                 }
             }
             _ => {}
+        }
+
+        for p in 0..self.num_players {
+            for (i, &kid) in self.public_memory.known_hand[p].iter().enumerate() {
+                if !self.players[p].hand.contains(&kid) {
+                    return Err(format!(
+                        "PublicMemory known_hand[{p}] references card {kid} not in p{p}.hand"
+                    ));
+                }
+                if self.public_memory.known_hand[p][..i].contains(&kid) {
+                    return Err(format!(
+                        "PublicMemory known_hand[{p}] contains duplicate card {kid}"
+                    ));
+                }
+            }
         }
 
         let missing: Vec<usize> = seen

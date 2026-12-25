@@ -267,9 +267,12 @@ pub struct UnseenThreats {
 #[derive(Clone, Debug)]
 pub struct Belief {
     pub me: usize,
+    pub use_public_memory: bool,
     pub threats: UnseenThreats,
     /// Card ids that may be in any opponent hand or the draw pile, ascending.
     pub unseen: Vec<u16>,
+    /// Publicly-known card ids currently sitting in each opponent's hand (e.g. from ToughLuck).
+    pub known_hands: [Vec<u16>; MAX_PLAYERS],
     /// Per player: P(exactly 0, 1, 2, or 3+ Just Say No in hand).
     pub jsn: JsnBeliefs,
     outs: [usize; NUM_COLORS],
@@ -278,6 +281,91 @@ pub struct Belief {
     category_share: [f64; 3],
     category_value: [f64; 3],
     unknown_value: f64,
+}
+
+/// Likelihood a rational defender declines to JSN a catastrophic bomb when holding a JSN.
+pub(crate) const BOMB_DECLINE_JSN_LIKELIHOOD: f64 = 0.06;
+
+/// Distribution of unknown JSN cards in `unknown_slots`, incorporating public negative-JSN evidence.
+pub(crate) fn jsn_unknown_distribution(
+    total: usize,
+    unseen_jsn: usize,
+    unknown_slots: usize,
+    draws_since_no_jsn: Option<u8>,
+    hard_no_jsn: bool,
+) -> JsnDist {
+    if unknown_slots == 0 || unseen_jsn == 0 || total == 0 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let Some(draws) = draws_since_no_jsn else {
+        return count_distribution(total, unseen_jsn, unknown_slots, 1.6);
+    };
+    let new_slots = (draws as usize).min(unknown_slots);
+    let old_slots = unknown_slots.saturating_sub(new_slots);
+    if hard_no_jsn {
+        if new_slots == 0 {
+            return [1.0, 0.0, 0.0, 0.0];
+        }
+        return count_distribution(total, unseen_jsn, new_slots, 1.3);
+    }
+    let old_prior = count_distribution(total, unseen_jsn, old_slots, 1.6);
+    let mut old_post = old_prior;
+    let mut factor = BOMB_DECLINE_JSN_LIKELIHOOD;
+    for p in old_post.iter_mut().skip(1) {
+        *p *= factor;
+        factor *= BOMB_DECLINE_JSN_LIKELIHOOD;
+    }
+    let norm: f64 = old_post.iter().sum();
+    if norm > 1e-12 {
+        old_post.iter_mut().for_each(|p| *p /= norm);
+    }
+    if new_slots == 0 {
+        return old_post;
+    }
+    let mut combined = [0.0; 4];
+    let rem_total = total.saturating_sub(old_slots);
+    for (k_old, &p_old) in old_post.iter().enumerate() {
+        if p_old <= 0.0 {
+            continue;
+        }
+        let rem_jsn = unseen_jsn.saturating_sub(k_old);
+        let new_dist = count_distribution(rem_total, rem_jsn, new_slots, 1.3);
+        for (k_new, &p_new) in new_dist.iter().enumerate() {
+            combined[(k_old + k_new).min(3)] += p_old * p_new;
+        }
+    }
+    combined
+}
+
+/// Public-memory multiplier for sampling `kind` into `o`'s unknown hand slots.
+pub(crate) fn public_memory_sampling_multiplier(
+    state: &GameState,
+    o: usize,
+    kind: CardKind,
+    unknown_slots: usize,
+    use_public_memory: bool,
+) -> f64 {
+    if !use_public_memory || unknown_slots == 0 {
+        return 1.0;
+    }
+    let pm = &state.public_memory;
+    let mut mult = 1.0;
+    if let Some(d) = pm.draws_since_empty_category[o][kind.category() as usize] {
+        let frac = (d as usize).min(unknown_slots) as f64 / unknown_slots as f64;
+        mult *= frac;
+    }
+    if kind == CardKind::JustSayNo {
+        if let Some(d) = pm.draws_since_no_jsn[o] {
+            let new_frac = (d as usize).min(unknown_slots) as f64 / unknown_slots as f64;
+            let jsn_mult = if pm.hard_no_jsn[o] {
+                new_frac
+            } else {
+                new_frac + (1.0 - new_frac) * BOMB_DECLINE_JSN_LIKELIHOOD
+            };
+            mult = mult.min(jsn_mult);
+        }
+    }
+    mult
 }
 
 /// Distribution of how many of `copies` land in a `hand`-card sample from `total` cards, where
@@ -308,6 +396,10 @@ fn at_least(dist: &JsnDist, k: usize) -> f64 {
 
 impl Belief {
     pub fn new(state: &GameState, me: usize) -> Self {
+        Self::with_memory(state, me, true)
+    }
+
+    pub fn with_memory(state: &GameState, me: usize, use_public_memory: bool) -> Self {
         let cat = &state.catalog;
         let mut seen = vec![false; cat.len()];
         for &id in state.players[me].hand.iter().chain(&state.discard_pile) {
@@ -346,6 +438,27 @@ impl Belief {
             }
             _ => {}
         }
+
+        let mut known_hands: [Vec<u16>; MAX_PLAYERS] = std::array::from_fn(|_| Vec::new());
+        if use_public_memory {
+            for o in 0..state.num_players {
+                if o == me {
+                    continue;
+                }
+                let cap = state.players[o].hand.len();
+                for &id in &state.public_memory.known_hand[o] {
+                    if known_hands[o].len() >= cap {
+                        break;
+                    }
+                    let idx = id as usize;
+                    if idx < cat.len() && !seen[idx] {
+                        seen[idx] = true;
+                        known_hands[o].push(id);
+                    }
+                }
+            }
+        }
+
         let unseen: Vec<u16> = (0..cat.len() as u16).filter(|&id| !seen[id as usize]).collect();
 
         let mut threats = UnseenThreats::default();
@@ -396,15 +509,55 @@ impl Belief {
         let mut holds_steal = [0.0; MAX_PLAYERS];
         let mut holds_sweep = [0.0; MAX_PLAYERS];
         for (o, ps) in state.players.iter().enumerate() {
+            let unknown_slots = ps.hand.len().saturating_sub(known_hands[o].len());
             if o != me {
-                jsn[o] = count_distribution(total, threats.just_say_no, ps.hand.len(), 1.6);
+                let known_jsn = known_hands[o]
+                    .iter()
+                    .filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo)
+                    .count();
+                let unk_dist = jsn_unknown_distribution(
+                    total,
+                    threats.just_say_no,
+                    unknown_slots,
+                    if use_public_memory {
+                        state.public_memory.draws_since_no_jsn[o]
+                    } else {
+                        None
+                    },
+                    state.public_memory.hard_no_jsn[o],
+                );
+                let mut dist = [0.0; 4];
+                for (k, &p) in unk_dist.iter().enumerate() {
+                    dist[(k + known_jsn).min(3)] += p;
+                }
+                jsn[o] = dist;
             }
-            let next_hand = ps.hand.len() + 2;
-            holds_steal[o] = at_least(&count_distribution(total, steals, next_hand, 1.25), 1);
-            holds_sweep[o] = at_least(
-                &count_distribution(total, threats.super_sly_deal, next_hand, 1.25),
-                1,
-            );
+            let has_known_steal = known_hands[o].iter().any(|&id| {
+                matches!(
+                    cat[id as usize].kind,
+                    CardKind::DealBreaker
+                        | CardKind::SuperSlyDeal
+                        | CardKind::MarketCrash
+                        | CardKind::Repossession
+                )
+            });
+            let has_known_sweep = known_hands[o]
+                .iter()
+                .any(|&id| cat[id as usize].kind == CardKind::SuperSlyDeal);
+            let next_hand = unknown_slots + 2;
+            holds_steal[o] = if has_known_steal {
+                1.0
+            } else {
+                at_least(&count_distribution(total, steals, next_hand, 1.25), 1)
+            };
+            holds_sweep[o] = if has_known_sweep {
+                1.0
+            } else {
+                at_least(
+                    &count_distribution(total, threats.super_sly_deal, next_hand, 1.25),
+                    1,
+                )
+            };
         }
         let mut set_theft = [0.0; MAX_PLAYERS];
         let mut wild_sweep = [0.0; MAX_PLAYERS];
@@ -421,8 +574,10 @@ impl Belief {
 
         Self {
             me,
+            use_public_memory,
             threats,
             unseen,
+            known_hands,
             jsn,
             outs,
             set_theft,
@@ -437,8 +592,9 @@ impl Belief {
         at_least(&self.jsn[opponent], 1)
     }
 
-    /// Samples a full world from `me`'s information set. Opponent hands are weighted towards the
-    /// cards players tend to hold (reactions, situational attacks) over those they play on sight.
+    /// Samples a full world from `me`'s information set. Publicly-known opponent cards are pinned,
+    /// and unknown opponent slots are weighted towards retained cards while respecting negative
+    /// JSN / ToughLuck category evidence.
     pub fn sample_world(&self, state: &GameState, rng: &mut Rng) -> GameState {
         let mut world = state.clone();
         world.telemetry = Telemetry::new();
@@ -451,20 +607,38 @@ impl Belief {
             }
             let size = state.players[o].hand.len();
             world.players[o].hand.clear();
+            world.players[o].hand.extend_from_slice(&self.known_hands[o]);
+            let unknown_slots = size.saturating_sub(world.players[o].hand.len());
             let mut weights: Vec<f64> = pool
                 .iter()
-                .map(|&id| retention(&state.players[o], &state.catalog, state.catalog[id as usize].kind))
+                .map(|&id| {
+                    let kind = state.catalog[id as usize].kind;
+                    retention(&state.players[o], &state.catalog, kind)
+                        * public_memory_sampling_multiplier(
+                            state,
+                            o,
+                            kind,
+                            unknown_slots,
+                            self.use_public_memory,
+                        )
+                })
                 .collect();
-            for _ in 0..size.min(pool.len()) {
-                let mut roll = rng.next_f64() * weights.iter().sum::<f64>();
-                let mut pick = pool.len() - 1;
-                for (i, &w) in weights.iter().enumerate() {
-                    if roll < w {
-                        pick = i;
-                        break;
+            for _ in 0..unknown_slots.min(pool.len()) {
+                let total_w: f64 = weights.iter().sum();
+                let pick = if total_w <= 1e-12 {
+                    rng.gen_range(pool.len())
+                } else {
+                    let mut roll = rng.next_f64() * total_w;
+                    let mut chosen = pool.len() - 1;
+                    for (i, &w) in weights.iter().enumerate() {
+                        if roll < w {
+                            chosen = i;
+                            break;
+                        }
+                        roll -= w;
                     }
-                    roll -= w;
-                }
+                    chosen
+                };
                 world.players[o].hand.push(pool.swap_remove(pick));
                 weights.swap_remove(pick);
             }
@@ -551,6 +725,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
         is_draw: state.is_draw,
         rng: Rng::from_seed(1),
         telemetry: Telemetry::new(),
+        public_memory: state.public_memory.clone(),
     }
 }
 
@@ -1820,6 +1995,8 @@ pub struct GrandmasterBot {
     pub plan_budget: usize,
     /// Simulated plays the lethal search may spend per decision.
     pub lethal_budget: usize,
+    /// Whether to condition belief inference on `GameState::public_memory`.
+    pub use_public_memory: bool,
 }
 
 impl Default for GrandmasterBot {
@@ -1835,7 +2012,13 @@ impl GrandmasterBot {
             root_width: 8,
             plan_budget: 320,
             lethal_budget: 160,
+            use_public_memory: true,
         }
+    }
+
+    pub fn with_public_memory(mut self, enabled: bool) -> Self {
+        self.use_public_memory = enabled;
+        self
     }
 
     /// Best line that wins this turn: its first action and its estimated success probability.
@@ -1843,7 +2026,7 @@ impl GrandmasterBot {
         if !matches!(state.decision, PendingDecision::MainTurn) {
             return None;
         }
-        let belief = Belief::new(state, state.active_player);
+        let belief = Belief::with_memory(state, state.active_player, self.use_public_memory);
         let blind = blind_state(state, state.active_player);
         self.lethal_from(&mut Planner::new(&belief), &blind)
     }
@@ -1923,7 +2106,11 @@ impl Bot for GrandmasterBot {
         if legal.len() == 1 {
             return legal[0];
         }
-        self.decide(state, legal, &Belief::new(state, state.decision_player()))
+        self.decide(
+            state,
+            legal,
+            &Belief::with_memory(state, state.decision_player(), self.use_public_memory),
+        )
     }
 }
 
