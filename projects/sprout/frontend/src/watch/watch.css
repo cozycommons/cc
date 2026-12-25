@@ -438,26 +438,68 @@ button.wt-rail-btn:not([aria-pressed]) {
   color: var(--on-accent);
 }
 
-.wt-pills {
+.wt-bar {
   position: fixed;
   top: var(--shell-top);
   left: 50%;
-  z-index: 1;
+  z-index: 4;
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   width: var(--wt-column);
   padding: 2px 12px;
-  overflow-x: auto;
-  scrollbar-width: none;
   transform: translateX(-50%);
 }
 
-.wt-root:has([data-current="true"][data-orientation="portrait"]) .wt-pills {
+.wt-root:has([data-current="true"][data-orientation="portrait"]) .wt-bar {
   width: min(100vw, calc(var(--wt-slide) * 0.5625));
+}
+
+.wt-pills {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .wt-pills::-webkit-scrollbar {
   display: none;
+}
+
+.wt-add-clip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 13px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.wt-add-clip:hover {
+  background: var(--accent-soft);
+}
+
+.wt-add-clip--empty {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+
+.wt-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
 }
 
 .wt-pills [data-slot="segmented-control-item"] {
