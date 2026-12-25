@@ -1,7 +1,7 @@
 // Shared headless Chrome and local static server helpers for arcade e2e scripts.
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {extname, join, normalize} from 'node:path';
@@ -42,6 +42,8 @@ export function pages(apiOrigin) {
 
 export async function openChrome(chromePath, {prefix = 'arcade-e2e-', timeoutMs = 40_000} = {}) {
   const profile = await mkdtemp(join(tmpdir(), prefix));
+  // Avoids a failed Windows sign-in for each fresh test profile.
+  if (process.platform === 'win32') await writeFile(join(profile, 'Local State'), '{"password_manager":{"os_password_blank":false,"os_password_last_changed":"15000000000000000"}}');
   const chrome = spawn(chromePath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-features=BackForwardCache,SpareRendererForSitePerProcess', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
   const address = await new Promise((resolve, reject) => {
     let log = '';
