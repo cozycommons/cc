@@ -92,7 +92,7 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
@@ -112,6 +112,12 @@ export const GAME_INFO = {
     input: 'Touch or keyboard',
     summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
     controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
+  },
+  handheld: {
+    genre: 'Handheld · Your own games', by: 'mGBA and melonDS', site: 'Open source', year: 2026,
+    input: 'Touch, keyboard or gamepad',
+    summary: 'Play Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS games from your own files. Saves carry on between here and your phone.',
+    controls: {Move: 'Arrow keys', 'On a phone': 'On-screen buttons', 'DS touch screen': 'Tap / Click'},
   },
 };
 
@@ -149,6 +155,15 @@ export function gamesIn(series, games) {
   return series.games.map(id => games.find(game => game.id === id)).filter(Boolean);
 }
 
+export function groupSeries(games) {
+  return games.flatMap(game => {
+    const series = seriesOf(game.id);
+    const inSeries = series ? gamesIn(series, games) : [];
+    if (inSeries.length < 2) return [game];
+    return game === games.find(entry => inSeries.includes(entry)) ? [{...inSeries[0], id: series.id, title: series.title, cover: inSeries[0]}] : [];
+  });
+}
+
 export const FILTERS = [
   {id: 'all', label: 'All'},
   {id: 'play', label: 'Play now'},
@@ -162,7 +177,7 @@ const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
   'mw2-maps': {title: 'Modern Warfare 2', tag: 'Experimental', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
-  openbf: {title: 'Battlefront', tag: 'Bots · Friends', line: 'Conquest for up to 8 players', words: 'Star Wars openbf'},
+  openbf: {title: 'Battlefront', tag: 'Story · Friends', line: 'Full story and 8-player Conquest', words: 'Star Wars openbf'},
 };
 
 // The page lists the mw2 bundle as Modern Warfare 2. Its own title and cover are Modern Warfare 3's.

@@ -22,6 +22,7 @@ from arcade.bo1_rooms import (
     FRAME_HEADER_BYTES,
     MAPS,
     MAX_DATAGRAM_BYTES,
+    MP_GAMETYPES,
     ROOM_CODE_RE,
     SUBNET_BROADCAST_IP,
     Bo1RelaySeat,
@@ -101,6 +102,7 @@ def test_bo1_meta_and_player_origin_guard(bo1, monkeypatch):
     assert meta["frame_header_bytes"] == 12
     assert meta["max_datagram_bytes"] == MAX_DATAGRAM_BYTES
     modes = {m["id"]: m for m in meta["modes"]}
+    assert [m["id"] for m in meta["maps"] if m["mode"] == "zm"] == ["zombie_theater", "zombie_pentagon", "zombietron"]
     assert modes["zm"]["max_players"] == 4
     assert modes["mp"]["max_players"] == 18
     assert meta["client_url"] == "https://bo1.cozycommons.dev/"
@@ -117,9 +119,10 @@ def test_bo1_zm_room_lifecycle_and_4_player_cap(bo1):
     env = bo1()
     alice = env.as_user("alice")
 
-    # Rejects invalid mode, cross-mode map, or max_players above 4 for Zombies.
+    # Rejects invalid mode, cross-mode map, a map the library lacks, or max_players above 4 for Zombies.
     assert alice.post("/arcade/bo1/rooms", json={"mode": "campaign"}).status_code == 400
     assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "map": "mp_nuked"}).status_code == 400
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "map": "zombie_moon"}).status_code == 400
     assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "max_players": 5}).status_code == 400
 
     created = alice.post("/arcade/bo1/rooms", json={"mode": "zm"})
@@ -151,8 +154,8 @@ def test_bo1_zm_room_lifecycle_and_4_player_cap(bo1):
 
     # Ready, kick, ban, leave, start, close controls.
     assert env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"ready": True}).json()["members"][1]["ready"]
-    assert env.as_user("bob").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).status_code == 403
-    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).json()["settings"]["map"] == "zombie_moon"
+    assert env.as_user("bob").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).status_code == 403
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["settings"]["map"] == "zombie_pentagon"
 
     kicked = env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/kick", json={"user_id": "dan", "ban": True})
     assert kicked.status_code == 200 and kicked.json()["member_count"] == 3
@@ -183,7 +186,7 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
 
     env.hub.relay_attach(code, "alice")
-    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_moon"}).json()["alone"] is True
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["alone"] is True
     env.hub.relay_detach(code, "alice")
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is False
     assert listed("carol") == [code]
@@ -544,6 +547,31 @@ def test_bo1_peer_backpressure_and_rate_limit():
     assert peer.allow_datagram(t0 + 0.15) is True
 
 
+def test_bo1_relay_answers_pings_but_closes_a_flood(bo1):
+    env = bo1(limits=Bo1RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    _ctx, ws, _hello = connect_bo1(env, code, ticket)
+    for _ in range(5):
+        ws.send_json({"type": "ping"})
+    assert ws.receive_json() == {"type": "pong"}
+    assert ws.receive_json() == {"type": "pong"}
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4429
+
+
+def test_bo1_unread_replies_are_bounded():
+    seat = Bo1RelaySeat(user_id="bob", ip=ip_from_octet(2), ip_text=ip_text(ip_from_octet(2)), is_host=False, name="Woods", max_players=4)
+    peer = Bo1Peer(websocket=None, code="zm-123456", seat=seat, limits=Bo1RelayLimits(control_queue=3))
+    for _ in range(3):
+        peer.send_control({"type": "pong"})
+    assert peer.closing is None
+    peer.send_control({"type": "pong"})
+    assert peer.closing == (4429, "control queue overflow")
+    assert not peer.control
+
+
 def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now = {"t": 2000.0}
     hub = Bo1RoomHub(clock=lambda: now["t"])
@@ -562,3 +590,9 @@ def test_bo1_page_names_every_multiplayer_map():
     for key, entry in MAPS.items():
         if entry.mode == "mp":
             assert f"{key}: '{entry.label}'" in page
+
+
+def test_bo1_page_names_every_multiplayer_mode():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for gametype in MP_GAMETYPES:
+        assert f"  {gametype}: {{ label: " in page

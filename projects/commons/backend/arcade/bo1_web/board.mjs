@@ -1,4 +1,5 @@
 import { heapOf, memory } from './guest.mjs';
+import { FREE_FOR_ALL } from './progress.mjs';
 
 // Addresses in Black Ops 1 multiplayer, title update 11 (default_mp.xex).
 const CLIENT_GAME = 0x82964ea0;
@@ -19,6 +20,10 @@ const MODES = {
   sd: { label: 'Search & Destroy', extra: ['Plants', 'Defuses'] },
   sab: { label: 'Sabotage', extra: ['Plants', 'Defuses'] },
   dem: { label: 'Demolition', extra: ['Plants', 'Defuses'] },
+  gun: { label: 'Gun Game', extra: ['Ratio', 'Assists'] },
+  oic: { label: 'One in the Chamber', extra: ['Ratio', 'Assists'] },
+  shrp: { label: 'Sharpshooter', extra: ['Ratio', 'Assists'] },
+  hlnd: { label: 'Sticks and Stones', extra: ['Ratio', 'Assists'] },
 };
 
 export const modeName = (gametype) => MODES[gametype]?.label || '';
@@ -73,15 +78,17 @@ export function scoreboard({ seats, scores }, gametype) {
   });
   const columns = ['Player', 'Score', 'Kills', 'Deaths', ...extra];
   const mine = seats.find((seat) => seat.me);
-  if (!TEAMS.includes(mine.team)) {
+  const onTeam = TEAMS.includes(mine.team);
+  if (FREE_FOR_ALL.has(gametype) || (!onTeam && !MODES[gametype])) {
     const sorted = [...seats].sort(byScore);
-    return { columns, news: `You finished ${place(sorted.indexOf(mine) + 1)} of ${seats.length}`, teams: [{ name: 'Free-for-All', ours: true, players: sorted.map(row) }] };
+    return { columns, news: `You finished ${place(sorted.indexOf(mine) + 1)} of ${seats.length}`, teams: [{ name: modeName(gametype) || 'Free-for-All', ours: true, players: sorted.map(row) }] };
   }
-  const sides = [mine.team, ...TEAMS.filter((team) => team !== mine.team)];
+  const sides = onTeam ? [mine.team, ...TEAMS.filter((team) => team !== mine.team)] : TEAMS;
+  const names = onTeam ? ['Your team', 'Enemy team'] : ['Team 1', 'Team 2'];
   const totals = sides.map((team) => scores[team].toLocaleString('en-US'));
   return {
     columns, news: totals.join(' to '),
-    teams: sides.map((team, i) => ({ name: i ? 'Enemy team' : 'Your team', note: totals[i], ours: !i, players: seats.filter((seat) => seat.team === team).sort(byScore).map(row) }))
+    teams: sides.map((team, i) => ({ name: names[i], note: totals[i], ours: onTeam && !i, players: seats.filter((seat) => seat.team === team).sort(byScore).map(row) }))
       .filter(({ players }) => players.length),
   };
 }

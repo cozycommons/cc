@@ -233,6 +233,11 @@ export function lessonKind(lesson: Lesson): { kind: LessonKind; label: string; i
 export function lessonPage(lesson: Lesson) {
   return nextRoot + "/lesson/" + lesson.id;
 }
+export function nextLessonInCourse(model: CourseModel, current: Lesson): Lesson | undefined {
+  const ordered = model.stops.flatMap((stop) => stop.lessons).filter((lesson) => lesson.available);
+  const index = ordered.findIndex((lesson) => lesson.id === current.id);
+  return index >= 0 ? ordered[index + 1] : undefined;
+}
 export function roadmapPage(courseId: string, stop?: number) {
   return nextRoot + "/roadmap/" + courseId + (stop === undefined ? "" : "/" + stop);
 }
@@ -240,6 +245,8 @@ export function minutes(lesson: Lesson) {
   const seconds = lesson.videos.reduce((total, video) => total + video.seconds, 0);
   return seconds ? Math.max(1, Math.round(seconds / 60)) : null;
 }
+
+export const count = (total: number, noun: string) => `${total} ${noun}${total === 1 ? "" : "s"}`;
 
 export function stopPercent(model: CourseModel) {
   const reachable = model.stops.filter((stop) => stop.state !== "unavailable");
@@ -298,26 +305,4 @@ export function roadRows(stops: readonly Stop[], cols: number, packed: boolean) 
     })),
     lines,
   };
-}
-
-export interface HomeStart {
-  stop: Stop;
-  lesson: Lesson;
-  minutes: number;
-  href: string;
-}
-
-export function homeStart(model: CourseModel): HomeStart | undefined {
-  const lesson = model.next;
-  const stop = lesson ? model.stops.find((entry) => entry.lessons.includes(lesson)) : undefined;
-  if (!lesson || !stop) return undefined;
-  const seconds = lesson.videos.reduce((total, video) => total + video.seconds, 0);
-  return { stop, lesson, minutes: Math.round(seconds / 60), href: lessonPage(lesson) };
-}
-
-export function sessionPage(model: CourseModel, index: number, _lesson?: Lesson) {
-  return roadmapPage(model.course.id, index);
-}
-export function resumePage(model: CourseModel) {
-  return model.next ? lessonPage(model.next) : roadmapPage(model.course.id);
 }

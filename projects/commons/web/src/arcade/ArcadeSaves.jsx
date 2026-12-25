@@ -12,14 +12,21 @@ import PortalLogo from './PortalLogo';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
 import {usePageTitle} from './codLobby.jsx';
+import {webBundleHash} from './playerOrigin.js';
+import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
 import {ago} from './RunHistory';
+import SaveCarryOver from './SaveCarryOver.jsx';
+import SaveBoxes from './SaveBoxes.jsx';
 import {useArcadeSession} from './useArcadeSession.js';
 import './arcade.css';
 import './arcade-profile.css';
 import './arcade-saves.css';
 
+const PLAYER = 'handheld';
+const DS = 'Nintendo DS';
 const MAX_SAVE_BYTES = 1024 * 1024;
+const MAX_DS_SAVE_BYTES = 8 * 1024 * 1024 + 1024;
 const MAX_GAME_BYTES = 32 * 1024 * 1024;
 const MAX_GAMES = 10;
 const PART_BYTES = 2 * 1024 * 1024;
@@ -32,8 +39,8 @@ function played(milliseconds) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-function useVaultRequest(supabase) {
-  const api = `${getUrl().replace(/\/+$/, '')}/arcade/vault`;
+function useArcadeRequest(supabase) {
+  const api = `${getUrl().replace(/\/+$/, '')}/arcade`;
   return useCallback(async (path, {method = 'GET', json, body} = {}) => {
     const {data} = await supabase.auth.getSession();
     if (!data?.session?.access_token) throw new Error('Sign in with Cozy Commons to see your saves.');
@@ -52,6 +59,7 @@ function useVaultRequest(supabase) {
   }, [api, supabase]);
 }
 
+const LARGER = 'A larger Nintendo DS game has to come from your own Cozy Fridge, in a library named roms.';
 const stem = name => name.replace(/\.[^.]*$/, '');
 
 async function sendGame(request, name, game, onProgress) {
@@ -71,7 +79,7 @@ async function sendGame(request, name, game, onProgress) {
   }
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', game));
   const sha256 = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  await request('/games', {method: 'POST', json: {upload_id: upload, name, sha256}});
+  return (await request('/games', {method: 'POST', json: {upload_id: upload, name, sha256}})).json();
 }
 
 function useAction() {
@@ -89,7 +97,7 @@ function about(save) {
   const {trainer, play_seconds: seconds, blank} = save.info;
   if (blank) return 'Empty save';
   return [trainer && `Trainer ${trainer}`, seconds != null && `${played(seconds * 1000)} played`,
-    save.source === 'web' && 'Uploaded here'].filter(Boolean).join(', ') || `${Math.ceil(save.bytes / 1024)} KB`;
+    {web: 'Uploaded here', play: 'Played in the browser'}[save.source]].filter(Boolean).join(', ') || `${Math.ceil(save.bytes / 1024)} KB`;
 }
 
 function SaveRow({game, save, request, onChange}) {
@@ -110,12 +118,13 @@ function SaveRow({game, save, request, onChange}) {
       {!save.current && <Button size="sm" variant="outline" disabled={busy} aria-label={`Use the save from ${time}`} onClick={() => post('use')}>Use this save</Button>}
       {save.held && <Button size="sm" variant="outline" disabled={busy} aria-label={`Ignore the save from ${time}`} onClick={() => post('dismiss')}>Ignore</Button>}
       <Button size="sm" variant="outline" disabled={busy} aria-label={`Download the save from ${time}`} onClick={download}>Download</Button>
+      <SaveBoxes {...{game, save, request, time}} />
     </span>
     {error && <p role="alert">{error}</p>}
   </li>;
 }
 
-function History({game, request, reload}) {
+function History({game, games, canPlay, request, reload}) {
   const [saves, setSaves] = useState(null);
   const [more, setMore] = useState(false);
   const [notice, setNotice] = useState('');
@@ -138,23 +147,24 @@ function History({game, request, reload}) {
     if (!file) return;
     setNotice('');
     run(async () => {
-      if (file.size > MAX_SAVE_BYTES) throw new Error('That file is too large to be a game save.');
+      if (file.size > (game.platform === DS ? MAX_DS_SAVE_BYTES : MAX_SAVE_BYTES)) throw new Error('That file is too large to be a game save.');
       const {current} = await (await request(`/games/${game.id}/saves`, {method: 'POST', body: file})).json();
       await changed();
-      setNotice(current ? 'Uploaded. Your devices load it next.' : 'That save is kept, but it is not newer than your current one. Choose Use this save to switch to it.');
+      setNotice(current ? 'Uploaded. Your devices load it next.' : 'That save is in your history, but it is not newer than your current one. Choose Use this save to switch to it.');
     });
   };
   return <div className="saves-history">
-    {game.held > 0 && <p className="saves-notice">A save on hold is empty, or was not played on from your current one. Your devices keep loading the current save until you choose.</p>}
+    {game.held > 0 && <p className="saves-notice">A save on hold is empty, or was not played on from your current one. Your devices keep loading the current save until you choose. If your vault fills up, saves that are not current can be dropped, also ones on hold.</p>}
     {saves?.length > 0 && <ol>{saves.map(save => <SaveRow key={save.id} {...{game, save, request}} onChange={changed} />)}</ol>}
     {more && <Button size="sm" variant="outline" disabled={busy} onClick={older}>Show older saves</Button>}
-    {saves?.length === 0 && <p>No saves yet. Push from Manic EMU, or upload a .sav file.</p>}
+    {saves?.length === 0 && <p>No saves yet. {canPlay ? 'Play it here, push' : 'Push'} from Manic EMU, or upload a .sav file.</p>}
     {!saves && !error && <p role="status">Loading saves…</p>}
     {error && <p role="alert">{error}</p>}
     <Field className="saves-upload">
       <FieldLabel>Upload a .sav file</FieldLabel>
       <Input type="file" disabled={busy} onChange={upload} />
     </Field>
+    <SaveCarryOver {...{game, games, request}} onCopied={changed} />
     <p role="status" aria-live="polite">{notice}</p>
     {game.uploaded && <RemoveGame {...{game, request, reload}} />}
   </div>;
@@ -174,40 +184,45 @@ function RemoveGame({game, request, reload}) {
   </div>;
 }
 
-function AddGame({count, request, reload}) {
+function AddGame({count, canPlay, games, request, reload}) {
   const [files, setFiles] = useState({});
   const [round, setRound] = useState(0);
   const [progress, setProgress] = useState(null);
   const [notice, setNotice] = useState('');
+  const [addedId, setAddedId] = useState(null);
   const {busy, error, run} = useAction();
-  const choose = key => event => {setNotice(''); setFiles({...files, [key]: event.target.files[0]});};
+  const choose = key => event => {setNotice(''); setAddedId(null); setFiles({...files, [key]: event.target.files[0]});};
   const add = event => {
     event.preventDefault();
     setNotice('');
+    setAddedId(null);
     run(async () => {
       try {
-        const extension = files.game.name.match(/\.(gba|gbc|gb)$/i)?.[0].toLowerCase();
-        if (!extension) throw new Error('Choose a .gba, .gbc or .gb file. Unzip it first if it is in a zip file.');
-        if (files.game.size > MAX_GAME_BYTES || files.patch?.size > MAX_GAME_BYTES) throw new Error('Games can be up to 32 MB.');
+        const extension = files.game.name.match(/\.(gba|gbc|gb|nds)$/i)?.[0].toLowerCase();
+        if (!extension) throw new Error('Choose a .gba, .gbc, .gb or .nds file. Unzip it first if it is in a zip file.');
+        if (files.game.size > MAX_GAME_BYTES || files.patch?.size > MAX_GAME_BYTES) throw new Error(`Games added here can be up to 32 MB. ${LARGER}`);
         let game = new Uint8Array(await files.game.arrayBuffer());
         let checked = true;
         if (files.patch) ({game, checked} = applyPatch(game, new Uint8Array(await files.patch.arrayBuffer())));
         const name = stem((files.patch || files.game).name);
         setProgress(0);
-        await sendGame(request, name + extension, game, setProgress);
+        const created = await sendGame(request, name + extension, game, setProgress);
         await reload();
-        setNotice(`${name} is ready to download in Manic EMU.${checked ? '' : ' An .ips patch cannot be checked, so make sure the game starts.'}`);
+        setAddedId(created?.id ?? null);
+        setNotice(`${name} is ready to ${canPlay ? 'play here or ' : ''}download in Manic EMU.${checked ? '' : ' An .ips patch cannot be checked, so make sure the game starts.'}`);
         setFiles({});
         setRound(round + 1);
       } finally {setProgress(null);}
     });
   };
+  const addedGame = addedId ? games.find(item => item.id === addedId) : null;
   return <section aria-labelledby="saves-add">
     <h2 id="saves-add">Add a game</h2>
     <p>Choose a game you dumped from your own cartridge. If it needs a patch, add that too and it is applied on this device. Only you can download it.</p>
+    <p>Games added here can be up to 32 MB. {LARGER}{canPlay && ' You can also open one from this device in the Game Boy & DS player, and it stays on this device.'}</p>
     {count >= MAX_GAMES ? <p>You have {MAX_GAMES} games here, which is the most. Remove a game file to add another.</p> : <form key={round} onSubmit={add}>
       <Field>
-        <FieldLabel>Game file (.gba, .gbc or .gb)</FieldLabel>
+        <FieldLabel>Game file (.gba, .gbc, .gb or .nds)</FieldLabel>
         <Input type="file" disabled={busy} onChange={choose('game')} />
       </Field>
       <Field>
@@ -218,12 +233,15 @@ function AddGame({count, request, reload}) {
     </form>}
     {progress !== null && <label className="saves-progress">Uploading. Keep this page open.<progress max={1} value={progress} /></label>}
     <p role="status" aria-live="polite">{notice}</p>
+    {addedGame && !addedGame.saved_at && <SaveCarryOver key={addedGame.id} game={addedGame} games={games} request={request} defaultOpen
+      onDismiss={() => setAddedId(null)} onCopied={async message => {setAddedId(null); setNotice(message); await reload();}} />}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
 
-function Game({game, request, reload}) {
+function Game({game, games, play, request, reload}) {
   const [open, setOpen] = useState(false);
+  const {busy, error, run} = useAction();
   return <li className="saves-game">
     <div>
       <h3>{game.name}</h3>
@@ -231,8 +249,13 @@ function Game({game, request, reload}) {
         game.play_ms >= 60000 && `${played(game.play_ms)} on your devices`, !game.available && 'Game file removed'].filter(Boolean).join(' · ')}</p>
     </div>
     {game.held > 0 && <Badge>{game.held} on hold</Badge>}
-    <Button size="sm" variant="outline" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} saves for ${game.name}`} onClick={() => setOpen(!open)}>{open ? 'Hide saves' : 'Show saves'}</Button>
-    {open && <History {...{game, request, reload}} />}
+    <span className="saves-actions">
+      {play && game.available && <Button size="sm" className="saves-play" disabled={busy} aria-label={`Play ${game.name}`} onClick={() => run(() => play(game))}>{busy ? 'Opening…' : 'Play'}</Button>}
+      <Button size="sm" variant="outline" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} saves for ${game.name}`} onClick={() => setOpen(!open)}>{open ? 'Hide saves' : 'Show saves'}</Button>
+    </span>
+    {error && <p role="alert">{error}</p>}
+    {!open && !game.saved_at && <SaveCarryOver {...{game, games, request}} onCopied={reload} />}
+    {open && <History {...{game, games, request, reload}} canPlay={Boolean(play && game.available)} />}
   </li>;
 }
 
@@ -296,17 +319,17 @@ function Devices({devices, request, reload}) {
   </section>;
 }
 
-function Saves({vault, request, reload}) {
+function Saves({vault, play, request, reload}) {
   return <>
     <section aria-labelledby="saves-games">
       <h2 id="saves-games">Your saves</h2>
       {!vault.fridge && <p role="alert">Cozy Fridge is not answering, so new games may be missing. Your saves are still here.</p>}
-      {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, request, reload}} />)}</ul>
+      {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, play, request, reload}} games={vault.games} />)}</ul>
         : <div className="saves-empty">
           <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
         </div>}
     </section>
-    <AddGame count={vault.games.filter(game => game.uploaded).length} {...{request, reload}} />
+    <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={Boolean(play)} games={vault.games} {...{request, reload}} />
     <Devices devices={vault.devices} {...{request, reload}} />
   </>;
 }
@@ -314,9 +337,11 @@ function Saves({vault, request, reload}) {
 export default function ArcadeSaves() {
   const {supabase} = useSupabase();
   const session = useArcadeSession(supabase);
-  const request = useVaultRequest(supabase);
+  const arcade = useArcadeRequest(supabase);
+  const request = useCallback((path, options) => arcade(`/vault${path}`, options), [arcade]);
   const [theme, setTheme] = useState(savedArcadeTheme);
   const [vault, setVault] = useState(null);
+  const [installed, setInstalled] = useState(false);
   const {error, run} = useAction();
   const userId = session?.user?.id;
   usePageTitle('Your saves');
@@ -326,6 +351,19 @@ export default function ArcadeSaves() {
     setVault(null);
     if (userId) run(reload);
   }, [userId, run, reload]);
+  useEffect(() => {
+    setInstalled(false);
+    if (!userId) return undefined;
+    let live = true;
+    arcade('/package').then(reply => reply.json())
+      .then(({games = []}) => {if (live) setInstalled(games.some(game => game.id === PLAYER && game.kind === 'web_bundle'));}).catch(() => {});
+    return () => {live = false;};
+  }, [userId, arcade]);
+  const play = useCallback(async game => {
+    const launch = await (await arcade('/sessions', {method: 'POST', json: {game: PLAYER}})).json();
+    rememberGame(PLAYER);
+    window.location.assign(`${launch.launch_url}#${webBundleHash(launch, game.id)}`);
+  }, [arcade]);
 
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark';
@@ -345,8 +383,8 @@ export default function ArcadeSaves() {
     <div className="arcade-portal">
       <ArcadeSubNav active="saves" />
       <div className="arcade-profile arcade-saves">
-        {session === null ? <SignInGate title="Sign in to see your saves">Every save from your phone is kept in your Cozy Commons account.</SignInGate>
-          : vault ? <Saves {...{vault, request, reload}} />
+        {session === null ? <SignInGate title="Sign in to see your saves">Saves from your phone and browser are stored in your Cozy Commons account.</SignInGate>
+          : vault ? <Saves {...{vault, request, reload}} play={installed ? play : null} />
             : error ? <div className="profile-empty"><p role="alert">{error}</p><Button variant="outline" onClick={() => run(reload)}>Try again</Button></div>
               : <p className="profile-loading" role="status">Loading your saves…</p>}
       </div>

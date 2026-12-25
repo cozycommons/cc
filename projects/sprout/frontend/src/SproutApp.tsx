@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { ArrowLeft } from "lucide-react";
+import { ALargeSmall, ArrowLeft, House, Library, NotebookText, Play, X, type LucideIcon } from "lucide-react";
+import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
+import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
 import { hydrateReleasePacks } from "../../src/release";
 import {
   fridgeApi,
@@ -14,20 +16,59 @@ import {
   type PhrasePack,
   type SproutState,
 } from "./api";
-import { ScreeningLibrary, screeningLabel } from "./components/ScreeningLibrary";
-import { CorpusView } from "./components/CorpusView";
-import { prefetchSavedProgress } from "./components/FridgeCourseStudio";
-import { LevelSetDialog } from "./components/LevelSetDialog";
-import { CoursesView, LibraryView, RoadmapView } from "./components/ReferenceViews";
-import { ReviewView } from "./components/ReviewView";
-import { SpeakView } from "./components/SpeakView";
-import { ToneMirrorView } from "./components/ToneMirrorView";
+import { userPrefsApi } from "./clients/userPrefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
+import { Bubble, greeting } from "./critters/Bubble";
+import { Critter } from "./critters/Critter";
+import { Scene } from "./critters/Scene";
+import { LazyBoundary } from "./LazyBoundary";
+import { courseLibraries, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
+import { sectionNames } from "./library/sections";
+import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
 import { findCatalogLibrary } from "./roadmapModel";
+import type { ClipFocus, CourseTarget, ShadowRequest, ShellProps } from "./shell";
+import { SIGNED_OUT_EVENT, useOnline } from "./steady";
+import { Surface } from "./theme/Surface";
+import { Unavailable } from "./Unavailable";
 
-type TabKey = "speak" | "review" | "tone" | "corpus" | "roadmap" | "courses" | "library";
+const chunks = {
+  watch: () => import("./watch/WatchView"),
+  journey: () => import("./journey/JourneyView"),
+  words: () => import("./words/WordsView"),
+  graph: () => import("./graph/GraphView"),
+  library: () => import("./library/LibraryHub"),
+  practice: () => import("./library/PracticeSection"),
+  courses: () => import("./courseProgress"),
+  shadow: () => import("./speech/ShadowSheet"),
+  onboarding: () => import("./onboarding/OnboardingModal"),
+  display: () => import("./tone/DisplaySheet"),
+};
+const WatchView = lazy(() => chunks.watch().then((module) => ({ default: module.WatchView })));
+const JourneyView = lazy(() => chunks.journey().then((module) => ({ default: module.JourneyView })));
+const WordsView = lazy(() => chunks.words().then((module) => ({ default: module.WordsView })));
+const GraphView = lazy(() => chunks.graph().then((module) => ({ default: module.GraphView })));
+const LibraryHub = lazy(() => chunks.library().then((module) => ({ default: module.LibraryHub })));
+const PracticeSection = lazy(() => chunks.practice().then((module) => ({ default: module.PracticeSection })));
+const ShadowSheet = lazy(() => chunks.shadow().then((module) => ({ default: module.ShadowSheet })));
+const OnboardingModal = lazy(() => chunks.onboarding().then((module) => ({ default: module.OnboardingModal })));
+const DisplaySheet = lazy(() => chunks.display().then((module) => ({ default: module.DisplaySheet })));
+const WARM_CHUNKS_MS = 2_500;
+
 type PackSource = "open" | "release" | "fridge";
-type FallbackPacks = { packs: PhrasePack[]; source: Exclude<PackSource, "fridge">; releaseId: string | null };
+type FallbackPacks = { packs: PhrasePack[]; source: Exclude<PackSource, "fridge"> };
+
+const tabNames: Record<TabKey, { name: string; Icon: LucideIcon }> = {
+  journey: { name: "Home", Icon: House },
+  watch: { name: "Watch", Icon: Play },
+  words: { name: "Words", Icon: NotebookText },
+  library: { name: "Library", Icon: Library },
+};
+
+const packSourceLabels: Record<PackSource, string> = {
+  fridge: "YOUR PHRASE PACKS",
+  release: "YOUR PHRASE PACKS",
+  open: "PHRASE PACKS",
+};
 
 function savedSourceIdsOf(state: SproutState | null): ReadonlySet<string> {
   return new Set((state?.ear_cards ?? []).map((card) => card.source_id).filter((id): id is string => typeof id === "string" && id.length > 0));
@@ -42,22 +83,36 @@ function markSavedItems(packs: PhrasePack[], savedSourceIds: ReadonlySet<string>
 
 export default function SproutApp() {
   const [state, setState] = useState<SproutState | null>(null);
-  const [fallbackPacks, setFallbackPacks] = useState<FallbackPacks>({ packs: [], source: "open", releaseId: null });
+  const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
+  const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [fallbackPacks, setFallbackPacks] = useState<FallbackPacks>({ packs: [], source: "open" });
   const [fridgePacks, setFridgePacks] = useState<PhrasePack[] | null>(null);
   const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
   const [fridgeItems, setFridgeItems] = useState<FridgeLibraryItem[]>([]);
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
-  const [tab, setTab] = useState<TabKey>("speak");
+  const [place, setPlace] = useState<Place>({ tab: "journey", section: "courses" });
+  const watchOpenedRef = useRef(false);
+  if (place.tab === "watch") watchOpenedRef.current = true;
+  const sheetsOpenedRef = useRef({ shadow: false, display: false });
+  const [wordsView, setWordsView] = useState("words");
+  const [graphNode, setGraphNode] = useState<string | null>(null);
+  const [clipFocus, setClipFocus] = useState<ClipFocus | null>(null);
+  const [courseTarget, setCourseTarget] = useState<CourseTarget | null>(null);
+  const [showId, setShowId] = useState<string | null>(null);
+  const [shadow, setShadow] = useState<ShadowRequest | null>(null);
+  const [opened] = useState(openedPlace);
+  const [joinToken, setJoinToken] = useState(opened.joinToken);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">("auto");
+  if (shadow) sheetsOpenedRef.current.shadow = true;
+  if (displayOpen) sheetsOpenedRef.current.display = true;
   const [loading, setLoading] = useState(true);
+  const [boot, setBoot] = useState({ attempt: 0, failed: false });
+  const online = useOnline();
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [tonePhrase, setTonePhrase] = useState<{
-    hanzi: string;
-    reading: string;
-    units: [string, string][];
-  } | null>(null);
   const fridgePacksLibRef = useRef<string | null>(null);
   const fridgePacksRequestedRef = useRef<string | null>(null);
   const fridgeAudioPathsRef = useRef<Map<string, string[]>>(new Map());
@@ -68,17 +123,10 @@ export default function SproutApp() {
     [fridgePacks, fallbackPacks, savedSourceIds],
   );
   const packSource: PackSource = fridgePacks ? "fridge" : fallbackPacks.source;
-  const activeReleaseId = fridgePacks ? null : fallbackPacks.releaseId;
 
-  const screening = fridgeItems.find((item) => item.label === screeningLabel);
-  const fridgeCourseItems = useMemo(
-    () => fridgeItems.filter((it) => it.label !== screeningLabel && it.label !== "sprout-packs" && it.label !== "sprout-corpus"),
-    [fridgeItems],
-  );
-  const fridgeCorpusLib = useMemo(
-    () => fridgeItems.find((it) => it.label === "sprout-corpus") ?? null,
-    [fridgeItems],
-  );
+  const courseItems = useMemo(() => courseLibraries(fridgeItems), [fridgeItems]);
+  const libraryFor = (label: string) => fridgeItems.find((item) => item.label === label) ?? null;
+  const feedLibrary = libraryFor(WATCH_FEED_LABEL);
 
   const requestFridgePacks = useCallback((packsLib: FridgeLibraryItem | null) => {
     const libraryId = packsLib?.library_id ?? null;
@@ -104,19 +152,19 @@ export default function SproutApp() {
   }, []);
 
   const loadAll = useCallback(async () => {
-    const [st, pk, bank, rel, fridgeList] = await Promise.all([
+    const [st, pk, bank, rel, libraries] = await Promise.all([
       sproutApi.state(),
       sproutApi.phrasePacks(),
       sproutApi.openBank(),
       sproutApi.release("live").catch(() => null),
-      fridgeApi.library(),
+      fridgeApi.library().then(newestPerLabel),
     ]);
     setState(st);
     setOpenBank(bank);
-    setFridgeItems(fridgeList);
+    setFridgeItems(libraries);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
 
-    const fridgeCatalogLib = findCatalogLibrary(fridgeList);
+    const fridgeCatalogLib = findCatalogLibrary(libraries);
     if (fridgeCatalogLib) {
       warmFridgeCatalog(fridgeCatalogLib.library_id);
     }
@@ -124,11 +172,15 @@ export default function SproutApp() {
     const published = rel ? hydrateReleasePacks(rel.manifest, savedSourceIdsOf(st)) : [];
     setFallbackPacks(
       published.length > 0
-        ? { packs: published, source: "release", releaseId: rel?.release ?? null }
-        : { packs: pk.packs, source: "open", releaseId: null },
+        ? { packs: published, source: "release" }
+        : { packs: pk.packs, source: "open" },
     );
-    requestFridgePacks(fridgeList.find((it) => it.label === "sprout-packs") ?? null);
+    requestFridgePacks(libraries.find((it) => it.label === "sprout-packs") ?? null);
   }, [requestFridgePacks]);
+
+  const refreshState = useCallback(async () => {
+    await loadAll();
+  }, [loadAll]);
 
   const handleWarmPack = useCallback((pack: PhrasePack) => {
     const libId = fridgePacksLibRef.current;
@@ -144,20 +196,23 @@ export default function SproutApp() {
         if (!active) return;
         setUserId(health.user_id);
         setAccountScope(health.user_id);
-        if (health.user_id) {
-          const savedTab = window.localStorage.getItem(`sprout:${health.user_id}:tab`) as TabKey | null;
-          if (savedTab && ["speak", "review", "tone", "corpus", "roadmap", "courses", "library"].includes(savedTab)) {
-            setTab(savedTab);
-          }
+        const [, savedPrefs] = await Promise.all([loadAll(), userPrefsApi.get().catch(() => null)]);
+        if (!active) return;
+        if (savedPrefs) {
+          setPrefs(savedPrefs);
+          setPrefsLoaded(true);
         }
-        await loadAll();
+        const saved = opened.tab ? { tab: opened.tab, section: "courses" as const } : loadPlace();
+        if (saved) setPlace(saved);
+        savePlace(saved ?? { tab: "journey", section: "courses" }, "replace");
+        setBoot((current) => ({ ...current, failed: false }));
       } catch (err) {
         if (!active) return;
         const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
         if (status === 401) {
           setNeedsSignIn(true);
         } else {
-          setError(err instanceof Error ? err.message : "Could not load Sprout");
+          setBoot((current) => ({ ...current, failed: true }));
         }
       } finally {
         if (active) setLoading(false);
@@ -166,69 +221,115 @@ export default function SproutApp() {
     return () => {
       active = false;
     };
-  }, [loadAll]);
+  }, [loadAll, opened, boot.attempt]);
 
-  const studioOpen = tab === "roadmap" || tab === "courses";
+  const retryBoot = useCallback(() => setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true })), []);
+
+  useEffect(() => {
+    if (!boot.failed) return;
+    window.addEventListener("online", retryBoot);
+    return () => window.removeEventListener("online", retryBoot);
+  }, [boot.failed, retryBoot]);
+
+  useEffect(() => {
+    const signedOut = () => setNeedsSignIn(true);
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
+  }, []);
+
+  const sheetOpen = shadow !== null || displayOpen || onboarding === "open";
+  useEffect(() => {
+    const moved = (event: PopStateEvent) => {
+      const next = placeOf(event.state);
+      if (!next) return;
+      setShadow(null);
+      setDisplayOpen(false);
+      if (sheetOpen) {
+        setOnboarding("closed");
+        savePlace(place);
+        return;
+      }
+      setPlace(next);
+      setClipFocus(null);
+      setCourseTarget(null);
+      setShowId(null);
+      savePlace(next, "replace");
+    };
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  }, [place, sheetOpen]);
+
+  const lane: Lane = state?.prefs.primary_lane ?? "cantonese";
+  const studioOpen = place.tab === "library" && place.section === "courses";
   const completedLessons = state?.completed_lessons;
   useEffect(() => {
     if (loading || !completedLessons || studioOpen) return;
     const controller = new AbortController();
-    void prefetchSavedProgress(fridgeCourseItems, userId, completedLessons, controller.signal);
+    void chunks.courses().then(
+      ({ prefetchSavedProgress }) =>
+        controller.signal.aborted
+          ? undefined
+          : prefetchSavedProgress(courseItems, userId, lane, completedLessons, controller.signal),
+      () => undefined,
+    );
     return () => controller.abort();
-  }, [loading, completedLessons, studioOpen, fridgeCourseItems, userId]);
+  }, [loading, completedLessons, studioOpen, courseItems, userId, lane]);
 
-  function handleTabChange(next: string | null) {
-    if (!next) return;
-    const nextTab = next as TabKey;
-    setTab(nextTab);
-    if (userId) {
-      try {
-        window.localStorage.setItem(`sprout:${userId}:tab`, nextTab);
-      } catch {
-        // Ignore storage quota errors.
-      }
-    }
+  useEffect(() => {
+    if (loading || !userId) return;
+    const timer = setTimeout(() => {
+      for (const load of Object.values(chunks)) load().catch(() => undefined);
+    }, WARM_CHUNKS_MS);
+    return () => clearTimeout(timer);
+  }, [loading, userId]);
+
+  function go(next: Partial<Place>, target: { clip?: ClipFocus; course?: CourseTarget; show?: string } = {}) {
+    const nextPlace = { ...place, ...next };
+    setPlace(nextPlace);
+    setClipFocus(target.clip ?? null);
+    setCourseTarget(target.course ? { ...target.course } : null);
+    setShowId(target.show ?? null);
+    savePlace(nextPlace);
+    window.scrollTo?.({ top: 0 });
   }
 
-  const lane: Lane = state?.prefs.primary_lane ?? "cantonese";
   const bridgeVisible = state?.prefs.bridge_visible ?? true;
-
-  const defaultTonePhrase = useMemo(() => {
-    const first = packs[0]?.items[0];
-    if (!first) {
-      return {
-        hanzi: lane === "cantonese" ? "你講乜嘢呀？" : "你說什麼？",
-        reading: lane === "cantonese" ? "nei5 gong2 mat1 je5 aa3" : "nǐ shuō shén me",
-        units: (lane === "cantonese"
-          ? [["你", "nei5"], ["講", "gong2"], ["乜", "mat1"], ["嘢", "je5"], ["呀", "aa3"]]
-          : [["你", "nǐ"], ["說", "shuō"], ["什", "shén"], ["麼", "me"]]) as [string, string][],
-      };
-    }
-    return lane === "cantonese"
-      ? { hanzi: first.canto_trad, reading: first.canto_jyutping, units: first.canto_units }
-      : { hanzi: first.mando_trad, reading: first.mando_pinyin, units: first.mando_units };
-  }, [packs, lane]);
+  const level = state?.level_profiles[lane] ?? null;
 
   function flash(msg: string) {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2800);
   }
 
+  async function handlePrefsChange(patch: UserPrefsPatch) {
+    setPrefs((current) => ({ ...current, ...patch, display_opts: { ...current.display_opts, ...patch.display_opts } }));
+    try {
+      await userPrefsApi.update(patch);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save your settings");
+      await userPrefsApi.get().then(setPrefs, () => undefined);
+    }
+  }
+
   async function handleLaneSwitch(nextLane: Lane) {
     if (!state || state.prefs.primary_lane === nextLane) return;
+    const before = state.prefs.primary_lane;
+    const show = (primary_lane: Lane) =>
+      setState((prev) => (prev ? { ...prev, prefs: { ...prev.prefs, primary_lane } } : prev));
+    show(nextLane);
     try {
-      const prefs = await sproutApi.updatePrefs({ primary_lane: nextLane });
-      setState((prev) => (prev ? { ...prev, prefs } : prev));
-      setTonePhrase(null);
+      const nextPrefs = await sproutApi.updatePrefs({ primary_lane: nextLane });
+      setState((prev) => (prev ? { ...prev, prefs: nextPrefs } : prev));
     } catch (err) {
+      show(before);
       setError(err instanceof Error ? err.message : "Could not update lane");
     }
   }
 
   async function handleBridgeToggle(checked: boolean) {
     try {
-      const prefs = await sproutApi.updatePrefs({ bridge_visible: checked });
-      setState((prev) => (prev ? { ...prev, prefs } : prev));
+      const nextPrefs = await sproutApi.updatePrefs({ bridge_visible: checked });
+      setState((prev) => (prev ? { ...prev, prefs: nextPrefs } : prev));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update bridge toggle");
     }
@@ -269,12 +370,6 @@ export default function SproutApp() {
     );
   }
 
-  async function handleReview(cardId: string, rating: 1 | 2 | 3 | 4) {
-    const res = await sproutApi.review(cardId, rating);
-    await loadAll();
-    flash(`Next review in ${res.interval_days}d.`);
-  }
-
   async function handleDeleteCard(cardId: string) {
     await sproutApi.deleteCard(cardId);
     await loadAll();
@@ -290,7 +385,7 @@ export default function SproutApp() {
   async function handleSaveLevelSet(input: Parameters<typeof sproutApi.saveLevelSet>[0]) {
     await sproutApi.saveLevelSet(input);
     await loadAll();
-    flash("Saved 4-axis level calibration.");
+    flash("Your starting level is saved.");
   }
 
   async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
@@ -308,273 +403,271 @@ export default function SproutApp() {
 
   if (needsSignIn) {
     return (
-      <div className="sp-page sp-auth-page">
-        <main className="sp-auth-shell" aria-label="Sign in to Sprout">
-          <section className="sp-auth-card">
-            <div className="sp-auth-brand">
-              <img
-                src="/sprout.svg"
-                alt=""
-                width={56}
-                height={56}
-                className="sp-auth-logo"
-              />
-              <div>
-                <h1>Sprout</h1>
-                <p className="sp-auth-sub">Hong Kong Cantonese &amp; Taiwan Mandarin studio</p>
-              </div>
+      <Surface name="paper" className="sp-auth-page" data-lane="cantonese">
+        <main className="sp-auth-card" aria-label="Sign in to Sprout">
+          <div className="sp-auth-scene">
+            <Scene lane="cantonese" />
+            <div className="sp-auth-buddy">
+              <Bubble lane="cantonese" saying={greeting("cantonese")} />
+              <Critter id="red-panda" mood="wave" />
             </div>
+          </div>
+          <h1>Sprout</h1>
+          <p className="sp-auth-lead">
+            Speak Hong Kong Cantonese and Taiwan Mandarin a few minutes a day, with clips, courses and a road that remembers where you stopped.
+          </p>
 
-            <p className="sp-auth-lead">
-              Sign in with your Cozy Commons account to open your course roadmap, ear-first phrase packs, tone mirror, and private Fridge library.
-            </p>
-
-            <ul className="sp-auth-features">
-              <li>
-                <strong>Course Roadmap &amp; Step Path</strong>
-                <span>Visual stops, progress rings, and on-demand video &amp; PDFs</span>
-              </li>
-              <li>
-                <strong>Ear-first Speak &amp; Tone Mirror</strong>
-                <span>HK Cantonese ↔ Taiwan Mandarin bridges with pitch contour feedback</span>
-              </li>
-              <li>
-                <strong>Private Cozy Fridge Sync</strong>
-                <span>Private review queue and saved phrases synced to your account</span>
-              </li>
-            </ul>
-
-            <a className="sp-auth-cta" href="/_commons/login">
-              <span>Sign in with Cozy Commons</span>
-              <span aria-hidden="true">→</span>
-            </a>
-
-            <div className="sp-auth-foot">
-              <a className="sp-back" href="https://cozycommons.dev">
-                <ArrowLeft size={15} aria-hidden="true" />
-                Back to Cozy Commons
-              </a>
-            </div>
-          </section>
+          <a className="sp-auth-cta" href="/_commons/login">Sign in with Cozy Commons</a>
+          <a className="sp-auth-back" href="https://cozycommons.dev">
+            <ArrowLeft size={15} aria-hidden="true" />
+            Back to Cozy Commons
+          </a>
         </main>
-      </div>
+      </Surface>
     );
   }
 
+  const surface = place.tab === "watch" && state ? "theater" : "paper";
+  const openPractice = () => go({ tab: "library", section: "practice" });
+  const openOnboarding = () => setOnboarding("open");
+  const onboardingOpen =
+    onboarding === "open" || (onboarding === "auto" && prefsLoaded && !prefs.onboarding_completed);
+  const shell: ShellProps = {
+    lane,
+    userId,
+    prefs,
+    onPrefsChange: handlePrefsChange,
+    onOpenClip: (clip) => go({ tab: "watch" }, { clip }),
+    onOpenCourseLesson: (course) => go({ tab: "library", section: "courses" }, { course }),
+    onShadow: setShadow,
+    onStateChanged: refreshState,
+  };
+
   return (
-    <div className="sp-page">
-      <div className="sp-shell">
-        <header className="sp-top">
-          <a className="sp-back" href="https://cozycommons.dev">
-            <ArrowLeft size={16} aria-hidden="true" />
-            Cozy Commons
-          </a>
-          {state && (
-            <div className="sp-row">
-              {packSource === "fridge" ? (
-                <span className="sp-pill sp-pill--ok">
-                  Fridge · {packs.length} packs
-                </span>
-              ) : activeReleaseId ? (
-                <span className="sp-pill sp-pill--ok">
-                  Release {activeReleaseId.slice(0, 8)}
-                </span>
-              ) : null}
-              {fridgeCourseItems.length > 0 && (
-                <span className="sp-pill sp-pill--ok">
-                  Fridge · {fridgeCourseItems.length} {fridgeCourseItems.length === 1 ? "course" : "courses"}
-                </span>
-              )}
-              <span className="sp-pill">
-                {state.stats.due_cards} due · {state.stats.personal_corpus_count} saved
-              </span>
-            </div>
-          )}
-        </header>
-
-        <section className="sp-hero">
-          <div>
-            <h1>Sprout</h1>
-            <p className="sp-subtitle">
-              Hong Kong Cantonese and Taiwan Mandarin listening packs, tone feedback, and saved phrases.
-            </p>
-          </div>
-
-          {state && (
-            <div className="sp-controls">
-              <div className="sp-seg" role="group" aria-label="Active language lane">
-                <Button
-                  data-active={lane === "cantonese"}
-                  aria-pressed={lane === "cantonese"}
-                  onClick={() => handleLaneSwitch("cantonese")}
-                >
-                  HK Cantonese
-                </Button>
-                <Button
-                  data-active={lane === "mandarin"}
-                  aria-pressed={lane === "mandarin"}
-                  onClick={() => handleLaneSwitch("mandarin")}
-                >
-                  Taiwan Mandarin
-                </Button>
-              </div>
-
-              <label className="sp-switch-label">
-                HK ↔ TW Bridge
-                <Switch
-                  className="sp-switch"
-                  checked={bridgeVisible}
-                  onCheckedChange={handleBridgeToggle}
-                >
-                  <SwitchThumb className="sp-switch-thumb" />
-                </Switch>
-              </label>
-
-              <LevelSetDialog
-                lane={lane}
-                current={state.level_profiles[lane] ?? null}
-                onSave={handleSaveLevelSet}
-              />
-            </div>
-          )}
-        </section>
-
-        {error && (
-          <div className="sp-alert" role="alert">
-            {error}
-          </div>
+    <Surface name={surface} className="sf-app" data-lane={lane}>
+      <header className="sf-top">
+        <a className="sf-icon-btn" href="https://cozycommons.dev" aria-label="Back to Cozy Commons">
+          <ArrowLeft size={20} aria-hidden="true" />
+        </a>
+        <span className="sf-brand">Sprout</span>
+        {state && (
+          <>
+            <SegmentedControl
+              className="sf-seg sf-lanes"
+              aria-label="Language"
+              value={lane}
+              onValueChange={(value) => {
+                if (value === "cantonese" || value === "mandarin") void handleLaneSwitch(value);
+              }}
+            >
+              <SegmentedControlItem value="cantonese">Cantonese</SegmentedControlItem>
+              <SegmentedControlItem value="mandarin">Mandarin</SegmentedControlItem>
+            </SegmentedControl>
+            <Button className="sf-icon-btn" aria-label="Display settings" onClick={() => setDisplayOpen(true)}>
+              <ALargeSmall size={22} aria-hidden="true" />
+            </Button>
+          </>
         )}
-        {toast && (
-          <div className="sp-banner" role="status">
-            {toast}
-          </div>
-        )}
+      </header>
 
-        {loading ? (
-          <section className="sp-card">
-            <p className="sp-muted" style={{ margin: 0 }}>
-              Loading Sprout studio...
-            </p>
-          </section>
-        ) : state ? (
-          <main>
-            <Tabs className="sp-workspace" value={tab} onValueChange={handleTabChange}>
-              <TabsList className="sp-tabs-list" aria-label="Sprout sections">
-                <TabsTab className="sp-tab" value="speak">
-                  Speak
-                </TabsTab>
-                <TabsTab className="sp-tab" value="review">
-                  Review <span className="sp-tab-badge">{state.stats.due_cards}</span>
-                </TabsTab>
-                <TabsTab className="sp-tab" value="tone">
-                  Tone Mirror
-                </TabsTab>
-                <TabsTab className="sp-tab" value="corpus">
-                  Corpus &amp; Brief
-                </TabsTab>
-                <TabsTab className="sp-tab" value="roadmap">
-                  Roadmap{" "}
-                  <span className="sp-tab-badge">
-                    {findCatalogLibrary(fridgeCourseItems) ? "Live" : "Soon"}
-                  </span>
-                </TabsTab>
-                <TabsTab className="sp-tab" value="courses">
-                  Courses{" "}
-                  <span className="sp-tab-badge">
-                    {fridgeCourseItems.length > 0 ? fridgeCourseItems.length : "Soon"}
-                  </span>
-                </TabsTab>
-                <TabsTab className="sp-tab" value="library">
-                  Library <span className="sp-tab-badge">{screening ? "Movies & TV" : "Soon"}</span>
-                </TabsTab>
-              </TabsList>
+      {error && (
+        <div className="sf-error" role="alert">
+          <span>{error}</span>
+          <Button className="sf-icon-btn" aria-label="Dismiss" onClick={() => setError(null)}>
+            <X size={18} aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {toast && <div className="sf-toast" role="status">{toast}</div>}
+      {loading && <p className="sf-loading" role="status">Loading Sprout</p>}
 
-              <div className="sp-tabs-body">
-                <TabsPanel value="speak">
-                  <SpeakView
-                    lane={lane}
-                    bridgeVisible={bridgeVisible}
-                    packs={packs}
-                    packSourceLabel={
-                      packSource === "fridge"
-                        ? "FRIDGE PHRASE PACKS"
-                        : packSource === "release"
-                          ? "PUBLISHED PHRASE PACKS"
-                          : "OPEN CC-BY PHRASE PACKS"
-                    }
-                    minimalPairs={openBank?.minimal_pairs[lane] ?? []}
-                    onImportPack={handleImportPack}
-                    onSelectTonePhrase={(hanzi, reading, units) => {
-                      setTonePhrase({ hanzi, reading, units });
-                      handleTabChange("tone");
-                    }}
-                    onWarmPack={handleWarmPack}
-                  />
-                </TabsPanel>
+      {!online && state && <p className="sf-offline" role="status">You are offline. New progress will not save until you are back.</p>}
+      {boot.failed && <Unavailable attempt={boot.attempt} online={online} onRetry={retryBoot} />}
 
-                <TabsPanel value="review">
-                  <ReviewView
-                    lane={lane}
-                    bridgeVisible={bridgeVisible}
-                    cards={state.ear_cards}
-                    onReview={handleReview}
-                    onDeleteCard={handleDeleteCard}
-                    onCreateCard={handleCreateCard}
-                    onJumpSpeak={() => handleTabChange("speak")}
-                  />
-                </TabsPanel>
-
-                <TabsPanel value="tone">
-                  <ToneMirrorView lane={lane} phrase={tonePhrase ?? defaultTonePhrase} />
-                </TabsPanel>
-
-                <TabsPanel value="corpus">
-                  <CorpusView
-                    lane={lane}
-                    tutorSessions={state.tutor_sessions}
-                    learnShelf={openBank?.learn_shelf ?? []}
-                    fridgeCorpusLib={fridgeCorpusLib}
-                    onRefreshState={loadAll}
-                  />
-                </TabsPanel>
-
-                <TabsPanel value="roadmap">
-                  <RoadmapView
-                    fridgeCourses={fridgeCourseItems}
-                    userId={userId}
-                    completedLessons={state.completed_lessons}
-                    onToggleLessonDone={handleToggleLessonDone}
-                    onJumpSpeak={() => handleTabChange("speak")}
-                    onJumpReview={() => handleTabChange("review")}
-                  />
-                </TabsPanel>
-
-                <TabsPanel value="courses">
-                  <CoursesView
-                    fridgeCourses={fridgeCourseItems}
-                    userId={userId}
-                    completedLessons={state.completed_lessons}
-                    onToggleLessonDone={handleToggleLessonDone}
-                    onJumpSpeak={() => handleTabChange("speak")}
-                    onJumpReview={() => handleTabChange("review")}
-                  />
-                </TabsPanel>
-
-                <TabsPanel value="library">
-                  {screening && tab === "library" && (
-                    <ScreeningLibrary key={screening.library_id} libraryId={screening.library_id} />
+      {state && !loading && !boot.failed && (
+        <Tabs
+          value={place.tab}
+          onValueChange={(value) => {
+            const tab = tabKeys.find((key) => key === value);
+            if (tab) go({ tab });
+          }}
+        >
+          <div className="sf-rail">
+          <TabsList className="sf-nav" aria-label="Sprout sections">
+            {tabKeys.map((key) => {
+              const { name, Icon } = tabNames[key];
+              return (
+                <TabsTab key={key} value={key}>
+                  <Icon size={20} aria-hidden="true" />
+                  <span>{name}</span>
+                  {key === "words" && state.stats.due_cards > 0 && (
+                    <span className="sf-badge" aria-label={`${state.stats.due_cards} due`}>{state.stats.due_cards}</span>
                   )}
-                  <LibraryView onJumpCorpus={() => handleTabChange("corpus")} />
-                </TabsPanel>
-              </div>
-            </Tabs>
-          </main>
-        ) : null}
+                </TabsTab>
+              );
+            })}
+          </TabsList>
+          <nav className="sf-shelves" aria-label="Library">
+            {librarySections.map((section) => (
+              <Button
+                key={section}
+                aria-current={place.tab === "library" && place.section === section ? "page" : undefined}
+                onClick={() => go({ tab: "library", section })}
+              >
+                {sectionNames[section]}
+              </Button>
+            ))}
+          </nav>
+          </div>
 
-        <footer className="sp-provenance">
-          Open corpus data: {openBank?.license ?? "CC-BY 2.0 (Tatoeba) + CC-BY 4.0 (HKCanCor) + Taiwan MOE TBCL"}. No paid courses or scraped dictionaries are bundled.
-        </footer>
-      </div>
-    </div>
+          <main className="sf-main">
+            <LazyBoundary>
+              <TabsPanel value="watch" keepMounted={watchOpenedRef.current}>
+                <WatchView
+                  {...shell}
+                  active={place.tab === "watch"}
+                  feedLibrary={feedLibrary}
+                  level={level}
+                  focus={clipFocus}
+                  onOpenDisplay={() => setDisplayOpen(true)}
+                  onOpenCourses={() => go({ tab: "library", section: "courses" })}
+                />
+              </TabsPanel>
+              <TabsPanel value="journey">
+                <JourneyView
+                  {...shell}
+                  feedLibrary={feedLibrary}
+                  courseItems={courseItems}
+                  screening={libraryFor(SCREENING_LABEL)}
+                  completedLessons={state.completed_lessons ?? []}
+                  cards={state.ear_cards}
+                  reviews={state.stats.total_reviews}
+                  onOpenCourse={(courseId) => go({ tab: "library", section: "courses" }, { course: { courseId } })}
+                  onOpenLibrary={(section) => go({ tab: "library", section })}
+                  onOpenShow={(id) => go({ tab: "library", section: "movies" }, { show: id })}
+                  onOpenWatch={() => go({ tab: "watch" })}
+                  joinToken={joinToken}
+                  onJoinHandled={() => {
+                    forgetJoin();
+                    setJoinToken(null);
+                  }}
+                  onOpenOnboarding={openOnboarding}
+                  onOpenGraph={(nodeId) => {
+                    setGraphNode(nodeId);
+                    setWordsView("graph");
+                    go({ tab: "words" });
+                  }}
+                />
+              </TabsPanel>
+              <TabsPanel value="words">
+                <Tabs value={wordsView} onValueChange={(value) => {
+                    setWordsView(value ?? "words");
+                    setGraphNode(null);
+                  }}
+                >
+                  <TabsList className="sf-sections" aria-label="Words views">
+                    <TabsTab value="words">Words</TabsTab>
+                    <TabsTab value="graph">Graph</TabsTab>
+                  </TabsList>
+                  <TabsPanel value="words">
+                    <WordsView
+                      {...shell}
+                      bridgeVisible={bridgeVisible}
+                      cards={state.ear_cards}
+                      feedLibrary={feedLibrary}
+                      onDeleteCard={handleDeleteCard}
+                      onCreateCard={handleCreateCard}
+                      onOpenPractice={openPractice}
+                      onOpenOnboarding={openOnboarding}
+                    />
+                  </TabsPanel>
+                  <TabsPanel value="graph">
+                    <GraphView {...shell} feedLibrary={feedLibrary} target={graphNode} />
+                  </TabsPanel>
+                </Tabs>
+              </TabsPanel>
+              <TabsPanel value="library">
+                <LibraryHub
+                  section={place.section}
+                  onSectionChange={(section) => go({ section })}
+                  state={state}
+                  userId={userId}
+                  openBank={openBank}
+                  courseItems={courseItems}
+                  screening={libraryFor(SCREENING_LABEL)}
+                  corpusLibrary={libraryFor("sprout-corpus")}
+                  courseTarget={courseTarget}
+                  showId={showId}
+                  practice={
+                    <PracticeSection
+                      lane={lane}
+                      bridgeVisible={bridgeVisible}
+                      packs={packs}
+                      packSourceLabel={packSourceLabels[packSource]}
+                      minimalPairs={openBank?.minimal_pairs[lane] ?? []}
+                      onBridgeChange={handleBridgeToggle}
+                      onOpenOnboarding={openOnboarding}
+                      onImportPack={handleImportPack}
+                      onWarmPack={handleWarmPack}
+                    />
+                  }
+                  onToggleLessonDone={handleToggleLessonDone}
+                  onOpenWords={() => go({ tab: "words" })}
+                  onRefreshState={refreshState}
+                />
+                {place.section === "corpus" && (
+                  <footer className="sf-credits">
+                    Open corpus data: {openBank?.license ?? "CC-BY 2.0 (Tatoeba) + CC-BY 4.0 (HKCanCor) + Taiwan MOE TBCL"}
+                  </footer>
+                )}
+              </TabsPanel>
+            </LazyBoundary>
+          </main>
+        </Tabs>
+      )}
+
+      {sheetsOpenedRef.current.display && (
+        <LazyBoundary fallback={null}>
+          <DisplaySheet
+            open={displayOpen}
+            surface={surface}
+            lane={lane}
+            opts={prefs.display_opts}
+            readingMode={prefs.reading_mode}
+            onOpenChange={setDisplayOpen}
+            onOptsChange={(display_opts) => void handlePrefsChange({ display_opts })}
+            onReadingModeChange={(reading_mode) => void handlePrefsChange({ reading_mode })}
+          />
+        </LazyBoundary>
+      )}
+      {sheetsOpenedRef.current.shadow && (
+        <LazyBoundary fallback={null}>
+          <ShadowSheet
+            request={shadow}
+            surface={surface}
+            prefs={prefs}
+            onPrefsChange={handlePrefsChange}
+            onOpenCourseLesson={(lesson) => {
+              setShadow(null);
+              shell.onOpenCourseLesson(lesson);
+            }}
+            onClose={() => setShadow(null)}
+          />
+        </LazyBoundary>
+      )}
+      {onboardingOpen && (
+        <LazyBoundary fallback={null}>
+          <OnboardingModal
+            open
+            lane={lane}
+            prefs={prefs}
+            onPrefsChange={handlePrefsChange}
+            onLaneChange={handleLaneSwitch}
+            onSaveLevelSet={handleSaveLevelSet}
+            onClose={() => setOnboarding("closed")}
+          />
+        </LazyBoundary>
+      )}
+    </Surface>
   );
 }

@@ -1,0 +1,567 @@
+.ob-sheet {
+  width: min(980px, 100%);
+}
+
+.ob {
+  display: grid;
+  grid-template-rows: clamp(132px, 24dvh, 260px) auto;
+  overflow: hidden;
+  border-radius: 24px 24px 0 0;
+}
+
+.ob-stage {
+  position: relative;
+  overflow: hidden;
+}
+
+.ob-buddy {
+  position: absolute;
+  bottom: -4px;
+  left: 69%;
+  height: 82%;
+  aspect-ratio: 200 / 244;
+  translate: -50%;
+}
+
+.ob-buddy .cr-bubble {
+  position: absolute;
+  right: calc(100% - 20px);
+  bottom: 46%;
+  max-width: min(190px, 56vw);
+}
+
+.ob-buddy .critter {
+  animation: ob-hop 420ms var(--spring);
+}
+
+.ob-side {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 18px calc(18px + var(--safe-bottom));
+}
+
+.ob-step {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 12px;
+  animation: ob-step 280ms var(--settle);
+}
+
+.ob-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ob-head .sf-icon-btn {
+  margin-left: -10px;
+}
+
+.ob-head progress {
+  flex: 1;
+  height: 10px;
+}
+
+.ob-title {
+  margin: 0;
+  color: var(--text);
+  font: 700 clamp(23px, 6.4vw, 32px) / 1.12 var(--font-display);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.ob-title:focus {
+  outline: none;
+}
+
+.ob-lead {
+  margin: -4px 0 0;
+  color: var(--dim);
+  font-size: 15px;
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.ob .sf-btn {
+  min-height: 50px;
+  font-size: 17px;
+  box-shadow: 0 4px 0 var(--accent-deep);
+  transition: translate 90ms, box-shadow 90ms;
+}
+
+[data-surface] .ob-step .sf-btn:active {
+  scale: 1;
+  translate: 0 3px;
+  box-shadow: 0 1px 0 var(--accent-deep);
+}
+
+.ob .sf-avatars legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[data-surface] .ob-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 70px;
+  padding: 8px 14px 8px 8px;
+  border: 2px solid var(--line);
+  border-bottom-width: 5px;
+  border-radius: 22px;
+  background: var(--card);
+  color: var(--text);
+  font: 15px/1.3 var(--font-ui);
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  transition: translate 90ms, border-color 140ms, background-color 140ms;
+}
+
+[data-surface] .ob-choice[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+@media (hover: hover) {
+  [data-surface] .ob-choice:hover,
+  [data-surface] .ob-read-card:hover { border-color: var(--accent); }
+}
+
+[data-surface] .ob-choice:active,
+[data-surface] .ob-read-card:active {
+  translate: 0 2px;
+}
+
+.ob-choice strong {
+  font: 700 18px/1.2 var(--font-display);
+}
+
+.ob-choice em {
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.ob-choice small {
+  display: block;
+  color: color-mix(in srgb, var(--dim) 78%, var(--text));
+  font-size: 13px;
+}
+
+.ob-thumb {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  overflow: hidden;
+  width: 84px;
+  height: 54px;
+  border-radius: 14px;
+}
+
+.ob-thumb i {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+}
+
+.ob-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+[data-surface] .ob-pair .ob-choice {
+  flex-direction: column;
+  padding: 12px 10px 14px;
+  text-align: center;
+}
+
+.ob-who {
+  display: grid;
+  place-items: end center;
+  height: 96px;
+}
+
+.ob-who .critter {
+  width: 78px;
+  height: 96px;
+}
+
+[data-who="kids"] .ob-who .critter {
+  width: 54px;
+  height: 66px;
+}
+
+.ob-read-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+[data-surface] .ob-read-card {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 82px;
+  padding: 10px 12px;
+  border: 2px solid var(--line);
+  border-bottom-width: 5px;
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 clamp(24px, 6.8vw, 34px) / 1.2 "PingFang HK", "PingFang TC", "Noto Sans TC", sans-serif;
+  cursor: pointer;
+  transition: translate 90ms, border-color 140ms, background-color 140ms;
+}
+
+[data-surface] .ob-read-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.ob-read-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--accent);
+}
+
+.ob-say-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ob-stamp {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border: 5px solid #fffdf8;
+  border-radius: 14px;
+  outline: 4px solid #c2372d;
+  background: #c2372d;
+  color: #fffdf8;
+  font: 700 36px/1 "Songti TC", "Noto Serif TC", serif;
+  rotate: 9deg;
+  animation: ob-stamp 460ms 240ms cubic-bezier(0.3, 0, 0.2, 1) both;
+}
+
+.ob-confetti i {
+  position: absolute;
+  top: -20px;
+  left: var(--x);
+  width: 9px;
+  height: 15px;
+  border-radius: 2px;
+  background: oklch(0.72 0.17 var(--hue));
+  animation: ob-fall 2.6s var(--wait) cubic-bezier(0.3, 0.4, 0.6, 1) 2 both;
+}
+
+@keyframes ob-step { from { opacity: 0; translate: 22px 0; } }
+@keyframes ob-hop { from { translate: 0 26px; scale: 0.88; } }
+@keyframes ob-stamp { from { opacity: 0; scale: 2.6; } 70% { scale: 0.92; } }
+@keyframes ob-fall {
+  from { opacity: 1; rotate: var(--turn); }
+  to { opacity: 0; translate: 24px 560px; rotate: calc(var(--turn) + 620deg); }
+}
+
+.ob-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ob-choices legend {
+  width: 100%;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ob-list {
+  display: grid;
+  gap: 8px;
+}
+
+[data-surface] :is(.ob-chip, .ob-play, .ob-text) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 16px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 15px/1.25 var(--font-ui);
+  white-space: normal;
+  text-align: center;
+  cursor: pointer;
+}
+
+[data-surface] :is(.ob-chip, .ob-play)[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+[data-surface] .ob-play {
+  flex-direction: column;
+  gap: 4px;
+  min-height: 72px;
+  padding: 10px 14px;
+  border-radius: 20px;
+  font-size: 17px;
+}
+
+.ob-play small {
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+[data-surface] .ob-text {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  text-decoration: underline;
+}
+
+.ob-problem {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #f6e1da;
+  color: #7c1f19;
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (max-width: 380px) {
+  .ob {
+    grid-template-rows: 132px auto;
+  }
+
+  .ob-buddy {
+    left: 73%;
+    height: 82%;
+  }
+
+  .ob-buddy .cr-bubble {
+    right: calc(100% - 10px);
+    bottom: 36%;
+    max-width: 162px;
+    padding: 6px 10px;
+  }
+
+  .ob-side {
+    padding: 6px 12px calc(14px + var(--safe-bottom));
+  }
+
+  .ob-step {
+    gap: 10px;
+  }
+
+  [data-surface] .ob-choice {
+    gap: 10px;
+    min-height: 62px;
+    padding: 7px 10px 7px 7px;
+  }
+
+  .ob-thumb {
+    width: 66px;
+    height: 44px;
+    border-radius: 11px;
+  }
+
+  .ob-who {
+    height: 76px;
+  }
+
+  .ob-who .critter {
+    width: 62px;
+    height: 76px;
+  }
+
+  [data-who="kids"] .ob-who .critter {
+    width: 44px;
+    height: 54px;
+  }
+
+  [data-surface] .ob-read-card {
+    min-height: 70px;
+  }
+}
+
+@media (min-width: 800px) {
+  .ob {
+    grid-template: minmax(520px, auto) / 1fr 1fr;
+    border-radius: 24px;
+  }
+
+  .ob-buddy {
+    bottom: 5%;
+    left: 50%;
+    width: 248px;
+    height: 302px;
+  }
+
+  .ob-buddy .cr-bubble {
+    right: 48%;
+    bottom: calc(100% - 24px);
+    max-width: 230px;
+  }
+
+  .ob-side {
+    padding: 16px 32px 28px;
+  }
+
+  .ob-stamp {
+    top: 12%;
+    right: 8%;
+    width: 108px;
+    height: 108px;
+    border-radius: 18px;
+    font-size: 62px;
+  }
+}
+
+@media (min-width: 800px) and (max-height: 540px) {
+  .ob-sheet {
+    width: min(820px, calc(100% - 16px));
+    max-height: 94dvh;
+    overflow: hidden;
+  }
+
+  .ob {
+    grid-template-columns: minmax(220px, 0.72fr) 1fr;
+    grid-template-rows: minmax(0, 1fr);
+    height: min(366px, 94dvh);
+    border-radius: 20px;
+  }
+
+  .ob-stage {
+    height: 100%;
+  }
+
+  .ob-buddy {
+    bottom: 2px;
+    left: 50%;
+    width: auto;
+    height: min(64%, 204px);
+  }
+
+  .ob-buddy .cr-bubble {
+    right: 50%;
+    bottom: calc(100% - 8px);
+    translate: 50% 0;
+    max-width: 184px;
+    padding: 6px 10px;
+  }
+
+  .ob-side {
+    overflow-y: auto;
+    padding: 8px 18px 14px;
+    gap: 6px;
+  }
+
+  .ob-step {
+    align-content: start;
+    gap: 8px;
+  }
+
+  .ob-title {
+    font-size: 22px;
+  }
+
+  .ob-lead {
+    font-size: 13px;
+  }
+
+  .ob .sf-btn {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .ob .sf-avatars .sf-avatar {
+    width: 52px;
+    height: 52px;
+  }
+
+  .ob .sf-avatars label {
+    padding: 4px 2px;
+  }
+
+  [data-surface] .ob-choice {
+    min-height: 56px;
+    padding: 6px 12px 6px 6px;
+  }
+
+  .ob-thumb {
+    width: 68px;
+    height: 44px;
+    border-radius: 11px;
+  }
+
+  .ob-who {
+    height: 70px;
+  }
+
+  .ob-who .critter {
+    width: 58px;
+    height: 70px;
+  }
+
+  [data-who="kids"] .ob-who .critter {
+    width: 42px;
+    height: 50px;
+  }
+
+  [data-surface] .ob-read-card {
+    min-height: 56px;
+    font-size: 24px;
+  }
+
+  [data-surface] .ob-play {
+    min-height: 54px;
+    padding: 8px 12px;
+    font-size: 15px;
+  }
+
+  .ob-stamp {
+    top: 10px;
+    right: 10px;
+    width: 60px;
+    height: 60px;
+    font-size: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ob-confetti { display: none; }
+  .ob-step,
+  .ob-buddy .critter,
+  .ob-stamp { animation: none; }
+}

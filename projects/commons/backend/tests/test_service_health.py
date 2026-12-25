@@ -44,7 +44,9 @@ def _client(supabase=None):
 def test_health_is_a_cheap_liveness_check():
     response = _client().get("/health")
     assert response.status_code == 200
-    assert response.json()["status"] == "ok"
+    payload = response.json()
+    assert payload["status"] == "ok"
+    assert isinstance(payload["git_sha"], str) and payload["git_sha"]
 
 
 def test_ready_checks_database_and_core_schema():

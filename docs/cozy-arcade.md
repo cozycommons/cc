@@ -25,10 +25,10 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
 | `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
-| `/arcade/saves` | Emulator saves from the player's own phone: history, restore, download, device passwords | Sign-in prompt | Your own saves | Manic EMU, through its RomM setting |
+| `/arcade/saves` | Emulator saves from the player's own phone and browser: history, restore, download, device passwords | Sign-in prompt | Your own saves | Play opens the `handheld` web bundle; Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
-| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, party, Fridge maps; `?play=1` starts a battle | Web bundle |
+| `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, story missions, party, Fridge maps; `?play=1` goes on with the last kind of battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 (not on the home page; old links still open) | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
 | `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
@@ -803,8 +803,12 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
   everyone at once and guests go in on their own. Campaign opens the picked mission with
   `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
 - **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
-  A room starts only through Invite friends, and its host runs the match. Campaign missions come from the player's own map
-  catalog, so they stay on the game's start page.
+  A room starts only through Invite friends, and its host runs the match.
+- **Battlefront's story** opens with `?play=1&kind=campaign&mission=<0-17>&difficulty=<id>`. The number is the mission's
+  place in `web/src/arcade/openbfStory.js`, which has the engine's order; 0 is the training. Nothing is locked. The page
+  marks a mission as done when the player's [match results](#match-results-and-the-player-profile) hold a win on its map
+  (every mission has its own), and offers the one after the furthest win. If the player picks none, Play sends that one
+  as `next` in place of `mission`, and the game may start a later one when its own saves are ahead.
 
 ## Black Ops matches
 
@@ -856,12 +860,17 @@ Rank, unlocks, classes and killstreaks are the game's own Combat Training stats.
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved.
+save wins and the other says that its rank is not being saved. Tabs of one browser share the `localStorage` copy: a tab
+that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
+Leaving for the lobby first saves what the game wrote last and waits for the upload. A page that closes cannot wait, so the
+browser keeps the last save it sent (`:sent`) beside its own copy: while the account still holds that one, the browser's
+copy is the newer. If the account cannot be reached, the page plays on from the browser's copy and sends it on a later visit.
 
 The page refuses a save the game cannot have reached by playing (`saveProblem` in `progress.mjs`): fewer wins, draws, finished
 matches or XP, more than one loss less, or a Prestige that skips a level or keeps its XP. The game counts a loss when a match
 starts and takes that one back later. Each save is compared with the one the session started from, the last one the account
-took and the last one written. A save that cannot be read is refused too. The last good save then stays, nothing more is
+took and the last one written. Between the account's copy and the browser's any number of matches can lie, so that check
+(`laterProblem`) allows a Prestige with matches after it. A save that cannot be read is refused too. The last good save then stays, nothing more is
 saved until the page is opened again, the player is told, and the numbers go into a performance report. A stats reset in
 the game's own menus is refused the same way.
 
@@ -1080,7 +1089,9 @@ replaces the numbers under the same id.
 | `extras` | Up to 16 more facts, 4 KB in all: numbers (kept to 4 decimals), booleans or text up to 64 characters |
 
 Extras with a label in the shared panel are `round`, `assists`, `headshots`, `streak`, `revives`, `downs`, `points`,
-`captures` and `xp`. `round` also decides the best match on a map; other games use the score, then the kills.
+`captures` and `xp`. `round` also decides the best match on a map; other games use the score, then the kills. So the game
+page saves a Battlefront mission that was not won without a `score`: a better score in a lost try would otherwise hide the
+win from `best_by_map`, and the lobby would stop marking the mission as done.
 
 - **Where:** `PUT /arcade/matches/{uuid}` and `GET /arcade/matches?game=` on the API host take a Commons session or an
   `x-profile-token`. Launched and shared pages use `matches/{uuid}` and `matches` under their own `/arcade/w/{ticket}/` or
@@ -1147,34 +1158,119 @@ Keep game names and game art out of the shared file.
 
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
-routes, `gen3_save.py` the save reader, and migrations `0115_dice_arcade_save_vault.sql` and
-`0117_dice_arcade_vault_roms.sql` the tables.
+routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
+`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql` and
+`0120_dice_arcade_save_carry_over.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
   because the proxy ends any request after 60 seconds, then `POST /arcade/vault/games` checks the sha256 and the cartridge
-  header. Limits are 32 MB a game, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
+  header. It takes `.gba`, `.gbc`, `.gb` and `.nds`. Limits are 32 MB a game, because the bucket takes files up to 40 MiB, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
   upload. Game files are in Storage for now, with Matthew's approval, because Fridge cannot take a browser upload yet. They
   are not end-to-end encrypted, only the player can download them, and nothing shares them.
-- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc` or
-  `.gb` files with `--app arcade --label roms` (or `roms-...`). A game is its ROM's sha256, so a new patch version is a new
+- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc`,
+  `.gb` or `.nds` files with `--app arcade --label roms` (or `roms-...`). Files can be up to 64 MiB, or 512 MiB for
+  Nintendo DS, so a larger DS game plays from here. A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
   Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
   Only games downloaded from this server sync.
-- **Nothing is replaced:** every battery save is its own file. The game's *current* save is the one devices load.
+- **History:** every battery save is its own file, apart from browser autosaves (below) and what a full vault drops. The game's *current* save is the one devices load.
   `GET .../api/saves` returns only that one.
 - **On hold:** a push does not become current when it is blank, or when the current save has a
-  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It is kept, and the page
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It goes into the history, and the page
   asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
   vault already has changes nothing. Other games have no counter, so their newest push is current.
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
+- **Carry over:** `POST /arcade/vault/games/{id}/saves/carry-over` copies another same-platform game's current save to become this game's current save (leaving the old game untouched and keeping any previous current save in this game's history). Blank saves are refused and copying identical bytes twice adds nothing. Uploaded ROMs record their 4-character `cartridge_code` when present so the Saves page lists those games first. Hacks of one game share a code, so only a similar name is called a likely earlier version.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
-- **Limits:** 1 MiB a save, 8 MiB a state, 300 new saves a day, and 512 MiB each for saves and states before compression.
-  That is about 4,000 Game Boy Advance saves. After that a new save drops one that is not current: the oldest from the fullest
-  day, so a flood from a stolen password pushes out its own saves first. Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
+- **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day. Before
+  compression there is 512 MiB for saves from phones and the Saves page (about 4,000 Game Boy Advance saves), 256 MiB for
+  saves from the browser player, and 512 MiB for states.
+- **A full space:** a new save drops the newest one that is not current from the fullest day of one game, in its own space
+  only. So the browser never drops or blocks a phone's save, nor a phone the browser's. Saves on hold can be dropped too. A
+  long day in a full space keeps its first saves, the current one and the one before it. A browser save that a phone or the
+  Saves page also sends moves to the phone's space, if it fits.
+- **A stolen device password:** a flood drops its own saves before older ones, even from the same day. It can still fill the
+  phone's space with junk that is current in many games. Then it can push out saves that are not current, and new phone saves
+  get 507. Remove the device, then choose a real save in those games. Spread over many games, a flood can also reach a real
+  day that is fuller than each of its own.
+- **Storage:** Saves are in Storage and not Fridge because a phone needs them at once and the API cannot write to Fridge.
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
+
+### Reading Generation 3 party and PC boxes
+
+Each Generation 3 save row on `/arcade/saves` shows a **Pokemon** button (`SaveBoxes.jsx`) when the vault recognised a
+Generation 3 save counter and full 128 KiB battery save. Opening it downloads that save's bytes in the browser and lazily
+loads `gen3Boxes.js` and `gen3Species.js` to display the player's party, PC boxes, and species/nickname search (for example
+"Box 3, row 2, slot 4"). It is read-only and never modifies saves or bundles game sprites or logos.
+
+- **Format references (written clean-room from specs and headers):**
+  - Bulbapedia: *Save data structure (Generation III)*, *Pokémon data structure (Generation III)*, *Pokémon data substructures
+    (Generation III)*, and *Character encoding (Generation III)* (CC BY-NC-SA 2.5 documentation reference).
+  - `pret/pokefirered` and `pret/pokeemerald`: vanilla FireRed/LeafGreen and Emerald `SaveBlock1`, `SaveBlock2`, `PokemonStorage`,
+    checksum section sizes, and English `charmap.txt`.
+  - `Skeli789/Complete-Fire-Red-Upgrade` (CFRU; non-commercial source read for format layout only, no code copied): `src/save.c`,
+    `src/pokemon_storage_system.c`, `include/new/pokemon_storage_system.h`, `include/pokemon.h`, and `bytereplacement`.
+  - `Skeli789/Dynamic-Pokemon-Expansion` (`include/species.h`, WTFPL-2.0) and `Zannael/PUSE` (`backend/data/games/radical-red-4.1/pokemon.txt`,
+    `species_growth_rates.json`, and `backend/data/profiles/radical-red-4.1.json`, MIT): Radical Red 4.1 species IDs (1–1375),
+    growth rates, and verified layout cross-check. Its item list, in `gen3Items.js`, matches the one in `radicalred-savehack`.
+- **CFRU facts proven directly from source:**
+  - `src/save.c` expands `SECTOR_DATA_SIZE` from `0xF80` (3,968) to `0xFF0` (4,080), sets checksum lengths to `0xF24` (sec 0),
+    `0xD98` (sec 4), `0x450` (sec 13), and `0xFF0` (all others), stores parasite data in the unchecked tails of sectors 0, 4,
+    and 13, and writes expanded RAM across physical sectors 30 and 31 (`SAVE_BLOCK_PARASITE + 0xEC4`).
+  - `bytereplacement` (`##Decryption##`) and `include/pokemon.h` disable substructure shuffling (`GetSubstruct` forced to order 0)
+    and XOR encryption (`EncryptBoxMon` / `DecryptBoxMon` NOPped), storing party Pokémon unencrypted (100 bytes) with `u16 backupSpecies`
+    at `0x1C` instead of a checksum.
+  - `include/new/pokemon_storage_system.h` and `src/pokemon_storage_system.c` pack 25 PC boxes of 30 `CompressedPokemon` records
+    (58 bytes each, unencrypted, no per-Pokémon checksum): Boxes 1–19 in logical sections 5–13, Boxes 20–22 in physical sectors
+    30–31 (`[30, 2828..4080)` and `[31, 0..3968)`), Boxes 23–24 in logical sections 2–3 (`[2, 3864..4080)` and `[3, 0..3264)`),
+    Box 25 in logical section 0 (`[0, 176..1916)`), and box names in section 13 starting at `0x3C4` (forward for Boxes 1–14,
+    backward for Boxes 15–25).
+- **Assumptions not tested against a real Radical Red save here:**
+  - Synthetic saves alone were used in tests because no commercial ROM or player save is kept in this public repository.
+  - Radical Red 4.1 is assumed to keep the standard `0x08012025` sector signature, the CFRU box pointer table above, the
+    shiny threshold `< 8`, and `PID % 25` nature (corroborated by PUSE's Radical Red 4.1 ROM audit, not independently tested on a
+    real save dump here). Earlier Radical Red versions or other CFRU hacks with custom signatures, different species ID tables,
+    or custom box pointer relocations may mislabel high species IDs or return "Cannot read this save."
+
+### Playing in the browser
+
+The `handheld` web bundle plays Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS games. The Saves page shows Play
+only while the installed package has it. It opens like every web bundle, with two more values:
+`#fridge_api=...&vault_api=/arcade/w/{ticket}/arcade/handheld/vault&game=<vault game id>`. Every request needs the launch
+ticket in the path and the launch's `#profile=` token in an `X-Profile-Token` header, both for `handheld` and the same
+player. Anything else gets 401, so a logged or copied `vault_api` address opens nothing by itself. The player host strips
+`Authorization` but not this header. `fridge_api` still needs only the ticket, as for every web bundle.
+
+| Request under `vault_api` | Answer |
+| --- | --- |
+| `GET /games` | `{fridge, games: [{id, name, platform, sha256, bytes, playable, save}]}`. `platform` is `gb`, `gbc`, `gba` or `nds`. `save` is `{id, sha256, created_at}` or null. `fridge: false` means Cozy Fridge did not answer, so its games are not playable now |
+| `GET /games/{id}/rom` | The game file. `Range` works for a game in Fridge. A game added on the page ignores it and answers 200 with the whole file |
+| `GET /games/{id}/save` | The current save, with its id in `X-Cozy-Save`. 404 when there is none |
+| `PUT /games/{id}/save?based_on=<save id or 0>` | Raw save bytes. `{save, current}`. Add `&chosen=true` when the player picked this save |
+| `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |
+
+- **`based_on`** is the last save id the page loaded or was given. If another save is current, the push is kept on hold and
+  `current` is false. While a game has no current save, for example because its first one was blank, any `based_on` is fine. The database checks this under the player's lock, so of two pushes from one start only the first
+  becomes current. Blank and older saves are held too, as from a phone. Sending the same bytes again adds nothing. When
+  `based_on` is the current save, bytes from the history become current again.
+- **`chosen=true`** is the answer to "which one do you want to continue from". It makes the save current even if its counter is
+  lower, but only while `based_on` is still the current save.
+- **Autosaves:** a game may write its save every few seconds. A push from the same launch replaces its own last push for 10
+  minutes, so steady play adds at most 6 saves an hour. Saves with a Generation 3 counter are all kept, and a save from
+  a phone, the Saves page or another launch is never replaced. The browser can use 200 of the 300 daily saves, so a phone can
+  always push. More than 20 pushes a minute get 429.
+- **Tickets** last 24 hours. A page left open longer calls `/renew` before that, for up to 7 days after the launch. A
+  new ticket never outlasts the profile token. After that the save waits on the device until the player opens the game from Arcade again.
+- **Removed members:** `/renew` first checks that the account exists and is not banned. If it cannot check, it answers 503.
+  Deleting an account deletes its games and saves from the database at once, so an open page finds nothing. Nothing deletes
+  the files, which stay in Storage. A banned member's open page can still read and save until its ticket ends, at most 24 hours. Signing out
+  of Cozy Commons does not close an open player page, which can read and save for up to 7 days after its launch. Phones are separate: a device password works until the device is
+  removed or the account is deleted, also after a ban. Files already on a device stay there.
+- **Rollback:** once a player has a Nintendo DS game, an API from before 0119 fails on their whole list, so fix problems by
+  rolling forward.
 
 Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
 download and upload `.sav` files on the page.
@@ -1266,7 +1362,7 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
 - **Credential-free isolated playback (player origin only when `ARCADE_PLAYER_ORIGIN` is configured):**
   - `GET /arcade/s/{code}` redirects (`307`) valid codes to `/arcade/s/{code}/` so relative module/WASM paths resolve under the share prefix.
   - `GET /arcade/s/{code}/{asset_path:path}` serves files strictly inside `web/<game_id>/` with `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-store`, pre-compressed gzip for `.wasm`/`.js`, and a restrictive CSP enabling WebGL 2, WASM, pthreads workers, OPFS, and WebRTC signaling brokers while blocking third-party scripts.
-- **Cozy Fridge game files (every web_bundle game):** a member launch opens with `#profile=<token>&fridge_api=/arcade/w/{ticket}/arcade/<game>/fridge` (a path, so the game resolves it against its own https page even when the API reports an http `launch_url` behind the proxy). The launch ticket is the credential, because the player host strips `Authorization`. `GET /arcade/w/{ticket}/arcade/{game}/fridge/files` lists files, with library paths, from the member's own and shared `app=arcade` libraries labelled `<game>` or `<game>-*`. `GET .../fridge/file/{path}` thaws and streams one, with `Range`. Allowed file types are per game in `arcade/ephemeral_cache.py` (Halo `.map`, OpenBF `.pak`, MW2 `.ff`/`.iwd`/`.cfg`, `pokemon-gen1` `.gb`/`.gbc`/`.gba`/`.pack`). A ticket for one game cannot read another game's files.
+- **Cozy Fridge game files (every web_bundle game):** a member launch opens with `#profile=<token>&fridge_api=/arcade/w/{ticket}/arcade/<game>/fridge` (a path, so the game resolves it against its own https page even when the API reports an http `launch_url` behind the proxy). The launch ticket is the credential, because the player host strips `Authorization`. `GET /arcade/w/{ticket}/arcade/{game}/fridge/files` lists files, with library paths, from the member's own and shared `app=arcade` libraries labelled `<game>` or `<game>-*`. `GET .../fridge/file/{path}` thaws and streams one, with `Range`. Allowed file types are per game in `arcade/ephemeral_cache.py` (Halo `.map`, OpenBF `.pak`, MW2 `.ff`/`.iwd`/`.cfg`, `pokemon-gen1` `.gb`/`.gbc`/`.gba`/`.pack`, `handheld` `.gb`/`.gbc`/`.gba`/`.nds`). A ticket for one game cannot read another game's files.
 - **Ephemeral VPS map data and per-account profile sync:**
   - `GET /arcade/s/{code}/data/maps.json` and `GET /arcade/s/{code}/data/maps/{filename}` stream optional unbacked-up map files staged locally on the VPS under `ARCADE_EPHEMERAL_DATA_DIR/<game_id>/maps` (default `/tmp/cozy-arcade-ephemeral`), gated strictly by a live share code and filename allowlist.
   - Signed-in Commons accounts sync their OPFS `save/` files, `config.toml`, performance preset, and up to 5 named save-state slots via `GET/PUT /arcade/web-profiles/{game_id}`, or via a game-scoped 7-day `wp.<jwt>` token (`POST /arcade/web-profiles/{game_id}/token` → `GET/PUT /arcade/s/{code}/profile`). Blobs are gzip-compressed (`<= 8 MiB`) in private Storage under `web-profiles/{user_id}/{game_id}.json.gz`. The first save of a day (UTC) keeps the profile it replaces under `web-profiles/{user_id}/{game_id}/earlier/`: one copy per day played, for 14 days. There is no restore button; copy the wanted file back over the current one in Storage.

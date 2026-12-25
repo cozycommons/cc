@@ -65,6 +65,7 @@ const XP_PER_LEVEL = [
   38700, 40200, 41700, 43200, 44800, 46400, 48000, 49600, 51200, 52900, 54600, 56300, 58000,
 ];
 export const MAX_LEVEL = XP_PER_LEVEL.length + 1;
+const MAX_PRESTIGE = 15;
 export const CLASS_LEVEL = 4;
 export const STREAK_LEVEL = 10;
 export const CAMO_LEVEL = 22;
@@ -208,7 +209,10 @@ function text(bytes, bit, size) {
   return value;
 }
 
-export const asSave = (bytes) => (bytes.length === SIZE && new DataView(bytes.buffer).getUint32(4) === VERSION ? bytes : null);
+// Older copies of the page could store a save the game had not filled in yet. It holds nothing.
+export const isBlank = (bytes) => bytes.length === SIZE && bytes.every((byte) => !byte);
+
+export const asSave = (bytes) => (bytes.length === SIZE && new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4) === VERSION ? bytes : null);
 
 export function readProgress(files) {
   try {
@@ -264,6 +268,18 @@ export function saveProblem(kept, next) {
   return gain(kept, next, PRESTIGE) === 1 && rankOf(kept).level === MAX_LEVEL && !get(next, XP, 32) ? '' : 'prestige';
 }
 
+// The same for a save that any number of matches can lie between, such as the account's and the browser's.
+export function laterProblem(kept, next) {
+  const record = recordProblem(kept, next);
+  if (record) return record;
+  const prestiges = gain(kept, next, PRESTIGE);
+  if (prestiges < 0 || get(next, PRESTIGE, 32) > MAX_PRESTIGE) return 'prestige';
+  return !prestiges && gain(kept, next, XP) < 0 ? 'xp' : '';
+}
+
+// Everyone for themselves. The save does not say who lost these.
+export const FREE_FOR_ALL = new Set(['dm', 'gun', 'oic', 'shrp', 'hlnd']);
+
 const REPORT_WEAPONS = [...GUNS, ...GEAR.lethal, ...STREAK_ITEMS];
 
 const UNLOCKS = [
@@ -284,9 +300,10 @@ export function matchReport(before, after, gametype = '') {
   const [from, to] = [rankOf(before), rankOf(after)];
   const completed = gained(COMPLETED) > 0;
   // The loss counts from the start of a match, so the save from before it can hold it already. Free-for-All has no result.
-  const result = gametype === 'dm' ? null
+  const result = FREE_FOR_ALL.has(gametype) ? null
     : (gained(WINS) && 'won') || (gained(TIES) && 'tied') || ((gained(LOSSES) || completed) && 'lost') || null;
-  const finished = Boolean(result) || completed;
+  // A match left early counts a loss too, but the report is then still about the match before it.
+  const finished = completed || gained(WINS) > 0 || gained(TIES) > 0;
   // The report only names a top weapon in wager matches, but the save counts kills for each one.
   const weapon = REPORT_WEAPONS.map(({ id, label }) => ({ label, kills: gained(itemBit(id) + ITEM_KILLS) })).reduce((a, b) => (b.kills > a.kills ? b : a));
   const nemesis = {
@@ -317,7 +334,7 @@ export function matchReport(before, after, gametype = '') {
 // The arcade profile's format. Nothing for a match that ended before anyone scored.
 export function matchResult(before, after, gametype) {
   const { result, finished, kills, deaths, streak, xp } = matchReport(before, after, gametype);
-  if (!finished && !kills && !deaths && !xp) return null;
+  if (!result && !finished && !kills && !deaths && !xp) return null;
   return { ...(result && { result: result === 'tied' ? 'draw' : result }), kills, deaths, extras: { streak, xp } };
 }
 

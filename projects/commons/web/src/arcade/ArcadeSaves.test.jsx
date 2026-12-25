@@ -32,12 +32,16 @@ let saves;
 let refuse;
 let sent;
 let dropped;
+let installed;
 function open() {
   vi.stubGlobal('fetch', vi.fn(async (url, {method, body, headers}) => {
     const path = String(url).replace('https://api.example.test/arcade/vault', '');
     expect(headers.Authorization).toBe('Bearer jwt');
+    if (path.endsWith('/arcade/package')) return Response.json({installed: true, games: installed});
     if (method !== 'GET') sent.push([method, path, body]);
     if (method === 'PUT' && dropped-- > 0) throw new TypeError('Load failed');
+    if (path.endsWith('/arcade/sessions') && !refuse) return Response.json(
+      {kind: 'web_bundle', game: 'handheld', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
     if (path === '/devices') {
@@ -51,6 +55,19 @@ function open() {
     }
     if (path === '/games/7/saves?before=1') return Response.json({saves: [save(0, {info: {blank: true}, created_at: '2026-12-01T18:00:00+00:00'})], more: false});
     if (path === '/games/7/saves' && method === 'GET') return Response.json({saves, more: true});
+    if (path === '/games' && method === 'POST') {
+      const {name} = JSON.parse(body);
+      const id = 20;
+      const platform = name.endsWith('.nds') ? 'Nintendo DS' : 'Game Boy Advance';
+      vault = {...vault, games: [...vault.games, {id, name: name.replace(/\.[^.]*$/, ''), platform, cartridge_code: 'HB01',
+        available: true, uploaded: true, saved_at: null, play_ms: 0, held: 0}]};
+      return Response.json({id}, {status: 201});
+    }
+    if (path.endsWith('/saves/carry-over') && method === 'POST') {
+      const targetId = Number(path.split('/')[2]);
+      vault = {...vault, games: vault.games.map(item => (item.id === targetId ? {...item, saved_at: '2026-12-24T18:00:00+00:00'} : item))};
+      return Response.json({id: 99, current: true, copied: true});
+    }
     return Response.json({ok: true, current: true});
   }));
   return render(<MemoryRouter initialEntries={['/arcade/saves']}><ArcadeSaves /></MemoryRouter>);
@@ -62,9 +79,58 @@ describe('Your saves', () => {
     refuse = '';
     sent = [];
     dropped = 0;
+    installed = [{id: 'halo-ce', kind: 'web_bundle'}];
     saves = [save(3, {held: true}), save(2, {current: true}), save(1)];
     vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', available: true, uploaded: true,
       saved_at: '2026-12-22T18:00:00+00:00', play_ms: 7500000, held: 1}]};
+  });
+
+  it('hides Play until the player is installed', async () => {
+    open();
+    await screen.findByRole('heading', {name: 'Radical Red'});
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/package'))).toBe(true));
+    expect(screen.queryByRole('button', {name: /^Play/})).toBeNull();
+    expect(screen.queryByText(/in the Game Boy & DS player/)).toBeNull();
+  });
+
+  it('opens the game in the browser with its save', async () => {
+    installed = [{id: 'handheld', kind: 'web_bundle'}];
+    vault = {...vault, games: [...vault.games, {...vault.games[0], id: 8, name: 'Gone', available: false}]};
+    const assign = vi.fn();
+    vi.stubGlobal('location', {...window.location, assign});
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Radical Red'}));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+    expect(screen.queryByRole('button', {name: 'Play Gone'})).toBeNull();
+    expect(sent).toEqual([['POST', 'https://api.example.test/arcade/sessions', '{"game":"handheld"}']]);
+    const [page, hash] = assign.mock.calls[0][0].split('#');
+    expect(page).toBe('https://play.example.test/arcade/w/wl.tok/');
+    expect(Object.fromEntries(new URLSearchParams(hash))).toEqual({profile: 'wp.tok', game: '7',
+      fridge_api: '/arcade/w/wl.tok/arcade/handheld/fridge', vault_api: '/arcade/w/wl.tok/arcade/handheld/vault'});
+  });
+
+  it('says so when the player cannot open', async () => {
+    installed = [{id: 'handheld', kind: 'web_bundle'}];
+    open();
+    const play = await screen.findByRole('button', {name: 'Play Radical Red'});
+    refuse = 'Arcade is restarting.';
+    fireEvent.click(play);
+    expect((await screen.findByRole('alert')).textContent).toBe('Arcade is restarting.');
+    expect(play).toBeEnabled();
+  });
+
+  it('takes a DS game up to 32 MB and says where a larger one can come from', async () => {
+    open();
+    const large = new File(['x'], 'big.nds');
+    Object.defineProperty(large, 'size', {value: 32 * 1024 * 1024 + 1});
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [large]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/up to 32 MB.*your own Cozy Fridge/);
+    fireEvent.change(screen.getByLabelText(/^Game file/), {target: {files: [new File(['DS'], 'Small.NDS')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Small is ready to download in Manic EMU.')).toBeTruthy();
+    expect(JSON.parse(sent.at(-1)[2]).name).toBe('Small.nds');
   });
 
   it('sends a game in parts, trying a part again when the connection drops', async () => {
@@ -161,6 +227,40 @@ describe('Your saves', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Remove iPhone'}));
     await waitFor(() => expect(sent[1]).toEqual(['DELETE', '/devices/d-1', undefined]));
     await waitFor(() => expect(screen.queryByText(/Not used yet/)).toBeNull());
+  });
+
+  it('suggests continuing from the likely earlier version right after adding a new game', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 8, name: 'Space Maze', platform: 'Game Boy Advance', cartridge_code: 'SP01', available: true, uploaded: true,
+        saved_at: '2026-12-23T18:00:00+00:00', play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.change(await screen.findByLabelText(/^Game file/), {target: {files: [new File(['GBA'], 'Patch Quest v4.2.gba')]}});
+    fireEvent.click(screen.getByRole('button', {name: 'Add game'}));
+    expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
+    expect(screen.getByText(/A save from an older version usually works, but check the hack's notes/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7}']));
+    expect(await screen.findByText('Copied the current save from Patch Quest v4.1. Your devices load it next.')).toBeTruthy();
+  });
+
+  it('offers carry-over on a game with no save and inside Show saves', async () => {
+    vault = {fridge: true, devices: [], games: [
+      {id: 7, name: 'Patch Quest v4.1', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: '2026-12-22T18:00:00+00:00', play_ms: 0, held: 0},
+      {id: 9, name: 'Patch Quest v4.2', platform: 'Game Boy Advance', cartridge_code: 'HB01', available: true, uploaded: true,
+        saved_at: null, play_ms: 0, held: 0},
+    ]};
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.2 from another game's save"}));
+    fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
+    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
+
+    fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
+    fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.1 from another game's save"}));
+    expect(screen.getByText(/Patch Quest v4.1's current save stays in its history/)).toBeTruthy();
   });
 
   it('says what went wrong and tries again', async () => {

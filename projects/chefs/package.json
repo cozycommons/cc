@@ -1,0 +1,50 @@
+{
+  "name": "chefs",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:frontend": "vite build",
+    "deploy:check": "npm run typecheck && npx vitest run && npm run build:frontend",
+    "build": "npm run build:frontend && npx wrangler deploy --dry-run",
+    "dev": "npm run build:frontend && wrangler dev"
+  },
+  "cozy": {
+    "api": "http"
+  },
+  "dependencies": {
+    "@cozy/app": "file:../../packages/cozy-app",
+    "@ui-sdk/core": "0.1.0-beta.17",
+    "@ui-sdk/react": "0.1.0-beta.17",
+    "lucide-react": "0.539.0",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "react-router-dom": "7.18.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@tailwindcss/postcss": "4.3.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "19.2.10",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.2.0",
+    "esbuild": "0.28.2",
+    "jsdom": "27.4.0",
+    "miniflare": "5.20261127.1-beta",
+    "tailwindcss": "4.3.3",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    }
+  }
+}

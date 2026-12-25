@@ -718,6 +718,23 @@ function HillBike() {
   </>;
 }
 
+function Handhelds() {
+  return <>
+    <path fill="#273449" d="M6 34h52v2H6z"/>
+    <path fill="#d9dde3" d="M12 6h16v28H12z"/>
+    <path fill="#4b5563" d="M14 8h12v11H14z"/>
+    <path fill="#a7c26a" d="M15 9h10v9H15z"/>
+    <path fill="#47632f" d="M17 14h2v2h-2zm2-2h2v2h-2zm2 2h2v2h-2z"/>
+    <path fill="#273449" d="M14 24h2v-2h2v2h2v2h-2v2h-2v-2h-2z"/>
+    <path fill="#b03a5b" d="M24 22h2v2h-2zm-2 3h2v2h-2z"/>
+    <path fill="#8fb8d8" d="M34 5h20v14H34zm0 15h20v14H34z"/>
+    <path fill="#1c2f45" d="M38 7h12v10H38zm0 15h12v9H38z"/>
+    <path fill="#ffd36a" d="M40 13h3v4h-3zm5-3h3v7h-3z"/>
+    <path fill="#7fd4c1" d="M40 24h8v5h-8z"/>
+    <path fill="#1c2f45" d="M35 25h2v2h-2zm16 0h2v2h-2z"/>
+  </>;
+}
+
 const SCENES = {
   practice: {Scene: Practice, background: '#43366d'},
   sprint: {Scene: Sprint, background: '#28666b'},
@@ -752,6 +769,7 @@ const SCENES = {
   bo1: {Scene: Bo1SystemLink, background: '#0a0d12'},
   'minecraft-beta': {Scene: MinecraftBeta, background: '#24472c'},
   h1: {Scene: ModernWarfare, background: '#0b1a14'},
+  handheld: {Scene: Handhelds, background: '#6d7fa6'},
   mw2: {Scene: ModernWarfare3, background: '#dfe4de'},
   'mw2-maps': {Scene: ModernWarfare2, background: '#f0b45a'},
 };

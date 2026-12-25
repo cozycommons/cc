@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { afterMatch, createAfterPanel } from '../../../backend/arcade/bo1_web/after.mjs';
 import { readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
-import { matchReport, readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
+import { matchReport, matchResult, readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
 
@@ -45,6 +45,23 @@ describe('Black Ops after the match', () => {
     const view = afterMatch(left, seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]), 'tdm');
     expect(view).toMatchObject({ title: 'Match over', rows: [], medals: [], highlights: [{ label: 'Score', value: '300' }, { label: 'Kills / deaths', value: '3 / 1' }] });
     expect(afterMatch(null, null)).toMatchObject({ title: 'Match over', highlights: [], rows: [], board: null });
+  });
+
+  it('does not repeat the last match when leaving this one counted as a loss', () => {
+    const finished = load(played);
+    const left = load({ ...played, losses: 1, kills: 60, deaths: 39 });
+    const view = afterMatch(matchReport(finished, left), seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]), 'tdm');
+    expect(view).toMatchObject({ title: 'Defeat', rows: [], highlights: [{ label: 'Score', value: '300' }, { label: 'Kills / deaths', value: '3 / 1' }] });
+    expect(matchResult(finished, left, 'tdm')).toEqual({ result: 'lost', kills: 3, deaths: 1, extras: { streak: 0, xp: 0 } });
+    expect(matchResult(finished, load({ ...played, losses: 1 }), 'tdm')).toMatchObject({ result: 'lost' });
+  });
+
+  it('knows the wager modes, and someone who is on no team in a team mode', () => {
+    const everyone = [seat('Matt', { me: true, team: 0, score: 500 }), seat('Woods', { team: 0, score: 900 })];
+    expect(scoreboard(seen(everyone), 'gun')).toMatchObject({ news: 'You finished 2nd of 2', teams: [{ name: 'Gun Game' }] });
+    expect(matchReport(before, load({ ...played, wins: 2 }), 'oic')).toMatchObject({ result: null, finished: true });
+    const waiting = scoreboard(seen([seat('Matt', { me: true, team: 3 }), seat('Woods', { team: 1 }), seat('Reznov', { team: 2 })], { 1: 30, 2: 20 }), 'tdm');
+    expect(waiting).toMatchObject({ news: '30 to 20', teams: [{ name: 'Team 1', ours: false }, { name: 'Team 2', ours: false }] });
   });
 
   it('shows each mode with its own columns, your team first and the best numbers marked', () => {

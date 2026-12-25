@@ -5,7 +5,7 @@ import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import RecipesShelf from './RecipesShelf';
-import {GAME_INFO, MODES, asListed, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
+import {GAME_INFO, MODES, asListed, gameLink, groupSeries, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
@@ -133,7 +133,7 @@ export default function ModeLobby({
   const classic = isClassic(detail);
   const info = GAME_INFO[detail.id];
   const inRstris = hub && (detail === hub || MODES[detail.id]);
-  const others = catalog.filter(game => game !== (inRstris ? hub : detail));
+  const others = groupSeries(catalog.filter(game => game !== (inRstris ? hub : detail) && !inSeries.includes(game)));
   return <div className="arcade-portal">
     <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
@@ -170,7 +170,7 @@ export default function ModeLobby({
         {others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
           <ul className="portal-related">{others.map(asListed).map(game => <li key={game.id}>
-            <Link to={gameLink(game.id)}><GameCover game={game} />{game.title}</Link>
+            <Link to={gameLink(game.id)}><GameCover game={game.cover || game} />{game.title}</Link>
           </li>)}</ul>
         </section>}
       </div>

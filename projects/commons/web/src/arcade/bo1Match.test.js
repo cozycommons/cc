@@ -535,6 +535,189 @@ describe('Black Ops match start', () => {
     expect(two.say).toHaveBeenCalledOnce();
   });
 
+  describe('with two tabs of one browser', () => {
+    async function twoTabs() {
+      const [account, storage] = [fakeAccount(), memoryStorage()];
+      const [one, two] = [await session({ account, storage }), await session({ from: null, account, storage })];
+      return { one, two, saved: () => savedBytes(account.account.files), next: async () => (await one.open()).read() };
+    }
+
+    it('keeps the save of the tab that saved first, in the browser and the account', async () => {
+      const { one, two, saved, next } = await twoTabs();
+      one.progress.write(save({ wins: 6, xp: 6000 }));
+      await one.progress.upload();
+      two.progress.write(save({ losses: 5, xp: 5200 }));
+      await two.progress.upload();
+      await one.progress.upload();
+      expect(saved()).toEqual(save({ wins: 6, xp: 6000 }));
+      one.progress.write(save({ wins: 7, xp: 7000 }));
+      two.progress.write(save({ losses: 6, xp: 5300 }));
+      await one.progress.upload();
+      expect(saved()).toEqual(save({ wins: 7, xp: 7000 }));
+      expect(await next()).toEqual(save({ wins: 7, xp: 7000 }));
+      expect([one, two].map(({ progress, say }) => [progress.elsewhere(), progress.stopped(), say.mock.calls.length])).toEqual([[false, false, 0], [true, false, 1]]);
+    });
+
+    it('never uploads a save from the other tab', async () => {
+      const { one, two, saved } = await twoTabs();
+      two.progress.write(save({ losses: 5, xp: 5200 }));
+      one.progress.write(save({ wins: 6, xp: 6000 }));
+      await one.progress.upload();
+      expect(saved()).toEqual(save());
+      await two.progress.upload();
+      expect(saved()).toEqual(save({ losses: 5, xp: 5200 }));
+    });
+  });
+
+  it('stops saving in the browser once another device has saved to the account', async () => {
+    const account = fakeAccount();
+    const [here, there] = [await session({ account }), await session({ from: null, account })];
+    there.progress.write(save({ wins: 6 }));
+    await there.progress.upload();
+    here.progress.write(save({ xp: 5100 }));
+    await here.progress.upload();
+    here.progress.write(save({ xp: 5200 }));
+    expect(savedBytes({ 'save/progress.bin': here.storage.getItem('cozy-bo1-progress:abc') })).toEqual(save({ xp: 5100 }));
+    expect((await here.open()).read()).toEqual(save({ wins: 6 }));
+  });
+
+  it('keeps saving after the browser storage is cleared', async () => {
+    const { progress, storage, account } = await session();
+    storage.setItem('cozy-bo1-progress:abc', '');
+    progress.write(save({ xp: 5100 }));
+    await progress.upload();
+    expect(savedBytes(account.files)).toEqual(save({ xp: 5100 }));
+  });
+
+  describe('when a page closes or an answer gets lost', () => {
+    function slowAccount() {
+      const account = fakeAccount();
+      const answers = [];
+      const { request } = account;
+      let mode = 'now';
+      account.request = vi.fn(async (options) => {
+        if (options.method !== 'PUT' || mode === 'now') return request(options);
+        if (mode === 'offline') throw new Error('offline');
+        const reply = await request(options);
+        if (mode === 'lost') throw new Error('no answer');
+        return new Promise((done) => { answers.push(() => done(reply)); });
+      });
+      return Object.assign(account, { set: (next) => { mode = next; }, answer: () => { mode = 'now'; answers.shift()(); } });
+    }
+    const puts = (account) => account.request.mock.calls.filter(([{ method }]) => method === 'PUT').length;
+
+    it('saves what the game did last, waits for the upload under way and sends the rest', async () => {
+      const account = slowAccount();
+      const { progress } = await session({ account });
+      account.set('slow');
+      progress.write(save({ xp: 5100 }));
+      const first = progress.upload();
+      progress.follow(() => progress.write(save({ wins: 6, xp: 6000 })));
+      const leaving = progress.upload();
+      await vi.waitFor(() => expect(puts(account)).toBe(1));
+      account.answer();
+      await Promise.all([first, leaving]);
+      expect(puts(account)).toBe(2);
+      expect(savedBytes(account.account.files)).toEqual(save({ wins: 6, xp: 6000 }));
+    });
+
+    it('keeps newer progress in the browser when the page closes during an upload', async () => {
+      const account = slowAccount();
+      const { progress, open } = await session({ account });
+      account.set('slow');
+      progress.write(save({ xp: 5100 }));
+      progress.upload();
+      await vi.waitFor(() => expect(puts(account)).toBe(1));
+      progress.follow(() => progress.write(save({ wins: 6, xp: 6000 })));
+      await progress.upload(true);
+      expect(puts(account)).toBe(1);
+      const next = await open();
+      expect(next.read()).toEqual(save({ wins: 6, xp: 6000 }));
+      account.set('now');
+      await next.upload();
+      expect(savedBytes(account.account.files)).toEqual(save({ wins: 6, xp: 6000 }));
+    });
+
+    it.each(['lost', 'offline'])('goes on saving after an upload that was %s', async (how) => {
+      const account = slowAccount();
+      const { progress, say } = await session({ account });
+      account.set(how);
+      progress.write(save({ xp: 5100 }));
+      await progress.upload();
+      account.set('now');
+      progress.write(save({ xp: 5200 }));
+      await progress.upload(true);
+      expect(progress.elsewhere()).toBe(false);
+      await progress.upload();
+      expect(savedBytes(account.account.files)).toEqual(save({ xp: 5200 }));
+      expect(say).not.toHaveBeenCalled();
+    });
+
+    it('takes the account save when another device played after the last upload', async () => {
+      const account = fakeAccount();
+      const { progress, open, storage } = await session({ account });
+      progress.write(save({ xp: 5100 }));
+      await progress.upload();
+      progress.write(save({ xp: 5200 }));
+      const other = await session({ from: null, account });
+      other.progress.write(save({ wins: 6, xp: 7000 }));
+      await other.progress.upload();
+      expect((await open()).read()).toEqual(save({ wins: 6, xp: 7000 }));
+      expect(savedBytes({ 'save/progress.bin': storage.getItem('cozy-bo1-progress:abc') })).toEqual(save({ wins: 6, xp: 7000 }));
+    });
+  });
+
+  it('keeps matches and a Prestige that did not reach the account before the page closed', async () => {
+    const { progress, open, report } = await session({ from: save({ xp: RANK_50 - 100 }) });
+    for (const step of [{ xp: RANK_50 }, { xp: 0, prestige: 1 }, { xp: 900, wins: 6, prestige: 1 }]) progress.write(save(step));
+    const next = await open();
+    expect(next.read()).toEqual(save({ xp: 900, wins: 6, prestige: 1 }));
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it.each([['a lower Prestige', { prestige: 1, xp: 9000 }], ['less XP', { prestige: 2, xp: 100 }], ['an impossible Prestige', { prestige: 90, xp: 9000 }]])(
+    'goes back to the account save when the browser holds %s', async (_, bad) => {
+      const { open, storage } = await session({ from: save({ prestige: 2 }) });
+      storage.setItem('cozy-bo1-progress:abc', textOf(save(bad)));
+      expect((await open()).read()).toEqual(save({ prestige: 2 }));
+    });
+
+  it('starts over from a save that holds nothing', async () => {
+    const account = fakeAccount();
+    Object.assign(account.account, { rev: 4, files: { 'save/progress.bin': textOf(new Uint8Array(39272)) } });
+    const storage = memoryStorage();
+    storage.setItem('cozy-bo1-progress:abc', textOf(new Uint8Array(39272)));
+    const { progress } = await session({ from: null, account, storage });
+    expect([progress.stopped(), progress.read().length]).toEqual([false, 0]);
+    progress.write(save({ xp: 300 }));
+    await progress.upload();
+    expect(savedBytes(account.account.files)).toEqual(save({ xp: 300 }));
+  });
+
+  it('plays from the account copy in this browser while the account cannot be reached', async () => {
+    const token = `wp.x.${btoa(JSON.stringify({ sub: 'user-1' }))}`;
+    const [account, storage] = [fakeAccount(), memoryStorage()];
+    const open = (request) => openProgress({ storage, token, request });
+    const first = await open(account.request);
+    first.write(save());
+    await first.upload();
+    const offline = await open(async () => { throw new Error('offline'); });
+    expect(offline.read()).toEqual(save());
+    offline.write(save({ wins: 6 }));
+    await offline.upload();
+    const back = await open(account.request);
+    expect(back.read()).toEqual(save({ wins: 6 }));
+    await back.upload();
+    expect(savedBytes(account.account.files)).toEqual(save({ wins: 6 }));
+  });
+
+  it('names the save it compared with when it refuses one', async () => {
+    const { progress, report } = await session();
+    progress.write(save({ xp: 6000 }));
+    progress.write(save({ xp: 5500 }));
+    expect(report.mock.calls[0][0]).toMatch(/^save refused \(xp\): .* xp 6000 .*, then .* xp 5500 /);
+  });
+
   it('still plays when the account cannot be reached', async () => {
     const say = vi.fn();
     const progress = await openProgress({ storage: memoryStorage(), token: 'wp.x', say, request: async () => { throw new Error('offline'); } });
@@ -640,5 +823,15 @@ describe('Black Ops match start', () => {
     expect(say).toHaveBeenCalledWith(expect.stringMatching(/not being saved/));
     expect(show).toHaveBeenCalledWith(null, null, { seen: null, saved: expect.stringMatching(/not being saved/) });
     expect(end).not.toHaveBeenCalled();
+  });
+
+  it('says with each result that rank is saved from another tab', async () => {
+    const [show, end, uploads] = [vi.fn(), vi.fn(async () => ({})), vi.fn()];
+    const progress = { read: () => new Uint8Array(0), write() {}, upload: uploads, stopped: () => false, elsewhere: () => true };
+    await runMatch(fakeGame({ states: [0, 10, 10, 0, 0] }), params('mode=mp&match=host&bots=3'), {
+      progress, after: { open() {}, close() {}, skipped: () => false, show }, results: { start: () => ({ end }) }, sleep: async () => {}, running: forChecks(8),
+    });
+    expect(show.mock.calls.at(-1)[2].saved).toMatch(/another tab or on another device/);
+    expect(uploads).toHaveBeenCalledOnce();
   });
 });

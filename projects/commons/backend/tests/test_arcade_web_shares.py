@@ -567,6 +567,30 @@ def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkey
     assert "no-store" in html.headers["cache-control"]
 
 
+def test_handheld_cores_are_cached_across_launches_and_missing_ones_are_plain_404s(monkeypatch):
+    from arcade.web_profiles import issue_launch_ticket
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    wasm = b"\x00asm\x01\x00\x00\x00" + b"C" * 2048
+    cores = ("cores/mgba/core.wasm", "cores/melonds/melonds.wasm")
+    digest = env.pkg_store.publish(web_bundle_package_bytes(game_id="handheld", extra_assets={
+        **{f"web/handheld/{name}": (wasm, "application/wasm") for name in cores},
+        "web/handheld/cores/mgba/core.mjs": (b"export {}", "text/javascript")}), env.admin.id)["version"]
+    player = TestClient(env.app, base_url=PLAYER)
+    launches = [f"/arcade/w/{issue_launch_ticket(user, 'handheld', digest)['ticket']}/" for user in ("u-1", "u-2")]
+    for name in cores:
+        for launch in launches:
+            sent = player.get(launch + name, follow_redirects=False)
+            assert sent.status_code == 307 and sent.headers["location"] == f"/arcade/v/{digest}/assets/web/handheld/{name}"
+        got = player.get(launch + name)
+        assert got.content == wasm and "immutable" in got.headers["cache-control"] and got.headers["content-type"] == "application/wasm"
+        assert got.headers["cross-origin-resource-policy"] == "same-origin" and got.headers["cross-origin-embedder-policy"] == "require-corp"
+    script = player.get(launch + "cores/mgba/core.mjs", follow_redirects=False)
+    assert script.status_code == 200 and "no-store" in script.headers["cache-control"]
+    for missing in ("cores/melonds/melonds-mt.wasm", "cores/melonds/core.wasm"):
+        assert player.get(launch + missing, follow_redirects=False).status_code == 404
+
+
 def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(monkeypatch):
     import asyncio
     import importlib

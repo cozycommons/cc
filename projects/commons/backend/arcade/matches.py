@@ -60,6 +60,8 @@ HALO_MISSIONS = {
     "b30": "The Silent Cartographer", "b40": "Assault on the Control Room", "c10": "343 Guilty Spark",
     "c20": "The Library", "c40": "Two Betrayals", "d20": "Keyes", "d40": "The Maw",
 }
+# Battlefront's story has two space battles that no room can play.
+OPENBF_MISSIONS = {"bf2_spa2": "Space Coruscant", "bf2_spa4": "Space Mustafar"}
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,8 @@ TITLES = (
     Title("mw2", "mw2", "Modern Warfare 3", mw3_rooms.MAPS, mw3_rooms.MODES, own_rank=True),
     Title("halo-ce", "halo-ce", "Halo: Combat Evolved", {**halo_rooms.ALLOWED_MAPS, **HALO_MISSIONS},
           {**halo_rooms.ALLOWED_GAMETYPES, "campaign": "Campaign"}),
-    Title("openbf", "openbf", "Star Wars: Battlefront", {key: entry.label for key, entry in openbf_rooms.MAPS.items()},
+    Title("openbf", "openbf", "Star Wars: Battlefront",
+          {**{key: entry.label for key, entry in openbf_rooms.MAPS.items()}, **OPENBF_MISSIONS},
           {**openbf_rooms.MODES, "galactic": "Galactic Conquest", "campaign": "Campaign", "xl": "XL"}),
 )
 GAMES = frozenset(title.game for title in TITLES)

@@ -1,0 +1,370 @@
+.scene {
+  --sc-sky-top: #f9c9b4;
+  --sc-sky-mid: #ffe3ba;
+  --sc-sky-low: #fff4d9;
+  --sc-sun: #ffb85c;
+  --sc-sun-glow: #ffe1a8;
+  --sc-cloud: #fff7eb;
+  --sc-hill-far: #cc979b;
+  --sc-hill-near: #b86c6d;
+  --sc-mist-color: #fff6e6;
+  --sc-city-far: #7d4b58;
+  --sc-city-near: #572b3b;
+  --sc-trim: #f5be9a;
+  --sc-window: #ffe09e;
+  --sc-water-top: #48979c;
+  --sc-water-deep: #2c6f78;
+  --sc-water-band: #74c2c2;
+  --sc-wave-1: #b8ebe6;
+  --sc-wave-2: #7cc9c6;
+  --sc-cabin: #8c4a3a;
+  --sc-ferry-dark: #1d5a46;
+  --sc-ferry-mid: #2f8f70;
+  --sc-ferry-light: #fffdf5;
+  --sc-sail-a: #c2372d;
+  --sc-sail-b: #dd5a45;
+  --sc-bird: #6f3b45;
+  --sc-fg-dark: #381e2b;
+  --sc-fg-rail: #5e3848;
+  --sc-sun-opacity: 1;
+  --sc-moon-opacity: 0;
+  --sc-stars-opacity: 0;
+  --sc-lit-opacity: 0.28;
+  --sc-neon-opacity: 0.32;
+  --sc-birds-opacity: 0.85;
+  --sc-mist-opacity: 0.52;
+  --sc-reflect-opacity: 0.26;
+  --sc-stage-glow-opacity: 0;
+  --sc-sun-shift: 0px;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(var(--sc-sky-top), var(--sc-sky-low) 64%);
+  animation: sc-arrive 520ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.scene[data-lane="cantonese"][data-time="day"] {
+  --sc-sky-top: #7ecae3;
+  --sc-sky-mid: #c2eaf5;
+  --sc-sky-low: #fcf4dc;
+  --sc-sun: #ffd86b;
+  --sc-sun-glow: #fff7cc;
+  --sc-cloud: #ffffff;
+  --sc-hill-far: #74ada0;
+  --sc-hill-near: #4a8a78;
+  --sc-mist-color: #ffffff;
+  --sc-city-far: #5a7d91;
+  --sc-city-near: #33536b;
+  --sc-trim: #b9e1ec;
+  --sc-window: #e4f7ff;
+  --sc-water-top: #2c92a6;
+  --sc-water-deep: #1b687d;
+  --sc-water-band: #65c2cf;
+  --sc-wave-1: #c5f2f4;
+  --sc-wave-2: #7bd2da;
+  --sc-cabin: #5d6c75;
+  --sc-bird: #2c4a5e;
+  --sc-fg-dark: #253d4e;
+  --sc-fg-rail: #46687e;
+  --sc-lit-opacity: 0.14;
+  --sc-neon-opacity: 0.38;
+  --sc-birds-opacity: 0.9;
+  --sc-mist-opacity: 0.22;
+  --sc-reflect-opacity: 0.14;
+  --sc-sun-shift: -14px;
+}
+
+.scene[data-lane="cantonese"][data-time="evening"] {
+  --sc-sky-top: #7a4267;
+  --sc-sky-mid: #e67d5c;
+  --sc-sky-low: #ffd085;
+  --sc-sun: #ff8c42;
+  --sc-sun-glow: #ffc46b;
+  --sc-cloud: #ffd8bd;
+  --sc-hill-far: #87485d;
+  --sc-hill-near: #652d44;
+  --sc-mist-color: #ffcf9e;
+  --sc-city-far: #4d243b;
+  --sc-city-near: #311427;
+  --sc-trim: #ffba7a;
+  --sc-window: #ffd882;
+  --sc-water-top: #2b5a70;
+  --sc-water-deep: #1a374d;
+  --sc-water-band: #d4896c;
+  --sc-wave-1: #ffd49c;
+  --sc-wave-2: #9eb7bf;
+  --sc-cabin: #ffd882;
+  --sc-ferry-dark: #184439;
+  --sc-ferry-mid: #266c58;
+  --sc-ferry-light: #f6e4cc;
+  --sc-sail-a: #a82d2a;
+  --sc-sail-b: #c7493a;
+  --sc-bird: #3a1a2c;
+  --sc-fg-dark: #24101f;
+  --sc-fg-rail: #4a243d;
+  --sc-stars-opacity: 0.34;
+  --sc-moon-opacity: 0.16;
+  --sc-lit-opacity: 0.84;
+  --sc-neon-opacity: 0.9;
+  --sc-birds-opacity: 0.55;
+  --sc-mist-opacity: 0.28;
+  --sc-reflect-opacity: 0.72;
+  --sc-sun-shift: 18px;
+}
+
+.scene[data-lane="cantonese"][data-time="night"] {
+  --sc-sky-top: #0d1833;
+  --sc-sky-mid: #1a2d54;
+  --sc-sky-low: #2d426e;
+  --sc-cloud: #3c537e;
+  --sc-hill-far: #182542;
+  --sc-hill-near: #111c33;
+  --sc-mist-color: #46608f;
+  --sc-city-far: #162340;
+  --sc-city-near: #0c1428;
+  --sc-trim: #76e4ff;
+  --sc-window: #ffe08a;
+  --sc-water-top: #10263f;
+  --sc-water-deep: #071526;
+  --sc-water-band: #234669;
+  --sc-wave-1: #7dc9d9;
+  --sc-wave-2: #417799;
+  --sc-cabin: #ffe28a;
+  --sc-ferry-dark: #102e2b;
+  --sc-ferry-mid: #1a4d46;
+  --sc-ferry-light: #a8bec9;
+  --sc-sail-a: #7a232b;
+  --sc-sail-b: #963438;
+  --sc-fg-dark: #070d1c;
+  --sc-fg-rail: #213457;
+  --sc-sun-opacity: 0;
+  --sc-moon-opacity: 1;
+  --sc-stars-opacity: 0.94;
+  --sc-lit-opacity: 1;
+  --sc-neon-opacity: 1;
+  --sc-birds-opacity: 0;
+  --sc-mist-opacity: 0.16;
+  --sc-reflect-opacity: 0.96;
+  --sc-stage-glow-opacity: 0.7;
+}
+
+.scene[data-lane="mandarin"] {
+  --sc-sky-top: #b6e3dd;
+  --sc-sky-mid: #e8f5da;
+  --sc-sky-low: #fff1ce;
+  --sc-sun: #ffd16b;
+  --sc-sun-glow: #fff4c4;
+  --sc-cloud: #ffffff;
+  --sc-hill-far: #85bca9;
+  --sc-hill-near: #59a087;
+  --sc-mist-color: #ffffff;
+  --sc-city-far: #4e9082;
+  --sc-tower: #2b7a6c;
+  --sc-tower-dark: #1d5b52;
+  --sc-trim: #9be0c8;
+  --sc-window: #ffe8a3;
+  --sc-tea-top: #3e8f66;
+  --sc-tea-deep: #2a6e4d;
+  --sc-tea-row-a: #5bb37e;
+  --sc-tea-row-b: #2c7450;
+  --sc-bamboo: #2c6e49;
+  --sc-bamboo-node: #6cc28e;
+  --sc-bamboo-leaf: #428f5f;
+  --sc-temple-wall: #c2443a;
+  --sc-temple-shade: #7c1f19;
+  --sc-temple-roof: #e58a2f;
+  --sc-temple-top: #f2a43e;
+  --sc-temple-edge: #9e4d16;
+  --sc-bird: #2c5e54;
+  --sc-sun-opacity: 1;
+  --sc-moon-opacity: 0;
+  --sc-stars-opacity: 0;
+  --sc-lit-opacity: 0.25;
+  --sc-birds-opacity: 0.85;
+  --sc-mist-opacity: 0.68;
+  --sc-lantern-glow: 0.34;
+  --sc-fireflies-opacity: 0;
+  --sc-stage-glow-opacity: 0;
+  --sc-sun-shift: 0px;
+}
+
+.scene[data-lane="mandarin"][data-time="day"] {
+  --sc-sky-top: #74cde0;
+  --sc-sky-mid: #c2ecf0;
+  --sc-sky-low: #f2f8de;
+  --sc-sun: #ffe478;
+  --sc-sun-glow: #fff9d6;
+  --sc-hill-far: #68b0a1;
+  --sc-hill-near: #449478;
+  --sc-city-far: #458a7e;
+  --sc-tower: #1f7064;
+  --sc-tower-dark: #155249;
+  --sc-trim: #a1e8d2;
+  --sc-tea-top: #2f855a;
+  --sc-tea-deep: #1e6240;
+  --sc-tea-row-a: #52ad78;
+  --sc-tea-row-b: #216946;
+  --sc-bamboo: #22633e;
+  --sc-bamboo-leaf: #388556;
+  --sc-lit-opacity: 0.14;
+  --sc-birds-opacity: 0.92;
+  --sc-mist-opacity: 0.3;
+  --sc-lantern-glow: 0.24;
+  --sc-sun-shift: -14px;
+}
+
+.scene[data-lane="mandarin"][data-time="evening"] {
+  --sc-sky-top: #555a7d;
+  --sc-sky-mid: #df8c6a;
+  --sc-sky-low: #ffd694;
+  --sc-sun: #ff9a4d;
+  --sc-sun-glow: #ffd18a;
+  --sc-cloud: #ffd9be;
+  --sc-hill-far: #5d6478;
+  --sc-hill-near: #3d595c;
+  --sc-mist-color: #ffd7b0;
+  --sc-city-far: #334c54;
+  --sc-tower: #1c4c4e;
+  --sc-tower-dark: #13363a;
+  --sc-trim: #ffd48c;
+  --sc-window: #ffe18c;
+  --sc-tea-top: #265c4a;
+  --sc-tea-deep: #193e33;
+  --sc-tea-row-a: #3c7a62;
+  --sc-tea-row-b: #1c4638;
+  --sc-bamboo: #1a4031;
+  --sc-bamboo-node: #4c8c6e;
+  --sc-bamboo-leaf: #2a5e48;
+  --sc-temple-wall: #9e3532;
+  --sc-temple-shade: #5e1918;
+  --sc-temple-roof: #c96f28;
+  --sc-temple-top: #dc8634;
+  --sc-temple-edge: #753610;
+  --sc-bird: #35293f;
+  --sc-stars-opacity: 0.34;
+  --sc-moon-opacity: 0.16;
+  --sc-lit-opacity: 0.88;
+  --sc-birds-opacity: 0.5;
+  --sc-mist-opacity: 0.36;
+  --sc-lantern-glow: 0.86;
+  --sc-fireflies-opacity: 0.68;
+  --sc-sun-shift: 18px;
+}
+
+.scene[data-lane="mandarin"][data-time="night"] {
+  --sc-sky-top: #0e1b2c;
+  --sc-sky-mid: #173047;
+  --sc-sky-low: #234559;
+  --sc-cloud: #31536b;
+  --sc-hill-far: #152d3b;
+  --sc-hill-near: #10242e;
+  --sc-mist-color: #3f667a;
+  --sc-city-far: #132c38;
+  --sc-tower: #12363c;
+  --sc-tower-dark: #0a2229;
+  --sc-trim: #7fd4c0;
+  --sc-window: #ffe285;
+  --sc-tea-top: #11342c;
+  --sc-tea-deep: #091f1a;
+  --sc-tea-row-a: #1f4f44;
+  --sc-tea-row-b: #0b241e;
+  --sc-bamboo: #0c261f;
+  --sc-bamboo-node: #2f6956;
+  --sc-bamboo-leaf: #163e32;
+  --sc-temple-wall: #6e272b;
+  --sc-temple-shade: #401318;
+  --sc-temple-roof: #8c4b22;
+  --sc-temple-top: #a65c29;
+  --sc-temple-edge: #4c230d;
+  --sc-sun-opacity: 0;
+  --sc-moon-opacity: 1;
+  --sc-stars-opacity: 0.96;
+  --sc-lit-opacity: 1;
+  --sc-birds-opacity: 0;
+  --sc-mist-opacity: 0.22;
+  --sc-lantern-glow: 1;
+  --sc-fireflies-opacity: 0.96;
+  --sc-stage-glow-opacity: 0.68;
+}
+
+.scene :is(
+  .sc-cloud,
+  .sc-mist,
+  .sc-ferry,
+  .sc-junk,
+  .sc-waves,
+  .sc-wheel,
+  .sc-bird,
+  .sc-bough,
+  .sc-bamboo,
+  .sc-lantern,
+  .sc-gondola,
+  .sc-firefly,
+  .sc-reflect
+) {
+  transform-box: view-box;
+}
+
+.sc-sun { opacity: var(--sc-sun-opacity); transform: translateY(var(--sc-sun-shift)); }
+.sc-moon { opacity: var(--sc-moon-opacity); }
+.sc-stars { opacity: var(--sc-stars-opacity); }
+.sc-lit { opacity: var(--sc-lit-opacity); }
+.sc-birds { opacity: var(--sc-birds-opacity); }
+.sc-mist { opacity: var(--sc-mist-opacity); animation: sc-mist 22s ease-in-out infinite alternate; }
+.sc-reflect { opacity: var(--sc-reflect-opacity); transform-origin: 400px 274px; animation: sc-shimmer 4.8s ease-in-out infinite; }
+.sc-stage-glow { opacity: var(--sc-stage-glow-opacity); }
+.sc-lantern-halo { opacity: var(--sc-lantern-glow); }
+.sc-fireflies { opacity: var(--sc-fireflies-opacity); }
+.sc-neon { opacity: var(--sc-neon-opacity); animation: sc-neon 4.6s ease-in-out infinite; }
+
+.sc-cloud { animation: sc-drift 18s ease-in-out infinite alternate; }
+.sc-cloud-slow { animation-duration: 26s; animation-direction: alternate-reverse; }
+.sc-ferry { animation: sc-sail 26s ease-in-out infinite alternate; }
+.sc-junk { transform-origin: 604px 300px; animation: sc-bob 4.6s ease-in-out infinite; }
+.sc-waves { animation: sc-waves 5.4s linear infinite; }
+.sc-waves-slow { animation-duration: 7.2s; animation-direction: reverse; }
+.sc-wheel { transform-origin: 452px 218px; animation: sc-spin 42s linear infinite; }
+.sc-bird { animation: sc-glide 7s ease-in-out infinite alternate; }
+.sc-bough { transform-origin: 800px 92px; animation: sc-sway 6.2s ease-in-out infinite; }
+.sc-bamboo { transform-origin: 48px 360px; animation: sc-sway 5.6s ease-in-out infinite; }
+.sc-bamboo-r { transform-origin: 780px 360px; animation-delay: -2.2s; }
+.sc-lantern { animation: sc-float 5.4s ease-in-out infinite; }
+.sc-gondola { transform-origin: 208px 179px; animation: sc-pendulum 4.8s ease-in-out infinite; }
+.sc-gondola-2 { transform-origin: 292px 178px; animation-delay: -1.8s; }
+.sc-star { animation: sc-twinkle 3.8s ease-in-out infinite; }
+.sc-beacon { animation: sc-beacon 2.4s ease-in-out infinite; }
+.sc-firefly { animation: sc-firefly 4.4s ease-in-out infinite; }
+
+.scene[data-paused="true"],
+.scene[data-paused="true"] * {
+  animation-play-state: paused !important;
+}
+
+@keyframes sc-arrive { from { opacity: 0; transform: scale(1.04); } }
+@keyframes sc-drift { to { transform: translateX(42px); } }
+@keyframes sc-mist { to { transform: translateX(26px); } }
+@keyframes sc-sail { from { transform: translate(-110px, 0); } 50% { transform: translate(-6px, 2px); } to { transform: translate(110px, 0); } }
+@keyframes sc-bob { 50% { transform: translateY(3.5px) rotate(-1.4deg); } }
+@keyframes sc-waves { to { transform: translateX(40px); } }
+@keyframes sc-spin { to { transform: rotate(360deg); } }
+@keyframes sc-glide { to { transform: translate(26px, -6px); } }
+@keyframes sc-sway { 50% { transform: rotate(2.4deg); } }
+@keyframes sc-float { 50% { transform: translate(5px, -15px) rotate(1.8deg); } }
+@keyframes sc-pendulum { 50% { transform: rotate(3.2deg); } }
+@keyframes sc-twinkle { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes sc-beacon { 0%, 60%, 100% { opacity: 0.25; } 80% { opacity: 1; } }
+@keyframes sc-neon { 0%, 100% { opacity: var(--sc-neon-opacity); } 50% { opacity: calc(var(--sc-neon-opacity) * 0.86); } }
+@keyframes sc-shimmer { 50% { transform: scaleX(1.06); } }
+@keyframes sc-firefly {
+  0%, 100% { opacity: 0.25; transform: translate(0, 0); }
+  50% { opacity: 1; transform: translate(8px, -10px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scene,
+  .scene * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

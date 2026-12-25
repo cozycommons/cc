@@ -235,8 +235,9 @@
     }
     // The map this visit starts on. The engine keeps one list of draw setups for each name.
     function packMap() {
-      var asked = paramOf('map') || '';
-      return /^[a-z0-9_]{1,32}$/.test(asked) ? asked : targetBinName();
+      var multiplayer = modeSelect.value === 'mp';
+      var asked = paramOf('map') || (multiplayer && paramOf('match') ? 'mp_nuked' : '');
+      return (multiplayer ? /^mp_[a-z0-9_]{1,29}$/ : /^zombie[a-z0-9_]{1,25}$/).test(asked) ? asked : targetBinName();
     }
 
     function isSameOriginFridgeUrl(rawUrl) {
@@ -348,6 +349,7 @@
       function frame(now) {
         if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
           bootFirstFrameMs = Math.round(now - splashStartedAt);
+          keepPackMarks();
           stopBootSplash();
           return;
         }
@@ -992,6 +994,12 @@
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
     var shaderPackVersion = 'v8';
+    var packMarks = null;
+    // The game takes the staged packs in before its first picture. A visit that ends earlier has to fetch them again.
+    function keepPackMarks() {
+      if (!packMarks) return;
+      try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(packMarks)); } catch (e) {}
+    }
     function shaderStat(i) { return window.Module && Module._rex_webgpu_shader_cache_stat ? Module._rex_webgpu_shader_cache_stat(i) : null; }
     window.__bo1ClearShaderCache = async function() {
       try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
@@ -1347,7 +1355,9 @@
           reports.createPerfReports({ game: 'bo1', token: profileToken }).send({ map: match.map, summary: {}, errors: [text] }, 'closed');
         },
       });
-      window.addEventListener('pagehide', function() { progress.upload(true); });
+      // Before the speed report: a closing page may send 64 KB in all, and the save is most of that.
+      document.addEventListener('visibilitychange', function() { if (document.hidden) progress.upload(true); }, true);
+      window.addEventListener('pagehide', function() { progress.upload(true); }, true);
       var after;
       var results;
       if (match.kind !== 'classes') {
@@ -1445,7 +1455,7 @@
                 var head = new DataView(await staged.slice(0, 8).arrayBuffer());
                 if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
                 savedPacks[pack] = shaderPackVersion;
-                try { localStorage.setItem(shaderPackMarkerKey, JSON.stringify(savedPacks)); } catch (e) {}
+                packMarks = savedPacks;
                 appendLog('[cozy] staged ' + pack + ' (' + formatBytes(staged.size) + ')');
               } catch (e) {
                 await d2.removeEntry(name).catch(function() {});

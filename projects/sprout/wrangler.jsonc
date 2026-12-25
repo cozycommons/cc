@@ -13,7 +13,14 @@
     "run_worker_first": ["/health", "/api/*", "/_admin/*"]
   },
   "durable_objects": {
-    "bindings": [{ "name": "SPROUT", "class_name": "SproutAppDO" }]
+    "bindings": [
+      { "name": "SPROUT", "class_name": "SproutAppDO" },
+      { "name": "TABLES", "class_name": "SproutTableDO" },
+      { "name": "SPEECH", "class_name": "SpeechBrokerDO" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SproutAppDO"] }]
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SproutAppDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["SproutTableDO", "SpeechBrokerDO"] }
+  ]
 }

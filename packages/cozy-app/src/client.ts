@@ -21,13 +21,13 @@ export class ActionError extends Error {
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
 export function createClient<T extends App>(fetcher?: Fetcher): Client<T>;
-export function createClient(fetcher: Fetcher = fetch) {
+export function createClient(fetcher?: Fetcher) {
   return new Proxy({}, {
     get(target, name) {
       if (typeof name !== 'string' || name === 'then') return undefined;
       if (name in target) return Reflect.get(target, name);
       return async (input: unknown) => {
-        const response = await fetcher(`/api/actions/${encodeURIComponent(name)}`, {
+        const response = await (fetcher ?? globalThis.fetch)(`/api/actions/${encodeURIComponent(name)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(input),
