@@ -78,7 +78,7 @@ export function useSpeechLoop(
     dispatch({ type: "interrupted" });
   }, [closeMic]);
 
-  const start = useCallback(() => {
+  const openSession = useCallback((auto: boolean) => {
     const { signal } = life.current;
     closeMic();
     stopSpeaking();
@@ -94,24 +94,25 @@ export function useSpeechLoop(
         dispatch({ type: "ready", turnId: crypto.randomUUID() });
       })
       .catch(() => {
-        if (!signal.aborted) dispatch({ type: "blocked" });
+        if (!signal.aborted && !auto) dispatch({ type: "blocked" });
       })
       .finally(() => {
         if (!signal.aborted) setOpening(false);
       });
   }, [closeMic, loseMic]);
+  const start = useCallback(() => openSession(false), [openSession]);
 
   useEffect(() => {
     const controller = new AbortController();
     life.current = controller;
     audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
-    if (micWorked && canSpeak) start();
+    if (micWorked && canSpeak) openSession(true);
     return () => {
       controller.abort();
       closeMic();
       stopSpeaking();
     };
-  }, [request, canSpeak, start, closeMic]);
+  }, [request, canSpeak, openSession, closeMic]);
 
   useEffect(() => {
     const onHidden = () => {

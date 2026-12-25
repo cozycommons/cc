@@ -221,6 +221,9 @@ export const sproutApi = {
       body: JSON.stringify(item_id ? { pack_id, item_id } : { pack_id }),
     }),
   createCard: (card: {
+    source_kind?: string;
+    source_id?: string;
+    pack_id?: string;
     canto_trad?: string;
     canto_jyutping?: string;
     mando_trad?: string;

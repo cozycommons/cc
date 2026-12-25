@@ -353,6 +353,9 @@ export default function SproutApp() {
     for (const item of targets) {
       if (item.in_review) continue;
       await sproutApi.createCard({
+        source_kind: "phrase-pack",
+        source_id: item.id,
+        pack_id: pack.id,
         canto_trad: item.canto_trad,
         canto_jyutping: item.canto_jyutping,
         mando_trad: item.mando_trad,

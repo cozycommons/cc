@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
@@ -90,7 +90,13 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
     setProgress(0);
   }, []);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      document.removeEventListener('visibilitychange', stop);
+      stop();
+    };
+  }, [stop]);
 
   const beginHold = useCallback(() => {
     if (!requireHold) {
@@ -300,8 +306,8 @@ export default function KidsArcade() {
     return () => { cancelled = true; };
   }, [session, guest, request]);
 
-  // Flash/WASM player frame handshake (identical protocol to Arcade.jsx)
-  useEffect(() => {
+  // Listen in the same commit as the iframe: a cached player can say it is ready before the next paint.
+  useLayoutEffect(() => {
     if (!launch || launch.kind === 'web_bundle') return undefined;
     const send = (message) => frameRef.current?.contentWindow?.postMessage(message, frameOrigin);
     const receive = (event) => {
@@ -436,6 +442,7 @@ export default function KidsArcade() {
       {launch && (
         <div className="kids-stage" role="region" aria-label={launch.title || 'Game'}>
           <iframe
+            key={launch.id}
             ref={frameRef}
             className="kids-frame"
             title={`${launch.title || launch.game} game`}

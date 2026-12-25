@@ -17,7 +17,7 @@ const DIRECT_LAUNCH = {mw2: {play: '1', bots: '4'}};
 
 export function webBundleQuery({game}, room) {
   const params = new URLSearchParams(DIRECT_LAUNCH[game]);
-  if (/^[A-Za-z0-9_-]{8,128}$/.test(room || '')) params.set('room', room);
+  if (/^[A-Za-z0-9_-]{4,128}$/.test(room || '')) params.set('room', room);
   const query = params.toString();
   return query && `?${query}`;
 }

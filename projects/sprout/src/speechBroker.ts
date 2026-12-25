@@ -1,11 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
-import { speechAgentPath } from "./routes/speech";
+import { agentIsLive, speechAgentPath } from "./routes/speech";
 import { json } from "./storage";
 
 export const SPEECH_TIMEOUT_MS = 6_000;
 export const SPEECH_JOBS_PER_MINUTE = 20;
 const MINUTE_MS = 60_000;
-const STALE_PING_MS = 90_000;
 const REPLY_MAX_BYTES = 64_000;
 
 interface Job {
@@ -17,6 +16,7 @@ interface Job {
 const refuse = (detail: string, status: number, headers: Record<string, string> = {}) =>
   Response.json({ detail }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 const offline = () => refuse("coach_offline", 503);
+const aborted = () => refuse("request_aborted", 499);
 
 function readReply(message: string | ArrayBuffer): { turnId: string; failed: boolean; text: string } | null {
   const size = typeof message === "string" ? message.length : message.byteLength;
@@ -75,6 +75,7 @@ export class SpeechBrokerDO extends DurableObject {
     }
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
+    server.serializeAttachment(Date.now());
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -82,7 +83,7 @@ export class SpeechBrokerDO extends DurableObject {
     return this.ctx.getWebSockets().find((socket) => {
       if (socket.readyState !== WebSocket.OPEN) return false;
       const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(socket);
-      return lastPing === null || Date.now() - lastPing.getTime() < STALE_PING_MS;
+      return agentIsLive(socket.deserializeAttachment(), lastPing, Date.now());
     });
   }
 
@@ -97,6 +98,8 @@ export class SpeechBrokerDO extends DurableObject {
     const turnId = request.headers.get("X-Sprout-Turn");
     if (!userId || !turnId) return json({ detail: "Not Found" }, 404);
     const frame = await request.arrayBuffer();
+    const { signal } = request;
+    if (signal.aborted) return aborted();
 
     const socket = this.agent();
     if (!socket) return offline();
@@ -109,10 +112,13 @@ export class SpeechBrokerDO extends DurableObject {
     return new Promise<Response>((resolve) => {
       const settle = (response: Response) => {
         clearTimeout(timer);
+        signal.removeEventListener("abort", cancel);
         this.jobs.delete(turnId);
         resolve(response);
       };
+      const cancel = () => settle(aborted());
       const timer = setTimeout(() => settle(refuse("coach_timeout", 504)), SPEECH_TIMEOUT_MS);
+      signal.addEventListener("abort", cancel, { once: true });
       this.jobs.set(turnId, { userId, socket, settle });
       try {
         socket.send(frame);
