@@ -529,4 +529,45 @@ describe('Black Ops Zombies results', () => {
     expect(shown().querySelector('.cozy-after-board').hidden).toBe(true);
     vi.unstubAllGlobals();
   });
+
+  it('decides custom games from live dvars, excludes them from best rounds, and notes it in the panel', async () => {
+    document.body.replaceChildren();
+    const game = fakeMemory();
+    let buf = '';
+    let lastVal = '';
+    const dvars = { mutator_quickStart: '1', mutator_headshotsOnly: '1' };
+    Object.assign(game.engine, {
+      _rex_bo1_cmd_char(code) { buf = code === 0 ? '' : buf + String.fromCharCode(code); },
+      _rex_bo1_dvar_query() { lastVal = String(dvars[buf] ?? ''); buf = ''; return lastVal.length; },
+      _rex_bo1_dvar_char(i) { return lastVal.charCodeAt(i) || 0; },
+    });
+    vi.stubGlobal('HEAPU8', game.bytes);
+    const sent = [];
+    const matches = {
+      signedIn: true,
+      flush: vi.fn(async () => {}),
+      history: vi.fn(async () => ({ best_by_map: [{ map: 'zombie_theater', extras: { round: 4 } }] })),
+      start: () => ({ update: async () => null, end: async (facts) => { sent.push(facts); return { ok: true }; } }),
+    };
+    const score = openScore(game.engine, { solo: true }, { matches, createPanel: createAfterMatch, onLobby: () => {} });
+    await settled();
+    const play = (state) => { game.show(state); score.check(); score.check(); };
+    play({ time: 1000, round: 5, seats: [{ points: 500 }] });
+    play({ time: 2000, over: 12, totals: true, seats: [{ points: 3200, kills: 40, headshots: 40 }] });
+    await settled();
+    expect(document.querySelector('.cozy-after').textContent).toContain('Custom game (Start at round 5, Headshots only), so this game is not counted as a best round.');
+    expect(document.querySelector('.cozy-after').textContent).not.toContain('You joined in round 5');
+    expect(sent[0].extras).toMatchObject({ custom: true, last_round: 12, custom_rules: 'Start at round 5, Headshots only' });
+    expect(sent[0].extras.round).toBeUndefined();
+
+    dvars.mutator_quickStart = '0';
+    dvars.mutator_headshotsOnly = '0';
+    play({ time: 1000, restart: 4, round: 1, seats: [{ points: 500 }] });
+    play({ time: 2000, restart: 4, over: 3, totals: true, seats: [{ points: 900, kills: 8 }] });
+    await settled();
+    expect(sent[1].extras.round).toBe(3);
+    expect(sent[1].extras.custom).toBeUndefined();
+    expect(document.querySelector('.cozy-after').textContent).toContain('Your best on this map is round 4.');
+    vi.unstubAllGlobals();
+  });
 });

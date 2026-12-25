@@ -1,5 +1,6 @@
 import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
 import { asSave, finishedAnother, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
+import { ruleCommands, rulesFromParams } from './zombies-options.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
@@ -95,9 +96,11 @@ export function matchFromParams(params) {
     const asked = params.get('map') || '';
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
     if (!alone) return { zombies: true, kind, map, players };
+    const rules = rulesFromParams(params, map);
+    const withRules = rules.length ? { rules } : {};
     const skipParam = params.get('skip_intro');
-    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1' };
-    return { solo: true, map };
+    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules };
+    return { solo: true, map, ...withRules };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes'].includes(kind)) return null;
   const map = params.get('map') || 'mp_nuked';
@@ -371,6 +374,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
   let played = false;
   while (running()) {
     if (!await settledInMenus(started)) return;
+    if (!started) ruleCommands([]).forEach(run);
     const kept = played && game._rex_bo1_party_count() > 0;
     if (played && inMenus() && (hosting || kept)) {
       say(hosting ? `the next game starts in ${NEXT_GAME_CHECKS} seconds` : 'the game is over, waiting for the host');
@@ -474,6 +478,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
   let skipTicks = 0;
   let skipPresses = 0;
   let startFrames = frames();
+  ruleCommands(match.rules, match.map).forEach(run);
   run(`map ${match.map}`);
   bootMark('map-sent', match.map);
   say('starting your map');
@@ -501,6 +506,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     if (!score.pressed()) continue;
     score.close();
     const fromMenus = settled > 0;
+    ruleCommands(match.rules, match.map).forEach(run);
     run(fromMenus ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
     playing = 0;

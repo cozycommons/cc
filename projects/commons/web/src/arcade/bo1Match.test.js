@@ -36,6 +36,9 @@ function fakeGame({ size = 4, states = [0] } = {}) {
 
 const forChecks = (n) => { let left = n; return () => (left -= 1) >= 0; };
 
+const RULE = /^set (mutator_\w+|zombie_unlock_all) /;
+const withoutRules = (game) => game.ran.filter((line) => !RULE.test(line));
+
 describe('Black Ops match start', () => {
   it('starts the chosen Zombies map at once when alone', async () => {
     const solo = params('mode=zm&match=host&map=zombie_moon&players=1');
@@ -46,7 +49,11 @@ describe('Black Ops match start', () => {
     expect(params('mode=zm&match=host&map=zombie_moon&players=1&friends=1')).toEqual({ zombies: true, kind: 'host', map: 'zombie_moon', players: 1 });
     const game = fakeGame();
     await runMatch(game, solo, { sleep: async () => {}, running: forChecks(3) });
-    expect(game.ran).toEqual(['map zombie_moon']);
+    expect(withoutRules(game)).toEqual(['map zombie_moon']);
+    expect(game.ran.slice(0, 6)).toEqual([
+      'set mutator_quickStart 0', 'set mutator_headshotsOnly 0', 'set mutator_noPowerups 0',
+      'set mutator_doubleMoney 0', 'set mutator_susceptible 0', 'set zombie_unlock_all 0',
+    ]);
     expect(game.version).toBe(0);
   });
 
@@ -267,7 +274,8 @@ describe('Black Ops match start', () => {
       showing: () => showing, pressed: () => pressed, close() { showing = pressed = false; },
     });
     const { game, said } = await playScored('match=host&players=1&map=zombie_moon', stretch(20, { state: 10, menus: 0 }), score);
-    expect(game.ran).toEqual(['map zombie_moon', 'fast_restart']);
+    expect(withoutRules(game)).toEqual(['map zombie_moon', 'fast_restart']);
+    expect(game.ran.filter((line) => line === 'set mutator_quickStart 0')).toHaveLength(2);
     expect(said).toEqual(['starting your map', 'in the game', 'starting a new game', 'in the game']);
     expect(score.seen).toEqual([['hold', true], ['hold', true], ['hold', true], ['hold', false]]);
   });
@@ -276,7 +284,7 @@ describe('Black Ops match start', () => {
     let left = false;
     const score = fakeScore({ leave() { left = true; }, showing: () => left, pressed: () => left, close() { left = false; } });
     const { game } = await playScored('match=host&players=1&map=zombie_moon', [...stretch(3, { menus: 0 }), ...stretch(5, {}), ...stretch(6, { menus: 0 })], score);
-    expect(game.ran).toEqual(['map zombie_moon', 'map zombie_moon']);
+    expect(withoutRules(game)).toEqual(['map zombie_moon', 'map zombie_moon']);
     expect(score.seen).toEqual([]);
   });
 
@@ -417,6 +425,37 @@ describe('Black Ops match start', () => {
     const olderGame = await playScored('match=host&players=1&friends=1', steps, fakeScore());
     const deadOps = await playScored('match=host&players=1&friends=1&map=zombietron', steps, fakeScore(), { _rex_bo1_late_join: () => 1 });
     for (const { game } of [unknownMap, olderGame, deadOps]) expect(game.ran).not.toContain(allowed);
+  });
+
+  it('sets custom Zombies rules before the map starts and again on Play again', async () => {
+    const customSolo = params('mode=zm&match=host&players=1&map=zombie_theater&rules=round5,freeDoors');
+    expect(customSolo).toEqual({ solo: true, map: 'zombie_theater', rules: ['round5', 'freeDoors'] });
+    const game = fakeRoom(stretch(20, { state: 10, menus: 0 }));
+    let checks = 0;
+    let showing = false;
+    let pressed = false;
+    const score = fakeScore({
+      check() { checks += 1; if (checks === 3) showing = true; if (checks === 5) pressed = true; },
+      showing: () => showing, pressed: () => pressed, close() { showing = pressed = false; },
+    });
+    let left = 20;
+    await runMatch(game, customSolo, { score, sleep: async () => { left -= 1; game.next(); }, running: () => left > 0 });
+    expect(game.ran.indexOf('set mutator_quickStart 1')).toBeLessThan(game.ran.indexOf('map zombie_theater'));
+    expect(game.ran.indexOf('set zombie_unlock_all 1')).toBeLessThan(game.ran.indexOf('map zombie_theater'));
+    expect(game.ran.filter((line) => line === 'set mutator_quickStart 1')).toHaveLength(2);
+    expect(game.ran.filter((line) => line === 'set mutator_headshotsOnly 0')).toHaveLength(2);
+
+  });
+
+  it('turns every custom rule off before a game with friends, for the host and for a friend', async () => {
+    expect(params('mode=zm&match=host&players=2&map=zombie_theater&rules=headshotsOnly')).not.toHaveProperty('rules');
+    const host = await playScored('match=host&players=2&map=zombie_theater&rules=headshotsOnly', coop, fakeScore());
+    expect(host.game.ran.filter((line) => RULE.test(line))).toHaveLength(6);
+    expect(host.game.ran.indexOf('set mutator_headshotsOnly 0')).toBeLessThan(host.game.ran.indexOf('xpartygo'));
+    const guest = await playScored('match=join&players=2&map=zombie_theater', [
+      ...stretch(5, { party: 2 }), ...stretch(3, { menus: 0, party: 2 }),
+    ], fakeScore());
+    expect(guest.game.ran.filter((line) => RULE.test(line))).toEqual(host.game.ran.filter((line) => RULE.test(line)));
   });
 
   it('says when a friend who joined halfway will spawn', async () => {

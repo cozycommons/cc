@@ -16,9 +16,11 @@ import {
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
+import Bo1ZombiesOptions from './Bo1ZombiesOptions.jsx';
 import { useBo1Files, useShareFiles } from './bo1Files.js';
 import { knowsMap } from '../../../backend/arcade/bo1_web/parts.mjs';
 import { points, rankOf, readProgress, withProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
+import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 
@@ -141,7 +143,7 @@ function playsFrom(gameUrl, api) {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, skipIntro = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -162,6 +164,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     target.searchParams.set('players', String(players));
     if (friends) target.searchParams.set('friends', '1');
     if (skipIntro) target.searchParams.set('skip_intro', '1');
+    if (mode === 'zm' && isHost) appendRulesParam(target.searchParams, rules, settings.map);
   }
   if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
@@ -214,7 +217,7 @@ function GameFiles({ fridgeStatus }) {
   );
 }
 
-function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
+function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, onRules }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
   const gametypes = meta.gametypes || DEFAULT_META.gametypes;
   const maps = mapsForMode(meta, settings.mode);
@@ -265,6 +268,9 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
             onChange={(bot_difficulty) => change({ bot_difficulty })}
           />
         </div>
+      )}
+      {settings.mode === 'zm' && rules && (
+        <Bo1ZombiesOptions map={settings.map} value={rules} disabled={disabled} onChange={onRules} />
       )}
     </>
   );
@@ -348,6 +354,7 @@ export default function Bo1Lobby({
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
+  const [zombiesRules, setZombiesRules] = useState(loadZombiesRules);
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
@@ -587,6 +594,7 @@ export default function Bo1Lobby({
         players: current.members?.length || 1,
         friends: Boolean(room) && current.settings.mode === 'zm',
         skipIntro: alone && Boolean(bestRounds[current.settings.map]),
+        rules: alone ? zombiesRules : [],
         name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
         fridge: current.fridge || null,
         profileToken: profile?.token || '',
@@ -681,7 +689,15 @@ export default function Bo1Lobby({
             <TabsPanel value="play" className="halo-grid">
               <section className="halo-card halo-card-live" aria-label="Match">
                 {canEdit ? (
-                  <MatchFields meta={meta} settings={settings} bestRounds={bestRounds} disabled={busy || launching} onChange={change} />
+                  <MatchFields
+                    meta={meta}
+                    settings={settings}
+                    bestRounds={bestRounds}
+                    disabled={busy || launching}
+                    onChange={change}
+                    rules={room ? null : zombiesRules}
+                    onRules={(next) => setZombiesRules(saveZombiesRules(next))}
+                  />
                 ) : (
                   <>
                     <h2>{settings.map_label} · {settings.gametype_label}</h2>

@@ -385,6 +385,32 @@ describe('Bo1Lobby', () => {
     expect(timers.mock.calls.some(([, ms]) => ms === 1500)).toBe(false);
   });
 
+  it('sends custom rules with a game played alone, and offers none in a room', async () => {
+    signIn('u-host');
+    localStorage.setItem('arcade.bo1.match', JSON.stringify({ mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' }));
+    const own = makeRoom({ code: 'zm-own111', members: [makeRoom().members[0]] });
+    vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET' } = {}) => {
+      const reply = (body) => ({ ok: true, json: async () => body });
+      if (url.endsWith('/arcade/bo1/meta')) return reply(META);
+      if (url.endsWith('/arcade/bo1/fridge/status')) return reply({ ready: true, libraries: [{ label: 'bo1-game' }] });
+      if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') return reply({ rooms: [] });
+      return reply(own);
+    }));
+    const navigateTo = renderAt('/arcade/bo1');
+    const play = await screen.findByRole('button', { name: 'Play Zombies' });
+    await waitFor(() => expect(play.disabled).toBe(false));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Free doors' }));
+    expect(screen.getByText('Custom rules · 1 on')).toBeTruthy();
+    fireEvent.click(play);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('rules')).toBe('freeDoors');
+    cleanup();
+
+    renderAt('/arcade/bo1/zm-own111');
+    await screen.findByText('Mason');
+    expect(screen.queryByText(/Custom rules/)).toBeNull();
+  });
+
   it('offers Play again as soon as the browser goes back to the lobby', async () => {
     signIn('u-host');
     const room = makeRoom();
@@ -908,5 +934,28 @@ describe('Black Ops files in a room', () => {
     expect(await screen.findByText('Woods')).toBeTruthy();
     await screen.findByText(/ready in your Cozy Fridge/i);
     expect(frame()).toBeNull();
+  });
+
+  it('passes Zombies custom rules only for Classic Zombies host launches and hides them on Dead Ops Arcade', () => {
+    const hostUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5', 'freeDoors'],
+    }));
+    expect(hostUrl.searchParams.get('rules')).toBe('round5,freeDoors');
+
+    const guestUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: false,
+      settings: { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' },
+      rules: ['round5'],
+    }));
+    expect(guestUrl.searchParams.get('rules')).toBeNull();
+
+    const doaUrl = new URL(buildBo1LaunchUrl('https://bo1.cozycommons.dev/', {
+      roomCode: 'zm-1', wsUrl: 'wss://r.example.test', mode: 'zm', isHost: true,
+      settings: { mode: 'zm', map: 'zombietron', gametype: 'zdoa' },
+      rules: ['round5'],
+    }));
+    expect(doaUrl.searchParams.get('rules')).toBeNull();
   });
 });

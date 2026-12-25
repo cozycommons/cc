@@ -1,5 +1,6 @@
 import { heapOf, memory } from './guest.mjs';
 import { zombiesLook } from './after-look.mjs';
+import { customStandingNote, readActiveRules, summarizeRules } from './zombies-options.mjs';
 
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
 const CLIENT_STATE = 0x83632df0;
@@ -101,7 +102,7 @@ function newSeat({ me, name }) {
 }
 
 // Follows the games on this page, saves each one and shows how it went.
-export function followZombies({ read, matches, panel, room = '', waitingFor = '' }) {
+export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '' }) {
   let run = null;
   let last = null;
   let showing = false;
@@ -115,10 +116,14 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
   const facts = () => {
     const { kills, points, headshots, downs, revives } = mine();
     const deadOps = run.map === DEAD_OPS ? {} : { headshots, downs, revives };
-    const rounds = run.joined ? { joined_round: run.joined, last_round: run.round } : { round: run.round };
-    return { kills, extras: { points, players: run.seats.size, ...deadOps, ...(run.round ? rounds : {}) } };
+    const rounds = run.joined ? { joined_round: run.joined, last_round: run.round }
+      : run.custom ? { last_round: run.round }
+      : { round: run.round };
+    const custom = run.custom ? { custom: true, custom_rules: summarizeRules(run.rules) } : {};
+    return { kills, extras: { points, players: run.seats.size, ...deadOps, ...custom, ...(run.round ? rounds : {}) } };
   };
   const standing = () => {
+    if (run.custom) return customStandingNote(run.rules);
     if (run.joined) return `You joined in round ${run.joined}, so this game is not counted as a best round.`;
     if (!bests || !run.round) return '';
     const best = bests.get(run.map) || 0;
@@ -145,7 +150,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
   };
 
   const remember = (ended, saved) => {
-    if (!saved?.refused && !ended.joined && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
+    if (!saved?.refused && !ended.joined && !ended.custom && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
   };
 
   function finish(why = '') {
@@ -168,8 +173,10 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
 
   function begin(now) {
     const mode = now.map === DEAD_OPS ? 'zdoa' : 'zclassic';
-    const joined = now.watching || now.round > 1 ? now.round : 0;
-    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
+    const rules = now.map === DEAD_OPS ? [] : readRules(now.map);
+    const custom = rules.length > 0;
+    const joined = now.watching || (!custom && now.round > 1) ? now.round : 0;
+    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
     close();
   }
   function close() {
@@ -253,6 +260,13 @@ export function openScore(game, match, { matches, createPanel, room, onLobby }) 
     onLobby,
     lobbyLabel: guest ? 'Back to the lobby' : 'Change map',
   });
-  score = followZombies({ read: () => readZombies(game), matches, panel, room, waitingFor: guest ? 'Waiting for the host' : '' });
+  score = followZombies({
+    read: () => readZombies(game),
+    readRules: (map) => readActiveRules(game, map) ?? (match.rules || []),
+    matches,
+    panel,
+    room,
+    waitingFor: guest ? 'Waiting for the host' : '',
+  });
   return { ...score, hold: (held) => holdGame(game, held) };
 }
