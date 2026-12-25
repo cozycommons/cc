@@ -220,3 +220,47 @@ def test_cc_mcp_connection_index_keeps_approval_and_revocation(migration_databas
     assert database.sql("SELECT public.cc_mcp_release_readiness();").stdout.strip() == 't'
     database.sql(f"DELETE FROM auth.users WHERE id = '{owner}';")
     assert row() == ''
+
+
+def test_factory_admin_claim_is_single_use_and_requires_live_connection(migration_database):
+    from migration_runner import render
+
+    db = migration_database
+    db.sql(render(['cc_mcp']))
+    owner = '11111111-1111-1111-1111-111111111111'
+    connection = '22222222-2222-2222-2222-222222222222'
+    grant = '33333333-3333-3333-3333-333333333333'
+    receipt = '44444444-4444-4444-4444-444444444444'
+    expired = '55555555-5555-5555-5555-555555555555'
+    pending = '66666666-6666-6666-6666-666666666666'
+    db.sql(f"""
+        INSERT INTO auth.users(id) VALUES ('{owner}');
+        SET ROLE service_role;
+        INSERT INTO public.cc_mcp_connections (id, upstream_token_id, user_id, client_id, scopes, approved_at)
+        VALUES ('{connection}', 'family-test', '{owner}', 'client', ARRAY['commons:read'], now());
+        INSERT INTO public.cc_mcp_factory_admin_grants(id, connection_id, granted_by)
+        VALUES ('{grant}', '{connection}', '{owner}');
+        INSERT INTO public.cc_mcp_factory_admin_requests(id, grant_id, operation, arguments, requested_by, expires_at)
+        VALUES ('{receipt}', '{grant}', 'project_remove_member', '{{}}', '{owner}', now() + interval '5 minutes'),
+               ('{pending}', '{grant}', 'project_remove_member', '{{}}', '{owner}', now() + interval '5 minutes'),
+               ('{expired}', '{grant}', 'project_remove_member', '{{}}', '{owner}', now() - interval '1 second');
+    """)
+
+    def claim(request, grant_id=grant, role='service_role', **kwargs):
+        return db.sql(f"SET ROLE {role}; SELECT approved_by FROM "
+                      f"public.cc_mcp_factory_admin_claim('{request}', '{grant_id}', '{owner}');", **kwargs)
+
+    assert claim(receipt).stdout == ''
+    db.sql("INSERT INTO public.cc_mcp_oauth_state(collection, key, value) VALUES ('mcp-upstream-tokens', 'family-test', '{}');")
+    assert claim(receipt, connection).stdout == ''
+    assert claim(expired).stdout == ''
+    assert claim(receipt, role='authenticated', check=False).returncode != 0
+    assert claim(receipt).stdout.strip() == owner
+    assert claim(receipt).stdout == ''
+    changed = db.sql("SET ROLE service_role; UPDATE public.cc_mcp_factory_admin_requests SET arguments='{}';", check=False)
+    assert changed.returncode != 0 and 'permission denied' in changed.stderr
+    db.sql(f"SET ROLE service_role; UPDATE public.cc_mcp_factory_admin_grants SET revoked_at=now(), revoked_by='{owner}';")
+    assert claim(pending).stdout == ''
+    db.sql("REVOKE UPDATE (result_enc) ON public.cc_mcp_factory_admin_requests FROM service_role;")
+    failed = db.sql("SELECT public.cc_mcp_release_readiness();", check=False)
+    assert failed.returncode != 0 and 'factory admin service_role column grants changed' in failed.stderr

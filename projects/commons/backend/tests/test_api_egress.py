@@ -17,7 +17,8 @@ SPEC.loader.exec_module(start)
 NON_EGRESS = {
     'cozycommons.dev': {'arcade/agent_tools.py', 'arcade/routes.py', 'bikes/routes.py', 'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
                        'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'spotify/routes.py',
-                       'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py', 'fridge/routes.py', 'fridge/agent_tools.py', 'coach/devices.py'},
+                       'trips/agent_tools.py', 'floor_planner/agent_tools.py', 'cc_mcp/commons_tools.py', 'fridge/routes.py',
+                       'fridge/agent_tools.py', 'coach/devices.py', 'cc_mcp/factory_admin.py'},
     'github.com': {'partiful/agent_tools.py', 'resy/agent_tools.py', 'espn/agent_tools.py',
                    'ig_logger/sinks/beli/agent_tools.py', 'spotify/agent_tools.py', 'arcade/mc_beta_pack.py', 'arcade/h1_rooms.py'},
     'store.steampowered.com': {'arcade/h1_rooms.py'},
@@ -34,7 +35,7 @@ NON_EGRESS = {
     # and imports bikes.model for constants only.
     'archive-api.open-meteo.com': {'bikes/model.py', 'bikes/weather_history.py'},
     'mesonet.agron.iastate.edu': {'bikes/weather_history.py'},
-    'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py'},
+    'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py', 'admin/factory.py'},
     'chefs.cozycommons.dev': {'sousvide/cors.py'},
     # Client-side Prism Launcher pack manifest URLs returned inside the generated .zip, not API egress.
     'cdn.modrinth.com': {'arcade/mc_beta_pack.py'},
