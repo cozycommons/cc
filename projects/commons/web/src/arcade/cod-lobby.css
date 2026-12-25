@@ -437,6 +437,7 @@
 }
 
 @media (max-width: 560px) {
+  .cod-lobby-page .cod-pick .halo-select { padding-inline: 7px 3px; }
   .cod-lobby-page .halo-lobby-bar-inner { flex-wrap: nowrap; }
   .cod-lobby-page .halo-lobby-bar-inner:has(.halo-lobby-actions > :nth-child(2)) { flex-wrap: wrap; padding-block: 6px; }
   .cod-lobby-page .halo-lobby-brand { min-width: 0; }
