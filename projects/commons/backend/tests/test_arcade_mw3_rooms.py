@@ -139,3 +139,18 @@ def test_a_kicked_player_is_not_put_back_by_opening_the_room(env):
     assert env.as_user("bob").get(path).json()["detail"]["code"] == "arcade_room.kicked"
     assert env.client.post(f"{path}/join").status_code == 429
     assert env.as_user("alice").get(path).json()["member_count"] == 1
+
+
+def test_warm_mw3_map_lists_fridge_once(env, monkeypatch):
+    fridge = env.client.app.state.fridge_store = Fridge()
+    monkeypatch.setattr(fridge_maps.fridge_routes, "cache_config", lambda _req: None)
+    monkeypatch.setattr(fridge_maps.fridge_routes, "maybe_sweep", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        fridge_maps.fridge_routes,
+        "open_members",
+        lambda _f, _c, _o, _lib, paths, **_kw: [{"path": path, "state": "hot"} for path in paths],
+    )
+    resp = env.as_user("alice").post("/arcade/mw3/warm", json={"map": "mp_dome"})
+    assert resp.status_code == 200
+    assert [item["name"] for item in resp.json()["items"]] == ["mp_dome.ff"]
+    assert fridge.calls == 1

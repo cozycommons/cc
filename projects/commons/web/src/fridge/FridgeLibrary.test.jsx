@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import FridgeLibrary from './FridgeLibrary.jsx';
 import { NO_CONTENT_ORIGIN } from './fridgeContent.js';
+import { clearVodMetaCache } from './vod/useVodMeta.js';
 
 const mocked = vi.hoisted(() => ({ identity: null, request: vi.fn(), signIn: vi.fn() }));
 vi.mock('../components/commonsIdentity.js', () => ({
@@ -166,6 +167,8 @@ async function browseCourse() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
+  clearVodMetaCache();
   mocked.identity = { status: 'signed-in', user: { id: 'u1' }, profile: { user_id: 'u1', display_name: 'Sam' } };
   mocked.request.mockReset(); mocked.signIn.mockReset();
   members = lessons.map((member) => ({ ...member }));
@@ -190,7 +193,7 @@ it('lists published items and member states with hostile labels and paths as tex
   const rows = within(table).getAllByRole('row').slice(1);
   expect(rows.map((row) => within(row).getAllByRole('cell')[2].textContent)).toEqual(['Hot · Pinned', 'Cold', 'Thawing', 'Queued']);
   expect(within(table).getByText(`notes/${HOSTILE}.pdf`)).toBeInTheDocument();
-  expect(within(table).getByText('Course · 2 videos')).toBeInTheDocument();
+  expect(within(table).getByText('2 videos · 4 files')).toBeInTheDocument();
   expect(document.body.querySelector('img[src="x"]')).toBeNull();
 });
 
@@ -200,7 +203,7 @@ it('plays a hot video from the ticket and steps through the course', async () =>
   const video = await screen.findByTestId('fridge-video');
   expect(video).toHaveAttribute('src', `${API_BASE}lesson%201.mp4`);
   expect(mocked.request).toHaveBeenCalledWith('/fridge/library/L1/ticket', { method: 'POST', body: {} });
-  const steps = screen.getByRole('group', { name: 'Course' });
+  const steps = screen.getByRole('group', { name: 'Videos' });
   expect(steps).toHaveTextContent('1 of 2');
   expect(within(steps).getByRole('button', { name: 'Previous' })).toBeDisabled();
   fireEvent.click(within(steps).getByRole('button', { name: 'Next' }));
@@ -221,13 +224,13 @@ it('thaws a cold member, polls the members list and plays once it fills', async 
   expect(within(table).getByText('Thawing (50%)')).toBeInTheDocument();
 });
 
-it('treats a failed load as thawing and retries the element', async () => {
+it('treats a failed load on a hot video as reconnecting and retries the element', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const table = await browseCourse();
   fireEvent.click(within(table).getByRole('button', { name: 'Open lesson 1.mp4' }));
   const first = await screen.findByTestId('fridge-video');
   fireEvent.error(first);
-  expect(await screen.findByText(/Thawing from your freezer: Hot/)).toBeInTheDocument();
+  expect(await screen.findByText(/Reconnecting/)).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   const second = await screen.findByTestId('fridge-video');
   expect(second).not.toBe(first);
@@ -537,4 +540,171 @@ it('renders hostile app, endpoint, and library labels in metrics strictly as tex
   expect(within(table).getByText(hostileScript)).toBeInTheDocument();
   expect(document.body.querySelector('img[src="x"]')).toBeNull();
   expect(document.body.querySelector('script')).toBeNull();
+});
+
+it('renders hostile vod.json as text, warms cold posters without rendering img, and never warms video on browse', async () => {
+  const OriginalIO = window.IntersectionObserver;
+  window.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; }
+    observe(target) { this.cb([{ isIntersecting: true, target }]); }
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    const vodLib = {
+      library_id: 'LV1',
+      label: 'coachella-2023-omg-tba',
+      kind: 'media',
+      entry: 'set.mp4',
+      member_count: 3,
+      bytes: 1800 * 1024 ** 2,
+      published_at: '2026-12-20T00:00:00Z',
+    };
+    const vodMembers = [
+      { path: 'set.mp4', size: 1800 * 1024 ** 2, content_type: 'video/mp4', state: 'cold', bytes_ready: 0, pinned: false },
+      { path: 'poster.jpg', size: 68000, content_type: 'image/jpeg', state: 'cold', bytes_ready: 0, pinned: false },
+      { path: 'vod.json', size: 400, content_type: 'application/json', state: 'hot', bytes_ready: 400, pinned: false },
+    ];
+    const warmPaths = [];
+    serve({
+      '/fridge/library': () => ({ items: [vodLib] }),
+      '/fridge/library/LV1/members': () => ({ members: vodMembers, next: null }),
+      '/fridge/library/LV1/sidecar?path=vod.json': () => ({
+        path: 'vod.json',
+        text: JSON.stringify({
+          version: 1,
+          title: HOSTILE,
+          subtitle: 'Skrillex x Four Tet x Fred again..',
+          duration_s: 5432,
+          poster: 'poster.jpg',
+          chapters: [
+            { time: 0, title: 'Rumble (Intro)' },
+            { time: 210, title: 'Baby Again..' },
+          ],
+        }),
+      }),
+      '/fridge/library/LV1/warm': (options) => {
+        warmPaths.push(...options.body.paths);
+        return { items: options.body.paths.map((path) => ({ path, state: 'queued' })) };
+      },
+      '/fridge/library/LV1/ticket': () => ({ base_url: API_BASE, expires_at: '2099-01-01T00:00:00Z' }),
+    });
+
+    open();
+    const browseBtn = await screen.findByRole('button', { name: `Browse ${HOSTILE}` });
+    fireEvent.click(browseBtn);
+    expect(await screen.findByRole('heading', { name: HOSTILE })).toBeInTheDocument();
+    expect(document.body.querySelector('img[src="x"]')).toBeNull();
+    expect(document.body.querySelector('img[src*="poster.jpg"]')).toBeNull();
+    expect(warmPaths).toContain('poster.jpg');
+    expect(warmPaths).not.toContain('set.mp4');
+    expect(screen.getByRole('button', { name: /Thaw to download/ })).toBeInTheDocument();
+  } finally {
+    window.IntersectionObserver = OriginalIO;
+  }
+});
+
+it('handles chapters, unreachable chapter seek, download link, copy moment, shortcuts, and shared hiding', async () => {
+  const OriginalIO = window.IntersectionObserver;
+  window.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; }
+    observe(target) { this.cb([{ isIntersecting: true, target }]); }
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+
+    const vodLib = {
+      library_id: 'LV2',
+      label: 'coachella-hot',
+      kind: 'media',
+      entry: 'set.mp4',
+      member_count: 2,
+      bytes: 1800 * 1024 ** 2,
+      published_at: '2026-12-20T00:00:00Z',
+      shared: true,
+      owner_name: 'Alice',
+    };
+    let vodMembers = [
+      { path: 'set.mp4', size: 1000, content_type: 'video/mp4', state: 'filling', bytes_ready: 200, pinned: false },
+      { path: 'vod.json', size: 300, content_type: 'application/json', state: 'hot', bytes_ready: 300, pinned: false },
+    ];
+    serve({
+      '/fridge/library': () => ({ items: [vodLib] }),
+      '/fridge/library/LV2/members': () => ({ members: vodMembers, next: null }),
+      '/fridge/library/LV2/sidecar?path=vod.json': () => ({
+        path: 'vod.json',
+        text: JSON.stringify({
+          version: 1,
+          title: 'OMG TBA',
+          duration_s: 1000,
+          chapters: [
+            { time: 0, title: 'Intro' },
+            { time: 100, title: 'Early Track' },
+            { time: 800, title: 'Late Track' },
+          ],
+        }),
+      }),
+      '/fridge/library/LV2/ticket': () => ({ base_url: API_BASE, expires_at: '2099-01-01T00:00:00Z' }),
+    });
+
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse OMG TBA' }));
+    expect(await screen.findByRole('heading', { name: 'OMG TBA' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Keep in hot cache/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Share/ })).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    const video = await screen.findByTestId('fridge-video');
+    Object.defineProperty(video, 'duration', { value: 1000, configurable: true });
+    fireEvent.loadedMetadata(video);
+
+    fireEvent.click(screen.getByRole('button', { name: /Early Track/ }));
+    expect(video.currentTime).toBe(100);
+
+    fireEvent.click(screen.getByRole('button', { name: /Late Track/ }));
+    expect(await screen.findByText(/Thawing up to 13:20/)).toBeInTheDocument();
+
+    const pauseSpy = vi.spyOn(video, 'pause').mockImplementation(() => {});
+    const playSpy = vi.spyOn(video, 'play').mockResolvedValue(undefined);
+    const theater = screen.getByRole('heading', { name: 'OMG TBA' }).closest('section');
+    fireEvent.keyDown(theater, { key: 'j' });
+    expect(video.currentTime).toBe(90);
+
+    const copyBtn = screen.getByRole('button', { name: 'Copy moment' });
+    fireEvent.keyDown(copyBtn, { key: ' ' });
+    expect(pauseSpy).not.toHaveBeenCalled();
+    expect(playSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const copiedText = writeText.mock.calls[0][0];
+    expect(copiedText).toContain('/fridge?library=LV2');
+    expect(copiedText).not.toContain('/fridge/c/');
+
+    expect(screen.getByRole('button', { name: /Download ready after thawing/ })).toBeDisabled();
+    vodMembers = vodMembers.map((m) => (m.path === 'set.mp4' ? { ...m, state: 'hot', bytes_ready: 1000 } : m));
+    fireEvent.click(screen.getByRole('button', { name: 'Close OMG TBA' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse OMG TBA' }));
+    const dlLink = await screen.findByRole('link', { name: /Download 1000 B/ });
+    expect(dlLink).toHaveAttribute('href', `${API_BASE}set.mp4?download=1`);
+  } finally {
+    window.IntersectionObserver = OriginalIO;
+  }
+});
+
+it('restores a deep link in idle state without auto-thawing or autoplaying', async () => {
+  const warmSpy = vi.fn();
+  serve({ '/fridge/library/L1/warm': warmSpy });
+  render(
+    <MemoryRouter initialEntries={['/fridge?library=L1&file=lesson%202.mp4&t=120']}>
+      <FridgeLibrary />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('heading', { name: HOSTILE })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument();
+  expect(screen.queryByTestId('fridge-video')).toBeNull();
+  expect(warmSpy).not.toHaveBeenCalled();
 });

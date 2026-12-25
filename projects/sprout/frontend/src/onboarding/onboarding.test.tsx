@@ -173,6 +173,7 @@ describe("onboarding flow", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } });
     vi.stubGlobal("AudioContext", class {
       sampleRate = 48_000;
+      state = "running";
       resume = async () => {};
       close = async () => {};
       createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData() {} });
