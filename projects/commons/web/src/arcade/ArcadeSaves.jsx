@@ -16,6 +16,7 @@ import {webBundleHash} from './playerOrigin.js';
 import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
 import {ago} from './RunHistory';
+import SaveCarryOver from './SaveCarryOver.jsx';
 import {useArcadeSession} from './useArcadeSession.js';
 import './arcade.css';
 import './arcade-profile.css';
@@ -77,7 +78,7 @@ async function sendGame(request, name, game, onProgress) {
   }
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', game));
   const sha256 = [...digest].map(byte => byte.toString(16).padStart(2, '0')).join('');
-  await request('/games', {method: 'POST', json: {upload_id: upload, name, sha256}});
+  return (await request('/games', {method: 'POST', json: {upload_id: upload, name, sha256}})).json();
 }
 
 function useAction() {
@@ -121,7 +122,7 @@ function SaveRow({game, save, request, onChange}) {
   </li>;
 }
 
-function History({game, canPlay, request, reload}) {
+function History({game, games, canPlay, request, reload}) {
   const [saves, setSaves] = useState(null);
   const [more, setMore] = useState(false);
   const [notice, setNotice] = useState('');
@@ -161,6 +162,7 @@ function History({game, canPlay, request, reload}) {
       <FieldLabel>Upload a .sav file</FieldLabel>
       <Input type="file" disabled={busy} onChange={upload} />
     </Field>
+    <SaveCarryOver {...{game, games, request}} onCopied={changed} />
     <p role="status" aria-live="polite">{notice}</p>
     {game.uploaded && <RemoveGame {...{game, request, reload}} />}
   </div>;
@@ -180,16 +182,18 @@ function RemoveGame({game, request, reload}) {
   </div>;
 }
 
-function AddGame({count, canPlay, request, reload}) {
+function AddGame({count, canPlay, games, request, reload}) {
   const [files, setFiles] = useState({});
   const [round, setRound] = useState(0);
   const [progress, setProgress] = useState(null);
   const [notice, setNotice] = useState('');
+  const [addedId, setAddedId] = useState(null);
   const {busy, error, run} = useAction();
-  const choose = key => event => {setNotice(''); setFiles({...files, [key]: event.target.files[0]});};
+  const choose = key => event => {setNotice(''); setAddedId(null); setFiles({...files, [key]: event.target.files[0]});};
   const add = event => {
     event.preventDefault();
     setNotice('');
+    setAddedId(null);
     run(async () => {
       try {
         const extension = files.game.name.match(/\.(gba|gbc|gb|nds)$/i)?.[0].toLowerCase();
@@ -200,14 +204,16 @@ function AddGame({count, canPlay, request, reload}) {
         if (files.patch) ({game, checked} = applyPatch(game, new Uint8Array(await files.patch.arrayBuffer())));
         const name = stem((files.patch || files.game).name);
         setProgress(0);
-        await sendGame(request, name + extension, game, setProgress);
+        const created = await sendGame(request, name + extension, game, setProgress);
         await reload();
+        setAddedId(created?.id ?? null);
         setNotice(`${name} is ready to ${canPlay ? 'play here or ' : ''}download in Manic EMU.${checked ? '' : ' An .ips patch cannot be checked, so make sure the game starts.'}`);
         setFiles({});
         setRound(round + 1);
       } finally {setProgress(null);}
     });
   };
+  const addedGame = addedId ? games.find(item => item.id === addedId) : null;
   return <section aria-labelledby="saves-add">
     <h2 id="saves-add">Add a game</h2>
     <p>Choose a game you dumped from your own cartridge. If it needs a patch, add that too and it is applied on this device. Only you can download it.</p>
@@ -225,11 +231,13 @@ function AddGame({count, canPlay, request, reload}) {
     </form>}
     {progress !== null && <label className="saves-progress">Uploading. Keep this page open.<progress max={1} value={progress} /></label>}
     <p role="status" aria-live="polite">{notice}</p>
+    {addedGame && !addedGame.saved_at && <SaveCarryOver key={addedGame.id} game={addedGame} games={games} request={request} defaultOpen
+      onDismiss={() => setAddedId(null)} onCopied={async message => {setAddedId(null); setNotice(message); await reload();}} />}
     {error && <p role="alert">{error}</p>}
   </section>;
 }
 
-function Game({game, play, request, reload}) {
+function Game({game, games, play, request, reload}) {
   const [open, setOpen] = useState(false);
   const {busy, error, run} = useAction();
   return <li className="saves-game">
@@ -244,7 +252,8 @@ function Game({game, play, request, reload}) {
       <Button size="sm" variant="outline" aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} saves for ${game.name}`} onClick={() => setOpen(!open)}>{open ? 'Hide saves' : 'Show saves'}</Button>
     </span>
     {error && <p role="alert">{error}</p>}
-    {open && <History {...{game, request, reload}} canPlay={Boolean(play && game.available)} />}
+    {!open && !game.saved_at && <SaveCarryOver {...{game, games, request}} onCopied={reload} />}
+    {open && <History {...{game, games, request, reload}} canPlay={Boolean(play && game.available)} />}
   </li>;
 }
 
@@ -313,12 +322,12 @@ function Saves({vault, play, request, reload}) {
     <section aria-labelledby="saves-games">
       <h2 id="saves-games">Your saves</h2>
       {!vault.fridge && <p role="alert">Cozy Fridge is not answering, so new games may be missing. Your saves are still here.</p>}
-      {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, play, request, reload}} />)}</ul>
+      {vault.games.length > 0 ? <ul className="saves-games">{vault.games.map(game => <Game key={game.id} {...{game, play, request, reload}} games={vault.games} />)}</ul>
         : <div className="saves-empty">
           <p>No games yet. Add one below, then connect your phone. Games in a Cozy Fridge library named roms show up here too.</p>
         </div>}
     </section>
-    <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={Boolean(play)} {...{request, reload}} />
+    <AddGame count={vault.games.filter(game => game.uploaded).length} canPlay={Boolean(play)} games={vault.games} {...{request, reload}} />
     <Devices devices={vault.devices} {...{request, reload}} />
   </>;
 }
