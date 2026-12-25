@@ -68,11 +68,16 @@ Every bot plays strictly from its own imperfect-information set (own hand + publ
 
 ---
 
-## 3. Wave 3 Upgrades: PPO v2, ApexV2, 3P/5P Sweep & Exact CFR+ Nash Equilibria
+## 3. Wave 3 & 3.5 Upgrades: PPO v2, ApexV2, AlphaZero Distillation, 3P/5P Sweep & Exact CFR+ Equilibria
 
 ### Elite 8-Bot Showdown (60 Duplicate Pairs = 840 Games/Bot, Zero Hidden-Info Leakage)
 - **No Mercy 2P:** `apex_rl_v1` (**53.3% / 1520.3 Elo**) and **`ppo_v2` (53.2% / 1519.6 Elo — pure 0.05ms neural net, ZERO tree search!)** tied for #1 (448 vs 447 wins), followed by `apex_v2_rl_v2` (51.4%), `apex_v1` (51.1%), `alphadeal_48` & `apex_v2_48` (50.5%), `grandmaster` (45.6%), and `ppo_v1` (44.4%). Training `ppo_v2` (`hidden=192`) directly against `GrandmasterBot` + `TurnBeamBot` in PFSP delivered a **+53.8 Elo jump** over `ppo_v1` and **+46.5 Elo** over `grandmaster` with zero search!
 - **Classic 2P:** Evolved **`apex_v2_48` (#1: 52.5% / 1515.2 Elo)** and **`apex_v2_rl_v2` (#2: 51.3% / 1508.0 Elo)** swept the top two spots ahead of `apex_rl_v1` (51.0%), `apex_v1` (50.6%), `grandmaster` & `alphadeal_48` (50.5%), `ppo_v2` (48.9%, +25.4 Elo over `ppo_v1`), and `ppo_v1` (44.8%).
+
+### Wave 3.5 AlphaZero Teacher Distillation (`train-distill`, 40 Duplicate Pairs = 1,680 Games/Format)
+Pure-Rust 3-stage pipeline (`ApexBot(24)` + `GrandmasterBot` 800-game teacher generation -> 20-epoch AdamW label-smoothed policy distillation + value MSE -> 140-iter warm-started PPO+PFSP RL) trained end-to-end in **44.9s** on CPU:
+- **Classic 2P (`results/az_distill_eval_classic_2p.json`):** Distilled-then-RL **`apex_az_48`** finished **#1 overall at 1527.6 Elo (54.6% WR)** ahead of `apex_48` (1526.3), `apex_rl_48` (1518.8), and `grandmaster` (1503.8). Stage 2 imitation hit **70.4% val top-1** teacher agreement (45,356 samples, `az_distilled` 1434.5 Elo), and Stage 3 PPO lifted the standalone zero-search policy **+58.1 Elo** to `az_distill_ppo` (1492.6 Elo, 48.8% WR).
+- **No Mercy 2P (`results/az_distill_eval_no_mercy_2p.json`):** Stage 2 imitation reached **65.4% val top-1** (46,298 samples, `az_distilled` 1439.5 Elo), and Stage 3 PPO delivered a **+70.6 Elo lift** in **44.9s** to **`az_distill_ppo` (1510.1 Elo, 51.7% WR)** — beating `grandmaster` **63.8%** (51–29), `apex_48` **57.5%** (46–34), and `ppo_pfsp` **51.3%** (41–39) with zero search. Fusing that policy into **`apex_az_48`** reached **1530.1 Elo (#2, 55.0% WR)**, splitting 40–40 head-to-head with `apex_rl_48` (1537.7 Elo).
 
 ### Full 2P–5P Scaling (`apex_48` #1 in All 3P & 5P Formats, 840 Games/Format)
 | Format | #1 Champion | Win Rate | BT-Elo | Seat-0 WR (vs Fair) | Key Shift |
@@ -99,6 +104,7 @@ cargo test --release && cargo build --release
 ./target/release/md-arena verify                # 2,000-game conservation fuzzer
 ./target/release/md-arena serve 8787            # Open http://127.0.0.1:8787 — playable 2P–4P Classic & No Mercy + "Ask Apex Coach"
 ./target/release/md-arena cfr-study results/cfr_equilibria.json
+./target/release/md-arena train-distill classic 2 800 20 140 192 4 checkpoints az_distill_classic_2p
 
 # Run the Elite V2 Showdown (Classic or No Mercy 2P):
 ./target/release/md-arena matrix no_mercy 2 60 4 results/check.json --no-base \
