@@ -5,6 +5,7 @@ pub mod apex;
 pub mod arena;
 pub mod bots;
 pub mod cards;
+pub mod distill;
 pub mod engine;
 pub mod features;
 pub mod ffi;

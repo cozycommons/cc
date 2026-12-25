@@ -18,9 +18,9 @@ use std::time::Instant;
 
 const IN_DIM: usize = OBS_DIM + ACT_DIM;
 const LETHAL_FEATURE: usize = 36;
-const MAX_GAME_STEPS: u32 = 4000;
+pub(crate) const MAX_GAME_STEPS: u32 = 4000;
 /// Gradients are summed over fixed-size shards so float rounding does not depend on thread count.
-const GRAD_SHARD: usize = 64;
+pub(crate) const GRAD_SHARD: usize = 64;
 const VALIDATION_STREAM: u64 = 0x5641_4C49;
 const HELDOUT_STREAM: u64 = 0x4845_4C44;
 
@@ -30,7 +30,7 @@ const _: () = assert!(OBS_DIM <= 256 && ACT_DIM <= 256, "sparse indices are u8")
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
+pub(crate) fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
     Rng::from_seed(
         seed ^ stream.wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ index.wrapping_mul(0xD1B5_4A32_D192_ED03).rotate_left(23),
@@ -39,7 +39,7 @@ fn mix_seed(seed: u64, stream: u64, index: u64) -> u64 {
 }
 
 /// Runs `f(0..n)` over a shared work queue and returns results in index order.
-fn parallel_map<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn parallel_map<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let threads = threads.clamp(1, n.max(1));
     if threads == 1 {
         return (0..n).map(f).collect();
@@ -66,13 +66,13 @@ fn parallel_map<T: Send>(n: usize, threads: usize, f: impl Fn(usize) -> T + Sync
     out.into_iter().map(|(_, t)| t).collect()
 }
 
-fn cosine(start: f64, end: f64, progress: f64) -> f64 {
+pub(crate) fn cosine(start: f64, end: f64, progress: f64) -> f64 {
     let p = progress.clamp(0.0, 1.0);
     end + 0.5 * (start - end) * (1.0 + (std::f64::consts::PI * p).cos())
 }
 
 #[inline]
-fn axpy(out: &mut [f32], k: f32, x: &[f32]) {
+pub(crate) fn axpy(out: &mut [f32], k: f32, x: &[f32]) {
     for (o, &v) in out.iter_mut().zip(x) {
         *o += k * v;
     }
@@ -97,7 +97,7 @@ fn relu_dot(w: &[f32], z: &[f32]) -> f32 {
     acc.iter().sum::<f32>() + tail
 }
 
-fn invalid(msg: impl Into<String>) -> io::Error {
+pub(crate) fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
@@ -113,11 +113,11 @@ fn atomic_write(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io:
     std::fs::rename(&tmp, path)
 }
 
-fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write(path, |tmp| std::fs::write(tmp, bytes))
 }
 
-fn json_num(x: f64) -> String {
+pub(crate) fn json_num(x: f64) -> String {
     if x.is_finite() {
         format!("{x}")
     } else {
@@ -125,11 +125,11 @@ fn json_num(x: f64) -> String {
     }
 }
 
-fn json_round(x: f64) -> String {
+pub(crate) fn json_round(x: f64) -> String {
     json_num((x * 1e5).round() / 1e5)
 }
 
-fn json_str(s: &str) -> String {
+pub(crate) fn json_str(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -143,7 +143,7 @@ fn json_str(s: &str) -> String {
     out
 }
 
-fn json_scores(scores: &[(String, f64)]) -> String {
+pub(crate) fn json_scores(scores: &[(String, f64)]) -> String {
     let rows: Vec<String> = scores
         .iter()
         .map(|(n, s)| format!("{}: {}", json_str(n), json_round(*s)))
@@ -151,14 +151,14 @@ fn json_scores(scores: &[(String, f64)]) -> String {
     format!("{{{}}}", rows.join(", "))
 }
 
-fn json_rows(rows: &[String]) -> String {
+pub(crate) fn json_rows(rows: &[String]) -> String {
     if rows.is_empty() {
         return "[]".into();
     }
     format!("[\n    {}\n  ]", rows.join(",\n    "))
 }
 
-fn mean_score(scores: &[(String, f64)]) -> f64 {
+pub(crate) fn mean_score(scores: &[(String, f64)]) -> f64 {
     scores.iter().map(|(_, s)| s).sum::<f64>() / scores.len().max(1) as f64
 }
 
@@ -296,7 +296,7 @@ pub fn clip_grad_norm(grad: &mut [f32], max_norm: f64) -> f64 {
 /// CSR-style store of observation and action rows. Both are mostly zeros, so this cuts rollout
 /// memory and the first-layer cost of the forward and backward passes.
 #[derive(Clone, Debug)]
-struct SparseStore {
+pub(crate) struct SparseStore {
     idx: Vec<u8>,
     val: Vec<f32>,
     ends: Vec<u32>,
@@ -312,18 +312,18 @@ impl Default for SparseStore {
     }
 }
 
-enum Encoded {
+pub(crate) enum Encoded {
     Lethal(usize),
     /// Row index of the observation; action `i` is stored at row `obs_row + 1 + i`.
     Rows(usize),
 }
 
 impl SparseStore {
-    fn rows(&self) -> usize {
+    pub(crate) fn rows(&self) -> usize {
         self.ends.len() - 1
     }
 
-    fn push_dense(&mut self, dense: &[f32]) {
+    pub(crate) fn push_dense(&mut self, dense: &[f32]) {
         for (i, &v) in dense.iter().enumerate() {
             if v != 0.0 {
                 self.idx.push(i as u8);
@@ -341,7 +341,7 @@ impl SparseStore {
     }
 
     #[inline]
-    fn row(&self, r: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
+    pub(crate) fn row(&self, r: usize) -> impl Iterator<Item = (usize, f32)> + '_ {
         let span = self.ends[r] as usize..self.ends[r + 1] as usize;
         self.idx[span.clone()]
             .iter()
@@ -350,7 +350,7 @@ impl SparseStore {
     }
 
     /// Stores a decision, or reports the forced winning play that `MlpPolicyBot` always takes.
-    fn encode(&mut self, state: &GameState, player: usize, legal: &[Action]) -> Encoded {
+    pub(crate) fn encode(&mut self, state: &GameState, player: usize, legal: &[Action]) -> Encoded {
         let obs_row = self.rows();
         let mut obs = [0.0f32; OBS_DIM];
         encode_obs(state, player, &mut obs);
@@ -373,37 +373,37 @@ impl SparseStore {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Layout {
-    h: usize,
-    hc: usize,
+pub(crate) struct Layout {
+    pub(crate) h: usize,
+    pub(crate) hc: usize,
 }
 
 impl Layout {
-    fn a_b1(self) -> usize {
+    pub(crate) fn a_b1(self) -> usize {
         IN_DIM * self.h
     }
-    fn a_w2(self) -> usize {
+    pub(crate) fn a_w2(self) -> usize {
         self.a_b1() + self.h
     }
-    fn a_b2(self) -> usize {
+    pub(crate) fn a_b2(self) -> usize {
         self.a_w2() + self.h
     }
-    fn c_w1(self) -> usize {
+    pub(crate) fn c_w1(self) -> usize {
         self.a_b2() + 1
     }
-    fn c_b1(self) -> usize {
+    pub(crate) fn c_b1(self) -> usize {
         self.c_w1() + OBS_DIM * self.hc
     }
-    fn c_w2(self) -> usize {
+    pub(crate) fn c_w2(self) -> usize {
         self.c_b1() + self.hc
     }
-    fn c_b2(self) -> usize {
+    pub(crate) fn c_b2(self) -> usize {
         self.c_w2() + self.hc
     }
-    fn len(self) -> usize {
+    pub(crate) fn len(self) -> usize {
         self.c_b2() + 1
     }
-    fn decayed(self) -> [Range<usize>; 4] {
+    pub(crate) fn decayed(self) -> [Range<usize>; 4] {
         [
             0..self.a_b1(),
             self.a_w2()..self.a_b2(),
@@ -419,19 +419,19 @@ impl Layout {
 /// `MlpPolicyBot::w1`, so each nonzero input is one contiguous vector add.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PolicyValueMlp {
-    layout: Layout,
-    params: Vec<f32>,
+    pub(crate) layout: Layout,
+    pub(crate) params: Vec<f32>,
 }
 
 #[derive(Default)]
-struct Scratch {
-    h_obs: Vec<f32>,
-    z: Vec<f32>,
-    logits: Vec<f32>,
-    log_probs: Vec<f32>,
-    delta: Vec<f32>,
-    obs_delta: Vec<f32>,
-    z_critic: Vec<f32>,
+pub(crate) struct Scratch {
+    pub(crate) h_obs: Vec<f32>,
+    pub(crate) z: Vec<f32>,
+    pub(crate) logits: Vec<f32>,
+    pub(crate) log_probs: Vec<f32>,
+    pub(crate) delta: Vec<f32>,
+    pub(crate) obs_delta: Vec<f32>,
+    pub(crate) z_critic: Vec<f32>,
 }
 
 impl PolicyValueMlp {
@@ -515,7 +515,7 @@ impl PolicyValueMlp {
     }
 
     /// Fills `s.z` (pre-activations) and `s.logits` for `n` actions after `obs_row`.
-    fn forward_actor(&self, store: &SparseStore, obs_row: usize, n: usize, s: &mut Scratch) {
+    pub(crate) fn forward_actor(&self, store: &SparseStore, obs_row: usize, n: usize, s: &mut Scratch) {
         let l = self.layout;
         let p = &self.params;
         s.h_obs.clear();
@@ -537,7 +537,7 @@ impl PolicyValueMlp {
         }
     }
 
-    fn forward_critic(&self, store: &SparseStore, obs_row: usize, s: &mut Scratch) -> f32 {
+    pub(crate) fn forward_critic(&self, store: &SparseStore, obs_row: usize, s: &mut Scratch) -> f32 {
         let l = self.layout;
         let p = &self.params;
         s.z_critic.clear();
@@ -601,7 +601,7 @@ impl Bot for SampledPolicy {
     }
 }
 
-fn argmax(xs: &[f32]) -> usize {
+pub(crate) fn argmax(xs: &[f32]) -> usize {
     let mut best = 0;
     for (i, &x) in xs.iter().enumerate() {
         if x > xs[best] {
@@ -611,7 +611,7 @@ fn argmax(xs: &[f32]) -> usize {
     best
 }
 
-fn log_softmax(logits: &[f32], out: &mut Vec<f32>) {
+pub(crate) fn log_softmax(logits: &[f32], out: &mut Vec<f32>) {
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let log_z = max + logits.iter().map(|&l| (l - max).exp()).sum::<f32>().ln();
     out.clear();
@@ -1287,9 +1287,13 @@ impl PpoState {
             Some(p) => PolicyValueMlp::load_mdn1(p, cfg.critic_hidden, &mut rng)?,
             None => PolicyValueMlp::new_random(cfg.hidden, cfg.critic_hidden, &mut rng),
         };
+        let mut league = League::new(cfg.pfsp_power, cfg.max_snapshots);
+        if cfg.init_actor.is_some() {
+            add_net_snapshot(&mut league, "init_actor".into(), &net);
+        }
         Ok(Self {
             opt: AdamW::new(net.params.len(), cfg.weight_decay as f32),
-            league: League::new(cfg.pfsp_power, cfg.max_snapshots),
+            league,
             iteration: 0,
             best: net.clone(),
             best_score: f64::NEG_INFINITY,
