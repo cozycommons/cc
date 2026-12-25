@@ -1,13 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Bookmark, Play, Share2 } from 'lucide-react';
+import { Bookmark, Play, Share2, Volume2, VolumeX } from 'lucide-react';
 import { formatBytes, formatTime } from '../fridgeContent.js';
 import { formatRuntime, presentLibrary } from './present.js';
 import { useVodMeta } from './useVodMeta.js';
 import { useCapturedPoster } from './vodPosters.js';
 import { libraryResumeSummary } from './vodResume.js';
 import { chapterCount, stateBadge, videosOf } from './vodSearch.js';
+import LivePreviewVideo from './LivePreviewVideo.jsx';
 import WideArt from './WideArt.jsx';
 
 const KINDS = { media: 'Media', site: 'Site', game: 'Game' };
@@ -26,8 +27,12 @@ const VodCard = React.memo(function VodCard({
   onShare,
   onMeta,
   buttonRef,
+  livePreviewEnabled = false,
 }) {
   const cardRef = useRef(null);
+  const [hovering, setHovering] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(true);
   const needsMeta = !knownMeta || Boolean(knownMeta.loading);
   const ownMeta = useVodMeta(item.library_id, needsMeta, ticket, cardRef);
   const meta = !needsMeta ? knownMeta : (ownMeta.loading && knownMeta ? knownMeta : ownMeta);
@@ -36,7 +41,11 @@ const VodCard = React.memo(function VodCard({
   const { title } = view;
   const resume = libraryResumeSummary(item.library_id);
   const badge = stateBadge(item, meta.members, cacheItems);
-  const videoCount = videosOf(meta.members).length;
+  const videos = videosOf(meta.members);
+  const videoCount = videos.length;
+  const primaryVideo = videos.find((m) => m.path === item.entry) || videos[0] || null;
+  const canPreview = Boolean(livePreviewEnabled && primaryVideo?.state === 'hot' && !isSelected);
+  const showPreview = Boolean(hovering && canPreview && previewReady);
   const captured = useCapturedPoster(item.library_id);
   const wide = view.wide || (view.portrait ? '' : captured);
 
@@ -58,13 +67,37 @@ const VodCard = React.memo(function VodCard({
   const progressPct = resume && resume.d > 0 ? Math.min(100, Math.round((resume.t / resume.d) * 100)) : 0;
 
   return (
-    <li ref={cardRef} className="fridge-card fridge-tile" data-active={isSelected ? 'true' : undefined}>
+    <li
+      ref={cardRef}
+      className="fridge-card fridge-tile"
+      data-active={isSelected ? 'true' : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') setHovering(true);
+      }}
+      onPointerLeave={() => {
+        setHovering(false);
+        setPreviewReady(false);
+        setPreviewMuted(true);
+      }}
+    >
       <div className="fridge-card__poster">
         {!wide && !view.portrait && (meta.loading || view.pending) ? (
           <Skeleton className="h-full w-full rounded-none" />
         ) : (
           <WideArt wide={wide} portrait={view.portrait} seed={item.library_id} title={title} onError={artwork.refresh} />
         )}
+        <LivePreviewVideo
+          active={hovering && canPreview}
+          isHot={primaryVideo?.state === 'hot'}
+          libraryId={item.library_id}
+          memberPath={primaryVideo?.path}
+          ticket={ticket}
+          startTime={resume?.t > 0 ? resume.t : 0}
+          dwellMs={500}
+          muted={previewMuted}
+          onReady={setPreviewReady}
+        />
+        {showPreview && <span className="fridge-preview__pill fridge-card__preview-pill">Preview</span>}
         <span className="fridge-tile__play" aria-hidden="true"><Play fill="currentColor" /></span>
         {progressPct > 0 && (
           <span className="fridge-progress" aria-hidden="true">
@@ -72,6 +105,18 @@ const VodCard = React.memo(function VodCard({
           </span>
         )}
       </div>
+      {showPreview && (
+        <button
+          type="button"
+          className="fridge-preview__mute fridge-card__mute"
+          aria-pressed={!previewMuted}
+          aria-label={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+          title={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+          onClick={() => setPreviewMuted((muted) => !muted)}
+        >
+          {previewMuted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+        </button>
+      )}
       <div className="fridge-card__row">
         <button
           ref={buttonRef}

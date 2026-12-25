@@ -1,5 +1,5 @@
 import { compareNatural } from '../fridgeContent.js';
-import { MAX_SUBTITLES, cleanText, isSafeMemberPath } from './vodManifest.js';
+import { MAX_SUBTITLES, cleanText, isSafeMemberPath, stripTags } from './vodManifest.js';
 
 const MAX_CUES = 10_000;
 const MAX_CUE_TEXT_LEN = 1000;
@@ -143,7 +143,7 @@ function decodeEntities(value) {
 }
 
 function cleanCueLine(line) {
-  const stripped = decodeEntities(line.replace(/<[^>]*>/g, ''));
+  const stripped = decodeEntities(stripTags(line));
   return cleanText(stripped, MAX_CUE_TEXT_LEN);
 }
 

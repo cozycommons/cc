@@ -19,6 +19,16 @@ function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+export function stripTags(value) {
+  let out = String(value);
+  let prev;
+  do {
+    prev = out;
+    out = out.replace(/<[^>]*>/g, '');
+  } while (out !== prev);
+  return out.replace(/[<>]/g, '');
+}
+
 export function cleanText(value, maxLen = MAX_TEXT_LEN) {
   if (typeof value !== 'string') return null;
   const cleaned = value.replace(STRIP_CHARS_RE, '').trim();
@@ -213,7 +223,7 @@ export function parseVttChapters(text, maxDuration = null) {
       const candidate = lines[j].trim();
       if (!candidate) { i = j; break; }
       if (!cueTitle) {
-        const stripped = candidate.replace(/<[^>]*>/g, '');
+        const stripped = stripTags(candidate);
         cueTitle = cleanText(stripped, MAX_TEXT_LEN);
       }
       if (j === lines.length - 1) i = j;

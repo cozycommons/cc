@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Info, Play, Plus, Volume2, VolumeX, X } from 'lucide-react';
 import { formatTime } from '../fridgeContent.js';
 import { formatRuntime } from './present.js';
 import { useCapturedPoster } from './vodPosters.js';
-import { chapterCount, stateBadge } from './vodSearch.js';
+import { chapterCount, stateBadge, videosOf } from './vodSearch.js';
 import { watchlistKeyForLibrary, watchlistKeyForTitle } from './vodWatchlist.js';
+import LivePreviewVideo from './LivePreviewVideo.jsx';
 import WideArt from './WideArt.jsx';
 
 const AUTO_ADVANCE_MS = 9000;
@@ -21,6 +22,9 @@ export default function HeroSpotlight({
   onDetailsSlide,
   onToggleWatchlist,
   onDismissResume,
+  livePreviewEnabled = false,
+  ticket = null,
+  previewPaused = false,
   // Legacy single-slide props for backward compatibility
   item,
   path,
@@ -41,15 +45,28 @@ export default function HeroSpotlight({
   const [index, setIndex] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const [previewMuted, setPreviewMuted] = useState(true);
+  const [previewReady, setPreviewReady] = useState(false);
 
   const count = slideList.length;
   const safeIndex = count > 0 ? Math.min(index, count - 1) : 0;
   const activeSlide = slideList[safeIndex] || null;
-  const paused = hovered || focused;
+  const paused = hovered || focused || (previewReady && !previewMuted);
+
+  const activeKind = activeSlide ? (activeSlide.kind || activeSlide.type) : null;
+  const activeLibId = activeSlide && activeKind !== 'title' ? activeSlide.item?.library_id : null;
+  const activePath = activeSlide && activeKind !== 'title' ? activeSlide.path : null;
+  const activeSlideKey = activeSlide
+    ? (activeSlide.key || activeSlide.id || activeSlide.title?.slug || `${activeKind}-${activeLibId || ''}-${activePath || ''}`)
+    : '';
 
   useEffect(() => {
     if (count > 0 && index >= count) setIndex(0);
   }, [count, index]);
+
+  useEffect(() => {
+    setPreviewReady(false);
+  }, [activeSlideKey, safeIndex]);
 
   useEffect(() => {
     if (count <= 1 || paused) return undefined;
@@ -63,9 +80,6 @@ export default function HeroSpotlight({
     return () => window.clearInterval(id);
   }, [count, paused]);
 
-  const activeKind = activeSlide ? (activeSlide.kind || activeSlide.type) : null;
-  const activeLibId = activeSlide && activeKind !== 'title' ? activeSlide.item?.library_id : null;
-  const activePath = activeSlide && activeKind !== 'title' ? activeSlide.path : null;
   const captured = useCapturedPoster(activeLibId, activePath);
 
   if (!activeSlide) return null;
@@ -85,6 +99,10 @@ export default function HeroSpotlight({
   let wideArtProps;
   let watchKey = '';
   let canPlay = true;
+  let previewIsHot = false;
+  let previewLibId = null;
+  let previewPath = null;
+  let previewStart = 0;
 
   if (isTitleSlide) {
     const titleObj = activeSlide.title;
@@ -111,6 +129,13 @@ export default function HeroSpotlight({
     };
     watchKey = activeSlide.watchlistId || watchlistKeyForTitle(titleObj);
     canPlay = Boolean(titleObj.playable);
+    const playableMember = titleObj.playable?.entry?.member;
+    if (playableMember?.state === 'hot') {
+      previewIsHot = true;
+      previewLibId = titleObj.playable.item.library_id;
+      previewPath = playableMember.path;
+      previewStart = 0;
+    }
   } else {
     const slideItem = activeSlide.item;
     const slidePath = activeSlide.path;
@@ -118,9 +143,14 @@ export default function HeroSpotlight({
     slideResume = activeSlide.resume || null;
     activeView = activeSlide.view ?? describe?.(slideItem, slidePath);
     if (!activeView) return null;
-    const member = slideMeta?.members?.find((candidate) => candidate.path === slidePath);
+    const matchedMember = slideMeta?.members?.find((candidate) => candidate.path === slidePath);
+    const previewMember = matchedMember || videosOf(slideMeta?.members)[0] || null;
     const manifest = slideMeta?.manifest;
-    const badge = stateBadge(slideItem, member ? [member] : slideMeta?.members, cacheItems);
+    const badge = stateBadge(slideItem, matchedMember ? [matchedMember] : slideMeta?.members, cacheItems);
+    previewIsHot = previewMember?.state === 'hot';
+    previewLibId = slideItem.library_id;
+    previewPath = slidePath || previewMember?.path || '';
+    previewStart = slideResume?.t > 0 ? slideResume.t : 0;
     chapters = chapterCount(manifest, slidePath);
     const duration = slideResume?.d
       || manifest?.videos?.find((video) => video.path === slidePath)?.duration_s
@@ -156,6 +186,7 @@ export default function HeroSpotlight({
   }
 
   const inWatchlist = Boolean(watchlistSet && watchKey && watchlistSet.has(watchKey));
+  const showPreviewControls = Boolean(livePreviewEnabled && !previewPaused && previewIsHot && previewReady);
 
   const handlePlay = () => {
     if (onPlaySlide) onPlaySlide(activeSlide);
@@ -185,6 +216,17 @@ export default function HeroSpotlight({
     >
       <div className="fridge-hero__backdrop" aria-hidden="true">
         <WideArt {...wideArtProps} />
+        <LivePreviewVideo
+          active={Boolean(livePreviewEnabled && !previewPaused)}
+          isHot={previewIsHot}
+          libraryId={previewLibId}
+          memberPath={previewPath}
+          ticket={ticket}
+          startTime={previewStart}
+          dwellMs={1000}
+          muted={previewMuted}
+          onReady={setPreviewReady}
+        />
       </div>
       <div className="fridge-hero__body">
         <p className="fridge-hero__eyebrow">{eyebrow}</p>
@@ -249,6 +291,21 @@ export default function HeroSpotlight({
           )}
         </div>
       </div>
+      {showPreviewControls && (
+        <>
+          <span className="fridge-preview__pill fridge-hero__preview-pill">Live preview</span>
+          <button
+            type="button"
+            className="fridge-preview__mute fridge-hero__mute"
+            aria-pressed={!previewMuted}
+            aria-label={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+            title={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+            onClick={() => setPreviewMuted((muted) => !muted)}
+          >
+            {previewMuted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+          </button>
+        </>
+      )}
       {hasMultiple && (
         <>
           <button

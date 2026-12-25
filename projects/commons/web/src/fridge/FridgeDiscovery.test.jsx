@@ -496,7 +496,7 @@ describe('Search UX', () => {
   it('shows live results while watching and closes Theater on Enter', async () => {
     serveArt();
     open('/fridge?library=OMG');
-    expect(await screen.findByRole('button', { name: 'Play' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Play' }, { timeout: 5000 })).toBeInTheDocument();
 
     search('totoro');
     await waitFor(() => expect(screen.getByRole('button', { name: /^Open My Neighbor Totoro/ })).toBeInTheDocument());

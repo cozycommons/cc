@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { ArrowUpRight, Check, CheckCircle2, Play, Plus, RotateCcw, Shuffle, X } from 'lucide-react';
+import { ArrowUpRight, Check, CheckCircle2, Play, Plus, RotateCcw, Shuffle, Volume2, VolumeX, X } from 'lucide-react';
 import { formatTime } from '../fridgeContent.js';
 import { episodeRows, titleMeta } from './catalog.js';
 import EpisodeList from './EpisodeList.jsx';
+import LivePreviewVideo from './LivePreviewVideo.jsx';
 import PosterArt from './PosterArt.jsx';
 import PosterCard from './PosterCard.jsx';
 import { driveUrl } from './screening.js';
@@ -50,7 +51,11 @@ export default function TitleDialog({
   onSelectTitle,
   isSurprise = false,
   onRollSurprise,
+  livePreviewEnabled = false,
+  ticket = null,
 }) {
+  const [previewMuted, setPreviewMuted] = useState(true);
+  const [previewReady, setPreviewReady] = useState(false);
   const isMovie = title.type === 'movie';
   const playRow = useMemo(() => {
     if (isMovie || !title.playable) return null;
@@ -59,6 +64,12 @@ export default function TitleDialog({
 
   const playableLibId = title.playable?.item?.library_id || null;
   const playablePath = title.playable?.entry?.member?.path || null;
+  const previewIsHot = title.playable?.entry?.member?.state === 'hot';
+
+  useEffect(() => {
+    setPreviewReady(false);
+    setPreviewMuted(true);
+  }, [playableLibId, playablePath]);
   const resume = useMemo(() => {
     if (!playableLibId || !playablePath) return null;
     return history?.[playableLibId]?.[playablePath] || getResume(playableLibId, playablePath);
@@ -84,7 +95,23 @@ export default function TitleDialog({
       <DialogBackdrop className="fridge-title__scrim" />
       <DialogContent className="fridge-vod-surface fridge-title">
         <div className="fridge-title__head">
-          <div className="fridge-title__wash" aria-hidden="true">{url && <img src={url} alt="" />}</div>
+          <div className="fridge-title__wash" aria-hidden="true">
+            {url && <img src={url} alt="" />}
+            {previewIsHot && (
+              <LivePreviewVideo
+                active={Boolean(livePreviewEnabled)}
+                isHot
+                libraryId={playableLibId}
+                memberPath={playablePath}
+                ticket={ticket}
+                startTime={hasUnfinishedResume ? resume.t : 0}
+                dwellMs={750}
+                muted={previewMuted}
+                onReady={setPreviewReady}
+                className="fridge-title__preview"
+              />
+            )}
+          </div>
           <div className="fridge-title__poster"><PosterArt title={title} artwork={artwork} /></div>
           <div className="fridge-title__info">
             <DialogTitle>{title.title}</DialogTitle>
@@ -158,6 +185,18 @@ export default function TitleDialog({
               )}
             </div>
           </div>
+          {livePreviewEnabled && previewIsHot && previewReady && (
+            <button
+              type="button"
+              className="fridge-preview__mute fridge-title__mute"
+              aria-pressed={!previewMuted}
+              aria-label={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+              title={previewMuted ? 'Unmute live preview' : 'Mute live preview'}
+              onClick={() => setPreviewMuted((muted) => !muted)}
+            >
+              {previewMuted ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+            </button>
+          )}
           <DialogClose variant="ghost" className="fridge-pill fridge-pill--icon fridge-glass fridge-title__close" aria-label={`Close ${title.title}`}>
             <X aria-hidden="true" />
           </DialogClose>

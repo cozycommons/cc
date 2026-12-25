@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMem
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Monitor, Moon, Shuffle, Sun } from 'lucide-react';
+import { Monitor, Moon, Shuffle, Sun, Video, VideoOff } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
@@ -43,6 +43,7 @@ import {
   stateBadge,
   videosOf,
 } from './vod/vodSearch.js';
+import { useLivePreviewPref } from './vod/vodLivePreview.js';
 import { useRecentSearches } from './vod/vodSearchHistory.js';
 import { useFridgeTheme } from './vod/vodTheme.js';
 import { useWatchlist, watchlistKeyForLibrary, watchlistKeyForTitle } from './vod/vodWatchlist.js';
@@ -208,6 +209,7 @@ export default function FridgeLibrary() {
   const ticket = useTickets();
   const watchlist = useWatchlist();
   const recentSearches = useRecentSearches();
+  const livePreview = useLivePreviewPref();
   const { theme, cycleTheme } = useFridgeTheme();
 
   const [published, setPublished] = useState(null);
@@ -772,6 +774,7 @@ export default function FridgeLibrary() {
       selectedId={selectedId}
       ticket={ticket}
       cacheItems={cacheItems}
+      livePreviewEnabled={livePreview.enabled}
       watchlistSet={watchlist.set}
       onToggleWatchlist={handleToggleWatchlistLibrary}
       onToggle={toggleLibrary}
@@ -848,6 +851,7 @@ export default function FridgeLibrary() {
             const item = items.find((entry) => entry.library_id === resume.libraryId);
             if (!item) return null;
             const key = `continue/${item.library_id}/${resume.path}`;
+            const member = vodMeta[item.library_id]?.members?.find((m) => m.path === resume.path);
             return (
               <MediaTile
                 key={key}
@@ -856,6 +860,9 @@ export default function FridgeLibrary() {
                 view={describe(item, resume.path)}
                 artwork={artwork}
                 resume={resume}
+                isHot={member?.state === 'hot'}
+                livePreviewEnabled={livePreview.enabled}
+                ticket={ticket}
                 onPlay={() => playResume(item, resume, key)}
                 onDismiss={() => handleDismissResume(item.library_id, resume.path)}
                 buttonRef={keepRef(key)}
@@ -884,6 +891,7 @@ export default function FridgeLibrary() {
               isSelected={selectedId === item.library_id}
               ticket={ticket}
               cacheItems={cacheItems}
+              livePreviewEnabled={livePreview.enabled}
               inWatchlist={watchlist.set.has(watchlistKeyForLibrary(item.library_id))}
               onToggleWatchlist={handleToggleWatchlistLibrary}
               onToggle={() => toggleLibrary(item)}
@@ -904,6 +912,9 @@ export default function FridgeLibrary() {
                 artwork={artwork}
                 badge={stateBadge(item, [entry.member])}
                 resume={history[item.library_id]?.[path]}
+                isHot={entry.member?.state === 'hot'}
+                livePreviewEnabled={livePreview.enabled}
+                ticket={ticket}
                 onPlay={() => playPath(item, path, key)}
                 buttonRef={keepRef(key)}
               />
@@ -1161,6 +1172,17 @@ export default function FridgeLibrary() {
               <Button
                 type="button"
                 variant="ghost"
+                className="fridge-pill fridge-pill--ghost fridge-pill--icon fridge-preview-toggle"
+                aria-pressed={livePreview.enabled}
+                aria-label={livePreview.enabled ? 'Live previews: On (turn off)' : 'Live previews: Off (turn on)'}
+                title={livePreview.enabled ? 'Live previews: On' : 'Live previews: Off'}
+                onClick={livePreview.toggle}
+              >
+                {livePreview.enabled ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
                 className="fridge-pill fridge-pill--ghost fridge-pill--icon fridge-theme-toggle"
                 aria-label={THEME_NEXT_LABEL[theme]}
                 title={THEME_TITLE[theme]}
@@ -1254,6 +1276,9 @@ export default function FridgeLibrary() {
                   artwork={artwork}
                   cacheItems={cacheItems}
                   watchlistSet={watchlist.set}
+                  livePreviewEnabled={livePreview.enabled}
+                  ticket={ticket}
+                  previewPaused={Boolean(openTitle || sharingItem || watching)}
                   onPlaySlide={handlePlayHeroSlide}
                   onDetailsSlide={handleDetailsHeroSlide}
                   onToggleWatchlist={handleToggleWatchlistKey}
@@ -1296,6 +1321,8 @@ export default function FridgeLibrary() {
                   onSelectTitle={showTitle}
                   isSurprise={Boolean(surprisePool)}
                   onRollSurprise={handleRollSurprise}
+                  livePreviewEnabled={livePreview.enabled}
+                  ticket={ticket}
                   onPlay={(item, entry) => playPath(item, entry.member.path)}
                   onClose={hideTitle}
                 />

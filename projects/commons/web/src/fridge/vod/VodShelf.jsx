@@ -16,6 +16,7 @@ export default function VodShelf({
   onShare,
   onMeta,
   cardRefs,
+  livePreviewEnabled = false,
 }) {
   if (!items || items.length === 0) return null;
   return (
@@ -35,6 +36,7 @@ export default function VodShelf({
           onToggle={() => onToggle(item)}
           onShare={() => onShare(item)}
           onMeta={onMeta}
+          livePreviewEnabled={livePreviewEnabled}
           buttonRef={(el) => {
             if (el) cardRefs.current.set(item.library_id, el);
             else cardRefs.current.delete(item.library_id);
