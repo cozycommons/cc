@@ -39,12 +39,14 @@ BODIES = {
     '/node/tasks/{task_id}/fail': {'code': 'thaw_failed'},
     '/library/{library_id}/warm': {'paths': ['a.bin']},
     '/library/{library_id}/grants': {'grantee': 'someone'},
+    '/grants': {'grantee_user_id': str(uuid4()), 'shared': False},
+    '/grants/person': {'grantee': 'someone'},
     '/settings': {'cache_ttl_hours': 24},
 }
 
 
 @pytest.mark.parametrize(('path', 'method'), [
-    (path, 'PUT' if path == '/settings' else 'POST') for path in BODIES
+    (path, 'PUT' if path in ('/settings', '/grants') else 'POST') for path in BODIES
 ])
 def test_fridge_routes_never_reach_the_database_from_the_event_loop(path, method):
     watcher = LoopWatcher()

@@ -53,13 +53,14 @@ import './fridge.css';
 
 const BrowseTitles = lazy(() => import('./vod/BrowseTitles.jsx'));
 const FridgeMetrics = lazy(() => import('./FridgeMetrics.jsx'));
+const FridgeSharing = lazy(() => import('./FridgeSharing.jsx'));
 const FridgeShares = lazy(() => import('./FridgeShares.jsx'));
 const SortSelect = lazy(() => import('./vod/SortSelect.jsx'));
 const TitleDialog = lazy(() => import('./vod/TitleDialog.jsx'));
 const VodTheater = lazy(() => import('./vod/VodTheater.jsx'));
 
 const KINDS = { media: 'Media', site: 'Site', game: 'Game' };
-const VIEWS = { home: 'Home', shows: 'Shows', movies: 'Movies', live: 'Live Sets', files: 'All Files' };
+const VIEWS = { home: 'Home', shows: 'Shows', movies: 'Movies', live: 'Live Sets', files: 'All Files', sharing: 'Sharing' };
 const THEME_NEXT_LABEL = {
   system: 'Theme: System (switch to dark)',
   dark: 'Theme: Dark (switch to light)',
@@ -446,6 +447,7 @@ export default function FridgeLibrary() {
     catalog.movies.length > 0 && 'movies',
     liveItems.length > 0 && 'live',
     items?.length > 0 && 'files',
+    items?.some((entry) => !entry.shared) && 'sharing',
   ].filter(Boolean);
   const wantedView = searchParams.get('view');
   const view = Object.hasOwn(VIEWS, wantedView || '') && (views.includes(wantedView) || titlesPending || !items) ? wantedView : 'home';
@@ -997,6 +999,11 @@ export default function FridgeLibrary() {
         <h3>All Files</h3>
         {sortLibrariesSelect}
       </div>
+      {views.includes('sharing') && (
+        <p className="cc-account-muted">
+          Want to give someone access? <Link to="/fridge?view=sharing">Use the shorter Sharing list</Link>
+        </p>
+      )}
       {vodItems.length > 0 && (
         <div className="fridge-group">
           <h3>Published videos</h3>
@@ -1114,7 +1121,13 @@ export default function FridgeLibrary() {
     </>
   );
 
-  const content = searching ? results : { home, movies: browse, shows: browse, live, files }[view];
+  const sharing = view === 'sharing' && items && (
+    <Suspense fallback={<p role="status" className="cc-account-muted">Loading who you share with…</p>}>
+      <FridgeSharing items={items} />
+    </Suspense>
+  );
+
+  const content = searching ? results : { home, movies: browse, shows: browse, live, files, sharing }[view];
   const ThemeIcon = theme === 'dark' ? Moon : theme === 'light' ? Sun : Monitor;
 
   return (
