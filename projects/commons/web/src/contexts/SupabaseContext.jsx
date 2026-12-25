@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState } from 'react';
+import { isCanvasFrame } from '@cozy/canvas/runtime.js';
 import { getClient as getSharedSupabaseClient } from '../supabase';
 import { startGoogleSignIn } from '../auth/googleSignIn.js';
 
@@ -26,6 +27,9 @@ export const SupabaseProvider = ({ children }) => {
     // it's created eagerly on first render instead of behind a loading
     // state that used to block the entire app tree from painting.
     const [state] = useState(() => {
+        if (isCanvasFrame()) {
+            return { supabase: null, error: null };
+        }
         try {
             return { supabase: getSharedSupabaseClient(), error: null };
         } catch (err) {

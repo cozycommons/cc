@@ -97,6 +97,8 @@ describe("JourneyView", () => {
         courseItems={courseItems}
         screening={null}
         completedLessons={noLessons}
+        cards={[]}
+        reviews={0}
         onOpenCourse={onOpenCourse}
         onOpenLibrary={() => {}}
         onOpenShow={() => {}}

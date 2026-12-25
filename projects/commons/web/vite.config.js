@@ -8,6 +8,7 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
+const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
 const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
 
 export default defineConfig(({ mode }) => {
@@ -92,6 +93,7 @@ export default defineConfig(({ mode }) => {
   }
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
+  hashSources(cozyCanvas);
   for (const filename of gameRules) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
@@ -116,6 +118,7 @@ export default defineConfig(({ mode }) => {
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
+        "@cozy/canvas": cozyCanvas,
       },
     },
     test: {

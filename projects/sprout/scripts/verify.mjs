@@ -37,7 +37,7 @@ export async function verify({ driver, request, capture }) {
   await capture("graph");
   await tab("Library").click();
   for (const section of sections) {
-    await tab(section).click();
+    await tab(section).or(page.locator(".sf-shelves").getByRole("button", { name: section, exact: true })).click();
     await capture(`library-${section.toLowerCase().replace(" ", "-")}`);
   }
   for (const surface of ["Library", "Watch"]) {
