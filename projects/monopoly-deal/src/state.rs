@@ -1,7 +1,9 @@
 //! Core game state, action enum, and continuation stack for both Classic and No Mercy.
 
+use crate::card_list::CardList;
 use crate::cards::{build_catalog, CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
 use crate::rng::Rng;
+use std::sync::Arc;
 
 pub const MAX_PLAYERS: usize = 5;
 pub const MAX_TURNS: u32 = 200;
@@ -12,9 +14,9 @@ pub struct PlayerState {
     pub hand: Vec<u16>,
     pub bank: Vec<u16>,
     /// Properties & wildcards currently assigned to each color group.
-    pub sets: [Vec<u16>; NUM_COLORS],
+    pub sets: [CardList; NUM_COLORS],
     /// Buildings (House, Hotel, Shack) attached to each color group.
-    pub buildings: [Vec<u16>; NUM_COLORS],
+    pub buildings: [CardList; NUM_COLORS],
     /// No Mercy: remaining debt chips in front of this player (starts at 3).
     pub debt_chips_available: u8,
     /// No Mercy: list of creditor player indices currently holding one of this player's chips.
@@ -26,8 +28,8 @@ impl PlayerState {
         Self {
             hand: Vec::with_capacity(10),
             bank: Vec::with_capacity(12),
-            sets: std::array::from_fn(|_| Vec::new()),
-            buildings: std::array::from_fn(|_| Vec::new()),
+            sets: [CardList::new(); NUM_COLORS],
+            buildings: [CardList::new(); NUM_COLORS],
             debt_chips_available: if ruleset == Ruleset::NoMercy { 3 } else { 0 },
             debt_owed_to: Vec::new(),
         }
@@ -446,7 +448,7 @@ impl PublicMemory {
 #[derive(Clone, Debug)]
 pub struct GameState {
     pub ruleset: Ruleset,
-    pub catalog: Vec<CardDef>,
+    pub catalog: Arc<Vec<CardDef>>,
     pub num_players: usize,
     pub players: Vec<PlayerState>,
     pub draw_pile: Vec<u16>,
@@ -467,7 +469,7 @@ pub struct GameState {
 impl GameState {
     pub fn new(ruleset: Ruleset, num_players: usize, seed: u64) -> Self {
         assert!((2..=MAX_PLAYERS).contains(&num_players));
-        let catalog = build_catalog(ruleset);
+        let catalog = Arc::new(build_catalog(ruleset));
         let mut draw_pile: Vec<u16> = (0..catalog.len() as u16).collect();
         let mut rng = Rng::from_seed(seed);
         rng.shuffle(&mut draw_pile);

@@ -6,6 +6,7 @@ pub mod apex;
 pub mod apex_tune;
 pub mod arena;
 pub mod bots;
+pub mod card_list;
 pub mod cards;
 pub mod cfr_micro;
 pub mod cli_play;

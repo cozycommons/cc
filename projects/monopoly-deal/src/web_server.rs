@@ -1795,7 +1795,7 @@ fn build_custom_state(val: &JsonVal) -> Result<GameState, String> {
 
     let state = GameState {
         ruleset,
-        catalog,
+        catalog: Arc::new(catalog),
         num_players,
         players,
         draw_pile: remaining,

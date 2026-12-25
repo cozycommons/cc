@@ -15,6 +15,7 @@ use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerStat
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const SCALE: f64 = 110.0;
 const WIN_POINTS: f64 = 1000.0;
@@ -759,7 +760,7 @@ fn retention(state: &GameState, o: usize, kind: CardKind) -> f64 {
 }
 
 /// Public state plus `me`'s hand. Opponent hands and both piles are left empty.
-fn blind_shell(state: &GameState, me: usize, catalog: Vec<CardDef>) -> GameState {
+fn blind_shell(state: &GameState, me: usize, catalog: Arc<Vec<CardDef>>) -> GameState {
     let players = state
         .players
         .iter()
@@ -805,7 +806,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
         bank_value: 0,
         canonical_bucket: UNKNOWN_KIND.bucket(),
     });
-    let mut blind = blind_shell(state, me, catalog);
+    let mut blind = blind_shell(state, me, Arc::new(catalog));
     for (o, ps) in blind.players.iter_mut().enumerate().filter(|&(o, _)| o != me) {
         ps.hand = vec![unknown; state.players[o].hand.len()];
     }

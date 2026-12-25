@@ -1,5 +1,6 @@
 //! Legal move generation and exact state transitions for Classic and No Mercy.
 
+use crate::card_list::CardList;
 use crate::cards::{CardCategory, CardKind, Color, Ruleset};
 use crate::state::{
     Action, Continuation, GameState, PendingDecision, PendingEffect, MAX_FLIPS_PER_TURN, MAX_TURNS,
@@ -629,7 +630,7 @@ impl GameState {
                         let cards = std::mem::take(&mut self.players[victim].sets[c.idx()]);
                         if !cards.is_empty() {
                             shacks.extend(
-                                self.players[victim].buildings[c.idx()].drain(..).map(|id| (c, id)),
+                                std::mem::take(&mut self.players[victim].buildings[c.idx()]).into_iter().map(|id| (c, id)),
                             );
                         }
                         rest_props.extend(cards.into_iter().map(|id| (c, id)));
@@ -1163,7 +1164,7 @@ impl GameState {
                     }
                     let stolen_blds =
                         std::mem::take(&mut self.players[defender].buildings[color.idx()]);
-                    self.players[attacker].sets[color.idx()].append(&mut stolen_props);
+                    self.players[attacker].sets[color.idx()].extend(stolen_props);
                     for bid in stolen_blds {
                         let duplicate = match self.catalog[bid as usize].kind {
                             CardKind::House => self.players[attacker].has_house(color, &self.catalog),
@@ -1236,15 +1237,15 @@ impl GameState {
                 // Steal ALL properties in `color`, PLUS any Two-Color Wild containing `color`
                 // even if currently flipped to its other color, PLUS any Every-Color (Rainbow) Wild!
                 let mut any_stolen = false;
-                let mut direct = std::mem::take(&mut self.players[defender].sets[color.idx()]);
+                let direct = std::mem::take(&mut self.players[defender].sets[color.idx()]);
                 if !direct.is_empty() {
                     any_stolen = true;
-                    for id in direct.drain(..) {
+                    for id in direct {
                         self.players[attacker].sets[color.idx()].push(id);
                     }
-                    let mut stolen_blds =
+                    let stolen_blds =
                         std::mem::take(&mut self.players[defender].buildings[color.idx()]);
-                    for bid in stolen_blds.drain(..) {
+                    for bid in stolen_blds {
                         if self.catalog[bid as usize].kind == CardKind::Shack
                             && !self.players[attacker].has_shack(color, &self.catalog)
                         {
@@ -1258,9 +1259,9 @@ impl GameState {
                     if other_c == color {
                         continue;
                     }
-                    let mut keep = Vec::new();
+                    let mut keep = CardList::new();
                     let mut taken = Vec::new();
-                    for id in self.players[defender].sets[other_c.idx()].drain(..) {
+                    for id in std::mem::take(&mut self.players[defender].sets[other_c.idx()]) {
                         let k = self.catalog[id as usize].kind;
                         if k.can_sit_on_color(color) {
                             taken.push(id);
@@ -1335,8 +1336,8 @@ impl GameState {
             let mut bank_cards = std::mem::take(&mut self.players[payer].bank);
             self.players[creditor].bank.append(&mut bank_cards);
             for c in Color::ALL {
-                let mut blds = std::mem::take(&mut self.players[payer].buildings[c.idx()]);
-                self.players[creditor].bank.append(&mut blds);
+                let blds = std::mem::take(&mut self.players[payer].buildings[c.idx()]);
+                self.players[creditor].bank.extend(blds);
                 for i in (0..self.players[payer].sets[c.idx()].len()).rev() {
                     let id = self.players[payer].sets[c.idx()][i];
                     if self.catalog[id as usize].bank_value > 0 {
@@ -1533,7 +1534,7 @@ impl GameState {
         for ps in &mut self.players {
             for c in Color::ALL {
                 if !ps.buildings[c.idx()].is_empty() && !ps.is_complete_set(c, &self.catalog) {
-                    self.discard_pile.append(&mut ps.buildings[c.idx()]);
+                    self.discard_pile.extend(std::mem::take(&mut ps.buildings[c.idx()]));
                 }
             }
         }

@@ -12,6 +12,7 @@ use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rng::Rng;
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const SCALE: f64 = 110.0;
 const WIN_POINTS: f64 = 1000.0;
@@ -710,7 +711,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
     let drawable = state.draw_pile.len() + state.discard_pile.len();
     GameState {
         ruleset: state.ruleset,
-        catalog,
+        catalog: Arc::new(catalog),
         num_players: state.num_players,
         players,
         draw_pile: vec![unknown; drawable.min(24)],

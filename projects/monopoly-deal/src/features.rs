@@ -229,7 +229,7 @@ pub fn encode_obs(state: &GameState, player: usize, out: &mut [f32; OBS_DIM]) {
     let mut unseen_drent = 0u32;
     let mut unseen_shack = 0u32;
     let mut unseen_wild = 0u32;
-    for def in &state.catalog {
+    for def in state.catalog.iter() {
         if !visible[def.id as usize] {
             unseen_total += 1;
             match def.kind {
