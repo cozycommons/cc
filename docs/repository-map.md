@@ -80,6 +80,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
+| `monopoly-deal/` | Pure-Rust dual-ruleset Monopoly Deal (Classic + No Mercy G3071) engine, belief IS-MCTS, PPO/ES/AlphaZero-distillation trainers, CFR+ solvers, and playable web table + Coach ([README](../projects/monopoly-deal/README.md), [strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md) |
