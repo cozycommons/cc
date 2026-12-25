@@ -366,3 +366,273 @@ fn test_classic_hotel_prevents_house_payment_and_dealbreaker_no_dup_buildings() 
     }));
     s.verify_invariants().unwrap();
 }
+
+/// An empty table where every card starts in the draw pile and Seat 0 is about to play.
+fn empty_table(ruleset: Ruleset, players: usize) -> GameState {
+    let mut s = GameState::new(ruleset, players, 21);
+    for p in &mut s.players {
+        p.hand.clear();
+    }
+    s.draw_pile = (0..s.catalog.len() as u16).collect();
+    s
+}
+
+fn take(s: &mut GameState, kind: CardKind) -> u16 {
+    let i = s
+        .draw_pile
+        .iter()
+        .position(|&id| s.catalog[id as usize].kind == kind)
+        .expect("card already used");
+    s.draw_pile.remove(i)
+}
+
+fn to_hand(s: &mut GameState, p: usize, kind: CardKind) {
+    let id = take(s, kind);
+    s.players[p].hand.push(id);
+}
+
+fn to_bank(s: &mut GameState, p: usize, kind: CardKind) {
+    let id = take(s, kind);
+    s.players[p].bank.push(id);
+}
+
+fn to_set(s: &mut GameState, p: usize, color: Color, kind: CardKind) -> u16 {
+    let id = take(s, kind);
+    s.players[p].sets[color.idx()].push(id);
+    id
+}
+
+fn to_buildings(s: &mut GameState, p: usize, color: Color, kind: CardKind) -> u16 {
+    let id = take(s, kind);
+    s.players[p].buildings[color.idx()].push(id);
+    id
+}
+
+fn full_set(s: &mut GameState, p: usize, color: Color) {
+    for _ in 0..color.set_size() {
+        to_set(s, p, color, CardKind::Property(color));
+    }
+}
+
+#[test]
+fn test_unfair_trade_needs_a_card_in_your_own_bank() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::UnfairTrade);
+    to_bank(&mut s, 1, CardKind::Money(10));
+    let playable = |s: &GameState| {
+        s.legal_actions()
+            .iter()
+            .any(|a| matches!(a, Action::PlayUnfairTrade { .. }))
+    };
+    assert!(!playable(&s));
+    to_bank(&mut s, 0, CardKind::Money(1));
+    assert!(playable(&s));
+}
+
+#[test]
+fn test_shack_travels_with_a_property_used_as_payment() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::Yoink);
+    full_set(&mut s, 1, Color::Green);
+    let shack = to_buildings(&mut s, 1, Color::Green, CardKind::Shack);
+
+    s.step(Action::PlayYoink { hand_idx: 0, target: 1 });
+    assert!(!s
+        .legal_actions()
+        .iter()
+        .any(|a| matches!(a, Action::PayBuilding { .. })));
+    s.step(Action::PayProp { color: Color::Green, prop_idx: 0 });
+    assert_eq!(s.players[0].buildings[Color::Green.idx()], vec![shack]);
+    assert!(s.players[1].buildings[Color::Green.idx()].is_empty());
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_shack_travels_when_everything_is_paid() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::Yoink);
+    to_set(&mut s, 1, Color::Red, CardKind::Property(Color::Red));
+    let shack = to_buildings(&mut s, 1, Color::Red, CardKind::Shack);
+
+    s.step(Action::PlayYoink { hand_idx: 0, target: 1 });
+    assert_eq!(s.players[0].buildings[Color::Red.idx()], vec![shack]);
+    assert!(s.players[0].bank.is_empty());
+    assert_eq!(s.players[1].debt_owed_to, vec![0]);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_repossession_moves_the_shack_with_the_split_set() {
+    let mut s = empty_table(Ruleset::NoMercy, 3);
+    to_hand(&mut s, 0, CardKind::Repossession);
+    full_set(&mut s, 1, Color::DarkBlue);
+    let shack = to_buildings(&mut s, 1, Color::DarkBlue, CardKind::Shack);
+
+    s.step(Action::PlayRepossession { hand_idx: 0, target: 1 });
+    s.step(Action::KeepRepossessionProp { color: Color::DarkBlue, prop_idx: 0 });
+    assert_eq!(s.decision_player(), 1, "the victim decides who gets the rest");
+    s.verify_invariants().unwrap();
+    s.step(Action::AssignToPlayer { target: 2 });
+    assert_eq!(s.players[2].buildings[Color::DarkBlue.idx()], vec![shack]);
+    assert_eq!(s.players[1].sets[Color::DarkBlue.idx()].len(), 1);
+    assert!(s.players[1].buildings[Color::DarkBlue.idx()].is_empty());
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_wild_under_a_shack_cannot_be_flipped_away() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_set(&mut s, 0, Color::Pink, CardKind::DualWild(Color::Pink, Color::Orange));
+    let can_flip = |s: &GameState| {
+        s.legal_actions()
+            .iter()
+            .any(|a| matches!(a, Action::FlipWild { .. }))
+    };
+    assert!(can_flip(&s));
+    to_buildings(&mut s, 0, Color::Pink, CardKind::Shack);
+    assert!(!can_flip(&s));
+}
+
+#[test]
+fn test_no_mercy_any_color_rent_charges_everyone() {
+    let mut s = empty_table(Ruleset::NoMercy, 3);
+    to_hand(&mut s, 0, CardKind::WildDoubleRent);
+    full_set(&mut s, 0, Color::Brown);
+    for p in 1..3 {
+        to_bank(&mut s, p, CardKind::Money(4));
+    }
+    let rent = *s
+        .legal_actions()
+        .iter()
+        .find(|a| matches!(a, Action::PlayRent { .. }))
+        .unwrap();
+    s.step(rent);
+    assert_eq!(s.players[0].bank.len(), 2);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_cards_beyond_a_full_set_form_a_second_set() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::SlyDeal);
+    to_hand(&mut s, 0, CardKind::DealBreaker);
+    full_set(&mut s, 1, Color::Brown);
+    let wild = to_set(&mut s, 1, Color::Brown, CardKind::RainbowWild);
+
+    let sly: Vec<Action> = s
+        .legal_actions()
+        .into_iter()
+        .filter(|a| matches!(a, Action::PlaySlyDeal { .. }))
+        .collect();
+    assert_eq!(sly.len(), 1, "only the extra card is outside the full set");
+
+    s.step(Action::PlayDealBreaker { hand_idx: 1, target: 1, color: Color::Brown });
+    assert_eq!(s.players[0].sets[Color::Brown.idx()].len(), 2);
+    assert!(s.players[0].sets[Color::Brown.idx()].contains(&wild));
+    assert_eq!(s.players[1].sets[Color::Brown.idx()].len(), 1);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_two_color_wild_completes_a_rainbow_only_group() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    let wild = CardKind::DualWild(Color::Green, Color::DarkBlue);
+    to_hand(&mut s, 0, wild);
+    to_set(&mut s, 0, Color::DarkBlue, CardKind::RainbowWild);
+    to_set(&mut s, 0, Color::DarkBlue, CardKind::RainbowWild);
+    assert_eq!(s.players[0].complete_sets_count(&s.catalog), 0);
+    let play = Action::PlayProperty { hand_idx: 0, color: Color::DarkBlue };
+    assert!(s.legal_actions().contains(&play));
+    s.step(play);
+    assert_eq!(s.players[0].complete_sets_count(&s.catalog), 1);
+}
+
+#[test]
+fn test_forced_deal_can_swap_within_a_color() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::ForcedDeal);
+    let mine = to_set(&mut s, 0, Color::Red, CardKind::Property(Color::Red));
+    let theirs = to_set(&mut s, 1, Color::Red, CardKind::RainbowWild);
+    let swap = *s
+        .legal_actions()
+        .iter()
+        .find(|a| matches!(a, Action::PlayForcedDeal { .. }))
+        .expect("a property may be swapped for a wild on the same color");
+    s.step(swap);
+    assert!(s.players[0].sets.iter().any(|c| c.contains(&theirs)));
+    assert!(s.players[1].sets[Color::Red.idx()].contains(&mine));
+    s.verify_invariants().unwrap();
+}
+
+/// Seat 1 is one Brown card away from three sets.
+fn one_brown_from_winning(ruleset: Ruleset) -> GameState {
+    let mut s = empty_table(ruleset, 2);
+    to_set(&mut s, 1, Color::Brown, CardKind::Property(Color::Brown));
+    full_set(&mut s, 1, Color::DarkBlue);
+    full_set(&mut s, 1, Color::Utility);
+    s
+}
+
+#[test]
+fn test_classic_win_waits_for_your_own_turn() {
+    let mut s = one_brown_from_winning(Ruleset::Classic);
+    to_hand(&mut s, 0, CardKind::ForcedDeal);
+    to_set(&mut s, 0, Color::Brown, CardKind::Property(Color::Brown));
+    let give = to_set(&mut s, 1, Color::Red, CardKind::Property(Color::Red));
+    let swap = s
+        .legal_actions()
+        .into_iter()
+        .find(|a| {
+            matches!(a, Action::PlayForcedDeal { my_color, target_color, .. }
+                if *my_color == Color::Brown && *target_color == Color::Red)
+        })
+        .unwrap();
+    s.step(swap);
+    assert!(s.players[0].sets[Color::Red.idx()].contains(&give));
+    assert_eq!(s.players[1].complete_sets_count(&s.catalog), 3);
+    assert_eq!(s.winner, None);
+    s.step(Action::EndTurn);
+    assert_eq!(s.winner, Some(1));
+}
+
+#[test]
+fn test_no_mercy_win_is_immediate_on_any_turn() {
+    let mut s = one_brown_from_winning(Ruleset::NoMercy);
+    to_hand(&mut s, 0, CardKind::Property(Color::Brown));
+    s.players[0].debt_chips_available = 2;
+    s.players[0].debt_owed_to.push(1);
+    s.step(Action::SettleDebt { hand_idx: 0, debt_idx: 0 });
+    s.step(Action::PlayProperty { hand_idx: 0, color: Color::Brown });
+    assert_eq!(s.active_player, 0);
+    assert_eq!(s.winner, Some(1));
+}
+
+#[test]
+fn test_classic_buildings_wait_for_the_next_full_set() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_set(&mut s, 0, Color::Brown, CardKind::Property(Color::Brown));
+    to_hand(&mut s, 0, CardKind::Property(Color::Brown));
+    to_set(&mut s, 0, Color::Red, CardKind::Property(Color::Red));
+    let house = to_buildings(&mut s, 0, Color::Red, CardKind::House);
+    let hotel = to_buildings(&mut s, 0, Color::Red, CardKind::Hotel);
+    assert_eq!(s.players[0].rent_for_color(Color::Red, s.ruleset, &s.catalog), 2);
+
+    s.step(Action::PlayProperty { hand_idx: 0, color: Color::Brown });
+    assert_eq!(s.players[0].buildings[Color::Brown.idx()], vec![house, hotel]);
+    assert_eq!(s.players[0].rent_for_color(Color::Brown, s.ruleset, &s.catalog), 9);
+    assert!(s.players[0].bank.is_empty());
+}
+
+#[test]
+fn test_classic_discards_go_under_the_draw_pile() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    for _ in 0..8 {
+        to_hand(&mut s, 0, CardKind::PassGo);
+    }
+    let discarded = s.players[0].hand[0];
+    s.step(Action::EndTurn);
+    s.step(Action::DiscardCard { hand_idx: 0 });
+    assert_eq!(s.draw_pile[0], discarded);
+    assert!(s.discard_pile.is_empty());
+    s.verify_invariants().unwrap();
+}

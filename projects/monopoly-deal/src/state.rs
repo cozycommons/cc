@@ -47,6 +47,46 @@ impl PlayerState {
         self.sets[color.idx()].len() >= color.set_size() && self.has_non_rainbow_in(color, catalog)
     }
 
+    /// Cards forming the one full set of `color`; any extras belong to a separate, second set.
+    pub fn full_set_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
+        let cards = &self.sets[color.idx()];
+        let mut order: Vec<usize> = (0..cards.len()).collect();
+        if cards.len() <= color.set_size() {
+            return order;
+        }
+        let rank = |&i: &usize| match catalog[cards[i] as usize].kind {
+            CardKind::RainbowWild => 0,
+            CardKind::DualWild(..) => 1,
+            _ => 2,
+        };
+        order.sort_by_key(rank);
+        if let Some(first) = order.iter().position(|i| rank(i) > 0) {
+            order.swap(0, first);
+        }
+        order.truncate(color.set_size());
+        order.sort_unstable();
+        order
+    }
+
+    /// Cards of `color` that Sly Deal and Forced Deal may touch: everything outside a full set.
+    pub fn loose_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
+        let cards = &self.sets[color.idx()];
+        if !self.is_complete_set(color, catalog) {
+            return (0..cards.len()).collect();
+        }
+        let full = self.full_set_indices(color, catalog);
+        let extra: Vec<usize> = (0..cards.len()).filter(|i| !full.contains(i)).collect();
+        let second_set_full = extra.len() >= color.set_size()
+            && extra
+                .iter()
+                .any(|&i| !catalog[cards[i] as usize].kind.is_rainbow_wild());
+        if second_set_full {
+            Vec::new()
+        } else {
+            extra
+        }
+    }
+
     pub fn complete_sets_count(&self, catalog: &[CardDef]) -> u8 {
         let mut n = 0u8;
         for c in Color::ALL {
@@ -109,7 +149,9 @@ impl PlayerState {
                 total += catalog[id as usize].bank_value as u32;
             }
             for &id in &self.buildings[c.idx()] {
-                total += catalog[id as usize].bank_value as u32;
+                if catalog[id as usize].kind != CardKind::Shack {
+                    total += catalog[id as usize].bank_value as u32;
+                }
             }
         }
         total
@@ -193,7 +235,7 @@ pub enum PendingDecision {
         card_id: u16,
         from_color: Color,
         remaining: Vec<(Color, u16)>,
-        orphan_shacks: Vec<u16>,
+        shacks: Vec<(Color, u16)>,
     },
     /// No Mercy: debtor handed `card_id` to `creditor`, who must immediately play it.
     DebtCardPlay {
@@ -571,14 +613,14 @@ impl GameState {
             PendingDecision::AssignRepossessionCard {
                 card_id,
                 remaining,
-                orphan_shacks,
+                shacks,
                 ..
             } => {
                 mark(*card_id, "AssignRepossessionCard.card")?;
                 for &(_, id) in remaining {
                     mark(id, "AssignRepossessionCard.remaining")?;
                 }
-                for &id in orphan_shacks {
+                for &(_, id) in shacks {
                     mark(id, "AssignRepossessionCard.shack")?;
                 }
             }

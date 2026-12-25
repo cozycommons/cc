@@ -1,5 +1,7 @@
 # Monopoly Deal Mastery: Classic ("With Mercy") vs. No Mercy (G3071)
 
+> **These results are out of date.** Every game here was played before the December 25 rule fixes (Unfair Trade, Shack, any-color rent, Classic win timing and others; see [RULES_SPEC.md](RULES_SPEC.md#5-sources-and-open-questions)). Treat the numbers as provisional until the bots are retrained and the tournaments rerun.
+
 *Empirical strategy playbook & bot benchmark report synthesized from **2+ million self-play RL/evolution training games**, **30,000+ controlled A/B ablation games**, and **24,288 zero-leak Grand Championship games** across 15 distinct AI architectures.*
 
 ---
@@ -40,7 +42,7 @@ Every bot plays strictly from its own imperfect-information set (own hand + publ
 ### Law 4 — No Mercy Debt Chips: Weapon in 2P, Trap to Farm in 4P (`p < 0.05`)
 - **2P No Mercy:** Holding your opponent's Debt Chip evolved a massive **`27.16`** weight (nearly 2× a complete set!) — forcing a chip steals 1 of their 3 plays AND gifts you an immediate free card play. Pair **`Shack` (+$5M)** with **`Double Rent`** (`+10M` swing!) and **`Yoink!`** (`$10M`) to put low-bank opponents in debt.
 - **4P No Mercy:** Over-weighting debt-chip chasing loses **`-2.5%*` to `-3.1%*`** (evolution slashed `w_debt_held_bonus` **6× down to 4.40** while doubling `w_debt_owed_penalty` to **27.01**!). Spending plays to farm chips off one opponent lets the other two race to 3 sets.
-- **Optimal Debt Repayment (Poison Gifting):** When settling a Debt Chip, NEVER hand over properties that advance the creditor's sets or live attack cards. Gift **dead Dual-Color Rents** (colors they don't own → forced to bank for `$1M`), **`Go Again`** (cannot trigger extra turn on someone else's turn → `$2M` bank), **`$1M/$2M` bills**, or a spare **`Just Say No`** (creditor can only bank it for `$4M`, never keep it in hand!).
+- **Optimal Debt Repayment (Poison Gifting):** When settling a Debt Chip, NEVER hand over properties that advance the creditor's sets or live attack cards. Gift **dead Dual-Color Rents** (colors they don't own → forced to bank for `$1M`), **`Go Again`** (cannot trigger extra turn on someone else's turn → `$1M` bank), **`$1M/$2M` bills**, or a spare **`Just Say No`** (creditor can only bank it for `$4M`, never keep it in hand!).
 
 ### Law 5 — First-Player Advantage Disappears (and Reverses!) in Multiplayer No Mercy
 - **Classic ("With Mercy"):** Going first is a huge advantage — **59.2%** in 2P (`+9.2%`), **39.8%** in 3P (`+6.5%`), **30.2%–31.8%** in 4P (`+5.2% to +6.8%`).

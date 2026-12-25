@@ -425,14 +425,14 @@ impl Belief {
             PendingDecision::AssignRepossessionCard {
                 card_id,
                 remaining,
-                orphan_shacks,
+                shacks,
                 ..
             } => {
                 seen[*card_id as usize] = true;
                 for &(_, id) in remaining {
                     seen[id as usize] = true;
                 }
-                for &id in orphan_shacks {
+                for &(_, id) in shacks {
                     seen[id as usize] = true;
                 }
             }
@@ -1365,11 +1365,15 @@ fn payment_choice(s: &GameState, payer: usize, creditor: usize, due: usize) -> O
         for (i, &id) in ps.sets[c.idx()].iter().enumerate() {
             let v = cat[id as usize].bank_value as usize;
             if v > 0 {
-                let cost = remove_value(ps, cat, c, id) + 0.7 * add_value(cs, cat, cat[id as usize].kind);
+                let shack = if ps.has_shack(c, cat) { 1.7 * building_points(s.ruleset) } else { 0.0 };
+                let cost = remove_value(ps, cat, c, id) + 0.7 * add_value(cs, cat, cat[id as usize].kind) + shack;
                 items.push((Action::PayProp { color: c, prop_idx: i as u8 }, v, cost));
             }
         }
         for (i, &id) in ps.buildings[c.idx()].iter().enumerate() {
+            if cat[id as usize].kind == CardKind::Shack {
+                continue;
+            }
             let v = cat[id as usize].bank_value as usize;
             items.push((
                 Action::PayBuilding { color: c, bld_idx: i as u8 },

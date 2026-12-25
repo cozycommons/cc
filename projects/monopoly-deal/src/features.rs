@@ -891,7 +891,7 @@ fn debt_gift_danger(state: &GameState, debtor: usize, creditor: usize, kind: Car
     match kind {
         CardKind::Money(v) => v as f32 / 25.0, // low danger: just gives them cash
         CardKind::JustSayNo => 0.15,          // safe! Creditor can only bank it for $4M!
-        CardKind::GoAgain => 0.12,            // safe! Creditor can only bank it for $2M!
+        CardKind::GoAgain => 0.12,            // safe! Creditor can only bank it for $1M!
         CardKind::Property(c) => {
             if !cs.is_complete_set(c, cat) && cs.sets[c.idx()].len() + 1 >= c.set_size() {
                 1.0 // NEVER hand a creditor a property that completes their set!

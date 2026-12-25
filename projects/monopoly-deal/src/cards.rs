@@ -412,7 +412,7 @@ pub fn build_catalog(ruleset: Ruleset) -> Vec<CardDef> {
             push(CardKind::DealBreaker, 5, 3);
             push(CardKind::JustSayNo, 4, 5);
             push(CardKind::PassGoGoGo, 1, 4);
-            push(CardKind::GoAgain, 2, 3);
+            push(CardKind::GoAgain, 1, 3);
             push(CardKind::Shack, 3, 3);
             push(CardKind::Yoink, 3, 3);
             push(CardKind::ForcedDebt, 3, 3);

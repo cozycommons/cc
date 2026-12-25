@@ -46,6 +46,9 @@ impl GameState {
                         if has_hotel && self.catalog[bid as usize].kind == CardKind::House {
                             continue;
                         }
+                        if self.catalog[bid as usize].kind == CardKind::Shack {
+                            continue;
+                        }
                         out.push(Action::PayBuilding {
                             color: c,
                             bld_idx: i as u8,
@@ -143,10 +146,13 @@ impl GameState {
         if self.flips_left > 0 {
             for c in Color::ALL {
                 for (idx, &id) in ps.sets[c.idx()].iter().enumerate() {
+                    if self.flip_strands_shack(p, c, idx) {
+                        continue;
+                    }
                     match self.catalog[id as usize].kind {
                         CardKind::DualWild(a, b) => {
                             let other = if c == a { b } else { a };
-                            if ps.sets[other.idx()].len() < other.set_size() {
+                            if !ps.is_complete_set(other, &self.catalog) {
                                 out.push(Action::FlipWild {
                                     from_color: c,
                                     card_idx: idx as u8,
@@ -157,7 +163,7 @@ impl GameState {
                         CardKind::RainbowWild => {
                             for target_c in Color::ALL {
                                 if target_c != c
-                                    && ps.sets[target_c.idx()].len() < target_c.set_size()
+                                    && !ps.is_complete_set(target_c, &self.catalog)
                                     && (!ps.sets[target_c.idx()].is_empty()
                                         || ps.sets[c.idx()].len() > 1)
                                 {
@@ -206,22 +212,21 @@ impl GameState {
                 out.push(Action::PlayProperty { hand_idx, color: c });
             }
             CardKind::DualWild(a, b) => {
-                if ps.sets[a.idx()].len() < a.set_size() {
+                if !ps.is_complete_set(a, &self.catalog) {
                     out.push(Action::PlayProperty { hand_idx, color: a });
                 }
-                if ps.sets[b.idx()].len() < b.set_size() {
+                if !ps.is_complete_set(b, &self.catalog) {
                     out.push(Action::PlayProperty { hand_idx, color: b });
                 }
-                // Fallback if both sets full: allow placing on either so card isn't dead
-                if ps.sets[a.idx()].len() >= a.set_size() && ps.sets[b.idx()].len() >= b.set_size()
-                {
+                // With both sets full the wild starts a second set of `a`.
+                if ps.is_complete_set(a, &self.catalog) && ps.is_complete_set(b, &self.catalog) {
                     out.push(Action::PlayProperty { hand_idx, color: a });
                 }
             }
             CardKind::RainbowWild => {
                 let mut added = false;
                 for c in Color::ALL {
-                    if !ps.sets[c.idx()].is_empty() && ps.sets[c.idx()].len() < c.set_size() {
+                    if !ps.sets[c.idx()].is_empty() && !ps.is_complete_set(c, &self.catalog) {
                         added = true;
                         out.push(Action::PlayProperty { hand_idx, color: c });
                     }
@@ -229,7 +234,7 @@ impl GameState {
                 if !added {
                     out.push(Action::PlayProperty {
                         hand_idx,
-                        color: Color::DarkBlue,
+                        color: self.rainbow_parking(p),
                     });
                 }
             }
@@ -322,26 +327,26 @@ impl GameState {
                 };
                 for c in Color::ALL {
                     if ps.rent_for_color(c, self.ruleset, &self.catalog) > 0 {
+                        if self.ruleset == Ruleset::NoMercy {
+                            out.push(Action::PlayRent {
+                                hand_idx,
+                                color: c,
+                                target: None,
+                                double_count: is_builtin_double as u8,
+                            });
+                            continue;
+                        }
                         for t in 0..self.num_players {
                             if t == p {
                                 continue;
                             }
-                            if is_builtin_double {
+                            for d in 0..=dtr_avail {
                                 out.push(Action::PlayRent {
                                     hand_idx,
                                     color: c,
                                     target: Some(t as u8),
-                                    double_count: 1,
+                                    double_count: d,
                                 });
-                            } else {
-                                for d in 0..=dtr_avail {
-                                    out.push(Action::PlayRent {
-                                        hand_idx,
-                                        color: c,
-                                        target: Some(t as u8),
-                                        double_count: d,
-                                    });
-                                }
                             }
                         }
                     }
@@ -367,12 +372,10 @@ impl GameState {
                     }
                     let ts = &self.players[t];
                     for c in Color::ALL {
-                        if ts.is_complete_set(c, &self.catalog) || ts.sets[c.idx()].is_empty() {
-                            continue;
-                        }
                         // Deduplicate identical card kinds within same color group
                         let mut seen_kind: Vec<CardKind> = Vec::new();
-                        for (ci, &id) in ts.sets[c.idx()].iter().enumerate() {
+                        for ci in ts.loose_indices(c, &self.catalog) {
+                            let id = ts.sets[c.idx()][ci];
                             let k = self.catalog[id as usize].kind;
                             if !seen_kind.contains(&k) {
                                 seen_kind.push(k);
@@ -388,21 +391,15 @@ impl GameState {
                 }
             }
             CardKind::ForcedDeal => {
-                // Collect my non-complete-set properties (or any property if allowed; using non-complete keeps sensible & fast)
-                let mut my_props: Vec<(Color, u8)> = Vec::new();
+                let mut my_props: Vec<(Color, u8, CardKind)> = Vec::new();
                 for mc in Color::ALL {
-                    if ps.sets[mc.idx()].is_empty() {
-                        continue;
-                    }
-                    if ps.is_complete_set(mc, &self.catalog) {
-                        continue;
-                    }
                     let mut seen_kind: Vec<CardKind> = Vec::new();
-                    for (mi, &id) in ps.sets[mc.idx()].iter().enumerate() {
+                    for mi in ps.loose_indices(mc, &self.catalog) {
+                        let id = ps.sets[mc.idx()][mi];
                         let k = self.catalog[id as usize].kind;
                         if !seen_kind.contains(&k) {
                             seen_kind.push(k);
-                            my_props.push((mc, mi as u8));
+                            my_props.push((mc, mi as u8, k));
                         }
                     }
                 }
@@ -413,17 +410,14 @@ impl GameState {
                         }
                         let ts = &self.players[t];
                         for tc in Color::ALL {
-                            if ts.is_complete_set(tc, &self.catalog) || ts.sets[tc.idx()].is_empty()
-                            {
-                                continue;
-                            }
                             let mut seen_kind: Vec<CardKind> = Vec::new();
-                            for (ti, &id) in ts.sets[tc.idx()].iter().enumerate() {
+                            for ti in ts.loose_indices(tc, &self.catalog) {
+                                let id = ts.sets[tc.idx()][ti];
                                 let k = self.catalog[id as usize].kind;
                                 if !seen_kind.contains(&k) {
                                     seen_kind.push(k);
-                                    for &(mc, mi) in &my_props {
-                                        if mc == tc {
+                                    for &(mc, mi, mk) in &my_props {
+                                        if mk == k {
                                             continue;
                                         }
                                         out.push(Action::PlayForcedDeal {
@@ -488,7 +482,7 @@ impl GameState {
             }
             CardKind::UnfairTrade => {
                 for t in 0..self.num_players {
-                    if t != p && (!self.players[t].bank.is_empty() || !ps.bank.is_empty()) {
+                    if t != p && !ps.bank.is_empty() {
                         out.push(Action::PlayUnfairTrade {
                             hand_idx,
                             target: t as u8,
@@ -578,9 +572,7 @@ impl GameState {
             } => self.step_pay_debt(payer, creditor, amount, paid, action),
             PendingDecision::ChooseMarketCrashPick { attacker, victim } => {
                 if let Action::PickMarketCrashProp { color, prop_idx } = action {
-                    let id = self.players[victim].sets[color.idx()].remove(prop_idx as usize);
-                    self.detach_orphan_buildings(victim, color);
-                    self.place_property_for(attacker, id, Some(color));
+                    self.transfer_property(victim, color, prop_idx as usize, attacker);
                     self.check_win_and_continue();
                 }
             }
@@ -625,46 +617,32 @@ impl GameState {
                 if let Action::KeepRepossessionProp { color, prop_idx } = action {
                     let kept = self.players[victim].sets[color.idx()].remove(prop_idx as usize);
                     let mut rest_props: Vec<(Color, u16)> = Vec::new();
-                    let mut orphan_shacks: Vec<u16> = Vec::new();
+                    let mut shacks: Vec<(Color, u16)> = Vec::new();
                     for c in Color::ALL {
                         let cards = std::mem::take(&mut self.players[victim].sets[c.idx()]);
-                        for id in cards {
-                            rest_props.push((c, id));
+                        if !cards.is_empty() {
+                            shacks.extend(
+                                self.players[victim].buildings[c.idx()].drain(..).map(|id| (c, id)),
+                            );
                         }
-                        if c != color {
-                            let mut blds =
-                                std::mem::take(&mut self.players[victim].buildings[c.idx()]);
-                            orphan_shacks.append(&mut blds);
-                        }
+                        rest_props.extend(cards.into_iter().map(|id| (c, id)));
                     }
                     self.players[victim].sets[color.idx()].push(kept);
-                    // Keep shack on `color` only if `kept` is non-rainbow; otherwise bank/transfer it.
-                    if !self.players[victim].has_non_rainbow_in(color, &self.catalog) {
-                        let mut blds =
-                            std::mem::take(&mut self.players[victim].buildings[color.idx()]);
-                        orphan_shacks.append(&mut blds);
-                    }
 
                     if self.num_players == 2 {
                         for (c, id) in rest_props {
-                            self.place_property_for(attacker, id, Some(c));
-                        }
-                        for sid in orphan_shacks {
-                            self.players[attacker].bank.push(sid);
+                            self.give_repossessed(attacker, c, id, &mut shacks);
                         }
                         self.check_win_and_continue();
-                    } else if let Some((fc, first_id)) = rest_props.pop() {
+                    } else if let Some((from_color, card_id)) = rest_props.pop() {
                         self.decision = PendingDecision::AssignRepossessionCard {
                             victim,
-                            card_id: first_id,
-                            from_color: fc,
+                            card_id,
+                            from_color,
                             remaining: rest_props,
-                            orphan_shacks,
+                            shacks,
                         };
                     } else {
-                        for sid in orphan_shacks {
-                            self.players[attacker].bank.push(sid);
-                        }
                         self.check_win_and_continue();
                     }
                 }
@@ -674,24 +652,19 @@ impl GameState {
                 card_id,
                 from_color,
                 mut remaining,
-                mut orphan_shacks,
+                mut shacks,
             } => {
                 if let Action::AssignToPlayer { target } = action {
-                    self.place_property_for(target as usize, card_id, Some(from_color));
-                    if let Some((fc, next_id)) = remaining.pop() {
+                    self.give_repossessed(target as usize, from_color, card_id, &mut shacks);
+                    if let Some((from_color, card_id)) = remaining.pop() {
                         self.decision = PendingDecision::AssignRepossessionCard {
                             victim,
-                            card_id: next_id,
-                            from_color: fc,
+                            card_id,
+                            from_color,
                             remaining,
-                            orphan_shacks,
+                            shacks,
                         };
                     } else {
-                        // Any detached shacks go to target's bank (or next opponent)
-                        let recip = target as usize;
-                        for sid in orphan_shacks.drain(..) {
-                            self.players[recip].bank.push(sid);
-                        }
                         self.check_win_and_continue();
                     }
                 }
@@ -700,7 +673,10 @@ impl GameState {
                 if let Action::DiscardCard { hand_idx } = action {
                     let id = self.players[player].hand.remove(hand_idx as usize);
                     self.public_memory.forget_card(player, id);
-                    self.discard_pile.push(id);
+                    match self.ruleset {
+                        Ruleset::Classic => self.draw_pile.insert(0, id),
+                        Ruleset::NoMercy => self.discard_pile.push(id),
+                    }
                     if self.players[player].hand.len() <= 7 {
                         if matches!(
                             self.continuations.last(),
@@ -738,8 +714,8 @@ impl GameState {
                 to_color,
             } => {
                 let id = self.players[p].sets[from_color.idx()].remove(card_idx as usize);
-                self.detach_orphan_buildings(p, from_color);
                 self.players[p].sets[to_color.idx()].push(id);
+                self.reattach_buildings(p);
                 self.flips_left = self.flips_left.saturating_sub(1);
                 self.check_immediate_win();
             }
@@ -1161,9 +1137,7 @@ impl GameState {
                     .iter()
                     .position(|&id| id == card_id)
                 {
-                    let id = self.players[defender].sets[color.idx()].remove(pos);
-                    self.detach_orphan_buildings(defender, color);
-                    self.place_property_for(attacker, id, Some(color));
+                    self.transfer_property(defender, color, pos, attacker);
                 }
                 self.check_win_and_continue();
             }
@@ -1182,8 +1156,6 @@ impl GameState {
                 if let (Some(mp), Some(tp)) = (my_pos, tgt_pos) {
                     let mid = self.players[attacker].sets[my_color.idx()].remove(mp);
                     let tid = self.players[defender].sets[target_color.idx()].remove(tp);
-                    self.detach_orphan_buildings(attacker, my_color);
-                    self.detach_orphan_buildings(defender, target_color);
                     self.place_property_for(defender, mid, Some(my_color));
                     self.place_property_for(attacker, tid, Some(target_color));
                 }
@@ -1191,8 +1163,11 @@ impl GameState {
             }
             PendingEffect::DealBreaker { color } => {
                 if self.players[defender].is_complete_set(color, &self.catalog) {
-                    let mut stolen_props =
-                        std::mem::take(&mut self.players[defender].sets[color.idx()]);
+                    let full = self.players[defender].full_set_indices(color, &self.catalog);
+                    let mut stolen_props = Vec::with_capacity(full.len());
+                    for i in full.into_iter().rev() {
+                        stolen_props.push(self.players[defender].sets[color.idx()].remove(i));
+                    }
                     let stolen_blds =
                         std::mem::take(&mut self.players[defender].buildings[color.idx()]);
                     self.players[attacker].sets[color.idx()].append(&mut stolen_props);
@@ -1303,10 +1278,11 @@ impl GameState {
                     self.players[defender].sets[other_c.idx()] = keep;
                     if !taken.is_empty() {
                         any_stolen = true;
-                        self.detach_orphan_buildings(defender, other_c);
+                        let mut landed = color;
                         for id in taken {
-                            self.place_property_for(attacker, id, Some(color));
+                            landed = self.place_property_for(attacker, id, Some(color));
                         }
+                        self.move_shack(defender, other_c, attacker, landed);
                     }
                 }
                 if any_stolen {
@@ -1366,16 +1342,12 @@ impl GameState {
             let mut bank_cards = std::mem::take(&mut self.players[payer].bank);
             self.players[creditor].bank.append(&mut bank_cards);
             for c in Color::ALL {
-                let mut keep_zero = Vec::new();
-                let cards = std::mem::take(&mut self.players[payer].sets[c.idx()]);
-                for id in cards {
-                    if self.catalog[id as usize].bank_value == 0 {
-                        keep_zero.push(id);
-                    } else {
-                        self.place_property_for(creditor, id, Some(c));
+                for i in (0..self.players[payer].sets[c.idx()].len()).rev() {
+                    let id = self.players[payer].sets[c.idx()][i];
+                    if self.catalog[id as usize].bank_value > 0 {
+                        self.transfer_property(payer, c, i, creditor);
                     }
                 }
-                self.players[payer].sets[c.idx()] = keep_zero;
                 let mut blds = std::mem::take(&mut self.players[payer].buildings[c.idx()]);
                 self.players[creditor].bank.append(&mut blds);
             }
@@ -1416,10 +1388,9 @@ impl GameState {
                 v
             }
             Action::PayProp { color, prop_idx } => {
-                let id = self.players[payer].sets[color.idx()].remove(prop_idx as usize);
+                let id = self.players[payer].sets[color.idx()][prop_idx as usize];
                 let v = self.catalog[id as usize].bank_value;
-                self.detach_orphan_buildings(payer, color);
-                self.place_property_for(creditor, id, Some(color));
+                self.transfer_property(payer, color, prop_idx as usize, creditor);
                 v
             }
             Action::PayBuilding { color, bld_idx } => {
@@ -1458,12 +1429,15 @@ impl GameState {
         }
     }
 
-    /// Places a received property/wildcard onto the best matching color set for `recipient`.
-    fn place_property_for(&mut self, recipient: usize, card_id: u16, preferred: Option<Color>) {
-        match self.catalog[card_id as usize].kind {
-            CardKind::Property(c) => {
-                self.players[recipient].sets[c.idx()].push(card_id);
-            }
+    /// Places a received property on the best matching color for `recipient` and returns that color.
+    fn place_property_for(
+        &mut self,
+        recipient: usize,
+        card_id: u16,
+        preferred: Option<Color>,
+    ) -> Color {
+        let color = match self.catalog[card_id as usize].kind {
+            CardKind::Property(c) => c,
             CardKind::DualWild(a, b) => {
                 let ps = &self.players[recipient];
                 let score = |c: Color| -> i32 {
@@ -1471,19 +1445,22 @@ impl GameState {
                     let need = c.set_size();
                     if cur + 1 == need && ps.has_non_rainbow_in(c, &self.catalog) {
                         100
-                    } else if cur < need {
+                    } else if !ps.is_complete_set(c, &self.catalog) {
                         (cur as i32) * 10 + (10 - need as i32)
                     } else {
                         -10
                     }
                 };
-                let chosen = if score(a) >= score(b) { a } else { b };
-                self.players[recipient].sets[chosen.idx()].push(card_id);
+                if score(a) >= score(b) {
+                    a
+                } else {
+                    b
+                }
             }
             CardKind::RainbowWild => {
                 // Place on the closest-to-complete non-empty set (or preferred/DarkBlue)
                 let ps = &self.players[recipient];
-                let best = Color::ALL
+                Color::ALL
                     .iter()
                     .copied()
                     .filter(|&c| {
@@ -1491,29 +1468,102 @@ impl GameState {
                         cur > 0 && cur < c.set_size() && ps.has_non_rainbow_in(c, &self.catalog)
                     })
                     .max_by_key(|&c| (10 - (c.set_size() - ps.sets[c.idx()].len()), c.base_rent(c.set_size())))
-                    .or(preferred)
-                    .unwrap_or(Color::DarkBlue);
-                self.players[recipient].sets[best.idx()].push(card_id);
+                    .or(preferred.filter(|&c| !ps.is_complete_set(c, &self.catalog)))
+                    .unwrap_or_else(|| self.rainbow_parking(recipient))
             }
-            _ => {
-                self.players[recipient].bank.push(card_id);
+            _ => unreachable!("only properties are placed on the table"),
+        };
+        self.players[recipient].sets[color.idx()].push(card_id);
+        color
+    }
+
+    /// Moves one table property to `to`. In No Mercy the group's Shack goes with it.
+    fn transfer_property(&mut self, from: usize, color: Color, idx: usize, to: usize) {
+        let id = self.players[from].sets[color.idx()].remove(idx);
+        let landed = self.place_property_for(to, id, Some(color));
+        self.move_shack(from, color, to, landed);
+    }
+
+    fn move_shack(&mut self, from: usize, color: Color, to: usize, landed: Color) {
+        if self.ruleset == Ruleset::NoMercy {
+            for id in std::mem::take(&mut self.players[from].buildings[color.idx()]) {
+                self.attach_shack(to, landed, id);
             }
         }
     }
 
-    /// If a color group loses all non-rainbow properties, move any attached Shack/House/Hotel to bank
-    /// so buildings never float on an empty/rainbow-only slot.
-    fn detach_orphan_buildings(&mut self, p: usize, color: Color) {
-        if self.players[p].buildings[color.idx()].is_empty() {
+    fn attach_shack(&mut self, p: usize, color: Color, id: u16) {
+        let ps = &self.players[p];
+        if ps.has_non_rainbow_in(color, &self.catalog) && !ps.has_shack(color, &self.catalog) {
+            self.players[p].buildings[color.idx()].push(id);
+        } else {
+            self.players[p].bank.push(id);
+        }
+    }
+
+    fn give_repossessed(
+        &mut self,
+        to: usize,
+        from_color: Color,
+        id: u16,
+        shacks: &mut Vec<(Color, u16)>,
+    ) {
+        let landed = self.place_property_for(to, id, Some(from_color));
+        if let Some(i) = shacks.iter().position(|&(c, _)| c == from_color) {
+            let (_, shack) = shacks.remove(i);
+            self.attach_shack(to, landed, shack);
+        }
+    }
+
+    /// A Shack cannot be moved, so the last property under it cannot be flipped away.
+    fn flip_strands_shack(&self, p: usize, color: Color, idx: usize) -> bool {
+        let ps = &self.players[p];
+        ps.has_shack(color, &self.catalog)
+            && !ps.sets[color.idx()].iter().enumerate().any(|(i, &id)| {
+                i != idx && !self.catalog[id as usize].kind.is_rainbow_wild()
+            })
+    }
+
+    fn rainbow_parking(&self, p: usize) -> Color {
+        let sets = &self.players[p].sets;
+        std::iter::once(Color::DarkBlue)
+            .chain(Color::ALL)
+            .find(|c| sets[c.idx()].is_empty())
+            .unwrap_or(Color::DarkBlue)
+    }
+
+    /// Classic: buildings left on a broken set earn nothing and move to the owner's next full set.
+    fn reattach_buildings(&mut self, p: usize) {
+        if self.ruleset != Ruleset::Classic {
             return;
         }
-        let keep = match self.ruleset {
-            Ruleset::Classic => self.players[p].is_complete_set(color, &self.catalog),
-            Ruleset::NoMercy => self.players[p].has_non_rainbow_in(color, &self.catalog),
-        };
-        if !keep {
-            let mut blds = std::mem::take(&mut self.players[p].buildings[color.idx()]);
-            self.players[p].bank.append(&mut blds);
+        for kind in [CardKind::House, CardKind::Hotel] {
+            for from in Color::ALL {
+                let ps = &self.players[p];
+                if ps.is_complete_set(from, &self.catalog) {
+                    continue;
+                }
+                let Some(i) = ps.buildings[from.idx()]
+                    .iter()
+                    .position(|&id| self.catalog[id as usize].kind == kind)
+                else {
+                    continue;
+                };
+                let host = Color::ALL.into_iter().filter(|&c| {
+                    let has_house = ps.has_house(c, &self.catalog);
+                    c.allows_classic_buildings()
+                        && ps.is_complete_set(c, &self.catalog)
+                        && if kind == CardKind::House {
+                            !has_house
+                        } else {
+                            has_house && !ps.has_hotel(c, &self.catalog)
+                        }
+                });
+                if let Some(to) = host.max_by_key(|c| c.base_rent(c.set_size())) {
+                    let id = self.players[p].buildings[from.idx()].remove(i);
+                    self.players[p].buildings[to.idx()].push(id);
+                }
+            }
         }
     }
 
@@ -1521,8 +1571,12 @@ impl GameState {
         if self.winner.is_some() {
             return true;
         }
-        // Check active player first, then clockwise
-        for offset in 0..self.num_players {
+        // Classic wins only count on your own turn; No Mercy ends the moment anyone has three.
+        let claimants = match self.ruleset {
+            Ruleset::Classic => 1,
+            Ruleset::NoMercy => self.num_players,
+        };
+        for offset in 0..claimants {
             let p = (self.active_player + offset) % self.num_players;
             if self.players[p].complete_sets_count(&self.catalog) >= 3 {
                 self.winner = Some(p);
@@ -1533,6 +1587,7 @@ impl GameState {
     }
 
     fn check_win_and_continue(&mut self) {
+        self.reattach_buildings(self.active_player);
         if self.check_immediate_win() {
             return;
         }
@@ -1579,6 +1634,10 @@ impl GameState {
 
     fn start_turn_for(&mut self, p: usize) {
         self.active_player = p;
+        self.reattach_buildings(p);
+        if self.check_immediate_win() {
+            return;
+        }
         self.turn_number += 1;
         if self.turn_number > MAX_TURNS {
             self.is_draw = true;

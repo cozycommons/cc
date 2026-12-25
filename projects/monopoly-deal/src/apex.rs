@@ -1760,6 +1760,7 @@ impl<'a> PaymentSolver<'a> {
         let buildings = self.payer.buildings[color.idx()]
             .iter()
             .enumerate()
+            .filter(|_| self.s.ruleset == Ruleset::Classic)
             .map(|(i, &id)| (Action::PayBuilding { color, bld_idx: i as u8 }, id));
         props.chain(buildings).take(12).collect()
     }
@@ -1790,7 +1791,6 @@ impl<'a> PaymentSolver<'a> {
             .count();
         let solid = naturals > 0;
         let mut kept_buildings = buildings.len();
-        let mut kept_value: u32 = buildings.iter().map(|&id| cat[id as usize].bank_value as u32).sum();
         let mut paid = 0;
         let mut cost = 0.0;
         let mut gained = 0;
@@ -1801,7 +1801,6 @@ impl<'a> PaymentSolver<'a> {
             cost += 0.01;
             if matches!(action, Action::PayBuilding { .. }) {
                 kept_buildings -= 1;
-                kept_value -= def.bank_value as u32;
                 cost += self.creditor_bank_gain(def.bank_value as u32);
                 continue;
             }
@@ -1827,14 +1826,13 @@ impl<'a> PaymentSolver<'a> {
         }
         let was_complete = solid && count >= size;
         let complete = naturals > 0 && left >= size;
-        let hosts = match self.s.ruleset {
-            Ruleset::Classic => complete,
-            Ruleset::NoMercy => naturals > 0,
-        };
-        if !hosts && kept_buildings > 0 {
-            let bank = self.payer.bank_value(cat);
-            cost -= self.p.bank.points(bank + kept_value) - self.p.bank.points(bank);
-            kept_buildings = 0;
+        match self.s.ruleset {
+            Ruleset::Classic if !complete => kept_buildings = 0,
+            Ruleset::NoMercy if left < count => {
+                cost += self.creditor_weight * kept_buildings as f64 * building_points(self.s.ruleset);
+                kept_buildings = 0;
+            }
+            _ => {}
         }
         cost += self.group_value(color, count, solid, buildings.len())
             - self.group_value(color, left, naturals > 0, kept_buildings);
