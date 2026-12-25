@@ -125,6 +125,7 @@ export function defineProject(id, config) {
     id,
     title: config.title || id,
     description: config.description || '',
+    baseUrl: config.baseUrl ? config.baseUrl.replace(/\/+$/, '') : '',
     flows: config.flows || [],
     screens: config.screens || [],
   };
