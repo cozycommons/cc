@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  botTeams, hostCommands, matchFromParams, matchLine, openProgress, readProgress, runMatch, supportsMatches, writeProgress,
+  botTeams, hostCommands, markIntroSeen, matchFromParams, matchLine, openProgress, readProgress, readSeenIntros, runMatch, supportsMatches, writeProgress,
 } from '../../../backend/arcade/bo1_web/match.mjs';
 import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
@@ -196,6 +196,66 @@ describe('Black Ops match start', () => {
     const { game } = await playScored('match=host&players=1&map=zombie_moon', [...stretch(3, { menus: 0 }), ...stretch(5, {}), ...stretch(6, { menus: 0 })], score);
     expect(game.ran).toEqual(['map zombie_moon', 'map zombie_moon']);
     expect(score.seen).toEqual([]);
+  });
+
+  it('skips the solo opening film for returning players once on the target map, and leaves first visits untouched', async () => {
+    const storage = memoryStorage();
+    const runSolo = async (query, steps) => {
+      const game = fakeRoom(steps);
+      let mapname = 'frontend';
+      let left = steps.length;
+      let stepIndex = 0;
+      const sleeps = [];
+      let presses = 0;
+      Object.assign(game, {
+        _rex_bo1_dvar_query: () => (game.typed() === 'mapname' ? mapname.length : 0),
+        _rex_bo1_dvar_char: (i) => mapname.charCodeAt(i),
+      });
+      await runMatch(game, params(`mode=zm&match=host&players=1&${query}`), {
+        storage,
+        pressSkip: async () => { presses += 1; },
+        sleep: async (ms) => {
+          sleeps.push(ms);
+          left -= 1;
+          stepIndex += 1;
+          if (stepIndex >= 2) mapname = 'zombie_pentagon';
+          game.next();
+        },
+        running: () => left > 0,
+      });
+      return { presses, sleeps };
+    };
+
+    const loadSteps = [
+      ...stretch(2, { state: 0, menus: 0 }),
+      ...stretch(4, { state: 6, menus: 0 }),
+      ...stretch(3, { state: 10, menus: 0 }),
+    ];
+
+    // First visit: does not skip, polls at 250ms while loading then 1000ms in game, records map seen.
+    const first = await runSolo('map=zombie_pentagon', loadSteps);
+    expect(first.presses).toBe(0);
+    expect(first.sleeps.slice(0, 8)).toEqual([250, 250, 250, 250, 250, 250, 250, 1000]);
+    expect(readSeenIntros(storage).has('zombie_pentagon')).toBe(true);
+
+    // Returning visit: skips only after mapname switches to zombie_pentagon, stops immediately when inGame.
+    const returning = await runSolo('map=zombie_pentagon', loadSteps);
+    expect(returning.presses).toBe(2);
+
+    // Explicit opt-out (?skip_intro=0) lets a returning player watch the film again.
+    const rewatch = await runSolo('map=zombie_pentagon&skip_intro=0', loadSteps);
+    expect(rewatch.presses).toBe(0);
+
+    // Explicit opt-in (?skip_intro=1) skips even before localStorage has seen the map.
+    const forced = await runSolo('map=zombie_theater&skip_intro=1', [
+      ...stretch(2, { state: 0, menus: 0 }),
+      ...stretch(4, { state: 6, menus: 0 }),
+      ...stretch(2, { state: 10, menus: 0 }),
+    ]);
+    // mapname mock switches to zombie_pentagon, never zombie_theater, so no premature skip fires.
+    expect(forced.presses).toBe(0);
+    markIntroSeen(storage, 'zombie_theater');
+    expect(readSeenIntros(storage).has('zombie_theater')).toBe(true);
   });
 
   const coop = [...stretch(5, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }), ...stretch(8, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 })];

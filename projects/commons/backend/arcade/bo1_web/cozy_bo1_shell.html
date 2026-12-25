@@ -184,7 +184,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true, skip_intro: true };
     var storageKey = 'cozy-bo1-shell';
     var gameDir = 'bo1-game';
     var contentDir = 'bo1-content';
@@ -1456,6 +1456,25 @@
       };
     }
 
+    function pressSkipKey() {
+      if (crashed || document.querySelector('.cozy-after:not([hidden])')) return Promise.resolve();
+      var active = document.activeElement;
+      var tag = active && active.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return Promise.resolve();
+      if (!hud.classList.contains('collapsed')) return Promise.resolve();
+      var opts = { key: ' ', code: 'Space', keyCode: 32, which: 32, bubbles: true, cancelable: true };
+      return new Promise(function(done) {
+        window.dispatchEvent(new KeyboardEvent('keydown', opts));
+        setTimeout(function() {
+          try {
+            window.dispatchEvent(new KeyboardEvent('keyup', opts));
+          } finally {
+            done();
+          }
+        }, 80);
+      });
+    }
+
     async function startMatch() {
       var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
@@ -1487,7 +1506,14 @@
           match,
           toLobby
         );
-        await matches.runMatch(Module, match, { score: score, say: say, running: running });
+        await matches.runMatch(Module, match, {
+          score: score,
+          say: say,
+          running: running,
+          storage: localStorage,
+          pressSkip: pressSkipKey,
+          bootMark: bootMark,
+        });
         return;
       }
       var progress = await matches.openProgress({

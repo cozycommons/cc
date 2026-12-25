@@ -141,7 +141,7 @@ function playsFrom(gameUrl, api) {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, players = 1, friends = false, skipIntro = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -161,6 +161,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     target.searchParams.set('map', settings.map);
     target.searchParams.set('players', String(players));
     if (friends) target.searchParams.set('friends', '1');
+    if (skipIntro) target.searchParams.set('skip_intro', '1');
   }
   if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
@@ -548,6 +549,7 @@ export default function Bo1Lobby({
         classes,
         players: current.members?.length || 1,
         friends: Boolean(room) && current.settings.mode === 'zm',
+        skipIntro: alone && Boolean(bestRounds[current.settings.map]),
         name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
         fridge: current.fridge || null,
         profileToken: profile?.token || '',

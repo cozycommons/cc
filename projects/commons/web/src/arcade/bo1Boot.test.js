@@ -132,4 +132,37 @@ describe('Black Ops shell boot', () => {
     expect(score.showing()).toBe(true);
     expect(listeners).toEqual([['pagehide', kept]]);
   });
+
+  it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
+    const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
+    const events = [];
+    const win = { dispatchEvent: (ev) => events.push([ev.type, ev.code]) };
+    const doc = { activeElement: { tagName: 'CANVAS' }, querySelector: () => null };
+    const hud = { classList: { contains: () => true } };
+    const timers = [];
+    const make = (over = {}) => new Function(
+      'crashed', 'document', 'hud', 'window', 'KeyboardEvent', 'setTimeout',
+      `${code}; return pressSkipKey;`,
+    )(
+      over.crashed ?? false,
+      over.doc ?? doc,
+      over.hud ?? hud,
+      win,
+      class FakeKey { constructor(type, opts) { this.type = type; this.code = opts.code; } },
+      (fn, ms) => timers.push([fn, ms]),
+    );
+
+    const p = make()();
+    expect(events).toEqual([['keydown', 'Space']]);
+    expect(timers[0][1]).toBe(80);
+    timers[0][0]();
+    await p;
+    expect(events).toEqual([['keydown', 'Space'], ['keyup', 'Space']]);
+
+    events.length = 0;
+    await make({ doc: { activeElement: { tagName: 'INPUT' }, querySelector: () => null } })();
+    await make({ hud: { classList: { contains: () => false } } })();
+    await make({ doc: { activeElement: { tagName: 'CANVAS' }, querySelector: () => ({}) } })();
+    expect(events).toEqual([]);
+  });
 });

@@ -290,7 +290,7 @@ describe('Bo1Lobby', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(new URLSearchParams(launched.hash.slice(1)).get('profile_token')).toBe('wp.zombies');
-    expect([launched.searchParams.get('players'), launched.searchParams.get('friends')]).toEqual(['1', null]);
+    expect([launched.searchParams.get('players'), launched.searchParams.get('friends'), launched.searchParams.get('skip_intro')]).toEqual(['1', null, '1']);
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/start?alone=1'))).toBe(true);
   });
 
