@@ -197,6 +197,39 @@ describe('OpenbfLobby', () => {
     expect(hash.get('profile')).toBe('wp.tok');
   });
 
+  it('starts Survival as waves on a Conquest map, alone and in a room', async () => {
+    signIn('u-host');
+    const waves = {
+      ...META,
+      maps: META.maps.map((map) => (map.id === 'tat2' ? { ...map, modes: [...map.modes, 'survival'], mode_eras: { ...map.mode_eras, survival: ['gcw', 'cw'] } } : map)),
+      modes: [...META.modes, { id: 'survival', label: 'Survival' }],
+    };
+    const base = makeRoom();
+    const room = makeRoom({ status: 'in_progress', match_seq: 1, settings: { ...base.settings, map: 'tat2', mode: 'survival', mode_label: 'Survival' } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => waves };
+      if (url.endsWith('/arcade/openbf/rooms')) return { ok: true, json: async () => ({ rooms: [] }) };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => room };
+    }));
+    const started = async (navigateTo) => {
+      await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+      const query = new URL(navigateTo.mock.calls[0][0]).searchParams;
+      return ['room', 'map', 'mode', 'survival'].map((key) => query.get(key));
+    };
+    const alone = renderAt('/arcade/openbf');
+    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Mode' }))).toContain('survival'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Mode' }), { target: { value: 'survival' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(await started(alone)).toEqual([null, 'tat2', 'con', '1']);
+    cleanup();
+    const together = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    expect(await started(together)).toEqual(['bf2-kas2-abc123', 'tat2', 'con', '1']);
+  });
+
   it('passes wt_relay in the launch hash when the room includes WebTransport relay details', async () => {
     signIn('u-host');
     const wt = {

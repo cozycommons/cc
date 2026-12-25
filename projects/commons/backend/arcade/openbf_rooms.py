@@ -108,10 +108,11 @@ MAPS: dict[str, OpenbfMap] = {
     "bf2_spa8": OpenbfMap("Space Hoth", "bf2", {"ass": GCW, "1flag": GCW}),
     "bf2_spa9": OpenbfMap("Space Tatooine", "bf2", {"ass": GCW, "1flag": GCW}),
 }
-# Heroes fight on any ground map, always in the Galactic Civil War.
+# Heroes fight on any ground map, always in the Galactic Civil War. Survival is waves of enemies on the same maps.
 for _map in MAPS.values():
     if "con" in _map.mode_eras:
         _map.mode_eras["eli"] = GCW
+        _map.mode_eras["survival"] = _map.mode_eras["con"]
 GAMES = {"bf2": "Battlefront II", "bf1": "Battlefront I"}
 ERAS = {"cw": "Clone Wars", "gcw": "Galactic Civil War"}
 MODES = {
@@ -121,6 +122,7 @@ MODES = {
     "hunt": "Hunt",
     "ass": "Assault",
     "eli": "Hero Assault",
+    "survival": "Survival",
 }
 # What a room plays: one battle with the settings below, the galaxy planet by planet, or the story's missions.
 KINDS = ("battle", "galactic", "story")

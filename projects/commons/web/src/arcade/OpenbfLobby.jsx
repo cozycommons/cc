@@ -78,7 +78,10 @@ const PLAY_AS = [{ id: '', label: 'The army’s classes' }, { id: '1', label: 'A
 const loadSavedRules = () => ({ ...USUAL_RULES, ...loadMatch(RULES_KEY) });
 
 // Hunts, hero battles, XL and space have armies of their own.
-const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag'].includes(mode) && !map.includes('spa');
+const mixesArmies = ({ map, mode }) => ['con', 'ctf', '1flag', 'survival'].includes(mode) && !map.includes('spa');
+
+// Survival is a Conquest map with waves of enemies.
+const modeQuery = (mode) => (mode === 'survival' ? { mode: 'con', survival: 1 } : { mode });
 
 function rulesQuery(rules, settings) {
   return {
@@ -369,7 +372,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
       const plays = {
         galactic: { mode: 'galactic', scenario },
         story: { mode: 'campaign', mission: index },
-      }[target.settings.kind] || { map, mode, era, bots, cheats: cheats == null ? null : cheats ? 'all' : 'none' };
+      }[target.settings.kind] || { map, ...modeQuery(mode), era, bots, cheats: cheats == null ? null : cheats ? 'all' : 'none' };
       const relaySeat = {
         relay: target.relay.url,
         relay_ticket: target.relay.ticket,
@@ -404,7 +407,7 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
   }, [gameUrl, navigateTo, request, userId]);
 
   const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
-    play: 1, kind: 'instant', map, mode, era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
+    play: 1, kind: 'instant', map, ...modeQuery(mode), era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
     ...rulesQuery(custom, { map, mode, difficulty }),
   }), [draft, heroes, custom, openGame]);
 
