@@ -330,6 +330,7 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     for asset in (
         "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
         "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+        "carry-on.mjs",
     ):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200

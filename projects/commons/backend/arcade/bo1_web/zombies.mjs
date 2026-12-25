@@ -1,5 +1,6 @@
 import { heapOf, memory } from './guest.mjs';
 import { zombiesLook } from './after-look.mjs';
+import { snapshot } from './carry-on.mjs';
 import { customStandingNote, readActiveRules, summarizeRules } from './zombies-options.mjs';
 
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
@@ -132,6 +133,9 @@ const number = (value) => value.toLocaleString('en-US');
 
 // The score a player holds goes down when they buy, so earned points are counted here until the game shows its totals.
 function countSeat(seat, now, totals) {
+  // A game that carries on first gives back the points it had, which were earned before.
+  if (seat.owed && now.points >= seat.owed) seat.owed = 0;
+  else if (seat.owed) now = { ...now, points: seat.owed };
   if (['kills', 'headshots', 'downs', 'revives'].some((stat) => now[stat] < seat.last[stat])) {
     for (const stat of STATS) seat.before[stat] = seat[stat];
   }
@@ -146,8 +150,13 @@ function newSeat({ me, name }) {
   return { me, name, ...none, before: { ...none }, last: { ...none } };
 }
 
+function keptSeat(seat, { score, stats }) {
+  const known = Object.fromEntries(STATS.map((stat) => [stat, Number(stats?.[stat]) || 0]));
+  return { ...newSeat(seat), ...known, before: { ...known, points: known.points - score }, last: { ...newSeat(seat).last, points: score }, owed: score };
+}
+
 // Follows the games on this page, saves each one and shows how it went.
-export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '' }) {
+export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '', carry = null, carried = null }) {
   let run = null;
   let last = null;
   let showing = false;
@@ -225,14 +234,38 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
     const mode = now.map === DEAD_OPS ? 'zdoa' : 'zclassic';
     const rules = now.map === DEAD_OPS ? [] : readRules(now.map);
     const custom = rules.length > 0;
-    const joined = now.watching || (!custom && now.round > 1) ? now.round : 0;
-    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
+    const kept = carried;
+    carried = null;
+    const joined = now.watching || (!custom && !kept && now.round > 1) ? now.round : 0;
+    const since = Date.now() - (kept?.played || 0);
+    run = { kept, since, line: '', map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}), ...(kept ? { id: kept.id, started_at: new Date(since).toISOString() } : {}) }) };
     close();
     sync();
   }
   function close() {
     showing = pressed = false;
     panel.close();
+  }
+
+  // The round is drawn mark by mark, so the line of the game itself says whether it went on or began at round 1.
+  let patience = 60;
+  function carryOnDecided(now) {
+    if (!carried) return true;
+    const line = carry.read();
+    if (!line && carried.map === now.map && patience > 0) {
+      patience -= 1;
+      return false;
+    }
+    if (carried.map !== now.map || (line || now).round !== carried.round) carried = null;
+    return true;
+  }
+
+  function keepLine() {
+    const now = run.custom || run.joined || run.over ? null : carry?.read();
+    if (!now || now.line === run.line || now.map !== run.map || now.round !== run.round || now.round < 2) return;
+    run.line = now.line;
+    const seat = mine();
+    carry.keep(run.map, { line: now.line, id: run.save.id, played: Date.now() - run.since, stats: Object.fromEntries(STATS.map((stat) => [stat, seat[stat]])) });
   }
 
   const sameGame = (now) => now.map === run.map && now.restart === run.restart && now.time >= run.time && (!now.round || now.round >= run.round);
@@ -255,12 +288,12 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
         close();
       }
       if (!run || run.done) {
-        if (now.over || (!now.round && !NO_ROUND.has(now.map))) return;
+        if (now.over || (!now.round && !NO_ROUND.has(now.map)) || !carryOnDecided(now)) return;
         begin(now);
       }
       for (const seat of now.seats) {
         const key = seat.me ? 'me' : `${seat.id}:${seat.name}`;
-        if (!run.seats.has(key)) run.seats.set(key, newSeat(seat));
+        if (!run.seats.has(key)) run.seats.set(key, seat.me && run.kept ? keptSeat(seat, run.kept) : newSeat(seat));
         countSeat(run.seats.get(key), seat, now.totals);
       }
       run.time = now.time;
@@ -270,6 +303,8 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
       run.round = now.round || run.round;
       run.over = now.over;
       if (climbed) run.save.update(facts()).then((saved) => { if (saved) sync(); });
+      keepLine();
+      if (now.over) carry?.drop(run.map);
       if (now.totals || (now.over && now.map === DEAD_OPS)) finish();
     },
     // The map is gone. A game that was not over yet can still come back after a dropped connection.
@@ -301,7 +336,7 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
   };
 }
 
-export function openScore(game, match, { matches, createPanel, room, onLobby }) {
+export function openScore(game, match, { matches, createPanel, room, onLobby, carry = null }) {
   const guest = match.kind === 'join';
   let score = null;
   const panel = createPanel({
@@ -318,6 +353,8 @@ export function openScore(game, match, { matches, createPanel, room, onLobby }) 
     panel,
     room,
     waitingFor: guest ? 'Waiting for the host' : '',
+    carry: carry && { ...carry, read: () => snapshot(game) },
+    carried: match.carried,
   });
   return { ...score, hold: (held) => holdGame(game, held) };
 }

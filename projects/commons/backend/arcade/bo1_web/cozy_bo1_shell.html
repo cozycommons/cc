@@ -17,13 +17,15 @@
   #match-note[hidden] { display: none; }
   #stopped { position: fixed; inset: 0; z-index: 2147483001; display: grid; place-items: center; background: rgba(6, 5, 5, 0.88); color: #f7f1e6; font-size: 15px; }
   #stopped[hidden], #stopped button[hidden] { display: none; }
-  #stopped .splash-title, #paused .splash-title { font-size: clamp(38px, 8vw, 72px); }
+  #stopped .splash-title, #paused .splash-title, #carry .splash-title { font-size: clamp(38px, 8vw, 72px); }
   #stopped p { margin: 0; }
-  #stopped button, #paused button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
-  #stopped button.primary, #paused button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
+  #stopped button, #paused button, #carry button { min-height: 42px; padding: 8px 16px; border-radius: 2px; border-color: rgba(247, 241, 230, 0.3); background: #1b1310; font-size: 15px; }
+  #stopped button.primary, #paused button.primary, #carry button.primary { background: #f08a24; border-color: #f08a24; color: #140c09; font-weight: 600; }
   /* A click anywhere goes to the game, which takes the mouse back. */
   #paused { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; background: rgba(6, 5, 5, 0.6); color: #f7f1e6; font-size: 15px; pointer-events: none; }
-  #paused[hidden] { display: none; }
+  #paused[hidden], #carry[hidden] { display: none; }
+  #carry { position: fixed; inset: 0; z-index: 3; display: grid; place-items: center; background: #0b0807; color: #f7f1e6; font-size: 15px; }
+  #carry p { margin: 0; }
   #paused #paused-lobby { pointer-events: auto; }
   .splash-card { width: min(560px, 88vw); display: grid; gap: 12px; }
   .splash-over { font: 400 16px/1 Impact, 'Haettenschweiler', 'Arial Narrow', sans-serif; letter-spacing: 0.34em; text-transform: uppercase; color: #f08a24; }
@@ -88,6 +90,16 @@
       <div class="row">
         <button type="button" class="primary" id="paused-on">Keep playing</button>
         <button type="button" id="paused-lobby">Back to the lobby</button>
+      </div>
+    </div>
+  </div>
+  <div id="carry" role="dialog" aria-labelledby="carry-title" hidden>
+    <div class="splash-card">
+      <div class="splash-title" id="carry-title"></div>
+      <p>You left this map before the game was over. Your points, weapons and perks are still there.</p>
+      <div class="row">
+        <button type="button" class="primary" id="carry-on">Carry on</button>
+        <button type="button" id="carry-new">Start at round 1</button>
       </div>
     </div>
   </div>
@@ -532,7 +544,7 @@
     // A key held since the match still releases into the game.
     var panelKeys = new Set();
     window.addEventListener('keydown', function(event) {
-      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden]), #paused:not([hidden])')) {
+      if (!document.querySelector('.cozy-after:not([hidden]), #stopped:not([hidden]), #paused:not([hidden]), #carry:not([hidden])')) {
         panelKeys.delete(event.code);
         return;
       }
@@ -544,7 +556,7 @@
     }, true);
     window.addEventListener('gamepadconnected', function() {
       import('./pad-menu.mjs').then(function(menu) {
-        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden]), #paused:not([hidden])'); };
+        var panel = function() { return document.querySelector('#stopped:not([hidden])') || document.querySelector('.cozy-after:not([hidden]), #paused:not([hidden]), #carry:not([hidden])'); };
         setInterval(menu.createPadMenu({ panel: panel, pads: menu.keepPadsFromGame(panel) }), 30);
       }).catch(function() {});
     }, { once: true });
@@ -1188,6 +1200,7 @@
         if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
         if (!params.has('vsync')) args.push('--vsync=false');
       }
+      if (isSoloZombiesLaunch() && !params.get('rules') && !params.has('bo1zm_solo_checkpoint')) args.push('--bo1zm_solo_checkpoint=true');
       if (!params.has('webgpu_prewarm_in_flight')) args.push('--webgpu_prewarm_in_flight=5');
       args.push('--webgpu_pipeline_map=' + packMap());
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
@@ -1461,6 +1474,7 @@
     var matchModulePromise = null;
     var zmModulesPromise = null;
     var partsModulePromise = null;
+    var carryOnPromise = null;
     var soloPrefetchStop = null;
     function isSoloZombiesLaunch() {
       return params.get('mode') === 'zm' && params.get('match') === 'host'
@@ -1469,6 +1483,9 @@
     function preloadMatchModules() {
       if (!params.get('match')) return;
       if (!matchModulePromise) matchModulePromise = import('./match.mjs');
+      if (isSoloZombiesLaunch() && !carryOnPromise) {
+        carryOnPromise = findCarryOn().catch(function(err) { appendLog('[cozy] cannot carry on: ' + err); return {}; });
+      }
       if (params.get('mode') === 'zm' && !zmModulesPromise) {
         zmModulesPromise = Promise.all([
           import('./zombies.mjs'),
@@ -1561,6 +1578,7 @@
       try {
         again = fromLobby && !(Date.now() - Number(sessionStorage.getItem('cozy-bo1-crash')) < 300000);
         sessionStorage.setItem('cozy-bo1-crash', String(Date.now()));
+        if (again) sessionStorage.setItem('cozy-bo1-carry', '1');
       } catch (e) { again = false; }
       showStopped(again ? why + ' Starting it again.' : why, true);
       if (again) restartTimer = setTimeout(reloadGame, 2000);
@@ -1603,7 +1621,38 @@
       });
     }
 
-    function openDeferredZombiesScore(modulesPromise, game, match, toLobby) {
+    // After a crash the page starts itself again, so it goes on without a question.
+    function askToCarryOn(kept) {
+      var restarted = false;
+      try {
+        restarted = sessionStorage.getItem('cozy-bo1-carry') === '1';
+        sessionStorage.removeItem('cozy-bo1-carry');
+      } catch (e) {}
+      if (!kept || restarted) return Promise.resolve(Boolean(kept));
+      $('carry-title').textContent = 'Round ' + kept.round;
+      $('carry').hidden = false;
+      $('carry-on').focus();
+      return new Promise(function(done) {
+        var choose = function(on) { $('carry').hidden = true; done(on); };
+        $('carry-on').addEventListener('click', function() { choose(true); }, { once: true });
+        $('carry-new').addEventListener('click', function() { choose(false); }, { once: true });
+      });
+    }
+
+    async function findCarryOn() {
+      var modules = await Promise.all([matchModulePromise || import('./match.mjs'), import('./carry-on.mjs')]);
+      var match = modules[0].matchFromParams(params);
+      if (!match || !match.solo || match.rules) return {};
+      var account = '';
+      try { account = JSON.parse(atob(profileToken.split('.')[2].replace(/-/g, '+').replace(/_/g, '/'))).sub || ''; } catch (e) {}
+      var carry = modules[1].createCarryOn({ storage: localStorage, account: account });
+      var kept = carry.find(match.map);
+      if (await askToCarryOn(kept)) return { carry: carry, kept: kept };
+      if (kept) carry.drop(match.map);
+      return { carry: carry };
+    }
+
+    function openDeferredZombiesScore(modulesPromise, game, match, toLobby, carry) {
       var real = null;
       modulesPromise.then(function(modules) {
         real = modules[0].openScore(game, match, {
@@ -1611,6 +1660,7 @@
           createPanel: modules[2].createAfterMatch,
           room: params.get('room') || '',
           onLobby: toLobby,
+          carry: carry,
         });
         window.addEventListener('pagehide', real.keep);
       }).catch(function(err) {
@@ -1653,6 +1703,8 @@
       var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
       if (!match) return;
+      var carryOn = await (carryOnPromise || findCarryOn());
+      if (carryOn.kept) match = Object.assign({}, match, { carried: carryOn.kept, skipIntro: true });
       await waitForFirstFrame();
       if (crashed) return;
       bootMark('match-ready', match.map || '');
@@ -1675,7 +1727,7 @@
       var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
       if (params.get('mode') === 'zm') {
         var modulesPromise = zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
-        var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby);
+        var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby, carryOn.carry);
         if (match.solo) {
           modulesPromise.then(function(modules) {
             var away = modules[0].pauseWhenAway({

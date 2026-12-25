@@ -1,6 +1,7 @@
 import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
 import { asSave, finishedAnother, matchResult, readProgress as readSave, recordProblem, saveProblem, saveTotals } from './progress.mjs';
 import { ruleCommands, rulesFromParams } from './zombies-options.mjs';
+import { sendLine } from './carry-on.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
@@ -479,6 +480,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
   let skipPresses = 0;
   let startFrames = frames();
   ruleCommands(match.rules, match.map).forEach(run);
+  if (match.carried) sendLine(game, match.carried.line);
   run(`map ${match.map}`);
   bootMark('map-sent', match.map);
   say('starting your map');

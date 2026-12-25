@@ -117,6 +117,7 @@ BO1_WEB_ASSETS: dict[str, Path] = {
     for name in (
         "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
         "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+        "carry-on.mjs",
     )
 }
 BO1_WEB_HEADERS: dict[str, str] = {

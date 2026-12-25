@@ -855,6 +855,12 @@ on, and the keys. The Controls tab passes them as `controls=`, and the page keep
 a setting changed in the lobby since the last game wins. The engine rebinds the keys itself. The game's scripts set the view
 back to 65 at every spawn and use others for camera shots, so the page only ever replaces 65 or the view it set before.
 
+**Carrying on** (`carry-on.mjs`): in a solo game without custom rules, the engine setting `bo1zm_solo_checkpoint` makes the
+game write a line at the start of each round with the round, points, weapons, perks, power and doors. The page keeps the
+newest line of each map in this browser for a week, with the numbers of the match, and forgets it when the game is over. The
+next time that map is played alone, the page asks whether to carry on, and a page that restarts itself after a crash does so
+without asking. The results go on under the same match. An engine without the setting writes no line, so nothing is asked.
+
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
 
