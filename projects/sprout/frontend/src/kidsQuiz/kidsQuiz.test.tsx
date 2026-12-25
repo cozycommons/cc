@@ -298,6 +298,7 @@ describe("KidsQuiz UI and WordsView entry", () => {
     play: vi.fn(async (ref) => {
       audioPlayed.push(ref);
     }),
+    stop: vi.fn(),
   });
 
   test("shows clip poster, plays real clip audio, wiggles gently on wrong tap, cheers + credits graph on right tap", async () => {
@@ -364,6 +365,27 @@ describe("KidsQuiz UI and WordsView entry", () => {
     await act(async () => listenBtn?.click());
     expect(audioPlayed).toHaveLength(2);
     expect(speak).not.toHaveBeenCalled();
+  });
+
+  test("does not replay the clip when Words refreshes, and stops it on close", async () => {
+    const audio = makeAudio();
+    const render = () => act(() => root.render(
+      <KidsQuiz
+        lane="cantonese"
+        prefs={{ ...defaultUserPrefs, audience_preset: "kids" }}
+        items={[studyItem(waffleCard, structuredClone(waffleSaved), "cantonese")]}
+        feed={sampleFeed}
+        feedLibrary={feedLib}
+        audio={{ ...audio }}
+        onClose={() => undefined}
+      />,
+    ));
+    await render();
+    await render();
+    expect(audioPlayed).toHaveLength(1);
+    expect(audio.stop).not.toHaveBeenCalled();
+    await act(() => root.render(null));
+    expect(audio.stop).toHaveBeenCalledTimes(1);
   });
 
   test("respects AA reading mode (hanzi / reading) and reduced-motion disables confetti", async () => {

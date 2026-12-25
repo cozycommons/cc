@@ -10,6 +10,7 @@ import {
   toneContourTargets,
   type PitchPoint,
 } from "../pitch";
+import { openMic, type OpenMic } from "../openMic";
 import { speakPhrase } from "../speech";
 
 interface ToneMirrorViewProps {
@@ -24,8 +25,8 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
   const [error, setError] = useState<string | null>(null);
 
   const rafRef = useRef<number | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const ctxRef = useRef<AudioContext | null>(null);
+  const captureRef = useRef<AbortController | null>(null);
+  const micRef = useRef<OpenMic | null>(null);
   const samplesRef = useRef<{ t: number; hz: number }[]>([]);
 
   const targets = useMemo(() => toneContourTargets(phrase.units, lane), [phrase.units, lane]);
@@ -38,10 +39,10 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
   function stopCapture() {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    void ctxRef.current?.close();
-    ctxRef.current = null;
+    captureRef.current?.abort();
+    captureRef.current = null;
+    micRef.current?.close();
+    micRef.current = null;
     setRecording(false);
     setRms(0);
     if (samplesRef.current.length >= 3) {
@@ -50,21 +51,18 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
   }
 
   async function startCapture() {
+    if (captureRef.current) return;
     setError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
       setError("Microphone access is unavailable in this browser.");
       return;
     }
+    const capture = new AbortController();
+    captureRef.current = capture;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const audioCtx = new AudioContext();
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 2048;
-      source.connect(analyser);
-
-      streamRef.current = stream;
-      ctxRef.current = audioCtx;
+      const mic = await openMic(true, capture.signal);
+      const { analyser, context } = mic;
+      micRef.current = mic;
       samplesRef.current = [];
       setUserTrack([]);
       setRecording(true);
@@ -75,7 +73,7 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
       const loop = () => {
         analyser.getFloatTimeDomainData(buf);
         setRms(computeRmsLevel(buf));
-        const hz = detectPitchHz(buf, audioCtx.sampleRate);
+        const hz = detectPitchHz(buf, context.sampleRate);
         if (hz !== null) {
           samplesRef.current.push({ t: (performance.now() - startedAt) / 1000, hz });
           if (samplesRef.current.length >= 4) {
@@ -86,6 +84,8 @@ export function ToneMirrorView({ lane, phrase }: ToneMirrorViewProps) {
       };
       rafRef.current = requestAnimationFrame(loop);
     } catch {
+      if (capture.signal.aborted) return;
+      captureRef.current = null;
       setError("Could not start microphone capture. Check browser microphone permissions.");
     }
   }

@@ -404,11 +404,11 @@ def test_open_members_expired_hot_item_requeued_counts_as_cold_thaw(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_fridge_migration_v9_contract_and_readiness_are_aligned():
+def test_fridge_migration_v10_contract_and_readiness_are_aligned():
     contract_version = int((MIGRATIONS_DIR / 'FRIDGE_SCHEMA_CONTRACT_VERSION').read_text().strip())
     migration_files = sorted(MIGRATIONS_DIR.glob('[0-9][0-9][0-9][0-9]_fridge_*.sql'))
     latest_version = int(migration_files[-1].name[:4])
-    assert contract_version == latest_version == 9
+    assert contract_version == latest_version == 10
 
     latest_sql = migration_files[-1].read_text()
     assert f'fridge_schema_migrations WHERE version = {contract_version}' in latest_sql
@@ -443,6 +443,7 @@ def test_fridge_migration_v9_contract_and_readiness_are_aligned():
     readiness_funcs = set(re.findall(r"'(public\.fridge_[^']+)'", func_block.group(1)))
     assert 'public.fridge_record_usage(uuid,text,text,text,bigint,bigint,bigint,bigint,bigint,bigint,bigint)' in readiness_funcs
     assert 'public.fridge_find_member(text)' in readiness_funcs
+    assert 'public.fridge_objects_summary(uuid)' in readiness_funcs
 
     # Verify scripts/check-fridge-migration-contract.sh checks the exact same table set.
     script_text = CONTRACT_SCRIPT.read_text()
@@ -1363,3 +1364,46 @@ def test_sequential_upload_hashes_incrementally_without_rereading_disk(tmp_path,
         headers={'Content-Range': f'bytes {mid}-{len(payload) - 1}/{len(payload)}'},
     )
     assert r2.status_code == 200 and r2.json() == {'bytes_ready': len(payload), 'state': 'hot'}
+
+
+def test_store_objects_summary_uses_rpc_and_owned_library_skips_grants():
+    from fridge.store import Store as RealFridgeStore
+
+    tables_queried: list[str] = []
+    rpc_calls: list[tuple[str, dict]] = []
+
+    class Query:
+        def __init__(self, name):
+            self.name = name
+
+        def select(self, *_a, **_kw):
+            return self
+
+        def eq(self, *_a, **_kw):
+            return self
+
+        def order(self, *_a, **_kw):
+            return self
+
+        def execute(self):
+            tables_queried.append(self.name)
+            return SimpleNamespace(data=[{'id': 'lib-1', 'owner_user_id': 'u1', 'label': 'roms'}])
+
+    class Client:
+        def table(self, name):
+            return Query(name)
+
+        def rpc(self, name, params):
+            rpc_calls.append((name, params))
+            return SimpleNamespace(execute=lambda: SimpleNamespace(
+                data={'object_count': 42, 'unpacked_bytes': 1000, 'packed_bytes': 600},
+            ))
+
+    store = RealFridgeStore(Client())
+    assert store.objects_summary('u1') == {'object_count': 42, 'unpacked_bytes': 1000, 'packed_bytes': 600}
+    assert rpc_calls == [('fridge_objects_summary', {'p_owner_user_id': 'u1'})]
+    assert tables_queried == []
+
+    owned = store.owned_library('u1', 'arcade')
+    assert owned == [{'id': 'lib-1', 'owner_user_id': 'u1', 'label': 'roms', 'shared': False}]
+    assert tables_queried == ['fridge_library']

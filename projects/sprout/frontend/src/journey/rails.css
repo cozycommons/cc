@@ -222,6 +222,13 @@ li[data-first="true"] .rl-tag {
   scale: 1;
 }
 
+@media (hover: none) {
+  .rl-play {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
 .rl-progress {
   position: absolute;
   inset: auto 0 0;

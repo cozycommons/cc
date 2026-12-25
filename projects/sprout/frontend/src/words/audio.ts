@@ -7,14 +7,21 @@ import { newestPerLabel } from "../libraries";
 export interface ClipAudio {
   prepare: (refs: readonly MediaRef[]) => Promise<void>;
   play: (ref: MediaRef) => Promise<void>;
+  stop: () => void;
 }
 
 export function useClipAudio(feedLibrary: FridgeLibraryItem | null): ClipAudio {
   const ids = useRef(new Map<string, string>());
   const player = useRef<HTMLAudioElement | null>(null);
+  const turn = useRef(0);
   if (feedLibrary) ids.current.set(feedLibrary.label, feedLibrary.library_id);
 
-  useEffect(() => () => player.current?.pause(), []);
+  const stop = useCallback(() => {
+    turn.current += 1;
+    player.current?.pause();
+  }, []);
+
+  useEffect(() => stop, [stop]);
 
   const libraryId = useCallback(async (label: string) => {
     if (!ids.current.has(label)) {
@@ -36,16 +43,23 @@ export function useClipAudio(feedLibrary: FridgeLibraryItem | null): ClipAudio {
 
   const play = useCallback(
     async (ref: MediaRef) => {
+      stop();
+      const mine = turn.current;
       const known = ids.current.get(ref.label);
       const ticket = (known && peekFridgeTicket(known)) || (await getFridgeTicket(await libraryId(ref.label)));
       const url = safeFridgeMemberUrl(ticket.base_url, ref.path);
       if (!url) throw new Error("Invalid clip path");
+      if (turn.current !== mine) return;
       const audio = (player.current ??= new Audio());
       audio.src = url;
-      await audio.play();
+      try {
+        await audio.play();
+      } catch (error) {
+        if (turn.current === mine) throw error;
+      }
     },
-    [libraryId],
+    [libraryId, stop],
   );
 
-  return { prepare, play };
+  return { prepare, play, stop };
 }

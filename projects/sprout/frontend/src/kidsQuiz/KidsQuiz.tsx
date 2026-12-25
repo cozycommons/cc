@@ -77,6 +77,7 @@ export function KidsQuiz({
   onClose,
   onCredited,
 }: KidsQuizProps) {
+  const { prepare, play, stop } = audio;
   const kidsOnly = prefs.audience_preset === "kids";
   const companion = companionOf(prefs);
   const [choiceCount, setChoiceCount] = useState<2 | 3>(() => (kidsOnly ? 2 : 3));
@@ -111,12 +112,14 @@ export function KidsQuiz({
 
   const round = rounds[index] ?? null;
   const posterRef = round?.media.kind === "poster" ? round.media.ref : null;
+  const audioLabel = round?.audioRef?.label;
+  const audioPath = round?.audioRef?.path;
   const posterUrl = usePosterUrl(posterRef, feedLibrary);
 
   useEffect(() => {
     const refs = rounds.flatMap((entry) => (entry.audioRef ? [entry.audioRef] : []));
-    if (refs.length > 0) void audio.prepare(refs).catch(() => undefined);
-  }, [rounds, audio]);
+    if (refs.length > 0) void prepare(refs).catch(() => undefined);
+  }, [rounds, prepare]);
 
   useEffect(
     () => () => {
@@ -132,7 +135,7 @@ export function KidsQuiz({
       setAudioNote(null);
       setListening(true);
       window.clearTimeout(listenTimer.current);
-      void audio.play(ref).then(
+      void play(ref).then(
         () => {
           listenTimer.current = window.setTimeout(() => setListening(false), 1400);
         },
@@ -142,16 +145,16 @@ export function KidsQuiz({
         },
       );
     },
-    [audio],
+    [play],
   );
 
   useEffect(() => {
     setPosterBroken(false);
     setAudioNote(null);
-    if (!done && round?.audioRef) {
-      playRoundAudio(round.audioRef, false);
-    }
-  }, [round?.id, round?.audioRef, done, playRoundAudio]);
+    if (done || !audioLabel || !audioPath) return;
+    playRoundAudio({ label: audioLabel, path: audioPath }, false);
+    return stop;
+  }, [run, round?.id, audioLabel, audioPath, done, playRoundAudio, stop]);
 
   function reset(nextChoiceCount?: 2 | 3) {
     if (nextChoiceCount) setChoiceCount(nextChoiceCount);
