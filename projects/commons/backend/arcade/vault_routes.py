@@ -10,6 +10,7 @@ import re
 import tempfile
 import threading
 import time
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -18,15 +19,17 @@ from typing import IO
 from urllib.parse import quote
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
+from storage3.utils import StorageException
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
-from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable
+from .save_vault import HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable, describe
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,8 @@ MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_SESSIONS = 100
 MAX_SESSION_MS = 24 * 3600 * 1000
 TOKEN = re.compile(r"cozysave_[A-Za-z0-9_-]{43}")
+CARTRIDGE_CODE = re.compile(r"[A-Z0-9]{4}")
+READ_TRIES = 3
 MAX_ID = 2**63 - 1
 
 router = APIRouter()
@@ -130,6 +135,22 @@ def is_game(platform: str, head: bytes) -> bool:
     if platform == "nds":
         return head[0x15C:0x15E] == DS_LOGO_CHECKSUM
     return head[0xB2:0xB3] == b"\x96" if platform == "gba" else head[0x104:0x10C] == GAME_BOY_LOGO
+
+
+def cartridge_code(platform: str, head: bytes) -> str | None:
+    if platform == "gba":
+        raw = head[0xAC:0xB0]
+    elif platform == "nds":
+        raw = head[0x0C:0x10]
+    elif len(head) > 0x143 and head[0x143] in (0x80, 0xC0):
+        raw = head[0x13F:0x143]
+    else:
+        return None
+    try:
+        code = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return code if CARTRIDGE_CODE.fullmatch(code) and any(char.isalpha() for char in code) else None
 
 
 def answer(call, *args):
@@ -275,15 +296,16 @@ def web_save(row: dict, head_save_id: int | None) -> dict:
 def vault_overview(request: Request, user=Depends(current_user)):
     user_id, state = str(user.id), vault(request)
     games, found, fridge = library_now(request, user_id)
-    waiting = [row["game_id"] for row in state.held(user_id)]
+    waiting = Counter(row["game_id"] for row in state.held(user_id))
     return reply({
         "fridge": fridge,
         "devices": state.devices(user_id),
         "games": [{
             "id": game["id"], "name": title(game), "platform": PLATFORMS[game["platform"]][1],
-            "available": available(game, found), "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
-            "held": waiting.count(game["id"]),
-        } for game in games if available(game, found) or game["head_at"] or game["id"] in waiting],
+            "cartridge_code": game.get("cartridge_code"),
+            "available": is_available, "uploaded": bool(game["rom_blob"]), "saved_at": game["head_at"], "play_ms": game["play_ms"],
+            "held": waiting[game["id"]],
+        } for game in games if (is_available := available(game, found)) or game["head_at"] or game["id"] in waiting],
     })
 
 
@@ -319,7 +341,8 @@ def vault_add_game(body: NewGame, request: Request, user=Depends(current_user)):
         if pack(source, packed) != body.sha256:
             raise HTTPException(422, "The upload was damaged on the way. Try again.", headers=HEADERS)
         try:
-            game_id = vault(request).add_rom(user_id, body.sha256, file_name, platform, size, packed.name)
+            game_id = vault(request).add_rom(user_id, body.sha256, file_name, platform, size, packed.name,
+                                             cartridge_code(platform, head))
         except VaultFull:
             raise HTTPException(507, f"You can keep {MAX_ROMS} games here. Remove one first.", headers=HEADERS) from None
     return reply({"id": game_id}, 201)
@@ -350,6 +373,46 @@ async def vault_upload(game_id: int, request: Request, user=Depends(current_user
         raise HTTPException(422, "That file is empty", headers=HEADERS)
     result = await run_in_threadpool(answer, state.push, user_id, game["id"], "save", f"{title(game)}.sav"[-255:], data, "web")
     return reply({"id": result["save"]["id"], "current": result["current"], "held": result["save"]["held"]})
+
+
+class CarryOver(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_game_id: int = Field(gt=0, le=MAX_ID)
+
+
+@router.post("/vault/games/{game_id}/saves/carry-over")
+def vault_carry_over(game_id: int, body: CarryOver, request: Request, user=Depends(current_user)):
+    state, user_id = vault(request), str(user.id)
+    target_id, source_id = checked(game_id), checked(body.from_game_id)
+    target = answer(state.game, user_id, target_id)
+    source = answer(state.game, user_id, source_id)
+    if source["id"] == target["id"]:
+        raise HTTPException(422, "Choose another game to continue from", headers=HEADERS)
+    if source["platform"] != target["platform"]:
+        raise HTTPException(422, "Choose a game for the same console", headers=HEADERS)
+    data = None
+    for _ in range(READ_TRIES):
+        if source["head_save_id"] is None:
+            raise HTTPException(422, "That game has no save yet", headers=HEADERS)
+        try:
+            head = state.save(user_id, source["head_save_id"], "save")
+            if head["info"].get("blank"):
+                raise HTTPException(422, "Blank saves cannot be copied", headers=HEADERS)
+            if head["bytes"] > save_limit(target["platform"]):
+                raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
+            data = state.read(user_id, head)
+        except (VaultMissing, StorageException, httpx.HTTPError):
+            source = answer(state.game, user_id, source_id)
+            continue
+        break
+    if data is None:
+        raise HTTPException(503, "That save is not available right now", headers={**HEADERS, "Retry-After": "5"})
+    if not data or describe(data)["info"].get("blank"):
+        raise HTTPException(422, "Blank saves cannot be copied", headers=HEADERS)
+    if len(data) > save_limit(target["platform"]):
+        raise HTTPException(413, "File exceeds the size limit", headers=HEADERS)
+    result = answer(state.copy_save, user_id, target["id"], f"{title(target)}.sav"[-255:], data)
+    return reply({"id": result["save"]["id"], "current": result["current"], "copied": result["stored"]})
 
 
 @router.get("/vault/games/{game_id}/saves/{save_id}/file")
@@ -496,7 +559,11 @@ def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = 
     game = answer(vault(request).game, user_id, checked(rom_id))
     if game["rom_blob"]:
         return added_rom(request, user_id, game, HEADERS)
-    _, found = romm_library(request, user_id)
+    try:
+        found = roms(request, user_id)
+    except STORE_ERRORS:
+        logger.warning("arcade save vault could not read Fridge", exc_info=True)
+        raise HTTPException(503, "Cozy Fridge is not answering", headers={**HEADERS, "Retry-After": "5"}) from None
     rom = found.get(game["rom_sha256"])
     if rom is None:
         raise HTTPException(404, "Add that game again on the Saves page", headers=HEADERS)

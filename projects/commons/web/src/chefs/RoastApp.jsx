@@ -1,7 +1,7 @@
 import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
-import { getUrl } from '../api.js';
+import { calculatePlan, calculateTuning } from './calculations.js';
 import { useCommonsIdentity } from '../components/commonsIdentity.js';
 import { COOKS_KEY, forgetCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
 import { Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
@@ -48,11 +48,7 @@ export function forgetPlans() { plans.clear(); }
 function planFor(query) {
   let promise = plans.get(query);
   if (!promise) {
-    promise = fetch(`${getUrl()}/chefs/roast/plan?${query}`).then(async (response) => {
-      const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : 'Could not plan the cook.');
-      return body;
-    });
+    promise = calculatePlan(query);
     promise.then((value) => { promise.status = 'fulfilled'; promise.value = value; },
       (reason) => { promise.status = 'rejected'; promise.reason = reason; });
     plans.set(query, promise);
@@ -266,15 +262,13 @@ export default function RoastApp() {
   const retune = async (fan, cooks) => {
     const mine = cooks.filter((c) => c.form.fan === fan && c.readings.length >= 3);
     if (!mine.length) return;
-    const response = await fetch(`${getUrl()}/chefs/roast/tune`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fan, cooks: mine.map((c) => ({
+    let body;
+    try {
+      body = await calculateTuning({ fan, cooks: mine.map((c) => ({
         shape: c.form.shape, thickness_mm: Math.round(c.form.mm), start_c: c.form.start,
         weight_g: Math.round(c.form.lb * G_PER_LB), oven_c: Math.round(toC(c.form.ovenF)), readings: c.readings,
-      })) }),
-    });
-    const body = await response.json().catch(() => null);
-    if (!response.ok) { setTuneError(typeof body?.detail === 'string' ? body.detail : 'Could not tune to this oven.'); return; }
+      })) });
+    } catch (error) { setTuneError(error.message); return; }
     setTuneError(null);
     forgetPlans();
     saveOvens({ ...load(OVEN_KEY, {}), [ovenKey(fan)]: { h: body.h, base: body.default_h, rms_c: body.rms_c, cooks: body.cooks } });

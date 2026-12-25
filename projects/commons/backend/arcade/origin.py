@@ -38,13 +38,15 @@ def player_origin(value: str | None = None) -> str | None:
 
 
 
-def public_origin(conn: HTTPConnection) -> str:
-    if configured := player_origin():
-        return configured
+def request_origin(conn: HTTPConnection) -> str:
     host = conn.url.hostname or ""
     behind_tls_proxy = "." in host and not host.replace(".", "").isdigit()
     secure = behind_tls_proxy or conn.url.scheme in {"https", "wss"}
     return f"{'https' if secure else 'http'}://{conn.url.netloc}"
+
+
+def public_origin(conn: HTTPConnection) -> str:
+    return player_origin() or request_origin(conn)
 
 
 def public_websocket_origin(conn: HTTPConnection) -> str:

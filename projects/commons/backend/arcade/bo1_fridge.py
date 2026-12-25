@@ -496,10 +496,12 @@ def bo1_fridge_warm(
     all_states: dict[str, str] = {}
     queued_total = 0
     seen_areas: set[str] = set()
+    last_err: Response | None = None
     for lib in libs:
         index, err = _load_bo1_index(request, fridge, owner_user_id, lib, base_headers)
         if err is not None:
-            return err
+            last_err = err
+            continue
         # Warm only areas owned by this library that a newer library hasn't already covered
         filtered_areas = {
             area: info
@@ -526,6 +528,8 @@ def bo1_fridge_warm(
         queued_total += len(members)
         for item in opened:
             all_states[str(item["path"])] = str(item["state"])
+    if last_err is not None and not all_states:
+        return last_err
     return JSONResponse(
         {
             "library_label": str(libs[0].get("label") or ""),

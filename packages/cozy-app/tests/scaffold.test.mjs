@@ -10,7 +10,7 @@ test('create, register, build, and check a private app with generated MCP tools'
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = resolve(import.meta.dirname, '../../..')
   for (const path of [
-    'package.json', 'packages/cozy-app', 'packages/design-system/cozy-wabi',
+    'package.json', 'packages/cozy-app', 'packages/canvas', 'packages/design-system/cozy-wabi',
     'scripts/create-cozy-app.mjs', 'scripts/cozy-sync.mjs', 'scripts/cozy-app-template',
     'projects/ping', 'projects/vital', 'projects/commons/web/src/design/commons-theme.css',
     'infra/apps/edge/apps.json', 'infra/apps/edge/wrangler.jsonc',

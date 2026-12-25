@@ -14,7 +14,7 @@ it.each([['/', '/account#beli'], ['/account', '/dice'], ['/', '/%61ccount'], ['/
   expect(screen.queryByText('Navigate')).toBeNull();
 });
 
-it.each([['/dice', '/trips'], ['/account', '/account?tab=agents'], ['/account', '/account#beli'], ['/crowdset', '/crowdset/niteharts'], ['/arcade', '/arcade/kids']])(
+it.each([['/dice/leaderboard/elo', '/dice/tournaments'], ['/account', '/account?tab=agents'], ['/account', '/account#beli'], ['/crowdset', '/crowdset/niteharts'], ['/arcade', '/arcade/kids']])(
   'renders without reloading within one document kind: %s to %s', async (from, to) => {
   window.history.replaceState({}, '', from);
   const reload = vi.fn();

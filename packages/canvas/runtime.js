@@ -23,6 +23,25 @@ export function isCanvasFrame() {
   return activeContext !== null;
 }
 
+export function isTrustedCanvasOrigin(origin) {
+  if (!origin || typeof window === 'undefined') return false;
+  if (origin === window.location.origin) return true;
+  if (origin === 'https://cozycommons.dev') return true;
+  return /^https:\/\/[a-z0-9-]+\.cozycommons\.dev$/.test(origin);
+}
+
+function resolveParentOrigin() {
+  if (typeof document !== 'undefined' && document.referrer) {
+    try {
+      const refOrigin = new URL(document.referrer).origin;
+      if (isTrustedCanvasOrigin(refOrigin)) return refOrigin;
+    } catch {
+      // fall through
+    }
+  }
+  return typeof window !== 'undefined' ? window.location.origin : '';
+}
+
 export function getCanvasAuth() {
   return activeContext?.fixture?.auth ?? null;
 }
@@ -151,7 +170,8 @@ export function createFixtureFetch(fixture, fallbackFetch = globalThis.fetch?.bi
     }
 
     // Fall back to real fetch for same-origin static assets, otherwise return clean 404 JSON
-    if (urlObj.origin === (typeof window !== 'undefined' ? window.location.origin : '') && !urlObj.pathname.startsWith('/dice')) {
+    const isApiPath = urlObj.pathname.startsWith('/dice') || urlObj.pathname.startsWith('/api/') || urlObj.pathname.startsWith('/workout/');
+    if (urlObj.origin === (typeof window !== 'undefined' ? window.location.origin : '') && !isApiPath) {
       return fallbackFetch(input, init);
     }
 
@@ -194,6 +214,8 @@ export function initCanvasFrameRuntime() {
   const nativeFetch = window.fetch.bind(window);
   window.fetch = createFixtureFetch(fixture, nativeFetch);
 
+  const parentOrigin = resolveParentOrigin();
+
   // Prevent min-h-screen / 100vh feedback loops when the parent auto-sizes this iframe.
   const styleEl = document.createElement('style');
   styleEl.textContent = 'html, body, #root, .min-h-screen { min-height: 0 !important; } body { overflow: hidden !important; }';
@@ -212,7 +234,7 @@ export function initCanvasFrameRuntime() {
     lastReported = height;
     window.parent?.postMessage(
       { type: 'cozy-canvas:resize', frameId: params.frameId, height },
-      window.location.origin,
+      parentOrigin,
     );
   };
 
@@ -278,7 +300,7 @@ export function initCanvasFrameRuntime() {
             clientX: e.clientX,
             clientY: e.clientY,
           },
-          window.location.origin,
+          parentOrigin,
         );
       }
     },
@@ -296,13 +318,13 @@ export function initCanvasFrameRuntime() {
       if (e.code === 'Space') e.preventDefault();
       window.parent?.postMessage(
         { type: 'cozy-canvas:keydown', code: e.code, key: e.key, shiftKey: e.shiftKey },
-        window.location.origin,
+        parentOrigin,
       );
     }
   });
   window.addEventListener('keyup', (e) => {
     if (e.code === 'Space') {
-      window.parent?.postMessage({ type: 'cozy-canvas:keyup', code: e.code, key: e.key }, window.location.origin);
+      window.parent?.postMessage({ type: 'cozy-canvas:keyup', code: e.code, key: e.key }, parentOrigin);
     }
   });
 
@@ -310,7 +332,7 @@ export function initCanvasFrameRuntime() {
   const reportRoute = () => {
     window.parent?.postMessage(
       { type: 'cozy-canvas:route', frameId: params.frameId, pathname: window.location.pathname },
-      window.location.origin,
+      parentOrigin,
     );
   };
   const origPush = window.history.pushState.bind(window.history);
@@ -358,19 +380,19 @@ export function initCanvasFrameRuntime() {
     }
     window.parent?.postMessage(
       { type: 'cozy-canvas:pin-rects', frameId: params.frameId, positions },
-      window.location.origin,
+      parentOrigin,
     );
   };
 
   window.addEventListener('message', (event) => {
-    if (event.origin !== window.location.origin) return;
+    if (!isTrustedCanvasOrigin(event.origin)) return;
     const data = event.data;
     if (!data?.type || data.frameId !== params.frameId) return;
     if (data.type === 'cozy-canvas:pick') {
       const anchor = captureElementAnchor(document, data.x, data.y);
       window.parent?.postMessage(
         { type: 'cozy-canvas:picked', frameId: params.frameId, requestId: data.requestId, anchor },
-        window.location.origin,
+        event.origin,
       );
     } else if (data.type === 'cozy-canvas:sync-pins') {
       trackedPins = Array.isArray(data.pins) ? data.pins : [];

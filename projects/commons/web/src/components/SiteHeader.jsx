@@ -61,16 +61,18 @@ export default function SiteHeader({
   product, to, icon, children, onProductClick, productDisabled = false, back = true, backFallback,
   accountItems, onSignIn, returnTo,
 }) {
+  const chefsApp = window.location.hostname === 'chefs.cozycommons.dev';
+  const HomeLink = chefsApp ? 'a' : Link;
   return (
     <header className={`cc-sitebar${product ? ' cc-sitebar--product' : ''}`}>
       {/* One lockup: the mascot, then the product's sticker and name. */}
       <div className="cc-sitebar-lockup">
         {product && to && back && <BackButton home={to} fallback={backFallback} disabled={productDisabled} />}
-        <Link to="/" className="cc-sitebar-home" aria-label="Cozy Commons home">
+        <HomeLink {...(chefsApp ? { href: 'https://cozycommons.dev/' } : { to: '/' })} className="cc-sitebar-home" aria-label="Cozy Commons home">
           {/* The site has no dark theme, so the header keeps the light palette in every colour scheme. */}
           <CozyMascot size={32} tone="light" animated className="cc-sitebar-mascot" />
           {!product && <span className="cc-sitebar-site">Cozy Commons</span>}
-        </Link>
+        </HomeLink>
         {product && (
           <Link to={to} className={`cc-sitebar-wordmark${icon ? ' cc-sitebar-wordmark--icon' : ''}`} aria-disabled={productDisabled || undefined} onClick={(event) => {
               if (productDisabled) { event.preventDefault(); return; }

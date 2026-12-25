@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
+import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
@@ -243,6 +244,8 @@ export default function Arcade() {
   const [launchingExternal, setLaunchingExternal] = useState('');
   const panelButton = useRef(null);
   const panelClose = useRef(null);
+
+  useEffect(() => registerPageAgent(), []);
 
   const api = getUrl().replace(/\/$/, '');
   const player = playerBase();

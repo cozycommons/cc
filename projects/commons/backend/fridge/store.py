@@ -279,11 +279,14 @@ class Store:
                 return None
         return None
 
-    def library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
+    def owned_library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
         query = self.table('library').select(LIBRARY_COLUMNS).eq('owner_user_id', owner_user_id)
         if app is not None:
             query = query.eq('app', app)
-        owned = [{**row, 'shared': False} for row in (query.order('published_at').execute().data or [])]
+        return [{**row, 'shared': False} for row in (query.order('published_at').execute().data or [])]
+
+    def library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
+        owned = self.owned_library(owner_user_id, app)
         seen = {row['id'] for row in owned}
 
         moment = now()
@@ -526,16 +529,11 @@ class Store:
         )
 
     def objects_summary(self, owner_user_id: str) -> dict:
-        rows = (
-            self.table('objects')
-            .select('size,packed')
-            .eq('owner_user_id', owner_user_id)
-            .execute()
-            .data
-            or []
-        )
-        return {
-            'object_count': len(rows),
-            'unpacked_bytes': sum(int(row.get('size') or 0) for row in rows),
-            'packed_bytes': sum(int(row.get('packed') or 0) for row in rows),
-        }
+        row = self.client.rpc('fridge_objects_summary', {'p_owner_user_id': owner_user_id}).execute().data
+        if isinstance(row, dict):
+            return {
+                'object_count': int(row.get('object_count') or 0),
+                'unpacked_bytes': int(row.get('unpacked_bytes') or 0),
+                'packed_bytes': int(row.get('packed_bytes') or 0),
+            }
+        return {'object_count': 0, 'unpacked_bytes': 0, 'packed_bytes': 0}

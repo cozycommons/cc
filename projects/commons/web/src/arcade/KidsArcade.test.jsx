@@ -197,4 +197,35 @@ describe('KidsArcade', () => {
       title.remove();
     }
   });
+
+  it('opens Parent Corner via keyboard hold, focuses Close, and dismisses on Escape with focus restored', async () => {
+    let now = 0;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      return window.setTimeout(() => {
+        now += 700;
+        cb(now);
+      }, 0);
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => window.clearTimeout(id));
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      const parentsBtn = await screen.findByRole('button', {name: 'Hold for Parents'});
+      parentsBtn.focus();
+      fireEvent.keyDown(parentsBtn, {key: 'Enter'});
+
+      const dialog = await screen.findByRole('dialog', {name: 'Parent Corner'});
+      expect(dialog).toBeInTheDocument();
+      const closeBtn = within(dialog).getByRole('button', {name: 'Close Parent Corner'});
+      expect(closeBtn).toHaveFocus();
+
+      fireEvent.keyDown(window, {key: 'Escape'});
+      await waitFor(() => expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull());
+      await waitFor(() => expect(parentsBtn).toHaveFocus());
+    } finally {
+      nowSpy.mockRestore();
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
 });

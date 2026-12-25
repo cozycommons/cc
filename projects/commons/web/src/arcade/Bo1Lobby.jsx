@@ -11,7 +11,7 @@ import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
@@ -298,6 +298,8 @@ export default function Bo1Lobby({
   const [fridgeStatus, setFridgeStatus] = useState(null);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
+  const stopPollingRef = useRef(() => null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
@@ -316,19 +318,20 @@ export default function Bo1Lobby({
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
       try {
         const [m, list] = await Promise.all([request('bo1/meta'), request('bo1/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        if (code) clearInterval(id);
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
     };
+    id = setInterval(refresh, 4000);
     refresh();
-    if (code) return () => { cancelled = true; };
-    const id = setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
 
@@ -365,7 +368,7 @@ export default function Bo1Lobby({
   const loseRoom = useCallback((err) => {
     setRoom(null);
     setError('');
-    setRoomProblem({ closed: err.status === 404, message: err.message });
+    setRoomProblem({ closed: err.status === 404, code: err.code, message: err.message });
   }, []);
 
   useEffect(() => {
@@ -374,6 +377,7 @@ export default function Bo1Lobby({
     if (!session || !code) return undefined;
     let cancelled = false;
     let id = null;
+    let pending = null;
     const poll = async () => {
       try {
         const state = await request(`bo1/rooms/${encodeURIComponent(code)}`);
@@ -391,10 +395,13 @@ export default function Bo1Lobby({
         }
       }
     };
-    id = setInterval(poll, 2000);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request, loseRoom]);
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPollingRef.current = stop;
+    id = setInterval(tick, 2000);
+    tick();
+    return stop;
+  }, [session, code, request, loseRoom, rejoins]);
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -439,7 +446,13 @@ export default function Bo1Lobby({
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
+  const rejoin = () => run(async () => {
+    await request(roomPath(code, '/join'), 'POST');
+    setRejoins((n) => n + 1);
+  });
+
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/bo1');
   });
@@ -568,6 +581,7 @@ export default function Bo1Lobby({
               <button type="button" className="halo-btn halo-btn-primary" onClick={reopenRoom} disabled={busy}>
                 {busy ? 'Opening…' : 'Open a new room'}
               </button>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
               <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
             </div>
           </section>
