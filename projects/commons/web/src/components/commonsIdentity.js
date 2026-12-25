@@ -1,13 +1,15 @@
 import { useSyncExternalStore } from 'react';
+import { mayHaveSession, onceSessionPossible } from '../auth/authHint.js';
 import { returnHere, withoutSignInError } from '../auth/googleSignIn.js';
 
 // The signed-in Cozy Commons identity, shared by every project's header.
 //
 // One store per page: it loads the Supabase client after first paint (so
-// signed-out pages such as the home page never wait on it), follows auth
-// changes, and reads the Commons profile from GET /account. Until that answers,
-// the header shows the name and photo this browser last saw for the account, or
-// the session's name with a generated avatar. It never shows the Google photo:
+// signed-out pages such as the home page never wait on it, or fetch it until a
+// session could exist), follows auth changes, and reads the Commons profile
+// from GET /account. Until that answers, the header shows the name and photo
+// this browser last saw for the account, or the session's name with a
+// generated avatar. It never shows the Google photo:
 // people choose their Commons photo. Any failure leaves the page usable and
 // signed out rather than throwing into a product's render.
 
@@ -58,7 +60,7 @@ async function apiBase() {
 }
 
 export async function commonsRequest(path, { method = 'GET', body, credentials } = {}) {
-  const { data } = await client.auth.getSession();
+  const { data } = client ? await client.auth.getSession() : {};
   const token = data?.session?.access_token;
   if (!token) throw new Error('Sign in to manage your account.');
   const response = await fetch(`${await apiBase()}${path}`, {
@@ -101,7 +103,7 @@ function accept(session) {
   if (!sameUser) loadProfile(user);
 }
 
-async function start() {
+async function connect() {
   try {
     const { getClient } = await import('../supabase.js');
     client = getClient();
@@ -111,6 +113,11 @@ async function start() {
   } catch {
     set(SIGNED_OUT);
   }
+}
+
+function start() {
+  if (!mayHaveSession()) accept(null);
+  onceSessionPossible(connect);
 }
 
 function subscribe(listener) {

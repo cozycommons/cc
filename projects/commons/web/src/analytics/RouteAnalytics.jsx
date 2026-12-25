@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
+import { mayHaveSession, onceSessionPossible } from '../auth/authHint.js';
 import { projectForPath, trackEvent } from './events.js';
 
 // Navigation identity survives StrictMode remounts but changes for back/forward entries.
@@ -21,16 +22,16 @@ export default function RouteAnalytics() {
     document.addEventListener('visibilitychange', visible);
     let subscription;
     let disposed = false;
-    import('../supabase.js').then(({ getClient }) => {
+    let previous = mayHaveSession() ? undefined : null;
+    const stopWaiting = onceSessionPossible(() => import('../supabase.js').then(({ getClient }) => {
       if (disposed) return;
-      let previous;
       subscription = getClient().auth.onAuthStateChange((_event, session) => {
         const identity = session?.user?.id || null;
         if (previous !== undefined && previous !== identity) setTimeout(() => report('activity'), 0);
         previous = identity;
       }).data.subscription;
-    }).catch(() => { /* Local previews can lack auth configuration. */ });
-    return () => { disposed = true; clearInterval(timer); document.removeEventListener('visibilitychange', visible); subscription?.unsubscribe(); };
+    }).catch(() => { /* Local previews can lack auth configuration. */ }));
+    return () => { disposed = true; stopWaiting(); clearInterval(timer); document.removeEventListener('visibilitychange', visible); subscription?.unsubscribe(); };
   }, [pathname, key]);
   return null;
 }
