@@ -21,6 +21,10 @@ function fakeGame(view = '65') {
     view,
     commands: [],
     binds: [],
+    state: 10,
+    menus: 0,
+    _rex_bo1_client_state: () => game.state,
+    _rex_bo1_in_menus: () => game.menus,
     _rex_bo1_cmd_char(code) {
       if (code) { line += String.fromCharCode(code); return; }
       game.commands.push(line);
@@ -101,6 +105,18 @@ describe('Black Ops settings in the game', () => {
     controls.apply();
     controls.keepView();
     expect([game.commands, game.binds]).toEqual([[], []]);
+  });
+
+  it('leaves the view alone in the menus and while a map loads', () => {
+    const { game, controls } = start({ view: 90 });
+    game.state = 7;
+    controls.keepView();
+    Object.assign(game, { state: 10, menus: 1 });
+    controls.keepView();
+    expect(game.commands).toEqual([]);
+    game.menus = 0;
+    controls.keepView();
+    expect(game.view).toBe('90');
   });
 
   it('puts the view back after a spawn but leaves the camera shots of the game alone', () => {

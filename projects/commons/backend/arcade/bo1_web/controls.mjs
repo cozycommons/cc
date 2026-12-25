@@ -29,6 +29,7 @@ export const ACTIONS = Object.freeze([
 export const VIEWS = Object.freeze([65, 70, 75, 80, 85, 90, 95, 100]);
 export const AIM_SPEEDS = Object.freeze([40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150]);
 const USUAL_VIEW = VIEWS[0];
+const IN_GAME = 10;
 const USUAL = Object.freeze({ view: USUAL_VIEW, aim: 100, invert: false, adsToggle: false, keys: Object.freeze({}) });
 
 const NAMES = { Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right Shift', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
@@ -148,7 +149,8 @@ export function createGameControls({ game, get, text = gameText() }) {
   // The game goes back to its usual view at every spawn, and has others for its own camera shots. Those are left alone.
   function keepView() {
     const { view } = get();
-    if (!game._rex_bo1_cmd_char || (view === USUAL_VIEW && shown === USUAL_VIEW)) return;
+    if (view === USUAL_VIEW && shown === USUAL_VIEW) return;
+    if (!game._rex_bo1_cmd_char || !(game._rex_bo1_client_state?.() >= IN_GAME) || game._rex_bo1_in_menus?.() === 1) return;
     const now = Number(queryDvar(game, 'cg_fov'));
     if (now === view) shown = view;
     else if (now === USUAL_VIEW || now === shown) {
