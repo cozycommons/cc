@@ -63,14 +63,16 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge usage [NAMESPACE] [--unused-days N]
                             retrievals per object on every machine, largest first;
                             --unused-days keeps objects not stored or read in N days
-  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB]
+  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB] [--ttl DURATION] [--compression fast|default|better|best]
                 [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
+  fridge prune [NAMESPACE] [--apply] [--gc-grace DURATION]
+                            list (or with --apply, delete) expired regenerable/cited objects past their --ttl
   fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
   fridge unpublish REF
   fridge thaw REF DEST [--member PATH | --match GLOB]
                             restore an object, one file, or every file whose path
                             or path suffix matches GLOB (* also crosses folders)
-  fridge verify [REF] [--full] [--limit N]
+  fridge verify [REF] [--sync] [--full] [--limit N]
                             verify remote objects (or full cryptographic contents with --full)
   fridge table put SRC --table TABLE --partition PART [--name NAME] [--purpose TEXT]
   fridge query SQL [--table TABLE]... [--limit N]
@@ -157,6 +159,7 @@ var codes = []struct {
 	{drive.ErrQuota, "drive_quota", 8},
 	{drive.ErrResponse, "drive_bad_response", 6},
 	{drive.ErrIntegrity, "integrity", 3},
+	{remote.ErrIntegrity, "integrity", 3},
 	{remote.ErrUploadLimit, "upload_limit", 8},
 	{remote.ErrBadPath, "unsafe_path", 3},
 	{remote.ErrNotFound, "not_found", 2},
@@ -172,6 +175,12 @@ var codes = []struct {
 	{tables.ErrNoTables, "not_found", 2},
 	{freezer.ErrBadName, "bad_name", 64},
 	{freezer.ErrBlockSize, "bad_block_size", 64},
+	{freezer.ErrPublishTTL, "publish_ttl", 64},
+	{archive.ErrCompression, "bad_compression", 64},
+	{drive.ErrAmbiguous, "ambiguous_path", 3},
+	{freezer.ErrBadTTL, "bad_ttl", 64},
+	{freezer.ErrIrreplaceableTTL, "irreplaceable_ttl", 64},
+	{freezer.ErrDeleteUnsupported, "delete_unsupported", 6},
 	{tables.ErrNotReadOnly, "read_only", 64},
 	{tables.ErrUnsupportedInput, "unsupported_input", 64},
 	{tables.ErrBadRow, "bad_input", 64},
@@ -634,7 +643,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
-		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "block-size")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "block-size", "ttl", "compression")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
@@ -648,6 +657,18 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 				return nil, err
 			}
 		}
+		if len(a.flags["ttl"]) > 0 {
+			if publish {
+				return nil, freezer.ErrPublishTTL
+			}
+			rawTTL := a.one("ttl", "")
+			if opts.TTL, err = freezer.ParseTTL(rawTTL); err != nil {
+				return nil, err
+			}
+		}
+		if opts.Compression, err = archive.CompressionLevel(a.one("compression", "best")); err != nil {
+			return nil, err
+		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
 			s, err := f.Freeze(ctx, a.pos[0], opts)
 			if err != nil || !publish {
@@ -658,6 +679,25 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 				return nil, err
 			}
 			return map[string]any{"object": s, "library": lib}, nil
+		})
+	case "prune":
+		rest, apply, err := stripBoolFlag(args[1:], "--apply")
+		if err != nil {
+			return nil, errUsage
+		}
+		a, err := parseArgs(rest, "gc-grace")
+		if err != nil || len(a.pos) > 1 || (len(a.pos) == 1 && strings.HasPrefix(a.pos[0], "-")) {
+			return nil, errUsage
+		}
+		opts := freezer.PruneOptions{Apply: apply, Code: code}
+		if len(a.pos) == 1 {
+			opts.Namespace = a.pos[0]
+		}
+		if opts.GCGrace, err = freezer.ParseGCGrace(a.one("gc-grace", "0")); err != nil {
+			return nil, err
+		}
+		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			return f.Prune(ctx, opts)
 		})
 	case "publish":
 		a, err := parseArgs(args[1:], "label", "kind", "entry", "app")
@@ -689,6 +729,10 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		if err != nil {
 			return nil, errUsage
 		}
+		rest, syncFirst, err := stripBoolFlag(rest, "--sync")
+		if err != nil {
+			return nil, errUsage
+		}
 		a, err := parseArgs(rest, "limit")
 		if err != nil || len(a.pos) > 1 {
 			return nil, errUsage
@@ -705,6 +749,11 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			opts.Limit = limit
 		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) {
+			if syncFirst {
+				if _, err := f.Sync(ctx); err != nil {
+					return nil, err
+				}
+			}
 			return f.Verify(ctx, opts)
 		})
 	case "table":
@@ -790,7 +839,14 @@ func execute(args []string, stdout io.Writer) int {
 	if err != nil {
 		f, code := classify(err)
 		fmt.Fprintln(stderr, "fridge:", err)
-		emit(stdout, map[string]failure{"error": f})
+		if report, ok := result.(*freezer.PruneResult); ok && report != nil && len(report.Errors) > 0 {
+			emit(stdout, struct {
+				*freezer.PruneResult
+				Error failure `json:"error"`
+			}{report, f})
+		} else {
+			emit(stdout, map[string]failure{"error": f})
+		}
 		return code
 	}
 	emit(stdout, result)

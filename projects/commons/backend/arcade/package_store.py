@@ -195,8 +195,8 @@ def _entry_size(row: dict) -> int:
 
 def check_games(bundle: Package) -> None:
     games = bundle.games
-    if not isinstance(games, dict) or not 1 <= len(games) <= 32:
-        raise ValueError("A game package lists between 1 and 32 games")
+    if not isinstance(games, dict) or not 1 <= len(games) <= 64:
+        raise ValueError("A game package lists between 1 and 64 games")
     for game_id, game in games.items():
         if not isinstance(game_id, str) or not GAME_ID.match(game_id) or not isinstance(game, dict):
             raise ValueError("Invalid game entry")

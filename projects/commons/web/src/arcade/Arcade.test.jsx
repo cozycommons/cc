@@ -184,6 +184,17 @@ it('keeps the finished game available for retry when a restart fails',async()=>{
  expect(replay).toBeEnabled();
  expect(screen.getByRole('region',{name:'Run finished'})).toBeInTheDocument();
 });
+it('opens by itself when the API was restarting as the page loaded',async()=>{
+ const answer=fetch.getMockImplementation();
+ const dropped=new Set();
+ fetch.mockImplementation((url,options={})=>{
+  if((options.method??'GET')==='GET'&&!dropped.has(url)){dropped.add(url);return Promise.reject(new TypeError('Failed to fetch'));}
+  return answer(url,options);
+ });
+ renderArcade();
+ expect(await screen.findByRole('button',{name:'Play'},{timeout:4000})).toBeEnabled();
+ expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+});
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();
  fireEvent.click(await screen.findByRole('button',{name:'Play'}));

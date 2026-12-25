@@ -89,6 +89,7 @@ jobs:
           docker buildx build --load \
             --cache-from=type=gha,scope=commons-backend \
             --cache-to=type=gha,scope=commons-backend,mode=max \
+            --build-arg "GIT_SHA=${GITHUB_SHA}" \
             -t "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-backend:main" \
             -f projects/commons/backend/Dockerfile .
@@ -130,6 +131,7 @@ jobs:
           docker buildx build --load \
             --cache-from=type=gha,scope=commons-web \
             --cache-to=type=gha,scope=commons-web,mode=max \
+            --build-arg "GIT_SHA=${GITHUB_SHA}" \
             --build-arg VITE_API_URL=https://api.cozycommons.dev \
             --build-arg VITE_SUPABASE_URL=https://dhjnrnhjghsulbevfhno.supabase.co \
             --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG \
@@ -137,7 +139,7 @@ jobs:
             -t "ghcr.io/cozycommons/commons-web:main" \
             -f projects/commons/web/Dockerfile .
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-web:sha-${short_sha}" -ec \
-            'test -f /usr/share/nginx/html/index.html && test -f /etc/nginx/templates/default.conf.template'
+            'test -f /usr/share/nginx/html/index.html && test -f /usr/share/nginx/html/version.json && test -f /etc/nginx/templates/default.conf.template'
       - name: Push web image to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

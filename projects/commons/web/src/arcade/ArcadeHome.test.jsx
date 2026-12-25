@@ -50,8 +50,10 @@ describe('Arcade home', () => {
   });
 
   it('puts a handheld game with the games you play alone', () => {
-    open({games: [...GAMES, {id: 'pokemon-gen1', title: 'Pokémon', kind: 'web_bundle', group: 'Handheld Games'}]});
-    expect(titles('Play now')).toContain('Pokémon');
+    open({games: [...GAMES, {id: 'pokemon-gen1', title: 'Pokémon', kind: 'web_bundle', group: 'Handheld Games'},
+      {id: 'handheld', title: 'Game Boy & DS', kind: 'web_bundle', group: 'Handheld Games'}]});
+    expect(titles('Play now').slice(-2)).toEqual(['Pokémon', 'Game Boy & DS']);
+    expect(shelf('Play now').getByText('Touch, keyboard or gamepad')).toBeTruthy();
     expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
     expect(shelf('Play now').getByText('Touch or keyboard')).toBeTruthy();
   });
@@ -61,6 +63,7 @@ describe('Arcade home', () => {
     const guest = open({games, guest: true});
     expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
     expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
+    expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).closest('li').textContent).toContain('Experimental');
     expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
     guest.unmount();
     open({games});

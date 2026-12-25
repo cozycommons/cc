@@ -9,11 +9,15 @@ export interface FsrsState {
 }
 
 const DAY_MS = 86_400_000;
+const HINT_FACTOR = 0.6;
+
+export const KNOWN_REPS = 3;
 
 export function scheduleFsrs(
   current: Pick<FsrsState, "stability" | "difficulty" | "reps" | "lapses">,
   rating: FsrsRating,
   nowMs: number,
+  options: { hint?: boolean } = {},
 ): FsrsState & { interval_days: number } {
   let stability = Math.max(0.25, current.stability || 1.0);
   let difficulty = Math.min(10, Math.max(1, current.difficulty || 5.0));
@@ -53,11 +57,12 @@ export function scheduleFsrs(
     Math.max(1, difficulty + (rating === 2 ? 0.25 : rating === 3 ? -0.1 : -0.45)),
   );
 
-  const intervalDays = Math.max(0.25, stability);
+  const hinted = options.hint === true;
+  const intervalDays = Math.max(0.25, stability) * (hinted ? HINT_FACTOR : 1);
   return {
-    stability: round2(stability),
+    stability: round2(hinted ? stability * HINT_FACTOR : stability),
     difficulty: round2(difficulty),
-    reps,
+    reps: hinted ? current.reps || 0 : reps,
     lapses,
     due_at: nowMs + Math.round(intervalDays * DAY_MS),
     interval_days: round2(intervalDays),

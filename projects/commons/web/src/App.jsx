@@ -48,6 +48,7 @@ const FloorPlannerApp = lazyWithRecovery(loadFloorPlannerApp);
 const SmartHomeApp = lazyWithRecovery(loadSmartHomeApp);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
+const LegacyChefsSignIn = lazyWithRecovery(() => import('./chefs/LegacyChefsSignIn.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
@@ -67,6 +68,7 @@ const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
 const DesignIndex = lazyWithRecovery(() => import('./design/DesignIndex.jsx'));
 const DiceDesignApp = lazyWithRecovery(() => import('@cozy/design-system/dice/App.jsx'));
+const CanvasEntry = lazyWithRecovery(() => import('./canvas/CanvasEntry.jsx'));
 
 // The app chunk would otherwise only start downloading after the lazy Supabase
 // provider resolves and renders it; start both together. Load errors surface
@@ -90,10 +92,19 @@ function LegacyVitalRedirect() {
   return <main><a href={target}>Open VITAL Brooklyn live headcount</a></main>;
 }
 
-// Sous vide is a Cozy Chefs technique; old links keep their screen (#plan, #cooking).
-function LegacySousVideRedirect() {
-  const { search, hash } = useLocation();
-  return <Navigate replace to={`/chefs/sousvide${search}${hash}`} />;
+function LegacyChefsRedirect({ sousVide = false }) {
+  const { pathname, search, hash } = useLocation();
+  if (window.location.hostname !== 'cozycommons.dev') {
+    return sousVide ? <Navigate replace to={`/chefs/sousvide${search}${hash}`} />
+      : <React.Suspense fallback={null}><ChefsRoutes /></React.Suspense>;
+  }
+  const path = sousVide ? '/chefs/sousvide' : /^\/chefs\/?$/i.test(pathname) ? '/' : pathname;
+  return <ChefsExternalRedirect target={`https://chefs.cozycommons.dev${path}${search}${hash}`} />;
+}
+
+function ChefsExternalRedirect({ target }) {
+  React.useEffect(() => { window.location.replace(target); }, [target]);
+  return <main><a href={target}>Open Cozy Chefs</a></main>;
 }
 
 // Shown before the Trips bundle (and its stylesheet) arrives, so it carries its own paper colours.
@@ -139,8 +150,9 @@ export default function App() {
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />
           <Route path="/vital" element={<LegacyVitalRedirect />} />
-          <Route path="/sousvide" element={<LegacySousVideRedirect />} />
-          <Route path="/chefs/*" element={<React.Suspense fallback={null}><ChefsRoutes /></React.Suspense>} />
+          <Route path="/sousvide" element={<LegacyChefsRedirect sousVide />} />
+          <Route path="/chefs-sign-in" element={<React.Suspense fallback={null}><LegacyChefsSignIn /></React.Suspense>} />
+          <Route path="/chefs/*" element={<LegacyChefsRedirect />} />
           <Route path="/tape/*" element={<React.Suspense fallback={<TapeSplash />}><PreloadedSupabaseRoute load={loadCoachApp}><CoachApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/coach/*" element={<React.Suspense fallback={<TapeSplash />}><PreloadedSupabaseRoute load={loadCoachApp}><CoachApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/fantasy/*" element={<React.Suspense fallback={null}><Fantasy /></React.Suspense>} />
@@ -148,6 +160,8 @@ export default function App() {
           <Route path="/crowd-set" element={<LegacyCrowdsetRedirect />} />
           <Route path="/design" element={<React.Suspense fallback={null}><DesignIndex /></React.Suspense>} />
           <Route path="/design/dice" element={<React.Suspense fallback={null}><DiceDesignApp /></React.Suspense>} />
+          <Route path="/canvas" element={<React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense>} />
+          <Route path="/__canvas" element={<React.Suspense fallback={<p>Opening Canvas…</p>}><CanvasEntry /></React.Suspense>} />
           <Route
             path="/dice/*"
             element={(

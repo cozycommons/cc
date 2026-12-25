@@ -38,4 +38,21 @@ func TestLocalRoundTrip(t *testing.T) {
 	if _, err := l.Put(ctx, "../escape", strings.NewReader(""), 0); !errors.Is(err, ErrBadPath) {
 		t.Fatalf("escape: %v", err)
 	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if removed, err := l.DeleteVerified(cancelled, info.Path, 5, info.SHA256); removed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled delete: %v %v", removed, err)
+	}
+	if removed, err := l.DeleteVerified(ctx, info.Path, 5, strings.Repeat("0", 64)); removed || !errors.Is(err, ErrIntegrity) {
+		t.Fatalf("mismatch: %v %v", removed, err)
+	}
+	if removed, err := l.DeleteVerified(ctx, "_sealed/ab/abc.cold", 5, info.SHA256); !removed || err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := l.Stat(ctx, "_sealed/ab/abc.cold"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stat after delete: %v", err)
+	}
+	if removed, err := l.DeleteVerified(ctx, "_sealed/ab/abc.cold", 5, info.SHA256); removed || err != nil {
+		t.Fatalf("idempotent delete: %v", err)
+	}
 }

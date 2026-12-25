@@ -1,0 +1,4 @@
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self'; connect-src 'self' https://api.cozycommons.dev/sousvide/plan https://api.cozycommons.dev/sousvide/calibrate https://api.cozycommons.dev/sousvide/tune; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'self' https://cozycommons.dev/chefs-compat; frame-ancestors 'self' https://cozycommons.dev; worker-src 'self'; manifest-src 'self'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

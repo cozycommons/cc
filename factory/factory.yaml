@@ -14,9 +14,11 @@ workerDefaults:
     - COZYCOMMONS_ADMIN_TOKEN
     - CLOUDFLARE_API_TOKEN
     - OPENROUTER_API_KEY
+    - COZYCOMMONS_TEST_EMAIL
+    - COZYCOMMONS_TEST_PASSWORD
   mcpServers:
     Coolify:
-      warpId: 01a2214f-ab9a-70fd-a6de-c9d71526fb76
+      warpId: 01a2abe5-744a-7ace-bb29-4b07b25de2b5
 scorerDefaults:
   model: auto
 selfImprovement:
@@ -77,18 +79,18 @@ blueprint:
         - stage: verify
           when: The PR has merged into main.
     verify:
-      description: Monitor deployment and health after merge, and auto-fix errors immediately.
+      description: Validate changed live E2E / WebMCP flows after deployment lands and fix regressions immediately.
       worker: worker
-      inputs: The merged PR reference and which apps/services were touched (Cloudflare Workers Cozy Apps, shared Commons web/API, etc.).
-      outputs: Confirmation that deployment is live and healthy, or error details requiring an immediate hotfix/rollback.
+      inputs: The merged PR reference, merged commit SHA, and which user-facing flows or services were touched (Cloudflare Workers Cozy Apps, shared Commons web/API, etc.).
+      outputs: Confirmation that the changed live flows work end-to-end, or error details requiring a fix-forward PR.
       prompt: |
-        Verify that the merged change deploys cleanly and runs without errors.
-        1. Watch post-merge GitHub Actions workflows on `main` (including `deploy-workers.yml` and image publish workflows when triggered).
-        2. Check relevant Coolify deployment status/logs (via the Coolify MCP) and live health endpoints (for example `https://cozycommons.dev`, `https://api.cozycommons.dev`, or affected `<slug>.cozycommons.dev` Cozy Apps) per `docs/deployment.md` and `docs/ops-fleet.md`.
-        3. If the deploy fails, health checks fail, or errors appear, diagnose immediately and route back to `ship` with the exact error so a fast hotfix or rollback is merged right away.
-        4. Keep your report short and outcome-focused (what is live, or what broke and is being fixed)—no code details.
+        Validate that the merged change works end-to-end once Coolify / Cloudflare finishes deploying it. Routine container health checks and rollbacks belong to Coolify/Cloudflare; focus your time on validating the actual changed behavior.
+        1. Confirm the post-merge workflow (`deploy-workers.yml` or `publish-commons-images.yml`) / Coolify deploy for the merged commit has finished (check Coolify status/logs via `CozyCommons Admin` or `/version.json` & `/health` `git_sha` when available).
+        2. When web routes or Cozy Apps were touched, run `node scripts/verify-live.mjs` against the affected live routes (`https://cozycommons.dev/...` or `https://<slug>.cozycommons.dev/`, adding `--auth` for private routes using `COZYCOMMONS_TEST_EMAIL` / `COZYCOMMONS_TEST_PASSWORD`), and exercise the changed WebMCP controls/flows (`snapshot`, `query`, safe `act`) to confirm zero console/page/HTTP errors and no broken UI states.
+        3. If the deploy broke a live flow, trigger a rollback in Coolify (or `wrangler rollback` for Workers) if production is actively degraded, then route back to `ship` with the exact failure details to ship a fix-forward PR.
+        4. Keep your report short and outcome-focused (which live flows passed, or what broke and is being fixed)—no code details.
       to:
         - stage: ship
-          when: Deployment failed, health checks failed, or errors appeared and need an immediate hotfix or rollback.
+          when: Deployment failed or a live E2E/WebMCP flow is broken and needs a fix-forward PR.
         - stage: end
-          when: Deployment succeeded and live checks are healthy.
+          when: Deployment succeeded and the affected live flows verified cleanly.

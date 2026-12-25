@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
+import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
@@ -22,6 +23,7 @@ import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
+import {fetchThroughRestart} from './fetchThroughRestart';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
@@ -243,6 +245,8 @@ export default function Arcade() {
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
+  useEffect(() => registerPageAgent(), []);
+
   const api = getUrl().replace(/\/$/, '');
   const player = playerBase();
   // The server names the separate player origin when one is configured.
@@ -357,7 +361,7 @@ export default function Arcade() {
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
     const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
-    const response = await fetch(api + endpoint, {
+    const response = await fetchThroughRestart(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
     if (!response.ok) {

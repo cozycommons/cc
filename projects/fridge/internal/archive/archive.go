@@ -216,6 +216,23 @@ type index struct {
 	Members []Member `json:"members"`
 }
 
+var ErrCompression = errors.New("compression must be fast, default, better or best")
+
+func CompressionLevel(name string) (zstd.EncoderLevel, error) {
+	switch name {
+	case "fast":
+		return zstd.SpeedFastest, nil
+	case "default":
+		return zstd.SpeedDefault, nil
+	case "better":
+		return zstd.SpeedBetterCompression, nil
+	case "best":
+		return zstd.SpeedBestCompression, nil
+	default:
+		return 0, ErrCompression
+	}
+}
+
 type Options struct {
 	Level   zstd.EncoderLevel
 	Block   int

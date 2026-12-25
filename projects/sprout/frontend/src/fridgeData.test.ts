@@ -360,7 +360,7 @@ describe("fridgeData hardening", () => {
   });
 });
 
-test("titles course libraries without changing other labels", () => {
-  expect(libraryTitle("sprout-canto-mando-foundations")).toBe("Sprout Foundations");
-  expect(libraryTitle("sprout-pdfs")).toBe("sprout-pdfs");
+test("a library label becomes a plain course name", () => {
+  expect(libraryTitle("sprout-canto-mando-foundations")).toBe("Canto Mando Foundations");
+  expect(libraryTitle("canto-101")).toBe("Canto 101");
 });

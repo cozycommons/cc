@@ -38,6 +38,7 @@ def health_check():
     """Cheap process liveness probe; deliberately performs no network I/O."""
     return {
         "status": "ok",
+        "git_sha": os.getenv("GIT_SHA") or os.getenv("SOURCE_COMMIT") or "unknown",
         "uptime_seconds": round(perf_counter() - _process_start, 3),
     }
 

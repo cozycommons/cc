@@ -1,4 +1,6 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -44,5 +46,21 @@ describe('Cozy Launcher page', () => {
 
     // Links to H1 waiting room
     expect(screen.getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
+  });
+
+  it('keeps arcade drawers above the account slot and restores list markers under Tailwind preflight', () => {
+    const dir = resolve('src/arcade');
+    const arcadeCss = readFileSync(resolve(dir, 'arcade.css'), 'utf8');
+    const signInCss = readFileSync(resolve(dir, 'arcade-sign-in.css'), 'utf8');
+    const mcCss = readFileSync(resolve(dir, 'minecraft-lobby.css'), 'utf8');
+    const kidsCss = readFileSync(resolve(dir, 'kids-arcade.css'), 'utf8');
+
+    const drawerZ = Number(arcadeCss.match(/\.arcade-drawer\{[^}]*z-index:(\d+)/)?.[1]);
+    const accountZ = Number(signInCss.match(/\.arcade-account-slot\{[^}]*z-index:(\d+)/)?.[1]);
+    expect(drawerZ).toBeGreaterThan(accountZ);
+
+    expect(mcCss).toMatch(/\.mc-steps\s*\{[^}]*list-style:\s*decimal/);
+    expect(mcCss).toMatch(/\.mc-perks-list\s*\{[^}]*list-style:\s*disc/);
+    expect(kidsCss).toMatch(/\.kids-checklist\s*\{[^}]*list-style:\s*decimal/);
   });
 });

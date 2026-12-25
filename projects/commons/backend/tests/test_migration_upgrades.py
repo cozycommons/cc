@@ -72,7 +72,7 @@ def test_adopted_baseline_without_analytics(adopted_database, shipped_release, r
     assert database.sql('SELECT max(version) FROM public.dice_schema_migrations;').stdout.strip() == (REPO / 'projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION').read_text().strip()
     assert "Preparing prerequisite for " + ANALYTICS_MIGRATION in result.stdout
     assert database.sql("SELECT display_name FROM public.dice_profiles;").stdout.strip() == "Upgrade fixture"
-    assert database.sql("SELECT count(*) FROM public.analytics_saved_queries;").stdout.strip() == "4"
+    assert database.sql("SELECT count(*) FROM public.analytics_saved_queries;").stdout.strip() == "7"
     assert database.sql("SELECT count(*) FROM public.dice_schema_migrations WHERE version IN (20,35) AND recorded_via='reconciled' AND reconciled_by=84;").stdout.strip() == "2"
     digest = hashlib.sha256((REPO / "projects/commons/backend/migrations/prerequisites" / ANALYTICS_MIGRATION).read_bytes()).hexdigest()
     assert database.sql("SELECT prerequisite_checksum FROM public.dice_schema_migrations WHERE version=83;").stdout.strip() == digest

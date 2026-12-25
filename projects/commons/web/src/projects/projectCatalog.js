@@ -1,7 +1,7 @@
 import TapeMark from '../coach/TapeMark.jsx';
 import {
-  ArcadeIcon, BikesIcon, ChefsIcon, CrowdsetIcon, DiceIcon, FantasyIcon,
-  FloorPlannerIcon, FridgeIcon, SmartHomeIcon, SproutIcon, TripsIcon, VitalIcon,
+  ArcadeIcon, BikesIcon, CanvasIcon, ChefsIcon, CrowdsetIcon, DiceIcon, FantasyIcon,
+  FloorPlannerIcon, FridgeIcon, PingIcon, SmartHomeIcon, SproutIcon, TripsIcon, VitalIcon, WorkoutIcon,
 } from './ProjectIcons.jsx';
 
 export const APPS_DIRECTORY_URL = 'https://apps.cozycommons.dev';
@@ -28,11 +28,14 @@ export const PROJECT_SHELVES = [
   {
     name: 'Home & tools',
     projects: [
-      { name: 'Chefs', href: '/chefs', summary: 'Sous vide, roasts, and reverse sears.', Icon: ChefsIcon },
+      { name: 'Workout', href: 'https://workout.cozycommons.dev', summary: 'Lifting, runs, and exercise history.', Icon: WorkoutIcon },
+      { name: 'Chefs', href: 'https://chefs.cozycommons.dev', summary: 'Sous vide, roasts, and reverse sears.', Icon: ChefsIcon },
       { name: 'Floor Planner', href: '/floor-planner', summary: 'Measured room plans you can share.', Icon: FloorPlannerIcon },
       { name: 'Fridge', href: '/fridge', summary: 'Encrypted file storage in Google Drive.', Icon: FridgeIcon },
-      { name: 'Smart Home', href: '/smart-home', summary: 'Apartment layout, sensors, and climate telemetry.', Icon: SmartHomeIcon },
+      { name: 'Smart Home', href: '/smart-home', summary: 'Your apartment at a glance.', Icon: SmartHomeIcon },
       { name: 'Sprout', href: 'https://sprout.cozycommons.dev', summary: 'Cantonese and Mandarin listening practice.', Icon: SproutIcon },
+      { name: 'Ping', href: 'https://ping.cozycommons.dev', summary: 'Live counter and Cozy App check.', Icon: PingIcon },
+      { name: 'Canvas', href: '/canvas', summary: 'Live interactive screens and flows across Cozy apps.', Icon: CanvasIcon },
     ],
   },
 ];

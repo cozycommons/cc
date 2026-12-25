@@ -1,4 +1,5 @@
 // Made-up replies for every arcade endpoint the pages read. No game files and no real people.
+import {buildSyntheticSave} from '../src/arcade/gen3Save.fixture.js';
 const flash = (id, title, extra) => ({id, title, kind: 'flash', group: 'Classic Games', frame_rates: [0], aspect: '640/480', coop: false, thumb_url: `/art/${id}.svg`, ...extra});
 const bundle = (id, title, extra) => ({id, title, kind: 'web_bundle', frame_rates: [0], ...extra});
 const blocks = (id, title, extra) => ({id, title, shell: true, frame_rates: [0, 60], card_url: `/art/${id}.svg`, ...extra});
@@ -13,6 +14,7 @@ export const GAMES = [
 ];
 const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
+  bundle('handheld', 'Game Boy & DS', {group: 'Handheld Games'}), bundle('pokemon-gen1', 'Creature Quest', {group: 'Handheld Games'}),
   bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
 ];
 const COVERS = Object.fromEntries(['bo1', 'mw2', 'h1', 'halo-ce', 'openbf', 'bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
@@ -74,11 +76,19 @@ const PLAYER = {
   recent: [{id: 'm-1', game: 'bo1', mode: 'zclassic', map: 'zombie_theater', started_at: day(1), ended_at: day(1), result: null, score: null, kills: 611, deaths: 1, extras: {round: 14}, title: 'bo1-zm', name: 'Black Ops Zombies', map_label: 'Kino der Toten', mode_label: 'Zombies'}],
   tetris: {standings: {sprint: {best_time_ms: 61234}}, runs: []},
 };
+const OPENBF_STORY = ['bf2_geo1', 'bf2_myg1'].map(map => ({id: `m-${map}`, game: 'openbf', mode: 'campaign', map, started_at: day(1), ended_at: day(1), result: 'won', score: 40, kills: 12, deaths: 3, extras: {}, title: 'openbf', name: 'Star Wars: Battlefront', map_label: map, mode_label: 'Campaign'}));
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
+const mon = (box, slot, speciesId, nickname, level, extra) => ({box, slot, speciesId, nickname, level, otId: 0x00c80064, ...extra});
+export const SAVE_FILE = buildSyntheticSave({layout: 'cfru', slot0: {
+  counter: 2, trainer: {name: 'Ann', gender: 0, trainerId: 100, secretId: 200, hours: 2, minutes: 0, seconds: 0},
+  party: [{speciesId: 6, nickname: 'Blaze', level: 58, heldItemId: 200}, {speciesId: 25, nickname: 'PIKACHU', level: 31}],
+  boxes: [mon(1, 1, 777, 'Petal', 22), mon(1, 2, 1, 'Sprout', 9), mon(1, 9, 131, 'Nessie', 35), mon(3, 10, 94, 'Spooky', 54, {heldItemId: 196})],
+}});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
 const VAULT = {fridge: true, devices: [DEVICE], games: [
   {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', available: true, uploaded: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
   {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', available: true, uploaded: false, saved_at: null, play_ms: 0, held: 0},
+  {id: 9, name: 'Touch Puzzles', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: day(1), play_ms: 0, held: 0},
 ]};
 const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
 
@@ -89,12 +99,13 @@ const REPLIES = {
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
   'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
-  'GET player': PLAYER, 'GET matches': {recent: [], best_by_map: []},
+  'GET player': PLAYER,
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
   'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
+  'GET vault/games/9/saves': {saves: [save(1, {source: 'play', current: true, save_count: null, info: {}, bytes: 524288})], more: false},
   'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
 };
 
@@ -104,6 +115,7 @@ export function reply(method, path, query, body, origin) {
   const [game, area, code] = path.split('/');
   if (method === 'GET' && area === 'meta' && META[game]) return META[game];
   if (ROOMS[game] && area === 'rooms') return method === 'GET' && !code ? {rooms: [ROOMS[game]]} : ROOMS[game];
+  if (path === 'matches') return {recent: [], best_by_map: query.get('game') === 'openbf' ? OPENBF_STORY : []};
   if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
   if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
   if (path === 'profile/name') return {nickname: body.nickname, name: body.nickname || 'Ann Example'};
@@ -117,6 +129,7 @@ export function reply(method, path, query, body, origin) {
       : {id: 's-1', game: wanted?.id, kind: wanted?.kind, title: wanted?.title, coop: wanted?.coop, aspect: wanted?.aspect, input: {targets: {}}};
   }
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
+  if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};
   if (path === 'coop/rooms') return {room: 'made-up-room'};
   return null;

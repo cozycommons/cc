@@ -210,6 +210,7 @@
 }
 .h1-lobby-page .cod-hero h1 em { display: block; font-style: normal; font-weight: 400; color: var(--cod-accent); }
 .cod-hero-lede { margin: 0; max-width: 52ch; font-size: 15px; line-height: 1.5; }
+.cod-lobby-page .cod-hero-note { margin-top: 12px; color: var(--cod-accent); }
 
 .cod-lobby-page .cod-hero-small { grid-template-columns: minmax(0, 1fr) minmax(0, 300px); padding: 22px 0 18px; }
 .cod-lobby-page .cod-hero-small h1 { font-size: clamp(40px, 5.4vw, 64px); }
@@ -345,6 +346,17 @@
 .cod-lobby-page .cod-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .cod-lobby-page .cod-list .cod-row { padding-bottom: 8px; border-bottom: 1px solid var(--cod-line); }
 .cod-lobby-page .cod-play { min-height: 60px; font: 400 27px/1 var(--cod-title); letter-spacing: 0.08em; text-transform: uppercase; }
+.openbf-lobby-page .cod-modes [data-slot="segmented-control-item"] { flex: auto; width: min-content; padding-inline: 6px; font-size: clamp(14px, 4.4vw, 19px); }
+.openbf-lobby-page .cod-tiles { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.openbf-lobby-page .cod-tile { scroll-margin-block: 72px 90px; }
+.openbf-lobby-page .cod-tile small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.openbf-lobby-page .cod-tile .halo-tag { padding: 2px 5px; font-size: 10px; }
+.openbf-lobby-page .cod-tiles ~ .cod-play {
+  position: sticky;
+  bottom: max(12px, env(safe-area-inset-bottom));
+  box-shadow: 0 0 0 12px #0c0e16;
+}
+.openbf-lobby-page .cod-tiles ~ .cod-play:disabled { opacity: 1; border-color: #8c7231; background: #8c7231; }
 .cod-lobby-page .cod-details > :not(summary) + * { margin-top: 12px; }
 .cod-lobby-page .cod-tabs [data-slot="tabs-panel"].cod-loadouts { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .cod-lobby-page .cod-slots { display: grid; gap: 4px; }
@@ -417,6 +429,7 @@
 
 @media (max-width: 560px) {
   .cod-lobby-page .halo-lobby-bar-inner { flex-wrap: nowrap; }
+  .cod-lobby-page .halo-lobby-bar-inner:has(.halo-lobby-actions > :nth-child(2)) { flex-wrap: wrap; padding-block: 6px; }
   .cod-lobby-page .halo-lobby-brand { min-width: 0; }
   .cod-lobby-page .halo-lobby-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cod-lobby-page .halo-lobby-bar .halo-btn { flex: none; padding: 8px 11px; white-space: nowrap; }

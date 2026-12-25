@@ -1,6 +1,11 @@
 """Live Commons roles; RPCs bypass the product query cache."""
+import logging
+
+import httpx
 from fastapi import HTTPException
 from postgrest.exceptions import APIError
+
+logger = logging.getLogger(__name__)
 
 
 def role_rpc(client, name, params):
@@ -20,4 +25,11 @@ def role_rpc(client, name, params):
 
 
 def user_role(client, user_id):
-    return role_rpc(client, 'commons_get_role', {'p_user_id': str(user_id)})
+    params = {'p_user_id': str(user_id)}
+    try:
+        return role_rpc(client, 'commons_get_role', params)
+    except HTTPException as exc:
+        if exc.status_code != 503 or isinstance(exc.__cause__, httpx.TimeoutException):
+            raise
+        logger.warning('Role lookup failed, trying once more: %s', type(exc.__cause__).__name__)
+        return role_rpc(client, 'commons_get_role', params)

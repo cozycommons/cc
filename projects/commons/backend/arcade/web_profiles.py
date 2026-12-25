@@ -6,6 +6,10 @@ a gzip-compressed JSON blob in the private `arcade-packages` Storage bucket at:
 
     web-profiles/{user_id}/{game_id}.json.gz
 
+The first save of a day (UTC) keeps the profile it replaces as an earlier copy, one per day played for 14 days:
+
+    web-profiles/{user_id}/{game_id}/earlier/{day % 14}.json.gz
+
 A short-lived, game-scoped HMAC token (`wp.<jwt>`) allows the credential-free player
 page (`/arcade/s/{code}/`) to sync that user's own profile without ever holding a
 Commons bearer token or cookies.
@@ -23,19 +27,24 @@ import re
 import secrets
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Iterator
 
 import jwt
 
+from .budget import Budget
 from .controls import GAME_ID
 from .package_store import BUCKET, _is_missing_blob_error
 
 PROFILE_PREFIX = "web-profiles"
+EARLIER_DAYS = 14
+DAY_SECONDS = 24 * 3600
 TOKEN_PREFIX = "wp."
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_PREFIX = "wl."
 LAUNCH_TICKET_TTL_SECONDS = 24 * 3600
+LAUNCH_RENEWABLE_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_RE = re.compile(r"^wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_COMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB compressed per user/game
@@ -48,6 +57,13 @@ SLOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 CACHE_MAP_RE = re.compile(r"^cache\d+\.map$", re.IGNORECASE)
 PRESETS = frozenset({"smooth", "balanced", "crisp", "max_fps"})
 USER_KEY_HEX_CHARS = 24
+_LOCK_STRIPES = 64
+# Well above the busiest game page, which saves every 15 s.
+SAVES_PER_SECOND = 0.5
+SAVE_BURST = 60
+MAX_OPEN_SAVES = 6
+MAX_PLAYERS_COUNTED = 4096
+MAX_SAVED_GAMES = 100
 
 _FALLBACK_SECRET = secrets.token_bytes(32)
 logger = logging.getLogger(__name__)
@@ -69,7 +85,8 @@ def _launch_signing_key() -> bytes:
     return hashlib.sha256(b"cozy-arcade-web-launch-fallback:" + _FALLBACK_SECRET).digest()
 
 
-def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS) -> dict[str, Any]:
+def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS,
+                        started_at: int | None = None) -> dict[str, Any]:
     """Mint a stateless 24-hour player-origin launch ticket for a signed-in Commons member."""
     if not isinstance(game, str) or not GAME_ID.match(game):
         raise ValueError("Invalid game id")
@@ -77,7 +94,8 @@ def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: in
         raise ValueError("Invalid package digest")
     now = int(time.time())
     exp = now + max(60, int(ttl_seconds))
-    raw = json.dumps({"g": game, "d": digest, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
+    claims = {"g": game, "d": digest, "u": str(user_id)[:64], "e": exp, **({} if started_at is None else {"s": started_at})}
+    raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
     payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = base64.urlsafe_b64encode(
         hmac.new(_launch_signing_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
@@ -86,7 +104,7 @@ def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: in
 
 
 def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
-    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at}`` or None."""
+    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at, started_at}`` or None."""
     if not isinstance(ticket, str) or not LAUNCH_TICKET_RE.fullmatch(ticket):
         return None
     body = ticket.removeprefix(LAUNCH_TICKET_PREFIX)
@@ -107,14 +125,26 @@ def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
     digest = claims.get("d")
     user_id = claims.get("u")
     exp = claims.get("e")
+    started_at = claims.get("s")
     if (
         not isinstance(game, str) or not GAME_ID.match(game)
         or not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest)
         or not isinstance(user_id, str) or not user_id
         or not isinstance(exp, int) or exp < int(time.time())
+        or not isinstance(started_at, int | None)
     ):
         return None
-    return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp}
+    return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp,
+            "started_at": exp - LAUNCH_TICKET_TTL_SECONDS if started_at is None else started_at}
+
+
+def renew_launch_ticket(claims: dict[str, Any], until: int) -> dict[str, Any] | None:
+    """A fresh ticket for the same launch, until a week after the launch itself and never past ``until``."""
+    left = min(claims["started_at"] + LAUNCH_RENEWABLE_SECONDS, until) - int(time.time())
+    if left < 60:
+        return None
+    return issue_launch_ticket(claims["user_id"], claims["game"], claims["digest"],
+                               ttl_seconds=min(LAUNCH_TICKET_TTL_SECONDS, left), started_at=claims["started_at"])
 
 
 def _user_key_secret() -> bytes:
@@ -124,6 +154,10 @@ def _user_key_secret() -> bytes:
 
 def user_key(user_id: str) -> str:
     return hmac.new(_user_key_secret(), str(user_id).encode("utf-8"), hashlib.sha256).hexdigest()[:USER_KEY_HEX_CHARS]
+
+
+class TooManySaves(Exception):
+    pass
 
 
 class ProfileConflict(Exception):
@@ -281,7 +315,43 @@ class WebProfileStore:
     def __init__(self, client=None):
         self.client = client
         self.lock = threading.RLock()
+        self._stripes = tuple(threading.Lock() for _ in range(_LOCK_STRIPES))
         self._mem: dict[str, bytes] = {}
+        self._budgets: dict[str, Budget] = {}
+        self._open_saves: dict[str, int] = {}
+
+    def _key_lock(self, key: str) -> threading.Lock:
+        stripe = hashlib.blake2b(key.encode("utf-8"), digest_size=2).digest()
+        return self._stripes[int.from_bytes(stripe, "big") % _LOCK_STRIPES]
+
+    @contextmanager
+    def saving(self, user_id: str) -> Iterator[None]:
+        """Holds one of the player's save slots, from before the upload is read until it is stored."""
+        with self.lock:
+            if len(self._budgets) >= MAX_PLAYERS_COUNTED:
+                self._budgets = {user: budget for user, budget in self._budgets.items() if budget.fill() < budget.burst}
+            budget = self._budgets.setdefault(user_id, Budget(SAVES_PER_SECOND, SAVE_BURST))
+            open_saves = self._open_saves.get(user_id, 0)
+            if open_saves >= MAX_OPEN_SAVES or not budget.take():
+                raise TooManySaves
+            self._open_saves[user_id] = open_saves + 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._open_saves[user_id] -= 1
+                if not self._open_saves[user_id]:
+                    del self._open_saves[user_id]
+
+    def _saved_games(self, key: str) -> int:
+        if self.client is None:
+            return 0
+        try:
+            entries = self.client.storage.from_(BUCKET).list(key.rpartition("/")[0], {"limit": 3 * MAX_SAVED_GAMES})
+            return sum(entry["name"].endswith(".json.gz") for entry in entries)
+        except Exception:
+            logger.warning("Could not count a player's saved games", exc_info=True)
+            return 0
 
     @staticmethod
     def _key(user_id: str, game: str) -> str:
@@ -299,17 +369,45 @@ class WebProfileStore:
         return {**doc, "rev": stored_rev(doc), "user_key": user_key(user_id)}
 
     def _load(self, user_id: str, game: str) -> dict[str, Any] | None:
-        key = self._key(user_id, game)
-        with self.lock:
-            if self.client is None:
-                raw = self._mem.get(key)
-            else:
-                try:
-                    raw = self.client.storage.from_(BUCKET).download(key)
-                except Exception as exc:
-                    if _is_missing_blob_error(exc):
-                        return None
-                    raise
+        return self._decode(self._download(self._key(user_id, game)))
+
+    def _download(self, key: str) -> bytes | None:
+        if self.client is None:
+            with self.lock:
+                return self._mem.get(key)
+        try:
+            return self.client.storage.from_(BUCKET).download(key)
+        except Exception as exc:
+            if _is_missing_blob_error(exc):
+                return None
+            raise
+
+    def _upload(self, key: str, blob: bytes) -> None:
+        if self.client is None:
+            with self.lock:
+                self._mem[key] = blob
+            return
+        self.client.storage.from_(BUCKET).upload(
+            key,
+            blob,
+            file_options={"content-type": "application/gzip", "upsert": "true"},
+        )
+
+    def _keep_earlier(self, key: str, raw: bytes, doc: dict[str, Any] | None, now: int) -> None:
+        if doc is None:
+            slot = "unreadable"
+        else:
+            saved_day = int(doc.get("updated_at") or 0) // DAY_SECONDS
+            if saved_day == now // DAY_SECONDS:
+                return
+            slot = str(saved_day % EARLIER_DAYS)
+        try:
+            self._upload(f"{key.removesuffix('.json.gz')}/earlier/{slot}.json.gz", raw)
+        except Exception:
+            logger.warning("Could not keep an earlier web profile", exc_info=True)
+
+    @staticmethod
+    def _decode(raw: bytes | None) -> dict[str, Any] | None:
         if not raw:
             return None
         try:
@@ -328,49 +426,50 @@ class WebProfileStore:
         if preset is not None and (not isinstance(preset, str) or preset not in PRESETS):
             raise ValueError(f"preset must be one of {sorted(PRESETS)}")
         now = int(time.time())
-        doc: dict[str, Any] = {
-            "v": 1,
-            "game": game,
-            "user_id": str(user_id),
-            "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
-            "preset": preset or "smooth",
-            "updated_at": now,
+        before_rev = {
             "config_toml": _validate_config(payload.get("config_toml")),
+            "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
             "files": _validate_file_map(payload.get("files")),
-            "slots": _validate_slots(payload.get("slots")),
+            "game": game,
+            "preset": preset or "smooth",
         }
-        raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if len(raw_json) > MAX_RAW_JSON_BYTES:
+        after_rev = {
+            "slots": _validate_slots(payload.get("slots")),
+            "updated_at": now,
+            "user_id": str(user_id),
+            "v": 1,
+        }
+        head_json = json.dumps(before_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[:-1]
+        tail_json = json.dumps(after_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[1:]
+        if len(head_json) + 1 + len(tail_json) + 1 > MAX_RAW_JSON_BYTES:
             raise ValueError("Profile save state exceeds uncompressed size limit")
 
         key = self._key(user_id, game)
-        with self.lock:
-            existing = self._load(user_id, game)
+        with self._key_lock(key):
+            replaced = self._download(key)
+            existing = self._decode(replaced)
             current_rev = stored_rev(existing)
             if base_rev is not None and base_rev != current_rev:
                 raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
-            doc["rev"] = current_rev + 1
-            raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            next_rev = current_rev + 1
+            raw_json = head_json + f',"rev":{next_rev},'.encode("ascii") + tail_json
             compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
             if len(compressed) > MAX_COMPRESSED_BYTES:
                 raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
-            if self.client is None:
-                self._mem[key] = compressed
-            else:
-                self.client.storage.from_(BUCKET).upload(
-                    key,
-                    compressed,
-                    file_options={"content-type": "application/gzip", "upsert": "true"},
-                )
+            if replaced:
+                self._keep_earlier(key, replaced, existing, now)
+            elif self._saved_games(key) >= MAX_SAVED_GAMES:
+                raise ValueError(f"At most {MAX_SAVED_GAMES} games can keep a save")
+            self._upload(key, compressed)
         return {
             "ok": True,
             "game": game,
             "updated_at": now,
-            "rev": doc["rev"],
+            "rev": next_rev,
             "user_key": user_key(user_id),
-            "preset": doc["preset"],
-            "file_count": len(doc["files"]),
-            "slot_count": len(doc["slots"]),
+            "preset": before_rev["preset"],
+            "file_count": len(before_rev["files"]),
+            "slot_count": len(after_rev["slots"]),
             "compressed_bytes": len(compressed),
         }
 

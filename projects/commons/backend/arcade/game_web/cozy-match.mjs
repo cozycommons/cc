@@ -74,9 +74,12 @@ export function createMatches({ game, token = '', storage = browserStorage(), ur
     settled(id, body);
     return replies[id];
   }
+  // Asks at once when nothing is on its way: a page that closes may not get to a later turn.
   const queue = (id) => {
-    queues[id] = Promise.resolve(queues[id]).then(() => send(id));
-    return queues[id];
+    const sent = queues[id] ? queues[id].then(() => send(id)) : send(id);
+    queues[id] = sent;
+    sent.then(() => { if (queues[id] === sent) delete queues[id]; });
+    return sent;
   };
 
   return {
