@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 import {
   buildWebMcpInitScript,
@@ -69,6 +70,19 @@ test('signInSupabase exchanges email/password for storage key and session', asyn
   });
   assert.equal(result.key, 'sb-dhjnrnhjghsulbevfhno-auth-token');
   assert.equal(result.session.access_token, 'tok');
+});
+
+test('live WebMCP shim supports promise-based tool registration and cleanup', async () => {
+  const window = {};
+  const document = {};
+  const navigator = {};
+  runInNewContext(buildWebMcpInitScript(), { window, document, navigator });
+
+  await navigator.modelContext.registerTool({ name: 'snapshot', execute: () => ['visible control'] })
+    .catch(assert.fail);
+  assert.deepEqual(await window.__liveWebMcpTools.get('snapshot').execute({}), ['visible control']);
+  await document.modelContext.unregisterTool('snapshot');
+  assert.equal(window.__liveWebMcpTools.has('snapshot'), false);
 });
 
 test('buildWebMcpInitScript embeds session injection when provided', () => {
