@@ -794,15 +794,304 @@
     display: none;
   }
   .toast.show { display: block; }
+
+  /* Top Mode Tabs & Tabletop Advisor */
+  .mode-tabs {
+    display: inline-flex;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .mode-tabs button {
+    border: 0;
+    background: transparent;
+    padding: 5px 13px;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    transition: background 0.15s, color 0.15s;
+  }
+  .mode-tabs button.active {
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+  }
+  .view-hidden { display: none !important; }
+
+  .adv-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 11px 14px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .adv-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+  }
+  .adv-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-muted);
+  }
+  .preset-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .preset-btn:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .adv-pending-opts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-strong);
+    font-size: 12px;
+  }
+  .adv-pending-opts input[type="number"] {
+    width: 64px;
+    padding: 4px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  /* Quick-Click Card Palette */
+  .palette-group {
+    margin-bottom: 9px;
+  }
+  .palette-group:last-child { margin-bottom: 0; }
+  .palette-hdr {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-muted);
+    margin-bottom: 5px;
+  }
+  .chip-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .card-chip {
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: transform 0.08s, border-color 0.12s, background 0.12s;
+  }
+  .card-chip:hover:not(:disabled) {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    transform: translateY(-1px);
+  }
+  .card-chip:disabled {
+    opacity: 0.36;
+    cursor: not-allowed;
+  }
+  .chip-rem {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--ink-muted);
+  }
+
+  /* Clickable Target Zones */
+  .target-zone {
+    border: 1.5px dashed var(--border-strong);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    background: var(--surface-2);
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  }
+  .target-zone:hover {
+    border-color: var(--accent);
+  }
+  .target-zone.active-target {
+    border-style: solid;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+    background: var(--surface);
+  }
+  .target-zone-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+  .target-zone.active-target .target-zone-hdr {
+    color: var(--accent);
+  }
+
+  .placed-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-height: 24px;
+    align-items: center;
+  }
+  .placed-chip {
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .placed-chip:hover {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .placed-chip .x-mark {
+    color: var(--ink-muted);
+    font-weight: 800;
+    font-size: 12px;
+  }
+  .placed-chip:hover .x-mark { color: var(--danger); }
+
+  .adv-players-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 10px;
+  }
+  .adv-seat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 11px 12px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .adv-seat-card.is-you {
+    border-color: var(--jade);
+  }
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px 4px;
+    font-size: 11.5px;
+    font-family: var(--font-mono);
+  }
+  .stepper button {
+    border: 0;
+    background: var(--surface);
+    border-radius: 4px;
+    width: 20px;
+    height: 20px;
+    cursor: pointer;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .stepper button:hover { background: var(--accent-soft); }
+
+  /* CFR+ Guidance Card */
+  .cfr-box {
+    border: 1px solid var(--gold);
+    background: var(--gold-soft);
+    border-radius: var(--radius-sm);
+    padding: 9px 10px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .cfr-title {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--gold);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cfr-rec {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .cfr-summary {
+    font-size: 11.8px;
+    color: var(--ink);
+    line-height: 1.44;
+  }
+  .cfr-prob-row {
+    display: grid;
+    grid-template-columns: 128px 1fr 40px;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+  }
+  .cfr-prob-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.1);
+    overflow: hidden;
+  }
+  .cfr-prob-fill {
+    height: 100%;
+    background: var(--jade);
+  }
 </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <h1>Monopoly Deal</h1>
-      <span class="sub">Cozy Table · Apex RL Coach</span>
+      <span class="sub">Cozy Table · Apex RL + CFR+ Coach</span>
     </div>
-    <div class="controls">
+    <div class="mode-tabs" role="tablist" aria-label="App Mode">
+      <button id="tab-play" class="active" data-tab="play" role="tab" aria-selected="true">Play Table</button>
+      <button id="tab-advisor" data-tab="advisor" role="tab" aria-selected="false">Tabletop Advisor</button>
+    </div>
+    <div id="play-controls" class="controls">
       <div class="seg" role="group" aria-label="Ruleset">
         <button id="rule-classic" class="active" data-rule="classic">Classic (Mercy)</button>
         <button id="rule-no-mercy" data-rule="no_mercy">No Mercy (G3071)</button>
@@ -813,7 +1102,7 @@
         <button class="pcount" data-p="4">4P</button>
       </div>
       <select id="opp-default" class="ctrl-select" title="AI Opponent">
-        <option value="apex_rl_48">Apex RL-48 (PPO+Lin+MCTS)</option>
+        <option value="apex_rl_48">Apex RL-48 (PPO v2+Lin+MCTS)</option>
         <option value="apex_48">Apex-48 (IS-MCTS)</option>
         <option value="grandmaster">Grandmaster (Expectimax)</option>
         <option value="ppo_pfsp">PPO-PFSP (Neural)</option>
@@ -822,10 +1111,11 @@
       </select>
       <button id="btn-new" class="btn btn-primary">New Game</button>
       <button id="btn-coach-toggle" class="btn btn-jade">Ask Apex Coach</button>
-      <button id="btn-theme" class="btn btn-ghost" title="Toggle Dark Mode">Dark</button>
     </div>
+    <button id="btn-theme" class="btn btn-ghost" title="Toggle Dark Mode">Dark</button>
   </header>
 
+  <div id="play-view">
   <div id="seat-bar" class="seat-bar">
     <span><strong>Table Seats:</strong> Seat 0 = You</span>
     <span id="seat-selectors"></span>
@@ -884,6 +1174,125 @@
       </div>
     </aside>
   </main>
+  </div>
+
+  <div id="advisor-view" class="view-hidden">
+    <main class="layout">
+      <section class="table-col">
+        <div class="adv-bar">
+          <div class="adv-row">
+            <span class="adv-label">Rules</span>
+            <div class="seg" role="group" aria-label="Advisor Ruleset">
+              <button class="adv-rule" data-adv-rule="classic">Classic</button>
+              <button class="adv-rule active" data-adv-rule="no_mercy">No Mercy (G3071)</button>
+            </div>
+            <span class="adv-label">Table</span>
+            <div class="seg" role="group" aria-label="Advisor Players">
+              <button class="adv-pcount active" data-adv-p="2">2P</button>
+              <button class="adv-pcount" data-adv-p="3">3P</button>
+              <button class="adv-pcount" data-adv-p="4">4P</button>
+            </div>
+            <span class="adv-label">Plays Left</span>
+            <div class="seg" role="group" aria-label="Plays Left">
+              <button class="adv-plays" data-adv-plays="1">1</button>
+              <button class="adv-plays" data-adv-plays="2">2</button>
+              <button class="adv-plays active" data-adv-plays="3">3</button>
+            </div>
+            <span class="adv-label">Situation</span>
+            <select id="adv-pending-type" class="ctrl-select">
+              <option value="main">My Turn (Main)</option>
+              <option value="respond_jsn">Facing Attack (JSN Dilemma)</option>
+              <option value="pay_debt">Paying Debt</option>
+            </select>
+          </div>
+
+          <div id="adv-pending-opts" class="adv-pending-opts view-hidden"></div>
+
+          <div class="adv-row" style="justify-content:space-between;">
+            <div class="adv-row" style="gap:6px;">
+              <span class="adv-label">Presets:</span>
+              <button class="preset-btn" data-preset="debt_trap">No Mercy Debt Trap</button>
+              <button class="preset-btn" data-preset="jsn_bait">JSN Bait Dilemma</button>
+              <button class="preset-btn" data-preset="tough_luck">Tough Luck Call</button>
+            </div>
+            <div class="adv-row" style="gap:8px;">
+              <button id="btn-adv-clear" class="btn btn-ghost">Clear Board</button>
+              <button id="btn-adv-analyze" class="btn btn-jade">Analyze Position</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <h2 class="panel-title">Quick-Click Card Palette</h2>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span id="adv-target-badge" class="tag turn">Adding to: Your Hand</span>
+              <label style="font-size:11.5px;color:var(--ink-muted);display:inline-flex;align-items:center;gap:4px;">
+                Set Color:
+                <select id="adv-set-color" class="ctrl-select" style="padding:3px 6px;font-size:11.5px;">
+                  <option value="DarkBlue">DarkBlue</option>
+                  <option value="Green">Green</option>
+                  <option value="Red">Red</option>
+                  <option value="Yellow">Yellow</option>
+                  <option value="Orange">Orange</option>
+                  <option value="Pink">Pink</option>
+                  <option value="LightBlue">LightBlue</option>
+                  <option value="Brown">Brown</option>
+                  <option value="Railroad">Railroad</option>
+                  <option value="Utility">Utility</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="panel-body" id="adv-palette"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <h2 class="panel-title">Your Hand (Seat 0)</h2>
+            <span id="adv-hand-count" class="tag">0 cards</span>
+          </div>
+          <div class="panel-body">
+            <div id="adv-hand-zone" class="target-zone active-target" data-zone="my_hand">
+              <div class="target-zone-hdr">
+                <span>Click here to target Your Hand · Click any card chip below to remove</span>
+              </div>
+              <div id="adv-hand-chips" class="placed-chips"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="adv-players-grid" class="adv-players-grid"></div>
+
+        <div class="panel">
+          <div class="panel-hdr">
+            <h2 class="panel-title">Known Discard Pile (Optional — Sharpens Card Counting)</h2>
+            <span id="adv-discard-count" class="tag">0 cards</span>
+          </div>
+          <div class="panel-body">
+            <div id="adv-discard-zone" class="target-zone" data-zone="discard">
+              <div class="target-zone-hdr">
+                <span>Click here to log seen JSNs / Deal Breakers / bombs in the discard pile</span>
+              </div>
+              <div id="adv-discard-chips" class="placed-chips"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="rail-col">
+        <div class="panel">
+          <div class="panel-hdr">
+            <h2 class="panel-title">Tabletop Solver · Apex + PPO v2 + CFR+</h2>
+            <span id="adv-status-tag" class="tag">Ready</span>
+          </div>
+          <div class="panel-body" id="adv-results">
+            <div class="empty-note">Build your kitchen-table position using the quick-click chips or pick a preset, then click <strong>Analyze Position</strong> for ApexBot (PPO v2 + Linear ES + Evolved Profile) + exact CFR+ equilibrium advice.</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
 
   <div id="toast" class="toast"></div>
 
@@ -1439,6 +1848,826 @@
     renderCoach();
     renderLog();
   }
+
+  // -------------------------------------------------------------------------
+  // Tabletop Advisor (Custom Board State Solver)
+  // -------------------------------------------------------------------------
+
+  const ALL_COLORS = [
+    'Brown', 'LightBlue', 'Pink', 'Orange', 'Red',
+    'Yellow', 'Green', 'DarkBlue', 'Railroad', 'Utility'
+  ];
+
+  const DECK_CATALOG = {
+    classic: {
+      cash: [
+        ['$1M', 6], ['$2M', 5], ['$3M', 3], ['$4M', 3], ['$5M', 2], ['$10M', 1]
+      ],
+      props: [
+        ['Brown', 2], ['LightBlue', 3], ['Pink', 3], ['Orange', 3], ['Red', 3],
+        ['Yellow', 3], ['Green', 3], ['DarkBlue', 2], ['Railroad', 4], ['Utility', 2]
+      ],
+      wilds_rent: [
+        ['RainbowWild', 2],
+        ['Green/DarkBlue Wild', 1], ['Red/Yellow Wild', 2], ['Pink/Orange Wild', 2],
+        ['LightBlue/Brown Wild', 1], ['LightBlue/Railroad Wild', 1],
+        ['Green/Railroad Wild', 1], ['Railroad/Utility Wild', 1],
+        ['WildRent', 3], ['DoubleTheRent', 2],
+        ['Green/DarkBlue Rent', 2], ['Red/Yellow Rent', 2], ['Pink/Orange Rent', 2],
+        ['Brown/LightBlue Rent', 2], ['Railroad/Utility Rent', 2]
+      ],
+      actions: [
+        ['DealBreaker', 2], ['JustSayNo', 3], ['PassGo', 10],
+        ['SlyDeal', 3], ['ForcedDeal', 3], ['DebtCollector', 3],
+        ['Birthday', 3], ['House', 3], ['Hotel', 2]
+      ]
+    },
+    no_mercy: {
+      cash: [
+        ['$1M', 4], ['$2M', 4], ['$3M', 3], ['$4M', 3], ['$5M', 2], ['$10M', 1], ['$15M', 1]
+      ],
+      props: [
+        ['Brown', 2], ['LightBlue', 3], ['Pink', 3], ['Orange', 3], ['Red', 3],
+        ['Yellow', 3], ['Green', 3], ['DarkBlue', 2], ['Railroad', 4], ['Utility', 2]
+      ],
+      wilds_rent: [
+        ['RainbowWild', 2],
+        ['Green/DarkBlue Wild', 1], ['Red/Yellow Wild', 2], ['Pink/Orange Wild', 2],
+        ['LightBlue/Brown Wild', 1], ['LightBlue/Railroad Wild', 1],
+        ['Green/Railroad Wild', 1], ['Railroad/Utility Wild', 1],
+        ['WildRent', 3], ['Wild2xRent', 3],
+        ['Green/DarkBlue Rent', 1], ['Green/DarkBlue 2x Rent', 1],
+        ['Red/Yellow Rent', 1], ['Red/Yellow 2x Rent', 1],
+        ['Pink/Orange Rent', 1], ['Pink/Orange 2x Rent', 1],
+        ['Brown/LightBlue Rent', 1], ['Brown/LightBlue 2x Rent', 1],
+        ['Railroad/Utility Rent', 1], ['Railroad/Utility 2x Rent', 1]
+      ],
+      actions: [
+        ['DealBreaker', 3], ['JustSayNo', 5], ['Shack', 3], ['ToughLuck', 3],
+        ['Yoink', 3], ['ForcedDebt', 3], ['MarketCrash', 3], ['SuperSlyDeal', 3],
+        ['Repossession', 2], ['PassGoGoGo', 4], ['GoAgain', 3],
+        ['Heist', 3], ['UnfairTrade', 2], ['TaxCollector', 2]
+      ]
+    }
+  };
+
+  const BUILDING_CARDS = new Set(['House', 'Hotel', 'Shack']);
+  const PROP_COLOR_SET = new Set(ALL_COLORS);
+
+  function emptyPlayer(seat) {
+    return {
+      bank: [],
+      sets: {},
+      buildings: {},
+      hand_size: seat === 0 ? 0 : 5,
+      debt_owed_to: []
+    };
+  }
+
+  let adv = {
+    ruleset: 'no_mercy',
+    num_players: 2,
+    plays_left: 3,
+    my_hand: [],
+    discard: [],
+    players: [emptyPlayer(0), emptyPlayer(1), emptyPlayer(2), emptyPlayer(3)],
+    pending: { type: 'main', effect: 'MarketCrash', amount: 10, color: '', attacker: 1, creditor: 1 },
+    target: { kind: 'my_hand', seat: 0 },
+    result: null,
+    loading: false
+  };
+
+  const ADV_PRESETS = {
+    debt_trap: {
+      name: 'No Mercy Debt Trap',
+      ruleset: 'no_mercy',
+      num_players: 2,
+      plays_left: 3,
+      my_hand: ['DealBreaker', 'JustSayNo', 'DarkBlue', 'Shack', '$1M', 'Green/DarkBlue Rent'],
+      discard: ['Yoink'],
+      players: [
+        {
+          bank: ['$2M'],
+          sets: { DarkBlue: ['DarkBlue'], Brown: ['Brown', 'Brown'] },
+          buildings: { DarkBlue: ['Shack'] },
+          hand_size: 0,
+          debt_owed_to: [1]
+        },
+        {
+          bank: ['$10M', '$3M'],
+          sets: { Green: ['Green', 'Green', 'Green'] },
+          buildings: {},
+          hand_size: 5,
+          debt_owed_to: []
+        }
+      ],
+      pending: { type: 'main', effect: 'DealBreaker', amount: 10, color: '', attacker: 1, creditor: 1 }
+    },
+    jsn_bait: {
+      name: 'JSN Bait Dilemma',
+      ruleset: 'no_mercy',
+      num_players: 2,
+      plays_left: 2,
+      my_hand: ['JustSayNo', 'DarkBlue', '$5M', 'PassGoGoGo'],
+      discard: [],
+      players: [
+        {
+          bank: ['$3M'],
+          sets: { DarkBlue: ['DarkBlue', 'Green/DarkBlue Wild'], Brown: ['Brown'] },
+          buildings: { DarkBlue: ['Shack'] },
+          hand_size: 0,
+          debt_owed_to: []
+        },
+        {
+          bank: ['$4M'],
+          sets: { Pink: ['Pink', 'Pink', 'Pink'], Utility: ['Utility', 'Utility'] },
+          buildings: {},
+          hand_size: 5,
+          debt_owed_to: []
+        }
+      ],
+      pending: { type: 'respond_jsn', effect: 'MarketCrash', amount: 10, color: '', attacker: 1, creditor: 1 }
+    },
+    tough_luck: {
+      name: 'Tough Luck Call',
+      ruleset: 'no_mercy',
+      num_players: 2,
+      plays_left: 3,
+      my_hand: ['ToughLuck', 'DarkBlue', 'Shack', '$5M', 'PassGoGoGo'],
+      discard: ['$1M', '$2M', 'Railroad', 'Utility'],
+      players: [
+        {
+          bank: ['$4M'],
+          sets: { DarkBlue: ['DarkBlue'], Brown: ['Brown', 'Brown'] },
+          buildings: {},
+          hand_size: 0,
+          debt_owed_to: []
+        },
+        {
+          bank: ['$10M'],
+          sets: { Green: ['Green', 'Green', 'Green'] },
+          buildings: {},
+          hand_size: 6,
+          debt_owed_to: []
+        }
+      ],
+      pending: { type: 'main', effect: 'DealBreaker', amount: 10, color: '', attacker: 1, creditor: 1 }
+    }
+  };
+
+  function switchTab(tab) {
+    document.querySelectorAll('[data-tab]').forEach((b) => {
+      const on = b.dataset.tab === tab;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    const isPlay = tab === 'play';
+    $('play-view').classList.toggle('view-hidden', !isPlay);
+    $('play-controls').classList.toggle('view-hidden', !isPlay);
+    $('advisor-view').classList.toggle('view-hidden', isPlay);
+    if (!isPlay) {
+      renderAdvisorAll();
+    }
+  }
+
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  function isPropOrWild(name) {
+    return PROP_COLOR_SET.has(name) || name === 'RainbowWild' || name.endsWith(' Wild');
+  }
+
+  function dualWildColors(name) {
+    if (!name.endsWith(' Wild')) return null;
+    const pair = name.slice(0, -5).split('/');
+    return pair.length === 2 ? pair : null;
+  }
+
+  function cardDotColor(name) {
+    if (PROP_COLOR_SET.has(name)) return COLOR_HEX[name];
+    if (name === 'RainbowWild') return COLOR_HEX.Rainbow;
+    const dw = dualWildColors(name);
+    if (dw) return colorBg(dw);
+    if (name.includes('/') && name.includes('Rent')) {
+      const p = name.split(' ')[0].split('/');
+      if (p.length === 2) return colorBg(p);
+    }
+    return null;
+  }
+
+  function countUsedCards() {
+    const used = Object.create(null);
+    const inc = (n) => { used[n] = (used[n] || 0) + 1; };
+    adv.my_hand.forEach(inc);
+    adv.discard.forEach(inc);
+    for (let s = 0; s < adv.num_players; s++) {
+      const p = adv.players[s];
+      p.bank.forEach(inc);
+      Object.values(p.sets).forEach((arr) => arr.forEach(inc));
+      Object.values(p.buildings).forEach((arr) => arr.forEach(inc));
+    }
+    return used;
+  }
+
+  function advTargetLabel() {
+    if (adv.target.kind === 'my_hand') return 'Your Hand';
+    if (adv.target.kind === 'discard') return 'Discard Pile';
+    const who = adv.target.seat === 0 ? 'You' : `Seat ${adv.target.seat}`;
+    return adv.target.kind === 'bank' ? `${who} · Bank` : `${who} · Sets & Buildings`;
+  }
+
+  function setAdvTarget(kind, seat = 0) {
+    adv.target = { kind, seat };
+    renderAdvisorAll();
+  }
+
+  function addCardToTarget(name) {
+    const t = adv.target;
+    if (t.kind === 'my_hand') {
+      adv.my_hand.push(name);
+    } else if (t.kind === 'discard') {
+      adv.discard.push(name);
+    } else if (t.kind === 'bank') {
+      if (isPropOrWild(name)) {
+        showToast('Properties cannot be placed in Bank — click Sets & Buildings instead.');
+        return;
+      }
+      adv.players[t.seat].bank.push(name);
+    } else if (t.kind === 'sets') {
+      const p = adv.players[t.seat];
+      if (PROP_COLOR_SET.has(name)) {
+        if (!p.sets[name]) p.sets[name] = [];
+        p.sets[name].push(name);
+        $('adv-set-color').value = name;
+      } else if (BUILDING_CARDS.has(name)) {
+        const chosen = $('adv-set-color').value;
+        const ownedColors = Object.keys(p.sets).filter((c) => p.sets[c].length > 0);
+        const col = (p.sets[chosen] && p.sets[chosen].length > 0) ? chosen : (ownedColors[0] || chosen);
+        if (!p.buildings[col]) p.buildings[col] = [];
+        p.buildings[col].push(name);
+      } else if (name === 'RainbowWild') {
+        const col = $('adv-set-color').value || 'DarkBlue';
+        if (!p.sets[col]) p.sets[col] = [];
+        p.sets[col].push(name);
+      } else if (name.endsWith(' Wild')) {
+        const pair = dualWildColors(name);
+        const chosen = $('adv-set-color').value;
+        const col = pair && pair.includes(chosen) ? chosen : (pair ? pair[0] : chosen);
+        if (!p.sets[col]) p.sets[col] = [];
+        p.sets[col].push(name);
+      } else {
+        showToast(`${name} is not a property or building — switch target to Your Hand or Bank.`);
+        return;
+      }
+    }
+    adv.result = null;
+    renderAdvisorAll();
+  }
+
+  function renderAdvisorControls() {
+    document.querySelectorAll('[data-adv-rule]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.advRule === adv.ruleset);
+    });
+    document.querySelectorAll('[data-adv-p]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.advP) === adv.num_players);
+    });
+    document.querySelectorAll('[data-adv-plays]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.advPlays) === adv.plays_left);
+    });
+    $('adv-pending-type').value = adv.pending.type;
+
+    const opts = $('adv-pending-opts');
+    if (adv.pending.type === 'main') {
+      opts.classList.add('view-hidden');
+      opts.innerHTML = '';
+    } else if (adv.pending.type === 'respond_jsn') {
+      opts.classList.remove('view-hidden');
+      const effects = adv.ruleset === 'no_mercy'
+        ? ['DealBreaker', 'SuperSlyDeal', 'Repossession', 'MarketCrash', 'Yoink', 'Rent', 'ForcedDebt', 'ToughLuck', 'TaxCollector', 'UnfairTrade']
+        : ['DealBreaker', 'SlyDeal', 'Rent', 'DebtCollector', 'Birthday'];
+      if (!effects.includes(adv.pending.effect)) adv.pending.effect = effects[0];
+      const oppOpts = [];
+      for (let s = 1; s < adv.num_players; s++) {
+        oppOpts.push(`<option value="${s}" ${adv.pending.attacker === s ? 'selected' : ''}>Seat ${s}</option>`);
+      }
+      const needsAmount = ['Yoink', 'Rent', 'DebtCollector', 'Birthday'].includes(adv.pending.effect);
+      const needsColor = ['DealBreaker', 'SuperSlyDeal', 'SlyDeal'].includes(adv.pending.effect);
+      opts.innerHTML = `
+        <label>Incoming Attack:
+          <select id="adv-jsn-effect" class="ctrl-select">
+            ${effects.map((e) => `<option value="${e}" ${adv.pending.effect === e ? 'selected' : ''}>${e}</option>`).join('')}
+          </select>
+        </label>
+        <label>Attacker:
+          <select id="adv-jsn-attacker" class="ctrl-select">${oppOpts.join('')}</select>
+        </label>
+        ${needsAmount ? `<label>Amount ($M): <input id="adv-jsn-amount" type="number" min="1" max="50" value="${adv.pending.amount}" /></label>` : ''}
+        ${needsColor ? `<label>Target Color:
+          <select id="adv-jsn-color" class="ctrl-select">
+            <option value="">Auto (Best Set)</option>
+            ${ALL_COLORS.map((c) => `<option value="${c}" ${adv.pending.color === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select>
+        </label>` : ''}
+      `;
+      $('adv-jsn-effect').addEventListener('change', (e) => {
+        adv.pending.effect = e.target.value;
+        renderAdvisorControls();
+      });
+      $('adv-jsn-attacker').addEventListener('change', (e) => {
+        adv.pending.attacker = Number(e.target.value);
+      });
+      if ($('adv-jsn-amount')) {
+        $('adv-jsn-amount').addEventListener('change', (e) => {
+          adv.pending.amount = Math.max(1, Number(e.target.value) || 10);
+        });
+      }
+      if ($('adv-jsn-color')) {
+        $('adv-jsn-color').addEventListener('change', (e) => {
+          adv.pending.color = e.target.value;
+        });
+      }
+    } else if (adv.pending.type === 'pay_debt') {
+      opts.classList.remove('view-hidden');
+      const oppOpts = [];
+      for (let s = 1; s < adv.num_players; s++) {
+        oppOpts.push(`<option value="${s}" ${adv.pending.creditor === s ? 'selected' : ''}>Seat ${s}</option>`);
+      }
+      opts.innerHTML = `
+        <label>Amount Owed ($M): <input id="adv-pay-amount" type="number" min="1" max="60" value="${adv.pending.amount}" /></label>
+        <label>Creditor:
+          <select id="adv-pay-creditor" class="ctrl-select">${oppOpts.join('')}</select>
+        </label>
+      `;
+      $('adv-pay-amount').addEventListener('change', (e) => {
+        adv.pending.amount = Math.max(1, Number(e.target.value) || 10);
+      });
+      $('adv-pay-creditor').addEventListener('change', (e) => {
+        adv.pending.creditor = Number(e.target.value);
+      });
+    }
+  }
+
+  function renderAdvisorPalette() {
+    $('adv-target-badge').textContent = `Adding to: ${advTargetLabel()}`;
+    const cat = DECK_CATALOG[adv.ruleset];
+    const used = countUsedCards();
+    const groups = [
+      ['Money', cat.cash],
+      ['Properties', cat.props],
+      ['Wildcards & Rent', cat.wilds_rent],
+      ['Actions & Buildings', cat.actions]
+    ];
+    $('adv-palette').innerHTML = groups.map(([title, list]) => {
+      const chips = list.map(([name, maxCount]) => {
+        const rem = Math.max(0, maxCount - (used[name] || 0));
+        const dot = cardDotColor(name);
+        const dotHtml = dot ? `<span class="color-dot" style="background:${dot}"></span>` : '';
+        return `<button class="card-chip" data-chip="${esc(name)}" ${rem === 0 ? 'disabled' : ''}>${dotHtml}<span>${esc(name)}</span><span class="chip-rem">${rem}</span></button>`;
+      }).join('');
+      return `<div class="palette-group"><div class="palette-hdr">${esc(title)}</div><div class="chip-grid">${chips}</div></div>`;
+    }).join('');
+
+    $('adv-palette').querySelectorAll('.card-chip').forEach((btn) => {
+      btn.addEventListener('click', () => addCardToTarget(btn.dataset.chip));
+    });
+  }
+
+  function renderAdvisorZones() {
+    $('adv-hand-count').textContent = `${adv.my_hand.length} card${adv.my_hand.length === 1 ? '' : 's'}`;
+    $('adv-hand-zone').classList.toggle('active-target', adv.target.kind === 'my_hand');
+    $('adv-hand-chips').innerHTML = adv.my_hand.length
+      ? adv.my_hand.map((name, i) => {
+          const dot = cardDotColor(name);
+          return `<span class="placed-chip" data-rm-hand="${i}">${dot ? `<span class="color-dot" style="background:${dot}"></span>` : ''}${esc(name)} <span class="x-mark">×</span></span>`;
+        }).join('')
+      : '<span class="empty-note" style="padding:0;">Empty — click cards in the palette above</span>';
+    $('adv-hand-chips').querySelectorAll('[data-rm-hand]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        adv.my_hand.splice(Number(el.dataset.rmHand), 1);
+        renderAdvisorAll();
+      });
+    });
+
+    $('adv-discard-count').textContent = `${adv.discard.length} card${adv.discard.length === 1 ? '' : 's'}`;
+    $('adv-discard-zone').classList.toggle('active-target', adv.target.kind === 'discard');
+    $('adv-discard-chips').innerHTML = adv.discard.length
+      ? adv.discard.map((name, i) =>
+          `<span class="placed-chip" data-rm-disc="${i}">${esc(name)} <span class="x-mark">×</span></span>`
+        ).join('')
+      : '<span class="empty-note" style="padding:0;">None recorded</span>';
+    $('adv-discard-chips').querySelectorAll('[data-rm-disc]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        adv.discard.splice(Number(el.dataset.rmDisc), 1);
+        renderAdvisorAll();
+      });
+    });
+
+    const pGrid = $('adv-players-grid');
+    let html = '';
+    for (let s = 0; s < adv.num_players; s++) {
+      const p = adv.players[s];
+      const title = s === 0 ? 'You (Seat 0)' : `Opponent · Seat ${s}`;
+      const bankActive = adv.target.kind === 'bank' && adv.target.seat === s;
+      const setsActive = adv.target.kind === 'sets' && adv.target.seat === s;
+
+      const bankChips = p.bank.length
+        ? p.bank.map((n, i) =>
+            `<span class="placed-chip" data-rm-bank="${s}:${i}">${esc(n)} <span class="x-mark">×</span></span>`
+          ).join('')
+        : '<span class="empty-note" style="padding:0;">$0M</span>';
+
+      const setChips = [];
+      for (const col of ALL_COLORS) {
+        const cards = p.sets[col] || [];
+        const blds = p.buildings[col] || [];
+        cards.forEach((n, i) => {
+          const lbl = n === col ? col : `${col}: ${n}`;
+          setChips.push(
+            `<span class="placed-chip" data-rm-set="${s}:${col}:${i}"><span class="color-dot" style="background:${COLOR_HEX[col]}"></span>${esc(lbl)} <span class="x-mark">×</span></span>`
+          );
+        });
+        blds.forEach((b, i) => {
+          setChips.push(
+            `<span class="placed-chip" style="border-color:var(--gold)" data-rm-bld="${s}:${col}:${i}"><span class="color-dot" style="background:${COLOR_HEX[col]}"></span>${esc(b)} on ${esc(col)} <span class="x-mark">×</span></span>`
+          );
+        });
+      }
+
+      const handStepper = s > 0 ? `
+        <div class="stepper" title="Opponent hidden hand size">
+          <span>Hand</span>
+          <button data-hs-dec="${s}">−</button>
+          <strong>${p.hand_size}</strong>
+          <button data-hs-inc="${s}">+</button>
+        </div>
+      ` : '';
+
+      let debtStrip = '';
+      if (adv.ruleset === 'no_mercy') {
+        const credBtns = [];
+        for (let c = 0; c < adv.num_players; c++) {
+          if (c === s) continue;
+          const cnt = p.debt_owed_to.filter((x) => x === c).length;
+          const clbl = c === 0 ? 'You' : `S${c}`;
+          credBtns.push(
+            `<button class="preset-btn" style="padding:2px 8px;font-size:11px;${cnt > 0 ? 'border-color:var(--danger);background:var(--danger-soft);color:var(--danger);' : ''}" data-debt-add="${s}:${c}" title="Click to add Debt Chip owed to ${clbl}">Owes ${clbl}: ${cnt} +</button>`
+          );
+        }
+        const clearDebt = p.debt_owed_to.length
+          ? `<button class="btn btn-ghost" style="padding:1px 6px;font-size:11px;" data-debt-clr="${s}">Clear</button>`
+          : '';
+        debtStrip = `
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:5px;font-size:11px;padding-top:4px;border-top:1px dashed var(--border);">
+            <span class="adv-label">Debt Chips (${p.debt_owed_to.length}/3):</span>
+            ${credBtns.join('')}
+            ${clearDebt}
+          </div>
+        `;
+      }
+
+      html += `
+        <div class="adv-seat-card ${s === 0 ? 'is-you' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-family:var(--font-serif);font-size:15px;">${esc(title)}</strong>
+            ${handStepper}
+          </div>
+          <div class="target-zone ${setsActive ? 'active-target' : ''}" data-zone-sets="${s}">
+            <div class="target-zone-hdr"><span>Properties &amp; Buildings</span><span>${setChips.length}</span></div>
+            <div class="placed-chips">${setChips.length ? setChips.join('') : '<span class="empty-note" style="padding:0;">Click to add properties/wilds/buildings</span>'}</div>
+          </div>
+          <div class="target-zone ${bankActive ? 'active-target' : ''}" data-zone-bank="${s}">
+            <div class="target-zone-hdr"><span>Bank</span><span>${p.bank.length}</span></div>
+            <div class="placed-chips">${bankChips}</div>
+          </div>
+          ${debtStrip}
+        </div>
+      `;
+    }
+    pGrid.innerHTML = html;
+
+    pGrid.querySelectorAll('[data-zone-sets]').forEach((el) => {
+      el.addEventListener('click', () => setAdvTarget('sets', Number(el.dataset.zoneSets)));
+    });
+    pGrid.querySelectorAll('[data-zone-bank]').forEach((el) => {
+      el.addEventListener('click', () => setAdvTarget('bank', Number(el.dataset.zoneBank)));
+    });
+    pGrid.querySelectorAll('[data-rm-bank]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const [s, i] = el.dataset.rmBank.split(':').map(Number);
+        adv.players[s].bank.splice(i, 1);
+        renderAdvisorAll();
+      });
+    });
+    pGrid.querySelectorAll('[data-rm-set]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const [s, col, i] = el.dataset.rmSet.split(':');
+        adv.players[Number(s)].sets[col].splice(Number(i), 1);
+        if (!adv.players[Number(s)].sets[col].length) delete adv.players[Number(s)].sets[col];
+        renderAdvisorAll();
+      });
+    });
+    pGrid.querySelectorAll('[data-rm-bld]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const [s, col, i] = el.dataset.rmBld.split(':');
+        adv.players[Number(s)].buildings[col].splice(Number(i), 1);
+        if (!adv.players[Number(s)].buildings[col].length) delete adv.players[Number(s)].buildings[col];
+        renderAdvisorAll();
+      });
+    });
+    pGrid.querySelectorAll('[data-hs-dec]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = Number(btn.dataset.hsDec);
+        adv.players[s].hand_size = Math.max(0, adv.players[s].hand_size - 1);
+        renderAdvisorAll();
+      });
+    });
+    pGrid.querySelectorAll('[data-hs-inc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const s = Number(btn.dataset.hsInc);
+        adv.players[s].hand_size = Math.min(12, adv.players[s].hand_size + 1);
+        renderAdvisorAll();
+      });
+    });
+    pGrid.querySelectorAll('[data-debt-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [s, c] = btn.dataset.debtAdd.split(':').map(Number);
+        if (adv.players[s].debt_owed_to.length < 3) {
+          adv.players[s].debt_owed_to.push(c);
+          renderAdvisorAll();
+        } else {
+          showToast('Max 3 debt chips per player in No Mercy.');
+        }
+      });
+    });
+    pGrid.querySelectorAll('[data-debt-clr]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        adv.players[Number(btn.dataset.debtClr)].debt_owed_to = [];
+        renderAdvisorAll();
+      });
+    });
+  }
+
+  function renderAdvisorResults() {
+    const wrap = $('adv-results');
+    const tag = $('adv-status-tag');
+    if (adv.loading) {
+      tag.textContent = 'Solving...';
+      wrap.innerHTML = '<div class="empty-note">Running ApexBot (PPO v2 + Linear ES + Evolved Profile + IS-MCTS) &amp; CFR+ Nash equilibria...</div>';
+      return;
+    }
+    if (!adv.result) {
+      tag.textContent = 'Ready';
+      wrap.innerHTML = '<div class="empty-note">Build your kitchen-table position using the quick-click chips or pick a preset, then click <strong>Analyze Position</strong> for ApexBot (PPO v2 + Linear ES + Evolved Profile) + exact CFR+ equilibrium advice.</div>';
+      return;
+    }
+    const r = adv.result;
+    tag.textContent = r.decision ? r.decision.phase : 'Solved';
+    const wp = (r.baseline_win_prob * 100).toFixed(1);
+    const lethalTag = r.lethal_prob !== null && r.lethal_prob >= 0.5
+      ? `<span class="tag sets">LETHAL ${(r.lethal_prob * 100).toFixed(0)}%</span>`
+      : '';
+    const ckpts = (r.checkpoints_loaded && r.checkpoints_loaded.length)
+      ? r.checkpoints_loaded.join(' + ')
+      : 'Apex Evaluator + IS-MCTS';
+
+    const movesHtml = (r.top_moves || []).map((m) => {
+      const mWp = (m.win_prob * 100).toFixed(1);
+      const dStr = `${m.delta_vs_baseline >= 0 ? '+' : ''}${(m.delta_vs_baseline * 100).toFixed(1)}pt`;
+      return `
+        <div class="coach-move rank-${m.rank}">
+          <div class="coach-move-top">
+            <span class="coach-move-label"><span class="rec-badge r${m.rank}">#${m.rank}</span> ${esc(m.label)}</span>
+          </div>
+          <div class="coach-move-meta">
+            <span>Win ${mWp}% (${dStr})</span>
+            <span>${m.visits > 0 ? m.visits + ' sims' : 'planner'}${m.is_lethal ? ' · LETHAL' : ''}</span>
+          </div>
+          ${m.detail ? `<div style="font-size:11px;color:var(--ink-muted);">${esc(m.detail)}</div>` : ''}
+        </div>
+      `;
+    }).join('') || '<div class="empty-note">No legal moves in this position.</div>';
+
+    let cfrHtml = '';
+    if (r.cfr_guidance && r.cfr_guidance.active && r.cfr_guidance.entries.length) {
+      cfrHtml = r.cfr_guidance.entries.map((entry) => {
+        const probRows = (entry.probs || []).map((pr) => {
+          const pct = Math.round(pr.prob * 100);
+          return `
+            <div class="cfr-prob-row">
+              <span>${esc(pr.label)}</span>
+              <div class="cfr-prob-bar"><div class="cfr-prob-fill" style="width:${pct}%"></div></div>
+              <span class="threat-pct">${pct}%</span>
+            </div>
+          `;
+        }).join('');
+        return `
+          <div class="cfr-box">
+            <div class="cfr-title">
+              <span>${esc(entry.title)}</span>
+              <span style="font-family:var(--font-mono);font-size:10px;">expl ${entry.exploitability.toFixed(5)}</span>
+            </div>
+            <div class="cfr-rec">${esc(entry.recommendation)}</div>
+            ${probRows}
+            <div class="cfr-summary">${esc(entry.summary)}</div>
+            <div style="font-family:var(--font-mono);font-size:10.5px;color:var(--ink-muted);">${esc(entry.expected_value_note)}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    const t = r.threats;
+    const threatRows = [
+      ['P(Just Say No)', t.p_any_jsn, t.jsn_remaining],
+      ['P(Deal Breaker)', t.p_any_deal_breaker, t.deal_breaker_remaining],
+      ['P(Super Sly)', t.p_any_super_sly, t.super_sly_remaining]
+    ];
+    if (r.ruleset === 'no_mercy') {
+      threatRows.push(['P(Market Crash)', t.p_any_market_crash, t.market_crash_remaining]);
+      threatRows.push(['P(Repossession)', t.p_any_repossession, t.repossession_remaining]);
+    }
+    const threatsHtml = threatRows.map(([lbl, p, rem]) => {
+      const pct = Math.round(p * 100);
+      return `
+        <div class="threat-row" title="${rem} unseen in deck/opponent hands">
+          <span>${esc(lbl)} <small style="color:var(--ink-muted)">(${rem})</small></span>
+          <div class="threat-bar"><div class="threat-fill ${pct >= 40 ? 'high' : ''}" style="width:${pct}%"></div></div>
+          <span class="threat-pct">${pct}%</span>
+        </div>
+      `;
+    }).join('');
+
+    const oppBreakdown = (t.opponents || []).map((o) =>
+      `<span class="tag">S${o.seat} (${o.hand_len}c): JSN ${Math.round(o.p_jsn * 100)}% · DB ${Math.round(o.p_deal_breaker * 100)}%</span>`
+    ).join(' ');
+
+    wrap.innerHTML = `
+      <div class="decision-banner" style="margin-bottom:10px;font-size:12px;">${esc(r.decision.banner)}</div>
+      <div class="coach-win-row">
+        <span style="font-size:12px;color:var(--ink-muted);font-weight:600;">Win Probability</span>
+        <div style="display:flex;align-items:center;gap:6px;">${lethalTag}<span class="coach-win-val">${wp}%</span></div>
+      </div>
+      <div class="meter"><div class="meter-fill" style="width:${Math.min(100, Math.max(2, Number(wp)))}%"></div></div>
+      <div style="font-size:10.5px;color:var(--ink-muted);margin-bottom:9px;font-family:var(--font-mono);word-break:break-word;">Models: ${esc(ckpts)} · ${r.simulations} sims</div>
+      <div class="coach-moves">${movesHtml}</div>
+      ${cfrHtml}
+      <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-muted);margin-bottom:5px;">Bayesian Threat Radar (${t.unseen_count} unseen · ${r.board_summary.draw_pile_count} deck)</div>
+      <div class="threat-grid">${threatsHtml}</div>
+      ${oppBreakdown ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:10px;">${oppBreakdown}</div>` : ''}
+      <div class="coach-explain">${esc(r.explanation)}</div>
+    `;
+  }
+
+  function renderAdvisorAll() {
+    renderAdvisorControls();
+    renderAdvisorPalette();
+    renderAdvisorZones();
+    renderAdvisorResults();
+  }
+
+  function buildCustomPayload() {
+    const players = [];
+    for (let s = 0; s < adv.num_players; s++) {
+      const p = adv.players[s];
+      players.push({
+        bank: p.bank.slice(),
+        sets: p.sets,
+        buildings: p.buildings,
+        hand_size: s === 0 ? adv.my_hand.length : p.hand_size,
+        debt_owed_to: adv.ruleset === 'no_mercy' ? p.debt_owed_to.slice() : []
+      });
+    }
+    let pending = 'main';
+    if (adv.pending.type === 'respond_jsn') {
+      pending = {
+        type: 'respond_jsn',
+        effect: adv.pending.effect,
+        amount: adv.pending.amount,
+        attacker: adv.pending.attacker
+      };
+      if (adv.pending.color) pending.color = adv.pending.color;
+    } else if (adv.pending.type === 'pay_debt') {
+      pending = {
+        type: 'pay_debt',
+        amount: adv.pending.amount,
+        creditor: adv.pending.creditor
+      };
+    }
+    return {
+      ruleset: adv.ruleset,
+      num_players: adv.num_players,
+      plays_left: adv.plays_left,
+      simulations: 32,
+      my_hand: adv.my_hand.slice(),
+      discard: adv.discard.slice(),
+      players,
+      pending
+    };
+  }
+
+  async function analyzeCustomPosition() {
+    if (adv.loading) return;
+    adv.loading = true;
+    renderAdvisorResults();
+    try {
+      adv.result = await apiPost('/api/advise-custom', buildCustomPayload());
+    } catch (err) {
+      adv.result = null;
+      showToast('Advisor error: ' + err.message);
+      $('adv-results').innerHTML = `<div class="decision-banner urgent">${esc(err.message)}</div>`;
+      $('adv-status-tag').textContent = 'Error';
+    } finally {
+      adv.loading = false;
+      if (adv.result) renderAdvisorResults();
+    }
+  }
+
+  function loadAdvisorPreset(key) {
+    const pr = ADV_PRESETS[key];
+    if (!pr) return;
+    adv.ruleset = pr.ruleset;
+    adv.num_players = pr.num_players;
+    adv.plays_left = pr.plays_left;
+    adv.my_hand = pr.my_hand.slice();
+    adv.discard = pr.discard.slice();
+    adv.players = [0, 1, 2, 3].map((s) => {
+      const src = pr.players[s];
+      if (!src) return emptyPlayer(s);
+      const setsCopy = {};
+      Object.entries(src.sets || {}).forEach(([k, v]) => { setsCopy[k] = v.slice(); });
+      const bldCopy = {};
+      Object.entries(src.buildings || {}).forEach(([k, v]) => { bldCopy[k] = v.slice(); });
+      return {
+        bank: (src.bank || []).slice(),
+        sets: setsCopy,
+        buildings: bldCopy,
+        hand_size: s === 0 ? 0 : (src.hand_size ?? 5),
+        debt_owed_to: (src.debt_owed_to || []).slice()
+      };
+    });
+    adv.pending = { ...pr.pending };
+    adv.result = null;
+    renderAdvisorAll();
+    showToast(`Loaded preset: ${pr.name}`);
+    analyzeCustomPosition();
+  }
+
+  function clearAdvisorBoard() {
+    adv.my_hand = [];
+    adv.discard = [];
+    adv.players = [emptyPlayer(0), emptyPlayer(1), emptyPlayer(2), emptyPlayer(3)];
+    adv.pending.type = 'main';
+    adv.result = null;
+    adv.target = { kind: 'my_hand', seat: 0 };
+    renderAdvisorAll();
+  }
+
+  document.querySelectorAll('[data-adv-rule]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.advRule;
+      if (adv.ruleset !== next) {
+        adv.ruleset = next;
+        clearAdvisorBoard();
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-adv-p]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      adv.num_players = Number(btn.dataset.advP);
+      if (adv.pending.attacker >= adv.num_players) adv.pending.attacker = 1;
+      if (adv.pending.creditor >= adv.num_players) adv.pending.creditor = 1;
+      adv.result = null;
+      renderAdvisorAll();
+    });
+  });
+
+  document.querySelectorAll('[data-adv-plays]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      adv.plays_left = Number(btn.dataset.advPlays);
+      adv.result = null;
+      renderAdvisorControls();
+    });
+  });
+
+  $('adv-pending-type').addEventListener('change', (e) => {
+    adv.pending.type = e.target.value;
+    adv.result = null;
+    renderAdvisorControls();
+  });
+
+  $('adv-hand-zone').addEventListener('click', () => setAdvTarget('my_hand', 0));
+  $('adv-discard-zone').addEventListener('click', () => setAdvTarget('discard', 0));
+  $('btn-adv-clear').addEventListener('click', clearAdvisorBoard);
+  $('btn-adv-analyze').addEventListener('click', analyzeCustomPosition);
+  document.querySelectorAll('[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => loadAdvisorPreset(btn.dataset.preset));
+  });
 
   initTheme();
   renderSeatBar();
