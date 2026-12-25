@@ -55,16 +55,21 @@ export function useOnReturn(session, load) {
 // Another tab, device or the game itself can save first, so a refused save is applied again to the newest copy.
 export function useSavedGame(request, path, session) {
   const [saved, setSaved] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failures, setFailures] = useState(0);
   const load = useCallback(async () => {
-    const doc = await request(path).catch((err) => { setFailed(true); throw err; });
+    const doc = await request(path).catch((err) => { setFailures((n) => n + 1); throw err; });
     const next = { rev: doc.rev, files: doc.files || {} };
-    setFailed(false);
+    setFailures(0);
     setSaved(next);
     return next;
   }, [request, path]);
 
   useOnReturn(session, load);
+  useEffect(() => {
+    if (!session || !failures) return undefined;
+    const again = setTimeout(() => load().catch(() => {}), Math.min(60_000, 2500 * 2 ** failures));
+    return () => clearTimeout(again);
+  }, [session, failures, load]);
 
   const update = useCallback(async (edit) => {
     const put = async (doc) => {
@@ -80,7 +85,7 @@ export function useSavedGame(request, path, session) {
     }
   }, [request, path, saved, load]);
 
-  return [saved, update, failed];
+  return [saved, update, failures > 0];
 }
 
 // The browser copy is what the launch uses. The account copy brings it to the player's other PCs.

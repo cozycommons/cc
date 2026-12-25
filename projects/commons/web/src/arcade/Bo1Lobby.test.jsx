@@ -663,6 +663,38 @@ describe('Bo1Lobby', () => {
     expect(await screen.findByText(/Could not load your classes right now/i)).toBeTruthy();
   });
 
+  it('loads the classes by itself once the server answers again', async () => {
+    signIn('u-host');
+    let down = true;
+    const asked = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/web-profiles/bo1')) {
+        asked();
+        return down ? { ok: false, status: 503, json: async () => ({}) } : { ok: true, json: async () => ({ rev: 1, files: {} }) };
+      }
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderAt('/arcade/bo1');
+      fireEvent.click(await screen.findByRole('tab', { name: 'Loadouts' }));
+      expect(await screen.findByText(/Could not load your classes right now/i)).toBeTruthy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      const tries = asked.mock.calls.length;
+      expect(tries).toBeGreaterThan(1);
+      expect(screen.getByText(/Could not load your classes right now/i)).toBeTruthy();
+      down = false;
+      await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+      expect(screen.queryByText(/Could not load your classes right now/i)).toBeNull();
+      const done = asked.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+      expect(asked.mock.calls.length).toBe(done);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('disables Play and explains when no maps are available for the chosen mode', async () => {
     signIn('u-host');
     const mpOnlyMeta = { ...META, maps: META.maps.filter((m) => m.mode === 'mp') };

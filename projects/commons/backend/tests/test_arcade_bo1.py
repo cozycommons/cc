@@ -184,6 +184,11 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert listed("alice") == [code] and listed("bob") == []
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
 
+    # Alice goes back to the lobby while the game still loads, and opens the room to friends.
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_theater"}).json()["alone"] is False
+    assert listed("bob") == [code]
+
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
     env.hub.relay_attach(code, "alice")
     assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["alone"] is True
     env.hub.relay_detach(code, "alice")

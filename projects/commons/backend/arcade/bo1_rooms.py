@@ -449,6 +449,9 @@ class Bo1RoomHub(BaseRoomHub):
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
         room.settings = merged
+        # A host who is back in the lobby has left the solo game, even one that never finished loading.
+        if not room.members[user_id].relay_connected:
+            room.alone = False
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 

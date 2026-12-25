@@ -385,6 +385,38 @@ describe('Keys while a panel is open', () => {
 });
 
 describe('Black Ops Zombies results', () => {
+  it('sends a result that could not leave as soon as a later save works, and then knows the best round', async () => {
+    const kept = new Map();
+    const storage = { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) };
+    const server = { up: false, saved: new Map(), asked: 0 };
+    const request = async (url, { method = 'GET', body } = {}) => {
+      server.asked += 1;
+      if (!server.up) throw new TypeError('Failed to fetch');
+      if (method === 'PUT') server.saved.set(url.split('/').at(-1), JSON.parse(body));
+      const rounds = [...server.saved.values()].map((match) => match.extras.round || 0);
+      return { ok: true, json: async () => (method === 'PUT' ? { match: {} } : { best_by_map: rounds.length ? [{ map: 'zombie_theater', extras: { round: Math.max(...rounds) } }] : [] }) };
+    };
+    const game = fakeMemory();
+    const shown = [];
+    const panel = { show: (facts, view) => shown.push(view.note), open: () => {}, close: () => {} };
+    const token = `wp.v1.${btoa(JSON.stringify({ sub: 'u-1' }))}.x`;
+    const score = followZombies({ read: game.read, matches: createMatches({ game: 'bo1', token, storage, url: 'https://api.test/matches', request }), panel });
+    const see = async (state) => { game.show(state); score.check(); score.check(); await settled(); await settled(); };
+    await see({ time: 1000, round: 1 });
+    await see({ time: 2000, round: 9 });
+    await see({ time: 3000, over: 9, totals: true });
+    expect(server.saved.size).toBe(0);
+    await see({ time: 100, round: 1, restart: 4 });
+    server.up = true;
+    await see({ time: 200, round: 2, restart: 4 });
+    expect([...server.saved.values()].map((match) => match.extras.round).sort()).toEqual([2, 9]);
+    const { asked } = server;
+    await see({ time: 300, round: 2, restart: 4 });
+    expect(server.asked).toBe(asked);
+    await see({ time: 400, over: 2, totals: true, restart: 4 });
+    expect(shown.at(-1)).toContain('Your best on this map is round 9.');
+  });
+
   it('saves each round and the end of the game under one match, then shows it with the best round', async () => {
     const { saves, panel, score, see, matches } = follow({ best: 2 });
     await settled();

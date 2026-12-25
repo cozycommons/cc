@@ -153,9 +153,14 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
   let showing = false;
   let pressed = false;
   let bests = null;
-  matches.flush().catch(() => {}).then(() => matches.history()).then(({ best_by_map: rows }) => {
-    if (matches.signedIn) bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
-  }).catch(() => {});
+  let syncing = null;
+  // Sends results that are still waiting, then reads the best rounds. With nothing left to do it asks for nothing.
+  const sync = () => {
+    syncing ||= matches.flush().catch(() => {}).then(() => bests || matches.history().then(({ best_by_map: rows }) => {
+      if (matches.signedIn) bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
+    })).catch(() => {}).finally(() => { syncing = null; });
+  };
+  sync();
 
   const mine = () => [...run.seats.values()].find((seat) => seat.me) || newSeat({});
   const facts = () => {
@@ -223,6 +228,7 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
     const joined = now.watching || (!custom && now.round > 1) ? now.round : 0;
     run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
     close();
+    sync();
   }
   function close() {
     showing = pressed = false;
@@ -263,7 +269,7 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
       const climbed = now.round > run.round && run.round > 0;
       run.round = now.round || run.round;
       run.over = now.over;
-      if (climbed) run.save.update(facts());
+      if (climbed) run.save.update(facts()).then((saved) => { if (saved) sync(); });
       if (now.totals || (now.over && now.map === DEAD_OPS)) finish();
     },
     // The map is gone. A game that was not over yet can still come back after a dropped connection.
