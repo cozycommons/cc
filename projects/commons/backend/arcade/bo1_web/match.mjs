@@ -295,7 +295,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     for (const char of 'com_errorMessage') game._rex_bo1_cmd_char(char.charCodeAt(0));
     return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
   };
-  // The game stays on an error notice until its text is gone, then returns to the menus by itself.
+  // The game stays on an error notice until its text is gone, then returns to the menus by itself. A map that starts loading
+  // on top of a notice stops the game, and the host can start the next one at any moment, so the notice goes at once.
   // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
   const settledInMenus = async (started) => {
     let settled = 0;
@@ -303,9 +304,11 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return until(() => {
       const text = notice();
       if (text) {
-        if (!noticed) say(`${text}. Going back to the menus`);
+        if (!noticed) {
+          say(`${text}. Going back to the menus`);
+          run('set com_errorMessage ""');
+        }
         noticed = (noticed + 1) % NOTICE_CHECKS;
-        if (!noticed) run('set com_errorMessage ""');
       }
       settled = !text && inMenus() ? settled + 1 : 0;
       return settled > MENU_SETTLE_CHECKS || (started && inGame());
@@ -363,9 +366,10 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         const count = game._rex_bo1_party_count();
         if (count !== shown && count < match.players) say(`waiting for friends: ${friends(count)}`);
         shown = count;
-        return count >= match.players || (count > 0 && score.pressed());
+        return count >= match.players || (count > 0 && score.pressed()) || notice();
       }, kept ? SEARCH_CHECKS : patience);
       if (!running()) return;
+      if (notice()) continue;
       const count = game._rex_bo1_party_count();
       if (!count) {
         say('the room did not open, trying again');
@@ -378,13 +382,26 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         ZOMBIES_LINK.forEach(run);
         say('looking for the host');
       }
-      for (let search = 0; running() && !game._rex_bo1_party_count(); search += 1) {
-        game._rex_bo1_join_begin();
-        if (await until(() => game._rex_bo1_party_count() > 0, SEARCH_CHECKS)) break;
+      let refused = false;
+      let answering = false;
+      for (let search = 0; running() && !refused && !game._rex_bo1_party_count(); search += 1) {
+        if (!answering) game._rex_bo1_join_begin();
+        await until(() => game._rex_bo1_party_count() > 0 || notice(), SEARCH_CHECKS);
+        refused = Boolean(notice());
+        // A search that has found the host waits for its answer. Another search on top would join again during the game.
+        answering = !answering && !game._rex_bo1_join_searching();
+        if (!refused && game._rex_bo1_party_count() > 0) break;
         say('no open game yet. You join as soon as the host opens one');
         if (!search && !score.showing()) score.wait('Waiting for your friends', 'You get in as soon as the host has a game open for you. Keep this page open.');
       }
       if (!running()) return;
+      // The host was just starting. The refusal leaves a notice, and joining on top of it stops the game: the join closes the
+      // notice, and the game then goes back to its menus while the map is loading.
+      if (refused) {
+        run('set com_errorMessage ""');
+        await until(() => !notice(), NOTICE_CHECKS);
+        continue;
+      }
       say('in the room, waiting for the host to start');
       if (!score.showing()) score.close();
       await until(() => !inMenus() || !game._rex_bo1_party_count(), Infinity);
