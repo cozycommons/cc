@@ -233,6 +233,11 @@ export function lessonKind(lesson: Lesson): { kind: LessonKind; label: string; i
 export function lessonPage(lesson: Lesson) {
   return nextRoot + "/lesson/" + lesson.id;
 }
+export function nextLessonInCourse(model: CourseModel, current: Lesson): Lesson | undefined {
+  const ordered = model.stops.flatMap((stop) => stop.lessons).filter((lesson) => lesson.available);
+  const index = ordered.findIndex((lesson) => lesson.id === current.id);
+  return index >= 0 ? ordered[index + 1] : undefined;
+}
 export function roadmapPage(courseId: string, stop?: number) {
   return nextRoot + "/roadmap/" + courseId + (stop === undefined ? "" : "/" + stop);
 }
