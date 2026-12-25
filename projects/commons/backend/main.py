@@ -35,6 +35,7 @@ from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
 from arcade.routes import router as arcade_router
+from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
 from arcade.web_profiles import shared_web_profiles
@@ -183,6 +184,7 @@ def root():
 
 app.include_router(health_router)
 app.include_router(arcade_router, prefix="/arcade")
+app.include_router(manic_covers_router)
 from venmo.routes import router as venmo_router
 app.state.venmo_supabase = _service_supabase
 app.include_router(venmo_router, prefix="/venmo")

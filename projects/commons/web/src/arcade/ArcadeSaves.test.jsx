@@ -1,6 +1,6 @@
 import React from 'react';
 import {MemoryRouter} from 'react-router-dom';
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const session = {user: {id: 'u-1'}, access_token: 'jwt'};
@@ -33,6 +33,7 @@ let refuse;
 let sent;
 let dropped;
 let installed;
+let covers;
 function open() {
   vi.stubGlobal('fetch', vi.fn(async (url, {method, body, headers}) => {
     const path = String(url).replace('https://api.example.test/arcade/vault', '');
@@ -44,6 +45,7 @@ function open() {
       {kind: 'web_bundle', game: JSON.parse(body).game, launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
+    if (path.endsWith('/cover')) return covers.shift()?.() ?? new Response('png');
     if (path === '/devices') {
       vault = {...vault, devices: [{id: 'd-1', label: 'iPhone', created_at: '2026-12-23T00:00:00Z', last_used_at: null}]};
       return Response.json({...vault.devices[0], token: 'cozysave_secret'}, {status: 201});
@@ -83,10 +85,40 @@ describe('Your saves', () => {
     refuse = '';
     sent = [];
     dropped = 0;
+    covers = [];
     installed = [{id: 'halo-ce', kind: 'web_bundle'}];
     saves = [save(3, {held: true}), save(2, {current: true}), save(1)];
     vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', available: true, uploaded: true,
       saved_at: '2026-12-22T18:00:00+00:00', play_ms: 7500000, held: 1}]};
+  });
+
+  it('shows the picture from Fridge, and waits while it is fetched', async () => {
+    const {container} = open();
+    await screen.findByText('Radical Red');
+    expect(container.querySelector('.saves-cover')).toBeNull();
+    cleanup();
+
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    URL.createObjectURL = vi.fn(() => 'blob:cover');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      covers = [() => Response.json({error: {code: 'thawing'}}, {status: 503})];
+      vault.games = [{...vault.games[0], cover: 'abc'}, {...vault.games[0], id: 8, name: 'Crystal', cover: null}];
+      const page = open();
+      await screen.findByText('Crystal');
+      expect(page.container.querySelectorAll('.saves-cover')).toHaveLength(2);
+      await vi.waitFor(() => expect(covers).toHaveLength(0));
+      expect(page.container.querySelector('.saves-cover img')).toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(page.container.querySelectorAll('.saves-cover img')).toHaveLength(1));
+      expect(page.container.querySelector('.saves-cover img').getAttribute('src')).toBe('blob:cover');
+      page.unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:cover');
+    } finally {
+      vi.useRealTimers();
+      delete URL.createObjectURL;
+      delete URL.revokeObjectURL;
+    }
   });
 
   it('hides Play until the player is installed', async () => {
