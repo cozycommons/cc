@@ -76,35 +76,20 @@ func startTestRelay(t *testing.T, secret, adminSecret string) (relay *RelayServe
 	if err != nil {
 		t.Fatal(err)
 	}
-	h3Srv := &http3.Server{
-		Handler:         handler,
-		TLSConfig:       tlsCfg,
-		EnableDatagrams: true,
-		QUICConfig: &quic.Config{
-			EnableDatagrams:                  true,
-			EnableStreamResetPartialDelivery: true,
-			MaxIdleTimeout:                   30 * time.Second,
-			InitialStreamReceiveWindow:       16 * 1024,
-			MaxStreamReceiveWindow:           64 * 1024,
-			InitialConnectionReceiveWindow:   64 * 1024,
-			MaxConnectionReceiveWindow:       256 * 1024,
-			MaxIncomingStreams:               4,
-			MaxIncomingUniStreams:            64,
-		},
+	wtCtx, wtCancel := context.WithCancel(context.Background())
+	wtRunner, err := relay.StartWTPacketConn(wtCtx, udpConn, tlsCfg)
+	if err != nil {
+		wtCancel()
+		_ = udpConn.Close()
+		t.Fatal(err)
 	}
-	webtransport.ConfigureHTTP3Server(h3Srv)
-	wtSrv := &webtransport.Server{
-		H3:          h3Srv,
-		CheckOrigin: relay.checkOrigin,
-	}
-	relay.wt = wtSrv
-	go func() { _ = wtSrv.Serve(udpConn) }()
 
 	wsSrv := httptest.NewServer(handler)
 	adminSrv := httptest.NewServer(relay.AdminHandler())
 
 	return relay, udpConn.LocalAddr().String(), "ws" + strings.TrimPrefix(wsSrv.URL, "http"), adminSrv.URL, func() {
-		_ = wtSrv.Close()
+		wtCancel()
+		_ = wtRunner.Close()
 		_ = udpConn.Close()
 		wsSrv.Close()
 		adminSrv.Close()

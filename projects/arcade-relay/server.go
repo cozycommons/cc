@@ -12,8 +12,10 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -89,7 +91,14 @@ type RelayServer struct {
 	allowedOrigins map[string]struct{}
 	adminSecret    string
 	unauth         *unauthLimiter
+	quicGuard      *quicConnGuard
 	wt             *webtransport.Server
+	startedAt      time.Time
+
+	uniSpillIn            atomic.Uint64
+	uniSpillOut           atomic.Uint64
+	transportDroppedSends atomic.Uint64
+	unauthRejections      atomic.Uint64
 }
 
 func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string, adminSecret string) *RelayServer {
@@ -106,6 +115,8 @@ func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string,
 		allowedOrigins: origins,
 		adminSecret:    strings.TrimSpace(adminSecret),
 		unauth:         newUnauthLimiter(DefaultMaxUnauthTotal, DefaultMaxUnauthPerIP),
+		quicGuard:      newQUICConnGuard(DefaultQUICGuardLimits()),
+		startedAt:      time.Now(),
 	}
 }
 
@@ -133,8 +144,105 @@ func (s *RelayServer) Handler() http.Handler {
 func (s *RelayServer) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/health", s.requireAdmin(s.handleHealth))
+	mux.HandleFunc("/internal/stats", s.requireAdmin(s.handleStats))
 	mux.HandleFunc("/internal/rooms/", s.requireAdmin(s.handleAdminRooms))
 	return mux
+}
+
+type StatsResponse struct {
+	OK            bool            `json:"ok"`
+	UptimeSeconds float64         `json:"uptime_seconds"`
+	Rooms         StatsRooms      `json:"rooms"`
+	Peers         StatsPeers      `json:"peers"`
+	QUIC          QUICGuardStats  `json:"quic"`
+	Traffic       StatsTraffic    `json:"traffic"`
+	Auth          StatsAuth       `json:"auth"`
+	Runtime       StatsRuntimeMem `json:"runtime"`
+}
+
+type StatsRooms struct {
+	Active int `json:"active"`
+}
+
+type StatsPeers struct {
+	Active int `json:"active"`
+	WT     int `json:"wt"`
+	WS     int `json:"ws"`
+}
+
+type StatsTraffic struct {
+	DatagramsRouted  uint64 `json:"datagrams_routed"`
+	UniSpillRouted   uint64 `json:"uni_spill_routed"`
+	UniSpillIn       uint64 `json:"uni_spill_in"`
+	UniSpillOut      uint64 `json:"uni_spill_out"`
+	DroppedSends     uint64 `json:"dropped_sends"`
+	RateLimitedDrops uint64 `json:"rate_limited_drops"`
+}
+
+type StatsAuth struct {
+	UnauthRejections uint64 `json:"unauth_rejections"`
+}
+
+type StatsRuntimeMem struct {
+	Goroutines     int    `json:"goroutines"`
+	HeapAllocBytes uint64 `json:"heap_alloc_bytes"`
+	HeapInuseBytes uint64 `json:"heap_inuse_bytes"`
+	HeapSysBytes   uint64 `json:"heap_sys_bytes"`
+	SysBytes       uint64 `json:"sys_bytes"`
+	RSSBytes       uint64 `json:"rss_bytes"`
+	NumGC          uint32 `json:"num_gc"`
+}
+
+func (s *RelayServer) StatsSnapshot() StatsResponse {
+	hm := s.hub.Metrics()
+	qm := s.quicGuard.Snapshot()
+	uniIn := s.uniSpillIn.Load()
+	uniOut := s.uniSpillOut.Load()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	return StatsResponse{
+		OK:            true,
+		UptimeSeconds: time.Since(s.startedAt).Seconds(),
+		Rooms: StatsRooms{
+			Active: hm.ActiveRooms,
+		},
+		Peers: StatsPeers{
+			Active: hm.ActivePeers,
+			WT:     hm.WTPeers,
+			WS:     hm.WSPeers,
+		},
+		QUIC: qm,
+		Traffic: StatsTraffic{
+			DatagramsRouted:  hm.DatagramsRouted,
+			UniSpillRouted:   uniIn + uniOut,
+			UniSpillIn:       uniIn,
+			UniSpillOut:      uniOut,
+			DroppedSends:     hm.DroppedSends + s.transportDroppedSends.Load(),
+			RateLimitedDrops: hm.RateLimitedDrops,
+		},
+		Auth: StatsAuth{
+			UnauthRejections: s.unauthRejections.Load() + hm.AuthRejections,
+		},
+		Runtime: StatsRuntimeMem{
+			Goroutines:     runtime.NumGoroutine(),
+			HeapAllocBytes: ms.HeapAlloc,
+			HeapInuseBytes: ms.HeapInuse,
+			HeapSysBytes:   ms.HeapSys,
+			SysBytes:       ms.Sys,
+			RSSBytes:       currentRSSBytes(),
+			NumGC:          ms.NumGC,
+		},
+	}
+}
+
+func (s *RelayServer) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s.StatsSnapshot())
 }
 
 func (s *RelayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +344,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkOrigin(r) {
+		s.unauthRejections.Add(1)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -244,6 +353,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
 		claims, err := s.verifier.Verify(qTicket, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			http.Error(w, "relay ticket required", http.StatusUnauthorized)
 			return
 		}
@@ -255,6 +365,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		var allowed bool
 		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
 		if !allowed {
+			s.unauthRejections.Add(1)
 			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
 			return
 		}
@@ -285,6 +396,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		claims, err = s.authenticateWS(ctx, conn, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			_ = conn.Close(websocket.StatusCode(4401), "relay ticket required")
 			return
 		}
@@ -374,6 +486,7 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 				err := conn.Write(wctx, websocket.MessageBinary, frame)
 				cancel()
 				if err != nil {
+					s.transportDroppedSends.Add(1)
 					return
 				}
 			}
@@ -406,6 +519,7 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !s.checkOrigin(r) {
+		s.unauthRejections.Add(1)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -414,6 +528,7 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
 		claims, err := s.verifier.Verify(qTicket, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			http.Error(w, "relay ticket required", http.StatusUnauthorized)
 			return
 		}
@@ -425,11 +540,13 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		var allowed bool
 		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
 		if !allowed {
+			s.unauthRejections.Add(1)
 			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
 			return
 		}
 	}
 
+	quicEntry := quicConnEntryFromContext(r.Context())
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
 		releaseUnauth()
@@ -440,10 +557,10 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		log.Printf("arcade-relay: wt upgrade failed (profile=%s)", profileLabel)
 		return
 	}
-	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth)
+	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth, quicEntry)
 }
 
-func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func()) {
+func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func(), quicEntry *quicConnEntry) {
 	defer releaseUnauth()
 	ctx, cancel := context.WithCancel(sess.Context())
 	defer cancel()
@@ -452,6 +569,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	ctrlStream, err := sess.AcceptStream(helloCtx)
 	helloCancel()
 	if err != nil {
+		s.unauthRejections.Add(1)
 		_ = sess.CloseWithError(4408, "control stream timeout")
 		return
 	}
@@ -467,6 +585,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		line, err := readLineBoundedInto(reader, &pending, MaxControlFrameBytes)
 		_ = ctrlStream.SetReadDeadline(time.Time{})
 		if err != nil {
+			s.unauthRejections.Add(1)
 			if errors.Is(err, errControlFrameTooLarge) {
 				_ = sess.CloseWithError(4413, "control frame too large")
 			} else {
@@ -476,6 +595,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		}
 		claims, err = s.verifyHelloPayload(line, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			_ = sess.CloseWithError(4401, "relay ticket required")
 			return
 		}
@@ -486,6 +606,10 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	if ok, closeCode, closeReason := s.hub.Register(peer); !ok {
 		_ = sess.CloseWithError(webtransport.SessionErrorCode(closeCode), closeReason)
 		return
+	}
+	if quicEntry != nil {
+		quicEntry.onPeerAuthenticated()
+		defer quicEntry.onPeerDisconnected()
 	}
 	defer s.hub.Unregister(peer)
 
@@ -618,6 +742,7 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 			if _, err := io.ReadFull(st, buf); err != nil {
 				return
 			}
+			s.uniSpillIn.Add(1)
 			s.hub.RouteDatagram(peer, buf)
 			// Consume trailing FIN when the client closes shortly after writing so QUIC releases the stream slot.
 			var extra [1]byte
@@ -639,8 +764,10 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 		if !closed {
 			for _, frame := range datagrams {
 				if err := sess.SendDatagram(frame); err != nil {
-					if len(frame) <= maxUniSpillFrameBytes {
-						s.sendWTUniSpill(ctx, sess, frame)
+					if len(frame) <= maxUniSpillFrameBytes && s.sendWTUniSpill(ctx, sess, frame) {
+						s.uniSpillOut.Add(1)
+					} else {
+						s.transportDroppedSends.Add(1)
 					}
 				}
 			}
@@ -662,17 +789,23 @@ func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Sessio
 	}
 }
 
-func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) {
+func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) bool {
 	uCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	st, err := sess.OpenUniStreamSync(uCtx)
 	if err != nil {
-		return
+		return false
 	}
 	_ = st.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	var hdr [2]byte
-	binary.BigEndian.PutUint16(hdr[:], uint16(len(frame)))
-	_, _ = st.Write(hdr[:])
-	_, _ = st.Write(frame)
-	_ = st.Close()
+	buf := make([]byte, 2+len(frame))
+	binary.BigEndian.PutUint16(buf[:2], uint16(len(frame)))
+	copy(buf[2:], frame)
+	if _, err := st.Write(buf); err != nil {
+		_ = st.Close()
+		return false
+	}
+	if err := st.Close(); err != nil {
+		return false
+	}
+	return true
 }

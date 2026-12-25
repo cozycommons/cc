@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,9 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
-	"github.com/quic-go/webtransport-go"
 )
 
 func envOr(key, fallback string) string {
@@ -131,30 +130,15 @@ func main() {
 		NextProtos:   []string{http3.NextProtoH3, "http/1.1"},
 	}
 
-	h3Server := &http3.Server{
-		Addr:            addr,
-		Handler:         handler,
-		TLSConfig:       tlsCfg,
-		EnableDatagrams: true,
-		QUICConfig: &quic.Config{
-			EnableDatagrams:                  true,
-			EnableStreamResetPartialDelivery: true,
-			MaxIdleTimeout:                   DefaultIdleTimeout,
-			KeepAlivePeriod:                  15 * time.Second,
-			InitialStreamReceiveWindow:       16 * 1024,
-			MaxStreamReceiveWindow:           64 * 1024,
-			InitialConnectionReceiveWindow:   64 * 1024,
-			MaxConnectionReceiveWindow:       256 * 1024,
-			MaxIncomingStreams:               4,
-			MaxIncomingUniStreams:            64,
-		},
+	udpAddr, err := net.ResolveUDPAddr("udp", addr)
+	if err != nil {
+		log.Fatalf("arcade-relay: resolve UDP addr: %v", err)
 	}
-	webtransport.ConfigureHTTP3Server(h3Server)
-	wtServer := &webtransport.Server{
-		H3:          h3Server,
-		CheckOrigin: relay.checkOrigin,
+	udpConn, err := net.ListenUDP("udp", udpAddr)
+	if err != nil {
+		log.Fatalf("arcade-relay: listen UDP: %v", err)
 	}
-	relay.wt = wtServer
+	defer udpConn.Close()
 
 	tcpServer := &http.Server{
 		Addr:              addr,
@@ -165,6 +149,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	wtRunner, err := relay.StartWTPacketConn(ctx, udpConn, tlsCfg)
+	if err != nil {
+		log.Fatalf("arcade-relay: start WebTransport listener: %v", err)
+	}
 
 	if adminAddr != "" && adminSecret != "" {
 		adminSrv := &http.Server{
@@ -209,7 +198,7 @@ func main() {
 	errCh := make(chan error, 2)
 	go func() {
 		log.Printf("arcade-relay: WebTransport (UDP) listening on %s", addr)
-		errCh <- wtServer.ListenAndServe()
+		errCh <- wtRunner.Wait()
 	}()
 	go func() {
 		log.Printf("arcade-relay: WebSocket (TCP) listening on %s", addr)
@@ -225,7 +214,7 @@ func main() {
 		}
 	}
 
-	_ = wtServer.Close()
+	_ = wtRunner.Close()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = tcpServer.Shutdown(shutCtx)
