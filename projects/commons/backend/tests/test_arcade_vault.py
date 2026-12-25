@@ -5,6 +5,7 @@ import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -79,6 +80,10 @@ class Phone:
         saves = self.get(f"/saves?rom_id={rom_id}").json()
         newest = max(saves, key=lambda save: datetime.fromisoformat(save["updated_at"]))
         return self.get(f"/saves/{newest['id']}/content").content
+
+
+def another_phone(world):
+    return Phone(world.http, world.http.post("/arcade/vault/devices", json={"label": "iPad"}).json()["token"])
 
 
 @pytest.fixture
@@ -254,16 +259,17 @@ def test_limits_leave_nothing_behind(world, monkeypatch):
 
 
 @real_database
-def test_a_full_vault_drops_the_oldest_save_that_is_not_current(world, monkeypatch):
+def test_a_full_vault_drops_the_newest_save_that_is_not_current(world, monkeypatch):
     phone, rom, http = world.phone, world.rom, world.http
     page = f"/arcade/vault/games/{rom}/saves"
     first = phone.push(rom, gen3(1)).json()["id"]
     for count in (2, 3):
         phone.push(rom, gen3(count))
     http.post(f"{page}/{first}/use")
+    assert phone.pull(rom) == gen3(1)
     monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 3 * 131072)
     assert phone.push(rom, gen3(4)).status_code == 200
-    assert [save["save_count"] for save in http.get(page).json()["saves"]] == [4, 3, 1]
+    assert [save["save_count"] for save in http.get(page).json()["saves"]] == [4, 2, 1]
     assert len(world.files) == 3 and phone.pull(rom) == gen3(4)
     monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 131072)
     assert phone.push(rom, gen3(5)).status_code == 507
@@ -275,6 +281,23 @@ def test_a_save_dropped_while_it_is_sent_again_is_still_stored(world, monkeypatc
     monkeypatch.setattr(save_vault.SaveVault, "_has_save", lambda *_: True)
     world.phone.push(world.rom, gen3(1))
     assert world.phone.pull(world.rom) == gen3(1)
+
+    def fails(*_, **__):
+        raise httpx.ConnectError("down")
+    with monkeypatch.context() as patch:
+        patch.setattr(Files, "upload", fails)
+        with pytest.raises(httpx.ConnectError):
+            world.phone.push(world.rom, gen3(2))
+    assert world.phone.pull(world.rom) == gen3(1) and len(world.files) == 1
+    world.phone.push(world.rom, gen3(2))
+    assert world.phone.pull(world.rom) == gen3(2) and len(world.files) == 2
+
+
+@real_database
+def test_a_replaced_state_has_the_hash_of_its_new_file(world):
+    for data in (b"state one", b"state two"):
+        state = world.phone.push(world.rom, data, "state", "slot1.manicstate").json()["id"]
+        assert world.sql(f"SELECT file_sha256 FROM public.arcade_vault_saves WHERE id = {state}") == hashlib.sha256(data).hexdigest()
 
 
 @real_database
@@ -307,6 +330,145 @@ def test_two_devices_pushing_at_once_keep_both_saves(world):
     assert replies == [200] * 8
     assert world.phone.pull(world.rom) == gen3(8)
     assert len(world.http.get(f"/arcade/vault/games/{world.rom}/saves").json()["saves"]) == 8
+
+
+@real_database
+@pytest.mark.parametrize("one,two,missed,later", [
+    (b"plain one", b"plain two", b"plain older", b"plain later"),
+    (gen3(5), gen3(6), gen3(9, fill=9), gen3(10, fill=9)),
+])
+def test_a_phone_that_missed_a_newer_save_is_held_until_it_loads_that_one(world, one, two, missed, later):
+    phone, tablet, rom, http = world.phone, another_phone(world), world.rom, world.http
+    phone.push(rom, one)
+    assert tablet.pull(rom) == one
+    phone.push(rom, two)
+    tablet.push(rom, missed)
+    assert phone.pull(rom) == two
+    history = http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]
+    assert [(save["current"], save["held"]) for save in history] == [(False, True), (True, False), (False, False)]
+    tablet.push(rom, later)
+    assert phone.pull(rom) == two
+    assert tablet.pull(rom) == two
+    tablet.push(rom, later + b"!" if later == b"plain later" else gen3(11))
+    assert phone.pull(rom) == (b"plain later!" if later == b"plain later" else gen3(11))
+
+
+@real_database
+def test_two_phones_pushing_at_once_leave_one_current_and_one_held(world):
+    phones = [world.phone, another_phone(world)]
+    world.phone.push(world.rom, b"start")
+    for phone in phones:
+        assert phone.pull(world.rom) == b"start"
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda n: phones[n].push(world.rom, b"phone %d" % n), range(2)))
+    history = world.http.get(f"/arcade/vault/games/{world.rom}/saves").json()["saves"]
+    assert [(save["current"], save["held"]) for save in history] == [(False, True), (True, False), (False, False)]
+
+
+@real_database
+def test_a_phone_in_step_is_not_stuck_after_sending_an_old_save_again(world):
+    phone, rom = world.phone, world.rom
+    phone.push(rom, b"one")
+    phone.push(rom, b"two")
+    phone.push(rom, b"one")
+    assert phone.pull(rom) == b"two"
+    phone.push(rom, b"one")
+    phone.push(rom, b"three")
+    assert phone.pull(rom) == b"three"
+    phone.push(rom, gen3(5))
+    phone.push(rom, gen3(4, fill=9))
+    phone.push(rom, gen3(6, fill=9))
+    assert phone.pull(rom) == gen3(6, fill=9)
+
+
+@real_database
+def test_a_load_that_is_not_recorded_still_reaches_the_phone(world, monkeypatch):
+    phone, tablet, rom = world.phone, another_phone(world), world.rom
+    phone.push(rom, b"one")
+    call = save_vault.SaveVault._call
+
+    def flaky(self, name, values):
+        if name == "arcade_vault_device_has":
+            raise httpx.ConnectError("down")
+        return call(self, name, values)
+    with monkeypatch.context() as outage:
+        outage.setattr(save_vault.SaveVault, "_call", flaky)
+        assert tablet.pull(rom) == b"one"
+    tablet.push(rom, b"two")
+    assert phone.pull(rom) == b"one"
+
+
+@real_database
+def test_the_upgrade_keeps_a_lone_phone_going_and_guesses_nothing_for_two(world):
+    migration = (Path(__file__).parents[1] / "migrations/0122_dice_arcade_device_saves.sql").read_text()
+    start = migration.index("INSERT INTO public.arcade_vault_device_saves(")
+    backfill = migration[start:migration.index(";", start) + 1]
+    phone, rom = world.phone, world.rom
+
+    def upgrade():
+        world.sql("DELETE FROM public.arcade_vault_device_saves")
+        world.sql(backfill)
+        return world.sql("SELECT count(*) FROM public.arcade_vault_device_saves")
+    phone.push(rom, b"one")
+    assert upgrade() == "1"
+    phone.push(rom, b"two")
+    assert phone.pull(rom) == b"two"
+    world.http.post(f"/arcade/vault/games/{rom}/saves", content=b"from the page")
+    assert upgrade() == "0"
+    phone.pull(rom)
+    phone.push(rom, b"three")
+    another_phone(world)
+    assert upgrade() == "0"
+    phone.push(rom, b"four")
+    assert phone.pull(rom) == b"three"
+
+
+@real_database
+def test_choosing_a_held_save_lets_its_phone_go_on(world):
+    phone, tablet, rom, http = world.phone, another_phone(world), world.rom, world.http
+    phone.push(rom, b"phone")
+    held = tablet.push(rom, b"tablet").json()["id"]
+    assert phone.pull(rom) == b"phone"
+    assert http.post(f"/arcade/vault/games/{rom}/saves/{held}/use").status_code == 200
+    tablet.push(rom, b"tablet later")
+    assert tablet.pull(rom) == b"tablet later"
+
+
+@real_database
+def test_a_phone_cannot_undo_a_restore_or_a_browser_save_it_never_loaded(world):
+    phone, rom, http = world.phone, world.rom, world.http
+    first = phone.push(rom, b"first").json()["id"]
+    phone.push(rom, b"second")
+    assert http.post(f"/arcade/vault/games/{rom}/saves/{first}/use").status_code == 200
+    phone.push(rom, b"third")
+    assert phone.pull(rom) == b"first"
+    assert http.post(f"/arcade/vault/games/{rom}/saves", content=b"from the page").json()["current"] is True
+    phone.push(rom, b"fourth")
+    assert phone.pull(rom) == b"from the page"
+    phone.push(rom, b"fifth")
+    assert phone.pull(rom) == b"fifth"
+
+
+@real_database
+def test_what_a_phone_has_is_only_kept_for_its_own_player(world):
+    save = world.phone.push(world.rom, b"mine").json()["id"]
+    count = "SELECT count(*) FROM public.arcade_vault_device_saves"
+    assert world.sql(count) == "1"
+    device = world.sql(f"SELECT id FROM public.arcade_vault_tokens WHERE user_id = '{world.alice}'")
+    world.sql("DELETE FROM public.arcade_vault_device_saves")
+    world.who.id = world.bob
+    bob = another_phone(world)
+    theirs = bob.get("/roms").json()["items"][0]["id"]
+    other = bob.push(theirs, b"theirs").json()["id"]
+    world.sql("DELETE FROM public.arcade_vault_device_saves")
+    world.who.id = world.alice
+    for user, game, kept in [(world.bob, world.rom, save), (world.bob, theirs, other), (world.alice, theirs, other),
+                             (world.alice, theirs, save), (world.alice, world.rom, other)]:
+        world.sql(f"SELECT public.arcade_vault_device_has('{user}', '{device}', {game}, {kept}, true)")
+    assert world.sql(count) == "0"
+    assert world.phone.pull(world.rom) == b"mine" and world.sql(count) == "1"
+    assert world.http.delete(f"/arcade/vault/devices/{device}").status_code == 200
+    assert world.sql(count) == "0"
 
 
 @real_database
@@ -398,7 +560,33 @@ def test_a_flood_from_a_stolen_password_pushes_out_only_itself(world, monkeypatc
     for count in range(12):
         assert phone.push(rom, gen3(100 + count, trainer_id=666)).status_code == 200
     kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
-    assert kept == [111, 110, 109, 3, 2, 1]
+    assert kept == [111, 110, 100, 3, 2, 1]
+
+
+@real_database
+def test_a_flood_on_the_day_of_real_saves_leaves_them(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    page = f"/arcade/vault/games/{rom}/saves"
+    real = [phone.push(rom, b"real %d" % count).json()["id"] for count in (1, 2)]
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 60)
+    for count in range(15):
+        assert phone.push(rom, b"junk %d" % (10 + count)).status_code == 200
+    kept = [save["id"] for save in world.http.get(page).json()["saves"]]
+    assert kept[-2:] == real[::-1] and len(kept) == len(world.files) == 8
+    assert phone.push(rom, b"real 3").status_code == 200 and phone.pull(rom) == b"real 3"
+    assert world.http.post(f"{page}/{real[1]}/use").status_code == 200 and phone.pull(rom) == b"real 2"
+
+
+@real_database
+def test_a_long_day_in_a_full_vault_keeps_its_first_saves_and_the_last_two(world, monkeypatch):
+    phone, rom = world.phone, world.rom
+    last_week = phone.push(rom, gen3(1)).json()["id"]
+    world.sql(f"UPDATE public.arcade_vault_saves SET created_at = now() - interval '7 days' WHERE id = {last_week}")
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 5 * 131072)
+    for count in range(2, 13):
+        assert phone.push(rom, gen3(count)).status_code == 200 and phone.pull(rom) == gen3(count)
+    kept = [save["save_count"] for save in world.http.get(f"/arcade/vault/games/{rom}/saves").json()["saves"]]
+    assert kept == [12, 11, 3, 2, 1] and len(world.files) == 5
 
 
 @real_database
@@ -463,7 +651,8 @@ def test_browsers_cannot_reach_the_tables_or_functions(world):
     world.phone.push(world.rom, gen3(5))
     for role in ("anon", "authenticated"):
         for statement in ("SELECT * FROM public.arcade_vault_tokens", "SELECT * FROM public.arcade_vault_games",
-                          "SELECT * FROM public.arcade_vault_saves",
+                          "SELECT * FROM public.arcade_vault_saves", "SELECT * FROM public.arcade_vault_device_saves",
+                          f"SELECT public.arcade_vault_device_has('{world.alice}', gen_random_uuid(), {world.rom}, 1, true)",
                           f"SELECT public.arcade_vault_use('{world.alice}', {world.rom}, 1)"):
             with pytest.raises(subprocess.CalledProcessError):
                 world.sql(f"SET ROLE {role}; {statement};")
@@ -474,9 +663,342 @@ def test_browsers_cannot_reach_the_tables_or_functions(world):
     assert world.sql(f"SELECT count(*) FROM public.arcade_vault_saves WHERE user_id = '{world.alice}'") == "0"
 
 
+def gba_rom(code: bytes = b"\x00\x00\x00\x00", extra: bytes = b"") -> bytes:
+    header = bytearray(0xC0)
+    header[0xAC:0xB0] = code
+    header[0xB2] = 0x96
+    return bytes(header) + extra
+
+
+def carry_over(http, target_id, source_id, **shown):
+    return http.post(f"/arcade/vault/games/{target_id}/saves/carry-over", json={"from_game_id": source_id, **shown})
+
+
+@real_database
+def test_carry_over_copies_save_and_keeps_old_game_and_target_history(world, storage_links):
+    http, phone = world.http, world.phone
+    old_id = send(http, gba_rom(b"HB01", b"v1" * 1000), "Patch Quest v1.gba").json()["id"]
+    new_id = send(http, gba_rom(b"HB01", b"v2" * 1000), "Patch Quest v2.gba").json()["id"]
+    overview = {game["id"]: game for game in http.get("/arcade/vault").json()["games"]}
+    assert overview[old_id]["cartridge_code"] == "HB01" and overview[new_id]["cartridge_code"] == "HB01"
+
+    old_save = gen3(8, played=(5, 0, 0))
+    phone.push(old_id, old_save)
+    first = carry_over(http, new_id, old_id)
+    assert first.status_code == 200 and first.json()["current"] is True and first.json()["copied"] is True
+    assert phone.pull(new_id) == old_save and phone.pull(old_id) == old_save
+    assert phone.get(f"/saves?rom_id={new_id}").json()[0]["file_name"] == "Patch Quest v2.sav"
+
+    again = carry_over(http, new_id, old_id)
+    assert again.status_code == 200 and again.json() == {"id": first.json()["id"], "current": True, "copied": False}
+    assert len(http.get(f"/arcade/vault/games/{new_id}/saves").json()["saves"]) == 1
+
+    target_newer = gen3(12, played=(9, 0, 0))
+    phone.push(new_id, target_newer)
+    assert phone.pull(new_id) == target_newer
+    third_id = send(http, gba_rom(b"HB01", b"v0" * 1000), "Patch Quest v0.gba").json()["id"]
+    third_save = gen3(4, played=(2, 0, 0))
+    phone.push(third_id, third_save)
+    replaced = carry_over(http, new_id, third_id)
+    assert replaced.status_code == 200 and replaced.json()["current"] is True and replaced.json()["copied"] is True
+    assert phone.pull(new_id) == third_save and phone.pull(third_id) == third_save
+    history = http.get(f"/arcade/vault/games/{new_id}/saves").json()["saves"]
+    assert [(save["save_count"], save["current"], save["held"]) for save in history] == [
+        (4, True, False), (12, False, False), (8, False, False)]
+
+    reused = carry_over(http, new_id, old_id)
+    assert reused.status_code == 200 and reused.json() == {"id": first.json()["id"], "current": True, "copied": False}
+    assert phone.pull(new_id) == old_save
+    assert len(http.get(f"/arcade/vault/games/{new_id}/saves").json()["saves"]) == 3
+
+
+@real_database
+def test_carry_over_rejects_other_member_different_platform_and_blank_saves(world, storage_links):
+    http, phone = world.http, world.phone
+    gba_a = send(http, gba_rom(b"HB02", b"a" * 1000), "Quest A.gba").json()["id"]
+    gba_b = send(http, gba_rom(b"HB02", b"b" * 1000), "Quest B.gba").json()["id"]
+    gbc_header = bytearray(0x200)
+    gbc_header[0x104:0x10C] = vault_routes.GAME_BOY_LOGO
+    gbc_header[0x143] = 0x80
+    gbc_id = send(http, bytes(gbc_header), "Color Quest.gbc").json()["id"]
+
+    assert carry_over(http, gba_b, gba_a).status_code == 422
+    blank_id = phone.push(gba_a, b"\xff" * 131072).json()["id"]
+    assert carry_over(http, gba_b, gba_a).status_code == 422
+    assert http.post(f"/arcade/vault/games/{gba_a}/saves/{blank_id}/use").status_code == 200
+    assert carry_over(http, gba_b, gba_a).status_code == 422
+
+    phone.push(gba_a, gen3(5))
+    phone.push(gbc_id, b"color save data")
+    assert carry_over(http, gba_a, gba_a).status_code == 422
+    assert carry_over(http, gba_b, gbc_id).status_code == 422
+    assert http.get(f"/arcade/vault/games/{gba_b}/saves").json()["saves"] == []
+
+    world.who.id = world.bob
+    bob_phone = Phone(http, http.post("/arcade/vault/devices", json={"label": "Bob"}).json()["token"])
+    bob_gba = send(http, gba_rom(b"HB02", b"bob" * 500), "Bob Quest.gba").json()["id"]
+    bob_phone.push(bob_gba, gen3(9))
+    assert carry_over(http, bob_gba, gba_a).status_code == 404
+    assert carry_over(http, gba_b, bob_gba).status_code == 404
+    assert carry_over(http, gba_b, gba_a).status_code == 404
+    world.who.id = world.alice
+    assert http.get(f"/arcade/vault/games/{gba_b}/saves").json()["saves"] == []
+
+
+@real_database
+def test_carry_over_respects_full_space_and_daily_limits(world, storage_links, monkeypatch):
+    http, phone = world.http, world.phone
+    src = send(http, gba_rom(b"HB03", b"s" * 1000), "Space Old.gba").json()["id"]
+    dst = send(http, gba_rom(b"HB03", b"d" * 1000), "Space New.gba").json()["id"]
+    phone.push(src, gen3(1))
+    phone.push(src, gen3(2))
+    files_before = set(world.files)
+
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 131072)
+    assert carry_over(http, dst, src).status_code == 507
+    assert set(world.files) == files_before
+    assert http.get(f"/arcade/vault/games/{dst}/saves").json()["saves"] == []
+
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 2 * 131072)
+    assert carry_over(http, dst, src).status_code == 200
+    assert phone.pull(dst) == gen3(2) and phone.pull(src) == gen3(2)
+    assert [save["save_count"] for save in http.get(f"/arcade/vault/games/{src}/saves").json()["saves"]] == [2]
+
+    third = send(http, gba_rom(b"HB03", b"t" * 1000), "Space Third.gba").json()["id"]
+    monkeypatch.setattr(save_vault, "MAX_TOTAL_BYTES", 10 * 131072)
+    monkeypatch.setattr(save_vault, "DAILY_SAVES", 1)
+    assert carry_over(http, third, src).status_code == 507
+    assert carry_over(http, dst, src).status_code == 200
+
+
+@real_database
+def test_concurrent_carry_over_requests_leave_one_copy_and_no_orphans(world, storage_links):
+    http, phone = world.http, world.phone
+    src = send(http, gba_rom(b"HB04", b"s" * 1000), "Race Old.gba").json()["id"]
+    dst = send(http, gba_rom(b"HB04", b"d" * 1000), "Race New.gba").json()["id"]
+    phone.push(src, gen3(7))
+    with ThreadPoolExecutor(6) as pool:
+        replies = list(pool.map(lambda _: carry_over(http, dst, src), range(6)))
+    assert all(reply.status_code == 200 and reply.json()["current"] is True for reply in replies)
+    assert len({reply.json()["id"] for reply in replies}) == 1
+    assert len(http.get(f"/arcade/vault/games/{dst}/saves").json()["saves"]) == 1
+    assert phone.pull(dst) == gen3(7) and phone.pull(src) == gen3(7)
+    save_blobs = [key for key in world.files if "/roms/" not in key]
+    assert len(save_blobs) == 2
+
+    sources = [send(http, gba_rom(b"HB04", f"s{i}".encode() * 500), f"Race {i}.gba").json()["id"] for i in range(4)]
+    for i, game_id in enumerate(sources):
+        phone.push(game_id, gen3(20 + i))
+    with ThreadPoolExecutor(4) as pool:
+        multi = list(pool.map(lambda game_id: carry_over(http, dst, game_id), sources))
+    assert all(reply.status_code == 200 for reply in multi)
+    history = http.get(f"/arcade/vault/games/{dst}/saves").json()["saves"]
+    assert len(history) == 5 and history[-1]["current"] is False
+    assert sum(save["current"] for save in history) == 1
+
+
+@real_database
+def test_carry_over_never_replaces_a_save_the_page_did_not_show(world, storage_links):
+    http, phone = world.http, world.phone
+    src = send(http, gba_rom(b"HB05", b"s" * 1000), "Shown Old.gba").json()["id"]
+    dst = send(http, gba_rom(b"HB05", b"d" * 1000), "Shown New.gba").json()["id"]
+    phone.push(src, gen3(7))
+    shown = {game["id"]: game["current_save_id"] for game in http.get("/arcade/vault").json()["games"]}
+    assert shown[dst] is None
+    phone.push(dst, gen3(1))
+    assert carry_over(http, dst, src, current_save_id=0).json()["current"] is False
+    assert phone.pull(dst) == gen3(1)
+    now = {game["id"]: game["current_save_id"] for game in http.get("/arcade/vault").json()["games"]}[dst]
+    done = carry_over(http, dst, src, current_save_id=now)
+    assert done.json()["current"] is True and phone.pull(dst) == gen3(7)
+    assert carry_over(http, dst, src, current_save_id=now).json() == {**done.json(), "copied": False}
+
+
+def test_cartridge_code_reads_gba_nds_and_gbc_headers():
+    assert vault_routes.cartridge_code("gba", gba_rom(b"HB01")) == "HB01"
+    assert vault_routes.cartridge_code("gba", gba_rom(b"\x00\x00\x00\x00")) is None
+    assert vault_routes.cartridge_code("gba", gba_rom(b"0000")) is None
+    nds = bytearray(0x200)
+    nds[0x0C:0x10] = b"DS01"
+    assert vault_routes.cartridge_code("nds", bytes(nds)) == "DS01"
+    gbc = bytearray(0x150)
+    gbc[0x13F:0x143] = b"GB01"
+    assert vault_routes.cartridge_code("gbc", bytes(gbc)) is None
+    gbc[0x143] = 0xC0
+    assert vault_routes.cartridge_code("gbc", bytes(gbc)) == "GB01"
+    assert vault_routes.cartridge_code("gb", bytes(gbc)) == "GB01"
+
+
+def test_carry_over_route_checks_without_database(monkeypatch):
+    import threading
+
+    class FakeVault:
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.limit = 1024 * 1024
+            self.games_by_id = {
+                1: {"id": 1, "user_id": "alice", "file_name": "Patch v1.gba", "platform": "gba", "head_save_id": 10},
+                2: {"id": 2, "user_id": "alice", "file_name": "Patch v2.gba", "platform": "gba", "head_save_id": None},
+                3: {"id": 3, "user_id": "alice", "file_name": "Color.gbc", "platform": "gbc", "head_save_id": 11},
+                4: {"id": 4, "user_id": "alice", "file_name": "Blank.gba", "platform": "gba", "head_save_id": 12},
+                5: {"id": 5, "user_id": "bob", "file_name": "Bob.gba", "platform": "gba", "head_save_id": 13},
+                6: {"id": 6, "user_id": "alice", "file_name": "Existing.gba", "platform": "gba", "head_save_id": 14},
+            }
+            self.saves_by_id = {
+                10: {"id": 10, "user_id": "alice", "game_id": 1, "kind": "save", "bytes": 131072, "info": {"trainer": "Red"}, "data": gen3(5)},
+                11: {"id": 11, "user_id": "alice", "game_id": 3, "kind": "save", "bytes": 8, "info": {}, "data": b"gbc save"},
+                12: {"id": 12, "user_id": "alice", "game_id": 4, "kind": "save", "bytes": 131072, "info": {"blank": True}, "data": b"\xff" * 131072},
+                13: {"id": 13, "user_id": "bob", "game_id": 5, "kind": "save", "bytes": 131072, "info": {}, "data": gen3(9)},
+                14: {"id": 14, "user_id": "alice", "game_id": 6, "kind": "save", "bytes": 131072, "info": {"trainer": "Red"}, "data": gen3(9)},
+            }
+            self.next_id = 100
+
+        def game(self, user_id, game_id):
+            row = self.games_by_id.get(game_id)
+            if not row or row["user_id"] != user_id:
+                raise save_vault.VaultMissing
+            return row
+
+        def save(self, user_id, save_id, kind):
+            row = self.saves_by_id.get(save_id)
+            if not row or row["user_id"] != user_id or row["kind"] != kind:
+                raise save_vault.VaultMissing
+            return row
+
+        def read(self, _user_id, save):
+            return save["data"]
+
+        def push(self, user_id, game_id, kind, file_name, data, source, *, chosen, based_on):
+            assert (kind, source, chosen) == ("save", "web", True) and based_on >= 0
+            with self.lock:
+                game = self.game(user_id, game_id)
+                digest = save_vault.describe(data)["content_sha256"]
+                for row in self.saves_by_id.values():
+                    if row["game_id"] == game_id and save_vault.describe(row["data"])["content_sha256"] == digest:
+                        game["head_save_id"] = row["id"]
+                        return {"save": row, "stored": False, "current": True}
+                used = sum(row["bytes"] for row in self.saves_by_id.values() if row["user_id"] == user_id)
+                if used + len(data) > self.limit:
+                    raise save_vault.VaultFull
+                save_id = self.next_id
+                self.next_id += 1
+                row = {"id": save_id, "user_id": user_id, "game_id": game_id, "kind": "save", "file_name": file_name,
+                       "bytes": len(data), "info": save_vault.describe(data)["info"], "data": data}
+                self.saves_by_id[save_id] = row
+                game["head_save_id"] = save_id
+                return {"save": row, "stored": True, "current": True}
+
+    fake = FakeVault()
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    monkeypatch.setattr(vault_routes, "vault", lambda _request: fake)
+    http = TestClient(app)
+
+    assert carry_over(http, 2, 5).status_code == 404
+    assert carry_over(http, 5, 1).status_code == 404
+    assert carry_over(http, 2, 3).status_code == 422
+    assert carry_over(http, 2, 4).status_code == 422
+    assert carry_over(http, 2, 2).status_code == 422
+
+    first = carry_over(http, 2, 1)
+    assert first.status_code == 200 and first.json() == {"id": 100, "current": True, "copied": True}
+    second = carry_over(http, 2, 1)
+    assert second.status_code == 200 and second.json() == {"id": 100, "current": True, "copied": False}
+
+    onto_existing = carry_over(http, 6, 1)
+    assert onto_existing.status_code == 200 and onto_existing.json()["copied"] is True
+    assert fake.games_by_id[6]["head_save_id"] == onto_existing.json()["id"]
+    assert 14 in fake.saves_by_id and fake.games_by_id[1]["head_save_id"] == 10
+
+    fake.games_by_id[7] = {"id": 7, "user_id": "alice", "file_name": "Patch v3.gba", "platform": "gba", "head_save_id": None}
+    with ThreadPoolExecutor(6) as pool:
+        raced = list(pool.map(lambda _: carry_over(http, 7, 1), range(6)))
+    assert all(reply.status_code == 200 and reply.json()["current"] is True for reply in raced)
+    assert len({reply.json()["id"] for reply in raced}) == 1
+    assert sum(1 for row in fake.saves_by_id.values() if row["game_id"] == 7) == 1
+
+    fake.games_by_id[8] = {"id": 8, "user_id": "alice", "file_name": "Patch v4.gba", "platform": "gba", "head_save_id": None}
+    fake.limit = 1
+    assert carry_over(http, 8, 1).status_code == 507
+    assert fake.games_by_id[8]["head_save_id"] is None
+
+
 def test_file_names_are_plain():
     assert vault_routes.clean_name("../../etc/a b.sav", "x") == "a b.sav"
     assert vault_routes.clean_name("C:\\saves\\red.sav", "x") == "red.sav"
     for bad in ("", None, "..", "a\nb", "a" * 256):
         assert vault_routes.clean_name(bad, "game.sav") == "game.sav"
+
+
+def test_add_rom_and_rom_downloads_avoid_full_game_scans(monkeypatch, tmp_path):
+    from arcade import handheld
+    from arcade.fridge_maps import FridgeMapAsset
+    from arcade.save_vault import SaveVault
+
+    sha = "a" * 64
+    queries = []
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+            self.filters = {}
+            self.limit_n = None
+
+        def select(self, cols):
+            self.cols = cols
+            return self
+
+        def eq(self, col, val):
+            self.filters[col] = val
+            return self
+
+        def limit(self, n):
+            self.limit_n = n
+            return self
+
+        def execute(self):
+            queries.append((self.table, self.cols, dict(self.filters), self.limit_n))
+            return SimpleNamespace(data=[{"rom_blob": "existing-blob"}])
+
+    class Client:
+        def __init__(self):
+            self.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+                upload=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not upload known rom")),
+                remove=lambda *_a, **_kw: None,
+            ))
+
+        def table(self, name):
+            return Query(name)
+
+        def rpc(self, name, _params):
+            assert name == "arcade_vault_keep_rom"
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"id": 7, "stored": False}))
+
+    packed = tmp_path / "rom.gz"
+    packed.write_bytes(b"\x1f\x8b\x08\x00")
+    assert SaveVault(Client()).add_rom("alice", sha, "Game.gba", "gba", 1024, str(packed)) == 7
+    assert queries == [("arcade_vault_games", "rom_blob", {"user_id": "alice", "rom_sha256": sha}, 1)]
+
+    class FakeVault:
+        def game(self, user_id, game_id):
+            return {"id": game_id, "user_id": user_id, "rom_sha256": sha, "file_name": "Game.gba", "platform": "gba", "rom_blob": None}
+
+        def games(self, _user_id):
+            raise AssertionError("ROM download should not scan all vault games")
+
+        def add_games(self, _user_id, _roms):
+            raise AssertionError("ROM download should not upsert all vault games")
+
+    asset = FridgeMapAsset("lib1", "roms", "Game.gba", "Game.gba", 1024, sha, "hot", 1024, "alice")
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setattr(vault_routes, "vault", lambda _r: FakeVault())
+    monkeypatch.setattr(handheld, "vault", lambda _r: FakeVault())
+    monkeypatch.setattr(vault_routes, "roms", lambda _r, _u: {sha: asset})
+    monkeypatch.setattr(handheld, "roms", lambda _r, _u: {sha: asset})
+    monkeypatch.setattr(vault_routes, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
+    monkeypatch.setattr(handheld, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
+
+    assert vault_routes.romm_rom_file(1, "Game.gba", req, user_id="alice") == "Game.gba"
+    assert handheld.handheld_rom(1, req, claims={"user_id": "alice"}) == "Game.gba"
 

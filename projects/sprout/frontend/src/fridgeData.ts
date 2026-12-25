@@ -1,6 +1,7 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
 import type {
   CatalogCourse,
+  CatalogDrill,
   CatalogLesson,
   CatalogPdf,
   CatalogVideo,
@@ -92,9 +93,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function libraryTitle(label: string): string {
-  const topic = /^sprout-canto-mando-(.+)$/.exec(label)?.[1];
-  if (!topic) return label;
-  return `Sprout ${topic.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ")}`;
+  const words = label.replace(/^sprout-/, "").split(/[-_\s]+/).filter(Boolean);
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") || label;
 }
 
 export function isSafeFridgeBaseUrl(baseUrl: unknown): baseUrl is string {
@@ -285,6 +285,24 @@ export async function fetchFridgeJson<T>(
   throw new Error(lastError || `Timed out thawing ${normalizedPath} from Fridge.`);
 }
 
+export async function fetchOptionalFridgeJson(
+  libraryId: string,
+  memberPath: string,
+  options?: { maxAttempts?: number; signal?: AbortSignal },
+): Promise<unknown> {
+  const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
+    ({ members }) => members.some((member) => member.path === memberPath),
+    () => true,
+  );
+  if (!listed) return null;
+  try {
+    return (await fetchFridgeJson<unknown>(libraryId, memberPath, options)).data;
+  } catch (error) {
+    if (error instanceof Error && error.message.endsWith("(404)")) return null;
+    throw error;
+  }
+}
+
 export async function prefetchFridgeFiles(libraryId: string, paths: readonly string[]): Promise<void> {
   const key = (path: string) => `${libraryId}/${path}`;
   const fresh = paths.filter((path) => isSafeFridgeMemberPath(path) && !prefetchedFiles.has(key(path)));
@@ -334,6 +352,17 @@ function normalizeCatalogPdf(raw: unknown): CatalogPdf | null {
   };
 }
 
+function normalizeCatalogDrill(raw: unknown): CatalogDrill | null {
+  if (!isRecord(raw) || (raw.kind !== "listen" && raw.kind !== "say" && raw.kind !== "write")) return null;
+  if (typeof raw.fridgeLabel !== "string" || !raw.fridgeLabel.trim() || !isSafeFridgeMemberPath(raw.fridgePath)) return null;
+  return {
+    kind: raw.kind,
+    fridgeLabel: raw.fridgeLabel.trim(),
+    fridgePath: raw.fridgePath.trim(),
+    items: typeof raw.items === "number" && Number.isInteger(raw.items) && raw.items > 0 ? raw.items : 0,
+  };
+}
+
 function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.id !== "string" || !raw.id.trim()) return null;
@@ -347,6 +376,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
   const notes = Array.isArray(raw.notes)
     ? raw.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "").map((note) => note.trim())
     : [];
+  const drill = normalizeCatalogDrill(raw.drill);
   return {
     id: raw.id.trim(),
     title: raw.title.trim(),
@@ -359,6 +389,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
     videos,
     pdfs,
     ...(notes.length > 0 ? { notes } : {}),
+    ...(drill ? { drill } : {}),
   };
 }
 

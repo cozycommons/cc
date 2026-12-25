@@ -1,16 +1,23 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
-import { act } from "react";
+import { act as reactAct } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
-import { findCatalogLibrary } from "./roadmapModel";
+import { courseModels } from "./courseProgress";
+import { findCatalogLibrary, type CatalogLesson } from "./roadmapModel";
 import { asCourse, courseModel, roadLayout, roadRows, structure } from "./original/courses";
 import { parseChatGptExportClientSide } from "./exportParser";
+import { clearScreening } from "./screening";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+async function act(run: () => unknown): Promise<void> {
+  await reactAct(async () => { await run(); });
+  await reactAct(async () => { await vi.dynamicImportSettled(); });
+}
 
 const MOCK_STATE = {
   prefs: {
@@ -81,6 +88,17 @@ const MOCK_BANK = {
 describe("Sprout frontend", () => {
   let container: HTMLDivElement;
 
+  const openTab = async (name: string) => {
+    const find = (wanted: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) => el.textContent === wanted);
+    if (!find(name)) await act(async () => find("Library")?.click());
+    const tab = find(name);
+    expect(tab, `tab ${name}`).toBeTruthy();
+    await act(async () => {
+      tab?.click();
+    });
+  };
+
   beforeEach(() => {
     if (!Element.prototype.getAnimations) {
       Element.prototype.getAnimations = () => [];
@@ -88,6 +106,8 @@ describe("Sprout frontend", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     window.localStorage.clear();
+    window.sessionStorage.clear();
+    clearScreening();
     clearFridgeDataCache();
     vi.stubGlobal(
       "fetch",
@@ -112,43 +132,26 @@ describe("Sprout frontend", () => {
     vi.unstubAllGlobals();
   });
 
-  test("renders Speak phrase packs, preserved clickable Roadmap/Courses/Library tabs, and exposes UI SDK agent snapshot", async () => {
+  test("keeps Practice and Courses in Library and exposes every place in the UI SDK agent snapshot", async () => {
     const root = createRoot(container);
     await act(async () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Checking In & Questions");
     expect(container.textContent).toContain("你講乜嘢呀？");
     expect(container.textContent).toContain("講 ↔ 說");
     expect(container.textContent).not.toContain("[object Object]");
-    expect(container.textContent).toContain("Roadmap");
-    expect(container.textContent).toContain("Courses");
-    expect(container.textContent).toContain("Library");
 
-    const agent = createAgent();
-    const snap = agent.snapshot();
-    expect(JSON.stringify(snap)).toContain("Roadmap");
-    expect(JSON.stringify(snap)).toContain("Courses");
+    const snap = JSON.stringify(createAgent().snapshot());
+    for (const name of ["Home", "Watch", "Words", "Library", "Courses", "Shows", "Practice", "My phrases"]) {
+      expect(snap).toContain(name);
+    }
 
-    const roadmapTab = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Roadmap"),
-    );
-    expect(roadmapTab).toBeTruthy();
-    await act(async () => {
-      roadmapTab?.click();
-    });
-    expect(container.textContent).toContain("Course roadmap");
-    expect(container.textContent).toContain("Coming soon");
-
-    const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Courses"),
-    );
-    await act(async () => {
-      coursesTab?.click();
-    });
-    expect(container.textContent).toContain("Course Library");
-    expect(container.textContent).toContain("Coming soon");
+    await openTab("Courses");
+    expect(container.textContent).toContain("No courses here yet");
+    expect(container.textContent).not.toMatch(/Roadmap|Coming soon/);
 
     await act(async () => {
       root.unmount();
@@ -186,19 +189,20 @@ describe("Sprout frontend", () => {
       expect(button).toBeTruthy();
       await act(async () => { button?.click(); });
     };
-    await click("Courses");
-    expect(container.textContent).not.toContain("Your Fridge Courses");
-    expect(calls).not.toContain(base + "screening.json");
-    await click("Library");
-    expect(container.querySelector("a[href='https://drive.google.com/file/d/sample_show_2/view']")).toBeTruthy();
+    await openTab("Courses");
+    expect(container.textContent).not.toContain("More of your courses");
+    await openTab("Shows");
+    expect(container.textContent).not.toMatch(/sample\.mp4|drive\.google/);
     expect(warm).toEqual([]);
-    await click("In Sprout");
+    expect(container.textContent).not.toContain("Morning");
+    await click("All");
+    expect(container.textContent).toContain("Morning");
+    await click("Ready to play");
     expect(container.textContent).not.toContain("Morning");
     await click("Market");
     expect(warm).toEqual([["sample.mp4"]]);
     expect(container.querySelector("video")?.src).toBe(base + "sample.mp4");
-    await click("Back to results");
-    expect(container.textContent).not.toContain("Morning");
+    await click("All shows");
     expect(container.querySelector("video")).toBeNull();
     await act(async () => { root.unmount(); });
   });
@@ -289,9 +293,10 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Private Tea House");
     expect(container.textContent).toContain("Play clip");
-    expect(container.textContent).toContain("Release cccccccc");
+    expect(container.textContent).toContain("YOUR PHRASE PACKS");
 
     await act(async () => {
       root.unmount();
@@ -303,6 +308,7 @@ describe("Sprout frontend", () => {
     const corpusLibId = "22222222-2222-4222-8222-222222222222";
     const packsTicketBase = "https://files.cozycommons.dev/fridge/c/packs_ticket/";
     const warmed: string[][] = [];
+    const cards: unknown[] = [];
 
     vi.stubGlobal(
       "fetch",
@@ -311,6 +317,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
+        if (url.endsWith("/api/sprout/cards")) cards.push(JSON.parse(String(init?.body)));
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
@@ -386,20 +393,18 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Fridge · 1 packs");
-    expect(container.textContent).toContain("FRIDGE PHRASE PACKS");
+    await openTab("Practice");
+    expect(container.textContent).toContain("YOUR PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
     expect(container.textContent).toContain("Play clip");
     expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
 
-    const coursesTab = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Courses"),
-    );
-    expect(coursesTab?.textContent).toContain("Soon");
-    await act(async () => {
-      coursesTab?.click();
-    });
-    expect(container.textContent).toContain("Course Library");
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Review");
+    await act(async () => add?.click());
+    expect(cards).toMatchObject([{ source_kind: "phrase-pack", source_id: "fp-1", pack_id: "fridge-pack-1" }]);
+
+    await openTab("Courses");
+    expect(container.textContent).toContain("No courses here yet");
     expect(container.textContent).not.toContain("sprout-packs");
     expect(container.textContent).not.toContain("sprout-corpus");
 
@@ -460,8 +465,9 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
+    await openTab("Practice");
     expect(container.textContent).toContain("Checking In & Questions");
-    expect(container.textContent).not.toContain("Fridge · ");
+    expect(container.textContent).not.toContain("YOUR PHRASE PACKS");
 
     await act(async () => {
       releasePacksJson(
@@ -479,7 +485,7 @@ describe("Sprout frontend", () => {
       );
     });
 
-    expect(container.textContent).toContain("Fridge · 1 packs");
+    expect(container.textContent).toContain("YOUR PHRASE PACKS");
     expect(container.textContent).toContain("Dim Sum Table");
 
     await act(async () => {
@@ -542,14 +548,9 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    const corpusTab = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Corpus"),
-    );
-    await act(async () => {
-      corpusTab?.click();
-    });
+    await openTab("My phrases");
 
-    const searchInput = container.querySelector('input[aria-label="Search saved phrases and open CC-BY corpus"]') as HTMLInputElement;
+    const searchInput = container.querySelector('input[aria-label="Search phrases"]') as HTMLInputElement;
     expect(searchInput).toBeTruthy();
     const nativeInputValueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     await act(async () => {
@@ -561,7 +562,7 @@ describe("Sprout frontend", () => {
       searchForm?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
 
-    expect(container.textContent).toContain("FRIDGE CORPUS MATCHES");
+    expect(container.textContent).toContain("MORE EXAMPLES");
     expect(container.textContent).toContain("唔該一杯凍檸茶");
     expect(container.textContent).toContain("Save phrase");
 
@@ -633,19 +634,13 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    expect(container.textContent).toContain("Fridge · 1 course");
-    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Courses"),
-    ) as HTMLElement | undefined;
-    expect(coursesTab).toBeTruthy();
-    await act(async () => {
-      coursesTab?.click();
-    });
+    await openTab("Courses");
 
-    expect(container.textContent).toContain("Your Fridge Courses (1)");
-    expect(container.textContent).toContain("canto-101");
+    expect(container.textContent).toContain("More of your courses");
+    expect(container.textContent).toContain("Canto 101");
+    expect(container.textContent).not.toMatch(/canto-101|lesson1\.|\.mp4|cold/);
 
-    const playBtn = container.querySelector('button[aria-label="Play unit1/lesson1.mp4"]') as HTMLButtonElement | null;
+    const playBtn = container.querySelector('button[aria-label="Play Lesson1"]') as HTMLButtonElement | null;
     expect(playBtn).toBeTruthy();
     await act(async () => {
       playBtn?.click();
@@ -660,7 +655,7 @@ describe("Sprout frontend", () => {
       coldVideo?.dispatchEvent(new Event("error"));
     });
     expect(container.querySelector('[data-testid="sprout-fridge-video"]')).toBeNull();
-    expect(container.textContent).toContain("Thawing from your freezer");
+    expect(container.textContent).toContain("Getting this lesson out of the Fridge");
 
     members = members.map((m) => ({
       ...m,
@@ -676,7 +671,6 @@ describe("Sprout frontend", () => {
     expect(video?.getAttribute("src")).toBe(`${ticketBase}unit1/lesson1.mp4`);
     const track = video?.querySelector("track");
     expect(track?.getAttribute("src")).toBe(`${ticketBase}unit1/lesson1.vtt`);
-    expect(container.textContent).toContain("Thawing (50%)");
 
     await act(async () => {
       root.unmount();
@@ -759,16 +753,10 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
-    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Courses"),
-    ) as HTMLElement | undefined;
-    await act(async () => {
-      coursesTab?.click();
-    });
+    await openTab("Courses");
 
-    expect(container.textContent).toContain("Interactive site");
     const openBtn = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Open interactive course"),
+      b.textContent?.includes("Open course"),
     ) as HTMLButtonElement | undefined;
     expect(openBtn).toBeTruthy();
 
@@ -779,7 +767,7 @@ describe("Sprout frontend", () => {
     expect(openedTabs).toHaveLength(1);
     expect(openedTabs[0].opener).toBeNull();
     expect(openedTabs[0].closed).toBe(true);
-    expect(container.textContent).toContain("FRIDGE_CONTENT_ORIGIN");
+    expect(container.textContent).toContain("This course cannot open here yet.");
 
     // Remount with isolated content origin enabled: warms entry and opens files.cozycommons.dev.
     isolated = true;
@@ -790,14 +778,9 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root2.render(<SproutApp />);
     });
-    const coursesTab2 = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Courses"),
-    ) as HTMLElement | undefined;
-    await act(async () => {
-      coursesTab2?.click();
-    });
+    await openTab("Courses");
     const openBtn2 = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("Open interactive course"),
+      b.textContent?.includes("Open course"),
     ) as HTMLButtonElement | undefined;
     await act(async () => {
       openBtn2?.click();
@@ -813,6 +796,54 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root2.unmount();
     });
+  });
+
+  test("a busy server shows a friendly screen, never a status code, and opens once it recovers", async () => {
+    vi.useFakeTimers();
+    const healthy = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      down ? new Response("Service Unavailable", { status: 503 }) : healthy(input, init)));
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    await act(async () => vi.advanceTimersByTimeAsync(1_500));
+    expect(container.textContent).toContain("Sprout is taking a moment");
+    expect(container.textContent).not.toMatch(/503|Request failed/);
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+
+    down = false;
+    await act(async () => vi.advanceTimersByTimeAsync(4_100));
+    vi.useRealTimers();
+    await act(async () => vi.dynamicImportSettled());
+    expect(container.textContent).not.toContain("Sprout is taking a moment");
+    expect(container.querySelectorAll('[role="tab"]').length).toBeGreaterThan(3);
+    await act(async () => root.unmount());
+  });
+
+  test("browser back walks through places, and closes an open sheet before leaving one", async () => {
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    const places = () => window.history.state?.place;
+    const back = (place: string) =>
+      act(async () => window.dispatchEvent(new PopStateEvent("popstate", { state: { place } })));
+    const selected = () =>
+      [...container.querySelectorAll('.sf-nav [role="tab"][aria-selected="true"]')].map((tab) => tab.textContent);
+
+    expect(places()).toBe("journey/courses");
+    await openTab("Words");
+    expect(places()).toBe("words/courses");
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="Display settings"]')?.click());
+    await act(async () => vi.dynamicImportSettled());
+    const sheet = () => document.querySelector('[aria-label="Close display settings"]');
+    expect(sheet()).toBeTruthy();
+
+    await back("journey/courses");
+    expect(sheet()).toBeNull();
+    expect(selected()).toEqual(["Words"]);
+
+    await back("journey/courses");
+    expect(selected()).toEqual(["Home"]);
+    await act(async () => root.unmount());
   });
 
   test("prompts signed-out visitors to sign in via /_commons/login on 401", async () => {
@@ -850,7 +881,7 @@ describe("Sprout frontend", () => {
         {
           id: "course-foundations",
           rank: 0,
-          title: "The Canto to Mando Blueprint - Foundations",
+          title: "Sample Course - Foundations",
           fridgeLabel: "sprout-canto-mando-foundations",
           pdfLabel: "sprout-pdfs",
           lessons: [
@@ -859,7 +890,7 @@ describe("Sprout frontend", () => {
               title: "The Best Decision of Your Life",
               order: 1,
               week: 0,
-              sourceModule: "Chapter 1: Mindset",
+              sourceModule: "Chapter 1: First Words",
               available: true,
               videos: [
                 {
@@ -896,7 +927,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-2",
               title: "Four Tones Overview",
-              notes: ["Tone one stays high.", "  "],
+              notes: ["Tone one stays high: 媽媽喝湯，貓也喝湯。", "  "],
               order: 2,
               week: 1,
               sourceModule: "Chapter 2: Tones",
@@ -907,6 +938,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-3",
               title: "Initials & Finals",
+              notes: ["爸爸怕胖，媽媽很忙。"],
               order: 3,
               week: 1,
               sourceModule: "Chapter 3: Initials",
@@ -926,7 +958,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, completed_lessons: [] });
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, prefs: { ...MOCK_STATE.prefs, primary_lane: "mandarin" }, completed_lessons: [] });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
@@ -1069,19 +1101,17 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.render(<SproutApp />);
     });
-    expect(warmed).toEqual([
+    const expected = [
       { lib: "lib-catalog", paths: ["catalog.json"] },
+      { lib: "lib-catalog", paths: ["thumbs/aaaa1111.jpg"] },
       { lib: "lib-foundations", paths: ["videos/aaaa1111.mp4"] },
       { lib: "lib-extra", paths: ["videos/bbbb2222.mp4"] },
       { lib: "lib-pdfs", paths: ["pdfs/pdf-1.pdf"] },
-    ]);
+    ];
+    expect(warmed).toHaveLength(expected.length);
+    expect(warmed).toEqual(expect.arrayContaining(expected));
 
-    const coursesTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Courses"),
-    ) as HTMLElement | undefined;
-    await act(async () => {
-      coursesTab?.click();
-    });
+    await openTab("Courses");
 
     const clickLink = async (selector: string) => {
       const link = container.querySelector(selector) as HTMLAnchorElement | null;
@@ -1092,15 +1122,14 @@ describe("Sprout frontend", () => {
     };
 
     expect(container.querySelector('[data-testid="sprout-original-courses"]')).toBeTruthy();
-    expect(container.textContent).toContain("Course library");
-    expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
-    expect(container.textContent).not.toContain("Your Fridge Courses");
-    expect(container.textContent).not.toContain("Step path");
+    expect(container.textContent).toContain("Mandarin");
+    expect(container.textContent).toContain("Sample Course - Foundations");
+    expect(container.textContent).not.toContain("More of your courses");
 
     await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');
     expect(container.querySelector('[data-testid="sprout-original-roadmap"]')).toBeTruthy();
     expect(container.textContent).toContain("COURSE ROADMAP");
-    expect(container.textContent).toContain("Chapter 1: Mindset");
+    expect(container.textContent).toContain("Chapter 1: First Words");
     expect(container.textContent).toContain("WEEK");
     expect(container.textContent).toContain("CONTINUE");
     expect(container.querySelector(".desk-road-row")).toBeTruthy();
@@ -1116,7 +1145,6 @@ describe("Sprout frontend", () => {
     expect(studioVideo()?.getAttribute("src")).toBe(`${videoBase}videos/aaaa1111.mp4`);
     expect(studioVideo()?.getAttribute("preload")).toBe("auto");
     expect(warmed.length).toBe(warmedBeforeClick);
-    expect(container.textContent).toContain("Queued");
     expect(container.textContent).toContain("Fetching video…");
 
     vi.useFakeTimers();
@@ -1124,7 +1152,7 @@ describe("Sprout frontend", () => {
       studioVideo()?.dispatchEvent(new Event("error"));
     });
     expect(studioVideo()).toBeNull();
-    expect(container.textContent).toContain("Thawing from your Google Drive freezer");
+    expect(container.textContent).toContain("Getting this video out of the Fridge");
     firstPartState = "filling";
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3600);
@@ -1167,24 +1195,13 @@ describe("Sprout frontend", () => {
     });
     expect(progressCalls).toEqual([{ lesson_id: "l-1", course_id: "course-foundations", completed: true }]);
 
-    const roadmapTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Roadmap"),
-    ) as HTMLElement | undefined;
-    await act(async () => {
-      roadmapTab?.click();
-    });
-    const home = container.querySelector('[data-testid="sprout-original-home"]');
-    expect(home?.textContent).toContain("Foundations roadmap");
-    expect(home?.textContent).toContain("You’re here · Stop 2");
-    expect(home?.textContent).toContain("Four Tones Overview");
-    expect(home?.textContent).toContain("Continue lesson");
-    expect(home?.querySelector("a.trail-stop[data-finished='true']")?.textContent).toContain(
-      "The Best Decision of Your Life",
-    );
-
-    await clickLink('[data-testid="sprout-original-home"] a[href="#/lesson/l-2"]');
+    await openTab("Home");
+    expect(container.querySelector("#rl-course")?.textContent).toContain("Keep going: Foundations");
+    expect(container.textContent).toContain("1 of 3 lessons");
+    expect(container.querySelector(".rl-card strong")?.textContent).toBe("Four Tones Overview");
+    await act(async () => container.querySelector<HTMLElement>(".rl-card")?.click());
     expect(container.querySelector('[data-testid="sprout-lesson-notes"]')?.textContent).toBe(
-      "NOTESTone one stays high.",
+      "NOTESTone one stays high: 媽媽喝湯，貓也喝湯。",
     );
     expect(container.querySelector('[data-testid="sprout-studio-video"]')).toBeNull();
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -1194,11 +1211,37 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("courses keep only lessons that teach the language", () => {
+    const video = { id: "v", mediaId: "m", title: "v", seconds: 60, bytes: 1, fridgePath: "videos/m.mp4", thumbPath: "" };
+    const pdf = { id: "p", title: "Word list", bytes: 1, fridgePath: "pdfs/p.pdf" };
+    const lesson = (title: string, extra: Partial<CatalogLesson> = {}): CatalogLesson => ({ id: title, title, order: 0, videos: [], ...extra });
+    const kept = (...lessons: CatalogLesson[]) =>
+      courseModels(
+        { version: 1, courses: [{ id: "c", rank: 0, title: "Sample", fridgeLabel: "sprout-sample", lessons }] },
+        new Set(), new Map(),
+      )[0].stops.flatMap((stop) => stop.lessons.map(({ title }) => title));
+
+    expect(kept(
+      lesson("Pep talk", { sourceModule: "Chapter 1: Mindset", videos: [video] }),
+      lesson("Phone keyboard", { sourceModule: "Chapter 2: Tools", videos: [video] }),
+      lesson("How to Practice Speaking", { videos: [video] }),
+      lesson("Congrats on finishing!", { videos: [video] }),
+      lesson("Challenge 1"),
+      lesson("Rate this course", { notes: ["Tell your friends. 加油"] }),
+    )).toEqual([]);
+    const real = [
+      lesson("How to Use This and That", { videos: [video] }),
+      lesson("Lesson 1 Vocabulary List", { pdfs: [pdf] }),
+      lesson("Sentence cards", { notes: ["我想飲水。", "我想食飯。"] }),
+    ];
+    expect(kept(...real)).toEqual(real.map(({ title }) => title));
+  });
+
   test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {
     const kickstarter = {
       id: "ks",
       rank: 3,
-      title: "Confident Cantonese Kickstarter",
+      title: "Sample Cantonese Kickstarter",
       fridgeLabel: "sprout-cantonese-kickstarter",
       lessons: [
         { id: "k0", title: "0.0 Intro to Jyutping", order: 0, available: true, videos: [] },

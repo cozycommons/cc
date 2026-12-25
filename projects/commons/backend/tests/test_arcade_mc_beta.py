@@ -75,6 +75,11 @@ class _FakeSupabase:
     def table(self, name: str):
         return _FakeQuery(self._tables.setdefault(name, []), name)
 
+    def rpc(self, name: str, params: dict):
+        if name == "arcade_player_directory":
+            return SimpleNamespace(data=[])
+        return SimpleNamespace(data=None)
+
 
 class FakeMcBetaServer:
     def __init__(self):

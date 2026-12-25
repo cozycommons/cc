@@ -1,3 +1,4 @@
+import { mayHaveSession } from '../auth/authHint.js';
 import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
 
 const KEY = 'cc_analytics_session_v1';
@@ -29,8 +30,11 @@ export function trackEvent({ project, eventType = 'action', eventName, path = wi
       const sessionId = navigator.locks
         ? await navigator.locks.request(KEY, () => sessionForActivity())
         : sessionForActivity();
-      const { getClient } = await import('../supabase.js');
-      const { data: { session } = {} } = await getClient().auth.getSession();
+      let session;
+      if (mayHaveSession()) {
+        const { getClient } = await import('../supabase.js');
+        ({ data: { session } = {} } = await getClient().auth.getSession());
+      }
       const headers = { 'Content-Type': 'application/json' };
       if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
       const body = JSON.stringify({ schema_version: 1, event_id: eventId, project, event_type: eventType, event_name: eventName, session_id: sessionId, path, metadata });

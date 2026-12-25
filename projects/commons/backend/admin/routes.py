@@ -12,6 +12,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from project_access import NO_STORE, managed_project, project_rpc, verified_caller
 from commons_roles import role_rpc, user_role
+from route_usage import mark_verified_user
 
 from .query import execute_query, reader_url
 
@@ -28,6 +29,8 @@ def require_admin(request: Request, response: Response, credentials: HTTPAuthori
         user = request.app.state.analytics_supabase.auth.get_user(credentials.credentials).user
     except Exception:
         raise HTTPException(401, 'Invalid authentication token.')
+    if user:
+        mark_verified_user(request, user)
     if not user or not user.email_confirmed_at or getattr(user, 'is_anonymous', False) or user_role(request.app.state.analytics_supabase, user.id) != 'admin':
         raise HTTPException(403, 'Access denied.')
     return user
@@ -410,6 +413,7 @@ def require_apps_caller(
         raise HTTPException(403, 'Access denied.', headers=NO_STORE)
     client = request.app.state.analytics_supabase
     user = verified_caller(client, credentials)
+    mark_verified_user(request, user)
     return user_role(client, user.id) == 'admin'
 
 

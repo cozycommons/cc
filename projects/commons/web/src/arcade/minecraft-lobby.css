@@ -18,16 +18,21 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .mc-nav-end {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .mc-nav > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
   color: #a9d9b4;
   text-decoration: none;
   font-weight: 600;
@@ -389,6 +394,7 @@
 .mc-perks-list {
   margin: 0;
   padding-left: 18px;
+  list-style: disc;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px 16px;
@@ -410,6 +416,7 @@
 .mc-steps {
   margin: 0;
   padding-left: 20px;
+  list-style: decimal;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -667,6 +674,11 @@
   padding: 1px 5px;
   border-radius: 4px;
   color: #b8f1b5;
+}
+
+.mc-lobby :is(a, button, select, input):focus-visible {
+  outline: 2px solid #7fe890;
+  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {

@@ -16,7 +16,7 @@ not a wildcard Supabase project or an independent runtime allowlist.
 | --- | --- |
 | Scripts, lazy chunks, icons, design assets, manifests | Same origin, Vite bundles and `public/`. No CDN scripts, inline scripts or eval. Only the Arcade document permits a same-origin worker for Practice hints. |
 | Shared API and analytics | `VITE_API_URL`, including `/track/events` and `/track/pageview`. Analytics has no external collector. |
-| Supabase | `VITE_SUPABASE_URL` under `/auth/v1/`, `/rest/v1/`, `/storage/v1/`; corresponding `wss:` origin under `/realtime/v1/`. Supabase JS owns the auth, REST, storage and realtime clients. |
+| Supabase | `VITE_SUPABASE_URL` under `/auth/v1/`, `/rest/v1/`, `/storage/v1/`; corresponding `wss:` origin under `/realtime/v1/`. Supabase JS owns the auth, REST and storage clients; the build leaves out its unused realtime client (`src/supabaseRealtimeOff.js`). |
 | Fonts | Google CSS at `https://fonts.googleapis.com/css2`, files at `https://fonts.gstatic.com/s/`. Dice, Floor Planner and Dice design CSS import these. Credential pages use local/system fonts. |
 | Images | Same origin, data URLs for CSS grain/embedded logos, blob URLs for image processing and scan textures, Supabase storage, Google account photos (`lh3.googleusercontent.com`), ESPN (`a.espncdn.com`, `g.espncdn.com`), user-provided HTTPS avatars and Venmo photos. General pages retain `https:` images because profile APIs accept arbitrary image hosts. |
 | Fantasy fallback | `https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/` when API predictions are absent. No other gist accounts are allowed. |

@@ -38,6 +38,10 @@ func TestVerifyColdFreezerCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if preview, err := f.Prune(ctx, PruneOptions{}); err != nil || preview.Count != 0 || preview.PendingBytes != 0 {
+		t.Fatalf("cold fixture prune: %+v %v", preview, err)
+	}
+
 	fast, err := f.Verify(ctx, VerifyOptions{})
 	if err != nil {
 		t.Fatal(err)

@@ -9,7 +9,7 @@
   font-family: 'Nunito', 'Avenir Next Rounded', 'SF Pro Rounded', ui-rounded, system-ui, -apple-system, sans-serif;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -91,10 +91,18 @@
 }
 
 .kids-pill.active {
-  background: #6B9071;
+  background: #4B6E51;
   color: #FFFDF7;
-  border-color: #527358;
-  box-shadow: 0 3px 0 #527358;
+  border-color: #38553D;
+  box-shadow: 0 3px 0 #38553D;
+}
+
+.kids-pill:focus-visible,
+.kids-parent-hold:focus-visible,
+.kids-exit-btn:focus-visible,
+.kids-toggle input[type="checkbox"]:focus-visible {
+  outline: 3px solid #3B322B;
+  outline-offset: 2px;
 }
 
 .kids-parent-hold {
@@ -276,7 +284,7 @@
 .kids-toggle input[type="checkbox"] {
   width: 22px;
   height: 22px;
-  accent-color: #6B9071;
+  accent-color: #4B6E51;
   flex-shrink: 0;
 }
 
@@ -299,6 +307,7 @@
 .kids-checklist {
   margin: 0;
   padding-left: 20px;
+  list-style: decimal;
   font-size: 13px;
   line-height: 1.55;
   color: #3B322B;

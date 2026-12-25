@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { parseConfigFileTextToJson } from "typescript";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { IMMUTABLE_BLOB_CACHE, RELEASE_FORMAT, computeReleaseId } from "@cozy/app/release";
 import { scheduleFsrs } from "../src/fsrs";
+import { bundleWorker, sproutWorker } from "./runtime";
 
 const USER_A = "10000000-0000-4000-8000-00000000000a";
 const USER_B = "10000000-0000-4000-8000-00000000000b";
@@ -44,39 +44,9 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
   let runtime: Miniflare;
 
   beforeAll(async () => {
-    const bundle = await build({
-      entryPoints: ["src/worker.ts"],
-      bundle: true,
-      format: "esm",
-      write: false,
-      external: ["cloudflare:workers", "node:*"],
-      conditions: ["workerd", "worker", "browser"],
-    });
     runtime = new Miniflare({
       cf: false,
-      workers: [
-        {
-          config: {
-            name: "sprout",
-            compatibilityDate: "2026-12-01",
-            compatibilityFlags: ["nodejs_compat"],
-            manifest: {
-              mainModule: "worker.js",
-              modules: {
-                "worker.js": { type: "esm", contents: bundle.outputFiles[0].text },
-              },
-            },
-            env: {
-              SPROUT: { type: "durable-object", worker: "sprout", exportName: "SproutAppDO" },
-              BLOBS: { type: "r2", name: "cozy-sprout-blobs" },
-              MIGRATION_TOKEN: { type: "text", value: MIGRATION_TOKEN },
-            },
-            exports: {
-              SproutAppDO: { type: "durable-object", storage: "sqlite" },
-            },
-          },
-        },
-      ],
+      workers: [sproutWorker(await bundleWorker("src/worker.ts"), { MIGRATION_TOKEN })],
     });
     await runtime.ready;
   }, 20_000);

@@ -32,6 +32,8 @@ it('says whether the match was saved', () => {
   expect(panel().textContent).toContain('This match could not be saved.');
   after.show({}, { title: 'Waiting for your friends', rows: [], saved: false });
   expect(panel().querySelector('.cozy-after-box').textContent).toBe('Waiting for your friends');
+  createAfterMatch({ signedIn: false }).show({}, { saved: 'This session is not being saved.' });
+  expect(document.body.textContent).toContain('This session is not being saved.');
   createAfterMatch({ signedIn: false }).show({});
   expect(document.body.textContent).toContain('Sign in on Cozy Commons');
 });

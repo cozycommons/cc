@@ -206,7 +206,8 @@ describe('HaloLobby', () => {
       calls.push(call);
       if (call === 'GET meta') return { ok: true, json: async () => META };
       if (call === 'GET rooms') return { ok: true, json: async () => ({ rooms }) };
-      if (replies[call]) return { ok: true, json: async () => replies[call] };
+      const reply = typeof replies[call] === 'function' ? await replies[call]() : replies[call];
+      if (reply) return { ok: true, json: async () => reply };
       return { ok: false, json: async () => ({ detail: `Unexpected ${call}` }) };
     }));
     const navigateTo = vi.fn();
@@ -399,6 +400,38 @@ describe('HaloLobby', () => {
     expect(url.origin + url.pathname).toBe('https://play.example.test/arcade/w/wl.tok/');
     expect(Object.fromEntries(url.searchParams)).toEqual({ play: '1', mode: 'campaign', mission: 'b30' });
     expect(new URLSearchParams(url.hash.slice(1)).get('profile')).toBe('wp.tok');
+  });
+
+  it('leaves only after a poll in flight has come back, and polls no more', async () => {
+    const poll = 'GET rooms/blood-abc123';
+    const leave = 'POST rooms/blood-abc123/leave';
+    const replies = { [poll]: makeRoom({ is_host: false }), [leave]: { left: true } };
+    const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
+    const button = await screen.findByRole('button', { name: 'Leave room' });
+    let answer = null;
+    replies[poll] = () => new Promise((resolve) => { answer = () => resolve(makeRoom({ is_host: false })); });
+    await waitFor(() => expect(answer).toBeTruthy(), { timeout: 4000 });
+    fireEvent.click(button);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls).not.toContain(leave);
+    answer();
+    expect(await screen.findByText('Invite friends')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(calls.slice(calls.indexOf(leave))).not.toContain(poll);
+  }, 10000);
+
+  it('stops saying it is dropping you in when the join fails', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, needs_relaunch: true });
+    openAt('/arcade/halo/blood-abc123?play=1', { replies: { 'GET rooms/blood-abc123': live } });
+    expect(await screen.findByText('Unexpected POST rooms/blood-abc123/join')).toBeTruthy();
+    expect(screen.queryByText('Dropping you into the match…')).toBeNull();
+  });
+
+  it('says so when the arcade has no launch link for the game', async () => {
+    const { navigateTo } = openAt('/arcade/halo', { replies: { 'POST sessions': { game: 'halo-ce' } } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    expect(await screen.findByText('Halo is not available right now. Try again in a minute.')).toBeTruthy();
+    expect(navigateTo).not.toHaveBeenCalled();
   });
 
   it('says so when the room has closed', async () => {

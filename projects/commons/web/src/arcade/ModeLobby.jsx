@@ -5,7 +5,7 @@ import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
 import RecipesShelf from './RecipesShelf';
-import {GAME_INFO, MODES, gameLink, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
+import {GAME_INFO, MODES, asListed, gameLink, groupSeries, isClassic, isKids, isXbox, rendererOf, resolveThumb, gamesIn, seriesOf} from './games';
 
 const KEYS = {Move: '← / →', 'Soft drop': '↓', 'Hard drop': 'Space', Rotate: 'X / Z', Hold: 'C', Pause: 'Esc / P'};
 
@@ -133,7 +133,7 @@ export default function ModeLobby({
   const classic = isClassic(detail);
   const info = GAME_INFO[detail.id];
   const inRstris = hub && (detail === hub || MODES[detail.id]);
-  const others = catalog.filter(game => game !== (inRstris ? hub : detail));
+  const others = groupSeries(catalog.filter(game => game !== (inRstris ? hub : detail) && !inSeries.includes(game)));
   return <div className="arcade-portal">
     <ArcadeSubNav active="all" />
     <nav className="portal-crumb" aria-label="Breadcrumb">
@@ -150,7 +150,7 @@ export default function ModeLobby({
           <div className="portal-feature">
             <GameCover game={detail} />
             <div>
-              <strong>{isXbox(detail) ? 'Xbox · ' + rendererOf(detail) : classic ? (detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
+              <strong>{isXbox(detail) ? 'Xbox · ' + rendererOf(detail) : classic ? (detail.kind === 'web_bundle' ? info?.genre || 'Browser game' : detail.kind === 'wasm' ? 'Rust / WASM' : 'Classic Flash') : detail === hub ? (hub.shell ? 'Play from the hub' : 'Puzzle') : MODES[detail.id]?.[0]}
                 {detail.coop && (isXbox(detail) ? ' · Multiplayer & Campaign' : ' · 2P WebRTC Co-op')}</strong>
               {info && <p className="portal-byline">{info.by} · {info.site}, {info.year}</p>}
               <p>{detail === hub && hub.shell ? 'Choose a mode in the game, check your stats or invite a friend. You can also start a mode below.' : info?.summary || detail.description || MODES[detail.id]?.[1]}</p>
@@ -169,8 +169,8 @@ export default function ModeLobby({
         {boards}
         {others.length > 0 && <section className="portal-panel">
           <h2><LayoutGrid />More games</h2>
-          <ul className="portal-related">{others.map(game => <li key={game.id}>
-            <Link to={gameLink(game.id)}><GameCover game={game} />{game.title}</Link>
+          <ul className="portal-related">{others.map(asListed).map(game => <li key={game.id}>
+            <Link to={gameLink(game.id)}><GameCover game={game.cover || game} />{game.title}</Link>
           </li>)}</ul>
         </section>}
       </div>
@@ -185,7 +185,11 @@ export default function ModeLobby({
                   <path fill="#f4583d" d="M4 3h9v2H4zm-1 2h4v2H3zm2 10h8v3H5z"/></svg>
               </span>}
               <div><strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
-                {guest ? canSignIn && <SignInLink /> : <a href="/account">Your account</a>}</div>
+                {guest ? canSignIn && <SignInLink /> : <>
+                  <Link to="/arcade/profile">Arcade profile</Link>
+                  {' · '}
+                  <a href="/account">Your account</a>
+                </>}</div>
             </div>
             <p>{guest ? 'Guest runs aren’t saved.' : 'Your runs and settings are saved.'}</p>
             {!guest && (inRstris || detail.id === 'sprint') && <p className="portal-best">

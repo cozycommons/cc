@@ -11,8 +11,8 @@ import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
 import {
-  ControlsPanel, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
+  ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
+  hostRoom, loadMatch, pollRoom, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
@@ -84,6 +84,8 @@ const DEFAULT_META = {
 const DEFAULT_MP_BOTS = 9;
 const DEFAULT_DRAFT = { mode: 'mp', map: 'mp_nuked', gametype: 'tdm', bots: DEFAULT_MP_BOTS };
 const DEFAULT_BOT_DIFFICULTY = 'normal';
+// The game cannot play without bots yet. It fills the teams when asked for none, so an older choice of none gets the usual number.
+const botsOf = (settings) => (settings.mode === 'mp' ? settings.bots || DEFAULT_MP_BOTS : 0);
 
 function modeInfo(meta, modeId) {
   return (meta.modes || DEFAULT_META.modes).find((m) => m.id === modeId) || DEFAULT_META.modes[0];
@@ -112,10 +114,10 @@ function snapSettings(meta, settings, patch) {
   const max_players = Math.max(2, Math.min(cap, rawMax));
   const snapped = { mode: info.id, map, gametype, max_players };
   if (info.id !== 'mp') return snapped;
-  const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : Number(next.bots || 0);
+  const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : botsOf({ mode: 'mp', bots: Number(next.bots) });
   return {
     ...snapped,
-    bots: Math.max(0, Math.min(meta.max_bots ?? DEFAULT_META.max_bots, rawBots)),
+    bots: Math.max(1, Math.min(meta.max_bots ?? DEFAULT_META.max_bots, rawBots)),
     bot_difficulty: next.bot_difficulty || DEFAULT_BOT_DIFFICULTY,
   };
 }
@@ -153,7 +155,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
   }
   if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
-    target.searchParams.set('bots', String(settings.bots || 0));
+    target.searchParams.set('bots', String(botsOf({ mode, bots: settings.bots })));
     target.searchParams.set('bot_difficulty', settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY);
   }
   if (fridge?.token && fridge?.game_url) {
@@ -225,20 +227,18 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange }) {
           />
           <Pick
             label="Bots"
-            value={settings.bots || 0}
-            options={botOptions(meta.max_bots ?? DEFAULT_META.max_bots)}
+            value={botsOf(settings)}
+            options={botOptions(meta.max_bots ?? DEFAULT_META.max_bots).filter(({ id }) => id > 0)}
             disabled={disabled}
             onChange={(bots) => change({ bots: Number(bots) })}
           />
-          {settings.bots > 0 && (
-            <Pick
-              label="Bot difficulty"
-              value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
-              options={meta.bot_difficulties || DEFAULT_META.bot_difficulties}
-              disabled={disabled}
-              onChange={(bot_difficulty) => change({ bot_difficulty })}
-            />
-          )}
+          <Pick
+            label="Bot difficulty"
+            value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
+            options={meta.bot_difficulties || DEFAULT_META.bot_difficulties}
+            disabled={disabled}
+            onChange={(bot_difficulty) => change({ bot_difficulty })}
+          />
         </div>
       )}
     </>
@@ -298,6 +298,8 @@ export default function Bo1Lobby({
   const [fridgeStatus, setFridgeStatus] = useState(null);
   const [room, setRoom] = useState(null);
   const [roomProblem, setRoomProblem] = useState(null);
+  const [rejoins, setRejoins] = useState(0);
+  const stopPollingRef = useRef(() => null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [busy, setBusy] = useState(false);
@@ -316,19 +318,20 @@ export default function Bo1Lobby({
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let id = null;
     const refresh = async () => {
       try {
         const [m, list] = await Promise.all([request('bo1/meta'), request('bo1/rooms')]);
         if (cancelled) return;
         setMeta(m);
         setRooms(list.rooms || []);
+        if (code) clearInterval(id);
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
     };
+    id = setInterval(refresh, 4000);
     refresh();
-    if (code) return () => { cancelled = true; };
-    const id = setInterval(refresh, 4000);
     return () => { cancelled = true; clearInterval(id); };
   }, [session, code, request]);
 
@@ -365,36 +368,33 @@ export default function Bo1Lobby({
   const loseRoom = useCallback((err) => {
     setRoom(null);
     setError('');
-    setRoomProblem({ closed: err.status === 404, message: err.message });
+    setRoomProblem({ closed: err.status === 404, code: err.code, message: err.message });
   }, []);
 
   useEffect(() => {
     setRoom(null);
     setRoomProblem(null);
     if (!session || !code) return undefined;
-    let cancelled = false;
-    let id = null;
-    const poll = async () => {
+    const stop = pollRoom(async (polling) => {
       try {
         const state = await request(`bo1/rooms/${encodeURIComponent(code)}`);
-        if (cancelled) return;
+        if (polling.stopped) return;
         lastSettings.current = state.settings;
         setRoom(state);
         setError('');
       } catch (err) {
-        if (cancelled) return;
+        if (polling.stopped) return;
         if (ROOM_LOST.has(err.status)) {
-          clearInterval(id);
+          polling.stop();
           loseRoom(err);
         } else {
           setError(err.message);
         }
       }
-    };
-    id = setInterval(poll, 2000);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request, loseRoom]);
+    });
+    stopPollingRef.current = stop;
+    return () => { stop(); };
+  }, [session, code, request, loseRoom, rejoins]);
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -439,7 +439,13 @@ export default function Bo1Lobby({
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
+  const rejoin = () => run(async () => {
+    await request(roomPath(code, '/join'), 'POST');
+    setRejoins((n) => n + 1);
+  });
+
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
     navigate('/arcade/bo1');
   });
@@ -535,7 +541,7 @@ export default function Bo1Lobby({
       <LobbyBar title="Black Ops" />
 
       <div className="halo-lobby-wrap">
-        <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
+        <header className={`cod-hero ${session === null ? '' : 'cod-hero-small'}`}>
           <div>
             <p className="cod-hero-game">Call of Duty</p>
             <h1>Black Ops</h1>
@@ -568,6 +574,7 @@ export default function Bo1Lobby({
               <button type="button" className="halo-btn halo-btn-primary" onClick={reopenRoom} disabled={busy}>
                 {busy ? 'Opening…' : 'Open a new room'}
               </button>
+              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
               <Link to="/arcade/bo1" className="halo-btn">Back to Black Ops</Link>
             </div>
           </section>
@@ -614,7 +621,7 @@ export default function Bo1Lobby({
                   : <ZombiesNote room={room} />}
                 <GameFiles fridgeStatus={fridgeStatus} />
               </section>
-              <PartyPanel room={room} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                 {!room && (
                   <OpenRooms
                     base="/arcade/bo1"

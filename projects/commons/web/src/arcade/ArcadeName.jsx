@@ -31,7 +31,7 @@ export default function ArcadeName({request, value, draft, onDraft, onSaved}) {
     </label>
     <button type="submit" disabled={saving || typed.trim() === value}>Save name</button>
     <p id="arcade-name-note" role={error ? 'alert' : saved ? 'status' : undefined}>
-      {error || (saved ? 'Name saved' : 'Other players see this in every game. Nobody else can have the same one.')}
+      {error || (saved ? 'Name saved' : 'Shown to other players. Must be unique.')}
     </p>
   </form>;
 }

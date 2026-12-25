@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -385,5 +385,79 @@ describe('H1Lobby', () => {
     await waitFor(() => {
       expect(calls.some((c) => c.url.endsWith('/ready') && c.body?.ready === true)).toBe(true);
     });
+  });
+
+  it('stops asking once kicked, and goes back in only when they ask', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      mockGetSession.mockResolvedValue({ data: { session: GUEST_SESSION } });
+      const members = [{ id: 'u-guest', name: 'Gaz', is_host: false, ready: false, online: true }];
+      const room = { code: 'h1-mod001', status: 'waiting', is_host: false, member_count: 1, settings: { map: 'mp_crash', gametype: 'war' }, members, launch: null };
+      let kicked = true;
+      let checks = 0;
+      const posts = [];
+      global.fetch = vi.fn(async (url, { method = 'GET' } = {}) => {
+        const u = String(url);
+        if (u.endsWith('/h1/meta')) return Response.json(META);
+        if (u.endsWith('/h1/presets')) return Response.json({ presets: PRESETS });
+        if (method === 'POST') {
+          posts.push(u.split('/').pop());
+          kicked = false;
+          return Response.json(room);
+        }
+        if (!u.endsWith('/rooms/h1-mod001')) return Response.json({});
+        checks += 1;
+        return kicked
+          ? Response.json({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }, { status: 403 })
+          : Response.json(room);
+      });
+      renderLobby('/arcade/h1/h1-mod001');
+      expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(checks).toBe(1);
+      expect(posts).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+      expect(await screen.findByText('Gaz')).toBeTruthy();
+      expect(posts).toEqual(['join']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves only after the room check under way has ended, so it cannot put you back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      mockGetSession.mockResolvedValue({ data: { session: GUEST_SESSION } });
+      const room = { code: 'h1-mod001', status: 'waiting', is_host: false, member_count: 1, settings: { map: 'mp_crash', gametype: 'war' }, members: [], launch: null };
+      const order = [];
+      let hold = false;
+      let answer = null;
+      global.fetch = vi.fn(async (url) => {
+        const u = String(url);
+        if (u.endsWith('/h1/meta')) return Response.json(META);
+        if (u.endsWith('/h1/presets')) return Response.json({ presets: PRESETS });
+        if (u.endsWith('/leave')) {
+          order.push('leave');
+          return Response.json({ ok: true });
+        }
+        if (!u.endsWith('/rooms/h1-mod001')) return Response.json({});
+        order.push('check');
+        if (hold) await new Promise((resolve) => { answer = resolve; });
+        return Response.json(room);
+      });
+      renderLobby('/arcade/h1/h1-mod001');
+      const leave = await screen.findByRole('button', { name: 'Leave Room' });
+      hold = true;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      order.length = 0;
+      fireEvent.click(leave);
+      await act(() => vi.advanceTimersByTimeAsync(8000));
+      expect(order).toEqual([]);
+      await act(async () => answer());
+      expect(await screen.findByRole('heading', { name: 'Open a private room' })).toBeTruthy();
+      expect(order).toEqual(['leave']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

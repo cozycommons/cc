@@ -1,4 +1,8 @@
-export type Lane = "cantonese" | "mandarin";
+import type { LaneType } from "../../src/contracts/watch.ts";
+import type { ReviewExtras } from "../../src/contracts/words.ts";
+import { SIGNED_OUT_EVENT, steadyFetch } from "./steady";
+
+export type Lane = LaneType;
 
 export interface SproutHealth {
   status: string;
@@ -170,13 +174,14 @@ export function setAccountScope(userId: string | null): void {
   accountHeader = userId ? userId.toLowerCase() : null;
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers });
+  const response = await steadyFetch(path, { ...init, headers });
+  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail =
@@ -216,6 +221,9 @@ export const sproutApi = {
       body: JSON.stringify(item_id ? { pack_id, item_id } : { pack_id }),
     }),
   createCard: (card: {
+    source_kind?: string;
+    source_id?: string;
+    pack_id?: string;
     canto_trad?: string;
     canto_jyutping?: string;
     mando_trad?: string;
@@ -224,10 +232,10 @@ export const sproutApi = {
     bridge_note?: string;
   }) => api<EarCard>("/api/sprout/cards", { method: "POST", body: JSON.stringify(card) }),
   deleteCard: (id: string) => api<{ deleted: boolean }>(`/api/sprout/cards/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  review: (card_id: string, rating: 1 | 2 | 3 | 4) =>
+  review: (card_id: string, rating: 1 | 2 | 3 | 4, extras: ReviewExtras = {}) =>
     api<{ card: EarCard; interval_days: number }>("/api/sprout/review", {
       method: "POST",
-      body: JSON.stringify({ card_id, rating }),
+      body: JSON.stringify({ card_id, rating, ...extras }),
     }),
   saveLevelSet: (input: {
     lane: Lane;
@@ -303,7 +311,7 @@ async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code =

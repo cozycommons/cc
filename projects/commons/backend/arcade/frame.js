@@ -968,6 +968,11 @@ addEventListener('message', async event => {
     }
     if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player);
     send('arcade-input-ready');
+    if (launch.reports) {
+      import(new URL(launch.reports.root + 'cozy-perf-auto.mjs', location.href).href)
+        .then(({startMonitor}) => startMonitor({game: launch.game, token: launch.reports.token}))
+        .catch(() => {}); // The game plays on without its report.
+    }
   } catch {
     status.textContent = 'Unable to load the game package.';
     send('arcade-error');

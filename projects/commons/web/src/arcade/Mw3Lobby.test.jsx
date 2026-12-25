@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const session = { user: { id: 'u-host' }, access_token: 'jwt' };
@@ -62,7 +62,10 @@ function open(path) {
   const navigateTo = vi.fn();
   render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes><Route path="/arcade/mw3/:code?" element={<Mw3Lobby navigateTo={navigateTo} />} /></Routes>
+      <Routes>
+        <Route path="/arcade/mw3/:code?" element={<Mw3Lobby key="mw3" navigateTo={navigateTo} />} />
+        <Route path="/arcade/mw2/:code?" element={<Mw3Lobby key="mw2" game="mw2" navigateTo={navigateTo} />} />
+      </Routes>
     </MemoryRouter>,
   );
   return navigateTo;
@@ -95,14 +98,59 @@ describe('Mw3Lobby', () => {
     expect(screen.getByRole('link', { name: 'All your matches' })).toHaveAttribute('href', '/arcade/profile');
   });
 
-  it('labels a Modern Warfare 2 map and says what it lacks', async () => {
+  it('gives Modern Warfare 2 its own page, maps and rooms', async () => {
+    serve(null);
+    mw2Maps = [{ id: 'mp_afghan', label: 'Afghan', note: 'Modern Warfare 2' }, { id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
+    const inRoom = (code, map, label) => ({ code, member_count: 1, max_players: 8, settings: { map, map_label: label, mode_label: 'Team Deathmatch' } });
+    rooms = [inRoom('mw3-rust-a1b2c3', 'mp_rust', 'Rust'), inRoom('mw3-dome-a1b2c3', 'mp_dome', 'Dome')];
+    open('/arcade/mw2');
+    expect(await screen.findByRole('radio', { name: 'Rust' })).toBeChecked();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Modern Warfare 2');
+    expect(screen.getByText('Call of Duty · Experimental')).toBeInTheDocument();
+    expect(screen.getByText(/doesn’t feel like the original game yet/)).toBeInTheDocument();
+    expect(screen.getAllByRole('radio').map((tile) => tile.textContent)).toEqual(['Afghan', 'Rust']);
+    expect(screen.getByText(/no map sounds, smoke or breakable glass yet/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Join' }).map((link) => link.getAttribute('href'))).toEqual(['/arcade/mw2/mw3-rust-a1b2c3']);
+  });
+
+  it('keeps Modern Warfare 2 maps off the Modern Warfare 3 page, unless its room is on one', async () => {
     serve(null);
     mw2Maps = [{ id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
-    open('/arcade/mw3');
-    const tile = await screen.findByRole('radio', { name: 'Rust Modern Warfare 2' });
-    expect(screen.queryByText(/no map sounds/)).toBeNull();
-    fireEvent.click(tile);
-    expect(await screen.findByText(/no map sounds, smoke or breakable glass yet/)).toBeInTheDocument();
+    localStorage.setItem('arcade.mw3.match', JSON.stringify({ map: 'mp_rust', mode: 'war', bots: 6 }));
+    const page = render(<MemoryRouter><Mw3Lobby /></MemoryRouter>);
+    expect(await screen.findByRole('radio', { name: 'Dome' })).toBeChecked();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled());
+    expect(screen.queryByRole('radio', { name: /Rust/ })).toBeNull();
+    page.unmount();
+
+    const room = makeRoom(true);
+    room.settings = { ...room.settings, map: 'mp_rust', map_label: 'Rust' };
+    serve(room);
+    mw2Maps = [{ id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
+    open('/arcade/mw3/mw3-rust-a1b2c3');
+    expect(await screen.findByRole('radio', { name: 'Rust Modern Warfare 2' })).toBeChecked();
+  });
+
+  it('says how to get Modern Warfare 2 maps, and starts nothing without one', async () => {
+    serve(null);
+    open('/arcade/mw2');
+    expect(await screen.findByRole('heading', { name: 'Add your maps first' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Invite friends' })).toBeDisabled();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByText(/Modern Warfare 3/)).toBeNull();
+  });
+
+  it('launches a Modern Warfare 2 map and remembers which game it was', async () => {
+    const room = makeRoom(true);
+    room.settings = { ...room.settings, map: 'mp_rust', map_label: 'Rust' };
+    serve(room);
+    mw2Maps = [{ id: 'mp_rust', label: 'Rust', note: 'Modern Warfare 2' }];
+    const navigateTo = open('/arcade/mw2/mw3-rust-a1b2c3');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('map')).toBe('mp_rust');
+    expect(JSON.parse(localStorage.getItem('arcade.recent'))[0].id).toBe('mw2-maps');
   });
 
   it('tells a guest who does not have the map', async () => {
@@ -228,6 +276,64 @@ describe('Mw3Lobby', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
     expect(await screen.findByRole('button', { name: 'Leave room' })).toBeTruthy();
     expect(calls).toContainEqual(['POST', 'mw3/rooms/mw3-dome-a1b2c3/join', undefined]);
+  });
+
+  it('asks for the match list again when the first try on an invite link fails', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      serve(makeRoom(true));
+      const answer = fetch;
+      let down = true;
+      let asked = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/mw3/meta')) {
+          asked += 1;
+          if (down) return Response.json({}, { status: 502 });
+        }
+        return answer(url, options);
+      }));
+      open('/arcade/mw3/mw3-dome-a1b2c3');
+      await screen.findByRole('button', { name: 'Play' });
+      expect(asked).toBe(1);
+      down = false;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      await waitFor(() => expect(asked).toBe(2));
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(asked).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves only after the room check under way has ended, so it cannot put you back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      serve(makeRoom(false));
+      const respond = fetch;
+      const order = [];
+      let hold = false;
+      let answer = null;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/mw3-dome-a1b2c3')) {
+          order.push('check');
+          if (hold) await new Promise((resolve) => { answer = resolve; });
+        }
+        if (url.endsWith('/leave')) order.push('leave');
+        return respond(url, options);
+      }));
+      open('/arcade/mw3/mw3-dome-a1b2c3');
+      const leave = await screen.findByRole('button', { name: 'Leave room' });
+      hold = true;
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      order.length = 0;
+      fireEvent.click(leave);
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(order).toEqual([]);
+      await act(async () => answer());
+      await waitFor(() => expect(order).toEqual(['leave']));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says when the room has closed', async () => {

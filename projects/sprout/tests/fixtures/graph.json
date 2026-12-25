@@ -1,0 +1,304 @@
+{
+  "version": 1,
+  "publishedAt": "2026-12-23T00:00:00.000Z",
+  "nodes": [
+    {
+      "id": "pattern:kei4-sat6",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "其實",
+      "reading": "kei4 sat6",
+      "gloss": "actually",
+      "patternId": "kei4-sat6",
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    },
+    {
+      "id": "pattern:jyun4-loi4",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "原來",
+      "reading": "jyun4 loi4",
+      "gloss": "so it turns out",
+      "patternId": "jyun4-loi4"
+    },
+    {
+      "id": "pattern:so2-ji5",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "所以",
+      "reading": "so2 ji5",
+      "gloss": "so, therefore",
+      "patternId": "so2-ji5"
+    },
+    {
+      "id": "pattern:gan1-zyu6",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "跟住",
+      "reading": "gan1 zyu6",
+      "gloss": "and then",
+      "patternId": "gan1-zyu6"
+    },
+    {
+      "id": "pattern:hou2-ci5",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "好似",
+      "reading": "hou2 ci5",
+      "gloss": "seems like",
+      "patternId": "hou2-ci5"
+    },
+    {
+      "id": "pattern:seoi1-jin4",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "雖然",
+      "reading": "seoi1 jin4",
+      "gloss": "although",
+      "patternId": "seoi1-jin4"
+    },
+    {
+      "id": "pattern:gong2-zan1",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "講真",
+      "reading": "gong2 zan1",
+      "gloss": "honestly",
+      "patternId": "gong2-zan1"
+    },
+    {
+      "id": "pattern:syun3-laa1",
+      "kind": "pattern",
+      "lane": "cantonese",
+      "label": "算啦",
+      "reading": "syun3 laa1",
+      "gloss": "forget it",
+      "patternId": "syun3-laa1"
+    },
+    {
+      "id": "word:cantonese:其實:kei4 sat6",
+      "kind": "word",
+      "lane": "cantonese",
+      "label": "其實",
+      "reading": "kei4 sat6",
+      "gloss": "actually",
+      "lexKey": "cantonese:其實:kei4 sat6"
+    },
+    {
+      "id": "word:cantonese:原來:jyun4 loi4",
+      "kind": "word",
+      "lane": "cantonese",
+      "label": "原來",
+      "reading": "jyun4 loi4",
+      "gloss": "so it turns out",
+      "lexKey": "cantonese:原來:jyun4 loi4"
+    },
+    {
+      "id": "word:cantonese:算啦:syun3 laa1",
+      "kind": "word",
+      "lane": "cantonese",
+      "label": "算啦",
+      "reading": "syun3 laa1",
+      "gloss": "forget it",
+      "lexKey": "cantonese:算啦:syun3 laa1"
+    },
+    {
+      "id": "word:cantonese:買:maai5",
+      "kind": "word",
+      "lane": "cantonese",
+      "label": "買",
+      "reading": "maai5",
+      "gloss": "to buy",
+      "lexKey": "cantonese:買:maai5"
+    },
+    {
+      "id": "word:cantonese:賣:maai6",
+      "kind": "word",
+      "lane": "cantonese",
+      "label": "賣",
+      "reading": "maai6",
+      "gloss": "to sell",
+      "lexKey": "cantonese:賣:maai6"
+    },
+    {
+      "id": "char:實",
+      "kind": "char",
+      "label": "實",
+      "gloss": "solid; real",
+      "char": "實"
+    },
+    {
+      "id": "char:來",
+      "kind": "char",
+      "label": "來",
+      "gloss": "to come",
+      "char": "來"
+    },
+    {
+      "id": "char:算",
+      "kind": "char",
+      "label": "算",
+      "gloss": "to count",
+      "char": "算"
+    },
+    {
+      "id": "char:買",
+      "kind": "char",
+      "label": "買",
+      "gloss": "to buy",
+      "char": "買"
+    },
+    {
+      "id": "char:賣",
+      "kind": "char",
+      "label": "賣",
+      "gloss": "to sell",
+      "char": "賣"
+    },
+    {
+      "id": "tone_pair:buy-or-sell-tones",
+      "kind": "tone_pair",
+      "lane": "cantonese",
+      "label": "買 / 賣",
+      "gloss": "buy or sell",
+      "biteId": "buy-or-sell-tones"
+    },
+    {
+      "id": "clip:egg-waffle-stand",
+      "kind": "clip",
+      "lane": "cantonese",
+      "label": "The last egg waffle",
+      "gloss": "Sample Street",
+      "clipId": "egg-waffle-stand",
+      "courseRefs": [
+        {
+          "libraryLabel": "sprout-example-course",
+          "lessonId": "lesson-example",
+          "title": "Example lesson",
+          "timestampSec": 90
+        }
+      ]
+    },
+    {
+      "id": "course_lesson:lesson-example",
+      "kind": "course_lesson",
+      "label": "Example lesson",
+      "gloss": "",
+      "course": {
+        "libraryLabel": "sprout-example-course",
+        "lessonId": "lesson-example",
+        "title": "Example lesson",
+        "timestampSec": 90
+      }
+    }
+  ],
+  "edges": [
+    {
+      "kind": "uses_pattern",
+      "from": "word:cantonese:其實:kei4 sat6",
+      "to": "pattern:kei4-sat6"
+    },
+    {
+      "kind": "uses_pattern",
+      "from": "word:cantonese:原來:jyun4 loi4",
+      "to": "pattern:jyun4-loi4"
+    },
+    {
+      "kind": "uses_pattern",
+      "from": "word:cantonese:算啦:syun3 laa1",
+      "to": "pattern:syun3-laa1"
+    },
+    {
+      "kind": "uses_pattern",
+      "from": "clip:egg-waffle-stand",
+      "to": "pattern:kei4-sat6"
+    },
+    {
+      "kind": "uses_pattern",
+      "from": "clip:egg-waffle-stand",
+      "to": "pattern:jyun4-loi4"
+    },
+    {
+      "kind": "uses_pattern",
+      "from": "clip:egg-waffle-stand",
+      "to": "pattern:syun3-laa1"
+    },
+    {
+      "kind": "contains_char",
+      "from": "word:cantonese:其實:kei4 sat6",
+      "to": "char:實"
+    },
+    {
+      "kind": "contains_char",
+      "from": "word:cantonese:原來:jyun4 loi4",
+      "to": "char:來"
+    },
+    {
+      "kind": "contains_char",
+      "from": "word:cantonese:算啦:syun3 laa1",
+      "to": "char:算"
+    },
+    {
+      "kind": "contains_char",
+      "from": "word:cantonese:買:maai5",
+      "to": "char:買"
+    },
+    {
+      "kind": "contains_char",
+      "from": "word:cantonese:賣:maai6",
+      "to": "char:賣"
+    },
+    {
+      "kind": "appears_in_clip",
+      "from": "word:cantonese:其實:kei4 sat6",
+      "to": "clip:egg-waffle-stand"
+    },
+    {
+      "kind": "appears_in_clip",
+      "from": "word:cantonese:原來:jyun4 loi4",
+      "to": "clip:egg-waffle-stand"
+    },
+    {
+      "kind": "appears_in_clip",
+      "from": "word:cantonese:算啦:syun3 laa1",
+      "to": "clip:egg-waffle-stand"
+    },
+    {
+      "kind": "taught_in_course",
+      "from": "pattern:kei4-sat6",
+      "to": "course_lesson:lesson-example"
+    },
+    {
+      "kind": "minimal_pair_of",
+      "from": "tone_pair:buy-or-sell-tones",
+      "to": "word:cantonese:買:maai5"
+    },
+    {
+      "kind": "minimal_pair_of",
+      "from": "tone_pair:buy-or-sell-tones",
+      "to": "word:cantonese:賣:maai6"
+    },
+    {
+      "kind": "minimal_pair_of",
+      "from": "word:cantonese:買:maai5",
+      "to": "word:cantonese:賣:maai6"
+    },
+    {
+      "kind": "builds_on",
+      "from": "pattern:gong2-zan1",
+      "to": "pattern:kei4-sat6"
+    },
+    {
+      "kind": "builds_on",
+      "from": "pattern:seoi1-jin4",
+      "to": "pattern:so2-ji5"
+    }
+  ]
+}

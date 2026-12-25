@@ -34,7 +34,6 @@ export function CorpusView({
   const [query, setQuery] = useState("");
   const [searchResult, setSearchResult] = useState<CorpusSearchResult | null>(null);
   const [fridgeHits, setFridgeHits] = useState<FridgeCorpusHit[]>([]);
-  const [fridgeCorpusTotal, setFridgeCorpusTotal] = useState(0);
   const [fridgeCorpusThawing, setFridgeCorpusThawing] = useState(false);
 
   const [dumpText, setDumpText] = useState("");
@@ -70,7 +69,6 @@ export function CorpusView({
           const rows = await loadFridgeCorpusLane(fridgeCorpusLib, lane, {
             onThawing: () => setFridgeCorpusThawing(true),
           });
-          setFridgeCorpusTotal(rows.length);
           setFridgeHits(searchFridgeCorpus(rows, lane, q, 20));
         } catch {
           setFridgeHits([]);
@@ -81,7 +79,7 @@ export function CorpusView({
         setFridgeHits([]);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Could not load corpus");
+      setErrorMsg(err instanceof Error ? err.message : "Could not load your phrases");
     }
   }
 
@@ -103,7 +101,7 @@ export function CorpusView({
       );
       setStatusMsg(
         res.inserted > 0
-          ? "Saved Fridge corpus sentence to your phrases and Ear Review."
+          ? "Saved to your phrases and review."
           : "Already in your saved phrases.",
       );
       await onRefreshState();
@@ -249,26 +247,11 @@ export function CorpusView({
       {statusMsg && <div className="sp-banner" role="status">{statusMsg}</div>}
       {errorMsg && <div className="sp-alert" role="alert">{errorMsg}</div>}
 
-      <section className="sp-card sp-stack" aria-labelledby="brief-heading">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">PRE-CLASS &amp; AI VOICE BRIEF</p>
-            <h2 id="brief-heading">Share with a 1-on-1 tutor or voice agent</h2>
-          </div>
-          <Button className="sp-btn--primary" onClick={handleCopyBrief} disabled={!brief}>
-            <Copy size={16} aria-hidden="true" />
-            {copied ? "Copied brief" : "Copy Markdown"}
-          </Button>
-        </div>
-        <pre className="sp-pre">{brief?.markdown ?? "Loading brief..."}</pre>
-      </section>
-
       <section className="sp-card sp-stack" aria-labelledby="lake-heading">
         <div>
-          <p className="sp-eyebrow">SAVED PHRASES</p>
-          <h2 id="lake-heading">Save &amp; search phrases</h2>
+          <h2 id="lake-heading">My phrases</h2>
           <p className="sp-muted" style={{ margin: "4px 0 0" }}>
-            Phrases saved here or imported from an agent stay private to your account.
+            Save anything you want to say. Only you can see it.
           </p>
         </div>
 
@@ -309,7 +292,7 @@ export function CorpusView({
             </div>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, fontSize: "var(--text-sm)" }}>
               <input type="checkbox" checked={dumpQueue} onChange={(e) => setDumpQueue(e.target.checked)} />
-              Also add to Ear Review
+              Also add to review
             </label>
             <Button type="submit" className="sp-btn--primary" disabled={busy}>
               Save phrase
@@ -319,12 +302,12 @@ export function CorpusView({
 
         <form className="sp-row" onSubmit={handleSearch}>
           <input
-            aria-label="Search saved phrases and open CC-BY corpus"
+            aria-label="Search phrases"
             className="sp-input"
             style={{ flex: "1 1 240px" }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search saved phrases or CC-BY bridge pairs..."
+            placeholder="Search phrases"
           />
           <Button type="submit">
             <Search size={16} aria-hidden="true" />
@@ -336,11 +319,10 @@ export function CorpusView({
           <div className="sp-stack">
             <div className="sp-row sp-row--between">
               <strong>Saved phrases ({searchResult.items.length})</strong>
-              <span className="sp-muted">Open CC-BY bridge matches: {searchResult.open_matches.length}</span>
             </div>
             {searchResult.items.length === 0 ? (
               <p className="sp-muted" style={{ margin: 0 }}>
-                No saved phrases matched. Add one above or paste tutor notes below.
+                Nothing saved here yet. Add a phrase above, or paste notes from a class below.
               </p>
             ) : (
               <div className="sp-phrase-list">
@@ -380,15 +362,14 @@ export function CorpusView({
 
             {fridgeCorpusThawing && (
               <div className="sp-banner" role="status">
-                Thawing {lane === "cantonese" ? "Cantonese" : "Mandarin"} corpus index from Cozy Fridge...
+                Getting more examples. They show up here by themselves.
               </div>
             )}
 
             {fridgeHits.length > 0 && (
               <div className="sp-stack">
                 <span className="sp-eyebrow">
-                  FRIDGE CORPUS MATCHES
-                  {fridgeCorpusTotal > 0 ? ` (${fridgeCorpusTotal.toLocaleString()} indexed)` : ""}
+                  MORE EXAMPLES
                 </span>
                 <div className="sp-phrase-list">
                   {fridgeHits.slice(0, 8).map((hit, idx) => (
@@ -413,7 +394,7 @@ export function CorpusView({
 
             {searchResult.open_matches.length > 0 && (
               <div className="sp-stack">
-                <span className="sp-eyebrow">OPEN CC-BY BRIDGE MATCHES</span>
+                <span className="sp-eyebrow">EVERYDAY EXAMPLES</span>
                 <div className="sp-phrase-list">
                   {searchResult.open_matches.slice(0, 6).map((bp) => (
                     <div key={bp.id} className="sp-phrase-row">
@@ -442,8 +423,7 @@ export function CorpusView({
       <div className="sp-grid-2">
         <section className="sp-card sp-stack" aria-labelledby="tutor-drop-heading">
           <div>
-            <p className="sp-eyebrow">TUTOR &amp; VOICE NOTES</p>
-            <h3 id="tutor-drop-heading">Paste a session transcript</h3>
+            <h3 id="tutor-drop-heading">Paste notes from a class</h3>
           </div>
           <form className="sp-stack" onSubmit={handleTutorDrop}>
             <div className="sp-field">
@@ -453,7 +433,7 @@ export function CorpusView({
                 className="sp-input"
                 value={tutorTitle}
                 onChange={(e) => setTutorTitle(e.target.value)}
-                placeholder="Tuesday tutor — ordering coffee"
+                placeholder="Tuesday class: ordering coffee"
                 required
               />
             </div>
@@ -469,12 +449,12 @@ export function CorpusView({
               />
             </div>
             <Button type="submit" className="sp-btn--primary" disabled={busy}>
-              Extract &amp; save session
+              Save the phrases
             </Button>
           </form>
           {tutorSessions.length > 0 && (
             <div className="sp-stack">
-              <span className="sp-eyebrow">RECENT SESSIONS</span>
+              <span className="sp-eyebrow">RECENT CLASSES</span>
               {tutorSessions.slice(0, 4).map((s) => (
                 <div key={s.id} className="sp-row sp-row--between sp-muted">
                   <span>{s.title}</span>
@@ -487,10 +467,9 @@ export function CorpusView({
 
         <section className="sp-card sp-stack" aria-labelledby="chatgpt-export-heading">
           <div>
-            <p className="sp-eyebrow">ON-DEVICE EXPORT PARSER</p>
-            <h3 id="chatgpt-export-heading">Import ChatGPT voice chats locally</h3>
+            <h3 id="chatgpt-export-heading">Bring in ChatGPT voice chats</h3>
             <p className="sp-muted" style={{ margin: "4px 0 0" }}>
-              Select conversations.json from a ChatGPT export. Parsing happens strictly in your browser — unrelated chats never leave your device.
+              Select conversations.json from a ChatGPT export. It is read on this device, and unrelated chats never leave it.
             </p>
           </div>
           <label className="sp-btn" style={{ width: "fit-content" }}>
@@ -528,12 +507,26 @@ export function CorpusView({
         </section>
       </div>
 
+      <section className="sp-card sp-stack" aria-labelledby="brief-heading">
+        <div className="sp-row sp-row--between">
+          <div>
+            <h2 id="brief-heading">Going to a class?</h2>
+            <p className="sp-muted" style={{ margin: "4px 0 0" }}>
+              Copy a short summary of your level and phrases for a tutor or a voice assistant.
+            </p>
+          </div>
+          <Button className="sp-btn--primary" onClick={handleCopyBrief} disabled={!brief}>
+            <Copy size={16} aria-hidden="true" />
+            {copied ? "Copied" : "Copy summary"}
+          </Button>
+        </div>
+      </section>
+
       <section className="sp-card sp-stack" aria-labelledby="learn-shelf-heading">
         <div>
-          <p className="sp-eyebrow">LINK-ONLY EXTERNAL RESOURCES</p>
-          <h2 id="learn-shelf-heading">Curated Learn Shelf ({filteredShelf.length})</h2>
+          <h2 id="learn-shelf-heading">Good places to learn more</h2>
           <p className="sp-muted" style={{ margin: "4px 0 0" }}>
-            Sprout links to these creators without copying or scraping their work.
+            These open on the creators' own sites.
           </p>
         </div>
         <div className="sp-grid-2">

@@ -1,0 +1,50 @@
+import { useSyncExternalStore } from "react";
+
+export const SIGNED_OUT_EVENT = "sprout:signed-out";
+export const BOOT_RETRY_MS = [4_000, 8_000, 15_000, 30_000];
+
+const READ_RETRY_MS = [300, 900];
+const busy = new Set([502, 503, 504]);
+const reloadKey = "sprout:chunk-reload";
+const RELOAD_WINDOW_MS = 60_000;
+const chunkFailure = /dynamically imported module|importing a module script|unable to preload css|valid javascript mime type/i;
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export async function steadyFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const delays = (init.method ?? "GET").toUpperCase() === "GET" ? READ_RETRY_MS : [];
+  for (const delay of delays) {
+    try {
+      const response = await fetch(input, init);
+      if (!busy.has(response.status)) return response;
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+    }
+    await wait(delay);
+  }
+  return fetch(input, init);
+}
+
+export function reloadForNewVersion(error: unknown): boolean {
+  if (!(error instanceof Error) || !chunkFailure.test(error.message)) return false;
+  try {
+    const last = Number(window.sessionStorage.getItem(reloadKey));
+    if (Date.now() - last < RELOAD_WINDOW_MS) return false;
+    window.sessionStorage.setItem(reloadKey, String(Date.now()));
+  } catch {
+    return false;
+  }
+  window.location.reload();
+  return true;
+}
+
+function subscribe(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+export const useOnline = () => useSyncExternalStore(subscribe, () => navigator.onLine);

@@ -31,6 +31,12 @@ METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
            "MaxCombos": "max_combo", "Singles": "singles", "Doubles": "doubles", "Triples": "triples",
            "Level": "level", "KOs": "kos", "GarbageLinesSent": "garbage_sent",
            "CurrentRank": "rank", "CurrentHalfStar": "half_stars"}
+MAX_INTEGER = 2**31 - 1
+# A number outside what the movie can send is dropped, so it never reaches a standing. Ranks.as has 30 ranks of 5 stars.
+METRIC_LIMITS = {"elapsed_ms": (1, MAX_INTEGER), "level": (0, MAX_INTEGER), "rank": (1, 30), "half_stars": (0, 10)}
+SPRINT_LINES = 40
+# Forty lines take 100 pieces; the fastest players need about 13 seconds.
+FASTEST_SPRINT_MS = 10_000
 OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
 # A Battle record's MatchType (absent in records from before the movie sent it).
 MATCH_TYPES = {"timed", "last-one-standing"}
@@ -121,6 +127,12 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
                 parent.remove(child)
     metrics = {METRICS[child.tag]: int(child.text) for child in root.iter()
                if child.tag in METRICS and child.text and child.text.isdigit() and len(child.text) <= 16}
+    for name, (low, high) in METRIC_LIMITS.items():
+        if name in metrics and not low <= metrics[name] <= high:
+            del metrics[name]
+    if (root.tag == RECORDS["sprint"] and metrics.get("lines", 0) >= SPRINT_LINES
+            and metrics.get("elapsed_ms", FASTEST_SPRINT_MS) < FASTEST_SPRINT_MS):
+        del metrics["elapsed_ms"]
     for child in root:
         if child.tag in OUTCOMES and child.text in {"true", "false"}:
             metrics[OUTCOMES[child.tag]] = child.text == "true"
@@ -227,9 +239,8 @@ def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings
     if game not in INITS:
         raise ValueError("This game has no protocol adapter")
     # Each database read is a network round trip; only login and settings need the profile.
-    if command in {"LoginOpenWebRQ", "UpdateUserOpenWebSettingsRQ"}:
-        profile = store.profile(user_id) if store is not None else {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
     if command == "LoginOpenWebRQ":
+        profile = store.profile(user_id) if store is not None else {"settings": DEFAULTS, "legacy_settings": DEFAULT_XML}
         settings = set_handling(profile["legacy_settings"], profile["settings"])
         if store is None:
             # A guest has no account copy, so the movie always plays its browser copy.
@@ -257,16 +268,18 @@ def handle(root: ET.Element, session: dict, store, key: bytes, *, shell_settings
         saved = parse_xml(root.findtext("Settings", ""))
         if saved.tag != "UserSettings":
             raise ValueError("Invalid settings")
-        values = dict(profile["settings"])
         das_id = int(saved.findtext("CurDas", "9001"))
         arr_id = int(saved.findtext("CurArr", "9007"))
         if not 9000 <= das_id <= 9004 or not 9006 <= arr_id <= 9010:
             raise ValueError("Unsupported handling level")
-        values["das_ms"] = DAS[das_id - 9000]
-        values["arr_ms"] = ARR[arr_id - 9006]
-        native_settings(saved, profile["legacy_settings"], shell_settings)
         if store is not None:
-            store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
+            with store.user_lock(user_id):
+                profile = store.profile(user_id)
+                values = dict(profile["settings"])
+                values["das_ms"] = DAS[das_id - 9000]
+                values["arr_ms"] = ARR[arr_id - 9006]
+                native_settings(saved, profile["legacy_settings"], shell_settings)
+                store.save_profile(user_id, values, ET.tostring(saved, encoding="unicode"))
         body = ""
     elif command in RECORDS.values():
         if command != RECORDS[game]:

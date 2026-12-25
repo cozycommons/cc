@@ -56,7 +56,8 @@ logger = logging.getLogger(__name__)
 
 BO1_FRIDGE_TOKEN_PREFIX = "bo1f."
 BO1_FRIDGE_TOKEN_PURPOSE = "bo1-fridge-thaw"
-BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 2 * 3600
+# The game loads parts of a map during play, so this has to outlast a long match, like the room ticket.
+BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS = 6 * 3600
 BO1_FRIDGE_TOKEN_TTL_SECONDS = BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS
 BO1_FRIDGE_TOKEN_RE = re.compile(r"^bo1f\.[A-Za-z0-9_-]{24,400}\.[A-Za-z0-9_-]{22}$")
 WRONG_PURPOSE_PREFIXES = ("br.", "or.", "mw2f.", "mw2t.", "wl.", "wp.")
@@ -326,6 +327,11 @@ def _base_cors_headers() -> dict[str, str]:
     }
 
 
+def _is_web_program(area: str, rel_path: str) -> bool:
+    lower = rel_path.lower()
+    return area == "bin" and lower.startswith("web/") and lower.endswith((".js", ".wasm"))
+
+
 def _find_entry(index: dict[str, Any], area: str, rel_path: str) -> dict[str, Any] | None:
     area_info = (index.get("areas") or {}).get(area)
     if not isinstance(area_info, dict):
@@ -496,10 +502,12 @@ def bo1_fridge_warm(
     all_states: dict[str, str] = {}
     queued_total = 0
     seen_areas: set[str] = set()
+    last_err: Response | None = None
     for lib in libs:
         index, err = _load_bo1_index(request, fridge, owner_user_id, lib, base_headers)
         if err is not None:
-            return err
+            last_err = err
+            continue
         # Warm only areas owned by this library that a newer library hasn't already covered
         filtered_areas = {
             area: info
@@ -526,6 +534,8 @@ def bo1_fridge_warm(
         queued_total += len(members)
         for item in opened:
             all_states[str(item["path"])] = str(item["state"])
+    if last_err is not None and not all_states:
+        return last_err
     return JSONResponse(
         {
             "library_label": str(libs[0].get("label") or ""),
@@ -601,6 +611,12 @@ def bo1_fridge_stream_file(
         "ETag": f'"{entry.get("sha256", "")}"',
         "Content-Type": _content_type_for(rel_path),
     }
+    # Builds replace each other at one address, so the browser may keep the program but asks before each use.
+    if entry.get("sha256") and wanted is None and _is_web_program(area, rel_path):
+        headers["Cache-Control"] = "private, no-cache"
+        if fridge_cache.etag_matches(request.headers.get("if-none-match", ""), headers["ETag"]):
+            headers.pop("Content-Type")
+            return Response(status_code=304, headers=headers)
     if size == 0:
         headers["Content-Length"] = "0"
         return Response(b"", status_code=200, headers=headers)

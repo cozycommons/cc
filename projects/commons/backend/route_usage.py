@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from functools import cached_property
+from threading import Lock
+from typing import Any, Literal
+
+from fastapi.routing import APIRoute, iter_route_contexts
+from starlette.concurrency import run_in_threadpool
+from starlette.routing import Mount, WebSocketRoute
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
+
+Surface = Literal["http", "mcp"]
+UNMATCHED_ROUTE = "(unmatched)"
+ANY_METHOD = "*"
+MCP_METHOD = "call"
+SKIPPED_ROUTES = frozenset({"/health", "/ready"})
+HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+MAX_USAGE_KEYS = 5_000
+MAX_USER_KEYS = 20_000
+FLUSH_INTERVAL_SECONDS = 60.0
+RECORD_FUNCTION = "analytics_record_route_usage"
+REGISTER_FUNCTION = "analytics_register_routes"
+
+
+@dataclass(frozen=True, order=True)
+class RegisteredRoute:
+    surface: Surface
+    route: str
+    method: str
+    project: str | None
+
+
+@dataclass(frozen=True, order=True)
+class UsageKey:
+    day: date
+    surface: Surface
+    route: str
+    method: str
+    status_class: int
+    project: str | None
+
+
+@dataclass(frozen=True, order=True)
+class UserKey:
+    day: date
+    surface: Surface
+    route: str
+    method: str
+    user_id: str
+    project: str | None
+
+
+@dataclass
+class Tally:
+    calls: int
+    last_called_at: datetime
+
+    def add(self, calls: int, at: datetime) -> None:
+        self.calls += calls
+        self.last_called_at = max(self.last_called_at, at)
+
+
+def http_project(route: str) -> str | None:
+    first = route.split("/", 2)[1] if route.startswith("/") else ""
+    return first or None
+
+
+def status_class(status: int) -> int:
+    return min(max(status // 100, 1), 5)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class RouteUsage:
+    def __init__(self, now: Callable[[], datetime] = _utc_now,
+                 max_usage_keys: int = MAX_USAGE_KEYS, max_user_keys: int = MAX_USER_KEYS):
+        self._now = now
+        self._max_usage_keys = max_usage_keys
+        self._max_user_keys = max_user_keys
+        self._lock = Lock()
+        self._usage: dict[UsageKey, Tally] = {}
+        self._users: dict[UserKey, Tally] = {}
+        self._dropped = 0
+        self._failing = False
+
+    def record(self, surface: Surface, route: str, method: str, status: int,
+               user_id: str | None = None, project: str | None = None) -> None:
+        at = self._now()
+        day = at.date()
+        usage = UsageKey(day, surface, route, method, status_class(status), project)
+        with self._lock:
+            self._add(self._usage, usage, 1, at, self._max_usage_keys)
+            if user_id and usage.status_class < 4:
+                self._add(self._users, UserKey(day, surface, route, method, user_id, project), 1, at,
+                          self._max_user_keys)
+
+    def _add(self, counts: dict, key, calls: int, at: datetime, limit: int) -> None:
+        tally = counts.get(key)
+        if tally is not None:
+            tally.add(calls, at)
+        elif len(counts) < limit:
+            counts[key] = Tally(calls, at)
+        else:
+            self._dropped += calls
+
+    def pending(self) -> tuple[dict[UsageKey, Tally], dict[UserKey, Tally]]:
+        with self._lock:
+            return dict(self._usage), dict(self._users)
+
+    def _drain(self) -> tuple[dict[UsageKey, Tally], dict[UserKey, Tally], int]:
+        with self._lock:
+            usage, users, dropped = self._usage, self._users, self._dropped
+            self._usage, self._users, self._dropped = {}, {}, 0
+            return usage, users, dropped
+
+    def _restore(self, usage: dict[UsageKey, Tally], users: dict[UserKey, Tally], dropped: int) -> None:
+        with self._lock:
+            self._dropped += dropped
+            for key, tally in usage.items():
+                self._add(self._usage, key, tally.calls, tally.last_called_at, self._max_usage_keys)
+            for key, tally in users.items():
+                self._add(self._users, key, tally.calls, tally.last_called_at, self._max_user_keys)
+
+    def flush(self, client: Any) -> None:
+        usage, users, dropped = self._drain()
+        if not usage and not users and not dropped:
+            return
+        try:
+            client.rpc(RECORD_FUNCTION, {
+                "p_usage": [_usage_row(key, tally) for key, tally in sorted(usage.items())],
+                "p_users": [_user_row(key, tally) for key, tally in sorted(users.items())],
+            }).execute()
+        except Exception:
+            self._restore(usage, users, dropped)
+            if not self._failing:
+                logger.warning("Route usage flush failed; counts are kept in memory until the next flush")
+            self._failing = True
+            return
+        if self._failing:
+            logger.info("Route usage flush recovered")
+        self._failing = False
+        if dropped:
+            logger.warning("Route usage dropped %d calls over the in-memory key limit", dropped)
+
+
+def _usage_row(key: UsageKey, tally: Tally) -> dict[str, Any]:
+    return {"day": key.day.isoformat(), "surface": key.surface, "route": key.route, "method": key.method,
+            "status_class": key.status_class, "project": key.project, "calls": tally.calls,
+            "last_called_at": tally.last_called_at.isoformat()}
+
+
+def _user_row(key: UserKey, tally: Tally) -> dict[str, Any]:
+    return {"day": key.day.isoformat(), "surface": key.surface, "route": key.route, "method": key.method,
+            "user_id": key.user_id, "project": key.project, "calls": tally.calls,
+            "last_called_at": tally.last_called_at.isoformat()}
+
+
+def mark_verified_user(request: Any, user: Any) -> None:
+    if getattr(user, "is_anonymous", False) is True:
+        return
+    user_id = getattr(user, "id", None) or getattr(user, "user_id", None)
+    if user_id:
+        request.state.route_usage_user_id = str(user_id)
+
+
+def _declared_methods(methods: Iterable[str] | None) -> list[str]:
+    if not methods:
+        return [ANY_METHOD]
+    declared = set(methods)
+    if "GET" in declared:
+        declared.discard("HEAD")
+    declared.discard("OPTIONS")
+    return sorted(declared)
+
+
+def _http_routes(routes: Iterable[Any], prefix: str) -> Iterator[tuple[str, list[str]]]:
+    for context in iter_route_contexts(list(routes)):
+        original = context.original_route
+        if isinstance(original, WebSocketRoute):
+            continue
+        if isinstance(original, Mount):
+            yield from _http_routes(getattr(original.app, "routes", ()) or (), prefix + original.path)
+            continue
+        path_format = context.path_format
+        if path_format is None:
+            continue
+        yield prefix + path_format, _declared_methods(context.methods)
+
+
+class RouteTemplates:
+    def __init__(self, app: Any):
+        self._app = app
+
+    @cached_property
+    def _api_routes(self) -> dict[int, list[Any]]:
+        table: dict[int, list[Any]] = {}
+        for context in iter_route_contexts(list(self._app.routes)):
+            if isinstance(context.original_route, APIRoute):
+                table.setdefault(id(context.original_route), []).append(context)
+        return table
+
+    def inventory(self) -> list[RegisteredRoute]:
+        found = {
+            RegisteredRoute("http", path, method, http_project(path))
+            for path, methods in _http_routes(self._app.routes, "")
+            if path not in SKIPPED_ROUTES
+            for method in methods
+        }
+        return sorted(found)
+
+    def template(self, scope: Scope, app_root_path: str) -> str:
+        route = scope.get("route")
+        if route is None:
+            return UNMATCHED_ROUTE
+        if isinstance(route, APIRoute):
+            contexts = self._api_routes.get(id(route), ())
+            if len(contexts) == 1:
+                return contexts[0].path_format
+            path = scope["path"][len(app_root_path):]
+            for context in contexts:
+                if context.path_regex.match(path):
+                    return context.path_format
+        path_format = getattr(route, "path_format", None)
+        if not path_format:
+            return UNMATCHED_ROUTE
+        mount_prefix = scope.get("root_path", "")[len(app_root_path):]
+        return mount_prefix + path_format
+
+
+class RouteUsageMiddleware:
+    def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates):
+        self.app = app
+        self.usage = usage
+        self.templates = templates
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        app_root_path = scope.get("root_path", "")
+        scope.setdefault("state", {})
+        status = 500
+
+        async def send_with_status(message: Message) -> None:
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_status)
+        finally:
+            self._record(scope, app_root_path, status)
+
+    def _record(self, scope: Scope, app_root_path: str, status: int) -> None:
+        try:
+            route = self.templates.template(scope, app_root_path)
+            if route in SKIPPED_ROUTES:
+                return
+            if route == UNMATCHED_ROUTE:
+                self.usage.record("http", UNMATCHED_ROUTE, ANY_METHOD, status)
+                return
+            method = scope["method"] if scope["method"] in HTTP_METHODS else ANY_METHOD
+            user_id = scope.get("state", {}).get("route_usage_user_id")
+            self.usage.record("http", route, method, status, user_id, http_project(route))
+        except Exception:
+            logger.warning("Route usage could not record a request", exc_info=True)
+
+
+def mcp_inventory(providers: Iterable[Any]) -> list[RegisteredRoute]:
+    return sorted({RegisteredRoute("mcp", tool, MCP_METHOD, provider.name)
+                   for provider in providers for tool in provider.tools})
+
+
+def register_routes(client: Any, inventory: Callable[[], list[RegisteredRoute]]) -> bool:
+    try:
+        rows = [{"surface": r.surface, "route": r.route, "method": r.method, "project": r.project}
+                for r in inventory()]
+        client.rpc(REGISTER_FUNCTION, {"p_routes": rows}).execute()
+    except Exception:
+        logger.warning("Route inventory registration failed; retrying at the next flush")
+        return False
+    return True
+
+
+async def run_route_usage(usage: RouteUsage, client: Any, inventory: Callable[[], list[RegisteredRoute]],
+                          interval: float = FLUSH_INTERVAL_SECONDS) -> None:
+    try:
+        registered = await run_in_threadpool(register_routes, client, inventory)
+        while True:
+            await asyncio.sleep(interval)
+            if not registered:
+                registered = await run_in_threadpool(register_routes, client, inventory)
+            await run_in_threadpool(usage.flush, client)
+    finally:
+        await asyncio.shield(run_in_threadpool(usage.flush, client))

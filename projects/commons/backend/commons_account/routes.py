@@ -9,6 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from route_usage import mark_verified_user
 from gotrue.errors import AuthApiError
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -65,7 +66,9 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
     Revocation-sensitive, credential-mutation, and verified-admin routes must use
     `current_user_live` instead.
     """
-    return _verify_bearer(request, credentials)
+    user = _verify_bearer(request, credentials)
+    mark_verified_user(request, user)
+    return user
 
 
 def require_live_user(user):
@@ -99,6 +102,7 @@ def current_user_live(request: Request, credentials: HTTPAuthorizationCredential
         raise HTTPException(401, SESSION_EXPIRED)
     if getattr(user, 'is_anonymous', False):
         raise HTTPException(403, ANONYMOUS_SIGN_IN)
+    mark_verified_user(request, user)
     return user
 
 

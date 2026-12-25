@@ -20,11 +20,20 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import bearer, current_user
-from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms, wire
+from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms
+from .player_profiles import (
+    PlayerInactive,
+    ProfileCardUpdate,
+    build_player_passport,
+    invalidate_players_cache,
+    list_arcade_players,
+    resolve_player_handle,
+    update_profile_card,
+)
+from .save_vault import SaveVault
 from .shares import SHARE_CODE_RE, shared_web_shares
-from .external_services import character_url
 from .store import MatchLimit, MatchRefused, Store
-from .web_profiles import verify_launch_ticket, verify_profile_token
+from .web_profiles import WebProfileStore, shared_web_profiles, verify_launch_ticket, verify_profile_token
 
 MAX_BODY_BYTES = 8 * 1024
 MAX_EXTRAS = 16
@@ -48,6 +57,9 @@ PAGE_FILES = {
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
+        "cozy-frame-drops.mjs",
+        "cozy-perf-report.mjs",
+        "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
     )
 }
@@ -57,6 +69,8 @@ HALO_MISSIONS = {
     "b30": "The Silent Cartographer", "b40": "Assault on the Control Room", "c10": "343 Guilty Spark",
     "c20": "The Library", "c40": "Two Betrayals", "d20": "Keyes", "d40": "The Maw",
 }
+# Battlefront's story has two space battles that no room can play.
+OPENBF_MISSIONS = {"bf2_spa2": "Space Coruscant", "bf2_spa4": "Space Mustafar"}
 
 
 @dataclass(frozen=True)
@@ -80,7 +94,8 @@ TITLES = (
     Title("mw2", "mw2", "Modern Warfare 3", mw3_rooms.MAPS, mw3_rooms.MODES, own_rank=True),
     Title("halo-ce", "halo-ce", "Halo: Combat Evolved", {**halo_rooms.ALLOWED_MAPS, **HALO_MISSIONS},
           {**halo_rooms.ALLOWED_GAMETYPES, "campaign": "Campaign"}),
-    Title("openbf", "openbf", "Star Wars: Battlefront", {key: entry.label for key, entry in openbf_rooms.MAPS.items()},
+    Title("openbf", "openbf", "Star Wars: Battlefront",
+          {**{key: entry.label for key, entry in openbf_rooms.MAPS.items()}, **OPENBF_MISSIONS},
           {**openbf_rooms.MODES, "galactic": "Galactic Conquest", "campaign": "Campaign", "xl": "XL"}),
 )
 GAMES = frozenset(title.game for title in TITLES)
@@ -248,6 +263,7 @@ def save_result(state: Store, user_id: str, match_id: UUID, match: MatchResult, 
     if rank is not None:
         gained = match_xp(1, saved["result"] == "won", saved["kills"])
         rank = {**rank, "gained": gained, "level_before": level_of(rank["xp"] - gained)}
+    invalidate_players_cache(state)
     return {"match": labelled(saved), "rank": rank}
 
 
@@ -272,6 +288,19 @@ def match_store(request: Request) -> Store:
 def share_store(request: Request):
     existing = getattr(request.app.state, "arcade_web_shares", None)
     return existing if existing is not None else shared_web_shares(getattr(request.app.state, "mcp_supabase", None))
+
+
+def web_profile_store(request: Request) -> WebProfileStore:
+    existing = getattr(request.app.state, "arcade_web_profiles", None)
+    return existing if existing is not None else shared_web_profiles(getattr(request.app.state, "mcp_supabase", None))
+
+
+def save_vault_store(request: Request) -> SaveVault | None:
+    existing = getattr(request.app.state, "arcade_save_vault", None)
+    if existing is not None:
+        return existing
+    client = getattr(request.app.state, "mcp_supabase", None)
+    return SaveVault(client) if client is not None else None
 
 
 def token_user(request: Request, game: str) -> str:
@@ -348,20 +377,49 @@ async def get_matches(game: str, request: Request, state: Store = Depends(match_
 
 
 @router.get("/player")
-def get_player(user=Depends(current_user), state: Store = Depends(match_store)):
+def get_player(request: Request, user=Depends(current_user), state: Store = Depends(match_store)):
     user_id = str(user.id)
-    totals = state.match_totals(user_id, BEST_EXTRAS)
-    runs = state.runs(user_id, finished_only=True)
-    profile = state.profile(user_id)
-    return JSONResponse({
-        "name": state.display_name(user_id),
-        "nickname": profile["settings"]["nickname"],
-        "avatar": profile["avatar"] or wire.DEFAULT_AVATAR,
-        "character_url": character_url(user_id),
-        "games": [summarize(title, totals) for title in TITLES],
-        "recent": [labelled(row) for row in state.matches(user_id, None, RECENT_SHOWN) if row["game"] in GAMES],
-        "tetris": {"standings": state.standings(user_id), "runs": runs[:RECENT_SHOWN]},
-    }, headers=HEADERS)
+    passport = build_player_passport(
+        state,
+        web_profile_store(request),
+        save_vault_store(request),
+        user_id,
+        viewer_user_id=user_id,
+    )
+    return JSONResponse(passport, headers=HEADERS)
+
+
+@router.put("/profile/card")
+def put_profile_card(payload: ProfileCardUpdate, user=Depends(current_user), state: Store = Depends(match_store)):
+    return JSONResponse(update_profile_card(state, str(user.id), payload), headers=HEADERS)
+
+
+@router.get("/players")
+def get_players(user=Depends(current_user), state: Store = Depends(match_store)):
+    return JSONResponse({"players": list_arcade_players(state, str(user.id))}, headers=HEADERS)
+
+
+@router.get("/players/{handle}")
+def get_player_by_handle(
+    handle: str,
+    request: Request,
+    user=Depends(current_user),
+    state: Store = Depends(match_store),
+):
+    target_id = resolve_player_handle(state, handle)
+    if target_id is None:
+        raise HTTPException(404, "Arcade player not found")
+    try:
+        passport = build_player_passport(
+            state,
+            web_profile_store(request),
+            save_vault_store(request),
+            target_id,
+            viewer_user_id=str(user.id),
+        )
+    except PlayerInactive:
+        raise HTTPException(404, "Arcade player not found") from None
+    return JSONResponse(passport, headers=HEADERS)
 
 
 @router.put("/w/{ticket}/matches/{match_id}")

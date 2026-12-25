@@ -132,3 +132,36 @@ export function SproutIcon() {
     </ProjectIcon>
   );
 }
+
+export function WorkoutIcon() {
+  return (
+    <ProjectIcon>
+      <path d="M18 32h28" strokeWidth="4" />
+      <rect x="11" y="20" width="7" height="24" rx="2" fill="#d68b61" />
+      <rect x="46" y="20" width="7" height="24" rx="2" fill="#d68b61" />
+      <rect x="5" y="24" width="6" height="16" rx="2" fill="#f0c477" />
+      <rect x="53" y="24" width="6" height="16" rx="2" fill="#f0c477" />
+    </ProjectIcon>
+  );
+}
+
+export function PingIcon() {
+  return (
+    <ProjectIcon>
+      <circle cx="32" cy="32" r="21" fill="#e7dfd3" />
+      <circle cx="32" cy="32" r="12" fill="#8fae6b" />
+      <circle cx="32" cy="32" r="5" fill="#302434" />
+    </ProjectIcon>
+  );
+}
+
+export function CanvasIcon() {
+  return (
+    <ProjectIcon>
+      <rect x="7" y="12" width="22" height="28" rx="4" fill="#faf6ee" />
+      <rect x="35" y="24" width="22" height="28" rx="4" fill="#f0c477" />
+      <path d="M29 26h10v-2" />
+      <circle cx="18" cy="22" r="3" fill="#d9593f" />
+    </ProjectIcon>
+  );
+}

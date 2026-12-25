@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {Moon, Sun} from 'lucide-react';
+import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
@@ -22,6 +23,7 @@ import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
+import {fetchThroughRestart} from './fetchThroughRestart';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
@@ -243,6 +245,8 @@ export default function Arcade() {
   const panelButton = useRef(null);
   const panelClose = useRef(null);
 
+  useEffect(() => registerPageAgent(), []);
+
   const api = getUrl().replace(/\/$/, '');
   const player = playerBase();
   // The server names the separate player origin when one is configured.
@@ -357,7 +361,7 @@ export default function Arcade() {
       headers.Authorization = 'Bearer ' + data.session.access_token;
     }
     const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
-    const response = await fetch(api + endpoint, {
+    const response = await fetchThroughRestart(api + endpoint, {
       method, headers, ...(body === undefined ? {} : {body: JSON.stringify(body)})
     });
     if (!response.ok) {
@@ -383,7 +387,7 @@ export default function Arcade() {
       try {
         const issued = await request(`web-profiles/${linkWebGame}/token`, 'POST');
         if (cancelled || !issued?.token) return;
-        const safeRoom = /^[A-Za-z0-9_-]{8,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
+        const safeRoom = /^[A-Za-z0-9_-]{4,128}$/.test(linkWebRoom || '') ? `?room=${encodeURIComponent(linkWebRoom)}` : '';
         window.location.replace(`${player}/arcade/s/${linkWebShare}/${safeRoom}#profile=${encodeURIComponent(issued.token)}`);
       } catch (err) {
         if (!cancelled) setError(err?.message || 'Could not link your Cozy Commons profile.');
@@ -645,7 +649,7 @@ export default function Arcade() {
         return;
       }
       // The code is used once: Play again starts without it.
-      if (joinRoom) setSearch(previous => {
+      if (joinRoom && room) setSearch(previous => {
         const kept = new URLSearchParams(previous);
         kept.delete('room');
         return kept;
@@ -764,8 +768,7 @@ export default function Arcade() {
       next.set('game', nextId);
       next.delete('coop'); next.delete('role');
       return next;
-    }, {replace: true});
-    play({game: nextId});
+    }, {replace: true, state: {play: true}});
   }
   function goToCatalog() {
     returnToModes();
@@ -953,6 +956,8 @@ export default function Arcade() {
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
               <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
+            ) : guest && joinRoom && detail ? (
+              <SignInGate title={`Sign in to join ${detail.title}`}>Your friend’s room opens as soon as you’re signed in.</SignInGate>
             ) : null}
           history={!ephemeral && <div className="arcade-lobby-history">{runHistory}</div>} boards={boards} detail={detail} guest={guest} photo={photo} canSignIn={!!supabase} recentBest={recentBest}
           recipes={recipes} coopRooms={coopRooms} launching={launching}
@@ -1139,8 +1144,8 @@ export default function Arcade() {
           </section>
           {!shell && controls?.game === game && <Controls game={game} actions={controls.actions} binding={controls.binding} onChange={rebind}/>}
           <p className="arcade-note">{shell || shellSelection
-            ? 'Your arcade name applies on next game launch. DAS, ARR and frame rate are set in the game’s own Settings, from its pause menu.'
-            : 'Settings and controls apply to the next game.'}</p>
+            ? 'Changes apply next time you play. Set DAS, ARR and frame rate in the game’s pause menu.'
+            : 'Changes apply next time you play.'}</p>
           <div className="arcade-drawer-foot"><button className="arcade-save" onClick={save}>Save settings</button>{saved && <span role="status">Saved</span>}</div>
           {bundle?.installed && installer}
         </aside>}

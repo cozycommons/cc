@@ -90,11 +90,19 @@ export function json(data: unknown, status = 200): Response {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+const sha256 = (value: string) => createHash("sha256").update(value).digest();
+
+export function sameSecret(supplied: string, expected: string): boolean {
+  return timingSafeEqual(sha256(supplied), sha256(expected));
+}
+
+export function matchesFingerprint(supplied: string, fingerprint: string): boolean {
+  return /^[0-9a-f]{64}$/.test(fingerprint) && timingSafeEqual(sha256(supplied), Buffer.from(fingerprint, "hex"));
+}
+
 export function hasMigrationToken(request: Request, token?: string): boolean {
   if (!token) return false;
-  const authorization = request.headers.get("Authorization") ?? "";
-  const digest = (value: string) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(digest(authorization), digest(`Bearer ${token}`));
+  return sameSecret(request.headers.get("Authorization") ?? "", `Bearer ${token}`);
 }
 
 const EXPORT_TABLES = [
@@ -105,6 +113,12 @@ const EXPORT_TABLES = [
   "user_corpus",
   "tutor_sessions",
   "course_progress",
+  "known_words",
+  "saved_words",
+  "saved_lines",
+  "user_prefs",
+  "my_tables",
+  "graph_progress",
 ] as const;
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
@@ -191,10 +205,22 @@ export async function migrationRequest(
       "mando_trad", "mando_pinyin", "english", "bridge_note", "stability",
       "difficulty", "reps", "lapses", "due_at", "last_reviewed_at", "created_at",
     ],
-    review_logs: ["id", "card_id", "rating", "reviewed_at"],
+    review_logs: ["id", "card_id", "rating", "reviewed_at", "hint", "mode"],
     user_corpus: ["id", "language", "text", "reading", "english", "source_label", "notes", "tags", "created_at"],
     tutor_sessions: ["id", "lane", "title", "raw_notes", "extracted_count", "created_at"],
     course_progress: ["lesson_id", "course_id", "completed_at"],
+    known_words: ["lane", "word", "reading", "source", "known_at"],
+    saved_words: [
+      "card_id", "lane", "word", "reading", "clip_id", "line_id", "word_id", "line_text",
+      "line_english", "clip_audio_ref", "memory_trick", "created_at",
+    ],
+    saved_lines: ["clip_id", "line_id", "lane", "text", "english", "clip_audio_ref", "created_at"],
+    user_prefs: [
+      "id", "strictness", "heritage_tolerance", "reading_mode", "display_opts", "voice_ref",
+      "audience_preset", "onboarding_completed", "focus_node_ids", "avatar_id", "journey_marks", "updated_at",
+    ],
+    my_tables: ["table_id", "name", "joined_at"],
+    graph_progress: ["node_id", "mastery", "updated_at"],
   };
 
   try {
@@ -207,16 +233,15 @@ export async function migrationRequest(
         if (rows === undefined) continue;
         if (!Array.isArray(rows)) throw new Error("Expected array for table");
         if (rows.length > MAX_IMPORT_ROWS) throw new Error("Too many rows");
-        const cols = allowedColumns[table];
-        const placeholders = cols.map(() => "?").join(", ");
-        const stmt = `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`;
         for (const row of rows) {
           if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid row");
           const rec = row as Record<string, unknown>;
           if (table === "course_progress") validateCourseProgressRow(rec);
+          const cols = allowedColumns[table].filter((col) => rec[col] !== undefined);
+          if (cols.length === 0) throw new Error("Invalid row");
           const values: SqlValue[] = cols.map((col) => {
             const val = rec[col];
-            if (val === undefined || val === null) return null;
+            if (val === null) return null;
             if (typeof val === "string") {
               return table === "course_progress" && (col === "lesson_id" || col === "course_id")
                 ? val.trim()
@@ -225,7 +250,10 @@ export async function migrationRequest(
             if (typeof val === "number" && Number.isFinite(val)) return val;
             throw new Error("Invalid column value");
           });
-          storage.query(stmt, ...values);
+          storage.query(
+            `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+            ...values,
+          );
         }
         counts[table] = rows.length;
       }

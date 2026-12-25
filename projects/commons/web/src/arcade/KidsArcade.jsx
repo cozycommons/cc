@@ -1,6 +1,7 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
 import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
+import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useArcadeSession} from './useArcadeSession.js';
 import {SignInLink} from './ArcadeSignIn.jsx';
@@ -78,7 +79,7 @@ function saveCachedBundle(games) {
   }
 }
 
-function HoldButton({durationMs, requireHold = true, onComplete, className, ariaLabel, children}) {
+function HoldButton({durationMs, requireHold = true, onComplete, className, ariaLabel, buttonRef, children}) {
   const [progress, setProgress] = useState(0);
   const rafRef = useRef(null);
   const startRef = useRef(0);
@@ -89,14 +90,20 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
     setProgress(0);
   }, []);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    document.addEventListener('visibilitychange', stop);
+    return () => {
+      document.removeEventListener('visibilitychange', stop);
+      stop();
+    };
+  }, [stop]);
 
-  const start = useCallback((event) => {
-    event.preventDefault();
+  const beginHold = useCallback(() => {
     if (!requireHold) {
       onComplete();
       return;
     }
+    if (rafRef.current) return;
     startRef.current = performance.now();
     const tick = (now) => {
       const pct = Math.min(1, (now - startRef.current) / durationMs);
@@ -111,9 +118,15 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
     rafRef.current = requestAnimationFrame(tick);
   }, [durationMs, requireHold, onComplete, stop]);
 
+  const start = useCallback((event) => {
+    event.preventDefault();
+    beginHold();
+  }, [beginHold]);
+
   const circumference = 113.1;
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={className}
       aria-label={ariaLabel}
@@ -121,11 +134,15 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
       onPointerUp={stop}
       onPointerLeave={stop}
       onPointerCancel={stop}
+      onBlur={stop}
       onKeyDown={(e) => {
-        if ((e.key === 'Enter' || e.key === ' ') && !requireHold) {
+        if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onComplete();
+          if (!e.repeat) beginHold();
         }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') stop();
       }}
     >
       <svg className="kids-hold-ring" viewBox="0 0 44 44" aria-hidden="true">
@@ -161,6 +178,28 @@ export default function KidsArcade() {
   const frameRef = useRef(null);
   const openingRef = useRef(false);
   const editedRef = useRef(false);
+  const parentButtonRef = useRef(null);
+  const parentCloseRef = useRef(null);
+
+  useEffect(() => registerPageAgent(), []);
+
+  const closeParentModal = useCallback(() => {
+    setParentOpen(false);
+    requestAnimationFrame(() => parentButtonRef.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!parentOpen) return undefined;
+    parentCloseRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeParentModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [parentOpen, closeParentModal]);
 
   const api = getUrl().replace(/\/$/, '');
   const guest = session === null;
@@ -267,8 +306,8 @@ export default function KidsArcade() {
     return () => { cancelled = true; };
   }, [session, guest, request]);
 
-  // Flash/WASM player frame handshake (identical protocol to Arcade.jsx)
-  useEffect(() => {
+  // Listen in the same commit as the iframe: a cached player can say it is ready before the next paint.
+  useLayoutEffect(() => {
     if (!launch || launch.kind === 'web_bundle') return undefined;
     const send = (message) => frameRef.current?.contentWindow?.postMessage(message, frameOrigin);
     const receive = (event) => {
@@ -403,6 +442,7 @@ export default function KidsArcade() {
       {launch && (
         <div className="kids-stage" role="region" aria-label={launch.title || 'Game'}>
           <iframe
+            key={launch.id}
             ref={frameRef}
             className="kids-frame"
             title={`${launch.title || launch.game} game`}
@@ -459,6 +499,7 @@ export default function KidsArcade() {
                 onComplete={() => setParentOpen(true)}
                 className="kids-parent-hold"
                 ariaLabel="Hold for Parents"
+                buttonRef={parentButtonRef}
               >
                 <Lock size={15} className="kids-parent-glyph" aria-hidden="true" />
                 <span className="kids-parent-label">Parents</span>
@@ -476,13 +517,13 @@ export default function KidsArcade() {
           className="kids-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Parent Corner"
-          onClick={(e) => { if (e.target === e.currentTarget) setParentOpen(false); }}
+          aria-labelledby="kids-parent-title"
+          onClick={(e) => { if (e.target === e.currentTarget) closeParentModal(); }}
         >
           <div className="kids-modal">
             <div className="kids-modal-head">
-              <h2>Parent Corner</h2>
-              <button type="button" className="kids-pill" onClick={() => setParentOpen(false)} aria-label="Close Parent Corner">
+              <h2 id="kids-parent-title">Parent Corner</h2>
+              <button ref={parentCloseRef} type="button" className="kids-pill" onClick={closeParentModal} aria-label="Close Parent Corner">
                 <X size={16} aria-hidden="true" />Done
               </button>
             </div>

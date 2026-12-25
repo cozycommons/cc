@@ -1,8 +1,12 @@
-import { z } from "zod";
+import type { z } from "zod";
 import openBankData from "./data/open-bank.json";
 import phrasePacksData from "./data/phrase-packs.json";
 import { acceptsDirectSql, directSqlInput, directSqlPath, type DirectSqlRunner } from "./direct-sql";
-import { scheduleFsrs } from "./fsrs";
+import { parseBody, type RouteContext, type SproutServices } from "./routes/context";
+import { graphRoutes } from "./routes/graph";
+import { speechRoutes } from "./routes/speech";
+import { tableRoutes } from "./routes/table";
+import { reviewWord, wordsRoutes } from "./routes/words";
 import {
   ApiError,
   CardCreateInput,
@@ -77,6 +81,8 @@ interface TutorSessionRow extends SqlRow {
   created_at: string;
 }
 
+const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes];
+
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
 
 function safeDecodeParam(raw: string): string {
@@ -119,27 +125,13 @@ function extractChineseLines(raw: string): string[] {
   return out;
 }
 
-async function parseBody<T extends z.ZodType>(request: Request, schema: T): Promise<z.infer<T>> {
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    throw new ApiError(400, "Invalid JSON request body");
-  }
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const first = parsed.error.issues[0];
-    throw new ApiError(422, first ? `${first.path.join(".") || "input"}: ${first.message}` : "Validation error");
-  }
-  return parsed.data;
-}
-
 export class SproutApp {
   constructor(
     private readonly storage: SproutStorage,
     private readonly migrationToken?: string,
     private readonly now: () => number = Date.now,
     private readonly runDirectSql?: DirectSqlRunner,
+    private readonly services: SproutServices = {},
   ) {}
 
   async fetch(request: Request): Promise<Response> {
@@ -214,7 +206,7 @@ export class SproutApp {
 
     if (method === "POST" && path === "/api/sprout/review") {
       const input = await parseBody(request, ReviewInput);
-      return json(this.reviewCard(input.card_id, input.rating));
+      return json(reviewWord(this.storage, input, this.now()));
     }
 
     if (method === "POST" && path === "/api/sprout/level-set") {
@@ -255,6 +247,21 @@ export class SproutApp {
       return json(this.setCourseProgress(input));
     }
 
+    const context: RouteContext = {
+      request,
+      url,
+      path,
+      method,
+      userId: request.headers.get("X-Commons-App-User")?.toLowerCase() ?? "",
+      storage: this.storage,
+      services: this.services,
+      now: this.now,
+    };
+    for (const handle of featureRoutes) {
+      const response = await handle(context);
+      if (response) return response;
+    }
+
     return json({ detail: "Not Found" }, 404);
   }
 
@@ -279,6 +286,17 @@ export class SproutApp {
     };
   }
 
+  private dueCards(cards: EarCardRow[], now: number): EarCardRow[] {
+    const tapped = new Set(
+      this.storage
+        .query<{ card_id: string }>(
+          `SELECT card_id FROM saved_words JOIN known_words USING (lane, word, reading) WHERE source = 'tap'`,
+        )
+        .map((row) => row.card_id),
+    );
+    return cards.filter((card) => card.due_at <= now && !tapped.has(card.id));
+  }
+
   private getState() {
     const prefs = this.formatPrefs(this.ensurePrefs());
     const levels = this.storage.query<LevelRow>("SELECT * FROM level_profiles ORDER BY lane");
@@ -287,7 +305,7 @@ export class SproutApp {
 
     const cards = this.storage.query<EarCardRow>("SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC");
     const nowMs = this.now();
-    const dueCards = cards.filter((c) => c.due_at <= nowMs);
+    const dueCards = this.dueCards(cards, nowMs);
     const masteredCount = cards.filter((c) => c.reps >= 2 && c.stability >= 3).length;
 
     const corpusCount =
@@ -476,41 +494,10 @@ export class SproutApp {
     if (existing.length === 0) throw new ApiError(404, "Card not found");
     this.storage.transaction(() => {
       this.storage.query("DELETE FROM review_logs WHERE card_id = ?", cardId);
+      this.storage.query("DELETE FROM saved_words WHERE card_id = ?", cardId);
       this.storage.query("DELETE FROM ear_cards WHERE id = ?", cardId);
     });
     return { deleted: true, id: cardId };
-  }
-
-  private reviewCard(cardId: string, rating: 1 | 2 | 3 | 4) {
-    const rows = this.storage.query<EarCardRow>("SELECT * FROM ear_cards WHERE id = ?", cardId);
-    if (rows.length === 0) throw new ApiError(404, "Card not found");
-    const card = rows[0];
-    const nowMs = this.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const next = scheduleFsrs(card, rating, nowMs);
-
-    this.storage.transaction(() => {
-      this.storage.query(
-        "UPDATE ear_cards SET stability = ?, difficulty = ?, reps = ?, lapses = ?, due_at = ?, last_reviewed_at = ? WHERE id = ?",
-        next.stability,
-        next.difficulty,
-        next.reps,
-        next.lapses,
-        next.due_at,
-        nowIso,
-        cardId,
-      );
-      this.storage.query(
-        "INSERT INTO review_logs (id, card_id, rating, reviewed_at) VALUES (?, ?, ?, ?)",
-        crypto.randomUUID(),
-        cardId,
-        rating,
-        nowIso,
-      );
-    });
-
-    const updated = this.storage.query<EarCardRow>("SELECT * FROM ear_cards WHERE id = ?", cardId)[0];
-    return { card: updated, interval_days: next.interval_days };
   }
 
   private saveLevelSet(input: z.infer<typeof LevelSetInput>) {
@@ -748,7 +735,7 @@ export class SproutApp {
     const lane = state.prefs.primary_lane;
     const profile = state.level_profiles[lane] ?? null;
     const nowMs = this.now();
-    const dueCards = state.ear_cards.filter((c) => c.due_at <= nowMs).slice(0, 8);
+    const dueCards = this.dueCards(state.ear_cards, nowMs).slice(0, 8);
     const weakCards = [...state.ear_cards]
       .filter((c) => c.lapses > 0 || c.difficulty >= 5.5)
       .sort((a, b) => b.lapses - a.lapses || b.difficulty - a.difficulty)

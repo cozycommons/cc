@@ -2,9 +2,32 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Sprout · Cozy Commons</title>
     <link rel="icon" type="image/svg+xml" href="/sprout.svg" />
+    <script>
+      {
+        const key = "sprout:boot-tries";
+        const files = 'script[type="module"], link[rel="stylesheet"]';
+        let failed = false;
+        const retry = () => {
+          const tries = Number(sessionStorage.getItem(key));
+          const again = tries < 5;
+          const root = document.getElementById("root");
+          if (root && !root.childElementCount) {
+            root.textContent = again ? "Sprout is updating. One moment." : "Sprout did not load. Refresh to try again.";
+          }
+          sessionStorage.setItem(key, again ? tries + 1 : 0);
+          if (again) setTimeout(() => location.reload(), 2000 * (tries + 1));
+        };
+        addEventListener("error", ({ target }) => (failed ||= Boolean(target.matches?.(files))), true);
+        addEventListener("load", () => {
+          const styles = [...document.querySelectorAll('link[rel="stylesheet"]')];
+          if (failed || styles.some(({ sheet }) => !sheet?.cssRules.length)) retry();
+          else sessionStorage.removeItem(key);
+        }, { once: true });
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

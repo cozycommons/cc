@@ -1,0 +1,180 @@
+.critter {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.critter[data-crop="full"] {
+  overflow: visible;
+}
+
+.jn-buddy .critter,
+.ob-buddy .critter,
+.sp-auth-buddy .critter {
+  cursor: pointer;
+}
+
+.critter :is(
+  .cr-all,
+  .cr-head,
+  .cr-body,
+  .cr-tail,
+  .cr-arm,
+  .cr-ear,
+  .cr-leaf,
+  .cr-eye,
+  .cr-shadow,
+  .cr-prop,
+  .cr-sound,
+  .cr-wave-lines,
+  .cr-think,
+  .cr-react-pop
+) {
+  transform-box: view-box;
+}
+
+.cr-all { transform-origin: 100px 216px; }
+.cr-body { transform-origin: 100px 212px; animation: cr-breathe 4.2s ease-in-out infinite; }
+.cr-head { transform-origin: 100px 140px; animation: cr-nod 4.2s ease-in-out infinite; }
+.cr-tail { transform-origin: 134px 198px; animation: cr-wag 2.8s ease-in-out infinite; }
+.cr-arm-l { transform-origin: 66px 156px; }
+.cr-arm-r { transform-origin: 134px 156px; animation: cr-sway 4.2s ease-in-out infinite; }
+.cr-ear { transform-origin: 58px 62px; }
+.cr-ear-l { animation: cr-twitch 6.4s ease-in-out infinite; }
+.cr-ear-r { animation: cr-twitch 7.8s 1.6s ease-in-out infinite; }
+.cr-leaf { transform-origin: 100px 42px; animation: cr-leaf 3s ease-in-out infinite; }
+.cr-eye { transform-box: fill-box; transform-origin: center; animation: cr-blink 5.2s infinite; }
+.cr-blush { opacity: 0.44; transition: opacity 220ms ease-out; }
+
+.cr-happy,
+.cr-laugh,
+.cr-mouth-listen,
+.cr-mouth-check,
+.cr-brow-check,
+.cr-sparks,
+.cr-sound,
+.cr-wave-lines,
+.cr-think,
+.cr-react-pop {
+  opacity: 0;
+}
+
+.cr-eyes {
+  transition: transform 260ms ease-out;
+}
+
+.critter[data-mood="wave"] .cr-arm-l { animation: cr-wave 860ms ease-in-out 4; }
+.critter[data-mood="wave"] .cr-head { animation: cr-wave-head 1.8s ease-in-out infinite; }
+.critter[data-mood="wave"] .cr-tail { animation: cr-wag 1.6s ease-in-out infinite; }
+.critter[data-mood="wave"] .cr-wave-lines {
+  transform-origin: 20px 88px;
+  opacity: 1;
+  animation: cr-wave-lines 860ms ease-in-out 4;
+}
+
+.critter:is([data-mood="cheer"], [data-mood="wave"]) .cr-laugh { opacity: 1; }
+.critter:is([data-mood="cheer"], [data-mood="wave"]) .cr-smile { opacity: 0; }
+
+.critter[data-mood="listen"] .cr-head { animation: cr-listen 2.4s ease-in-out infinite; }
+.critter[data-mood="listen"] .cr-smile { opacity: 0; }
+.critter[data-mood="listen"] .cr-mouth-listen { opacity: 1; }
+.critter[data-mood="listen"] .cr-ear-l { animation: cr-ear-perk 2.4s ease-in-out infinite; }
+.critter[data-mood="listen"] .cr-sound {
+  transform-origin: 28px 74px;
+  opacity: 1;
+  animation: cr-sound 1.8s ease-in-out infinite;
+}
+
+.critter[data-mood="check"] .cr-head { animation: cr-think 3s ease-in-out infinite; }
+.critter[data-mood="check"] .cr-eyes { transform: translate(4.5px, -4px); }
+.critter[data-mood="check"] .cr-smile { opacity: 0; }
+.critter[data-mood="check"] .cr-mouth-check { opacity: 1; }
+.critter[data-mood="check"] .cr-brow-check { opacity: 1; }
+.critter[data-mood="check"] .cr-think { opacity: 1; }
+.critter[data-mood="check"] .cr-dot-1 { animation: cr-dot 1.8s ease-in-out infinite; }
+.critter[data-mood="check"] .cr-dot-2 { animation: cr-dot 1.8s 0.28s ease-in-out infinite; }
+.critter[data-mood="check"] .cr-dot-3 { animation: cr-dot 1.8s 0.56s ease-in-out infinite; }
+
+.critter[data-mood="cheer"] .cr-eyes { opacity: 0; }
+.critter[data-mood="cheer"] .cr-happy { opacity: 1; }
+.critter[data-mood="cheer"] .cr-blush { opacity: 0.72; }
+.critter[data-mood="cheer"] .cr-all { animation: cr-jump 780ms cubic-bezier(0.3, 0, 0.4, 1) 2; }
+.critter[data-mood="cheer"] .cr-shadow { transform-origin: 100px 219px; animation: cr-shadow 780ms cubic-bezier(0.3, 0, 0.4, 1) 2; }
+.critter[data-mood="cheer"] .cr-arm { animation: cr-hands 390ms ease-in-out 4; }
+.critter[data-mood="cheer"] .cr-tail { animation: cr-wag 1.1s ease-in-out infinite; }
+.critter[data-mood="cheer"] .cr-sparks { opacity: 0.92; animation: cr-sparks 780ms ease-out 2; }
+
+.critter[data-react="tap"] .cr-all { animation: cr-tap-hop 580ms cubic-bezier(0.34, 1.5, 0.5, 1) 1; }
+.critter[data-react="tap"] .cr-ear-l,
+.critter[data-react="tap"] .cr-ear-r { animation: cr-tap-ear 520ms ease-out 1; }
+.critter[data-react="tap"] .cr-blush { opacity: 0.78; }
+.critter[data-react="tap"] .cr-react-pop {
+  transform-origin: 100px 24px;
+  animation: cr-pop-burst 620ms ease-out 1;
+}
+
+.critter[data-react="done"] .cr-all { animation: cr-done-jump 920ms cubic-bezier(0.3, 0, 0.4, 1) 1; }
+.critter[data-react="done"] .cr-shadow { transform-origin: 100px 219px; animation: cr-shadow 920ms cubic-bezier(0.3, 0, 0.4, 1) 1; }
+.critter[data-react="done"] .cr-sparks { animation: cr-sparks-once 920ms ease-out 1; }
+
+@keyframes cr-nod { 50% { transform: translateY(2.5px) rotate(1.3deg); } }
+@keyframes cr-breathe { 50% { transform: scale(1.028, 0.972); } }
+@keyframes cr-wag { 50% { transform: rotate(10deg); } }
+@keyframes cr-sway { 50% { transform: rotate(-5deg); } }
+@keyframes cr-leaf { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(10deg); } }
+@keyframes cr-twitch { 0%, 87%, 100% { transform: none; } 90% { transform: rotate(-10deg); } 93% { transform: rotate(4deg); } 96% { transform: rotate(-5deg); } }
+@keyframes cr-blink { 0%, 93%, 100% { transform: none; } 96.5% { transform: scaleY(0.08); } }
+@keyframes cr-wave { 0%, 100% { transform: none; } 25% { transform: rotate(-14deg); } 75% { transform: rotate(11deg); } }
+@keyframes cr-wave-head { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg) translateY(2px); } }
+@keyframes cr-wave-lines { 0%, 100% { opacity: 0.45; transform: translateX(0); } 50% { opacity: 1; transform: translateX(-3px); } }
+@keyframes cr-hands { 50% { transform: rotate(6deg); } }
+@keyframes cr-listen { 0%, 100% { transform: rotate(-7.5deg); } 50% { transform: rotate(-10.5deg) translateY(2px); } }
+@keyframes cr-ear-perk { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(-12deg); } }
+@keyframes cr-sound { 0%, 100% { opacity: 0.45; transform: scale(0.92); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes cr-think { 0%, 100% { transform: rotate(5deg); } 50% { transform: rotate(8deg); } }
+@keyframes cr-dot { 0%, 100% { opacity: 0.38; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+@keyframes cr-jump {
+  0%, 100% { transform: none; }
+  14% { transform: scale(1.08, 0.88); }
+  46% { transform: translateY(-24px) scale(0.96, 1.05); }
+  82% { transform: scale(1.06, 0.92); }
+}
+@keyframes cr-done-jump {
+  0%, 100% { transform: none; }
+  12% { transform: scale(1.1, 0.86); }
+  36% { transform: translateY(-28px) scale(0.95, 1.07); }
+  58% { transform: scale(1.06, 0.92); }
+  78% { transform: translateY(-12px) scale(0.98, 1.03); }
+}
+@keyframes cr-tap-hop {
+  0%, 100% { transform: none; }
+  20% { transform: scale(1.09, 0.89); }
+  52% { transform: translateY(-14px) rotate(-3deg) scale(0.96, 1.06); }
+  80% { transform: rotate(2deg) scale(1.03, 0.97); }
+}
+@keyframes cr-tap-ear {
+  0%, 100% { transform: none; }
+  35% { transform: rotate(-13deg); }
+  70% { transform: rotate(5deg); }
+}
+@keyframes cr-pop-burst {
+  0% { opacity: 0; transform: translateY(6px) scale(0.65); }
+  35% { opacity: 1; transform: translateY(-4px) scale(1.08); }
+  100% { opacity: 0; transform: translateY(-14px) scale(1.15); }
+}
+@keyframes cr-shadow { 0%, 14%, 82%, 100% { transform: none; } 46% { transform: scaleX(0.66); } }
+@keyframes cr-sparks { 0% { opacity: 0.35; } 45% { opacity: 1; } 100% { opacity: 0.85; } }
+@keyframes cr-sparks-once { 0% { opacity: 0; transform: scale(0.8); } 40% { opacity: 1; transform: scale(1.06); } 100% { opacity: 0.85; transform: scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .critter,
+  .critter * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .critter[data-mood="cheer"] .cr-sparks { opacity: 1; }
+  .critter[data-mood="listen"] .cr-sound { opacity: 1; }
+  .critter[data-mood="check"] .cr-think { opacity: 1; }
+  .critter[data-mood="wave"] .cr-wave-lines { opacity: 1; }
+}

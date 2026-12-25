@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from arcade import agent_tools
 from arcade.origin import PlayerOriginGuard
 from arcade.package_store import PackageStore, unpack
-from arcade.routes import current_user, current_user_live, router
+from arcade.routes import current_user, current_user_live, router, store
 from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
 from tests.test_arcade_agent_tools import Client
 
@@ -128,7 +128,7 @@ def test_web_bundle_validation_accepts_valid_and_rejects_bad_roots(tmp_path):
         )
 
 
-def _make_app(monkeypatch, origin: str | None = PLAYER):
+def _make_app(monkeypatch, origin: str | None = PLAYER, game_id: str = "halo-ce"):
     client = Client()
     pkg_store = PackageStore(client)
     share_store = WebShareStore(client)
@@ -144,7 +144,7 @@ def _make_app(monkeypatch, origin: str | None = PLAYER):
     monkeypatch.setattr(arcade_routes, "user_role", lambda _c, uid: roles.get(uid, "member"))
     monkeypatch.setattr("arcade.shares.shared_web_shares", lambda _c: share_store)
 
-    raw_pkg = web_bundle_package_bytes()
+    raw_pkg = web_bundle_package_bytes(game_id=game_id)
     published = pkg_store.publish(raw_pkg, admin.id)
 
     app = FastAPI()
@@ -214,6 +214,8 @@ def test_secret_short_link_lifecycle_headers_origin_isolation_and_gzip(monkeypat
     assert redir.status_code == 307
     assert redir.headers["location"] == f"/arcade/s/{code}/"
     assert redir.headers["referrer-policy"] == "no-referrer"
+    invited = player.get(f"/arcade/s/{code}?room=HALO-42&next=%0d%0aSet-Cookie:x", follow_redirects=False)
+    assert invited.headers["location"] == f"/arcade/s/{code}/?room=HALO-42&next=%0D%0ASet-Cookie%3Ax"
 
     # Loading the index HTML sends COOP, COEP, CORP, no-referrer, and strict CSP.
     index = player.get(f"/arcade/s/{code}/", headers={"cookie": "commons=secret"})
@@ -445,6 +447,25 @@ def test_per_account_web_profile_token_and_save_state_sync(monkeypatch):
     assert bad_path.status_code == 400
 
 
+def test_a_share_link_signs_the_player_in_to_its_own_game(monkeypatch):
+    from arcade.web_profiles import WebProfileStore
+
+    env = _make_app(monkeypatch, origin=PLAYER, game_id="openbf")
+    env.app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=lambda _uid: "Alice")
+    env.app.state.arcade_web_profiles = WebProfileStore(env.client)
+    api = TestClient(env.app, base_url=API)
+    player = TestClient(env.app, base_url=PLAYER)
+    share = api.post("/arcade/web-shares", json={"game": "openbf"}).json()
+    issued = api.post(f"/arcade/web-shares/{share['code']}/profile-token")
+    assert issued.status_code == 200 and issued.headers["cache-control"] == "no-store"
+    profile = f"/arcade/s/{share['code']}/profile"
+    assert player.get(profile, headers={"x-profile-token": issued.json()["token"]}).status_code == 200
+    assert player.post(f"/arcade/web-shares/{share['code']}/profile-token").status_code == 404
+    assert api.post("/arcade/web-shares/nonexistent1234/profile-token").status_code == 404
+    assert api.delete(f"/arcade/web-shares/{share['id']}").status_code == 200
+    assert api.post(f"/arcade/web-shares/{share['code']}/profile-token").status_code == 404
+
+
 def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     from arcade.ephemeral_cache import EphemeralAssetCache
     from arcade.web_profiles import WebProfileStore, issue_launch_ticket
@@ -487,13 +508,18 @@ def test_signed_in_member_first_class_web_bundle_launch(monkeypatch, tmp_path):
     redir = player.get(f"/arcade/w/{ticket}", follow_redirects=False)
     assert redir.status_code == 307
     assert redir.headers["location"] == f"/arcade/w/{ticket}/"
+    invited = player.get(f"/arcade/w/{ticket}?room=HALO-42&play=1", follow_redirects=False)
+    assert invited.headers["location"] == f"/arcade/w/{ticket}/?room=HALO-42&play=1"
 
     # Serves HTML + WASM with COOP/COEP/CORP/CSP isolation.
     index = player.get(ticket_path)
     assert index.status_code == 200
     assert b"OpenCE" in index.content
+    assert index.text.endswith('<script type="module" async src="cozy-perf-auto.mjs?game=halo-ce"></script>')
+    assert player.get(f"{ticket_path}cozy-perf-auto.mjs?game=halo-ce").headers["content-type"].startswith("text/javascript")
     assert index.headers["cross-origin-opener-policy"] == "same-origin"
     assert index.headers["cross-origin-embedder-policy"] == "require-corp"
+    assert index.headers["x-content-type-options"] == "nosniff"
     assert player.get(f"{ticket_path}halo.wasm").status_code == 200
 
     # Streams ephemeral VPS maps & serves profile sync with the returned profile_token.
@@ -562,6 +588,30 @@ def test_halo_wasm_redirects_across_tickets_to_immutable_compressed_asset(monkey
     html = player.get(t1, follow_redirects=False)
     assert html.status_code == 200
     assert "no-store" in html.headers["cache-control"]
+
+
+def test_handheld_cores_are_cached_across_launches_and_missing_ones_are_plain_404s(monkeypatch):
+    from arcade.web_profiles import issue_launch_ticket
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    wasm = b"\x00asm\x01\x00\x00\x00" + b"C" * 2048
+    cores = ("cores/mgba/core.wasm", "cores/melonds/melonds.wasm")
+    digest = env.pkg_store.publish(web_bundle_package_bytes(game_id="handheld", extra_assets={
+        **{f"web/handheld/{name}": (wasm, "application/wasm") for name in cores},
+        "web/handheld/cores/mgba/core.mjs": (b"export {}", "text/javascript")}), env.admin.id)["version"]
+    player = TestClient(env.app, base_url=PLAYER)
+    launches = [f"/arcade/w/{issue_launch_ticket(user, 'handheld', digest)['ticket']}/" for user in ("u-1", "u-2")]
+    for name in cores:
+        for launch in launches:
+            sent = player.get(launch + name, follow_redirects=False)
+            assert sent.status_code == 307 and sent.headers["location"] == f"/arcade/v/{digest}/assets/web/handheld/{name}"
+        got = player.get(launch + name)
+        assert got.content == wasm and "immutable" in got.headers["cache-control"] and got.headers["content-type"] == "application/wasm"
+        assert got.headers["cross-origin-resource-policy"] == "same-origin" and got.headers["cross-origin-embedder-policy"] == "require-corp"
+    script = player.get(launch + "cores/mgba/core.mjs", follow_redirects=False)
+    assert script.status_code == 200 and "no-store" in script.headers["cache-control"]
+    for missing in ("cores/melonds/melonds-mt.wasm", "cores/melonds/core.wasm"):
+        assert player.get(launch + missing, follow_redirects=False).status_code == 404
 
 
 def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(monkeypatch):

@@ -13,6 +13,10 @@ go build -o fridge ./cmd/fridge
 export FRIDGE_FREEZER=/path/to/freezer
 ./fridge sync
 ./fridge freeze ./photos --ns photos/2026 --name trip --class irreplaceable
+./fridge freeze ./backups/today --ns app/backups --name 2026-12-23 --class cited --ttl 14d --compression better
+./fridge verify --sync --full
+./fridge prune app/backups           # dry run: list expired objects past --ttl
+./fridge prune app/backups --apply   # record expirations, then reclaim unreferenced blobs
 ./fridge ls photos
 ./fridge find trip
 ./fridge thaw photos/2026/trip ./restored --member img/001.jpg
@@ -21,6 +25,17 @@ export FRIDGE_FREEZER=/path/to/freezer
 ./fridge thaw photos/album-1 out --match 'result.json'
 ./fridge usage photos --unused-days 180
 ```
+
+`freeze --compression` accepts `fast`, `default`, `better` or `best` (the
+default). `verify --sync` refreshes the catalog before checking objects.
+
+Only `cited` and `regenerable` objects can set a TTL. Expiring objects cannot
+be published. Reusing a name with incompatible retention or class fails.
+Prune skips locally published objects. Add `--gc-grace 24h` to delay physical
+deletion for new tombstones, or omit it for immediate collection. Repeat
+`prune --apply` to retry failures and collect blobs after the grace period.
+The JSON reports `expired_bytes`, `reclaimed_bytes`, `pending_bytes` and any
+per-object `errors`. Partial failures return a nonzero exit code.
 
 Catalog commands use the Drive freezer from `drive.json`; `FRIDGE_FREEZER`
 points them at a local freezer directory instead.

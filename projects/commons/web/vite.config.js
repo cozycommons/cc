@@ -8,6 +8,7 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
+const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
 const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
 
 export default defineConfig(({ mode }) => {
@@ -92,6 +93,7 @@ export default defineConfig(({ mode }) => {
   }
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
+  hashSources(cozyCanvas);
   for (const filename of gameRules) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
@@ -107,15 +109,18 @@ export default defineConfig(({ mode }) => {
         const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''));
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
-          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
+          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CANVAS}', policies.canvas).replaceAll('${CSP_CHEFS_COMPAT}', policies.chefsCompat).replaceAll('${CSP_DICE}', policies.dice).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
       },
     }],
     resolve: {
       // Use the web app’s React runtime for the shared design system.
-      dedupe: ['react', 'react-dom'],
+      // Recharts takes only identity helpers from immer, so it can share Redux Toolkit’s copy.
+      dedupe: ['react', 'react-dom', 'immer'],
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
+        "@cozy/canvas": cozyCanvas,
+        "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
       },
     },
     test: {

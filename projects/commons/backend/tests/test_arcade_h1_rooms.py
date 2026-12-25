@@ -10,6 +10,7 @@ from arcade.h1_rooms import (
     H1_FRIDGE_LABEL,
     H1_UDP_PORT,
     H1RoomHub,
+    KICK_COOLDOWN_SECONDS,
     MAX_ROOMS,
     PINNED_H1_MOD,
     issue_tunnel_grant,
@@ -249,6 +250,23 @@ def test_h1_host_controls_kick_transfer_leave_and_validation(monkeypatch):
     assert kicked.status_code == 200
     assert kicked.json()["member_count"] == 2
 
+    # Looking at the room or asking to launch does not bring Carol back; Join again does, after a minute.
+    active_user["u"] = carol
+    refused = api.get(f"/arcade/h1/rooms/{code}")
+    assert refused.status_code == 403
+    assert refused.json()["detail"]["code"] == "arcade_room.kicked"
+    assert api.post(f"/arcade/h1/rooms/{code}/launch-ticket").status_code == 403
+    assert api.post(f"/arcade/h1/rooms/{code}/start").status_code == 403
+    assert api.post(f"/arcade/h1/rooms/{code}/join").status_code == 429
+    hub = env.app.state.arcade_h1_rooms
+    assert carol.id not in hub._rooms[code].members
+    hub._rooms[code].kicked[carol.id] -= KICK_COOLDOWN_SECONDS
+    assert api.get(f"/arcade/h1/rooms/{code}").status_code == 403
+    assert api.post(f"/arcade/h1/rooms/{code}/join").json()["member_count"] == 3
+    assert api.get(f"/arcade/h1/rooms/{code}").status_code == 200
+    assert api.post(f"/arcade/h1/rooms/{code}/leave").json() == {"ok": True}
+    active_user["u"] = alice
+
     transferred = api.post(f"/arcade/h1/rooms/{code}/transfer-host", json={"user_id": bob.id})
     assert transferred.status_code == 200
     assert transferred.json()["is_host"] is False
@@ -401,3 +419,31 @@ def test_h1_launch_ticket_and_single_use_exchange(monkeypatch):
     stale_ticket = api.post(f"/arcade/h1/rooms/{code}/launch-ticket").json()["ticket"]
     assert api.post(f"/arcade/h1/rooms/{code}/reset").status_code == 200
     assert api.post("/arcade/h1/launch-exchange", json={"ticket": stale_ticket}).status_code == 409
+
+
+def test_h1_fridge_saves_status_uses_ttl_cache_and_owned_library(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.arcade_h1_rooms = H1RoomHub()
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+
+    class CountingFridge:
+        def __init__(self):
+            self.owned_calls = 0
+
+        def owned_library(self, owner_user_id, app=None):
+            self.owned_calls += 1
+            return [{"id": "lib-1", "label": H1_FRIDGE_LABEL}] if owner_user_id == alice.id else []
+
+        def library(self, owner_user_id, app=None):
+            raise AssertionError("owned_library should be used instead of library")
+
+    fridge = CountingFridge()
+    env.app.state.fridge_store = fridge
+    env.app.dependency_overrides[current_user] = lambda: alice
+    api = TestClient(env.app, base_url=API)
+
+    for _ in range(5):
+        resp = api.get("/arcade/h1/meta")
+        assert resp.status_code == 200
+        assert resp.json()["fridge"]["saves_found"] is True
+    assert fridge.owned_calls == 1

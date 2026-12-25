@@ -10,17 +10,18 @@ import time
 import unicodedata
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
+from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -48,6 +49,7 @@ from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
     ProfileConflict,
+    TooManySaves,
     WebProfileStore,
     issue_launch_ticket,
     issue_profile_token,
@@ -63,8 +65,12 @@ from .bo1_rooms import router as bo1_rooms_router
 from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
+from .handheld import router as handheld_router
+from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .pokemon_saves import router as pokemon_saves_router
+from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
 from .mw3_rooms import router as mw3_rooms_router
@@ -75,11 +81,13 @@ from .vault_routes import router as vault_router
 router = APIRouter()
 router.include_router(rooms_router)
 router.include_router(matches_router)
+router.include_router(performance_router)
 router.include_router(recipes_router)
 router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
+router.include_router(openbf_daily_router)
 router.include_router(mw3_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
@@ -87,6 +95,8 @@ router.include_router(bo1_relay_router)
 router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
+router.include_router(handheld_router)
+router.include_router(pokemon_saves_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -185,7 +195,7 @@ class Settings(BaseModel):
     opponent_level: int = Field(default=0, ge=0, le=21)
     # Ignored: names change through PUT /profile/name. Tabs opened before that still send it.
     nickname: str = Field(default="", max_length=16)
-    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+    avatar: str | None = Field(default=None, pattern=r"^([1-9][0-9]{0,2}\.gif)?$")
     kids: KidsSettings | None = None
 
 
@@ -206,7 +216,8 @@ class ArcadeName(BaseModel):
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
     profile = state.profile(str(user.id))
-    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
+    settings = {key: profile["settings"][key] for key in DEFAULTS if key in profile["settings"]}
+    return {**settings, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -221,13 +232,28 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
-    saved = state.profile(str(user.id))["settings"]
+    user_id = str(user.id)
+    if hasattr(state, "merge_profile_settings"):
+        def _patch(saved: dict) -> dict:
+            patch = dict(data)
+            patch["nickname"] = saved.get("nickname", "")
+            if patch.get("kids") is None:
+                existing_kids = saved.get("kids")
+                patch["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
+            return patch
+        updated = state.merge_profile_settings(user_id, _patch, avatar=avatar)
+        result_settings = {key: updated["settings"][key] for key in data}
+        return {**result_settings, "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
+    profile = state.profile(user_id)
+    saved = profile["settings"]
     data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
         existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
-    state.save_profile(str(user.id), data, avatar=avatar)
-    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+    merged = {**saved, **data}
+    state.save_profile(user_id, merged, avatar=avatar)
+    effective_avatar = profile.get("avatar") if avatar is None else (avatar or None)
+    return {**data, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
 
 @router.put("/profile/name")
 def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):
@@ -246,10 +272,14 @@ def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depe
 @router.put("/profile/kids")
 def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
     """Update only profile-level Kids shelf preferences without disturbing desktop bindings."""
-    profile = state.profile(str(user.id))
+    user_id = str(user.id)
     kids_data = payload.model_dump()
+    if hasattr(state, "merge_profile_settings"):
+        state.merge_profile_settings(user_id, {"kids": kids_data})
+        return kids_data
+    profile = state.profile(user_id)
     merged = {**profile["settings"], "kids": kids_data}
-    state.save_profile(str(user.id), merged)
+    state.save_profile(user_id, merged)
     return kids_data
 
 
@@ -424,11 +454,20 @@ def with_player(payload: dict, state, user_id: str, profile: dict) -> dict:
     return {**payload, "player": player}
 
 
+def with_reports(payload: dict, user_id: str) -> dict:
+    """Signed-in launches of a trusted movie may report slow frames: the frame loads cozy-perf-auto.mjs from here."""
+    if not payload["trusted"]:
+        return payload
+    game = payload["game"]
+    return {**payload, "reports": {"root": f"/arcade/w/{issue_launch_ticket(user_id, game, payload['version'])['ticket']}/",
+                                   "token": issue_profile_token(user_id, game)["token"]}}
+
+
 def with_rooms(request: Request, payload: dict, state, user_id: str, profile: dict,
                choice: LaunchRequest) -> dict:
     """Signed-in launches learn the rooms address while the relay is on, and the
     cabinet a challenge link reopens. The frame turns these into flashvars."""
-    payload = with_player(payload, state, user_id, profile)
+    payload = with_reports(with_player(payload, state, user_id, profile), user_id)
     if request is None or not getattr(request.app.state, "arcade_rooms", None):
         return payload
     rooms = {**ROOMS_SOCKET, "game": choice.game}
@@ -581,11 +620,6 @@ def _portal_extras(request: Request) -> dict:
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
 
 
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
-
-
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
@@ -651,6 +685,9 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "halo.wasm": "halo.wasm",
     "halo.data": "halo.data",
     "pkg/game_bg.wasm": "pkg/game_bg.wasm",
+    "cores/mgba/core.wasm": "cores/mgba/core.wasm",
+    "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
+    "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
@@ -983,7 +1020,7 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
-from .room_base import wt_relay_csp_origins
+from .room_base import wt_relay_csp_origins, wt_relay_note_join
 
 
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
@@ -1136,6 +1173,30 @@ def get_web_profile(
     return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
 
 
+async def _save_profile(
+    profiles: WebProfileStore, user_id: str, game_id: str, request: Request, display_name: str | None, headers: dict[str, str],
+) -> JSONResponse:
+    try:
+        with profiles.saving(user_id):
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_RAW_JSON_BYTES:
+                    raise HTTPException(413, "Profile save state exceeds size limit")
+            try:
+                payload = json.loads(bytes(body).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise HTTPException(400, "Invalid JSON payload") from None
+            saved = await run_in_threadpool(profiles.put, user_id, game_id, payload, display_name=display_name)
+    except TooManySaves:
+        raise HTTPException(429, "Too many saves at once. Try again in a minute.") from None
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=headers)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=headers)
+
+
 @router.put("/web-profiles/{game_id}")
 async def put_web_profile(
     game_id: str,
@@ -1146,23 +1207,8 @@ async def put_web_profile(
 ):
     if not controls.GAME_ID.match(game_id):
         raise HTTPException(400, "Invalid game")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
     display_name = await run_in_threadpool(state.display_name, str(user.id))
-    try:
-        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+    return await _save_profile(profiles, str(user.id), game_id, request, display_name, {"Cache-Control": "no-store"})
 
 
 @router.post("/web-profiles/{game_id}/token")
@@ -1184,14 +1230,32 @@ def arcade_home():
     return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
 
 
+@router.post("/web-shares/{code}/profile-token")
+def create_web_share_profile_token(
+    code: str,
+    user=Depends(current_user_live),
+    state: Store = Depends(store),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return create_web_profile_token(share["game"], user, state)
+
+
+def _with_query(path: str, request: Request) -> str:
+    query = urlencode(request.query_params.multi_items())
+    return f"{path}?{query}" if query else path
+
+
 @router.get("/s/{code}")
-def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_redirect(code: str, request: Request, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
         raise HTTPException(404)
     # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
     safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
     return RedirectResponse(
-        url=f"/arcade/s/{safe_code}/",
+        url=_with_query(f"/arcade/s/{safe_code}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1360,24 +1424,7 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
-    try:
-        saved = await run_in_threadpool(
-            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
-        )
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
+    return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
 def _serve_web_bundle_asset(
@@ -1427,6 +1474,10 @@ def _serve_web_bundle_asset(
             request,
             frame_ancestors=frame_parents(request) if embeddable else None,
         )
+        if rel == "index.html":
+            # Last, so that it comes after a game's import map and never delays the game.
+            monitor = f'<script type="module" async src="cozy-perf-auto.mjs?game={game_id}"></script>'
+            return HTMLResponse(path.read_bytes() + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 
@@ -1500,12 +1551,12 @@ def web_share_asset(
 
 
 @router.get("/w/{ticket}")
-def member_web_launch_redirect(ticket: str):
+def member_web_launch_redirect(ticket: str, request: Request):
     if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
         raise HTTPException(404)
     safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return RedirectResponse(
-        url=f"/arcade/w/{safe_ticket}/",
+        url=_with_query(f"/arcade/w/{safe_ticket}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1701,4 +1752,8 @@ def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
         return {"allow": False, "code": 4404, "reason": "not a member of this room"}
     if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
         return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    if not hub.on_wt_relay(room):
+        return {"allow": False, "code": 4401, "reason": "this room is on the other relay"}
+    hub.wt_joined(member)
+    wt_relay_note_join(payload.room, payload.user_id)
     return {"allow": True, "code": 0, "reason": ""}

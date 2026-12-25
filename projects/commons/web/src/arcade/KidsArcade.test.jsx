@@ -1,5 +1,5 @@
 import React from 'react';
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import KidsArcade from './KidsArcade.jsx';
@@ -195,6 +195,58 @@ describe('KidsArcade', () => {
     } finally {
       icon.remove();
       title.remove();
+    }
+  });
+
+  it('forgets a hold when the page is hidden, so coming back does not open Parent Corner', async () => {
+    let now = 0;
+    let tick = null;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { tick = cb; return 1; });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => { tick = null; });
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      fireEvent.keyDown(await screen.findByRole('button', {name: 'Hold for Parents'}), {key: 'Enter'});
+      expect(tick).not.toBeNull();
+      fireEvent(document, new Event('visibilitychange'));
+      now = 60000;
+      act(() => tick?.(now));
+      expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
+  });
+
+  it('opens Parent Corner via keyboard hold, focuses Close, and dismisses on Escape with focus restored', async () => {
+    let now = 0;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      return window.setTimeout(() => {
+        now += 700;
+        cb(now);
+      }, 0);
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => window.clearTimeout(id));
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      const parentsBtn = await screen.findByRole('button', {name: 'Hold for Parents'});
+      parentsBtn.focus();
+      fireEvent.keyDown(parentsBtn, {key: 'Enter'});
+
+      const dialog = await screen.findByRole('dialog', {name: 'Parent Corner'});
+      expect(dialog).toBeInTheDocument();
+      const closeBtn = within(dialog).getByRole('button', {name: 'Close Parent Corner'});
+      expect(closeBtn).toHaveFocus();
+
+      fireEvent.keyDown(window, {key: 'Escape'});
+      await waitFor(() => expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull());
+      await waitFor(() => expect(parentsBtn).toHaveFocus());
+    } finally {
+      nowSpy.mockRestore();
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
     }
   });
 });

@@ -133,6 +133,11 @@ def open_ticket(secret: bytes, ticket: str) -> tuple[str, str, int] | None:
     return None if opened is None else opened[:3]
 
 
+def etag_matches(if_none_match: str, etag: str) -> bool:
+    candidates = {candidate.strip().removeprefix('W/') for candidate in if_none_match.split(',')}
+    return '*' in candidates or etag in candidates
+
+
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None | bool:
     if not header:
         return None
@@ -154,15 +159,15 @@ def byte_range(header: str | None, size: int) -> tuple[int, int] | None | bool:
     return start, end
 
 
-def disposition_headers(content_type: str, path: str, on_content_origin: bool) -> dict[str, str]:
-    if on_content_origin:
-        return {'Content-Type': content_type}
-    bare = content_type.split(';', 1)[0].strip()
-    if INLINE_TYPES.match(bare):
-        return {'Content-Type': content_type, 'Content-Security-Policy': 'sandbox'}
+def disposition_headers(content_type: str, path: str, on_content_origin: bool, download: bool = False) -> dict[str, str]:
     name = quote(path.rsplit('/', 1)[-1], safe='')
-    return {'Content-Type': content_type, 'Content-Disposition': f"attachment; filename*=UTF-8''{name}",
-            'Content-Security-Policy': 'sandbox'}
+    attachment = {'Content-Disposition': f"attachment; filename*=UTF-8''{name}"}
+    if on_content_origin:
+        return {'Content-Type': content_type, **(attachment if download else {})}
+    bare = content_type.split(';', 1)[0].strip()
+    if INLINE_TYPES.match(bare) and not download:
+        return {'Content-Type': content_type, 'Content-Security-Policy': 'sandbox'}
+    return {'Content-Type': content_type, **attachment, 'Content-Security-Policy': 'sandbox'}
 
 
 def remove(config: CacheConfig, item_ids: list[str]) -> None:

@@ -432,3 +432,21 @@ SELECT public.commons_profile_username_readiness();
 
 -- 0117: Game files added from the Saves page, on arcade_vault_games.
 -- arcade_readiness() above now attests the file columns and the two function grants.
+
+-- 0118: Route usage telemetry is service-role-written and reader-visible only through analytics views.
+SELECT public.analytics_route_usage_readiness();
+
+-- 0119: Browser play: Nintendo DS games, and vault saves pushed with the save they were played on from.
+-- arcade_readiness() above now attests the new save columns, the platforms, the save sources and the account check's grants.
+
+-- 0120: Cartridge codes on vault games for suggesting which earlier version to carry a save over from.
+-- arcade_readiness() above now attests the cartridge_code column.
+
+-- 0121: Active Arcade player directory and all-time Tetris totals aggregated in Postgres.
+-- arcade_readiness() above now attests arcade_player_directory() and arcade_tetris_totals(uuid) with service_role-only execute grants.
+
+-- 0122: The save each phone last sent or loaded, so one that missed a newer save cannot replace it.
+-- arcade_readiness() above now attests the table and function grants.
+
+-- 0123: Progress of a web game with its own save format, on arcade_vault_games.
+-- arcade_readiness() above now attests the platform.

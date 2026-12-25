@@ -35,6 +35,7 @@ NON_EGRESS = {
     'archive-api.open-meteo.com': {'bikes/model.py', 'bikes/weather_history.py'},
     'mesonet.agron.iastate.edu': {'bikes/weather_history.py'},
     'api.cozycommons.dev': {'arcade/agent_tools.py', 'bikes/routes.py'},
+    'chefs.cozycommons.dev': {'sousvide/cors.py'},
     # Client-side Prism Launcher pack manifest URLs returned inside the generated .zip, not API egress.
     'cdn.modrinth.com': {'arcade/mc_beta_pack.py'},
     'launcher.mojang.com': {'arcade/mc_beta_pack.py'},

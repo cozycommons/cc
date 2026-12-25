@@ -52,6 +52,7 @@ async function api(req, res) {
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
   const answer = url.pathname.startsWith('/arcade/') ? reply(req.method, url.pathname.slice(8), url.searchParams, body, `http://${req.headers.host}`) : null;
   if (!answer) unknown.add(`${req.method} ${url.pathname}`);
+  if (answer instanceof Uint8Array) return send(200, 'application/octet-stream', answer);
   return json(answer || {});
 }
 
@@ -76,6 +77,8 @@ function pages(apiOrigin) {
 
 async function openChrome() {
   const profile = await mkdtemp(join(tmpdir(), 'arcade-pages-'));
+  // Avoids a failed Windows sign-in for each fresh test profile.
+  if (process.platform === 'win32') await writeFile(join(profile, 'Local State'), '{"password_manager":{"os_password_blank":false,"os_password_last_changed":"15000000000000000"}}');
   const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-features=BackForwardCache,SpareRendererForSitePerProcess', '--disable-gpu', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', 'about:blank']);
   const address = await new Promise((resolve, reject) => {
     let log = '';
@@ -153,6 +156,8 @@ function helpers() {
   const CONTROLS = 'button:not([disabled]),[role=tab]:not([data-disabled]),[role=radio]:not([data-disabled]),summary';
   let aim = null;
   addEventListener('pointerdown', ({target}) => console.debug('arcade-press', Boolean(aim?.contains(target) || target.contains(aim) || target.closest('label')?.contains(aim))), true);
+  // The Kids page turns from night to day at 6, which would swap its sun button halfway through.
+  Date.prototype.getHours = () => 12;
   let changed = performance.now();
   new MutationObserver(() => {changed = performance.now();}).observe(document, {childList: true, subtree: true});
   window.arcadeCheck = {
@@ -248,7 +253,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   await send('Emulation.setTouchEmulationEnabled', {enabled: size === 'phone'});
   await send('Emulation.setFocusEmulationEnabled', {enabled: true});
   await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
-  const seed = signedIn ? `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(session()))});localStorage.setItem('arcade.recent', ${JSON.stringify(JSON.stringify([{id: 'boxhead-rooms', at: Date.now()}, {id: 'mw2', at: Date.now()}]))});` : '';
+  const seed = signedIn ? `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(session()))});localStorage.setItem('arcade.recent', ${JSON.stringify(JSON.stringify([{id: 'boxhead-rooms', at: Date.now()}, {id: 'mw2-maps', at: Date.now()}]))});` : '';
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `if (location.origin === ${JSON.stringify(base)}) {localStorage.clear();sessionStorage.clear();${seed}}\n(${helpers})()`});
 
   async function settle() {
@@ -368,13 +373,14 @@ async function visit(chrome, base, visitor) {
     const inside = at.startsWith(base);
     const landed = inside && at.slice(base.length).split('#')[0];
     const started = inside ? await tab.run('started') : /\/arcade\/(w|bo1\/web)\//.test(at) && 'a game';
+    const opensBundle = target.starts && !inside && started;
     const report = problem => found.problems.push(`${step}: ${problem}`);
-    if (target.card && started && !target.label.startsWith('Continue ') && (SAME_GAME[started] || started) !== target.label) report(`started ${started} before the player chose it`);
+    if (target.card && started && !opensBundle && !target.label.startsWith('Continue ') && (SAME_GAME[started] || started) !== target.label) report(`started ${started} before the player chose it`);
     if (target.starts && !started) report('says Play but did not start');
     if (landed === '/arcade/kids' && !via && target.label.startsWith('Play ') && started !== target.label.slice(5)) report('did not start');
     if (target.kind === 'link') {
       if (target.href.startsWith('/account')) {if (!at.includes('/auth/v1/authorize')) report(`did not open sign-in, went to ${at}`);}
-      else if (landed !== target.href && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
+      else if (landed !== target.href && !opensBundle && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
     }
     if (!inside) return;
     if (landed.startsWith('/arcade') && !/[?&]play=1/.test(landed) && !opened.has(landed)) {opened.add(landed); work.push({path: landed});}

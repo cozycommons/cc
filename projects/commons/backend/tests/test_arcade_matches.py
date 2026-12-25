@@ -61,6 +61,33 @@ class Results:
     def profile(self, user_id):
         return {"avatar": None, "settings": {"nickname": "Soggy Noodle"}}
 
+    def profile_readonly(self, user_id):
+        return self.profile(user_id)
+
+    def commons_profile(self, user_id):
+        return None
+
+    def rivals(self, user_id, limit=8):
+        return []
+
+    def head_to_head_between(self, viewer_id, target_id):
+        return None
+
+    def leaderboard(self, game, user_id, friends=False, limit=0):
+        return []
+
+    def player_directory(self):
+        return []
+
+    def tetris_totals(self, user_id):
+        return {"recorded_runs": 0, "lines": 0, "four_line_clears": 0, "max_combo": 0, "rival_wins": 0}
+
+    def merge_profile_settings(self, user_id, patch, *, avatar=None):
+        prof = self.profile(user_id)
+        settings = dict(prof["settings"])
+        settings.update(patch(settings))
+        return {"avatar": avatar if avatar is not None else prof["avatar"], "settings": settings}
+
 
 @pytest.fixture
 def arcade(monkeypatch):
@@ -237,6 +264,8 @@ def test_a_save_reports_the_level_it_earned(arcade):
     assert reply["rank"] == {"xp": 650, "level": 2, "fraction": 0.15, "left": 850, "gained": 650, "level_before": 1}
     assert reply["match"]["extras"] == {"round": 14}
     assert (reply["match"]["title"], reply["match"]["map_label"]) == ("bo1-zm", "Kino der Toten")
+    mission = put(arcade.api, result(mode="campaign", map="bf2_spa2", game="openbf"), token(game="openbf")).json()["match"]
+    assert (mission["map_label"], mission["mode_label"]) == ("Space Coruscant", "Campaign")
     # Black Ops Multiplayer and Modern Warfare 3 keep their own rank in their own save.
     assert put(arcade.api, result(), token()).json()["rank"] is None
 
@@ -290,6 +319,9 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-quality.mjs",
         "cozy-pointer-lock.mjs",
         "cozy-perf.mjs",
+        "cozy-frame-drops.mjs",
+        "cozy-perf-report.mjs",
+        "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
     ):
         for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
