@@ -18,9 +18,11 @@ export default function OpenbfDaily({ request, session, busy, onPlay }) {
         <ol className="openbf-daily-scores" aria-label="Best scores today">
           {scores.map(({ place, me, name, score, kills }) => (
             <li key={place} value={place} aria-current={me || undefined}>
-              <span>{me ? 'You' : name}</span>
-              <strong>{score}</strong>
-              <small>{kills == null ? '' : kills === 1 ? '1 kill' : `${kills} kills`}</small>
+              <div>
+                <span>{me ? 'You' : name}</span>
+                <strong>{score}</strong>
+                <small>{kills == null ? '' : kills === 1 ? '1 kill' : `${kills} kills`}</small>
+              </div>
             </li>
           ))}
         </ol>
