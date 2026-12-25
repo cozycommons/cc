@@ -122,7 +122,8 @@ MODES = {
 # What a room plays: one battle with the settings below, the galaxy planet by planet, or the story's missions.
 KINDS = ("battle", "galactic", "story")
 CONQUEST_SIDES = ("all", "imp", "rep", "cis")
-MISSION_COUNT = 18
+# Rise of the Empire's 18 missions, then the 16 battles of the first game's story.
+MISSION_COUNT = 34
 REFUSED_MODES = {
     "campaign": "The story is a kind of room, not a game mode.",
     "xl": "XL is available in single-player Instant Action only.",

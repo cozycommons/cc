@@ -21,7 +21,7 @@ vi.mock('../api', () => ({
 }));
 
 import OpenbfLobby from './OpenbfLobby.jsx';
-import { MISSIONS } from './openbfStory.js';
+import { STORIES } from './openbfStory.js';
 
 const META = {
   game: 'openbf',
@@ -529,11 +529,30 @@ describe('OpenbfLobby story', () => {
   });
 
   it('says when the story is finished and offers it again from the first mission', async () => {
-    matches = () => Response.json({ best_by_map: MISSIONS.slice(1).map((m) => match(m.id)) });
+    matches = () => Response.json({ best_by_map: STORIES[0].missions.slice(1).map((m) => match(m.id)) });
     const navigateTo = await openStory();
     await status('You finished the story. Every mission is here to play again.');
     expect(screen.queryByText('Next')).toBeNull();
     expect((await launchedBy(navigateTo, 'Play mission 1')).next).toBe('1');
+  });
+
+  it('plays the first game’s stories too, and opens on the one looked at last', async () => {
+    matches = () => Response.json({ recent: [match('tat1'), match('bf2_geo1'), match('bf1_tat2', 'won', 'con')] });
+    let navigateTo = await openStory();
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'empire' } });
+    await status('1 of 9 done. Next: Mos Eisley (Tatooine).');
+    expect(screen.getByRole('radiogroup', { name: 'Battle' })).toBeTruthy();
+    expect(mission(/Dune Sea.*1 · Tatooine.*Done/)).toBeTruthy();
+    expect(screen.queryByRole('radio', { name: /Knightfall/ })).toBeNull();
+    expect(await launchedBy(navigateTo, 'Play battle 2')).toEqual({ play: '1', kind: 'campaign', next: '26', difficulty: 'normal' });
+    fireEvent.click(mission(/Bunker/));
+    expect((await launchedBy(navigateTo, 'Play battle 9')).mission).toBe('33');
+
+    cleanup();
+    matches = () => Response.json({ detail: 'Busy.' }, { status: 502 });
+    navigateTo = renderAt('/arcade/openbf');
+    await status('Your progress did not load, so no battle is marked. Play still goes on where you left off.');
+    expect((await launchedBy(navigateTo, 'Play')).next).toBe('25');
   });
 
   it('still plays when the progress does not load', async () => {
@@ -657,12 +676,20 @@ describe('OpenbfLobby rooms', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Story' }));
     fireEvent.click(await screen.findByRole('radio', { name: /Knightfall/ }));
     await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 7 }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'clones' } });
+    await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 18 }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Tipoca City/ }));
+    await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 22 }));
     cleanup();
     signIn('u-guest');
     server.room = guestRoom({ settings: playing({ kind: 'story', mission: 7 }), status: 'waiting', match_seq: 0 });
     renderAt('/arcade/openbf/bf2-kas2-abc123');
     expect(await screen.findByRole('heading', { name: 'Knightfall' })).toBeTruthy();
     expect(screen.getByText('Story · Coruscant · Normal')).toBeTruthy();
+    cleanup();
+    server.room = guestRoom({ settings: playing({ kind: 'story', mission: 22 }), status: 'waiting', match_seq: 0 });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    expect(await screen.findByRole('heading', { name: 'Tipoca City' })).toBeTruthy();
   });
 
   it('invites friends to the kind of battle on the page', async () => {

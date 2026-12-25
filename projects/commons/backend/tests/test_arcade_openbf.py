@@ -287,8 +287,8 @@ def test_openbf_rooms_play_a_conquest_or_the_story(openbf):
     assert (story["kind"], story["mission"], story["scenario"]) == ("story", 17, "imp")
     for wrong in ({"kind": "tournament"}, {"scenario": "hutts"}):
         assert alice.patch(url, json=wrong).status_code == 400
-    assert alice.patch(url, json={"mission": 18}).status_code == 422
-    assert alice.get(url).json()["settings"]["mission"] == 17
+    assert alice.patch(url, json={"mission": 34}).status_code == 422
+    assert alice.patch(url, json={"mission": 33}).json()["settings"]["mission"] == 33
 
 
 BF1_MAPS = {
