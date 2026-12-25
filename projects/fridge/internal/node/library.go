@@ -86,6 +86,7 @@ type LibraryEntry struct {
 	Kind         string          `json:"kind"`
 	Entry        string          `json:"entry"`
 	App          string          `json:"app,omitempty"`
+	ShareLike    string          `json:"share_like,omitempty"`
 	Members      []LibraryMember `json:"members"`
 }
 
