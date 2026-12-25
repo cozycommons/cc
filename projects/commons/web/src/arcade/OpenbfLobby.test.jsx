@@ -193,7 +193,36 @@ describe('OpenbfLobby', () => {
     expect(hash.get('role')).toBe('host');
     expect(hash.get('relay')).toBe(room.relay.url);
     expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
+    expect(hash.get('wt_relay')).toBeNull();
     expect(hash.get('profile')).toBe('wp.tok');
+  });
+
+  it('passes wt_relay in the launch hash when the room includes WebTransport relay details', async () => {
+    signIn('u-host');
+    const wt = {
+      profile: 'peer16',
+      wt_url: 'https://relay.cozycommons.dev:4433/wt/peer16/bf2-kas2-abc123',
+      ws_url: 'wss://relay.cozycommons.dev:4433/ws/peer16/bf2-kas2-abc123',
+      ticket: 'wt2.payload1234567890123456.sig0123456789012345678',
+      expires_at: 1900000090,
+    };
+    const room = makeRoom({ status: 'in_progress', match_seq: 1, relay: { ...makeRoom().relay, wt } });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/sessions') && opts.method === 'POST') {
+        return { ok: true, json: async () => ({ launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok' }) };
+      }
+      return { ok: true, json: async () => room };
+    }));
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
+    expect(hash.get('role')).toBe('host');
+    expect(hash.get('relay')).toBe(room.relay.url);
+    expect(hash.get('relay_ticket')).toBe(room.relay.ticket);
+    expect(JSON.parse(hash.get('wt_relay'))).toEqual(wt);
   });
 
   it('starts your own battle with the settings on the page', async () => {

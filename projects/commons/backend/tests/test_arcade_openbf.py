@@ -567,6 +567,77 @@ def test_room_requests_never_wait_for_the_package_store(openbf, monkeypatch):
     assert waits == []
 
 
+def test_openbf_wt_ticket_sets_host_claim_and_refreshes_on_player_origin(monkeypatch):
+    import json
+    from arcade import openbf_rooms
+
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
+    monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.cozycommons.dev:4433")
+    monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "openbf-wt-test-secret-0123456789")
+
+    hub = OpenbfRoomHub(max_rooms=4, max_players=8)
+    app = FastAPI()
+    app.include_router(arcade_router, prefix="/arcade")
+    app.state.arcade_openbf_rooms = hub
+    app.state.arcade_packages = PackageStore(Client())
+    active = {"user": SimpleNamespace(id="alice")}
+    app.dependency_overrides[current_user] = lambda: active["user"]
+    app.dependency_overrides[room_store] = Names
+    app.add_middleware(PlayerOriginGuard, origin=PLAYER)
+
+    api = TestClient(app, base_url=API)
+    player = TestClient(app, base_url=PLAYER)
+
+    def decode_wt(ticket: str) -> dict:
+        payload = ticket.removeprefix("wt2.").split(".", 1)[0]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
+
+    code = api.post("/arcade/openbf/rooms", json={}).json()["code"]
+    host_room = api.get(f"/arcade/openbf/rooms/{code}").json()
+    host_wt = host_room["relay"]["wt"]
+    assert host_wt["wt_url"] == f"https://relay.cozycommons.dev:4433/wt/peer16/{code}"
+    assert host_wt["ws_url"] == f"wss://relay.cozycommons.dev:4433/ws/peer16/{code}"
+    host_claims = decode_wt(host_wt["ticket"])
+    assert host_claims["h"] is True and host_claims["id"] == 0 and host_claims["r"] == code
+
+    active["user"] = SimpleNamespace(id="bob")
+    guest_room = api.get(f"/arcade/openbf/rooms/{code}").json()
+    guest_claims = decode_wt(guest_room["relay"]["wt"]["ticket"])
+    assert guest_claims["h"] is False and guest_claims["id"] == 1 and guest_claims["r"] == code
+
+    # Player-origin refresh endpoint works with launch ticket and keeps seat_id / host stable.
+    digest = "a" * 64
+    bob_launch = issue_launch_ticket("bob", "openbf", digest)["ticket"]
+    refreshed = player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code})
+    assert refreshed.status_code == 200
+    assert refreshed.headers["cross-origin-resource-policy"] == "same-origin"
+    refreshed_body = refreshed.json()
+    assert refreshed_body["wt_url"] == host_wt["wt_url"]
+    assert refreshed_body["ws_url"] == host_wt["ws_url"]
+    refreshed_claims = decode_wt(refreshed_body["ticket"])
+    assert refreshed_claims["id"] == 1 and refreshed_claims["h"] is False and refreshed_claims["u"] == "bob"
+
+    # Wrong game launch ticket is rejected with 404.
+    other_game = issue_launch_ticket("bob", "bo1", digest)["ticket"]
+    assert player.post(f"/arcade/w/{other_game}/relay-ticket", json={"room": code}).status_code == 404
+
+    # Live Go sidecar peers show as connected in room serialization without calling legacy relay_attach.
+    monkeypatch.setattr(openbf_rooms, "wt_relay_sweep_state", lambda _c, need_fresh=True: ({"alice"}, False))
+    active["user"] = SimpleNamespace(id="bob")
+    seen = api.get(f"/arcade/openbf/rooms/{code}").json()
+    assert {m["user_id"]: m["connected"] for m in seen["members"]} == {"alice": True, "bob": False}
+
+    # Kicked player cannot refresh a wt2 ticket.
+    active["user"] = SimpleNamespace(id="alice")
+    assert api.post(f"/arcade/openbf/rooms/{code}/kick", json={"user_id": "bob"}).status_code == 200
+    assert player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code}).status_code == 403
+
+    # Closed room returns 404 on refresh.
+    alice_launch = issue_launch_ticket("alice", "openbf", digest)["ticket"]
+    assert api.post(f"/arcade/openbf/rooms/{code}/close").status_code == 200
+    assert player.post(f"/arcade/w/{alice_launch}/relay-ticket", json={"room": code}).status_code == 404
+
+
 def test_relay_answers_pings_but_closes_a_flood(openbf):
     env = openbf()
     OpenbfRelay(env.hub, RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
