@@ -17,9 +17,9 @@ export default function Bo1Prestige({ bytes, disabled, onEnter }) {
   const [asking, setAsking] = useState(false);
   if (!bytes || !canPrestige(bytes)) return null;
   const next = rankOf(bytes).prestige + 1;
-  if (!asking) return <button type="button" className="halo-btn halo-btn-gold" disabled={disabled} onClick={() => setAsking(true)}>Enter Prestige {next}</button>;
+  if (!asking) return <button type="button" className="halo-btn halo-btn-gold cod-prestige-open" disabled={disabled} onClick={() => setAsking(true)}>Enter Prestige {next}</button>;
   return (
-    <div className="cod-offer cod-prestige" role="group" aria-label={`Enter Prestige ${next}`}>
+    <div className="halo-card cod-prestige" role="group" aria-label={`Enter Prestige ${next}`}>
       <h2>Do it all again?</h2>
       <p>You go back to level 1 with the Prestige {next} icon beside your name. You cannot undo this yourself.</p>
       <dl>

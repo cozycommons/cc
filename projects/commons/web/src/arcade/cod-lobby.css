@@ -406,8 +406,8 @@
 .cod-dot { display: inline-block; margin-right: 8px; }
 .cod-foot { margin: 18px 0 0; font-size: 13px; color: var(--cod-soft); }
 
-.cod-lobby-page .cod-prestige { max-width: 620px; margin: 0 0 18px; padding: 18px; background: var(--cod-panel); }
-.cod-lobby-page .cod-prestige h2 { margin: 0; }
+.cod-lobby-page .cod-prestige { max-width: 620px; margin: 0 0 18px; border-color: var(--cod-accent); }
+.cod-lobby-page .cod-prestige-open { margin: 0 0 14px; }
 .cod-prestige dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
 .cod-prestige dt { color: var(--cod-accent); font-weight: 700; }
 .cod-prestige dd { margin: 0; }
