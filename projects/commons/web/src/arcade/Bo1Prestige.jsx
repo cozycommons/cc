@@ -24,9 +24,9 @@ export default function Bo1Prestige({ bytes, disabled, onEnter }) {
       <p>You go back to level 1 with the Prestige {next} icon beside your name. You cannot undo this yourself.</p>
       <dl>
         <dt>Starts over</dt>
-        <dd>Level and XP, CoD Points, all your classes, killstreaks, Pro perks, and the challenges and attachments on your weapons</dd>
+        <dd>Level and XP, CoD Points, your classes and killstreaks, weapon challenges, and everything you bought: weapons, attachments, perks, camos and face paint</dd>
         <dt>Stays</dt>
-        <dd>Kills, deaths, wins and losses</dd>
+        <dd>Kills, deaths, wins, losses and score</dd>
       </dl>
       <p>A copy of your rank is kept first. If that fails, nothing is reset.</p>
       <div className="halo-lobby-actions">
