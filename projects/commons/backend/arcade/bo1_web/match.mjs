@@ -320,7 +320,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return done();
   };
   const notice = () => readDvar(game, 'com_errorMessage') || '';
-  // The game stays on an error notice until its text is gone, then returns to the menus by itself.
+  // The game stays on an error notice until its text is gone, then returns to the menus by itself. A map that starts loading
+  // on top of a notice stops the game, and the host can start the next one at any moment, so the notice goes at once.
   // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
   const settledInMenus = async (started) => {
     let settled = 0;
@@ -328,9 +329,11 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     return until(() => {
       const text = notice();
       if (text) {
-        if (!noticed) say(`${text}. Going back to the menus`);
+        if (!noticed) {
+          say(`${text}. Going back to the menus`);
+          run('set com_errorMessage ""');
+        }
         noticed = (noticed + 1) % NOTICE_CHECKS;
-        if (!noticed) run('set com_errorMessage ""');
       }
       settled = !text && inMenus() ? settled + 1 : 0;
       return settled > MENU_SETTLE_CHECKS || (started && inGame());
@@ -388,9 +391,10 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
         const count = game._rex_bo1_party_count();
         if (count !== shown && count < match.players) say(`waiting for friends: ${friends(count)}`);
         shown = count;
-        return count >= match.players || (count > 0 && score.pressed());
+        return count >= match.players || (count > 0 && score.pressed()) || notice();
       }, kept ? SEARCH_CHECKS : patience);
       if (!running()) return;
+      if (notice()) continue;
       const count = game._rex_bo1_party_count();
       if (!count) {
         say('the room did not open, trying again');

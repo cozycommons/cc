@@ -193,6 +193,31 @@ describe('Black Ops match start', () => {
     ]);
   });
 
+  it('does not start the host\'s map on top of an error notice', async () => {
+    let text = '';
+    let time = 0;
+    const starts = [];
+    const game = fakeRoom([{ party: 1 }]);
+    Object.assign(game, {
+      _rex_bo1_party_count: () => 1,
+      _rex_bo1_late_join: () => 1,
+      _rex_bo1_dvar_query: () => (game.typed() === 'com_errorMessage' ? text.length : 0),
+      _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+    });
+    const starting = () => game.ran.filter((line) => line === 'xpartygo').length;
+    await runMatch(game, params('mode=zm&match=host&players=2'), {
+      sleep: async () => {
+        time += 1;
+        if (starting() > starts.length) starts.push({ time, text });
+        if (time === 30) text = 'Server Disconnected';
+        if (time > 30 && game.ran.includes('set com_errorMessage ""')) text = '';
+      },
+      running: () => time < 120,
+    });
+    expect(starts[0].text).toBe('');
+    expect(starts[0].time).toBeGreaterThan(30 + 60);
+  });
+
   function fakeScore(overrides = {}) {
     const seen = [];
     const note = (what) => (...args) => { seen.push([what, ...args]); };
