@@ -11,6 +11,7 @@ use monopoly_deal::bots::{
     Bot, GenomeBot, GreedyBot, IsMctsBot, MlpPolicyBot, RandomBot, StrategyGenome, TurnBeamBot,
 };
 use monopoly_deal::cards::{Color, Ruleset};
+use monopoly_deal::cfr_micro::{CfrReactionBot, CfrStudyReport};
 use monopoly_deal::rl_trainer::{
     load_genome_json, train_genome_league_es, train_linear_es, train_ppo_rust, EsConfig,
     LinearPolicyBot, PpoConfig,
@@ -36,6 +37,7 @@ fn main() {
         "train-ppo" => cmd_train_ppo(&args[2..]),
         "train-linear" => cmd_train_linear(&args[2..]),
         "train-genome" => cmd_train_genome(&args[2..]),
+        "cfr-study" => cmd_cfr_study(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
             eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");
@@ -43,12 +45,15 @@ fn main() {
             eprintln!("  tournament <classic|no_mercy> <2..5> <games> [bot flags...]  Multi-bot league");
             eprintln!("  matrix <classic|no_mercy> <2..5> <pairs> <threads> <out.json> [bot flags...]");
             eprintln!("  ablations <pairs> <threads> <out.json> [players=2]");
+            eprintln!("  cfr-study <out.json> [iterations=20000]                      Exact CFR+ micro-game Nash equilibria");
             eprintln!("  train-ppo <classic|no_mercy> <2..5> <iters> <eps> <hidden> <threads> <out_dir> [tag]");
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");
+            eprintln!("  --cfr-gm                  Include CfrReactionBot(GrandmasterBot)");
+            eprintln!("  --cfr-apex <sims>         Include CfrReactionBot(ApexBot(sims))");
             eprintln!("  --alphadeal <sims>        Include AlphaDealMctsBot(sims, 3)");
             eprintln!("  --alphadeal-mlp <sims>:<label>:<path>  AlphaDealMctsBot guided by MDN1 MLP");
             eprintln!("  --mlp <label>:<path>      Load MlpPolicyBot (.mdn1)");
@@ -107,6 +112,21 @@ fn parse_bots(ruleset: Ruleset, flags: &[String]) -> Vec<Arc<dyn Bot>> {
             "--gm" => {
                 bots.push(Arc::new(GrandmasterBot::new("grandmaster")));
                 i += 1;
+            }
+            "--cfr-gm" => {
+                bots.push(Arc::new(CfrReactionBot::new(
+                    "cfr_grandmaster",
+                    GrandmasterBot::new("grandmaster"),
+                )));
+                i += 1;
+            }
+            "--cfr-apex" if i + 1 < flags.len() => {
+                let sims: usize = flags[i + 1].parse().unwrap_or(48);
+                bots.push(Arc::new(CfrReactionBot::new(
+                    format!("cfr_apex_{sims}"),
+                    ApexBot::new(format!("apex_{sims}"), sims),
+                )));
+                i += 2;
             }
             "--alphadeal" if i + 1 < flags.len() => {
                 let sims: usize = flags[i + 1].parse().unwrap_or(64);
@@ -563,5 +583,88 @@ fn cmd_train_genome(args: &[String]) {
     );
     for (opp, wr) in &res.best_heldout {
         println!("  vs {:<20}: {:.1}%", opp, wr * 100.0);
+    }
+}
+
+fn cmd_cfr_study(args: &[String]) {
+    let out_path = PathBuf::from(
+        args.first()
+            .map(|s| s.as_str())
+            .unwrap_or("results/cfr_equilibria.json"),
+    );
+    let iterations: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20_000);
+
+    let start = Instant::now();
+    let report = CfrStudyReport::run(iterations);
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&out_path, report.to_json()).unwrap();
+
+    println!(
+        "\n=== CFR+ MICRO-GAME NASH EQUILIBRIUM STUDY ({} iters) in {:.2}s -> {} ===",
+        iterations,
+        start.elapsed().as_secs_f64(),
+        out_path.display()
+    );
+    println!("Max exploitability across all 8 subgame solves: {:.6}", report.max_exploitability());
+
+    println!("\n[Subgame 1: JSN Stack & Baiting Equilibrium]");
+    for (label, j) in [("Classic ", &report.jsn_classic), ("No Mercy", &report.jsn_no_mercy)] {
+        println!(
+            "  {label} | val={:+.3} | exp={:.6} | A_bait(aJSN=0/1/2)=[{:.1}%, {:.1}%, {:.1}%] | D_jsn_bait(dJSN=1/2)=[{:.1}%, {:.1}%] | D_jsn_bomb(1/2)=[{:.1}%, {:.1}%] | A_counter(1/2)=[{:.1}%, {:.1}%]",
+            j.solution.game_value_p0,
+            j.solution.exploitability,
+            j.p_attacker_bait_first[0] * 100.0,
+            j.p_attacker_bait_first[1] * 100.0,
+            j.p_attacker_bait_first[2] * 100.0,
+            j.p_defender_jsn_bait[0] * 100.0,
+            j.p_defender_jsn_bait[1] * 100.0,
+            j.p_defender_jsn_bomb_immediate[0] * 100.0,
+            j.p_defender_jsn_bomb_immediate[1] * 100.0,
+            j.p_attacker_counter_bomb_immediate[0] * 100.0,
+            j.p_attacker_counter_bomb_immediate[1] * 100.0,
+        );
+    }
+
+    println!("\n[Subgame 2: No Mercy Tough Luck Category Nash]");
+    for tl in [
+        &report.tough_luck_early,
+        &report.tough_luck_mid,
+        &report.tough_luck_late,
+    ] {
+        println!(
+            "  {:<5} | val={:+.3} | exp={:.6} | Call(Act/Prop/Mon)=[{:.1}%, {:.1}%, {:.1}%] | DefShape(KeepAct/KeepProp/Div/KeepMon)=[{:.1}%, {:.1}%, {:.1}%, {:.1}%] | E[stolen]={:.2}",
+            tl.phase.name(),
+            tl.solution.game_value_p0,
+            tl.solution.exploitability,
+            tl.attacker_call_probs[0] * 100.0,
+            tl.attacker_call_probs[1] * 100.0,
+            tl.attacker_call_probs[2] * 100.0,
+            tl.defender_shaping_avg[0] * 100.0,
+            tl.defender_shaping_avg[1] * 100.0,
+            tl.defender_shaping_avg[2] * 100.0,
+            tl.defender_shaping_avg[3] * 100.0,
+            tl.expected_cards_stolen,
+        );
+    }
+
+    println!("\n[Subgame 3: No Mercy Debt-Chip Poison-Gift & Leverage]");
+    for d in [&report.debt_1_chip, &report.debt_2_chips, &report.debt_3_chips] {
+        println!(
+            "  {} chip(s) | EV_cost={:.2} (tempo={:.1} + gift={:.2}) | exp={:.6} | C_press(Low/High)=[{:.1}%, {:.1}%] | D_jsn(Rich/Border)=[{:.1}%, {:.1}%] | BorderGift(Shield/Prop/Act)=[{:.1}%, {:.1}%, {:.1}%]",
+            d.chips,
+            d.ev_cost_debtor,
+            d.tempo_loss_component,
+            d.gift_swing_component,
+            d.solution.exploitability,
+            d.p_creditor_press_low_synergy * 100.0,
+            d.p_creditor_press_high_synergy * 100.0,
+            d.p_debtor_jsn_when_poison_rich * 100.0,
+            d.p_debtor_jsn_when_borderline * 100.0,
+            d.p_borderline_gift_mix[0] * 100.0,
+            d.p_borderline_gift_mix[1] * 100.0,
+            d.p_borderline_gift_mix[2] * 100.0,
+        );
     }
 }
