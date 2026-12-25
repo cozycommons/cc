@@ -272,7 +272,7 @@ export default function SaveBoxes({game, save, request, time}) {
                     type="search"
                     value={query}
                     autoComplete="off"
-                    placeholder="Search species or nickname, e.g. where is my Gengar"
+                    placeholder="Species or nickname"
                     onChange={event => setQuery(event.target.value)}
                   />
                 </Field>
@@ -424,7 +424,7 @@ export default function SaveBoxes({game, save, request, time}) {
                           data-hit={matchedBoxes.has(box.number) || undefined}
                           onClick={() => setBoxNumber(box.number)}
                         >
-                          <span>Box {box.number}</span>
+                          <span>{box.number}</span>
                           {count > 0 && <span className="save-boxes-tab-count">({count})</span>}
                         </button>
                       );

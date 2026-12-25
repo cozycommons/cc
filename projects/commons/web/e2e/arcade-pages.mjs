@@ -52,6 +52,7 @@ async function api(req, res) {
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
   const answer = url.pathname.startsWith('/arcade/') ? reply(req.method, url.pathname.slice(8), url.searchParams, body, `http://${req.headers.host}`) : null;
   if (!answer) unknown.add(`${req.method} ${url.pathname}`);
+  if (answer instanceof Uint8Array) return send(200, 'application/octet-stream', answer);
   return json(answer || {});
 }
 
