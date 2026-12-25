@@ -205,6 +205,14 @@ func (f *fakeDrive) serve(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Range", fmt.Sprintf("bytes=0-%d", len(s.buf)-1))
 		}
 		w.WriteHeader(http.StatusPermanentRedirect)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/drive/v3/files/"):
+		id := strings.TrimPrefix(r.URL.Path, "/drive/v3/files/")
+		if _, ok := f.files[id]; !ok {
+			http.Error(w, `{}`, http.StatusNotFound)
+			return
+		}
+		delete(f.files, id)
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.Error(w, "unhandled "+r.Method+" "+r.URL.String(), 500)
 	}

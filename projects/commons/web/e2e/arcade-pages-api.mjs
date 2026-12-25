@@ -13,6 +13,7 @@ export const GAMES = [
 ];
 const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
+  bundle('handheld', 'Game Boy & DS', {group: 'Handheld Games'}), bundle('pokemon-gen1', 'Creature Quest', {group: 'Handheld Games'}),
   bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
 ];
 const COVERS = Object.fromEntries(['bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
@@ -133,11 +134,13 @@ const PLAYERS_ROSTER = {
     {name: 'Bo', real_name: 'Bo Example', username: 'bo', avatar: '2.gif', character_url: null, is_me: false, banner: 'covenant-cyan', games_played: 2, total_matches: 9, highlight: 'Level 1 · Halo', last_active_at: day(2)},
   ],
 };
+const OPENBF_STORY = ['bf2_geo1', 'bf2_myg1'].map(map => ({id: `m-${map}`, game: 'openbf', mode: 'campaign', map, started_at: day(1), ended_at: day(1), result: 'won', score: 40, kills: 12, deaths: 3, extras: {}, title: 'openbf', name: 'Star Wars: Battlefront', map_label: map, mode_label: 'Campaign'}));
 const save = (id, extra) => ({id, bytes: 131072, save_count: id, info: {trainer: 'Ann', play_seconds: 3600 * id}, source: 'device', held: false, current: false, created_at: day(4 - id), ...extra});
 const DEVICE = {id: '20000000-0000-4000-8000-000000000001', label: 'Phone', created_at: day(3), last_used_at: day(1)};
 const VAULT = {fridge: true, devices: [DEVICE], games: [
   {id: 7, name: 'Homebrew Quest', platform: 'Game Boy Advance', available: true, uploaded: true, saved_at: day(2), play_ms: 7_500_000, held: 1},
   {id: 8, name: 'Pocket Garden', platform: 'Game Boy Color', available: true, uploaded: false, saved_at: null, play_ms: 0, held: 0},
+  {id: 9, name: 'Touch Puzzles', platform: 'Nintendo DS', available: true, uploaded: false, saved_at: day(1), play_ms: 0, held: 0},
 ]};
 const KEYS = {left: 'ArrowLeft', right: 'ArrowRight', soft: 'ArrowDown', hard: 'Space', cw: 'KeyX', ccw: 'KeyZ', hold: 'KeyC', pause: 'Escape'};
 
@@ -148,12 +151,13 @@ const REPLIES = {
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
   'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
-  'GET player': PLAYER, 'GET players': PLAYERS_ROSTER, 'GET matches': {recent: [], best_by_map: []},
+  'GET player': PLAYER, 'GET players': PLAYERS_ROSTER,
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
   'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
+  'GET vault/games/9/saves': {saves: [save(1, {source: 'play', current: true, save_count: null, info: {}, bytes: 524288})], more: false},
   'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
 };
 
@@ -163,6 +167,7 @@ export function reply(method, path, query, body, origin) {
   const [game, area, code] = path.split('/');
   if (method === 'GET' && area === 'meta' && META[game]) return META[game];
   if (ROOMS[game] && area === 'rooms') return method === 'GET' && !code ? {rooms: [ROOMS[game]]} : ROOMS[game];
+  if (path === 'matches') return {recent: [], best_by_map: query.get('game') === 'openbf' ? OPENBF_STORY : []};
   if (path === 'controls') return {game: query.get('game'), actions: Object.keys(KEYS).map(id => ({id, label: id})), binding: {keys: KEYS, pad: {}}};
   if (path === 'leaderboards') return {scope: query.get('scope'), size: 1, boards: {}};
   if (path === 'profile/name') return {nickname: body.nickname, name: body.nickname || 'Ann Example'};

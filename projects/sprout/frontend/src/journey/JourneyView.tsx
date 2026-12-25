@@ -1,0 +1,318 @@
+import { useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
+import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { X } from "lucide-react";
+import type { FridgeLibraryItem } from "../api";
+import { Avatar, companionOf } from "../Avatar";
+import { Critter } from "../critters/Critter";
+import { graphApi } from "../clients/graph";
+import { usePublished } from "../graph/feed";
+import { coursesOf } from "../graph/model";
+import type { LibrarySection } from "../navigation";
+import type { ShadowRequest, ShellProps } from "../shell";
+import { BitePlayer } from "../table/BitePlayer";
+import { receipt } from "../table/bites";
+import { openPool } from "../table/openBites";
+import { SeatForm } from "../table/SeatForm";
+import { useTable, type Playing } from "../table/useTable";
+import "../table/table.css";
+import { Surface } from "../theme/Surface";
+import { bestClip } from "../watch/feed";
+import { FamilyStrip } from "./FamilyStrip";
+import "./journey.css";
+import { ClipRail, CourseRail, ShowRail } from "./Rails";
+import { Road, stateNames, StopStone } from "./Road";
+import { StopDetails, type StopActions } from "./StopDetails";
+import { chapters, journeyOf, markKey, type StopProgress } from "./stops";
+import { Today } from "./Today";
+import { useCourses } from "./useCourses";
+import { useProgress } from "./useProgress";
+
+export interface JourneyViewProps extends ShellProps {
+  feedLibrary: FridgeLibraryItem | null;
+  courseItems: FridgeLibraryItem[];
+  screening: FridgeLibraryItem | null;
+  completedLessons: readonly string[];
+  onOpenCourse: (courseId: string) => void;
+  onOpenLibrary: (section: LibrarySection) => void;
+  onOpenShow: (id: string) => void;
+  onOpenWatch: () => void;
+  joinToken: string | null;
+  onJoinHandled: () => void;
+  onOpenOnboarding: () => void;
+  onOpenGraph: (nodeId: string | null) => void;
+}
+
+const views = ["simple", "detailed"] as const;
+type RoadView = (typeof views)[number];
+const viewNames: Record<RoadView, string> = { simple: "Simple", detailed: "Detailed" };
+const viewKey = (userId: string | null) => `sprout:${userId}:journey-view`;
+
+export function JourneyView({
+  lane,
+  userId,
+  prefs,
+  onPrefsChange,
+  onOpenClip,
+  onOpenCourseLesson,
+  onShadow,
+  feedLibrary,
+  courseItems,
+  screening,
+  completedLessons,
+  onOpenCourse,
+  onOpenLibrary,
+  onOpenShow,
+  onOpenWatch,
+  joinToken,
+  onJoinHandled,
+  onOpenOnboarding,
+  onOpenGraph,
+}: JourneyViewProps) {
+  const { published, ready } = usePublished(feedLibrary?.library_id ?? null);
+  const { graph, feed } = published;
+  const courses = useCourses(courseItems, userId, completedLessons);
+  const progress = useProgress(graph);
+  const { masteryOf } = progress;
+  const journey = journeyOf(lane, prefs.journey_marks, masteryOf);
+  const active = journey.find((entry) => entry.state === "active") ?? null;
+  const travelled = journey.filter(({ state }) => state === "done" || state === "known").length;
+  const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
+  const table = useTable({
+    lane,
+    userId,
+    prefs,
+    companion,
+    bites: published.bites,
+    ready: ready && progress.settled,
+    prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
+      id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
+    ),
+  });
+  const [playing, setPlaying] = useState<Playing | null>(null);
+  const [opened, setOpened] = useState<string | null>(null);
+  const [view, setView] = useState<RoadView>(() =>
+    window.localStorage.getItem(viewKey(userId)) === "detailed" ? "detailed" : "simple",
+  );
+
+  const mine = userId ?? "me";
+  const day = table.current;
+  const finished = day !== null && day.completions.filter((entry) => entry.userId === mine).length >= 3;
+  const shown = journey.find((entry) => entry.stop.id === opened) ?? null;
+  if (playing && day && playing.tableId !== day.id) setPlaying(null);
+
+  function play(slot: number) {
+    table.clearProblem();
+    setPlaying(table.open(slot));
+  }
+
+  async function credit(nodes: readonly string[]) {
+    await Promise.allSettled(nodes.map((id) => graphApi.event(id, "recognized")));
+    await progress.refresh();
+  }
+
+  function finish({ slot, day: on, bite }: Playing, score: number | null) {
+    void table.finish(slot, on, score);
+    void credit([
+      ...bite.patternTags.map((id) => `pattern:${id}`),
+      ...(bite.kind === "tone_pair" ? [`tone_pair:${bite.id}`] : []),
+    ]);
+  }
+
+  function mark({ stop }: StopProgress, value: "known" | "skipped" | null) {
+    const { [markKey(stop, lane)]: _, ...rest } = prefs.journey_marks;
+    void onPrefsChange({ journey_marks: value ? { ...rest, [markKey(stop, lane)]: value } : rest });
+    if (value === "known") void credit(stop[lane].nodes);
+    if (value) setOpened(null);
+  }
+
+  const say = (request: ShadowRequest) => onShadow({ ...request, onProgress: () => void progress.refresh() });
+  const actions: StopActions = {
+    lane,
+    prefs,
+    masteryOf,
+    clipFor: (nodes) =>
+      feed &&
+      bestClip(
+        { feed, lane, kidsOnly },
+        nodes.flatMap((id) => (id.startsWith("pattern:") ? [id.slice("pattern:".length)] : [])),
+      ),
+    courseFor: (nodes) => coursesOf(graph, nodes)[0] ?? null,
+    onWatch: onOpenClip,
+    onSay: (request) => {
+      setOpened(null);
+      say(request);
+    },
+    onGraph: onOpenGraph,
+    onCourse: onOpenCourseLesson,
+    onMark: mark,
+  };
+
+  if (joinToken) {
+    return (
+      <div className="jn-join">
+        <span className="jn-join-buddy"><Critter id={companion} mood="wave" /></span>
+        <h1>Join the family</h1>
+        <p>Someone saved you a seat. Three short bites a day, together.</p>
+        {table.problem && <p className="tb-problem" role="alert">{table.problem}</p>}
+        <SeatForm
+          action="Take my seat"
+          askTableName={false}
+          initialName={table.seatName}
+          initialAvatar={companion}
+          onSubmit={async (choice) => {
+            if (await table.join(joinToken, choice)) onJoinHandled();
+          }}
+        />
+        <Button className="jn-text" onClick={onJoinHandled}>Not now</Button>
+      </div>
+    );
+  }
+
+  const alert = table.problem && <p className="tb-problem" role="alert">{table.problem}</p>;
+
+  if (playing && day) {
+    return (
+      <div className="tb">
+        {alert}
+        {playing.substituted && (
+          <p className="tb-note">Your family picked a clip you cannot open yet, so here is another bite for now.</p>
+        )}
+        <BitePlayer
+          key={`${playing.slot} ${playing.bite.id}`}
+          bite={playing.bite}
+          pool={openPool}
+          feedLibrary={feedLibrary}
+          receiptText={receipt(day, mine)}
+          graph={graph}
+          companion={companion}
+          prefs={prefs}
+          onShadow={onShadow}
+          onOpenCourseLesson={onOpenCourseLesson}
+          onProgress={() => void progress.refresh()}
+          onFinish={(score) => finish(playing, score)}
+          onUnavailable={() => setPlaying(table.open(playing.slot, true))}
+          onClose={() => setPlaying(null)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="jn">
+      <h1 className="jn-hidden">Home</h1>
+        {alert}
+        <Today
+          lane={lane}
+          day={day}
+          mine={mine}
+          stop={active}
+          companion={companion}
+          peek={table.open}
+          onPlay={play}
+          onOpenStop={setOpened}
+          onOpenGraph={() => onOpenGraph(null)}
+        />
+      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
+      <CourseRail lane={lane} userId={userId} courses={courses} onOpenLesson={onOpenCourseLesson} onOpenCourse={onOpenCourse} />
+      {feed && feedLibrary && (
+        <ClipRail
+          lane={lane}
+          libraryId={feedLibrary.library_id}
+          feed={feed}
+          kidsOnly={kidsOnly}
+          onOpenClip={onOpenClip}
+          onOpenWatch={onOpenWatch}
+        />
+      )}
+      {screening && !kidsOnly && (
+        <ShowRail library={screening} onOpenShow={onOpenShow} onOpenShows={() => onOpenLibrary("movies")} />
+      )}
+
+      <section className="jn-main" aria-labelledby="jn-road">
+        <header className="jn-road-head">
+          <div>
+            <h2 id="jn-road">{lane === "cantonese" ? "Your Cantonese road" : "Your Mandarin road"}</h2>
+            <p>
+              <progress max={journey.length} value={travelled} aria-label="Stops done" />
+              {travelled} of {journey.length} stops
+            </p>
+          </div>
+          <SegmentedControl
+            className="sf-seg"
+            aria-label="Road view"
+            value={view}
+            onValueChange={(value) => {
+              const next = views.find((key) => key === value);
+              if (!next) return;
+              setView(next);
+              window.localStorage.setItem(viewKey(userId), next);
+            }}
+          >
+            {views.map((key) => (
+              <SegmentedControlItem key={key} value={key}>{viewNames[key]}</SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </header>
+        {progress.failed && (
+          <p className="tb-problem" role="alert">
+            Your progress could not be loaded.{" "}
+            <Button className="jn-text" onClick={() => void progress.refresh()}>Retry</Button>
+          </p>
+        )}
+
+        {view === "simple" ? (
+          <Road lane={lane} journey={journey} companion={companion} cheering={finished} onOpen={setOpened} />
+        ) : (
+          chapters.map((chapter, c) => (
+            <section key={chapter.title} className="jn-chapter" aria-labelledby={`jn-detail-${c}`}>
+              <header>
+                <h3 id={`jn-detail-${c}`}><small>Chapter {c + 1}</small> {chapter.title}</h3>
+                <p lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{chapter[lane]}</p>
+              </header>
+              {journey.filter(({ stop }) => chapter.stops.includes(stop)).map((entry) => (
+                <article key={entry.stop.id} className="jn-card" data-state={entry.state} aria-labelledby={`jn-${entry.stop.id}`}>
+                  <header>
+                    <StopStone progress={entry} lane={lane} />
+                    <div>
+                      <h4 id={`jn-${entry.stop.id}`}>{entry.number}. {entry.stop.title}</h4>
+                      <p>{entry.stop.blurb}</p>
+                      <p className="jn-meta">
+                        ~{entry.stop.minutes} min{entry.state !== "upcoming" && ` · ${stateNames[entry.state]}`}
+                      </p>
+                    </div>
+                    {entry.state === "active" && <Avatar id={companion} size={40} mood={finished ? "cheer" : "idle"} />}
+                  </header>
+                  <StopDetails progress={entry} {...actions} />
+                </article>
+              ))}
+            </section>
+          ))
+        )}
+      </section>
+
+      <Dialog open={shown !== null} onOpenChange={(open) => { if (!open) setOpened(null); }}>
+        <DialogBackdrop className="sf-scrim" />
+        <DialogContent className="sf-sheet">
+          <Surface name="paper" className="sf-sheet-body jn-sheet">
+            {shown && (
+              <>
+                <div className="sf-sheet-head">
+                  <DialogTitle>{shown.number}. {shown.stop.title}</DialogTitle>
+                  <DialogClose className="sf-icon-btn" aria-label="Close stop">
+                    <X size={20} aria-hidden="true" />
+                  </DialogClose>
+                </div>
+                <DialogDescription className="jn-sheet-lead">
+                  {shown.stop.blurb} ~{shown.stop.minutes} min
+                </DialogDescription>
+                <StopDetails progress={shown} {...actions} />
+              </>
+            )}
+          </Surface>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

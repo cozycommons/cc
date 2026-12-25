@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
 import "./sprout.css";
+import "./theme/surfaces.css";
 
 const unregister = registerSproutTools();
 const hot = (import.meta as ImportMeta & { hot?: { dispose: (cb: () => void) => void } }).hot;

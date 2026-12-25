@@ -237,6 +237,8 @@ def test_a_save_reports_the_level_it_earned(arcade):
     assert reply["rank"] == {"xp": 650, "level": 2, "fraction": 0.15, "left": 850, "gained": 650, "level_before": 1}
     assert reply["match"]["extras"] == {"round": 14}
     assert (reply["match"]["title"], reply["match"]["map_label"]) == ("bo1-zm", "Kino der Toten")
+    mission = put(arcade.api, result(mode="campaign", map="bf2_spa2", game="openbf"), token(game="openbf")).json()["match"]
+    assert (mission["map_label"], mission["mode_label"]) == ("Space Coruscant", "Campaign")
     # Black Ops Multiplayer and Modern Warfare 3 keep their own rank in their own save.
     assert put(arcade.api, result(), token()).json()["rank"] is None
 

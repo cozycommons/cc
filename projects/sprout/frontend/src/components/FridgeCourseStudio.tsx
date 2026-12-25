@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { ExternalLink, FileText, Snowflake, X } from "lucide-react";
-import { fridgeApi, type FridgeLibraryItem, type FridgeMember } from "../api";
+import { ExternalLink, FileText, X } from "lucide-react";
+import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type Lane } from "../api";
+import { courseModels, currentCourse, loadDoneSet, loadSelectedCourse, loadTouched, writeStored } from "../courseProgress";
 import { getFridgeTicket, loadFridgeCatalog, peekFridgeTicket } from "../fridgeData";
 import { prefetchUpcomingLessons } from "../prefetch";
 import { findCatalogLibrary, type CatalogPdf, type CatalogVideo, type SproutFridgeCatalog } from "../roadmapModel";
 import {
-  asCourse,
-  courseModel,
-  homeStart,
   lessonPage,
   roadmapPage,
   type CourseModel,
@@ -16,8 +14,9 @@ import {
   type Stop,
 } from "../original/courses";
 import { CourseLibrary, CourseRoadmap, CourseStop } from "../original/course-pages";
-import { DailyHome } from "../original/daily-home";
 import { Icon } from "../original/primitives";
+import { Critter } from "../critters/Critter";
+import type { CourseTarget } from "../shell";
 import { FridgeVideo } from "./FridgeVideo";
 import "../original/courses.css";
 import "../original/cozy.css";
@@ -25,9 +24,9 @@ import "../original/cozy.css";
 const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 3500;
 const MAX_POLLS = 36;
+const SLOW_FILE = "This is taking too long. Check that the computer that keeps your Fridge is on, then try again.";
 
 export type StudioRoute =
-  | { page: "home" }
   | { page: "courses" }
   | { page: "roadmap"; course: string }
   | { page: "stop"; course: string; stop: number }
@@ -38,7 +37,6 @@ export type StudioRoute =
 export function parseStudioRoute(href: string): StudioRoute {
   const [path = ""] = href.replace(/^#/, "").split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
-  if (parts[0] === "courses") return { page: "courses" };
   if (parts[0] === "roadmap" && parts[1]) {
     const stop = Number(parts[2]);
     return parts[2] !== undefined && Number.isInteger(stop)
@@ -48,7 +46,7 @@ export function parseStudioRoute(href: string): StudioRoute {
   if (parts[0] === "lesson" && parts[1]) return { page: "lesson", lesson: parts[1] };
   if (parts[0] === "speak") return { page: "speak" };
   if (parts[0] === "review") return { page: "review" };
-  return { page: "home" };
+  return { page: "courses" };
 }
 
 function safeMemberUrl(baseUrl: string, memberPath: string): string | null {
@@ -58,94 +56,9 @@ function safeMemberUrl(baseUrl: string, memberPath: string): string | null {
   return baseUrl + parts.map((segment) => encodeURIComponent(segment)).join("/");
 }
 
-function stateLabel(member: FridgeMember | undefined): string {
-  if (!member) return "In Fridge";
-  if (member.state === "hot") return "Hot";
-  if (member.state === "queued") return "Queued";
-  if (member.state === "filling") {
-    if (member.size > 0 && member.bytes_ready && member.bytes_ready > 0) {
-      const pct = Math.min(99, Math.floor((member.bytes_ready / member.size) * 100));
-      return `Thawing (${pct}%)`;
-    }
-    return "Thawing";
-  }
-  return "Cold";
-}
-
-function storageKey(userId: string | null, name: string) {
-  return `sprout:${userId ?? "local"}:${name}`;
-}
-
-function readStored(userId: string | null, name: string): unknown {
-  try {
-    const raw = window.localStorage.getItem(storageKey(userId, name));
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeStored(userId: string | null, name: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(storageKey(userId, name), JSON.stringify(value));
-  } catch {
-    return;
-  }
-}
-
-function loadDoneSet(userId: string | null): Set<string> {
-  const parsed = readStored(userId, "fridge-done");
-  return Array.isArray(parsed)
-    ? new Set(parsed.filter((x): x is string => typeof x === "string"))
-    : new Set();
-}
-
-function loadTouched(userId: string | null): Map<string, string> {
-  const parsed = readStored(userId, "fridge-touched");
-  if (!parsed || typeof parsed !== "object") return new Map();
-  return new Map(
-    Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
-  );
-}
-
-function loadSelectedCourse(userId: string | null): string | null {
-  const parsed = readStored(userId, "course");
-  return typeof parsed === "string" ? parsed : null;
-}
-
-function primaryModel(models: CourseModel[]) {
-  return models.find((entry) => entry.course.title.endsWith("Kickstarter")) ?? models[0];
-}
-
-function courseModels(
-  catalog: SproutFridgeCatalog,
-  done: ReadonlySet<string>,
-  touchedAt: ReadonlyMap<string, string>,
-) {
-  return catalog.courses.map((course) => courseModel(asCourse(course), { done, touchedAt }));
-}
-
-function selectedModel(models: CourseModel[], courseId: string | null) {
-  return models.find((entry) => entry.course.id === courseId) ?? primaryModel(models);
-}
-
-export async function prefetchSavedProgress(
-  fridgeItems: FridgeLibraryItem[],
-  userId: string | null,
-  completedLessons: string[] | undefined,
-  signal: AbortSignal,
-): Promise<void> {
-  const catalogLib = findCatalogLibrary(fridgeItems);
-  if (!catalogLib) return;
-  const loaded = await loadFridgeCatalog(catalogLib.library_id, { signal }).catch(() => null);
-  if (!loaded || signal.aborted) return;
-  const done = completedLessons ? new Set(completedLessons) : loadDoneSet(userId);
-  const model = selectedModel(
-    courseModels(loaded.catalog, done, loadTouched(userId)),
-    loadSelectedCourse(userId),
-  );
-  if (!model) return;
-  await prefetchUpcomingLessons(model, new Map(fridgeItems.map((item) => [item.label, item])), signal);
+function readyShare(member: FridgeMember | undefined): string {
+  if (member?.state !== "filling" || !member.bytes_ready || member.size <= 0) return "";
+  return ` ${Math.min(99, Math.floor((member.bytes_ready / member.size) * 100))}% ready.`;
 }
 
 function NotFound() {
@@ -170,7 +83,8 @@ interface FridgeCourseStudioProps {
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
   onJumpSpeak?: () => void;
   onJumpReview?: () => void;
-  initialMode?: "courses" | "roadmap";
+  lane: Lane;
+  target?: CourseTarget | null;
 }
 
 export function FridgeCourseStudio({
@@ -180,7 +94,8 @@ export function FridgeCourseStudio({
   onToggleLessonDone,
   onJumpSpeak,
   onJumpReview,
-  initialMode = "courses",
+  lane,
+  target = null,
 }: FridgeCourseStudioProps) {
   const catalogLib = useMemo(() => findCatalogLibrary(fridgeItems), [fridgeItems]);
   const libsByLabel = useMemo(
@@ -190,7 +105,6 @@ export function FridgeCourseStudio({
 
   const [catalog, setCatalog] = useState<SproutFridgeCatalog | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<"idle" | "loading" | "thawing" | "ready" | "error">("idle");
-  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogRetryTick, setCatalogRetryTick] = useState(0);
   const catalogLibId = catalogLib?.library_id ?? null;
   const [doneIds, setDoneIds] = useState<Set<string>>(() =>
@@ -200,10 +114,12 @@ export function FridgeCourseStudio({
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(() =>
     loadSelectedCourse(userId),
   );
-  const [route, setRoute] = useState<StudioRoute>(() =>
-    initialMode === "roadmap" ? { page: "home" } : { page: "courses" },
-  );
+  const [route, setRoute] = useState<StudioRoute>({ page: "courses" });
   const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (target?.lessonId) setRoute({ page: "lesson", lesson: target.lessonId });
+    else if (target?.courseId) setRoute({ page: "roadmap", course: target.courseId });
+  }, [target]);
 
   const [playerPhase, setPlayerPhase] = useState<"idle" | "opening" | "thawing" | "playing" | "failed">("idle");
   const [playerSrc, setPlayerSrc] = useState<string>("");
@@ -242,7 +158,6 @@ export function FridgeCourseStudio({
     let cancelled = false;
     (async () => {
       setCatalogStatus("loading");
-      setCatalogError(null);
       try {
         const { catalog: parsed } = await loadFridgeCatalog(catalogLibId, {
           forceRefresh: catalogRetryTick > 0,
@@ -254,11 +169,8 @@ export function FridgeCourseStudio({
         if (cancelled) return;
         setCatalog(parsed);
         setCatalogStatus("ready");
-      } catch (err) {
-        if (!cancelled) {
-          setCatalogStatus("error");
-          setCatalogError(err instanceof Error ? err.message : "Could not load Sprout catalog");
-        }
+      } catch {
+        if (!cancelled) setCatalogStatus("error");
       }
     })();
     return () => {
@@ -273,8 +185,8 @@ export function FridgeCourseStudio({
   );
 
   const selected = useMemo(
-    () => selectedModel(models, selectedCourseId),
-    [models, selectedCourseId],
+    () => currentCourse(models, lane, selectedCourseId) ?? models[0],
+    [models, lane, selectedCourseId],
   );
 
   const lessonPlace = useMemo(() => {
@@ -439,16 +351,14 @@ export function FridgeCourseStudio({
     }
     if (!video.fridgePath) {
       setPlayerPhase("failed");
-      setPlayerError("This lesson does not have a frozen video in Fridge yet.");
+      setPlayerError("This lesson has no video yet.");
       return;
     }
     const label = video.fridgeLabel ?? activeModel.course.fridgeLabel;
     const courseLib = libsByLabel.get(label);
     if (!courseLib) {
       setPlayerPhase("failed");
-      setPlayerError(
-        `Video pack "${label}" is still freezing into Fridge. Check back in a moment.`,
-      );
+      setPlayerError("This video is still being added. Check back in a little while.");
       return;
     }
 
@@ -514,7 +424,7 @@ export function FridgeCourseStudio({
       pollsRef.current += 1;
       if (pollsRef.current > MAX_POLLS) {
         setPlayerPhase("failed");
-        setPlayerError("Thaw timed out. Make sure one of your machines running fridge serve is online.");
+        setPlayerError(SLOW_FILE);
         return;
       }
       try {
@@ -542,7 +452,7 @@ export function FridgeCourseStudio({
     const pdfLib = libsByLabel.get(pdfLabel);
     if (!pdfLib) {
       setPdfPhase("failed");
-      setPdfError(`PDF pack "${pdfLabel}" is not published in Fridge yet.`);
+      setPdfError("This PDF is still being added. Check back in a little while.");
       return;
     }
 
@@ -589,7 +499,7 @@ export function FridgeCourseStudio({
       pdfPollsRef.current += 1;
       if (pdfPollsRef.current > MAX_POLLS) {
         setPdfPhase("failed");
-        setPdfError("PDF thaw timed out. Make sure one of your machines running fridge serve is online.");
+        setPdfError(SLOW_FILE);
         return;
       }
       try {
@@ -612,122 +522,71 @@ export function FridgeCourseStudio({
 
   if (catalogStatus === "loading" || catalogStatus === "thawing" || catalogStatus === "idle") {
     return (
-      <section className="sp-card sp-stack" aria-label="Loading Sprout courses">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">COURSES · COZY FRIDGE</p>
-            <h2>Loading your course library…</h2>
-          </div>
-          <span className="sp-pill sp-pill--ok">
-            <Snowflake size={13} aria-hidden="true" />
-            {catalogStatus === "thawing" ? "Thawing catalog" : "Connecting"}
-          </span>
-        </div>
-        <p className="sp-muted" role="status" style={{ margin: 0 }}>
-          {catalogStatus === "thawing"
-            ? "Thawing your encrypted Sprout catalog and thumbnails from Google Drive into the VPS hot cache…"
-            : "Fetching your Sprout courses and roadmaps from Cozy Fridge…"}
-        </p>
-      </section>
+      <div className="sf-waiting" role="status">
+        <span><Critter id="red-panda" /></span>
+        <p>{catalogStatus === "thawing" ? "Getting your courses out of the Fridge. This can take a minute." : "Opening your courses"}</p>
+      </div>
     );
   }
 
   if (catalogStatus === "error" || !catalog || !selected) {
     return (
-      <section className="sp-card sp-stack">
-        <div className="sp-row sp-row--between">
-          <div>
-            <p className="sp-eyebrow">COURSES · COZY FRIDGE</p>
-            <h2 style={{ margin: 0 }}>Could not load Sprout catalog</h2>
-          </div>
-          <Button
-            className="sp-btn--primary sp-btn--sm"
-            onClick={() => setCatalogRetryTick((n) => n + 1)}
-          >
-            Retry
-          </Button>
-        </div>
-        <div className="sp-alert" role="alert">
-          {catalogError || "Catalog unavailable"}
-        </div>
-        <p className="sp-muted" style={{ margin: 0 }}>
-          If your course archive was cold in Google Drive, make sure a machine running <code>fridge serve</code> is online and click Retry.
-        </p>
+      <section className="sf-shelf-empty">
+        <span><Critter id="red-panda" mood="check" /></span>
+        <h2>Your courses did not open</h2>
+        <p role="alert">Check that the computer that keeps your Fridge is on, then try again.</p>
+        <Button className="sf-btn" onClick={() => setCatalogRetryTick((n) => n + 1)}>
+          Try again
+        </Button>
       </section>
     );
   }
 
-  if (route.page === "home") {
-    return (
-      <div
-        ref={rootRef}
-        className="sp-original sprout-desktop portal-shell page-desk"
-        onClickCapture={follow}
-        data-testid="sprout-original-home"
-      >
-        <div className="sp-main">
-          <section className="desk-view">
-            <div className="desk-view-inner">
-              <DailyHome data={{ selected, models, start: homeStart(selected) }} choose={chooseCourse} />
-            </div>
-          </section>
-        </div>
-      </div>
-    );
-  }
-
-  if (route.page === "lesson") {
+  if (route.page === "lesson" && lessonPlace) {
     return (
       <div ref={rootRef} className="sp-stack" onClickCapture={follow} data-testid="sprout-original-lesson">
-        {lessonPlace ? (
-          <LessonPage
-            model={lessonPlace.model}
-            stop={lessonPlace.stop}
-            lesson={lessonPlace.lesson}
-            done={doneIds.has(lessonPlace.lesson.id)}
-            onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
-            onNext={(next) => {
-              if (!doneIds.has(lessonPlace.lesson.id)) {
-                toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id);
-              }
-              go(lessonPage(next));
-            }}
-            player={{
-              phase: playerPhase,
-              src: playerSrc,
-              error: playerError,
-              member: playerMember,
-              attempt: playerAttempt,
-              video: activeVideo,
-              select: selectVideo,
-              onReady: () => setMemberChecks((n) => n + 1),
-              onError: () => setPlayerPhase("thawing"),
-            }}
-            pdf={{
-              active: activePdf,
-              phase: pdfPhase,
-              src: pdfSrc,
-              error: pdfError,
-              member: pdfMember,
-              attempt: pdfAttempt,
-              open: openLessonPdf,
-              close: closeLessonPdf,
-            }}
-          />
-        ) : (
-          <div className="sp-original sprout-desktop page-shell">
-            <div className="sp-main desk-view">
-              <div className="desk-view-inner">
-                <NotFound />
-              </div>
-            </div>
-          </div>
-        )}
+        <LessonPage
+          model={lessonPlace.model}
+          stop={lessonPlace.stop}
+          lesson={lessonPlace.lesson}
+          done={doneIds.has(lessonPlace.lesson.id)}
+          onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
+          onNext={(next) => {
+            if (!doneIds.has(lessonPlace.lesson.id)) {
+              toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id);
+            }
+            go(lessonPage(next));
+          }}
+          player={{
+            phase: playerPhase,
+            src:
+              playerSrc && target?.timestampSec && target.lessonId === activeLessonId && videoIndex === 0
+                ? `${playerSrc}#t=${target.timestampSec}`
+                : playerSrc,
+            error: playerError,
+            member: playerMember,
+            attempt: playerAttempt,
+            video: activeVideo,
+            select: selectVideo,
+            onReady: () => setMemberChecks((n) => n + 1),
+            onError: () => setPlayerPhase("thawing"),
+          }}
+          pdf={{
+            active: activePdf,
+            phase: pdfPhase,
+            src: pdfSrc,
+            error: pdfError,
+            member: pdfMember,
+            attempt: pdfAttempt,
+            open: openLessonPdf,
+            close: closeLessonPdf,
+          }}
+        />
       </div>
     );
   }
 
-  const page = route.page === "courses" ? "courses" : "roadmap";
+  const page = route.page === "courses" || route.page === "lesson" ? "courses" : "roadmap";
   const model =
     route.page === "roadmap" || route.page === "stop"
       ? models.find((entry) => entry.course.id === route.course)
@@ -743,8 +602,13 @@ export function FridgeCourseStudio({
     >
       <div className="sp-main desk-view" data-page-ready={page}>
         <div className={"desk-view-inner desk-page-" + page}>
-          {route.page === "courses" ? (
-            <CourseLibrary models={models} phone={false} />
+          {route.page === "lesson" && (
+            <p className="desk-notice" role="status">
+              That lesson isn’t in your saved courses. Here are the ones you have.
+            </p>
+          )}
+          {page === "courses" ? (
+            <CourseLibrary models={models} lane={lane} />
           ) : route.page === "roadmap" ? (
             model ? <CourseRoadmap model={model} /> : <NotFound />
           ) : route.page === "stop" ? (
@@ -810,7 +674,7 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
         <Icon name="back" />
         {stop.title}
       </a>
-      <div className="sp-fridge-stage" aria-label="Sprout Fridge video player" data-testid="sprout-lesson-view">
+      <div className="sp-fridge-stage" aria-label="Lesson player" data-testid="sprout-lesson-view">
         <div className="sp-row sp-row--between">
           <div>
             <strong>{lesson.title}</strong>
@@ -819,11 +683,6 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
             </div>
           </div>
           <div className="sp-row">
-            {player.video && (
-              <span className={player.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-                {stateLabel(player.member)}
-              </span>
-            )}
             <Button className="sp-btn--sm" onClick={onToggleDone}>
               <Icon name="check" />
               {done ? "Completed" : "Mark done"}
@@ -866,12 +725,12 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
 
         {player.phase === "opening" && player.video && (
           <p role="status" className="sp-muted" style={{ margin: 0 }}>
-            Requesting playback ticket from Fridge…
+            Opening the video
           </p>
         )}
         {player.phase === "thawing" && (
           <p role="status" className="sp-muted" style={{ margin: 0 }}>
-            Thawing from your Google Drive freezer into the VPS hot cache: {stateLabel(player.member)}. Checking every few seconds…
+            Getting this video out of the Fridge.{readyShare(player.member)} It starts by itself.
           </p>
         )}
         {player.phase === "failed" && player.error && (
@@ -925,9 +784,6 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
               <FileText size={16} aria-hidden="true" />
               <strong>{pdf.active.title}</strong>
               {pdf.active.pages ? <span className="sp-pill">{pdf.active.pages} pages</span> : null}
-              <span className={pdf.member?.state === "hot" ? "sp-pill sp-pill--ok" : "sp-pill"}>
-                {stateLabel(pdf.member)}
-              </span>
             </div>
             <div className="sp-row">
               {pdf.phase === "ready" && pdf.src && (
@@ -944,12 +800,12 @@ function LessonPage({ model, stop, lesson, done, onToggleDone, onNext, player, p
           </div>
           {pdf.phase === "opening" && (
             <p role="status" className="sp-muted" style={{ margin: 0 }}>
-              Opening lesson PDF from Cozy Fridge…
+              Opening the PDF
             </p>
           )}
           {pdf.phase === "thawing" && (
             <p role="status" className="sp-muted" style={{ margin: 0 }}>
-              Thawing PDF from Google Drive into the VPS hot cache: {stateLabel(pdf.member)}. Checking every few seconds…
+              Getting this PDF out of the Fridge.{readyShare(pdf.member)} It opens by itself.
             </p>
           )}
           {pdf.phase === "failed" && pdf.error && (

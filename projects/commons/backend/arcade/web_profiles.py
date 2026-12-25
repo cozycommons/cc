@@ -6,6 +6,10 @@ a gzip-compressed JSON blob in the private `arcade-packages` Storage bucket at:
 
     web-profiles/{user_id}/{game_id}.json.gz
 
+The first save of a day (UTC) keeps the profile it replaces as an earlier copy, one per day played for 14 days:
+
+    web-profiles/{user_id}/{game_id}/earlier/{day % 14}.json.gz
+
 A short-lived, game-scoped HMAC token (`wp.<jwt>`) allows the credential-free player
 page (`/arcade/s/{code}/`) to sync that user's own profile without ever holding a
 Commons bearer token or cookies.
@@ -32,10 +36,13 @@ from .controls import GAME_ID
 from .package_store import BUCKET, _is_missing_blob_error
 
 PROFILE_PREFIX = "web-profiles"
+EARLIER_DAYS = 14
+DAY_SECONDS = 24 * 3600
 TOKEN_PREFIX = "wp."
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_PREFIX = "wl."
 LAUNCH_TICKET_TTL_SECONDS = 24 * 3600
+LAUNCH_RENEWABLE_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_RE = re.compile(r"^wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_COMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB compressed per user/game
@@ -69,7 +76,8 @@ def _launch_signing_key() -> bytes:
     return hashlib.sha256(b"cozy-arcade-web-launch-fallback:" + _FALLBACK_SECRET).digest()
 
 
-def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS) -> dict[str, Any]:
+def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS,
+                        started_at: int | None = None) -> dict[str, Any]:
     """Mint a stateless 24-hour player-origin launch ticket for a signed-in Commons member."""
     if not isinstance(game, str) or not GAME_ID.match(game):
         raise ValueError("Invalid game id")
@@ -77,7 +85,8 @@ def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: in
         raise ValueError("Invalid package digest")
     now = int(time.time())
     exp = now + max(60, int(ttl_seconds))
-    raw = json.dumps({"g": game, "d": digest, "u": str(user_id)[:64], "e": exp}, separators=(",", ":")).encode("utf-8")
+    claims = {"g": game, "d": digest, "u": str(user_id)[:64], "e": exp, **({} if started_at is None else {"s": started_at})}
+    raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
     payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = base64.urlsafe_b64encode(
         hmac.new(_launch_signing_key(), payload.encode("ascii"), hashlib.sha256).digest()[:16]
@@ -86,7 +95,7 @@ def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: in
 
 
 def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
-    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at}`` or None."""
+    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at, started_at}`` or None."""
     if not isinstance(ticket, str) or not LAUNCH_TICKET_RE.fullmatch(ticket):
         return None
     body = ticket.removeprefix(LAUNCH_TICKET_PREFIX)
@@ -107,14 +116,26 @@ def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
     digest = claims.get("d")
     user_id = claims.get("u")
     exp = claims.get("e")
+    started_at = claims.get("s")
     if (
         not isinstance(game, str) or not GAME_ID.match(game)
         or not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest)
         or not isinstance(user_id, str) or not user_id
         or not isinstance(exp, int) or exp < int(time.time())
+        or not isinstance(started_at, int | None)
     ):
         return None
-    return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp}
+    return {"game": game, "digest": digest, "user_id": user_id, "expires_at": exp,
+            "started_at": exp - LAUNCH_TICKET_TTL_SECONDS if started_at is None else started_at}
+
+
+def renew_launch_ticket(claims: dict[str, Any], until: int) -> dict[str, Any] | None:
+    """A fresh ticket for the same launch, until a week after the launch itself and never past ``until``."""
+    left = min(claims["started_at"] + LAUNCH_RENEWABLE_SECONDS, until) - int(time.time())
+    if left < 60:
+        return None
+    return issue_launch_ticket(claims["user_id"], claims["game"], claims["digest"],
+                               ttl_seconds=min(LAUNCH_TICKET_TTL_SECONDS, left), started_at=claims["started_at"])
 
 
 def _user_key_secret() -> bytes:
@@ -299,17 +320,44 @@ class WebProfileStore:
         return {**doc, "rev": stored_rev(doc), "user_key": user_key(user_id)}
 
     def _load(self, user_id: str, game: str) -> dict[str, Any] | None:
-        key = self._key(user_id, game)
+        return self._decode(self._download(self._key(user_id, game)))
+
+    def _download(self, key: str) -> bytes | None:
         with self.lock:
             if self.client is None:
-                raw = self._mem.get(key)
-            else:
-                try:
-                    raw = self.client.storage.from_(BUCKET).download(key)
-                except Exception as exc:
-                    if _is_missing_blob_error(exc):
-                        return None
-                    raise
+                return self._mem.get(key)
+            try:
+                return self.client.storage.from_(BUCKET).download(key)
+            except Exception as exc:
+                if _is_missing_blob_error(exc):
+                    return None
+                raise
+
+    def _upload(self, key: str, blob: bytes) -> None:
+        if self.client is None:
+            self._mem[key] = blob
+            return
+        self.client.storage.from_(BUCKET).upload(
+            key,
+            blob,
+            file_options={"content-type": "application/gzip", "upsert": "true"},
+        )
+
+    def _keep_earlier(self, key: str, raw: bytes, doc: dict[str, Any] | None, now: int) -> None:
+        if doc is None:
+            slot = "unreadable"
+        else:
+            saved_day = int(doc.get("updated_at") or 0) // DAY_SECONDS
+            if saved_day == now // DAY_SECONDS:
+                return
+            slot = str(saved_day % EARLIER_DAYS)
+        try:
+            self._upload(f"{key.removesuffix('.json.gz')}/earlier/{slot}.json.gz", raw)
+        except Exception:
+            logger.warning("Could not keep an earlier web profile", exc_info=True)
+
+    @staticmethod
+    def _decode(raw: bytes | None) -> dict[str, Any] | None:
         if not raw:
             return None
         try:
@@ -345,7 +393,8 @@ class WebProfileStore:
 
         key = self._key(user_id, game)
         with self.lock:
-            existing = self._load(user_id, game)
+            replaced = self._download(key)
+            existing = self._decode(replaced)
             current_rev = stored_rev(existing)
             if base_rev is not None and base_rev != current_rev:
                 raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
@@ -354,14 +403,9 @@ class WebProfileStore:
             compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
             if len(compressed) > MAX_COMPRESSED_BYTES:
                 raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
-            if self.client is None:
-                self._mem[key] = compressed
-            else:
-                self.client.storage.from_(BUCKET).upload(
-                    key,
-                    compressed,
-                    file_options={"content-type": "application/gzip", "upsert": "true"},
-                )
+            if replaced:
+                self._keep_earlier(key, replaced, existing, now)
+            self._upload(key, compressed)
         return {
             "ok": True,
             "game": game,

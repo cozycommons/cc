@@ -1,0 +1,24 @@
+import type { FridgeLibraryItem } from "./api";
+
+export const WATCH_FEED_LABEL = "sprout-watch-feed";
+export const SCREENING_LABEL = "sprout-movies-tv";
+export const DICT_LABEL = "sprout-dict";
+
+const dataLabels = new Set([
+  "sprout-packs", "sprout-corpus", "sprout-show-units", "course-layout", SCREENING_LABEL, WATCH_FEED_LABEL, DICT_LABEL,
+]);
+
+const publishedAt = (item: FridgeLibraryItem) => Date.parse(item.published_at) || 0;
+
+export function newestPerLabel(items: readonly FridgeLibraryItem[]): FridgeLibraryItem[] {
+  const newest = new Map<string, FridgeLibraryItem>();
+  for (const item of items) {
+    const current = newest.get(item.label);
+    if (!current || publishedAt(item) > publishedAt(current)) newest.set(item.label, item);
+  }
+  return items.filter((item) => newest.get(item.label) === item);
+}
+
+export function courseLibraries(items: readonly FridgeLibraryItem[]): FridgeLibraryItem[] {
+  return items.filter((item) => !dataLabels.has(item.label));
+}

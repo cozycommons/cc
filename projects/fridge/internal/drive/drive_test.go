@@ -345,3 +345,66 @@ func TestFilesInSameNamedFoldersAreAllFound(t *testing.T) {
 		t.Fatalf("stat %+v %v, files %d -> %d", st, err, before, len(f.files))
 	}
 }
+
+func TestDriveDeleteAndIdempotency(t *testing.T) {
+	f := newFakeDrive(t)
+	f.add("root", "coldstore", folderMime, nil)
+	ctx := context.Background()
+	d := New(Options{API: f.srv.URL, HTTP: f.srv.Client(), Root: "coldstore", Interval: time.Microsecond})
+	if _, err := d.Put(ctx, "_sealed/ab/test.cold", strings.NewReader("payload"), 7); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := d.DeleteVerified(ctx, "_sealed/ab/test.cold", 7, strings.ToUpper(sum([]byte("payload")))); !removed || err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := d.Stat(ctx, "_sealed/ab/test.cold"); !errors.Is(err, remote.ErrNotFound) {
+		t.Fatalf("stat after delete: %v", err)
+	}
+	if removed, err := d.DeleteVerified(ctx, "_sealed/ab/test.cold", 7, sum([]byte("payload"))); removed || err != nil {
+		t.Fatalf("idempotent delete: %v", err)
+	}
+}
+
+func TestDeleteVerifiedRefusesAmbiguousAndMismatchedFiles(t *testing.T) {
+	f, d := testDrive(t)
+	ctx := context.Background()
+	data := []byte("original")
+	folders, err := d.folder(ctx, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := f.add(folders[0], "sealed.cold", "application/octet-stream", data)
+	check := func(size int64, sha string, want error) {
+		t.Helper()
+		if removed, err := d.DeleteVerified(ctx, "sealed.cold", size, sha); removed || !errors.Is(err, want) {
+			t.Fatalf("delete = %v %v, want %v", removed, err, want)
+		}
+		if f.files[original.id] == nil {
+			t.Fatal("deleted original")
+		}
+	}
+	check(7, sum(data), ErrIntegrity)
+	check(8, sum([]byte("modified")), ErrIntegrity)
+	f.noSHA = true
+	check(8, sum(data), ErrIntegrity)
+	f.noSHA = false
+	other := f.add(folders[0], "sealed.cold", "application/octet-stream", data)
+	check(8, sum(data), ErrAmbiguous)
+	if f.files[other.id] == nil {
+		t.Fatal("deleted duplicate")
+	}
+}
+
+func TestRetryAfter(t *testing.T) {
+	now := time.Date(2027, 1, 1, 1, 0, 0, 0, time.UTC)
+	for raw, want := range map[string]time.Duration{
+		" 12 ": 12 * time.Second, now.Add(time.Minute).Format(http.TimeFormat): time.Minute,
+		"4294967295": 2 * time.Minute, strings.Repeat("9", 50): 2 * time.Minute,
+		" Fri, 31 Dec 9999 23:59:59 GMT ": 2 * time.Minute,
+		"-1":                              0, "bad": 0,
+	} {
+		if got := retryAfter(raw, now); got != want {
+			t.Fatalf("retry after %q = %v, want %v", raw, got, want)
+		}
+	}
+}

@@ -197,3 +197,20 @@ def test_age_band_reaches_the_shelf_and_rejects_unknown_values(tmp_path):
         game["age_band"] = bad
         with pytest.raises(ValueError, match="age band"):
             check_games(bundle)
+
+
+def test_a_package_holds_up_to_64_games(tmp_path):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    entry = bundle.games["kids-puzzle"]["entry"]
+
+    def fill(count):
+        bundle.manifest["games"] = {
+            f"game-{n}": {"title": f"Game {n}", "entry": entry, "frame_rates": [0], "callbacks": {}} for n in range(count)
+        }
+
+    fill(64)
+    check_games(bundle)
+    for count in (0, 65):
+        fill(count)
+        with pytest.raises(ValueError, match="between 1 and 64 games"):
+            check_games(bundle)

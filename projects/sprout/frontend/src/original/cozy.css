@@ -10,3 +10,22 @@
     align-self: flex-start;
   }
 }
+.sf-legacy .sp-original {
+  --desk-ink: var(--text);
+  --desk-muted: var(--dim);
+  --desk-line: var(--line);
+  --color-text: var(--text);
+  --color-surface: var(--card);
+  --color-surface-3: var(--accent-soft);
+}
+.sf-legacy .sp-original .desk-view-inner {
+  max-width: none;
+  padding: 0;
+}
+.sf-legacy .sp-original :is(h1, h2, h3) {
+  color: var(--text);
+  font-family: var(--font-display);
+}
+.sf-legacy .desk-roadmap-head.desk-roadmap-head :is(h1, h2, h3) {
+  color: inherit;
+}

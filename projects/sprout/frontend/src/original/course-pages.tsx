@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import {
+  count,
   lessonKind,
   lessonPage,
   minutes,
@@ -10,6 +11,8 @@ import {
   stopPercent,
 } from "./courses";
 import type { CourseModel, Stop } from "./courses";
+import type { LaneType } from "../../../src/contracts/watch.ts";
+import { courseLane } from "../courseProgress";
 import { Icon, Label, Progress } from "./primitives";
 import { nextRoot } from "./links";
 
@@ -30,48 +33,47 @@ function BackLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-export function CourseLibrary({ models, phone }: { models: CourseModel[]; phone: boolean }) {
+const laneNames: Record<LaneType, string> = { cantonese: "Cantonese", mandarin: "Mandarin" };
+
+export function CourseLibrary({ models, lane }: { models: CourseModel[]; lane: LaneType }) {
+  const lanes: LaneType[] = lane === "cantonese" ? ["cantonese", "mandarin"] : ["mandarin", "cantonese"];
   return (
     <>
       <div className="desk-head">
-        <p className="desk-eyebrow">COURSES</p>
-        <h1 tabIndex={-1}>Course library</h1>
-        <p className="desk-lead">
-          Your saved courses and how far you are. Open one to see its roadmap.
-        </p>
+        <h1 tabIndex={-1}>{laneNames[lane]} courses</h1>
+        <p className="desk-lead">Pick up where you stopped, or open a course to see its whole map.</p>
       </div>
-      {phone && (
-        <a className="desk-link" href={nextRoot + "/dashboard"}>
-          <span>Today, goal and XP</span>
-          <Icon name="arrow" />
-        </a>
-      )}
-      <div className="desk-library">
-        {models.map((model) => (
-          <a
-            key={model.course.id}
-            className="desk-library-card"
-            href={roadmapPage(model.course.id)}
-          >
-            <CourseThumb model={model} />
-            <div className="desk-library-body">
-              <h2 className="desk-h4">{model.course.title}</h2>
-              <p className="desk-muted">
-                {model.stops.filter((stop) => stop.state !== "unavailable").length} stops ·{" "}
-                {model.groups.length} sections
-                {model.next ? " · Next: " + model.next.title : ""}
-              </p>
-              <div className="desk-bar-meta">
-                <span>
-                  {model.lessonsDone} / {model.lessonsTotal} lessons
-                </span>
-                <strong>{model.percent}%</strong>
-              </div>
-              <Progress value={model.percent} label={model.course.title + " progress"} />
+      {lanes.map((language) => {
+        const spoken = models.filter((model) => courseLane(model.course) === language);
+        if (spoken.length === 0) {
+          return language === lane ? <p key={language} className="desk-notice">No {laneNames[language]} course yet.</p> : null;
+        }
+        return (
+          <section key={language} aria-label={laneNames[language] + " courses"}>
+            {language !== lane && <h2 className="desk-library-other">Also in your library: {laneNames[language]}</h2>}
+            <div className="desk-library">
+              {spoken.map((model) => (
+                <a key={model.course.id} className="desk-library-card" href={roadmapPage(model.course.id)}>
+                  <CourseThumb model={model} />
+                  <div className="desk-library-body">
+                    <h3 className="desk-h4">{model.course.title}</h3>
+                    <p className="desk-muted">
+                      {model.next ? "Next: " + model.next.title : count(model.stops.length, "stop")}
+                    </p>
+                    <div className="desk-bar-meta">
+                      <span>
+                        {model.lessonsDone} / {model.lessonsTotal} lessons
+                      </span>
+                      <strong>{model.percent}%</strong>
+                    </div>
+                    <Progress value={model.percent} label={model.course.title + " progress"} />
+                  </div>
+                </a>
+              ))}
             </div>
-          </a>
-        ))}
-      </div>
+          </section>
+        );
+      })}
     </>
   );
 }

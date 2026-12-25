@@ -247,130 +247,88 @@ button {
     max(16px, var(--safe-left));
 }
 
-/* Polished Sprout Sign-In Screen */
-.sp-auth-page {
+[data-surface].sp-auth-page {
   display: grid;
   place-items: center;
-  padding: max(24px, var(--safe-top)) max(16px, var(--safe-right)) max(24px, var(--safe-bottom))
+  min-height: 100dvh;
+  padding: max(16px, var(--safe-top)) max(16px, var(--safe-right)) max(16px, var(--safe-bottom))
     max(16px, var(--safe-left));
-  background:
-    radial-gradient(640px 380px at 50% 0%, rgba(91, 107, 224, 0.14), transparent 70%),
-    var(--color-bg);
-}
-
-.sp-auth-shell {
-  width: 100%;
-  max-width: 440px;
 }
 
 .sp-auth-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  padding: var(--space-7);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-lg);
+  display: grid;
+  gap: 14px;
+  width: min(480px, 100%);
+  overflow: hidden;
+  padding-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 32px;
+  background: var(--card);
+  text-align: center;
+  box-shadow: 0 24px 60px rgb(60 30 10 / 0.14);
 }
 
-.sp-auth-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
+.sp-auth-card > :not(.sp-auth-scene) {
+  margin: 0 28px;
 }
 
-.sp-auth-logo {
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-lg);
-  flex: none;
-  box-shadow: 0 6px 16px rgba(61, 79, 184, 0.22);
+.sp-auth-card h1 {
+  font: 700 36px/1.1 var(--font-display);
 }
 
-.sp-auth-brand h1 {
-  margin: 0;
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-heavy);
-  letter-spacing: -0.4px;
-  line-height: 1.15;
+.sp-auth-scene {
+  position: relative;
+  height: clamp(180px, 34dvh, 300px);
+  overflow: hidden;
 }
 
-.sp-auth-sub {
-  margin: 4px 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+.sp-auth-buddy {
+  position: absolute;
+  bottom: -4px;
+  left: 72%;
+  height: 66%;
+  aspect-ratio: 200 / 244;
+  translate: -50%;
+}
+
+.sp-auth-buddy .cr-bubble {
+  position: absolute;
+  right: calc(100% - 30px);
+  bottom: 56%;
 }
 
 .sp-auth-lead {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-md);
-  line-height: 1.55;
-}
-
-.sp-auth-features {
-  list-style: none;
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
-  border: 1px solid var(--color-border);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.sp-auth-features li {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.sp-auth-features strong {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
-}
-
-.sp-auth-features span {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: 1.4;
+  color: var(--dim);
+  font-size: 16px;
+  line-height: 1.5;
 }
 
 .sp-auth-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 48px;
-  padding: 0 var(--space-5);
-  border-radius: var(--radius-md);
-  background: var(--color-accent);
-  color: var(--color-text-on-dark);
-  font-size: var(--text-base);
-  font-weight: var(--weight-bold);
+  display: grid;
+  place-items: center;
+  min-height: 54px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 17px;
+  font-weight: 700;
   text-decoration: none;
-  box-shadow: var(--shadow-press);
-  transition: background var(--dur-fast), transform var(--dur-fast), box-shadow var(--dur-fast);
-}
-
-.sp-auth-cta:hover {
-  background: var(--color-accent-hover);
-  color: var(--color-text-on-dark);
+  box-shadow: 0 4px 0 var(--accent-deep);
 }
 
 .sp-auth-cta:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--color-accent-strong);
+  translate: 0 3px;
+  box-shadow: 0 1px 0 var(--accent-deep);
 }
 
-.sp-auth-foot {
-  display: flex;
+.sp-auth-back {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  padding-top: var(--space-1);
+  gap: 6px;
+  min-height: 44px;
+  color: var(--dim);
+  font-size: 14px;
 }
 
 .sp-shell {
@@ -750,7 +708,7 @@ button {
 
 .sp-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: var(--space-4);
 }
 
