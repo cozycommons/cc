@@ -1,6 +1,7 @@
 import React from "react"
 import { parse } from "postcss"
 import tokensCss from "@cozy/design-system/cozy-wabi/tokens.css?raw"
+import quietCss from "@cozy/design-system/cozy-wabi/quiet.css?raw"
 import themeCss from "./commons-theme.css?raw"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -68,6 +69,15 @@ const systemDark = declarations(
   "(prefers-color-scheme: dark)"
 )
 
+const quietSelector = ".commons-theme.commons-quiet.commons-quiet"
+const quietLight = declarations(quietCss, quietSelector)
+const quietDark = declarations(quietCss, `${quietSelector}[data-theme="dark"]`)
+const quietSystemDark = declarations(
+  quietCss,
+  `${quietSelector}:not([data-theme="light"])`,
+  "(prefers-color-scheme: dark)"
+)
+
 describe("Cozy Wabi semantic colors", () => {
   it("documents the default light canvas, raised card, and recessed paper", () => {
     const palette = COZY_WABI_PALETTE.map(({ token, role }) => ({ token, role }))
@@ -82,11 +92,15 @@ describe("Cozy Wabi semantic colors", () => {
 
   it("uses the same declarations for explicit and system dark mode", () => {
     expect(explicitDark).toEqual(systemDark)
+    expect(quietDark).toEqual(quietSystemDark)
+    expect(quietDark).not.toEqual({})
   })
 
   it.each([
     ["light", { ...materials, ...light }],
     ["dark", { ...materials, ...light, ...explicitDark }],
+    ["Quiet light", { ...materials, ...light, ...quietLight }],
+    ["Quiet dark", { ...materials, ...light, ...explicitDark, ...quietLight, ...quietDark }],
   ])("meets WCAG AA contrast in %s mode", (_, values) => {
     for (const [front, back, minimum] of contrastPairs) {
       const first = luminance(resolveColor(values, front))
@@ -123,6 +137,16 @@ describe("Cozy Commons design system", () => {
       "true"
     )
     expect(screen.getByText(/Monospace counts and concise labels/)).toBeVisible()
+  })
+
+  it("opens in Quiet and can show Cozy Wabi", async () => {
+    const user = userEvent.setup()
+    const { container } = renderPage()
+
+    expect(container.firstChild).toHaveClass("commons-theme", "commons-quiet")
+    await user.click(screen.getByRole("radio", { name: "Cozy Wabi" }))
+    expect(container.firstChild).toHaveClass("commons-theme")
+    expect(container.firstChild).not.toHaveClass("commons-quiet")
   })
 
   it("changes the comparison with native keyboard selection", async () => {
