@@ -59,7 +59,7 @@ export function buildWebMcpInitScript(sessionInjection = null) {
     const tools = new Map();
     window.__liveWebMcpTools = tools;
     const context = {
-      registerTool(def) {
+      async registerTool(def) {
         if (def && typeof def.name === 'string') tools.set(def.name, def);
         return { unregister() { if (def?.name) tools.delete(def.name); } };
       },
