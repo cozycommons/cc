@@ -20,6 +20,7 @@ const DEATHS = 288360;
 const WINS = 297384;
 const LOSSES = 292264;
 const TIES = 296872;
+const COMPLETED = 292520;
 const REPORT = { streak: 288, weapon: 881, weaponKills: 889 };
 const ANY_WEAPON_ATTACHMENTS = 297512;
 const WEAPONS = 301982;
@@ -209,6 +210,10 @@ export function rankOf(bytes) {
     next: nextUnlock(level),
   };
 }
+
+const gain = (kept, next, bit) => get(next, bit, 32) - get(kept, bit, 32);
+
+export const finishedAnother = (before, after) => Boolean(before && after) && gain(before, after, COMPLETED) > 0;
 
 const UNLOCKS = [
   ...GUNS,
