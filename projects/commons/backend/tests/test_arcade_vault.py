@@ -764,3 +764,75 @@ def test_file_names_are_plain():
     for bad in ("", None, "..", "a\nb", "a" * 256):
         assert vault_routes.clean_name(bad, "game.sav") == "game.sav"
 
+
+def test_add_rom_and_rom_downloads_avoid_full_game_scans(monkeypatch, tmp_path):
+    from arcade import handheld
+    from arcade.fridge_maps import FridgeMapAsset
+    from arcade.save_vault import SaveVault
+
+    sha = "a" * 64
+    queries = []
+
+    class Query:
+        def __init__(self, table):
+            self.table = table
+            self.filters = {}
+            self.limit_n = None
+
+        def select(self, cols):
+            self.cols = cols
+            return self
+
+        def eq(self, col, val):
+            self.filters[col] = val
+            return self
+
+        def limit(self, n):
+            self.limit_n = n
+            return self
+
+        def execute(self):
+            queries.append((self.table, self.cols, dict(self.filters), self.limit_n))
+            return SimpleNamespace(data=[{"rom_blob": "existing-blob"}])
+
+    class Client:
+        def __init__(self):
+            self.storage = SimpleNamespace(from_=lambda _b: SimpleNamespace(
+                upload=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not upload known rom")),
+                remove=lambda *_a, **_kw: None,
+            ))
+
+        def table(self, name):
+            return Query(name)
+
+        def rpc(self, name, _params):
+            assert name == "arcade_vault_keep_rom"
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"id": 7, "stored": False}))
+
+    packed = tmp_path / "rom.gz"
+    packed.write_bytes(b"\x1f\x8b\x08\x00")
+    assert SaveVault(Client()).add_rom("alice", sha, "Game.gba", "gba", 1024, str(packed)) == 7
+    assert queries == [("arcade_vault_games", "rom_blob", {"user_id": "alice", "rom_sha256": sha}, 1)]
+
+    class FakeVault:
+        def game(self, user_id, game_id):
+            return {"id": game_id, "user_id": user_id, "rom_sha256": sha, "file_name": "Game.gba", "platform": "gba", "rom_blob": None}
+
+        def games(self, _user_id):
+            raise AssertionError("ROM download should not scan all vault games")
+
+        def add_games(self, _user_id, _roms):
+            raise AssertionError("ROM download should not upsert all vault games")
+
+    asset = FridgeMapAsset("lib1", "roms", "Game.gba", "Game.gba", 1024, sha, "hot", 1024, "alice")
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setattr(vault_routes, "vault", lambda _r: FakeVault())
+    monkeypatch.setattr(handheld, "vault", lambda _r: FakeVault())
+    monkeypatch.setattr(vault_routes, "roms", lambda _r, _u: {sha: asset})
+    monkeypatch.setattr(handheld, "roms", lambda _r, _u: {sha: asset})
+    monkeypatch.setattr(vault_routes, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
+    monkeypatch.setattr(handheld, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
+
+    assert vault_routes.romm_rom_file(1, "Game.gba", req, user_id="alice") == "Game.gba"
+    assert handheld.handheld_rom(1, req, claims={"user_id": "alice"}) == "Game.gba"
+

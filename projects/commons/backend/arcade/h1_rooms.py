@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from fridge.store import Store as FridgeStore
+from .fridge_maps import LISTING_TTL_SECONDS, MAX_LISTINGS, state_ttl_cache
 from .store import Store
 
 ROOM_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{3,31}$")
@@ -869,16 +870,26 @@ def _owner_fridge_saves_status(request: Request, owner_user_id: str) -> dict[str
     if fridge is None or not owner_user_id:
         return base
     base["configured"] = True
-    try:
-        if hasattr(fridge, "library"):
-            entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
-        elif hasattr(fridge, "objects"):
-            entries = fridge.objects(owner_user_id, 0, 200)
-        else:
-            entries = []
-    except Exception:
-        return base
-    base["saves_found"] = any(_matches_h1_saves_label(str(e.get("label", ""))) for e in entries)
+    slot = state_ttl_cache(request, "arcade_h1_fridge_status", max_entries=MAX_LISTINGS).of((id(fridge), owner_user_id))
+    with slot.lock:
+        if time.monotonic() < slot.expires_at and slot.value is not None:
+            base["saves_found"] = slot.value
+            return base
+        try:
+            if hasattr(fridge, "owned_library"):
+                entries = fridge.owned_library(owner_user_id, ARCADE_APP_SLUG)
+            elif hasattr(fridge, "library"):
+                entries = [e for e in fridge.library(owner_user_id, ARCADE_APP_SLUG) if not e.get("shared")]
+            elif hasattr(fridge, "objects"):
+                entries = fridge.objects(owner_user_id, 0, 200)
+            else:
+                entries = []
+        except Exception:
+            return base
+        found = any(_matches_h1_saves_label(str(e.get("label", ""))) for e in entries)
+        slot.value = found
+        slot.expires_at = time.monotonic() + LISTING_TTL_SECONDS
+    base["saves_found"] = found
     return base
 
 

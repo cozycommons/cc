@@ -426,19 +426,22 @@ class WebProfileStore:
         if preset is not None and (not isinstance(preset, str) or preset not in PRESETS):
             raise ValueError(f"preset must be one of {sorted(PRESETS)}")
         now = int(time.time())
-        doc: dict[str, Any] = {
-            "v": 1,
-            "game": game,
-            "user_id": str(user_id),
-            "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
-            "preset": preset or "smooth",
-            "updated_at": now,
+        before_rev = {
             "config_toml": _validate_config(payload.get("config_toml")),
+            "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
             "files": _validate_file_map(payload.get("files")),
-            "slots": _validate_slots(payload.get("slots")),
+            "game": game,
+            "preset": preset or "smooth",
         }
-        raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if len(raw_json) > MAX_RAW_JSON_BYTES:
+        after_rev = {
+            "slots": _validate_slots(payload.get("slots")),
+            "updated_at": now,
+            "user_id": str(user_id),
+            "v": 1,
+        }
+        head_json = json.dumps(before_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[:-1]
+        tail_json = json.dumps(after_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[1:]
+        if len(head_json) + 1 + len(tail_json) + 1 > MAX_RAW_JSON_BYTES:
             raise ValueError("Profile save state exceeds uncompressed size limit")
 
         key = self._key(user_id, game)
@@ -448,8 +451,8 @@ class WebProfileStore:
             current_rev = stored_rev(existing)
             if base_rev is not None and base_rev != current_rev:
                 raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
-            doc["rev"] = current_rev + 1
-            raw_json = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            next_rev = current_rev + 1
+            raw_json = head_json + f',"rev":{next_rev},'.encode("ascii") + tail_json
             compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
             if len(compressed) > MAX_COMPRESSED_BYTES:
                 raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
@@ -462,11 +465,11 @@ class WebProfileStore:
             "ok": True,
             "game": game,
             "updated_at": now,
-            "rev": doc["rev"],
+            "rev": next_rev,
             "user_key": user_key(user_id),
-            "preset": doc["preset"],
-            "file_count": len(doc["files"]),
-            "slot_count": len(doc["slots"]),
+            "preset": before_rev["preset"],
+            "file_count": len(before_rev["files"]),
+            "slot_count": len(after_rev["slots"]),
             "compressed_bytes": len(compressed),
         }
 
