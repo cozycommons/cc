@@ -39,6 +39,9 @@ function useLiveRooms(request, signedIn) {
   return rooms;
 }
 
+// Battlefront's rooms for its story and conquest keep a map they do not play.
+const KIND_LABELS = { story: 'Story', galactic: 'Galactic Conquest' };
+
 function roomLine(room) {
   const mine = room.is_host;
   const host = room.members?.find(member => member.is_host)?.name || 'Someone';
@@ -46,7 +49,7 @@ function roomLine(room) {
   return {
     key: `${room.game.id}-${room.code}`,
     title: mine ? `Your ${room.game.name} room is open.` : `${host} is in a ${room.game.name} room.`,
-    note: [room.settings?.map_label, players].filter(Boolean).join(', '),
+    note: [KIND_LABELS[room.settings?.kind] || room.settings?.map_label, players].filter(Boolean).join(', '),
     to: `/arcade/${room.game.page || room.game.path}/${encodeURIComponent(room.code)}`,
     action: mine ? 'Open' : 'Join',
   };

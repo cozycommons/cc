@@ -207,6 +207,13 @@ describe('Arcade home', () => {
     expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw2/rust-1', '/arcade/halo/blood-1']);
   });
 
+  it('names a Battlefront room by what it plays', async () => {
+    const room = (code, kind) => ({code, member_count: 2, max_players: 8, settings: {map_label: 'Mos Eisley', kind}, members: [{name: 'Cy', is_host: true}]});
+    open({request: async path => ({rooms: path === 'openbf/rooms' ? [room('a', 'battle'), room('b', 'story'), room('c', 'galactic')] : []})});
+    const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
+    expect(rooms.getAllByRole('listitem').map(item => item.textContent.match(/room\. (.*), 2 of/)[1])).toEqual(['Mos Eisley', 'Story', 'Galactic Conquest']);
+  });
+
   it('asks for no rooms or levels until the account is ready', async () => {
     rememberGame('mw2');
     const request = vi.fn(async () => ({rooms: []}));

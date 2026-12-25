@@ -216,6 +216,9 @@ const REPLIES = {
   'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
   'GET vault/games/9/saves': {saves: [save(1, {source: 'play', current: true, save_count: null, info: {}, bytes: 524288})], more: false},
   'POST h1/rooms': H1_ROOM, 'GET h1/presets': {presets: META.h1.presets},
+  'GET openbf/daily': {title: 'Classic armies', text: 'The Empire against the Rebels.', map_label: 'Tatooine: Mos Eisley', mode_label: 'Conquest', minutes: 10, ends_at: day(-1), players: 9,
+    play: {map: 'tat2', mode: 'con', era: 'gcw', difficulty: 'normal', time_limit: 10, team_size: 100, reinforcements: 100, daily: 20260101},
+    scores: [{place: 1, me: false, name: 'Bo Example', score: 212, kills: 1}, {place: 7, me: true, name: 'Ann', score: 64, kills: 18}]},
 };
 
 export function reply(method, path, query, body, origin) {
