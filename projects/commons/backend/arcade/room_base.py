@@ -38,6 +38,7 @@ WT_TICKET_MAX_TTL_SECONDS = 300
 WT_PROFILES = frozenset({"peer16", "ipv4_12"})
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _WT_PEERS_CACHE_TTL_S = 30.0
+_WT_PEERS_JOIN_TTL_S = 3.0
 _WT_PEERS_BACKOFF_S = 10.0
 _WT_PEERS_UNREACHABLE_HOLD_S = 150.0
 _WT_PEERS_FAIL_GAP_RESET_S = 60.0
@@ -221,6 +222,13 @@ def wt_relay_sweep_state(code: str, *, need_fresh: bool = True) -> tuple[set[str
                 _wt_peers_failures.pop(code, None)
     wt_relay_refresh_peers_async(code)
     return None, hold_off
+
+
+def wt_relay_note_join(code: str, user_id: str) -> None:
+    """The relay is letting this player in: count them at once, and ask for a real snapshot soon after."""
+    with _wt_peers_lock:
+        _, peers = _wt_peers_cache.get(code, (0.0, set()))
+        _wt_peers_cache[code] = (time.monotonic() - _WT_PEERS_CACHE_TTL_S + _WT_PEERS_JOIN_TTL_S, peers | {user_id})
 
 
 def wt_relay_cached_peers(code: str) -> set[str] | None:

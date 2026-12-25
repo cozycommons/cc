@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from arcade import room_base
 from arcade.bo1_relay import Bo1Peer, Bo1RelayLimits
 from arcade.bo1_rooms import Bo1RelaySeat
 from arcade.openbf_relay import OpenbfRelay, Peer, RelayLimits
@@ -621,11 +623,18 @@ def test_openbf_wt_ticket_sets_host_claim_and_refreshes_on_player_origin(monkeyp
     other_game = issue_launch_ticket("bob", "bo1", digest)["ticket"]
     assert player.post(f"/arcade/w/{other_game}/relay-ticket", json={"room": code}).status_code == 404
 
-    # Live Go sidecar peers show as connected in room serialization without calling legacy relay_attach.
-    monkeypatch.setattr(openbf_rooms, "wt_relay_sweep_state", lambda _c, need_fresh=True: ({"alice"}, False))
+    # A guest waits on the room page for the host: they see them in as soon as the sidecar lets them in, not a
+    # peer snapshot (30 s) later.
+    secret = "s" * 24
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
+    room_base._wt_peers_cache[code] = (time.monotonic(), set())
     active["user"] = SimpleNamespace(id="bob")
-    seen = api.get(f"/arcade/openbf/rooms/{code}").json()
-    assert {m["user_id"]: m["connected"] for m in seen["members"]} == {"alice": True, "bob": False}
+    connected = lambda: {m["user_id"]: m["connected"] for m in api.get(f"/arcade/openbf/rooms/{code}").json()["members"]}
+    assert connected() == {"alice": False, "bob": False}
+    joins = {"room": code, "user_id": "alice", "profile": "peer16", "seat_id": 0}
+    assert api.post("/arcade/internal/relay/authorize", json=joins, headers={"Authorization": f"Bearer {secret}"}).json()["allow"] is True
+    assert connected() == {"alice": True, "bob": False}
 
     # Kicked player cannot refresh a wt2 ticket.
     active["user"] = SimpleNamespace(id="alice")
