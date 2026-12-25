@@ -31,6 +31,12 @@ METRICS = {"Score": "score", "TimeInMS": "elapsed_ms", "LinesCleared": "lines",
            "MaxCombos": "max_combo", "Singles": "singles", "Doubles": "doubles", "Triples": "triples",
            "Level": "level", "KOs": "kos", "GarbageLinesSent": "garbage_sent",
            "CurrentRank": "rank", "CurrentHalfStar": "half_stars"}
+MAX_INTEGER = 2**31 - 1
+# A number outside what the movie can send is dropped, so it never reaches a standing. Ranks.as has 30 ranks of 5 stars.
+METRIC_LIMITS = {"elapsed_ms": (1, MAX_INTEGER), "level": (0, MAX_INTEGER), "rank": (1, 30), "half_stars": (0, 10)}
+SPRINT_LINES = 40
+# Forty lines take 100 pieces; the fastest players need about 13 seconds.
+FASTEST_SPRINT_MS = 10_000
 OUTCOMES = {"WonGame": "won", "WonByKO": "won_by_ko", "TiedGame": "tied"}
 # A Battle record's MatchType (absent in records from before the movie sent it).
 MATCH_TYPES = {"timed", "last-one-standing"}
@@ -121,6 +127,12 @@ def metrics_and_record(root: ET.Element) -> tuple[dict, str]:
                 parent.remove(child)
     metrics = {METRICS[child.tag]: int(child.text) for child in root.iter()
                if child.tag in METRICS and child.text and child.text.isdigit() and len(child.text) <= 16}
+    for name, (low, high) in METRIC_LIMITS.items():
+        if name in metrics and not low <= metrics[name] <= high:
+            del metrics[name]
+    if (root.tag == RECORDS["sprint"] and metrics.get("lines", 0) >= SPRINT_LINES
+            and metrics.get("elapsed_ms", FASTEST_SPRINT_MS) < FASTEST_SPRINT_MS):
+        del metrics["elapsed_ms"]
     for child in root:
         if child.tag in OUTCOMES and child.text in {"true", "false"}:
             metrics[OUTCOMES[child.tag]] = child.text == "true"
