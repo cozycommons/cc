@@ -214,6 +214,8 @@ class Bo1Member:
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
     loading_until: float = 0.0
+    files_map: str = ""
+    files_percent: int | None = None
 
 
 @dataclass
@@ -348,6 +350,7 @@ class Bo1RoomHub(BaseRoomHub):
                     "ready": m.ready,
                     "is_host": m.user_id == room.host_user_id,
                     "connected": m.relay_connected,
+                    "files": m.files_percent if viewer_user_id in room.members and m.files_map == s.map_name else None,
                     "ip": ip_text(m.peer_ip) if m.peer_ip is not None else None,
                 }
                 for m in members
@@ -470,6 +473,14 @@ class Bo1RoomHub(BaseRoomHub):
         if not ban:
             room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
         return payload
+
+    def set_files(self, code: str, *, user_id: str, map_name: str, percent: int | None) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        member.files_map = map_name
+        member.files_percent = percent
+        member.last_seen_at = self.clock()
+        return self.serialize(room, viewer_user_id=user_id)
 
     def start(self, code: str, *, user_id: str, alone: bool = False) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
@@ -596,6 +607,12 @@ class CreateBo1RoomRequest(BaseModel):
             bots=self.bots,
             bot_difficulty=self.bot_difficulty,
         )
+
+
+class Bo1FilesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    map: str = Field(min_length=1, max_length=64)
+    percent: int | None = Field(ge=0, le=100)
 
 
 class UpdateBo1RoomRequest(BaseModel):
@@ -769,6 +786,16 @@ async def ready_bo1_room(
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
     return hub.set_ready(_checked_code(code), user_id=str(user.id), ready=payload.ready)
+
+
+@router.post("/rooms/{code}/files")
+async def bo1_room_files(
+    code: str,
+    payload: Bo1FilesRequest,
+    user=Depends(current_user),
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    return hub.set_files(_checked_code(code), user_id=str(user.id), map_name=payload.map, percent=payload.percent)
 
 
 @router.post("/rooms/{code}/launch")

@@ -915,9 +915,9 @@ the copy was made from and its revision. The game page checks all of that again,
 `exec mp/prestige_reset.cfg` resets most of the rank at any level. It saves only a finished reset that kept the record, and
 otherwise leaves the old rank in place. To put a rank back, write the copy to `web-profiles/bo1` with the game closed.
 
-`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
-must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
-that changes `progress.mjs` alone must touch the web app as well.
+`progress.mjs` and `parts.mjs` live beside the game page and the web app imports them too, so the web image copies them and both services
+must be redeployed when they change. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes only those must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
@@ -933,6 +933,25 @@ Each pack is fetched once per `shaderPackVersion`, and the page gives up five se
 The engine checks every entry and skips the ones it cannot use. A map without packs builds its own list as it is played.
 Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
 only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
+
+While players wait in a room, the lobby can download the map for them. Each player turns it on with **Get maps ready while I
+wait**, because a desktop browser cannot tell a phone hotspot from a home line, and a map is 300 to 600 MB. The browser
+remembers the choice. The lobby then embeds `/arcade/bo1/web/keep` hidden, because the
+game reads its files from a browser store that belongs to the API address. `keep.mjs` fetches the 1 MB parts listed in
+`parts.mjs` under the names the game uses, checks each against the library's manifest, and tells the lobby how far it
+is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
+found in the store afterwards. Only players in the room see these numbers. The host can always start.
+
+- The lists are recorded from first visits, for every map a room can pick. A new Multiplayer map gets the common parts and
+  its own file, the game loads the rest, and the lobby says "Main files ready" instead of "Map ready". A new Zombies map gets
+  no early download until it has a list. Scenery pictures come last, because Zombies loads most of them during play.
+- Phones, mobile data and data saving are not offered it. After a failure the lobby tries again after 5 seconds, 30
+  seconds and then every 2 minutes. When the browser has no room, or runs out part way, it
+  stops for that map.
+- Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.
+- The store is trimmed to 1.5 GB: files of older versions first, then the parts downloaded longest ago, even if that map was played recently. Nothing is dropped while a game is open
+  (the game page holds the `cozy-bo1-playing` lock), and then nothing is downloaded that would pass the limit. One room at a
+  time downloads (`cozy-bo1-keeping`), so two open rooms cannot throw out each other's map. Saves and settings are kept elsewhere and never touched.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.

@@ -19,6 +19,8 @@ import { canPrestige, points, rankOf, readProgress, withProgress, xpToPrestige }
 import Bo1ZombiesOptions from './Bo1ZombiesOptions.jsx';
 import { withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
+import { readWantsFiles, saveWantsFiles, useBo1Files, useShareFiles } from './bo1Files.js';
+import { knowsMap } from '../../../backend/arcade/bo1_web/parts.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 import theater from './assets/bo1-map-theater.webp';
@@ -115,6 +117,14 @@ function loadSavedClientUrl() {
     return localStorage.getItem(CLIENT_URL_STORAGE_KEY) || '';
   } catch {
     return '';
+  }
+}
+
+function playsFrom(gameUrl, api) {
+  try {
+    return new URL(gameUrl, api).origin === new URL(api).origin;
+  } catch {
+    return false;
   }
 }
 
@@ -291,6 +301,39 @@ function ZombiesNote({ room }) {
   return <p>Everyone presses Play. The game starts when all {room.members.length} of you are in.</p>;
 }
 
+function MapFiles({ room, userId, files, onWant }) {
+  const { percent } = files;
+  const map = room.settings.map_label;
+  const whole = knowsMap(room.settings.map);
+  const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
+  return (
+    <>
+      {room.is_host && behind.map((m) => (
+        <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
+      ))}
+      {percent != null && (
+        <p>
+          {percent === 100 && whole && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
+          {percent < 100 && `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it just takes longer to load.`}
+          {percent === 100 && (whole
+            ? `${map} is ready on this computer.`
+            : `The main files for ${map} are on this computer. The rest loads when you play.`)}
+        </p>
+      )}
+      {files.offered && !files.on && (
+        <div className="halo-lobby-actions">
+          <button type="button" className="halo-btn" onClick={() => onWant(true)}>Get maps ready while I wait</button>
+          <span>300 to 600 MB for each map. Play loads much faster after it.</span>
+        </div>
+      )}
+      {files.full && <p>This browser has no room to get {map} ready. You can still press Play.</p>}
+      {files.on && (
+        <button type="button" className="halo-btn" onClick={() => onWant(false)}>Stop getting maps ready</button>
+      )}
+    </>
+  );
+}
+
 function useBestRounds(request, session) {
   const [bestRounds, setBestRounds] = useState({});
   const load = useCallback(async () => {
@@ -438,6 +481,19 @@ export default function Bo1Lobby({
     stopPollingRef.current = stop;
     return () => { stop(); };
   }, [userId, code, request, loseRoom, rejoins]);
+
+  const me = room?.members.find((m) => m.user_id === session?.user.id);
+  const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
+  const [wantsFiles, setWantsFiles] = useState(readWantsFiles);
+  const files = useBo1Files({
+    api,
+    wants: wantsFiles,
+    enabled: fridgeReady && !noWebGpu && me && !me.connected && !launching && playsFrom(resolvedClientUrl(settings.mode), api),
+    token: room?.fridge?.token,
+    mode: settings.mode,
+    map: settings.map,
+  });
+  useShareFiles({ request, room, userId: session?.user.id, percent: files.percent });
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -601,7 +657,6 @@ export default function Bo1Lobby({
 
   const activeClientUrl = resolvedClientUrl(settings.mode);
   const modeMaps = mapsForMode(meta, settings.mode);
-  const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
   const soloBlocked = Boolean(room?.alone && !room.is_host);
   const modeLocked = !canEdit || busy || launching;
   function openTab(next) {
@@ -702,6 +757,7 @@ export default function Bo1Lobby({
                     This browser cannot run Black Ops because WebGPU is unavailable. Try Chrome or Edge on a computer.
                   </p>
                 )}
+                {room && <MapFiles room={room} userId={session.user.id} files={files} onWant={(wants) => setWantsFiles(saveWantsFiles(wants))} />}
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
@@ -725,7 +781,7 @@ export default function Bo1Lobby({
             </TabsPanel>
 
             <TabsPanel value="controls" className="bo1-panel"><Bo1Controls mouse={mouse} /></TabsPanel>
-            <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
+            <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsMap(settings.map)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
               {!room && (
                 <OpenRooms
                   base="/arcade/bo1"

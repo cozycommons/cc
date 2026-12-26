@@ -26,6 +26,7 @@ COPY projects/commons/backend/arcade/bo1_web/controls.mjs /repo/projects/commons
 COPY projects/commons/backend/arcade/bo1_web/zombies-options.mjs /repo/projects/commons/backend/arcade/bo1_web/zombies-options.mjs
 COPY projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2 /repo/projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2
 COPY projects/commons/backend/arcade/bo1_web/quantico.woff2 /repo/projects/commons/backend/arcade/bo1_web/quantico.woff2
+COPY projects/commons/backend/arcade/bo1_web/parts.mjs /repo/projects/commons/backend/arcade/bo1_web/parts.mjs
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
 COPY projects/commons/backend/fridge/share_games.json /repo/projects/commons/backend/fridge/share_games.json
 

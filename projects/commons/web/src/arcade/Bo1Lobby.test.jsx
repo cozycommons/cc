@@ -1074,3 +1074,151 @@ describe('Black Ops custom rules', () => {
     expect(doaUrl.searchParams.get('rules')).toBeNull();
   });
 });
+
+describe('Black Ops files in a room', () => {
+  const settings = { mode: 'mp', mode_label: 'Multiplayer', map: 'mp_nuked', map_label: 'Nuketown', gametype: 'tdm', gametype_label: 'Team Deathmatch', max_players: 18, bots: 9 };
+  const member = (over) => ({ ready: false, is_host: false, connected: false, files: null, ip: null, ...over });
+  const roomFor = (isHost, files, over = {}) => makeRoom({
+    code: 'mp-1a2b3c', mode: 'mp', is_host: isHost, settings: { ...settings, ...over },
+    fridge: { token: 'bf.x', game_url: '/arcade/bo1/fridge/game/' },
+    members: [member({ user_id: 'u-host', name: 'Mason', is_host: true }), member({ user_id: 'u-guest', name: 'Woods', files })],
+  });
+  const serve = (room, meta = { ...META, client_url: '/arcade/bo1/web/', client_urls: { mp: '/arcade/bo1/web/' } }) => {
+    const fetchMock = vi.fn(async (url) => ({
+      ok: true,
+      json: async () => {
+        if (url.endsWith('/bo1/meta')) return meta;
+        if (url.endsWith('/fridge/status')) return { ready: true, libraries: [{ label: 'bo1-360' }] };
+        if (url.endsWith('/bo1/rooms')) return { rooms: [] };
+        return structuredClone(room);
+      },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  };
+  const frame = () => document.querySelector('iframe[title="Black Ops files"]');
+  const tell = (data, origin = 'https://api.example.test', source = frame().contentWindow) =>
+    fireEvent(window, new MessageEvent('message', { origin, source, data }));
+  const webGpu = (value) => Object.defineProperty(navigator, 'gpu', { configurable: true, value });
+  const chromium = (brands) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: brands });
+
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('cozy-bo1-early-files', '1'); chromium({ brands: [] }); webGpu({}); });
+  afterEach(() => { cleanup(); delete navigator.userAgentData; delete navigator.connection; delete navigator.gpu; });
+
+  it('gets the map in the background, and tells the room how far it is', async () => {
+    signIn('u-guest');
+    const fetchMock = serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    expect(frame().getAttribute('src')).toBe('https://api.example.test/arcade/bo1/web/keep');
+    expect(frame().hidden).toBe(true);
+    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    tell({ type: 'bo1-keep-open' });
+    expect(sent).toHaveBeenCalledWith({ type: 'bo1-keep', token: 'bf.x', mode: 'mp', map: 'mp_nuked' }, 'https://api.example.test');
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 }, 'https://evil.example.test');
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 }, 'https://api.example.test', window);
+    tell({ type: 'bo1-kept', map: 'mp_villa', percent: 64 });
+    expect(screen.queryByText(/64%/)).toBeNull();
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 });
+    expect(await screen.findByText(/Getting Nuketown ready on this computer: 64%/)).toBeTruthy();
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }))).toBe(true), { timeout: 4000 });
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
+  });
+
+  it('downloads nothing until the player asks, then remembers it', async () => {
+    localStorage.clear();
+    signIn('u-guest');
+    serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    const get = await screen.findByRole('button', { name: 'Get maps ready while I wait' });
+    expect(screen.getByText('300 to 600 MB for each map. Play loads much faster after it.')).toBeTruthy();
+    expect(frame()).toBeNull();
+    fireEvent.click(get);
+    await waitFor(() => expect(frame()).toBeTruthy());
+    expect(localStorage.getItem('cozy-bo1-early-files')).toBe('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop getting maps ready' }));
+    await waitFor(() => expect(frame()).toBeNull());
+    expect(localStorage.getItem('cozy-bo1-early-files')).toBeNull();
+  });
+
+  it('says so when this browser has no room for the map', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null, full: true });
+    expect(await screen.findByText('This browser has no room to get Nuketown ready. You can still press Play.')).toBeTruthy();
+  });
+
+  it('shows the host who is still getting the map, and never blocks Play', async () => {
+    signIn('u-host');
+    serve(roomFor(true, 64));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Getting map 64%')).toBeTruthy();
+    expect(screen.getByText('Woods is still getting the map (64%). You can start now, and they join when it has loaded.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Multiplayer' }).disabled).toBe(false);
+  });
+
+  it('shows the host when a friend has the map', async () => {
+    signIn('u-host');
+    serve(roomFor(true, 100));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Map ready')).toBeTruthy();
+    expect(screen.queryByText(/still getting the map/)).toBeNull();
+  });
+
+  it('promises only the main files for a map without its own list', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, 100, { map: 'mp_later', map_label: 'Later' }));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect((await screen.findByText('Main files ready')).className).not.toContain('ready');
+    tell({ type: 'bo1-kept', map: 'mp_later', percent: 100 });
+    expect(await screen.findByText('The main files for Later are on this computer. The rest loads when you play.')).toBeTruthy();
+    expect(screen.queryByText(/Map ready|is ready on this computer/)).toBeNull();
+  });
+
+  it('tries again more and more slowly, and not at all when the browser is full', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    vi.useFakeTimers();
+    try {
+      for (const wait of [5000, 30000, 120000, 120000]) {
+        const before = sent.mock.calls.length;
+        tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 12 });
+        tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null });
+        vi.advanceTimersByTime(wait - 1);
+        expect(sent.mock.calls.length).toBe(before);
+        vi.advanceTimersByTime(1);
+        expect(sent.mock.calls.length).toBe(before + 1);
+      }
+      const before = sent.mock.calls.length;
+      tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null, full: true });
+      vi.advanceTimersByTime(600000);
+      expect(sent.mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['a phone', () => chromium({ mobile: true })],
+    ['a browser that cannot run the game', () => webGpu(undefined)],
+    ['mobile data', () => { navigator.connection = { type: 'cellular' }; }],
+    ['data saving', () => { navigator.connection = { saveData: true }; }],
+    ['a browser that keeps a separate store', () => { delete navigator.userAgentData; }, undefined],
+    ['a game page somewhere else', () => {}, META],
+  ])('downloads nothing for %s', async (_, prepare, meta) => {
+    prepare();
+    signIn('u-guest');
+    serve(roomFor(false, null), meta);
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    expect(await screen.findByText('Woods')).toBeTruthy();
+    await screen.findByText(/ready in your Cozy Fridge/i);
+    expect(frame()).toBeNull();
+    expect(screen.queryByRole('button', { name: /maps ready/ })).toBeNull();
+  });
+});
