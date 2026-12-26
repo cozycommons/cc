@@ -4143,6 +4143,22 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
   rotate: 180deg;
 }
 
+.fridge-share-all {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fridge-share-all a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.fridge-share-all svg {
+  flex: none;
+  margin-top: 4px;
+}
+
 .fridge-share-list {
   margin: 0;
   padding: 0;

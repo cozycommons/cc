@@ -1,12 +1,13 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Check, ChevronDown, Plus } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes, problem } from './fridgeContent.js';
 import { SECTIONS, peopleOf, rowState, shareRows, withChanges } from './sharing.js';
+import { useSaves } from './useSaves.js';
 
 const SEARCH_DELAY_MS = 250;
-const IDS_PER_SAVE = 100;
 const usernamePart = (typed) => {
   const part = typed.trim().replace(/^@/, '').toLowerCase();
   return /^[a-z0-9_-]{2,30}$/.test(part) ? part : '';
@@ -34,51 +35,6 @@ function useMatches(typed) {
     return () => { gone = true; clearTimeout(timer); };
   }, [part]);
   return part ? { ...found, waiting: found.part !== part } : { people: [], failed: '', waiting: false, idle: true };
-}
-
-// Switches flip at once. Changes made while one save is running go out together in the next.
-function useSaves(onSaved, onFailed) {
-  const waiting = useRef(new Map());
-  const running = useRef(false);
-  const [changes, setChanges] = useState([]);
-  const show = () => setChanges([...waiting.current.values()]);
-
-  const send = async () => {
-    if (running.current) return;
-    running.current = true;
-    while (waiting.current.size > 0) {
-      const all = [...waiting.current.entries()];
-      const { person, on } = all[0][1];
-      const batch = all.filter(([, change]) => change.person === person && change.on === on).slice(0, IDS_PER_SAVE);
-      const settle = () => batch.forEach(([key, change]) => {
-        if (waiting.current.get(key) === change) waiting.current.delete(key);
-      });
-      try {
-        const answer = await commonsRequest('/fridge/grants', {
-          method: 'PUT',
-          body: { grantee_user_id: person, shared: on, library_ids: batch.map(([, change]) => change.library) },
-        });
-        settle();
-        onSaved(answer.grants || []);
-      } catch (err) {
-        settle();
-        onFailed(err);
-      }
-      show();
-    }
-    running.current = false;
-  };
-
-  const save = (person, libraries, on) => {
-    for (const library of libraries) {
-      const key = `${person}/${library}`;
-      waiting.current.delete(key);
-      waiting.current.set(key, { person, library, on });
-    }
-    show();
-    send();
-  };
-  return [changes, save];
 }
 
 function ShareRow({ row, person, onChange }) {
@@ -221,6 +177,7 @@ export default function FridgeSharing({ items }) {
       .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   }, [grants, testAccounts, testIds, added]);
   const person = people.find(({ id }) => id === picked) || people[0] || null;
+  const opensEverything = testAccounts.some((entry) => entry.user_id === person?.id && entry.opens_everything);
 
   const run = async (work, explain = problem) => {
     setBusy(true);
@@ -344,7 +301,7 @@ export default function FridgeSharing({ items }) {
               <h4>{nameOf(person)}</h4>
               {person.name && person.username && <span className="cc-account-muted">@{person.username}</span>}
             </div>
-            {person.grants.size > 0 && (
+            {!opensEverything && person.grants.size > 0 && (
               <button
                 type="button"
                 className="cc-button cc-button--ghost"
@@ -355,7 +312,13 @@ export default function FridgeSharing({ items }) {
             )}
           </div>
           <p role="status" className="fridge-share-notice">{changes.length > 0 ? 'Saving…' : touched && !error ? 'Saved' : ''}</p>
-          {SECTIONS.map(([key, title]) => {
+          {opensEverything && (
+            <p className="fridge-share-all">
+              <Check size={16} aria-hidden="true" />
+              <span>Can open everything in your Fridge, including files you add later. To pick files one by one, <Link to="/admin?section=testers">turn that off in Test accounts</Link>.</span>
+            </p>
+          )}
+          {!opensEverything && SECTIONS.map(([key, title]) => {
             const inSection = rows.filter((row) => row.section === key);
             if (inSection.length === 0 && key !== 'kids') return null;
             return <ShareGroup key={`${person.id}/${key}`} id={key} title={title} rows={inSection} person={person} onChange={change} />;
