@@ -99,7 +99,7 @@ export function orchard(world, landscape, shape, level) {
     apples.push(apple);
   }
   let count = 0,
-    seconds = 70 + required,
+    seconds = required === 10 ? 30 : 70 + required,
     phase = 'ready';
   return {
     get phase() {
@@ -134,7 +134,10 @@ export function orchard(world, landscape, shape, level) {
         if (count >= required) {
           phase = 'won';
           sound.play('finish');
-        } else if (!seconds) phase = 'lost';
+        } else if (seconds < 1e-8) {
+          seconds = 0;
+          phase = 'lost';
+        }
       }
       return { count, required, phase, seconds: Math.ceil(seconds), bearing: Math.round(bearing * 10) / 10 };
     },

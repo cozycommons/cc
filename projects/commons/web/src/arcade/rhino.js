@@ -1,6 +1,6 @@
 import { captureScene } from './rhinoCinema';
 import { giraffe, zooMaze } from './rhinoMaze';
-import { quests, village } from './rhinoStory';
+import { conversation, quests, village } from './rhinoStory';
 import { hazards, orchard } from './rhinoChallenge';
 import { gameSound } from './rhinoSound';
 import { createEffects } from './rhinoEffects';
@@ -59,7 +59,13 @@ export function startRhino(canvas, report, saved) {
   const hero = new T.Group();
   scene.add(hero, world);
   const landscape = nature(scene, hero, sun, renderer);
-  let level = saved?.level ?? 1,
+  // Earlier local previews had ten trail stages followed by the zoo.
+  let migratedLevel;
+  if (saved && !saved.chapterSize && saved.level > 5) {
+    migratedLevel = saved.level <= 10 ? 5 : saved.level === 11 ? 6 : Math.min(10, saved.level - 5);
+    saved = null;
+  }
+  let level = migratedLevel ?? saved?.level ?? 1,
     pads,
     walls,
     gate,
@@ -80,9 +86,18 @@ export function startRhino(canvas, report, saved) {
   const keys = new Set();
   const stick = { x: 0, y: 0 };
   const pos = hero.position;
-  const chase = createChase(scene);
+  const pursuit = new T.Group();
+  scene.add(pursuit);
+  const chase = createChase(pursuit);
   const sound = gameSound();
   const disaster = hazards(scene);
+  let villager,
+    arm,
+    dialogue = [],
+    line = 0,
+    lastTurn = -Infinity,
+    met = false,
+    finishedTrail = false;
   let hunt,
     journal = false;
   function startHunt() {
@@ -110,7 +125,7 @@ export function startRhino(canvas, report, saved) {
   friend.visible = false;
   let finale = null,
     maze,
-    unlocked = saved?.unlocked ?? false;
+    unlocked = saved?.unlocked ?? level >= 7;
   function selectAnimal(asMagic, asGiraffe = false) {
     magic = asMagic;
     landscape.select(asMagic);
@@ -119,7 +134,7 @@ export function startRhino(canvas, report, saved) {
   }
   function startMaze() {
     blur();
-    level = 11;
+    level = 6;
     bonus = false;
     hero.rotation.set(0, 0, 0);
     selectAnimal(false);
@@ -147,15 +162,12 @@ export function startRhino(canvas, report, saved) {
       renderer.setAnimationLoop(render);
       return;
     }
-    if (!finished && hunt?.phase !== 'won' && maze?.phase !== 'exit') return;
+    if (!finished && hunt?.phase !== 'won') return;
     bonus = false;
     hunt = null;
     score += points;
-    if (maze) {
-      maze = null;
-      sound.music(false);
-    }
-    if (level === 20) {
+
+    if (level === 10) {
       level = 1;
       score = 0;
       unlocked = false;
@@ -365,7 +377,15 @@ export function startRhino(canvas, report, saved) {
       }
       return { x, y, z, w, d, launch };
     });
-    if (level <= 10) village(world, shape, level, -2.42, 0, -1.66);
+    met = false;
+    villager = null;
+    if (level <= 5) {
+      villager = new T.Group();
+      village(villager, shape, level, 0, 0, 0);
+      villager.position.set(-2.42, 0, -1.66);
+      world.add(villager);
+      arm = villager.children.at(-4);
+    }
     const end = pads.at(-1);
     gate = new T.Mesh(new T.TorusGeometry(1.95, 0.23, 8, 32), new T.MeshBasicMaterial({ color: 0xffdb45 }));
     gate.position.set(end.x, end.y + 2, end.z - 2.65);
@@ -374,6 +394,7 @@ export function startRhino(canvas, report, saved) {
   }
   build();
   if (saved) {
+    met = !!saved.met;
     checkpoint = saved.checkpoint;
     selectAnimal(saved.magic, saved.giraffe);
     pos.fromArray(saved.position);
@@ -388,7 +409,7 @@ export function startRhino(canvas, report, saved) {
     }
   }
   if (saved?.hunt) startHunt();
-  if (saved?.maze) startMaze();
+  if (saved?.maze || migratedLevel === 6) startMaze();
   function burst(block, frozen) {
     const mesh = shape(
       world,
@@ -405,7 +426,7 @@ export function startRhino(canvas, report, saved) {
     particles.push({ mesh, v, life: 0.88 });
   }
   function action(code) {
-    if (bonus || journal || finale) return;
+    if (finishedTrail || bonus || journal || finale) return;
     if (maze && code === 'KeyR') {
       startMaze();
       return;
@@ -435,20 +456,61 @@ export function startRhino(canvas, report, saved) {
     if (code === 'KeyR') reset();
   }
   function toggleJournal() {
-    if (bonus || hunt || maze || level > 10) return;
+    if (bonus || hunt || maze || finale || !villager) return;
     journal = !journal;
+    pursuit.visible = !journal;
+    if (journal) {
+      hero.rotation.y = Math.atan2(pos.x - villager.position.x, pos.z - villager.position.z);
+      met = true;
+      line = 0;
+      dialogue = conversation(level, !walls[quests[level - 1].wall].blocks.length);
+      lastTurn = performance.now();
+    }
     blur();
-    report((prev) => ({ ...prev, journal }));
+    if (!journal) hero.rotation.y = heading;
+    report((prev) => ({ ...prev, journal, dialogue, line }));
+  }
+  function nextLine() {
+    if (!journal || performance.now() - lastTurn < 260) return;
+    lastTurn = performance.now();
+    if (line + 1 === dialogue.length) {
+      toggleJournal();
+      return;
+    }
+    line++;
+    sound.play('tap');
+    report((prev) => ({ ...prev, line }));
+  }
+  function replay() {
+    if (finishedTrail) {
+      finishedTrail = false;
+      continueRun(0, true);
+    }
   }
   function down(e) {
+    if (finishedTrail) {
+      if (!e.repeat && e.code === 'Enter') replay();
+      return;
+    }
     if (finale) return;
     if (maze?.phase === 'caught' && (e.code === 'Enter' || e.code === 'Space')) {
       e.preventDefault();
       startMaze();
       return;
     }
-    if (e.code === 'KeyH' && !e.repeat) toggleJournal();
-    if (journal) return;
+    if (journal) {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (e.code === 'Escape') toggleJournal();
+        else if (['Enter', 'Space', 'KeyE', 'KeyH'].includes(e.code)) nextLine();
+      }
+      return;
+    }
+    if (villager && !bonus && !hunt && ['KeyH', 'KeyE'].includes(e.code) && !e.repeat) {
+      e.preventDefault();
+      toggleJournal();
+      return;
+    }
     if (bonus) return;
     if (hunt && hunt.phase !== 'running') {
       if (!e.repeat && (e.code === 'Enter' || e.code === 'Space')) {
@@ -490,7 +552,11 @@ export function startRhino(canvas, report, saved) {
   window.addEventListener('blur', blur);
   const held = (a, b) => Number(keys.has(a) || keys.has(b));
   function step(dt) {
-    if (bonus || journal || finale) return;
+    if (finishedTrail || bonus || journal || finale) return;
+    if (villager && !met && !hunt && !maze && pos.z < 0) {
+      toggleJournal();
+      return;
+    }
     time += dt;
     let x = stick.x + held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     let z = stick.y + held('KeyS', 'ArrowDown') - held('KeyW', 'ArrowUp');
@@ -498,7 +564,10 @@ export function startRhino(canvas, report, saved) {
       maze.step(dt, x, z, time);
       unlocked = maze.found;
       if (maze.phase === 'exit') {
-        continueRun(0);
+        maze = null;
+        sound.music(false);
+        landscape.overhead(false);
+        startHunt();
         return;
       }
       const token = [maze.phase, magic, friend.visible].join();
@@ -669,7 +738,7 @@ export function startRhino(canvas, report, saved) {
       pos.y >= pads.at(-1).y - 0.01 &&
       walls.every((w) => !w.blocks.length)
     ) {
-      if (level === 10) {
+      if (level === 5) {
         blur();
         hero.rotation.set(0, 0, 0);
         wake.visible = friend.visible = false;
@@ -680,12 +749,18 @@ export function startRhino(canvas, report, saved) {
         finale = captureScene({ world, shape, landscape, sound, report, hero, camera });
         return;
       }
-      if (level % 3 === 0 && level !== 12) {
+      if (level % 3 === 0) {
         startHunt();
         sound.play('finish');
         return;
       }
       sound.play('finish');
+      if (level === 10) {
+        finishedTrail = true;
+        blur();
+        report({ finishedTrail, score, level });
+        return;
+      }
       continueRun(0, true);
       return;
     }
@@ -699,7 +774,7 @@ export function startRhino(canvas, report, saved) {
       victory > 0
         ? checkpoint
           ? 'Checkpoint reached!'
-          : level === 12
+          : level === 7
             ? 'Free of the zoo!'
             : ['Meadow logs', 'Desert quicksand', 'Alpine ice'][(level - 1) % 3]
         : !next
@@ -790,6 +865,22 @@ export function startRhino(canvas, report, saved) {
       renderer.render(scene, maze.camera);
       return;
     }
+    if (villager && !hunt) {
+      const talk = journal && line === 0;
+      const facing = Math.atan2(pos.x - villager.position.x, pos.z - villager.position.z);
+      const turn = facing - villager.rotation.y;
+      villager.rotation.y += Math.atan2(sin(turn), cos(turn)) * 0.12;
+      arm.rotation.z = -0.48 + (talk ? 0.51 : 0.27) * sin(ms * 0.006);
+      arm.rotation.x = journal ? 0.53 * sin(ms * 0.008) : 0.2;
+      if (journal) {
+        const mid = pos.clone().lerp(villager.position, 0.5);
+        const radius = Math.max(4.8, 3.4 / camera.aspect, pos.distanceTo(villager.position) * 0.9);
+        camera.position.set(mid.x - radius * 0.32, mid.y + radius * 0.46, mid.z + radius * 0.92);
+        camera.lookAt(mid.x + (canvas.clientHeight <= 480 ? radius * 0.39 : 0), mid.y + 0.22, mid.z);
+        renderer.render(scene, camera);
+        return;
+      }
+    }
     const radius = (camera.aspect < 0.8 ? 9 : 7) + (friend.visible ? 1.6 : 0);
     camera.position.set(
       pos.x + sin(yaw) * radius * cos(pitch),
@@ -810,6 +901,8 @@ export function startRhino(canvas, report, saved) {
   return {
     snapshot() {
       return {
+        chapterSize: 5,
+        met,
         maze: !!maze,
         unlocked,
         giraffe: friend.visible,
@@ -829,7 +922,9 @@ export function startRhino(canvas, report, saved) {
         cleared: walls.filter((w) => !w.blocks.length).map((w) => w.i),
       };
     },
+    replay,
     toggleJournal,
+    nextLine,
     continueRun,
     huntAction,
     sound,

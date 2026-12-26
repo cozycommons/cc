@@ -30,51 +30,16 @@ export const quests = [
   {
     name: 'Suri',
     task: 'Lyra, lift the violet spell on my compass.',
-    clue: 'Five lights! Follow the needle to Ivo’s frozen bell.',
+    clue: 'Five lights! Follow the needle through the gold ring to your village.',
     wall: 2,
     coat: 0x8544ad,
-  },
-  {
-    name: 'Ivo',
-    task: 'Bram, melt the ice around my bell.',
-    clue: 'Six lights! The bell calls Mae. Bring apples to her mill.',
-    wall: 0,
-    coat: 0xa83524,
-  },
-  {
-    name: 'Mae',
-    task: 'Bram, smash the bricks over my old trail.',
-    clue: 'Seven lights! The trail leads to Sol’s desert watchtower.',
-    wall: 0,
-    coat: 0x345373,
-  },
-  {
-    name: 'Sol',
-    task: 'Lyra, dispel the violet barrier around my beacon.',
-    clue: 'Eight lights! Pip is signaling from the high pass.',
-    wall: 2,
-    coat: 0xb77618,
-  },
-  {
-    name: 'Pip',
-    task: 'Bram, thaw the ice to reveal our village crest.',
-    clue: 'Nine lights! Take apples to Fern at the village gate.',
-    wall: 1,
-    coat: 0x2a7755,
-  },
-  {
-    name: 'Fern',
-    task: 'Lyra, cast your spell to unseal the last lantern.',
-    clue: 'Ten lights! Run through the gold ring to the village feast.',
-    wall: 2,
-    coat: 0x753787,
   },
 ];
 
 export function village(world, shape, level, x, y, z) {
   const task = quests[level - 1];
   const at = (type, color, a, b, c, w, h, d) => shape(world, type, color, x + a, y + b, z + c, w, h, d);
-  if (level === 10) {
+  if (level === 5) {
     x -= 2.7;
     z -= 2;
     at('box', 0xffdb99, 0, 1, 0, 3, 2, 2);
@@ -82,7 +47,7 @@ export function village(world, shape, level, x, y, z) {
     at('box', 0x563827, 0, 0.64, 1.01, 0.68, 1.28, 0.12);
     for (const s of [-1, 1]) at('box', 0xffe176, s * 0.92, 1.2, 1.03, 0.63, 0.74, 0.1);
   }
-  if (level === 10) {
+  if (level === 5) {
     x += 2.7;
     z += 2;
   }
@@ -119,4 +84,63 @@ export function finalLantern(world, shape) {
   shape(world, 'ball', 0xffc94f, 0, 2.58, -3.2, 0.58, 0.75, 0.58);
   shape(world, 'cone', 0x462714, 0, 3.02, -3.2, 0.8, 0.4, 0.8);
   return bars.map((mesh) => ({ mesh, y: mesh.position.y }));
+}
+
+const exchanges = [
+  [
+    'Are you two lost? I’m Neri. I mend the carts that bring apples down from the valley.',
+    'Bram',
+    'I carried a calf across the flooded river. By the time I turned back, my herd was gone.',
+    'Lyra',
+    'We’re looking for the orchard by the old bell. Can you point us home?',
+    'Cross the logs and bear right. My cart wheel is behind the first wall. Its lantern will show you the canyon.',
+  ],
+  [
+    'Neri sent you! Come rest in the shade. I used to draw maps for the orchard growers.',
+    'Lyra',
+    'I followed a falling star over the ridge and lost the path. Is the orchard on your map?',
+    'Bram',
+    'I can warm the ice without burning the paper. Which way?',
+    'Keep left across the sand. Jump out if you sink. My map is frozen into the first wall.',
+  ],
+  [
+    'You found Snow Pass! I’m Lark. I light the way for the ferry at dusk.',
+    'Bram',
+    'The river leads home! Does the ferry still run?',
+    'Lyra',
+    'I can light the beacon if you show me the seal.',
+    'Brake early on the ice. The violet seal is the third wall. Bring some apples for the ferryman beyond the ring.',
+  ],
+  [
+    'Apples from the pass! My crew will love these. I’d give you a lift, but the landing is blocked.',
+    'Bram',
+    'I hear the old orchard bell across the water. How can we help?',
+    'Lyra',
+    'I’ll guide you over the logs, Bram. You clear the landing.',
+    'Follow the logs to the ice, then return to the middle for the second wall. Beyond it, dash and jump from the gold stripes.',
+  ],
+  [
+    'I’m Suri. Neri and Lark went ahead to light the way for you. My compass points to your orchard.',
+    'Lyra',
+    'I can smell the apple blossoms! Is the bell just past those dunes?',
+    'Bram',
+    'One more lantern, Lyra. We’ll walk the last stretch together.',
+    'Jump out of the sand and head left to the third wall. Free my compass there, then follow the gold ring home.',
+  ],
+];
+
+export function conversation(level, complete) {
+  const { name, task, clue } = quests[level - 1];
+  const [greeting, first, reply, second, answer, directions] = exchanges[level - 1];
+  return complete
+    ? [
+        [name, clue],
+        [second, level === 5 ? 'Together, all the way to the door.' : 'We’ll follow the light. Stay safe.'],
+      ]
+    : [
+        [name, greeting],
+        [first, reply],
+        [second, answer, directions],
+        [name, directions + ' ' + task],
+      ];
 }

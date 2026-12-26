@@ -106,7 +106,13 @@ export default function CousinGame() {
       >
         {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
-      {hud.ending ? (
+      {hud.finishedTrail ? (
+        <section className="hunt">
+          <b>Chapter Two complete · Level 10/10</b>
+          <p>Bram, Lyra and Kito escaped together!</p>
+          <button onClick={() => game.current.replay()}>Play again (Enter)</button>
+        </section>
+      ) : hud.ending ? (
         <div className="lantern-end">
           <strong>{hud.speaker}</strong>
           <p>{hud.line}</p>
@@ -131,29 +137,31 @@ export default function CousinGame() {
             <button className="quest-note" onClick={() => game.current.toggleJournal()}>
               <b>
                 {hud.complete ? '✓ ' : ''}
-                {quests[hud.level - 1]?.name ?? 'Home'} <kbd>H</kbd>
+                Talk to {quests[hud.level - 1]?.name ?? 'Home'} <kbd>E</kbd>
               </b>{' '}
               {hud.story}
             </button>
           )}
           {hud.journal && (
-            <div className="ridge-rhythm journal">
-              <h2>The Lantern Trail</h2>
-              <p>
-                Bram the rhino followed a flood downstream to rescue a calf. When the water fell, his trail
-                had vanished.
-              </p>
-              <p>
-                Lyra the unicorn chased a falling star over Snow Pass. A storm buried her hoofprints. Now the
-                two friends are looking for their orchard village.
-              </p>
-              <p>{hud.story}</p>
-              <button onClick={() => game.current.toggleJournal()}>Return to trail (H)</button>
+            <div className="lantern-dialog" role="dialog" aria-label="Village conversation">
+              <div>
+                <b>{hud.dialogue[hud.line][0]}</b>
+                <span>
+                  {hud.line + 1} of {hud.dialogue.length}
+                </span>
+                <p aria-live="polite">{hud.dialogue[hud.line][1]}</p>
+                <button onClick={() => game.current.toggleJournal()}>
+                  Close <kbd>Esc</kbd>
+                </button>
+                <button onClick={() => game.current.nextLine()}>
+                  {hud.line + 1 === hud.dialogue.length ? 'Back to trail' : 'Next'} <kbd>Enter</kbd>
+                </button>
+              </div>
             </div>
           )}
           {hud.maze ? (
             <section className="hunt">
-              <b>Chapter Two　Escape the Zoo</b>
+              <b>Chapter Two　Escape the Zoo · Level 6/10</b>
               <div>
                 {hud.maze === 'caught'
                   ? 'Caught by the keepers!'
@@ -180,12 +188,16 @@ export default function CousinGame() {
                     {hud.hunt.phase === 'won'
                       ? [
                           'Orin awaits at the river crossing.',
-                          'Follow the lanterns to Mae’s mill.',
-                          'Fern is waiting at the village gate.',
+                          'Lead Kito onto the meadow trail.',
+                          'One last crossing to freedom.',
                         ][hud.level / 3 - 1]
                       : hud.hunt.phase === 'lost'
-                        ? 'Time’s up'
-                        : 'Follow the arrow and run to the apples.'}
+                        ? hud.level === 3
+                          ? 'Time’s up · 10 apples in 30 seconds'
+                          : 'Time’s up'
+                        : hud.level === 3
+                          ? 'Follow the arrow · 10 apples in 30 seconds'
+                          : 'Follow the arrow and run to the apples.'}
                   </div>
                   <button onClick={() => game.current.huntAction()}>
                     {hud.hunt.phase === 'won'
@@ -201,10 +213,10 @@ export default function CousinGame() {
           ) : (
             <section aria-live="polite">
               <small>
-                {hud.level > 10 ? 'Chapter Two　Escape the Zoo' : 'Chapter One　The Lantern Trail'}
+                {hud.level > 5 ? 'Chapter Two　Escape the Zoo' : 'Chapter One　The Lantern Trail'}
               </small>
               <b>
-                Level {hud.level}/{hud.level > 10 ? 20 : 10}　{hud.broken}/3 walls
+                Level {hud.level}/{hud.level > 5 ? 10 : 5}　{hud.broken}/3 walls
               </b>
               <div className="rhino-hp">
                 <span>♥ {hud.hp ?? 100} HP</span>

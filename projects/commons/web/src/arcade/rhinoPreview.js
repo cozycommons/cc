@@ -24,11 +24,11 @@ export function watchPreview(game) {
     'rhinoStory.js',
     'rhinoMaze.js',
     'rhinoCinema.js',
-    'rhinoCinema.js',
-    'rhinoMaze.js',
+
     'rhinoSound.js',
     'RidgeRhythm.jsx',
   ];
+  if (import.meta.url.includes('/expedition')) files.length = 1;
   let version,
     stopped = false,
     busy = false;
