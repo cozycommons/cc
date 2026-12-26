@@ -143,18 +143,29 @@ export default function CousinGame() {
             </button>
           )}
           {hud.journal && (
-            <div className="lantern-dialog" role="dialog" aria-label="Village conversation">
+            <div
+              className="lantern-dialog"
+              role="dialog"
+              aria-label={hud.maze ? 'Meet Kito' : 'Village conversation'}
+            >
               <div>
                 <b>{hud.dialogue[hud.line][0]}</b>
                 <span>
                   {hud.line + 1} of {hud.dialogue.length}
                 </span>
                 <p aria-live="polite">{hud.dialogue[hud.line][1]}</p>
-                <button onClick={() => game.current.toggleJournal()}>
-                  Close <kbd>Esc</kbd>
-                </button>
+                {!hud.maze && (
+                  <button onClick={() => game.current.toggleJournal()}>
+                    Close <kbd>Esc</kbd>
+                  </button>
+                )}
                 <button onClick={() => game.current.nextLine()}>
-                  {hud.line + 1 === hud.dialogue.length ? 'Back to trail' : 'Next'} <kbd>Enter</kbd>
+                  {hud.line + 1 === hud.dialogue.length
+                    ? hud.maze
+                      ? 'Play as Kito'
+                      : 'Back to trail'
+                    : 'Next'}{' '}
+                  <kbd>Enter</kbd>
                 </button>
               </div>
             </div>
@@ -162,18 +173,7 @@ export default function CousinGame() {
           {hud.maze ? (
             <section className="hunt">
               <b>Chapter Two　Escape the Zoo · Level 8/10</b>
-              <div>
-                {hud.maze === 'caught'
-                  ? 'Caught by the keepers!'
-                  : hud.maze === 'friend'
-                    ? 'Meet Kito! Giraffe unlocked.'
-                    : hud.unlocked
-                      ? 'Reach the green exit'
-                      : 'Find Kito and dodge the keepers'}
-              </div>
-              {hud.maze === 'caught' && (
-                <button onClick={() => game.current.action('KeyR')}>Retry (Enter)</button>
-              )}
+              <div>{hud.unlocked ? 'Reach the green exit' : 'Find Kito and dodge the keepers'}</div>
             </section>
           ) : hud.hunt ? (
             <section className="hunt">

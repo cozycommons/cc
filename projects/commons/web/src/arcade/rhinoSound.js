@@ -64,7 +64,13 @@ export function gameSound() {
   }
   function play(kind) {
     if (!context || muted) return;
-    if (kind === 'lock' || kind === 'gate') {
+    if (kind === 'fall') {
+      layer(1850, 110, 1.36, 0.48, 0, true);
+      layer(410, 64, 1.12, 0.13);
+    } else if (kind === 'down') {
+      layer(165, 38, 0.68, 0.34);
+      layer(540, 65, 0.72, 0.4, 0.12, true);
+    } else if (kind === 'lock' || kind === 'gate') {
       for (let i = 0; i < 3; i++) {
         layer(2400, 90, 0.38, 0.62, i * 0.085, true);
         layer(690 + i * 380, 430, 0.31, 0.18, 0.03 + i * 0.09);

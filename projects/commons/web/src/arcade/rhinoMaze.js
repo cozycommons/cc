@@ -68,8 +68,13 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
           shape(world, 'box', 0xffed77, p.x + s * 0.39, 0.27, p.z, 0.34, 0.12, 1.35).rotation.y = s * 0.67;
       }
     }
+  const foreground = world.children.filter((mesh) => mesh.position.x > 0 && Math.abs(mesh.position.z) < 6);
   const buddy = giraffe(world, shape);
-  buddy.visible = !alreadyFound;
+  const marker = shape(world, 'cone', 0xffcb36, 0, 5.9, 0, 1.5, 1.3, 1.5);
+  marker.rotation.z = Math.PI;
+  buddy.scale.setScalar(1.23);
+  marker.visible = buddy.visible = !alreadyFound;
+  const refuge = shape(world, 'round', 0x96c852, 0, 0.035, 0, 2.82, 0.07, 2.82);
   const guards = [
     [1, 1],
     [9, 9],
@@ -88,7 +93,7 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
     target = null,
     active = false,
     phase = 'ready',
-    message = 0,
+    grace = 0,
     found = alreadyFound;
   hero.position.copy(tile(x, z));
   hero.rotation.set(0, 0, 0);
@@ -119,6 +124,20 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
   }
   return {
     camera,
+    meetingCamera(view, time) {
+      buddy.rotation.x = 0.036 * Math.sin(time * 4);
+      view.position.set(Math.max(7.7, 4.8 / view.aspect), 3.55, 0.02);
+      view.lookAt(0, view.aspect > 1.5 ? 1.92 : 1.07, view.aspect > 1.5 ? -2.25 : 0);
+    },
+    resume() {
+      for (const hedge of foreground) hedge.visible = true;
+      buddy.visible = false;
+      hero.position.copy(tile(x, z));
+      hero.rotation.set(0, 0, 0);
+      for (const guard of guards) guard.model.visible = true;
+      phase = 'chase';
+      grace = 2.5;
+    },
     get phase() {
       return phase;
     },
@@ -132,9 +151,11 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
     },
     step(dt, dx, dz, time) {
       if (phase === 'caught' || phase === 'exit') return;
-      message -= dt;
-      buddy.rotation.y = time;
-      buddy.position.y = 0.29 * Math.abs(Math.sin(time * 4));
+      if (phase === 'meeting') return;
+      grace = Math.max(0, grace - dt);
+      buddy.rotation.y = 1.45 + 0.5 * Math.sin(time);
+      marker.position.y = 6.4 + 0.36 * Math.sin(time * 4);
+      buddy.position.y = refuge.position.y + 0.035;
       if (!target && Math.hypot(dx, dz) > 0.3) {
         const a = x + (Math.abs(dx) > Math.abs(dz) ? Math.sign(dx) : 0);
         const b = z + (a === x ? Math.sign(dz) : 0);
@@ -150,9 +171,17 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
         target = null;
         if (!found && grid[z][x] === 'F') {
           found = true;
-          buddy.visible = false;
-          message = 2.8;
+          phase = 'meeting';
+          for (const hedge of foreground) hedge.visible = false;
+          marker.visible = false;
+          buddy.scale.setScalar(1);
+          buddy.position.set(0, 0, -1.82);
+          buddy.rotation.y = Math.PI - 0.24;
+          hero.position.set(0, 0, 1.98);
+          hero.rotation.y = -0.23;
+          for (const guard of guards) guard.model.visible = false;
           sound.play('magic');
+          return;
         }
         if (found && grid[z][x] === 'E') {
           phase = 'exit';
@@ -160,6 +189,7 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
           return;
         }
       }
+      if (grace > 0) return;
       for (const guard of guards) {
         guard.target ??= nextGuard(guard.x, guard.z);
         if (guard.target && move(guard.model, guard.target, 4.05 * dt)) {
@@ -172,8 +202,7 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
           return;
         }
       }
-      if (message > 0) phase = 'friend';
-      else phase = 'chase';
+      phase = 'chase';
     },
   };
 }
