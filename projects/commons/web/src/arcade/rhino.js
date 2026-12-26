@@ -1,3 +1,5 @@
+import { kitoGate } from './rhinoStairs';
+import { haunt } from './rhinoHaunt';
 import { rush } from './rhinoRush';
 import { zooCourse, habitats } from './rhinoZoo';
 import { destination } from './rhinoExit';
@@ -62,8 +64,24 @@ export function startRhino(canvas, report, saved) {
   const hero = new T.Group();
   scene.add(hero, world);
   const landscape = nature(scene, hero, sun, renderer);
-  if (new URLSearchParams(location.search).get('scene') === 'rush')
-    return rush({ scene, hero, landscape, shape, camera, renderer, canvas, report, world, shapes, paints });
+  const route = new URLSearchParams(location.search).get('scene');
+  if (['manor', 'pot', '10', '11', '12', '13', '14'].includes(route))
+    return haunt({ scene, hero, landscape, shape, camera, renderer, canvas, report, shapes, paints }, route);
+  if (['rush', '8', '9'].includes(route))
+    return rush({
+      level: route === 'rush' ? 7 : Number(route),
+      scene,
+      hero,
+      landscape,
+      shape,
+      camera,
+      renderer,
+      canvas,
+      report,
+      world,
+      shapes,
+      paints,
+    });
   let level = resumeStage(saved);
   let preview;
   if (import.meta.env.DEV && !saved) {
@@ -77,6 +95,9 @@ export function startRhino(canvas, report, saved) {
   }
   if (saved && (saved.level !== level || (saved.hunt && level !== 2))) saved = null;
 
+  let lock,
+    spit = false,
+    lockOpen = false;
   let zoo, pads, walls, gate, checkpoint, jump, boost, fuel, grace, yaw, pitch;
   let intro,
     speedY,
@@ -240,6 +261,9 @@ export function startRhino(canvas, report, saved) {
     hero.rotation.x = 0;
   }
   function build() {
+    lock?.dispose();
+    lock = null;
+    lockOpen = spit = false;
     zoo?.dispose();
     zoo = null;
     landscape.overhead(false);
@@ -395,6 +419,7 @@ export function startRhino(canvas, report, saved) {
       }
       return { x, y, z, w, d, launch };
     });
+    if (level === 6) lock = kitoGate(world, 0, 0, -3.8, sound);
     met = false;
     villager = null;
     if (level <= 3) {
@@ -411,6 +436,11 @@ export function startRhino(canvas, report, saved) {
   }
   build();
   if (saved) {
+    if (lock && (saved.lockOpen || saved.position[2] < -1.1)) {
+      lock.dispose();
+      lock = null;
+      lockOpen = true;
+    }
     met = !!saved.met;
     checkpoint = saved.checkpoint;
     selectAnimal(saved.magic, saved.giraffe);
@@ -531,6 +561,7 @@ export function startRhino(canvas, report, saved) {
       boost = 0.215;
       sound.play('charge');
     }
+    if (code === 'KeyF' && friend.visible) spit = true;
     if (code === 'KeyF' && !friend.visible) fuel = 0.52;
     if (code === 'KeyR' && pos.y >= -1) reset();
   }
@@ -820,10 +851,17 @@ export function startRhino(canvas, report, saved) {
         }
       }
     }
-    const zooHint = zoo?.step(dt, pos);
+    const latch = lock?.step(dt, hero, friend.visible, spit);
+    spit = false;
+    if (latch) {
+      lockOpen = latch.open;
+      if (!lockOpen) pos.z = max(-1, pos.z);
+    }
+    const zooHint = !latch?.blocked && zoo?.step(dt, pos);
     const previousHp = chase.hp;
-    const weather = disaster.step(dt, pos, level, walking || boost > 0, sound);
-    if (!disaster.active) chase.step(dt, pos, pads, level, walking || boost > 0, hero.rotation.y);
+    const weather = !latch?.blocked && disaster.step(dt, pos, level, walking || boost > 0, sound);
+    if (!latch?.blocked && !disaster.active)
+      chase.step(dt, pos, pads, level, walking || boost > 0, hero.rotation.y);
     shake = max(0, shake - dt);
     if (chase.hp < previousHp) impact();
     if (pos.y < -1.65 || !chase.hp || weather === 'Swept back to checkpoint') {
@@ -930,7 +968,8 @@ export function startRhino(canvas, report, saved) {
     const hint =
       respawn > 0
         ? 'Back in action!'
-        : (chase.tickled && chase.message) ||
+        : latch?.hint ||
+          (chase.tickled && chase.message) ||
           weather ||
           zooHint ||
           chase.message ||
@@ -1082,6 +1121,7 @@ export function startRhino(canvas, report, saved) {
         speedY,
         intro,
         hp: chase.hp,
+        lockOpen,
         cleared: walls.filter((w) => !w.blocks.length).map((w) => w.i),
       };
     },
@@ -1099,6 +1139,7 @@ export function startRhino(canvas, report, saved) {
       pitch = min(1, max(0.1, pitch + dy * 0.005));
     },
     dispose() {
+      lock?.dispose();
       finale?.dispose();
       observer.disconnect();
       window.removeEventListener('keydown', down);

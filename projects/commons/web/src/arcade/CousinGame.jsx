@@ -89,12 +89,29 @@ export default function CousinGame() {
         <details className="test-levels">
           <summary>Levels</summary>
           <nav aria-label="Test levels">
-            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
-              <a key={n} href={n === 7 ? '?scene=rush' : n === 5 ? '?scene=kito' : '?level=' + n}>
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((n) => (
+              <a
+                key={n}
+                href={
+                  n >= 8 ? '?scene=' + n : n === 7 ? '?scene=rush' : n === 5 ? '?scene=kito' : '?level=' + n
+                }
+              >
                 {n}
-                {n === 5 ? ' Maze' : n === 7 ? ' Rush' : ''}
+                {n === 5
+                  ? ' Maze'
+                  : n === 7
+                    ? ' Rush'
+                    : n === 11
+                      ? ' Key'
+                      : n === 12
+                        ? ' Free'
+                        : n === 13
+                          ? ' Fly'
+                          : ''}
               </a>
             ))}
+            <a href="?scene=manor">Manor</a>
+            <a href="?scene=pot">Pot</a>
             <a href="?scene=apples">Apples</a>
             <a href="?scene=cage">Cage</a>
           </nav>
@@ -122,7 +139,15 @@ export default function CousinGame() {
       >
         {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
-      {hud.finishedTrail ? (
+      {hud.haunt && !hud.level ? (
+        <div className="vesper">
+          <strong>{hud.started ? hud.speaker : 'Chapter Four · Midnight Manor'}</strong>
+          <p>{hud.hint}</p>
+          <button onClick={() => game.current.action('Enter')}>
+            {hud.started ? 'Skip' : 'Enter mansion'} ↵
+          </button>
+        </div>
+      ) : hud.finishedTrail ? (
         <section className="hunt">
           <b>Chapter Two complete · Level 6/6</b>
           <p>Bram, Lyra and Kito escaped together!</p>
@@ -189,11 +214,43 @@ export default function CousinGame() {
               </div>
             </div>
           )}
-          {hud.rush ? (
+          {hud.haunt ? (
+            <section className="hunt">
+              <small>CHAPTER FOUR · MIDNIGHT MANOR</small>
+              <b>
+                {hud.level === 1
+                  ? 'Cauldron climb'
+                  : hud.level === 10
+                    ? '10 · The Crooked Stair'
+                    : hud.level === 11
+                      ? '11 · The Lost Key'
+                      : hud.level === 2
+                        ? '12 · Use the golden key'
+                        : hud.level === 12
+                          ? '12 · Fire in the Rafters'
+                          : hud.level === 13
+                            ? '13 · Dragon Flight'
+                            : '14 · The Haunted Hall'}
+                {' · '}
+                {hud.progress}%
+              </b>
+              {hud.freed && <small>Dragon unlocked · {hud.dragon ? 'Dragon' : 'Switch with Q or tap'}</small>}
+              <div>{hud.complete ? 'Everyone escaped Midnight Manor!' : hud.hint}</div>
+              {hud.complete && <button onClick={() => game.current.action('Enter')}>Play again ↵</button>}
+            </section>
+          ) : hud.rush ? (
             <section>
-              <small>CHAPTER THREE　 /　 07</small>
-              <b>Rush Hour　{hud.progress}%</b>
+              <small>CHAPTER THREE　 /　 0{hud.level}</small>
+              <b>
+                {hud.level === 7 ? 'Rush Hour' : hud.level === 8 ? 'Sunset Express' : 'Midnight Exit'}　
+                {hud.progress}%
+              </b>
               <div>{hud.hint}</div>
+              {hud.won && (
+                <button style={{ pointerEvents: 'auto' }} onClick={() => game.current.action('Enter')}>
+                  {hud.level === 9 ? 'Midnight Manor' : 'Next freeway'} ↵
+                </button>
+              )}
               {hud.caption && <b>{hud.caption}</b>}
             </section>
           ) : hud.maze ? (
@@ -258,10 +315,20 @@ export default function CousinGame() {
           >
             <span />
           </button>
-          <aside>{hud.maze ? 'WASD to move' : 'WASD to move　Drag to look'}</aside>
+          <aside>{hud.maze || hud.haunt ? 'WASD to move' : 'WASD to move　Drag to look'}</aside>
           <button className="rhino-switch" onClick={() => game.current.action('KeyQ')}>
             <Repeat2 size={18} />{' '}
-            {hud.giraffe ? 'To Rhino' : hud.magic ? (hud.unlocked ? 'To Giraffe' : 'To Rhino') : 'To Unicorn'}{' '}
+            {hud.dragon
+              ? 'To Rhino'
+              : hud.giraffe
+                ? hud.freed
+                  ? 'To Dragon'
+                  : 'To Rhino'
+                : hud.magic
+                  ? hud.unlocked
+                    ? 'To Giraffe'
+                    : 'To Rhino'
+                  : 'To Unicorn'}{' '}
             <kbd>Q</kbd>
           </button>
           <footer>
@@ -269,15 +336,20 @@ export default function CousinGame() {
               ['KeyR', 'Reset', 'R', RotateCcw],
               [
                 'KeyF',
-                hud.magic ? (hud.rush ? 'Bridge' : 'Spell') : 'Fire',
+                hud.giraffe ? 'Spit' : hud.magic ? (hud.rush ? 'Bridge' : 'Spell') : 'Fire',
                 'F',
                 hud.magic ? Sparkles : Flame,
               ],
               ['ShiftLeft', hud.magic || hud.giraffe ? 'Dash' : 'Charge', 'Shift', Zap],
-              ['Space', 'Jump', 'Space', ChevronsUp],
+              ['Space', hud.dragon && hud.level === 13 ? 'Fly' : 'Jump', 'Space', ChevronsUp],
             ]
               .filter(([code]) =>
-                hud.maze ? code === 'KeyR' : (!hud.hunt && !hud.giraffe) || code !== 'KeyF',
+                hud.haunt
+                  ? ['Space', 'KeyR'].includes(code) ||
+                    (hud.giraffe && [12, 14].includes(hud.level) && code === 'KeyF')
+                  : hud.maze
+                    ? code === 'KeyR'
+                    : (!hud.hunt && (!hud.giraffe || hud.level === 6)) || code !== 'KeyF',
               )
               .map(([code, label, key, Icon]) => (
                 <button

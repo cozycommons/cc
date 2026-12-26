@@ -1,3 +1,5 @@
+import { cutout } from './rhinoCutout';
+import { giraffe } from './rhinoMaze';
 import { makeVehicle, disposeVehicles } from './rhinoVehicle';
 import * as T from 'three';
 import { highway } from './rhinoHighway';
@@ -6,6 +8,7 @@ import { createEffects } from './rhinoEffects';
 import { gameSound } from './rhinoSound';
 
 export function rush({
+  level,
   scene,
   hero,
   landscape,
@@ -47,7 +50,7 @@ export function rush({
   for (const [i, c] of roofs.entries()) {
     c.rate = i * 0.037;
   }
-  for (const x of [-10, -5, 5, 10])
+  for (const x of level === 7 ? [-10, -5, 5, 10] : [-11, -6, 6, 11])
     for (let i = 0; i < 9; i++)
       car(
         x,
@@ -60,7 +63,17 @@ export function rush({
   world.add(bridge);
   for (let i = 0; i < 20; i++)
     shape(bridge, 'box', i % 2 ? 0xbba1ff : 0x80ecff, 0, 3.3, -44 - i * 1.06, 4.4, 0.12, 0.97);
-  const signs = [-76, -166, -251].map((z) => {
+  if (level > 7) {
+    scene.background = new T.Color(level === 8 ? 0xffbc8c : 0x514584);
+    scene.fog.color.copy(scene.background);
+    for (const i of [1, 2, 5]) {
+      const c = roofs[i];
+      c.x = c.node.position.x = (i === 5 ? -1 : 1) * (level === 8 ? 1.15 : 1.7);
+    }
+  }
+  const signs = (
+    level === 9 ? [-70, -142, -221, -288] : level === 8 ? [-86, -155, -245] : [-76, -166, -251]
+  ).map((z) => {
     const frame = new T.Group();
     world.add(frame);
     for (const s of [-1, 1]) shape(frame, 'box', 0x43596b, s * 14, 5, 0, 0.5, 10, 0.5);
@@ -72,7 +85,10 @@ export function rush({
     return { frame, panel, z, broken: false, warned: false };
   });
   const finish = roofs.at(-1);
-  labels.push(sign(finish.node, 'EXIT  07', 0, 6, -5, 6, 1.6));
+  const kito = giraffe(hero, shape);
+  const portal = cutout(world, -40);
+  let passed = false;
+  labels.push(sign(finish.node, 'EXIT  0' + level, 0, 6, -5, 6, 1.6));
   let t,
     started,
     magic,
@@ -94,6 +110,7 @@ export function rush({
     ['Here we go!', 'Up and over!', 'That was close!', 'Bram, melt that sign!', 'Moonbridge!'],
   ];
   function speak(index, priority = false) {
+    if (kito.visible) return;
     if (!priority && t < until) return;
     phrase = speech[+magic][index];
     until = t + (index > 1 ? 1.85 : 1.2);
@@ -101,6 +118,8 @@ export function rush({
   }
   function reset() {
     sound.silence();
+    passed = kito.visible = false;
+    portal.model.visible = true;
     t = ySpeed = jump = dash = fire = until = dead = 0;
     started = magic = won = bridgeOn = bridge.visible = false;
     landscape.select(false);
@@ -123,20 +142,32 @@ export function rush({
     }
   }
   function action(code) {
-    if (code === 'KeyR' || (won && code === 'Enter')) {
+    if (won && code === 'Enter') {
+      location.assign('?scene=' + (level === 9 ? 'manor' : level + 1));
+      return;
+    }
+    if (code === 'KeyR') {
       reset();
       return;
     }
     if (dead || won) return;
     start();
     if (code === 'KeyQ') {
-      magic = !magic;
-      landscape.select(magic);
+      fire = 0;
+      if (magic) {
+        kito.visible = true;
+        magic = false;
+        landscape.hide();
+      } else {
+        magic = !kito.visible;
+        kito.visible = false;
+        landscape.select(magic);
+      }
       sound.play('magic');
     }
     if (code === 'Space') jump = 0.18;
     if (code === 'ShiftLeft') dash = 0.26;
-    if (code === 'KeyF') {
+    if (code === 'KeyF' && !kito.visible) {
       fire = magic ? 0.95 : 2.25;
       sound.play(magic ? 'magic' : 'fire');
       if (magic) {
@@ -198,7 +229,8 @@ export function rush({
     const x = stick.x + key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft'),
       z = stick.y + key('KeyS', 'ArrowDown') - key('KeyW', 'ArrowUp');
     if (Math.hypot(x, z) > 0.1) start();
-    if (started) t += dt;
+    const waiting = !passed && pos.z <= -37.99 && !kito.visible;
+    if (started && !waiting) t += dt;
     street.position.z = (t * 13) % 120;
     city.step(dt, t);
     for (const c of fleet) {
@@ -220,6 +252,14 @@ export function rush({
     const pace = dash > 0 ? 16 : 9.8;
     pos.x = T.MathUtils.clamp(pos.x + x * pace * dt, -13, 13);
     pos.z += (dash > 0 && z === 0 ? -1 : z) * pace * dt;
+    if (!passed) {
+      if (!kito.visible || Math.abs(pos.x) > 1.2) pos.z = Math.max(-38, pos.z);
+      else if (pos.z <= -40) {
+        passed = true;
+        portal.model.visible = false;
+        sound.play('magic');
+      }
+    }
     const old = pos.y;
     ySpeed -= 25 * dt;
     pos.y += ySpeed * dt;
@@ -247,7 +287,7 @@ export function rush({
       pos.y = 3.35;
       ySpeed = 0;
     }
-    if (keys.has('KeyF') && !magic) fire = Math.max(fire, 0.4);
+    if (keys.has('KeyF') && !magic && !kito.visible) fire = Math.max(fire, 0.4);
     let danger = false;
     for (const s of signs) {
       s.frame.position.z = s.z + t * 13;
@@ -277,7 +317,7 @@ export function rush({
     if (pos.y < 0.38) {
       dead = 1.45;
       sound.play('fall');
-      sound.say(magic ? 'Lyra' : 'Bram', 'Nooo!');
+      if (!kito.visible) sound.say(magic ? 'Lyra' : 'Bram', 'Nooo!');
       phrase = 'Nooo!';
       until = t + 1.45;
     }
@@ -291,27 +331,43 @@ export function rush({
     hero.rotation.y = -x * 0.72;
     landscape.animate(t, Math.hypot(x, z) > 0.1, !ground, dash > 0, fire > 0, dt, pace, 0, false);
     effects.animate(dt, t, fire > 0, canvas.height, 0, magic);
-    const hint = dead
-      ? 'Missed it! Retrying…'
-      : won
-        ? 'Exit reached! Reset to replay'
-        : !started
-          ? 'Move to ride · Jump between roofs'
-          : danger
-            ? magic
-              ? 'Switch to Bram · Fire at the sign'
-              : 'Fire now to melt the sign'
-            : !bridgeOn && pos.z < -29 && pos.z > -65
-              ? magic
-                ? 'Cast Moonbridge · F or Bridge'
-                : 'Switch to Lyra · Cast Moonbridge'
-              : 'Jump from the arrows · Reach the blue truck';
+    if (kito.visible) kito.userData.flail(Math.hypot(x, z) > 0.1 ? t * 0.55 : 0);
+    const hint =
+      !passed && pos.z < -22 && !dead && (!danger || pos.z <= -35)
+        ? kito.visible
+          ? 'Line up with the giraffe · Go through'
+          : 'Giraffe gate · Switch to Kito'
+        : dead
+          ? 'Missed it! Retrying…'
+          : won
+            ? 'Exit reached!'
+            : !started
+              ? 'Move to ride · Jump between roofs'
+              : danger
+                ? magic || kito.visible
+                  ? 'Switch to Bram · Fire at the sign'
+                  : 'Fire now to melt the sign'
+                : !bridgeOn && pos.z < -29 && pos.z > -65
+                  ? magic
+                    ? 'Cast Moonbridge · F or Bridge'
+                    : 'Switch to Lyra · Cast Moonbridge'
+                  : 'Jump from the arrows · Reach the blue truck';
     const caption = !won && t < until ? phrase : '';
     const progress = Math.max(0, Math.min(100, Math.round((-pos.z / 92) * 100)));
-    const token = [hint, magic, caption, progress].join();
+    const token = [hint, kito.visible, magic, caption, progress].join();
     if (token !== prev) {
       prev = token;
-      report({ rush: true, magic, hint, caption, progress });
+      report({
+        rush: true,
+        unlocked: true,
+        giraffe: kito.visible,
+        level,
+        won,
+        magic,
+        hint,
+        caption,
+        progress,
+      });
     }
   }
   function frame(now) {
@@ -355,6 +411,7 @@ export function rush({
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
+      portal.dispose();
       city.dispose();
       sound.dispose();
       effects.dispose();
