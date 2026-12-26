@@ -300,6 +300,18 @@ it('lists rotate and hold with the default keys on every cabinet',async()=>{
   expect(screen.getByText(action).nextElementSibling).toHaveTextContent(keys);
 });
 
+it('shows how far the game has loaded until it can be played',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=data=>fireEvent(window,new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data}));
+ const bar=()=>screen.queryByRole('progressbar',{name:'Loading Sprint'});
+ expect(bar()).toBeInTheDocument();
+ say({type:'cozy-game-progress',at:.62});
+ expect(bar()).toHaveAttribute('aria-valuenow','62');
+ say({type:'cozy-game-ready'});
+ expect(bar()).toBeNull();
+});
 it('covers the board with a click-to-play notice while the page holds keyboard focus',async()=>{
  renderArcade();
  fireEvent.click(await screen.findByRole('button',{name:'Play'}));

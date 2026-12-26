@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import {Link} from 'react-router-dom';
 import {ArrowUp, Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
@@ -7,13 +8,13 @@ import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow, {glide} from './KidsMeadow.jsx';
+import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
-import CozyLoad, {isIncident} from '../perf/CozyLoad.jsx';
 import IncidentStamp from '../perf/IncidentStamp.jsx';
-import {errorClassOf, traceIds} from '../perf/incident.js';
+import {errorClassOf, isIncident, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {useCozyLoad} from '../perf/useCozyLoad.js';
 import './kids-arcade.css';
@@ -30,7 +31,10 @@ const DEFAULT_KIDS_SETTINGS = {
   muted: false,
   preset: 'all',
 };
+const HOLD_MS = 1200;
+const HOLD_HINT_MS = 1100;
 const OPENING_MS = 250;
+const PROGRESS_UNITS = 10000;
 const SLOW_MS = 1200;
 const SESSION_LIMIT_MS = 30000;
 // [say it is slow, offer another go]. The launch request has its own limit, so connect only reaches the first.
@@ -121,15 +125,6 @@ function isPokemonLibrary({app, label} = {}) {
   return app === 'arcade' && (label === POKEMON || String(label).startsWith(`${POKEMON}-`));
 }
 
-function KidsLoading({game, load, children}) {
-  return (
-    <div className="kids-cover">
-      <div className="kids-cover-art"><GameArt id={game.id} thumb={playerAssetUrl(game.thumb_url)} /></div>
-      <CozyLoad load={load}>{children}</CozyLoad>
-    </div>
-  );
-}
-
 function loadLocalPrefs() {
   try {
     const raw = localStorage.getItem(LOCAL_PREFS_KEY);
@@ -175,22 +170,30 @@ function saveCachedBundle(games, owner) {
   }
 }
 
-function HoldButton({durationMs, requireHold = true, onComplete, className, ariaLabel, buttonRef, children}) {
-  const [progress, setProgress] = useState(0);
+// A thumb covers the button it holds, so the ring fills in the middle of the screen.
+function HoldButton({requireHold = true, onComplete, className, ariaLabel, buttonRef, icon: Icon, says, children}) {
+  const [hold, setHold] = useState('');
   const rafRef = useRef(null);
-  const startRef = useRef(0);
 
   const stop = useCallback(() => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    if (!rafRef.current) return;
+    cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
-    setProgress(0);
+    setHold('short');
   }, []);
+
+  useEffect(() => {
+    if (hold !== 'short') return undefined;
+    const timer = setTimeout(() => setHold(''), HOLD_HINT_MS);
+    return () => clearTimeout(timer);
+  }, [hold]);
 
   useEffect(() => {
     document.addEventListener('visibilitychange', stop);
     return () => {
       document.removeEventListener('visibilitychange', stop);
-      stop();
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
     };
   }, [stop]);
 
@@ -200,26 +203,25 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
       return;
     }
     if (rafRef.current) return;
-    startRef.current = performance.now();
+    const began = performance.now();
+    setHold('on');
     const tick = (now) => {
-      const pct = Math.min(1, (now - startRef.current) / durationMs);
-      setProgress(pct);
-      if (pct >= 1) {
-        stop();
-        onComplete();
-      } else {
+      if (now - began < HOLD_MS) {
         rafRef.current = requestAnimationFrame(tick);
+        return;
       }
+      rafRef.current = null;
+      setHold('');
+      onComplete();
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [durationMs, requireHold, onComplete, stop]);
+  }, [requireHold, onComplete]);
 
   const start = useCallback((event) => {
     event.preventDefault();
     beginHold();
   }, [beginHold]);
 
-  const circumference = 113.1;
   return (
     <button
       ref={buttonRef}
@@ -231,6 +233,7 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
       onPointerLeave={stop}
       onPointerCancel={stop}
       onBlur={stop}
+      onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -241,21 +244,17 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
         if (e.key === 'Enter' || e.key === ' ') stop();
       }}
     >
-      <svg className="kids-hold-ring" viewBox="0 0 44 44" aria-hidden="true">
-        <circle cx="22" cy="22" r="18" fill="rgba(255,253,247,0.92)" stroke="#D8C7AC" strokeWidth="2.5" />
-        <circle
-          cx="22"
-          cy="22"
-          r="18"
-          fill="none"
-          stroke="#D4745E"
-          strokeWidth="4"
-          strokeDasharray={circumference}
-          strokeDashoffset={circumference * (1 - progress)}
-          transform="rotate(-90 22 22)"
-        />
-      </svg>
       {children}
+      {hold && createPortal(
+        <div className={`kids-holding is-${hold}`} style={{'--hold-ms': `${HOLD_MS}ms`}} aria-hidden="true">
+          <div className="kids-holding-dial">
+            <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" /><circle className="kids-holding-fill" cx="60" cy="60" r="52" pathLength="1" /></svg>
+            <Icon size={64} strokeWidth={2.4} />
+          </div>
+          <p>{hold === 'on' ? `Keep holding ${says}` : `Hold a bit longer ${says}`}</p>
+        </div>,
+        document.body,
+      )}
     </button>
   );
 }
@@ -506,28 +505,33 @@ function KidsArcade({session}) {
     }
   }, [sendLoadTelemetry]);
 
+  const [loading, frameLoaded] = useGameLoading(launch, frameRef, frameOrigin);
   const trackerRef = useRef(null);
   // Listen in the same commit as the iframe: a cached game can say it is ready before the next paint.
   useLayoutEffect(() => {
     if (!launch) return undefined;
     const receive = (event) => {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[event.data?.type];
+      const {type, at} = event.data || {};
+      if (type === 'cozy-game-progress' && Number.isFinite(at)) trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
+      if (type === 'cozy-game-failed') handleStageTelemetry('stuck', failLaunch('game_error'));
+      const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[type];
       if (!outcome) return;
       trackerRef.current?.ready();
       handleStageTelemetry(outcome, event.data);
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [launch, frameOrigin, handleStageTelemetry]);
+  }, [launch, frameOrigin, failLaunch, handleStageTelemetry]);
   // A page that loads but never says it is ready may still be playing, so that only offers a retry below it.
   useEffect(() => {
     if (launch && load?.status === 'stuck') handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
   }, [launch, load, handleStageTelemetry]);
   const stageLoaded = useCallback(() => {
+    frameLoaded();
     trackerRef.current?.stage('warm');
     handleStageTelemetry('loaded');
-  }, [handleStageTelemetry]);
+  }, [frameLoaded, handleStageTelemetry]);
   const [slowId, setSlowId] = useState(null);
   useEffect(() => {
     if (!openingId) {
@@ -1053,9 +1057,6 @@ function KidsArcade({session}) {
     exitGame();
     retryGame(launch.source);
   }, [exitGame, launch, retryGame]);
-  const retry = launch && (
-    <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
-  );
 
   return (
     <div className="kids-shell">
@@ -1071,21 +1072,27 @@ function KidsArcade({session}) {
             onLoad={() => { stageLoaded(); sendMute(); }}
             allow="autoplay; fullscreen; gamepad"
           />
-          {load?.stage === 'download' && <KidsLoading game={launch.source} load={load}>{isIncident(load) && retry}</KidsLoading>}
-          {load?.stage === 'warm' && !isIncident(load) && <div className="kids-retry kids-starting" role="status">{load.text}</div>}
-          {load?.stage === 'warm' && isIncident(load) && (
+          {!['ready', 'unsure'].includes(loading.stage) && (
+            <GameLoading game={launch.source} loading={loading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
+              {isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
+            </GameLoading>
+          )}
+          {loading.stage === 'unsure' && (
             <div className="kids-retry" role="status">
-              <span>Can’t see the game?</span>{retry}<IncidentStamp code={load.code} at={load.at} />
+              <span>Can’t see the game?</span>
+              <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
+              {isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
             </div>
           )}
           <HoldButton
-            durationMs={1800}
             requireHold={kidsSettings.hold_to_exit}
             onComplete={exitGame}
             className="kids-exit-btn"
             ariaLabel={kidsSettings.hold_to_exit ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
+            icon={Home}
+            says="to go home"
           >
-            <Home size={19} className="kids-exit-glyph" aria-hidden="true" />
+            <Home size={21} className="kids-exit-glyph" aria-hidden="true" />
             <span className="kids-exit-tip">{kidsSettings.hold_to_exit ? 'Hold' : 'Home'}</span>
           </HoldButton>
         </div>
@@ -1128,11 +1135,11 @@ function KidsArcade({session}) {
               </button>
 
               <HoldButton
-                durationMs={1200}
-                requireHold
                 onComplete={() => setParentOpen(true)}
                 className="kids-parent-hold"
                 ariaLabel="Hold for Parents"
+                icon={Lock}
+                says="for Parents"
                 buttonRef={parentButtonRef}
               >
                 <Lock size={15} className="kids-parent-glyph" aria-hidden="true" />
@@ -1151,7 +1158,7 @@ function KidsArcade({session}) {
         </main>
       )}
 
-      {waiting && load && <div className="kids-stage"><KidsLoading game={waiting} load={load} /></div>}
+      {waiting && <div className="kids-stage"><GameLoading game={waiting} art={<GameArt id={waiting.id} />} /></div>}
 
       {/* PARENT CORNER MODAL (ONLY REACHABLE VIA HOLD) */}
       {parentOpen && (

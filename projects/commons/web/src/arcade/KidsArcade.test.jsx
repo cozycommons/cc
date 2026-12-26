@@ -283,6 +283,7 @@ describe('KidsArcade', () => {
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
   });
 
+  const cover = () => screen.queryByRole('progressbar', {name: 'Loading Bath Time'});
   const reports = () => fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/telemetry/load')).map(([, options]) => JSON.parse(options.body));
   const shownCode = () => decodePhotoCode(screen.getByText(/^CZ-/).textContent.slice(0, 12));
 
@@ -292,12 +293,12 @@ describe('KidsArcade', () => {
     const frame = await screen.findByTitle('Bath Time game');
     vi.useFakeTimers();
     try {
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      expect(cover()).toBeInTheDocument();
       fireEvent.load(frame);
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
-      expect(screen.getByText('Starting…')).toBeInTheDocument();
+      expect(cover()).toBeInTheDocument();
       expect(screen.queryByText(/^CZ-/)).toBeNull();
       act(() => { vi.advanceTimersByTime(8000); });
+      expect(cover()).toBeNull();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
       expect(shownCode()).toMatchObject({stage: 'warm', errorClass: 'stalled'});
       expect(reports().filter((sent) => sent.outcome === 'unsure')).toHaveLength(1);
@@ -366,12 +367,11 @@ describe('KidsArcade', () => {
     try {
       fireEvent.click(game);
       act(() => { vi.advanceTimersByTime(1300); });
-      expect(screen.getByText('Connecting…')).toBeInTheDocument();
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
-      act(() => { vi.advanceTimersByTime(7000); });
+      expect(cover()).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(9000); });
       expect(screen.getByText(/Still loading/)).toBeInTheDocument();
-      await act(async () => { await vi.advanceTimersByTimeAsync(23000); });
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(21000); });
+      expect(cover()).toBeNull();
       expect(screen.getByText('Bath Time is taking too long. Tap it to try again.')).toBeInTheDocument();
       expect(shownCode()).toMatchObject({stage: 'connect', errorClass: 'timeout'});
       const report = reports().find((sent) => sent.outcome === 'session_timeout');
@@ -393,8 +393,7 @@ describe('KidsArcade', () => {
       await screen.findByTitle('Bath Time game');
       expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
       act(() => { vi.advanceTimersByTime(20500); });
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
-      expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+      expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
       expect(shownCode()).toMatchObject({stage: 'download', errorClass: 'stalled'});
       const stuck = reports().find((sent) => sent.outcome === 'stuck');
@@ -467,6 +466,29 @@ describe('KidsArcade', () => {
       nowSpy.mockRestore();
       rafSpy.mockRestore();
       cafSpy.mockRestore();
+    }
+  });
+
+  it('fills a ring in the middle of the screen while a button is held, and says so when it was let go too soon', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const button = await screen.findByRole('button', {name: 'Hold for Parents'});
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(button);
+      const words = screen.getByText('Keep holding for Parents');
+      expect(button).not.toContainElement(words);
+      act(() => { vi.advanceTimersByTime(600); });
+      fireEvent.pointerUp(button);
+      expect(screen.getByText('Hold a bit longer for Parents')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1200); });
+      expect(screen.queryByText(/hold.* for Parents/i, {selector: 'p'})).toBeNull();
+      expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull();
+      fireEvent.pointerDown(button);
+      act(() => { vi.advanceTimersByTime(1300); });
+      expect(screen.getByRole('dialog', {name: 'Parent Corner'})).toBeInTheDocument();
+      expect(screen.queryByText('Keep holding for Parents')).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
   });
 

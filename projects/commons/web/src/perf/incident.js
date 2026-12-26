@@ -18,6 +18,8 @@ export function makeIncident(stage, errorClass, trace = newTraceId()) {
   return {code: encodePhotoCode({stage, errorClass, trace}), at: Date.now(), errorClass, trace};
 }
 
+export const isIncident = (load) => ['stuck', 'error'].includes(load?.status);
+
 export function traceIds(trace = newTraceId()) {
   let seq = 0;
   return {trace, next: () => requestIdFor(trace, ++seq)};

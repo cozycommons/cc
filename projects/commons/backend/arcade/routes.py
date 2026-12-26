@@ -23,6 +23,7 @@ from commons_account.routes import current_user, current_user_live, require_live
 from commons_roles import user_role
 from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
+from .game_loading import first_files, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
@@ -420,6 +421,13 @@ def playback(bundle: Package) -> tuple[bool, str | None]:
     return trusted, origin
 
 
+def launch_sizes(bundle: Package, entry: str) -> dict[str, int]:
+    """How much the frame has to fetch before the movie starts, so that its progress is real."""
+    movie = bundle.file(entry)
+    engines = [path.stat().st_size for path in (bundle.root / "player").glob("*.wasm")]
+    return {"engine": max(engines, default=0), "movie": movie[0].stat().st_size if movie else 0}
+
+
 def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
                    session: dict, profile: dict, trusted: bool, origin: str | None) -> dict:
     extra = {k: game[k] for k in ("kind", "aspect", "coop", "controls_hint") if k in game}
@@ -428,6 +436,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
             "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
             **({"frame": origin + "/arcade/frame"} if origin else {}), "session": wire.encrypt(session["token"], bundle.manifest["wire_key"].encode()),
             "entry": game["entry"], "origins": bundle.manifest["origins"],
+            "sizes": launch_sizes(bundle, game["entry"]), "loading": loading_theme(game_id, game),
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
             "input": controls.resolve(controls.game_keys_for(game_id, controls_for(profile["legacy_settings"])),
@@ -586,7 +595,7 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
         if entry := hosted_practice(request, bundle, mode):
             _, game = entry
             games.append({"id": mode, "title": game["title"], "frame_rates": game["frame_rates"]})
-    return games
+    return [{**game, "loading": loading_theme(game["id"], game)} for game in games]
 
 
 def catalog_covers(bundle: Package | None) -> dict:
@@ -1617,7 +1626,7 @@ def _serve_web_bundle_asset(
             frame_ancestors=frame_parents(request) if embeddable else None,
         )
         if rel == "index.html":
-            body = path.read_bytes()
+            body = page = path.read_bytes()
             if embeddable:
                 body, importmap_hash = _kids_head_boost(bundle, web_root, body)
                 if importmap_hash:
@@ -1626,6 +1635,7 @@ def _serve_web_bundle_asset(
             monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if embeddable and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
             # Last, so that it comes after a game's import map and never delays the game.
             monitor = f'<script type="module" async src="{monitor_src}"></script>'
+            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if embeddable else "")
             return HTMLResponse(body + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
         headers["Content-Security-Policy"] = csp
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)

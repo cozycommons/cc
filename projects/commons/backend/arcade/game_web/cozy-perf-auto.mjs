@@ -257,8 +257,10 @@ export function startMonitor({ game, token, url, page = window, reports = create
 // Added to a page by the server as `cozy-perf-auto.mjs?game=<id>`. A game may clear its token from the address early.
 const asked = new URL(import.meta.url).searchParams.get('game');
 if (asked && typeof window === 'object') {
+  // A page with the shared loading screen is ready when that screen says so, and it tells the shell itself.
   if (window.parent !== window) {
-    window.parent.postMessage({ type: 'cozy-game-ready', game: asked }, '*');
+    const covered = window.cozyLoad && !window.cozyLoad.done;
+    if (!window.cozyLoad) window.parent.postMessage({ type: 'cozy-game-ready', game: asked }, '*');
     const reportPainted = () => {
       let transferBytes = 0;
       let requestCount = 0;
@@ -282,11 +284,12 @@ if (asked && typeof window === 'object') {
         cachedCount,
       }, '*');
     };
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => requestAnimationFrame(reportPainted));
-    } else {
-      setTimeout(reportPainted, 0);
-    }
+    const afterPaint = () => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(reportPainted));
+      else setTimeout(reportPainted, 0);
+    };
+    if (covered) window.addEventListener('cozy-load-ready', afterPaint, { once: true });
+    else afterPaint();
   }
   const hash = new URLSearchParams((location.hash || new URL(performance.getEntriesByType('navigation')[0]?.name || location.href).hash).slice(1));
   startMonitor({ game: asked, token: hash.get('profile') || hash.get('profile_token') || '' });

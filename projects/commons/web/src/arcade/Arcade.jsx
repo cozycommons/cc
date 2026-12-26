@@ -25,6 +25,8 @@ import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
 import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
+import GameCover from './GameCover.jsx';
+import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {fetchThroughRestart} from './fetchThroughRestart';
 import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
@@ -178,6 +180,7 @@ export default function Arcade() {
   const [installing, setInstalling] = useState(false);
   const [finished, setFinished] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [opening, setOpening] = useState(null);
   const [search, setSearch] = useSearchParams();
   const route = useLocation();
   const navigate = useNavigate();
@@ -257,6 +260,7 @@ export default function Arcade() {
   // The server names the separate player origin when one is configured.
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
+  const [loading, frameLoaded] = useGameLoading(launch, frame, frameOrigin);
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
   const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);
@@ -630,6 +634,11 @@ export default function Arcade() {
     panelButton.current = event.currentTarget;
     setPanel(open => open === name ? null : name);
   }
+  useEffect(() => {
+    const back = event => {if (event.persisted) setOpening(null);};
+    addEventListener('pageshow', back);
+    return () => removeEventListener('pageshow', back);
+  }, []);
   async function play(options = {}) {
     if (launchPending.current) return;
     launchPending.current = true; setLaunching(true);
@@ -654,8 +663,10 @@ export default function Arcade() {
       if (room) payload.room = room;
       if (room && options.rejoin === true) payload.rejoin = true;
       if (targetVersion && !ephemeral) payload.version = targetVersion;
+      const target = bundle?.games?.find(item => item.id === targetGame);
+      if (target?.kind === 'web_bundle') setOpening(target);
       const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload, load.nextId());
-      if (!stillHere()) return;
+      if (!stillHere()) {setOpening(null); return;}
       load.session();
       rememberGame(targetGame);
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
@@ -674,6 +685,7 @@ export default function Arcade() {
       setInputReady(false); setShellView(next.shell_mode || 'hub'); setLaunch(next); setFinished(false);
       if (options.host) setPanel('coop');
     } catch (err) {
+      setOpening(null);
       if (stillHere()) {
         load.fail(err);
         setError(err.message);
@@ -970,6 +982,7 @@ export default function Arcade() {
       </div>
     </div>}
     {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
+    {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
         {!launch ? <Portal series={series} identity={session ? {...identity, user_id: session.user.id} : null} games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
@@ -1006,7 +1019,9 @@ export default function Arcade() {
           data-portrait-fill={shell || undefined}
           style={aspectStyle(launch?.aspect || current?.aspect)}>
           <div className="arcade-board">
-            <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
+            <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} onLoad={frameLoaded} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
+            {!['ready', 'unsure'].includes(loading.stage) && <GameLoading key={'loading-' + launch.id} loading={loading} onRetry={() => play()}
+              game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />} />}
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
               <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}
             {practice && inputReady && !coachStarted && !finished &&

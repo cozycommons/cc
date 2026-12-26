@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from arcade.game_loading import theme as loading_theme
 from arcade import guest, practice, wire
 from arcade.routes import router, store, current_user, load_package, package, pinned
 from arcade.package import Package
@@ -476,7 +477,7 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
 def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
     game = {"title": "Battle", "entry": "battle.swf", "frame_rates": [0, 60], "callbacks": {}}
-    manifest = {"wire_key": "test-package-key", "origins": [],
+    manifest = {"wire_key": "test-package-key", "origins": [], "assets": {},
                 "games": {"battle": game, "custom": {**game, "title": "Custom"}}}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     app = FastAPI()
@@ -485,7 +486,7 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     app.dependency_overrides[store] = object
     client = TestClient(app)
     assert client.get("/arcade/guest/catalog").json() == {
-        "installed": True, "games": [{"id": "battle", "title": "Battle", "frame_rates": [0, 60]}],
+        "installed": True, "games": [{"id": "battle", "title": "Battle", "frame_rates": [0, 60], "loading": loading_theme("battle", {})}],
     }
     assert client.post("/arcade/guest/sessions", json={"game": "custom"}).status_code == 404
     assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).status_code == 404
@@ -564,7 +565,7 @@ def test_guest_capability_expires_without_storing_a_session(monkeypatch):
 
 def test_guest_legacy_launch_uses_the_game_default_and_excludes_untrusted_packages(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
-    manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": []}
+    manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": [], "assets": {}}
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
     app = FastAPI()
