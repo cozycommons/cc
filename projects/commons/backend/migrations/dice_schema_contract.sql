@@ -453,3 +453,6 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0124: Isolated admin-owned test accounts, hashed agent keys, and single-use sign-in codes.
 SELECT public.commons_test_accounts_readiness();
+
+-- 0125: A test account reads every library its owner has published, unless the owner chooses them one by one.
+SELECT public.commons_test_fridge_access_readiness();

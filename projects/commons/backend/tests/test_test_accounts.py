@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
 import pytest
 
 from admin.routes import router as admin_router
@@ -167,6 +168,7 @@ class FakeDB:
         }
         self.roles = {ADMIN_A: 'admin', ADMIN_B: 'admin', MEMBER_ID: 'member'}
         self.token_to_user = {}
+        self.shared_with: list[str] = []
         self.tables: dict[str, list[dict]] = {
             'commons_test_accounts': [],
             'commons_test_account_tokens': [],
@@ -230,6 +232,9 @@ class FakeDB:
                             'label': acc['label'],
                         })
                 return SimpleNamespace(data=None)
+            if name == 'commons_share_fridge_with_test_account':
+                self.shared_with.append(params['p_test_account_id'])
+                return SimpleNamespace(data=3)
             raise AssertionError(f'unexpected rpc {name}')
         return SimpleNamespace(execute=_exec)
 
@@ -329,6 +334,48 @@ def test_create_list_rotate_revoke_and_delete_lifecycle(monkeypatch):
     assert db.tables['fridge_library_grants'][0]['revoked_at'] is not None
     assert acc['test_user_id'] in db.auth.admin.deleted
     assert client.get('/admin/test-accounts', headers=admin_a).json()['test_accounts'] == []
+
+
+def test_an_account_reads_everything_until_its_owner_chooses(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin_a, admin_b, member = auth_for(ADMIN_A), auth_for(ADMIN_B), auth_for(MEMBER_ID)
+    created = client.post('/admin/test-accounts', headers=admin_a, json={'label': 'Arcade QA'}).json()
+    acc, key = created['test_account'], {'Authorization': f"Bearer {created['agent_key']}"}
+    assert (acc['fridge_access'], acc['shared_library_count']) == ('all', 3)
+    assert db.shared_with == [acc['id']]
+
+    path = f"/admin/test-accounts/{acc['id']}/fridge-access"
+    for headers, status in ((admin_b, 404), (member, 403), ({}, 401)):
+        assert client.put(path, headers=headers, json={'everything': False}).status_code == status
+    for body in ({}, {'everything': 'no'}, {'everything': True, 'extra': 1}):
+        assert client.put(path, headers=admin_a, json=body).status_code == 422
+    assert db.tables['commons_test_accounts'][0]['fridge_access'] == 'all'
+
+    # Every sign-in picks up libraries published since.
+    assert client.post('/account/test-accounts/exchange', headers=key, json={'mode': 'token'}).status_code == 200
+    assert client.post(f"/admin/test-accounts/{acc['id']}/sign-in-link", headers=admin_a, json={}).status_code == 200
+    assert db.shared_with == [acc['id']] * 3
+
+    assert client.put(path, headers=admin_a, json={'everything': False}).json() == {'fridge_access': 'chosen'}
+    assert client.get('/admin/test-accounts', headers=admin_a).json()['test_accounts'][0]['fridge_access'] == 'chosen'
+    assert len(db.shared_with) == 3
+    assert client.put(path, headers=admin_a, json={'everything': True}).json() == {'fridge_access': 'all'}
+    assert len(db.shared_with) == 4
+
+
+def test_a_fridge_failure_never_blocks_signing_in(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    created = client.post('/admin/test-accounts', headers=auth_for(ADMIN_A), json={'label': 'Arcade QA'}).json()
+    answer = db.rpc
+
+    def down(name, params):
+        if name == 'commons_share_fridge_with_test_account':
+            raise APIError({'message': 'down', 'code': '57014', 'hint': None, 'details': None})
+        return answer(name, params)
+
+    monkeypatch.setattr(db, 'rpc', down)
+    assert client.post('/account/test-accounts/exchange', headers={'Authorization': f"Bearer {created['agent_key']}"},
+                       json={'mode': 'token'}).status_code == 200
 
 
 def test_signin_link_redeem_flows_for_sprout_and_commons(monkeypatch):

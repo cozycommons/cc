@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
@@ -19,7 +19,7 @@ const formatWhen = (value) => (value ? new Date(value).toLocaleString([], {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 }) : 'Never used');
 
-function ReadOnlyRow({ row, grantsMap, busy, onToggle }) {
+function ReadOnlyRow({ row, grantsMap, onToggle }) {
   const { state } = rowState(row, grantsMap);
   const titleId = useId();
   const details = [
@@ -39,7 +39,7 @@ function ReadOnlyRow({ row, grantsMap, busy, onToggle }) {
       ) : (
         <Switch
           checked={state === 'on'}
-          disabled={busy || (row.ownCopy && state !== 'on')}
+          disabled={row.ownCopy && state !== 'on'}
           aria-labelledby={titleId}
           onCheckedChange={(on) => onToggle(on, on ? row.newest : row.all, row.title)}
         />
@@ -55,11 +55,13 @@ function TesterCard({
   fridgeReady,
   busy,
   onShareChange,
+  onAccessChange,
   onSignInLink,
   onRotateKey,
   onRevokeKey,
   onDelete,
 }) {
+  const everythingId = useId();
   const [target, setTarget] = useState('sprout');
   const [linkResult, setLinkResult] = useState(null);
   const [linkCopied, setLinkCopied] = useState('');
@@ -81,6 +83,7 @@ function TesterCard({
     }
   };
 
+  const everything = account.fridge_access === 'all';
   const sharedCount = grantsMap.size;
 
   return (
@@ -104,7 +107,7 @@ function TesterCard({
       </header>
 
       <p className="admin-muted">
-        Last used: {formatWhen(account.last_used_at)} · Shared Fridge libraries: {sharedCount}
+        Last used: {formatWhen(account.last_used_at)} · Fridge: {everything ? 'everything' : `${sharedCount} shared`}
       </p>
 
       <div className="admin-subpanel">
@@ -162,8 +165,22 @@ function TesterCard({
         )}
       </div>
 
-      <details className="admin-disclosure" open={sharedCount === 0}>
-        <summary>Read-only Fridge access ({sharedCount} shared)</summary>
+      <div className="admin-tester-share-row">
+        <div>
+          <strong id={everythingId}>Read everything in my Fridge</strong>
+          <span className="admin-user-email">
+            {everything ? 'Includes what you add later. It can never change your files.' : 'Off. It can open only what is turned on below.'}
+          </span>
+        </div>
+        <Switch
+          checked={everything}
+          aria-labelledby={everythingId}
+          onCheckedChange={(on) => onAccessChange(account, on)}
+        />
+      </div>
+
+      <details className="admin-disclosure">
+        <summary>Choose one by one</summary>
         {!fridgeReady ? (
           <p className="admin-muted">Loading your Fridge libraries…</p>
         ) : rows.length === 0 ? (
@@ -171,7 +188,9 @@ function TesterCard({
         ) : (
           <div className="admin-tester-shares">
             <p className="admin-muted">
-              Turn on what {account.label} can open. It can watch, listen and play, but can never change your files or touch your account.
+              {everything
+                ? `Turning one off also stops ${account.label} from getting what you add later.`
+                : `Turn on what ${account.label} can open.`}
             </p>
             {SECTIONS.map(([key, title]) => {
               const inSection = rows.filter((row) => row.section === key);
@@ -185,7 +204,6 @@ function TesterCard({
                         key={row.id}
                         row={row}
                         grantsMap={grantsMap}
-                        busy={busy}
                         onToggle={(on, ids, label) => onShareChange(account, on, ids, label)}
                       />
                     ))}
@@ -346,26 +364,54 @@ export default function TestAccounts({ onAccessLost }) {
     }
   };
 
-  const handleShareChange = async (account, shared, libraryIds, itemTitle) => {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const answer = await commonsRequest('/fridge/grants', {
-        method: 'PUT',
-        body: {
-          grantee_user_id: account.test_user_id,
-          shared,
-          ...(libraryIds ? { library_ids: libraryIds } : {}),
-        },
-      });
+  // Switches move at once and their requests go out in order, so a slow answer never blocks or undoes the next click.
+  const sending = useRef({ last: Promise.resolve(), waiting: 0 });
+  const send = (request, done) => {
+    const line = sending.current;
+    setError(''); setNotice('');
+    line.waiting += 1;
+    line.last = line.last.then(request).then(
+      (answer) => { line.waiting -= 1; if (line.waiting === 0) done(answer); },
+      (err) => {
+        line.waiting -= 1;
+        if (err.status === 401) onAccessLost(err.status);
+        else { setError(err.message); setRefresh((n) => n + 1); }
+      },
+    );
+  };
+  const showAccess = (account, access) => setAccounts((list) => list?.map(
+    (entry) => (entry.id === account.id ? { ...entry, fridge_access: access } : entry),
+  ));
+
+  const handleAccessChange = (account, everything) => {
+    showAccess(account, everything ? 'all' : 'chosen');
+    send(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}/fridge-access`, {
+      method: 'PUT',
+      body: { everything },
+    }), () => {
+      setNotice(everything
+        ? `${account.label} can read everything in your Fridge.`
+        : `${account.label} keeps what it has. New libraries stay off.`);
+      setRefresh((n) => n + 1);
+    });
+  };
+
+  const handleShareChange = (account, shared, libraryIds, itemTitle) => {
+    const grantee = account.test_user_id;
+    if (!shared) showAccess(account, 'chosen');
+    setGrants((list) => {
+      const kept = list.filter((grant) => grant.grantee_user_id !== grantee || (libraryIds && !libraryIds.includes(grant.library_id)));
+      return shared ? [...kept, ...libraryIds.map((id) => ({ library_id: id, grantee_user_id: grantee, expires_at: null }))] : kept;
+    });
+    send(() => commonsRequest('/fridge/grants', {
+      method: 'PUT',
+      body: { grantee_user_id: grantee, shared, ...(libraryIds ? { library_ids: libraryIds } : {}) },
+    }), (answer) => {
       setGrants(answer.grants || []);
       setNotice(shared
         ? `${account.label} now has read-only access to ${itemTitle}.`
         : `Removed ${account.label}’s access to ${itemTitle}.`);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const handleSignInLink = async (accountId, target) => {
@@ -451,7 +497,7 @@ export default function TestAccounts({ onAccessLost }) {
       </header>
       <p className="admin-muted">
         Create isolated test accounts for agents so they can test Sprout and Commons without you signing in with Google.
-        Test accounts can never become admins, touch your linked third-party accounts, or change your Fridge files.
+        They can read everything in your Fridge unless you turn that off. They can never become admins, touch your linked third-party accounts, or change your Fridge files.
       </p>
       <p className="admin-muted">
         To share read-only libraries with other real people too, open <Link to="/fridge?view=sharing">Fridge Sharing</Link>.
@@ -506,7 +552,7 @@ export default function TestAccounts({ onAccessLost }) {
       {accounts === null ? (
         !error && <Loading label="Loading test accounts" />
       ) : accounts.length === 0 ? (
-        <p className="admin-muted">No test accounts yet. Create one above, then turn on read-only access for Sprout or any Fridge library.</p>
+        <p className="admin-muted">No test accounts yet. Create one above. It can read everything in your Fridge, and change nothing.</p>
       ) : (
         <div className="admin-testers-list">
           {accounts.map((account) => (
@@ -518,6 +564,7 @@ export default function TestAccounts({ onAccessLost }) {
               fridgeReady={fridgeItems !== null}
               busy={busy}
               onShareChange={handleShareChange}
+              onAccessChange={handleAccessChange}
               onSignInLink={handleSignInLink}
               onRotateKey={handleRotateKey}
               onRevokeKey={handleRevokeKey}

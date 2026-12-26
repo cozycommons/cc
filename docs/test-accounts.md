@@ -15,11 +15,20 @@ with a personal Google account.
   `require_live_user` (so they cannot become admins, claim project email
   invites, manage third-party linked accounts, approve Fridge/Coach devices, or
   manage grants).
-- **Read-only sharing:** Owners grant specific Fridge libraries (Sprout courses,
-  games, videos, Kids packs) via `fridge_library_grants`, either directly on the
-  Test accounts page or in [Fridge Sharing](https://cozycommons.dev/fridge?view=sharing).
+- **Read-only sharing:** A new test account can read every Fridge library its
+  owner has published. `commons_share_fridge_with_test_account` adds the missing
+  `fridge_library_grants` when the account is created and at each key exchange or
+  sign-in link, so it also gets what the owner publishes later. Its key therefore
+  reads the owner's whole Fridge: keep it private.
+  To limit an account, turn off **Read everything in my Fridge** on the Test
+  accounts page. Taking any library away there or in
+  [Fridge Sharing](https://cozycommons.dev/fridge?view=sharing) turns it off too, and
+  nothing is added after that. Accounts from before migration 0125 start with it off.
   Test accounts can read and stream granted libraries, never mutate or delete
   the owner's files.
+- **Arcade games:** For the emulator save vault only, a test account's `roms`
+  libraries include the ones its owner shares with it. Its saves are its own, so
+  testing never changes the owner's.
 - **Revocable credentials:** Agent keys (`cct_...`) are stored only as SHA-256
   hashes and shown once on creation or rotation. Browser sign-in links carry a
   5-minute, single-use opaque code in the URL fragment (`#code=...`) bound to
@@ -38,9 +47,7 @@ with a personal Google account.
    umask 077 && cat > ~/.config/cozy-commons/tester.key
    # paste key, press Enter, then Ctrl-D
    ```
-3. Toggle on read-only access for **Sprout** (or any other Fridge library) on
-   the test account card or in `/fridge?view=sharing`.
-4. Agents can now mint fresh 5-minute single-use browser sign-in links on demand:
+3. Agents can now mint fresh 5-minute single-use browser sign-in links on demand:
    ```bash
    python3 scripts/cozy-tester.py --target sprout
    python3 scripts/cozy-tester.py --target commons --next /fridge

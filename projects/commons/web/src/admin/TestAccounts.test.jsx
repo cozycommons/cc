@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TestAccounts from './TestAccounts.jsx';
@@ -88,4 +88,58 @@ it('creates a test account, reveals key once, toggles read-only Fridge access, a
     'https://sprout.cozycommons.dev/_commons/tester-login#code=one-time-code',
   );
   expect(screen.getByLabelText('One-time sign-in link')).toHaveAttribute('data-agent-secret');
+});
+
+const tester = { id: 'acc-1', test_user_id: 'u-tester-1', label: 'Arcade QA', has_active_key: true, key_prefix: 'cct_abcdef12' };
+const libraries = ['alpha', 'beta'].map((label) => (
+  { library_id: `lib-${label}`, label, app: null, kind: 'media', bytes: 1, published_at: '2026-12-25T00:00:00Z' }
+));
+
+function held() {
+  const waiting = [];
+  return { waiting, request: () => new Promise((resolve, reject) => { waiting.push({ resolve, reject }); }) };
+}
+
+it('gives a test account everything with one switch', async () => {
+  let access = 'chosen';
+  adminRequest.mockImplementation(async (path, options) => {
+    if (options?.method === 'PUT') { access = options.body.everything ? 'all' : 'chosen'; return { fridge_access: access }; }
+    return { test_accounts: [{ ...tester, fridge_access: access }] };
+  });
+  commonsRequest.mockImplementation(async (path) => (path === '/fridge/library' ? { items: libraries } : { grants: [] }));
+  render(<MemoryRouter><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
+
+  const everything = await screen.findByRole('switch', { name: 'Read everything in my Fridge' });
+  expect(everything).not.toBeChecked();
+  fireEvent.click(everything);
+  expect(everything).toBeChecked();
+  expect(await screen.findByText('Arcade QA can read everything in your Fridge.')).toBeInTheDocument();
+  expect(adminRequest).toHaveBeenCalledWith('/test-accounts/acc-1/fridge-access', { method: 'PUT', body: { everything: true } });
+});
+
+it('moves each switch at once, sends in order, and turns off reading everything', async () => {
+  const slow = held();
+  const all = libraries.map(({ library_id }) => ({ library_id, grantee_user_id: 'u-tester-1', expires_at: null }));
+  adminRequest.mockResolvedValue({ test_accounts: [{ ...tester, fridge_access: 'all' }] });
+  commonsRequest.mockImplementation((path, options) => {
+    if (options?.method === 'PUT') return slow.request();
+    return Promise.resolve(path === '/fridge/library' ? { items: libraries } : { grants: all });
+  });
+  render(<MemoryRouter><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
+
+  const names = await screen.findAllByRole('switch', { hidden: true });
+  const [everything, first, second] = names;
+  expect(everything).toBeChecked();
+  await waitFor(() => expect(second).toBeChecked());
+  fireEvent.click(first);
+  fireEvent.click(second);
+  for (const item of names) expect(item).not.toBeChecked();
+  await waitFor(() => expect(slow.waiting).toHaveLength(1));
+
+  await act(async () => slow.waiting[0].resolve({ grants: [all[1]] }));
+  expect(second).not.toBeChecked();
+  await waitFor(() => expect(slow.waiting).toHaveLength(2));
+  await act(async () => slow.waiting[1].reject(new Error('Fridge is not answering.')));
+  expect(await screen.findByText('Fridge is not answering.')).toBeInTheDocument();
+  await waitFor(() => expect(second).toBeChecked());
 });

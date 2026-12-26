@@ -387,7 +387,18 @@ class Store:
                 'grantee_user_id': grantee_user_id, 'expires_at': None,
             } for library_id in missing]).execute()
 
+    def test_account_owner(self, user_id: str) -> str | None:
+        rows = (self.client.table('commons_test_accounts').select('owner_user_id')
+                .eq('test_user_id', user_id).is_('revoked_at', 'null').limit(1).execute().data or [])
+        return rows[0]['owner_user_id'] if rows else None
+
+    def choose_for_test_account(self, owner_user_id: str, grantee_user_id: str) -> None:
+        """Limiting a test account by hand has to come first, or its next sign-in would share everything again."""
+        (self.client.table('commons_test_accounts').update({'fridge_access': 'chosen'})
+         .eq('owner_user_id', owner_user_id).eq('test_user_id', grantee_user_id).execute())
+
     def unshare_libraries(self, owner_user_id: str, library_ids: list[str] | None, grantee_user_id: str) -> None:
+        self.choose_for_test_account(owner_user_id, grantee_user_id)
         query = (self.table('library_grants').update({'revoked_at': iso(now())})
                  .eq('owner_user_id', owner_user_id).eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null'))
         if library_ids is not None:
@@ -396,6 +407,8 @@ class Store:
 
     def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
                       expires_at: str | None) -> dict:
+        if expires_at is not None:
+            self.choose_for_test_account(owner_user_id, grantee_user_id)
         existing = (self.table('library_grants').select(GRANT_COLUMNS)
                     .eq('library_id', library_id).eq('owner_user_id', owner_user_id)
                     .eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null')
@@ -416,6 +429,12 @@ class Store:
         return {**created, 'grantee_name': names.get(grantee_user_id)}
 
     def revoke_library_grant(self, owner_user_id: str, library_id: str, grant_id: str) -> bool:
+        held = (self.table('library_grants').select('grantee_user_id')
+                .eq('id', grant_id).eq('library_id', library_id)
+                .eq('owner_user_id', owner_user_id).is_('revoked_at', 'null').limit(1).execute().data)
+        if not held:
+            return False
+        self.choose_for_test_account(owner_user_id, held[0]['grantee_user_id'])
         revoked = (self.table('library_grants').update({'revoked_at': iso(now())})
                    .eq('id', grant_id).eq('library_id', library_id)
                    .eq('owner_user_id', owner_user_id).is_('revoked_at', 'null').execute().data)

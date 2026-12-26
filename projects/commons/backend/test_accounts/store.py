@@ -11,6 +11,7 @@ from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 import httpx
+from postgrest.exceptions import APIError
 
 from commons_account import profile as commons_profile
 
@@ -232,7 +233,7 @@ class TestAccountStore:
     def list_for_owner(self, owner_user_id: str) -> list[dict[str, Any]]:
         rows = (
             self.client.table('commons_test_accounts')
-            .select('id,owner_user_id,test_user_id,label,created_at,last_used_at')
+            .select('id,owner_user_id,test_user_id,label,created_at,last_used_at,fridge_access')
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -299,6 +300,7 @@ class TestAccountStore:
                 'key_prefix': tok['token_prefix'] if tok else None,
                 'key_last_used_at': tok.get('last_used_at') if tok else None,
                 'shared_library_count': grant_counts.get(row['test_user_id'], 0),
+                'fridge_access': row['fridge_access'],
             })
         return result
 
@@ -357,6 +359,7 @@ class TestAccountStore:
                     'owner_user_id': owner_user_id,
                     'test_user_id': test_user_id,
                     'label': label,
+                    'fridge_access': 'all',
                 })
                 .execute()
                 .data[0]
@@ -393,9 +396,37 @@ class TestAccountStore:
             'has_active_key': True,
             'key_prefix': key_prefix,
             'key_last_used_at': None,
-            'shared_library_count': 0,
+            'shared_library_count': self.share_fridge(account_row['id']),
+            'fridge_access': 'all',
         }
         return summary, raw_key
+
+    def share_fridge(self, account_id: str) -> int:
+        """Add the owner's newer libraries to an account that reads everything. Signing in must not wait on Fridge."""
+        try:
+            return self._share_fridge(account_id)
+        except (httpx.HTTPError, APIError):
+            logger.warning('Could not share Fridge with test account %s', account_id, exc_info=True)
+            return 0
+
+    def _share_fridge(self, account_id: str) -> int:
+        added = self.client.rpc('commons_share_fridge_with_test_account', {'p_test_account_id': account_id}).execute().data
+        return int(added or 0)
+
+    def set_fridge_access(self, owner_user_id: str, account_id: str, everything: bool) -> dict[str, str]:
+        if not self.get_owned_active(owner_user_id, account_id):
+            raise TestAccountError(404, 'Test account not found.')
+        access = 'all' if everything else 'chosen'
+        (
+            self.client.table('commons_test_accounts')
+            .update({'fridge_access': access})
+            .eq('id', account_id)
+            .eq('owner_user_id', owner_user_id)
+            .execute()
+        )
+        if everything:
+            self._share_fridge(account_id)
+        return {'fridge_access': access}
 
     def rotate_key(self, owner_user_id: str, account_id: str) -> dict[str, str]:
         account = self.get_owned_active(owner_user_id, account_id)

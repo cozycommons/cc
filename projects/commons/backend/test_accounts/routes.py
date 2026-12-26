@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from admin.routes import require_admin
 from commons_account.routes import current_user
@@ -119,6 +119,11 @@ class CreateTestAccount(BaseModel):
     label: str = Field(min_length=1, max_length=80)
 
 
+class FridgeAccess(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    everything: StrictBool
+
+
 class SignInLinkRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str = Field(default='sprout', min_length=1, max_length=30)
@@ -164,6 +169,14 @@ def rotate_test_account_key(account_id: UUID, request: Request, response: Respon
     return _handle(lambda: _store(request).rotate_key(str(user.id), str(account_id)))
 
 
+@admin_router.put('/test-accounts/{account_id}/fridge-access')
+def set_test_account_fridge_access(
+    account_id: UUID, payload: FridgeAccess, request: Request, response: Response, user=Depends(require_admin),
+):
+    response.headers.update(NO_STORE)
+    return _handle(lambda: _store(request).set_fridge_access(str(user.id), str(account_id), payload.everything))
+
+
 @admin_router.delete('/test-accounts/{account_id}/key', status_code=204)
 def revoke_test_account_key(account_id: UUID, request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
@@ -192,6 +205,7 @@ def mint_sign_in_link(
             apps_domain=_apps_domain(),
         )
         next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None
+        store.share_fridge(account['id'])
         code, ttl = store.issue_signin_code(account['id'], target_host, str(user.id))
         return {
             'sign_in_url': build_sign_in_url(base_url, code, next_path),
@@ -236,6 +250,7 @@ def exchange_agent_key(
         if not account:
             raise TestAccountError(401, 'Invalid or revoked test account key.')
         _rate_limit(f"exchange-acc:{account['test_account_id']}", limit=EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S)
+        store.share_fridge(account['test_account_id'])
         if payload.mode == 'link':
             target_host, base_url = resolve_target(
                 payload.target,

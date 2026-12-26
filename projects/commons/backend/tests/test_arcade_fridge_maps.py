@@ -22,6 +22,7 @@ class FakeFridgeStore:
         self.cache_dir = cache_dir
         self.libraries: list[dict] = []
         self.grants: dict[str, set[str]] = {}
+        self.testers: dict[str, str] = {}
         self.members_by_lib: dict[str, list[dict]] = {}
         self.items: dict[str, dict] = {}
         self.opened_calls: list[tuple[str, str, list[str]]] = []
@@ -108,6 +109,12 @@ class FakeFridgeStore:
             elif owner_user_id in self.grants.get(row["id"], set()):
                 rows.append({**row, "shared": True})
         return rows
+
+    def owned_library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
+        return [row for row in self.library(owner_user_id, app) if not row["shared"]]
+
+    def test_account_owner(self, user_id: str) -> str | None:
+        return self.testers.get(user_id)
 
     def members(self, library_id: str, cursor: str | None, limit: int) -> list[dict]:
         rows = self.members_by_lib.get(library_id, [])

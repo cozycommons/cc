@@ -174,14 +174,16 @@ def list_fridge_files(
 def _matching_libraries(
     fridge: FridgeStore, owner_user_id: str, game_id: str, *, include_shared: bool = True,
 ) -> list[dict]:
+    tested = None
     if not include_shared and hasattr(fridge, "owned_library"):
-        entries = fridge.owned_library(owner_user_id, ARCADE_APP_SLUG)
+        tested = fridge.test_account_owner(owner_user_id)
+        entries = fridge.library(owner_user_id, ARCADE_APP_SLUG) if tested else fridge.owned_library(owner_user_id, ARCADE_APP_SLUG)
     else:
         entries = fridge.library(owner_user_id, ARCADE_APP_SLUG)
     matching = [
         entry for entry in entries
         if entry.get("id")
-        and (include_shared or not entry.get("shared"))
+        and (include_shared or not entry.get("shared") or (tested and entry.get("owner_user_id") == tested))
         and _matches_game_label(entry.get("label", ""), game_id)
     ]
     matching.sort(key=lambda entry: (not entry.get("shared"), _published_sort_key(entry)), reverse=True)
@@ -287,7 +289,8 @@ def list_fridge_maps(request: Request | None, owner_user_id: str | None, game_id
 def own_fridge_files(
     request: Request, owner_user_id: str, label: str, allowed: Callable[[str, str], bool],
 ) -> list[FridgeMapAsset]:
-    """Return the owner's files from their own libraries, never ones shared with them, at most ``LISTING_TTL_SECONDS`` old."""
+    """Return the owner's files from their own libraries, at most ``LISTING_TTL_SECONDS`` old. Never ones shared with them,
+    except that a test account stands in for the admin who made it."""
     fridge = _fridge_store(request)
     if fridge is None:
         return []
@@ -309,7 +312,7 @@ def warm_fridge_file(request: Request, owner_user_id: str, asset: FridgeMapAsset
         return
     try:
         fridge_routes.open_members(
-            fridge, fridge_routes.cache_config(request), owner_user_id, asset.library_id, [asset.member_path],
+            fridge, fridge_routes.cache_config(request), asset.library_owner_id or owner_user_id, asset.library_id, [asset.member_path],
         )
     except (StoreRefusal, *STORE_ERRORS):
         logger.warning("arcade fridge warm failed for library %s", asset.library_id, exc_info=True)
