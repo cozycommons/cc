@@ -364,3 +364,13 @@ it('redirects immediately when already signed in with an explicit ?next= path', 
   render(<MemoryRouter initialEntries={['/account?next=%2Farcade']}><Account navigate={navigate} /></MemoryRouter>);
   expect(navigate).toHaveBeenCalledWith('/arcade');
 });
+
+it('drops the last account\'s connections when another tab switches account', async () => {
+  mocked.request.mockImplementation(async (path) => (path === '/connections' ? [claude] : []));
+  const view = open();
+  expect((await screen.findAllByText(/Claude/)).length).toBeGreaterThan(0);
+  mocked.request.mockImplementation(() => new Promise(() => {}));
+  mocked.identity = { status: 'signed-in', user: { id: 'u2' }, profile: { ...sam, user_id: 'u2', display_name: 'Bo' } };
+  view.rerender(<MemoryRouter initialEntries={['/account']}><Account /></MemoryRouter>);
+  expect(screen.getByText('Loading connections…')).toBeInTheDocument();
+});

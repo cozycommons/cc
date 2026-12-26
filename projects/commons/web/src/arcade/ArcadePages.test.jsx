@@ -21,7 +21,7 @@ describe('Cozy Launcher page', () => {
     );
 
     const nav = screen.getByRole('navigation', { name: 'Arcade sections' });
-    expect(within(nav).getByRole('link', { name: 'Cozy Launcher' }).getAttribute('aria-current')).toBe('page');
+    expect(within(nav).getByRole('link', { name: 'Launcher' }).getAttribute('aria-current')).toBe('page');
 
     // Default Windows tab, switch to macOS and Linux
     expect(screen.getByText('python sdk/cozy_launcher.py register')).toBeTruthy();

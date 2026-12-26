@@ -408,13 +408,21 @@ def test_a_busy_reader_waits_for_a_turn_instead_of_refusing(monkeypatch):
     assert run() == 429
 
 
-def test_usage_page_queries_pass_the_validator():
+def usage_page_queries():
     import re
     from pathlib import Path
     source = (Path(__file__).parents[2] / 'web/src/admin/Usage.jsx').read_text()
-    counts = re.search(r'const COUNTS = `(.*?)`', source, re.S)[1]
-    in_range = re.search(r"const IN_RANGE = '(.*?)'", source)[1]
-    queries = re.findall(r'^  \w+: `(.*?)`,$', source, re.S | re.M)
-    assert len(queries) == 4
-    for sql in queries:
-        validate_query(sql.replace('${COUNTS}', counts).replace('${IN_RANGE}', in_range))
+    parts = dict(re.findall(r"^const ([A-Z_]+) = [`'](.*?)[`'];$", source, re.S | re.M))
+    queries = dict(re.findall(r'^  (\w+): `(.*?)`,$', source, re.S | re.M))
+    for name, sql in queries.items():
+        while '${' in sql:
+            sql = re.sub(r'\$\{([A-Z_]+)\}', lambda match: parts[match[1]], sql)
+        queries[name] = sql
+    return queries
+
+
+def test_usage_page_queries_pass_the_validator():
+    queries = usage_page_queries()
+    assert set(queries) == {'apps', 'days', 'people', 'agents', 'errors'}
+    for sql in queries.values():
+        validate_query(sql)

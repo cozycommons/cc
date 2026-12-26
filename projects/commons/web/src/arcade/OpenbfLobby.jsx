@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { useArcadeLoad } from '../perf/useArcadeLoad.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -294,12 +294,11 @@ function fitDraft(meta, draft) {
   return { ...draft, ...snapSettings(meta, draft, { map }) };
 }
 
-export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
+function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const route = useLocation();
   const { supabase } = useSupabase();
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Battlefront');
   const mouse = useMouse(request, session, 'openbf');
@@ -804,3 +803,5 @@ export default function OpenbfLobby({ navigateTo = DEFAULT_NAVIGATE }) {
     </main>
   );
 }
+
+export default perArcadeAccount(OpenbfLobby);

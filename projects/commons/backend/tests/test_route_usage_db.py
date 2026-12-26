@@ -22,6 +22,7 @@ RECENT = (TODAY - timedelta(days=5)).isoformat()
 EARLIER = (TODAY - timedelta(days=20)).isoformat()
 EXPIRED = (TODAY - timedelta(days=500)).isoformat()
 ANONYMOUS = str(uuid4())
+OLD_TESTER = str(uuid4())
 
 
 @pytest.fixture(scope='module')
@@ -44,6 +45,11 @@ def database():
             conn.execute('GRANT USAGE ON SCHEMA public TO service_role')
             for migration in ('0020_analytics_events.sql', '0035_analytics_events_context.sql', '0083_analytics_workspace.sql', '0118_analytics_route_usage.sql'):
                 conn.execute((MIGRATIONS / migration).read_text())
+            conn.execute('CREATE TABLE public.commons_test_accounts(test_user_id uuid PRIMARY KEY); GRANT INSERT, DELETE ON public.commons_test_accounts TO service_role')
+            conn.execute('INSERT INTO public.commons_test_accounts VALUES (%s)', (OLD_TESTER,))
+            conn.execute('INSERT INTO public.dice_schema_migrations VALUES (126)')
+            with conn.transaction():
+                conn.execute((MIGRATIONS / '0126_analytics_agents.sql').read_text())
             conn.execute(sql.SQL('CREATE ROLE {} LOGIN IN ROLE commons_analytics_reader PASSWORD {}').format(sql.Identifier(reader_role), sql.Literal(password)))
         yield url, f'postgresql://{reader_role}:{password}@{HOST}/{database}'
     finally:
@@ -125,3 +131,61 @@ def test_browser_roles_cannot_write_or_read_telemetry(database):
                 with pytest.raises(psycopg.Error):
                     conn.execute(statement)
                 conn.rollback()
+
+
+def test_usage_page_separates_agent_visits_and_calls(database, monkeypatch):
+    import psycopg
+    from admin.query import execute_query
+    from tests.test_admin_analytics import usage_page_queries
+    writer, reader = database
+    monkeypatch.setenv('ANALYTICS_DATABASE_URL', reader)
+    tester, day = str(uuid4()), (TODAY - timedelta(days=60)).isoformat()
+    with psycopg.connect(writer, autocommit=True) as conn:
+        conn.execute('INSERT INTO public.commons_test_accounts VALUES (%s)', (tester,))
+        record(conn, [], [user(day, '/a', NAMED, 2), user(day, '/a', tester, 3),
+                          {**user(day, 'tool', NAMED, 5), 'surface': 'mcp', 'method': 'call'}])
+        for session, uid, metadata in (('person', None, None), ('person', NAMED, None), ('signed-out', None, '{}'),
+                                       ('tester', None, None), ('tester', tester, None), ('robot', None, '{"automated":true}'),
+                                       (None, NAMED, None)):
+            conn.execute(
+                "INSERT INTO public.analytics_events(app,event_type,path,event_id,schema_version,session_id,user_id,identity_status,metadata,created_at)"
+                " VALUES ('dice','pageview','/dice',%s,1,%s,%s,%s,%s,%s)",
+                (str(uuid4()), session, uid, 'verified' if uid else 'anonymous', metadata, f'{day}T12:00:00+00:00'))
+
+    start = datetime.combine(TODAY - timedelta(days=61), time(), timezone.utc)
+    shown = {name: execute_query(sql, start, start + timedelta(days=2), None)['rows'] for name, sql in usage_page_queries().items()}
+    assert {row['project']: (row['visits'], row['people']) for row in shown['apps']} == {
+        'all': (2, 1), 'dice': (2, 1), 'agents': (2, 0)}
+    assert [row['visits'] for row in shown['days']] == [0, 2]
+    assert [(row['id'], row['name']) for row in shown['people']] == [(NAMED, 'Synthetic Named')]
+    assert {(row['id'], row['surface'], row['calls']) for row in shown['agents']} == {(NAMED, 'mcp', 5), (tester, 'http', 3)}
+
+
+def test_agents_stay_apart_from_people_even_after_a_test_account_is_deleted(database, monkeypatch):
+    import psycopg
+    from admin.query import execute_query
+    writer, reader = database
+    monkeypatch.setenv('ANALYTICS_DATABASE_URL', reader)
+    new_tester, project = str(uuid4()), 'actors'
+    with psycopg.connect(writer, autocommit=True) as conn:
+        conn.execute('SET ROLE service_role')
+        conn.execute('INSERT INTO public.commons_test_accounts VALUES (%s)', (new_tester,))
+        conn.execute('DELETE FROM public.commons_test_accounts')
+        conn.execute('RESET ROLE')
+        record(conn, [], [user(RECENT, '/a', NAMED, 1, project), user(RECENT, '/a', OLD_TESTER, 1, project),
+                          user(RECENT, '/a', new_tester, 1, project),
+                          {**user(RECENT, 'tool', NAMED, 1, project), 'surface': 'mcp', 'method': 'call'}])
+        for name, uid, metadata in (('person', NAMED, None), ('signed_out', None, '{"mode":"x"}'),
+                                    ('tester', new_tester, '{}'), ('automated', None, '{"automated":true}')):
+            conn.execute(
+                "INSERT INTO public.analytics_events(app,event_type,event_name,path,event_id,schema_version,user_id,metadata,created_at)"
+                " VALUES (%s,'pageview',%s,'/a',%s,1,%s,%s,%s)", (project, name, str(uuid4()), uid, metadata, f'{RECENT}T12:00:00+00:00'))
+
+    start = datetime.combine(TODAY - timedelta(days=10), time(), timezone.utc)
+    end = datetime.combine(TODAY, time(), timezone.utc)
+    events = execute_query('SELECT event_name, actor FROM analytics.events WHERE project = $3::text', start, end, project)['rows']
+    assert {row['event_name']: row['actor'] for row in events} == {
+        'person': 'person', 'signed_out': 'person', 'tester': 'agent', 'automated': 'agent'}
+    calls = execute_query('SELECT user_id::text AS id, surface, actor FROM analytics.route_users WHERE project = $3::text', start, end, project)['rows']
+    assert {(row['id'], row['surface'], row['actor']) for row in calls} == {
+        (NAMED, 'http', 'person'), (NAMED, 'mcp', 'agent'), (OLD_TESTER, 'http', 'agent'), (new_tester, 'http', 'agent')}

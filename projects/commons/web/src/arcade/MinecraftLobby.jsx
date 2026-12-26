@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { ArcadeAccount, SignInGate } from './ArcadeSignIn.jsx';
 import { getUrl } from '../api';
@@ -39,11 +39,10 @@ function statusCopy(server) {
   };
 }
 
-export default function MinecraftLobby() {
+function MinecraftLobby({ session }) {
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/$/, '');
 
-  const session = useArcadeSession(supabase);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [username, setUsername] = useState('');
@@ -426,3 +425,5 @@ export default function MinecraftLobby() {
     </main>
   );
 }
+
+export default perArcadeAccount(MinecraftLobby);

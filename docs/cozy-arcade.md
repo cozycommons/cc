@@ -84,6 +84,27 @@ It never runs a real game or uses a real account: `e2e/arcade-pages-api.mjs`
 answers with made-up data. New links and pages are found by themselves. When a
 page calls a new endpoint, add a reply there; the run names the missing one.
 
+### Checking open tabs
+
+Signing in, switching account or signing out in one tab changes every other open
+tab without a reload. Three checks cover this, and CI runs them on every web
+change:
+
+- `src/auth/authSyncCoverage.test.js` fails when a new file listens to
+  `onAuthStateChange` itself. Use `followSession` or a session hook, or list the
+  file there with a reason.
+- `testAccountSwitch()` runs a page with the real Supabase client and switches
+  account while answers are still on their way. For a page that shows account
+  data, add it to `src/auth/accountSwitch.test.jsx`.
+- `e2e/cross-tab-auth.mjs` uses real Chrome windows that share one profile. It
+  checks sign-in, account switch, a hidden tab that missed a sign-out, and that
+  two tabs waking with an expired session refresh it once.
+
+```sh
+# From projects/commons/web, after the same build as above. Takes about 10 seconds.
+npm run test:cross-tab-auth
+```
+
 ### Signing in
 
 Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:

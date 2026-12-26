@@ -53,6 +53,16 @@
   line-height: 1;
 }
 
+/* Out of the way of the games, and still there for a screen reader. */
+.kids-title.is-away {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0.01;
+}
+
 .kids-actions {
   display: flex;
   align-items: center;
@@ -98,11 +108,28 @@
 }
 
 .kids-pill:focus-visible,
+.kids-back:focus-visible,
 .kids-parent-hold:focus-visible,
 .kids-exit-btn:focus-visible,
 .kids-toggle input[type="checkbox"]:focus-visible {
   outline: 3px solid #3B322B;
   outline-offset: 2px;
+}
+
+.kids-back {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: -5px 0 -5px -4px;
+  padding: 0;
+  border: 2px solid #D8C7AC;
+  border-radius: 50%;
+  background: #FFFDF7;
+  color: #C4503C;
+  box-shadow: 0 3px 0 #D8C7AC;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .kids-parent-hold {

@@ -46,11 +46,15 @@ it('treats storage denial as anonymous but preserves callbacks and explicit sign
   window.history.replaceState({}, '', '/fantasy?code=x');
   expect(hasAuthHint()).toBe(true);
 });
-it('starts waiting observers on cross-tab login and cleans up', async () => {
+it.each([
+  ['storage changes', () => window.dispatchEvent(new StorageEvent('storage'))],
+  ['the tab comes back into view', () => document.dispatchEvent(new Event('visibilitychange'))],
+  ['the page returns from the back/forward cache', () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))],
+])('starts waiting observers on cross-tab login when %s, and cleans up', async (_name, wake) => {
   const callback = vi.fn();
   const result = await auth.onAuthStateChange(callback);
   window.history.replaceState({}, '', '/fantasy?code=x');
-  window.dispatchEvent(new StorageEvent('storage'));
+  wake();
   await vi.waitFor(() => expect(client.onAuthStateChange).toHaveBeenCalledWith(callback));
   result.data.subscription.unsubscribe();
   expect(client.onAuthStateChange.mock.results[0].value.data.subscription.unsubscribe).toHaveBeenCalledOnce();

@@ -1,5 +1,29 @@
 import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
 
+// supabase-js's default storage key, including custom/local hosts.
+export function authStorageKey(configuredUrl = import.meta.env.VITE_SUPABASE_URL) {
+  return `sb-${new URL(resolveRuntimeServiceUrl(configuredUrl)).hostname.split('.')[0]}-auth-token`;
+}
+
+// Calls back whenever another tab may have changed the stored session: it wrote to storage,
+// or this page was in the background or the back/forward cache, where events can be missed.
+export function onStoredSessionMayChange(callback) {
+  const stored = (event) => {
+    try { if (event.key && event.key !== authStorageKey()) return; } catch { /* configuration is missing */ }
+    callback();
+  };
+  const visible = () => { if (document.visibilityState !== 'hidden') callback(); };
+  const restored = (event) => { if (event.persisted) callback(); };
+  window.addEventListener('storage', stored);
+  document.addEventListener('visibilitychange', visible);
+  window.addEventListener('pageshow', restored);
+  return () => {
+    window.removeEventListener('storage', stored);
+    document.removeEventListener('visibilitychange', visible);
+    window.removeEventListener('pageshow', restored);
+  };
+}
+
 // This is only a loading hint. Supabase and the API still validate the session.
 // `whenUnknown` is the answer when storage is blocked or the configuration is missing.
 export function hasAuthHint(configuredUrl = import.meta.env.VITE_SUPABASE_URL, whenUnknown = false) {
@@ -8,9 +32,7 @@ export function hasAuthHint(configuredUrl = import.meta.env.VITE_SUPABASE_URL, w
   const hash = new URLSearchParams(window.location.hash.slice(1));
   if (markers.some(key => query.has(key) || hash.has(key))) return true;
   try {
-    const url = new URL(resolveRuntimeServiceUrl(configuredUrl));
-    // Match supabase-js's default storage key, including custom/local hosts.
-    return !!window.localStorage.getItem(`sb-${url.hostname.split('.')[0]}-auth-token`);
+    return !!window.localStorage.getItem(authStorageKey(configuredUrl));
   } catch {
     return whenUnknown;
   }
@@ -31,10 +53,10 @@ export function mayHaveSession(configuredUrl) {
 
 // Calls back once, when this page or another tab starts a session or a client.
 export function onceSessionPossible(callback, configuredUrl) {
+  let stopListening = () => {};
   const stop = () => {
     waiting.delete(check);
-    window.removeEventListener('storage', check);
-    document.removeEventListener('visibilitychange', check);
+    stopListening();
   };
   const check = () => {
     if (!mayHaveSession(configuredUrl)) return;
@@ -42,9 +64,7 @@ export function onceSessionPossible(callback, configuredUrl) {
     callback();
   };
   waiting.add(check);
-  window.addEventListener('storage', check);
-  // A page restored from the back/forward cache misses storage events.
-  document.addEventListener('visibilitychange', check);
+  stopListening = onStoredSessionMayChange(check);
   check();
   return stop;
 }

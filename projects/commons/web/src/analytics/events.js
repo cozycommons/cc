@@ -37,7 +37,8 @@ export function trackEvent({ project, eventType = 'action', eventName, path = wi
       }
       const headers = { 'Content-Type': 'application/json' };
       if (session?.access_token) headers.Authorization = `Bearer ${session.access_token}`;
-      const body = JSON.stringify({ schema_version: 1, event_id: eventId, project, event_type: eventType, event_name: eventName, session_id: sessionId, path, metadata });
+      const body = JSON.stringify({ schema_version: 1, event_id: eventId, project, event_type: eventType, event_name: eventName, session_id: sessionId, path,
+        metadata: navigator.webdriver ? { ...metadata, automated: true } : metadata });
       await fetch(`${resolveRuntimeServiceUrl(import.meta.env.VITE_API_URL)}/track/events`, { method: 'POST', headers, body, keepalive: true, signal: AbortSignal.timeout(5000) });
     } catch { /* Telemetry must not affect product behavior. */ }
   };

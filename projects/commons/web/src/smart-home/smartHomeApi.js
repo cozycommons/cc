@@ -2,6 +2,7 @@ import { getUrl } from '../api.js';
 
 let cachedEtag = null;
 let cachedState = null;
+let cachedOwner = null;
 
 export function resetHomeApiCache() {
   cachedEtag = null;
@@ -12,6 +13,11 @@ async function homeRequest(supabase, path, method = 'GET', payload, { useEtag = 
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
   const token = data.session?.access_token;
+  const owner = data.session?.user?.id ?? null;
+  if (owner !== cachedOwner) {
+    resetHomeApiCache();
+    cachedOwner = owner;
+  }
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -35,6 +41,7 @@ async function homeRequest(supabase, path, method = 'GET', payload, { useEtag = 
     throw err;
   }
 
+  if (owner !== cachedOwner) return body;
   if (useEtag) {
     const etag = response.headers?.get?.('etag') || response.headers?.get?.('ETag') || null;
     if (etag) cachedEtag = etag;

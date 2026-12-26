@@ -84,7 +84,7 @@ export default function HomeProfile({request, signedIn, identity, ranks}) {
         : <span>Levels, best scores and recent matches from every game</span>}
     </div>
     <Link className="home-profile-link" to="/arcade/profile" onMouseEnter={warmProfile} onFocus={warmProfile}>
-      View profile<ChevronRight size={16} aria-hidden="true" />
+      <span>View profile</span><ChevronRight size={16} aria-hidden="true" />
     </Link>
   </section>;
 }
