@@ -60,6 +60,8 @@ export function startRhino(canvas, report, saved) {
     parent.add(mesh);
     return mesh;
   }
+  shape.shapes = shapes;
+  shape.paints = paints;
   const world = new T.Group();
   const hero = new T.Group();
   scene.add(hero, world);
@@ -67,9 +69,10 @@ export function startRhino(canvas, report, saved) {
   const route = new URLSearchParams(location.search).get('scene');
   if (['manor', 'pot', '10', '11', '12', '13', '14'].includes(route))
     return haunt({ scene, hero, landscape, shape, camera, renderer, canvas, report, shapes, paints }, route);
-  if (['rush', '8', '9'].includes(route))
+  if (['rush', '8', '9', 'train'].includes(route))
     return rush({
-      level: route === 'rush' ? 7 : Number(route),
+      level: route === 'rush' ? 7 : route === 'train' ? 9 : Number(route),
+      finalJump: route === 'train',
       scene,
       hero,
       landscape,

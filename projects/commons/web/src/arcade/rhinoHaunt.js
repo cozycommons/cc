@@ -1,3 +1,4 @@
+import { crossing } from './rhinoCrossing';
 import { dragon, rescue } from './rhinoDragon';
 import { keyRoom } from './rhinoKey';
 import * as T from 'three';
@@ -7,19 +8,27 @@ import { stairs } from './rhinoStairs';
 import { gameSound } from './rhinoSound';
 import { giraffe } from './rhinoMaze';
 
-const lines = [
-  "Come inside, all three of you! There's a warm supper waiting.",
-  "Oh, did I forget to mention? I'm a witch!",
-  'Bubble and brew, into the pot with you!',
-];
 export function haunt(
-  { scene, hero, landscape, shape, camera, renderer, canvas, report, shapes, paints },
+  {
+    scene,
+    hero,
+    landscape,
+    shape,
+    camera,
+    renderer,
+    canvas,
+    report,
+    shapes,
+    paints,
+    sharedStick,
+    sharedSound,
+  },
   route,
 ) {
   const keys = new Set(),
-    stick = { x: 0, y: 0 },
-    sound = gameSound();
-  sound.music('night');
+    stick = sharedStick ?? { x: 0, y: 0 },
+    sound = sharedSound ?? gameSound();
+  sound.music(false);
   landscape.overhead(true);
   scene.background = new T.Color(0x1a1333);
   scene.fog = new T.FogExp2(0x261736, 0.032);
@@ -31,13 +40,14 @@ export function haunt(
   drake.model.visible = false;
   kito.position.x = -2.4;
   landscape.together();
-  let stage = route === 'manor' ? 0 : route === 'pot' ? 1 : route === '12' ? 2 : Number(route);
+  let stage =
+    route === 'manor' || route === 'crash' ? 0 : route === 'pot' ? 1 : route === '12' ? 2 : Number(route);
   let hasKey = stage === 2,
     freed = stage >= 13;
-  let started = false,
+  let movie = stage ? null : crossing(scene, house, mansion, hero, landscape, camera, sound);
+  let started = route === 'crash',
     elapsed = 0,
     last = 0,
-    line = -1,
     jump = false,
     spit = false,
     active,
@@ -45,7 +55,6 @@ export function haunt(
     previous = '',
     complete = false,
     air = 0;
-  const clamp = (t) => Math.max(0, Math.min(1, t));
   function select() {
     landscape.select(character === 1);
     kito.visible = character === 2;
@@ -55,7 +64,10 @@ export function haunt(
   }
   function begin(n) {
     active?.dispose();
+    movie?.dispose();
+    movie = null;
     sound.silence();
+    sound.music('night');
     stage = n;
     house.visible = false;
     hero.position.set(0, 0, 0);
@@ -66,6 +78,7 @@ export function haunt(
     jump = false;
     stick.x = stick.y = 0;
     mansion.woman.visible = false;
+    mansion.woman.rotation.set(0, 0, 0);
     if (n === 2 && hasKey) active = rescue(scene, hero, camera, sound);
     else if (n === 11) active = keyRoom(scene, hero, camera, sound);
     else if (n === 1) active = cauldron(scene, hero, camera, sound);
@@ -156,47 +169,12 @@ export function haunt(
   }
   function film(dt) {
     if (started) elapsed += dt;
-    const t = elapsed;
-    const next = t < 5.15 ? 0 : t < 9.9 ? 1 : 2;
-    if (started && line !== next) {
-      line = next;
-      sound.say('Vesper', lines[line]);
-    }
-    if (t >= 14.4) {
+    if (elapsed >= 22.7) {
       begin(1);
       sound.play('impact');
       return;
     }
-    const reveal = clamp((t - 9.25) * 2);
-    const lift = clamp((t - 10) / 4.35);
-    if (t > 7.8 && !mansion.pot.visible) {
-      mansion.transform();
-      mansion.pot.visible = true;
-      sound.play('magic');
-    }
-    mansion.animate(t);
-    mansion.pot.position.y = -3.2 * (1 - reveal);
-    mansion.woman.position.x = 1 + reveal * 2.65;
-    mansion.woman.position.z = -3 + reveal * 2;
-    hero.position.set(0, 5.4 * Math.sin(lift * Math.PI) + 0.3 * lift, 6.7 - 2 * clamp(t / 5) - 5.7 * lift);
-    hero.scale.setScalar(1 - 0.67 * lift);
-    hero.rotation.z = 0.14 * Math.sin(lift * 16);
-    landscape.animate(t, t > 0 && t < 5, lift > 0, false, false, dt, 2, 0, false);
-    const wide = camera.aspect < 0.85 ? 1.95 : 1.1;
-    if (t < 5.15) {
-      camera.position.set(-6 * wide, 4.4, 9 * wide - t * 0.38);
-      camera.lookAt(0, 1.5, 1);
-    } else if (t < 9.25) {
-      camera.position.set(1, 1.8, 0.58 * wide);
-      camera.lookAt(1, 1.6, -3);
-    } else {
-      camera.position.set(-5 * wide, 7 + lift * 6, 11 * wide - 6 * lift);
-      camera.lookAt(0, 2 + Math.sin(lift * Math.PI) * 1.6, 0);
-    }
-    show({
-      hint: started ? lines[next] : 'A light in the window',
-      speaker: t < 8 ? 'Vesper' : 'Vesper the witch',
-    });
+    show(movie.play(elapsed, dt, started));
   }
   function step(dt) {
     if (!stage) {
@@ -257,8 +235,12 @@ export function haunt(
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', blur);
-  renderer.setAnimationLoop(frame);
+  if (!sharedSound) renderer.setAnimationLoop(frame);
   return {
+    step,
+    cinematic() {
+      return !stage;
+    },
     action,
     stick,
     sound,
@@ -273,8 +255,10 @@ export function haunt(
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
       active?.dispose();
+      movie?.dispose();
       drake.dispose();
       mansion.dispose();
+      if (sharedSound) return;
       landscape.dispose();
       sound.dispose();
       for (const r of [...shapes.values(), ...paints.values()]) r.dispose();

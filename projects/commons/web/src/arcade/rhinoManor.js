@@ -2,7 +2,7 @@ import * as T from 'three';
 
 const { PI, sin, cos } = Math;
 
-export function manor(scene) {
+function workshop(scene) {
   const assets = new Set();
   function keep(resource) {
     assets.add(resource);
@@ -66,6 +66,47 @@ export function manor(scene) {
     part(parent, geo, color, x, y, z, w, h, d, 0, 0, 0, lit);
   let seed = 731;
   const rand = () => (seed = (1664525 * seed + 1013904223) >>> 0) / 4294967296;
+  return {
+    assets,
+    keep,
+    group,
+    root,
+    cube,
+    orb,
+    cone,
+    cylinder,
+    part,
+    batch,
+    mesh,
+    light,
+    box,
+    glow,
+    rand,
+    matrix,
+    lit,
+  };
+}
+
+export function manor(scene) {
+  const {
+    assets,
+    keep,
+    group,
+    root,
+    cube,
+    orb,
+    cone,
+    cylinder,
+    part,
+    batch,
+    mesh,
+    light,
+    box,
+    glow,
+    rand,
+    matrix,
+    lit,
+  } = workshop(scene);
   const night = keep(new T.SphereGeometry(102, 32, 22));
   const skyColors = [];
   for (let i = 0; i < night.attributes.position.count; i++) {
@@ -77,7 +118,13 @@ export function manor(scene) {
   mesh(
     root,
     night,
-    keep(new T.MeshBasicMaterial({ vertexColors: true, fog: false, side: T.BackSide })),
+    keep(
+      new T.MeshBasicMaterial({
+        vertexColors: true,
+        fog: false,
+        side: T.BackSide,
+      }),
+    ),
     0,
     0,
     0,
@@ -108,6 +155,7 @@ export function manor(scene) {
     for (const s of [-1, 1]) {
       box(trim, s * 2.24, 0.063, -5.3 + j * 1.22, 0.2, 0.14, 1.19);
       const x = s * (3.6 + rand() * 2);
+      if (s < 0) continue;
       part(root, orb, j % 3 ? 0x142f34 : 0x234038, x, 0.21, -5 + j * 1.37, 1.17, 0.47 + rand() * 0.31, 1);
     }
   }
@@ -117,6 +165,7 @@ export function manor(scene) {
     const x = r * cos(a),
       z = r * sin(a),
       h = 5 + rand() * 16;
+    if (z > 0 && x > -25 && x < 14) continue;
     part(root, cylinder, beam, x, h * 0.29, z, 0.37, h * 0.58, 0.37);
     for (let k = 0; k < 3; k++)
       part(root, cone, 0x112632, x, h * (0.42 + 0.22 * k), z, 3.5 - k * 0.81, h * 0.6, 3.5 - k * 0.81);
@@ -131,8 +180,67 @@ export function manor(scene) {
     for (const s of [-1, 1])
       box(trim, x + s * w * 0.31, y + h * 0.5 + 0.22, z + 0.06, w * 0.78, 0.16, 0.32, 0, 0, -s * 0.46);
   }
-  box(stone, 0, 5.27, -12, 23, 10.54, 10);
-  for (const y of [0.44, 4.37, 8.4, 10.44]) box(trim, 0, y, -12, 23.5, 0.28, 10.45);
+  // Leave the entry tunnel clear for the locomotive.
+  const doors = group(root),
+    wreck = group(root);
+  wreck.visible = false;
+  const door = (...args) => part(doors, cube, ...args);
+  for (const side of [-1, 1]) {
+    box(stone, side * 6.95, 5.27, -12, 9.1, 10.54, 10);
+    box(trim, side * 7.075, 0.44, -12, 9.35, 0.28, 10.45);
+    box(0x454057, side * 2.725, 2.41, -7.92, 0.65, 4.82, 3.47);
+    door(0x454057, side * 2.1, 2.41, -7.92, 0.6, 4.82, 3.47);
+    for (let i = 0; i < 8; i++) {
+      const x = side * (1.83 + 0.13 * sin(i * 4));
+      part(wreck, cube, trim, x, 0.31 + i * 0.56, -5.96, 0.48, 0.52, 0.57, 0, 0, side * 0.27);
+      part(
+        wreck,
+        cube,
+        0x834429,
+        side * (2 + i * 0.17),
+        0.18,
+        -4.8 + i * 0.46,
+        0.25,
+        0.2,
+        1.65,
+        0.07,
+        i * 1.37,
+      );
+      part(
+        wreck,
+        cube,
+        stone,
+        side * (2.26 + 0.61 * cos(i)),
+        0.14,
+        -4.18 + i * 0.57,
+        0.48,
+        0.31,
+        0.53,
+        i * 0.23,
+        i * 0.94,
+      );
+    }
+    part(wreck, cube, 0x70352e, side * 2.38, 1.24, -5.45, 0.92, 2.86, 0.24, 0.31, side * 0.3, -side * 0.38);
+    for (let i = 0; i < 5; i++)
+      part(
+        wreck,
+        cone,
+        0xdda564,
+        side * (2.1 + i * 0.12),
+        2.67,
+        -5.83,
+        0.14,
+        0.55 + 0.36 * sin(i),
+        0.1,
+        0.31,
+        0,
+        side * 0.33,
+      );
+  }
+  box(stone, 0, 7.68, -12, 4.8, 5.72, 10);
+  box(0x27182b, 0, 2.41, -15.9, 4.8, 4.82, 0.25);
+  box(0x66362b, 0, 0.03, -11, 4.8, 0.06, 10);
+  for (const y of [8.4, 10.44]) box(trim, 0, y, -12, 23.5, 0.28, 10.45);
   box(slate, 0, 11.28, -9.25, 24, 0.44, 7.4, -0.61);
   box(slate, 0, 11.28, -14.78, 24, 0.44, 7.4, 0.61);
   for (const side of [-1, 1]) {
@@ -148,7 +256,7 @@ export function manor(scene) {
     box(0x522f37, side * 5.21, 13.5, -13.4, 1.14, 4, 1.52);
     box(trim, side * 5.21, 15.52, -13.4, 1.45, 0.35, 1.85);
   }
-  box(0x454057, 0, 4.82, -7.92, 6.1, 9.64, 3.47);
+  box(0x454057, 0, 7.23, -7.92, 6.1, 4.82, 3.47);
   for (let j = 0; j < 36; j++) box(stone, 0, 9.64 + 0.13 * j, -7.92, 6.12 * (1 - j / 36), 0.14, 3.46);
   for (const s of [-1, 1]) {
     box(slate, s * 1.65, 11.79, -7.92, 0.47, 6.65, 5.42, 0, 0, s * 0.98 * 0.594);
@@ -175,14 +283,15 @@ export function manor(scene) {
   box(beam, 0.17, 10.67, -5.9, 0.095, 0.66, 0.09, 0, 0, -0.68);
   box(beam, -0.13, 10.84, -5.88, 0.08, 0.88, 0.076, 0, 0, 0.31);
   // Pointed entrance with inset double doors.
-  box(beam, 0, 1.89, -6.02, 3.65, 3.78, 0.34);
-  for (let i = 0; i < 16; i++) box(beam, 0, 3.78 + i * 0.096, -6.02, 3.65 * (1 - i / 16), 0.12, 0.34);
+  door(0x454057, 0, 4.35, -7.92, 3.62, 0.94, 3.47);
+  door(beam, 0, 1.89, -6.02, 3.65, 3.78, 0.34);
+  for (let i = 0; i < 16; i++) door(beam, 0, 3.78 + i * 0.096, -6.02, 3.65 * (1 - i / 16), 0.12, 0.34);
   for (const s of [-1, 1]) {
-    box(0x693528, s * 0.766, 1.8, -5.82, 1.49, 3.58, 0.17);
-    for (const y of [0.88, 2.6]) box(0x422530, s * 0.766, y, -5.711, 1.19, 1.31, 0.09);
-    for (let i = 0; i < 7; i++) box(trim, s * 1.86, 0.28 + i * 0.536, -5.83, 0.43, 0.51, 0.64);
-    box(trim, s * 0.932, 4.43, -5.84, 2.76, 0.32, 0.6, 0, 0, -s * 0.706);
-    part(root, orb, brass, s * 0.26, 1.76, -5.55, 0.122, 0.122, 0.122);
+    door(0x693528, s * 0.766, 1.8, -5.82, 1.49, 3.58, 0.17);
+    for (const y of [0.88, 2.6]) door(0x422530, s * 0.766, y, -5.711, 1.19, 1.31, 0.09);
+    for (let i = 0; i < 7; i++) door(trim, s * 1.86, 0.28 + i * 0.536, -5.83, 0.43, 0.51, 0.64);
+    door(trim, s * 0.932, 4.43, -5.84, 2.76, 0.32, 0.6, 0, 0, -s * 0.706);
+    part(doors, orb, brass, s * 0.26, 1.76, -5.55, 0.122, 0.122, 0.122);
     part(root, cylinder, beam, s * 2.46, 2.73, -5.74, 0.29, 0.76, 0.29);
     glow(root, cylinder, 0xffc66b, s * 2.46, 2.73, -5.45, 0.226, 0.58, 0.226);
     part(root, cone, brass, s * 2.46, 3.19, -5.45, 0.39, 0.35, 0.39);
@@ -197,6 +306,7 @@ export function manor(scene) {
   const skin = 0xb97154,
     hair = 0x4b2025,
     plum = 0x461952;
+  const shoulders = [];
   const skirt = keep(new T.CylinderGeometry(0.29, 0.61, 1.18, 24));
   const tunic = keep(new T.CylinderGeometry(0.366, 0.273, 0.57, 18));
   for (const [dress, color] of [
@@ -207,8 +317,12 @@ export function manor(scene) {
     part(dress, tunic, color, 0, 1.41, 0, 1, 1, 0.72);
     part(dress, cylinder, brass, 0, 1.16, 0, 0.311, 0.078, 0.231);
     for (const s of [-1, 1]) {
-      part(dress, orb, color, s * 0.39, 1.45, 0, 0.173, 0.283, 0.156, 0, 0, s * 0.42);
-      part(dress, orb, color, s * 0.51, 1.24, 0.141, 0.109, 0.13, 0.255, 0.72);
+      const shoulder = group(dress, s * 0.32, 1.63, 0),
+        elbow = group(shoulder, s * 0.15, -0.41, 0.03);
+      part(shoulder, orb, color, s * 0.075, -0.19, 0, 0.167, 0.28, 0.157, 0, 0, s * 0.36);
+      part(elbow, orb, color, s * 0.023, -0.12, 0.14, 0.114, 0.126, 0.24, 0.72);
+      part(elbow, orb, skin, s * 0.05, -0.21, 0.31, 0.112, 0.137, 0.096);
+      if (dress === friendly) shoulders.push({ shoulder, elbow });
     }
   }
   part(friendly, orb, 0xffe2ba, 0, 0.677, 0.328, 0.383, 0.544, 0.137, -0.261);
@@ -220,7 +334,6 @@ export function manor(scene) {
   part(head, orb, hair, -0.091, 0.244, 0.178, 0.242, 0.083, 0.091, 0, 0, 0.34);
   part(head, orb, skin, 0, -0.035, 0.262, 0.052, 0.063, 0.071);
   for (const s of [-1, 1]) {
-    part(body, orb, skin, s * 0.52, 1.12, 0.318, 0.106, 0.127, 0.102);
     part(head, orb, hair, s * 0.292, 0.02, -0.01, 0.073, 0.205, 0.136);
     part(head, orb, brass, s * 0.299, -0.13, 0.049, 0.03, 0.052, 0.031);
     part(head, orb, 0x221428, s * 0.118, 0.031, 0.248, 0.034, 0.05, 0.032);
@@ -248,7 +361,12 @@ export function manor(scene) {
   const pot = group(root, 0, 0, -1);
   pot.visible = false;
   const iron = keep(
-    new T.MeshStandardMaterial({ color: 0x202336, roughness: 0.44, metalness: 0.38, side: T.DoubleSide }),
+    new T.MeshStandardMaterial({
+      color: 0x202336,
+      roughness: 0.44,
+      metalness: 0.38,
+      side: T.DoubleSide,
+    }),
   );
   const profile = [
     [0, 0.09],
@@ -288,14 +406,33 @@ export function manor(scene) {
   const bubble = keep(
     new T.InstancedMesh(
       orb,
-      keep(new T.MeshPhongMaterial({ color: 0x78ffc2, emissive: 0x247f55, shininess: 95 })),
+      keep(
+        new T.MeshPhongMaterial({
+          color: 0x78ffc2,
+          emissive: 0x247f55,
+          shininess: 95,
+        }),
+      ),
       48,
     ),
   );
   pot.add(bubble);
   bubble.frustumCulled = false;
   batch();
+  function damage() {
+    doors.visible = false;
+    wreck.visible = true;
+  }
+  function push(t) {
+    const reach = friendly.visible ? T.MathUtils.smoothstep(t, 0, 1) : 0;
+    body.rotation.x = 0.16 * reach;
+    for (const { shoulder, elbow } of shoulders) {
+      shoulder.rotation.x = -1.31 * reach;
+      elbow.rotation.x = 0.85 * reach;
+    }
+  }
   function transform() {
+    push(0);
     friendly.visible = false;
     hat.visible = witch.visible = true;
   }
@@ -323,12 +460,163 @@ export function manor(scene) {
     woman,
     pot,
     transform,
+    damage,
+    push,
     animate,
     dispose() {
       root.removeFromParent();
       woman.removeFromParent();
       pot.removeFromParent();
       for (const resource of assets) resource.dispose();
+    },
+  };
+}
+
+// The open fourth wall lets the camera follow the cast in from the entrance.
+export function parlour(parent) {
+  const { assets, root, cube, orb, cylinder, part, box, glow, light, rand, batch } = workshop(parent);
+  const walnut = 0x492435,
+    oak = 0x985134,
+    plum = 0x792b44,
+    gold = 0xf7bd62,
+    ink = 0x291b2e;
+  const round = (...args) => part(root, cylinder, ...args);
+  box(walnut, 0, 5, 10.5, 22, 10, 0.36);
+  for (let i = -5; i <= 5; i++) box(oak, i * 2, 5, 10.25, 0.24, 10, 0.22);
+  box(oak, 0, 0.28, 3.35, 5.25, 0.56, 3.5);
+  const ball = (...args) => part(root, orb, ...args);
+  function candle(x, y, z, h = 0.57) {
+    round(gold, x, y + 0.04, z, 0.21, 0.08, 0.21);
+    round(0xffdc9a, x, y + 0.08 + h / 2, z, 0.107, h, 0.107);
+    glow(root, orb, 0xff982d, x, y + h + 0.25, z, 0.097, 0.21, 0.095);
+    glow(root, orb, 0xfff4b9, x, y + h + 0.216, z + 0.038, 0.079, 0.142, 0.078);
+  }
+  // Staggered chestnut floorboards, parapet and a bordered woven runner.
+  box(ink, 0, -0.15, 0, 22, 0.15, 20);
+  for (let i = 0; i < 25; i++)
+    for (let j = -3; j <= 3; j++) {
+      const x = j * 4 + (i % 2) * 2;
+      box(
+        [0x9d5032, 0xae603b, 0x92472d, 0xb46b45][Math.floor(rand() * 4)],
+        x,
+        -0.05,
+        i * 0.8 - 9.6,
+        3.98,
+        0.1,
+        0.787,
+      );
+    }
+  for (const [w, d, c, y] of [
+    [8.6, 16, plum, 0.01],
+    [8.21, 15.6, gold, 0.018],
+    [8.08, 15.48, 0x592337, 0.026],
+    [7.71, 15.18, 0xa53340, 0.033],
+  ])
+    box(c, 0, y, 0, w, 0.014, d);
+  for (let j = -7; j <= 7; j++)
+    for (const s of [-1, 1]) {
+      box(gold, s * 3.61, 0.045, j, 0.24, 0.012, 0.24, 0, PI / 4);
+      box(walnut, s * 3.61, 0.055, j, 0.12, 0.01, 0.12, 0, PI / 4);
+    }
+  box(0x82404a, 0, 5, -9.75, 22, 10, 0.51);
+  box(ink, 0, 10, 0, 22, 0.4, 20);
+  for (let i = -2; i <= 2; i++) box(walnut, 0, 9.4, i * 4, 22, 0.86, 0.57);
+  for (const h of [0.25, 2.38, 8.52, 9.42]) box(walnut, 0, h, -9.34, 22, 0.32, 0.55);
+  for (let i = -5; i <= 5; i++) box(walnut, i * 2, 4.83, -9.4, 0.2, 9.7, 0.31);
+  const bindings = [0x9b3843, 0x33736a, 0xd58a31, 0x4e435c, 0x7e3935, 0x43718a];
+  for (const s of [-1, 1]) {
+    box(0x773641, s * 10.7, 5, 0, 0.45, 10, 20);
+    for (let i = -2; i <= 2; i++) {
+      box(walnut, s * 10.34, 4.75, i * 4, 0.57, 9.5, 0.66);
+      box(walnut, s * 9.25, 8.41, i * 4, 3.56, 0.41, 0.42, 0, 0, -s * 0.75);
+    }
+    // Tall blue moonlit windows behind the preparation counter.
+    const wx = s * 3.91;
+    box(ink, wx, 5.55, -9.22, 3.43, 5.57, 0.38);
+    for (let i = -1; i <= 1; i++)
+      for (let j = 0; j < 4; j++)
+        glow(
+          root,
+          cube,
+          [0x635a9d, 0x6676b3, 0x5579ad, 0x365593][j],
+          wx + i,
+          3.69 + j * 1.25,
+          -8.99,
+          0.9,
+          1.15,
+          0.09,
+        );
+    for (const side of [-1, 1]) {
+      const edge = wx + side * 1.68;
+      ball(plum, edge, 6.4, -8.68, 0.53, 2.14, 0.36, 0, 0, -side * 0.15);
+      ball(plum, edge + side * 0.26, 3.76, -8.68, 0.41, 1.03, 0.35);
+      round(gold, edge + side * 0.24, 4.69, -8.68, 0.37, 0.27, 0.31);
+    }
+    box(oak, wx, 2.75, -8.9, 3.96, 0.22, 1.17);
+    candle(wx, 2.86, -8.56);
+    // Gilded books, inlaid cabinetry and glazed bottles.
+    const sx = s * 8.09;
+    box(ink, sx, 4.13, -8.94, 3.8, 8.26, 0.82);
+    for (const side of [-1, 1]) box(oak, sx + side * 1.84, 4.12, -8.41, 0.22, 8.23, 0.8);
+    for (let r = 0; r <= 5; r++) {
+      const y = 2.12 + r * 1.18;
+      box(oak, sx, y, -8.42, 3.81, 0.16, 0.91);
+      if (r === 5) break;
+      for (let j = -5; j <= 5; j++) {
+        const h = 0.53 + rand() * 0.45,
+          x = sx + j * 0.31;
+        box(bindings[Math.floor(rand() * bindings.length)], x, y + 0.08 + h / 2, -8.45, 0.295, h, 0.74);
+        for (const d of [0.16, h - 0.04]) box(gold, x, y + d, -8.064, 0.236, 0.039, 0.045);
+      }
+    }
+    box(oak, s * 6.2, 1, -7.51, 7.3, 2, 1.72);
+    box(walnut, s * 6.2, 2.02, -7.45, 7.54, 0.21, 2.02);
+    for (let i = 0; i < 5; i++) {
+      const x = s * (3.32 + i * 1.44);
+      box(walnut, x, 1, -6.62, 1.34, 1.72, 0.09);
+      box(oak, x, 1, -6.54, 1.13, 1.48, 0.1);
+      ball(gold, x, 1.55, -6.43, 0.095, 0.095, 0.084);
+      if (i === 0 || i === 4) candle(x, 2.13, -6.94, 0.79);
+      else {
+        const c = [0x5ca489, 0x4c8497, 0xc35738][i - 1];
+        ball(c, x, 2.5, -7, 0.33, 0.42, 0.33);
+        round(c, x, 2.96, -7, 0.16, 0.36, 0.16);
+        round(gold, x, 3.17, -7, 0.17, 0.09, 0.17);
+      }
+    }
+    for (const z of [-6, 0, 6]) {
+      box(oak, s * 9.91, 4.03, z, 1.3, 0.16, 0.75);
+      for (const d of [-0.25, 0.25]) candle(s * 9.62, 4.12, z + d, 0.93 + d);
+    }
+  }
+  // Brick hearth and copper hood at the far end of the kitchen.
+  box(ink, 0, 3.3, -8.92, 4.65, 6.6, 1.56);
+  for (let i = 0; i < 13; i++) {
+    for (let j = -2; j <= 2; j++) {
+      if (i < 6 && Math.abs(j) < 2) continue;
+      box(i % 2 ? 0x98443a : 0x863b31, j * 0.94, i * 0.5 + 0.26, -8.08, 0.91, 0.47, 0.31);
+    }
+  }
+  box(walnut, 0, 3.36, -7.88, 5.37, 0.38, 1.25);
+  box(gold, 0, 3.52, -7.22, 5.09, 0.07, 0.05);
+  for (const s of [-1, 1])
+    for (let i = 0; i < 3; i++) candle(s * (1.08 + i * 0.48), 3.55, -7.51, 0.47 + i * 0.23);
+  for (let i = -4; i <= 4; i++) {
+    const h = 0.7 + rand() * 1.68;
+    glow(root, orb, 0xff6422, i * 0.3, 0.3 + h * 0.45, -7.99, 0.34, h * 0.5, 0.32);
+    glow(root, orb, 0xffcf4f, i * 0.29, 0.24 + h * 0.3, -7.73, 0.24, h * 0.34, 0.28);
+  }
+  for (const s of [-1, 1]) part(root, cylinder, walnut, 0, 0.44, -7.42, 0.21, 2.82, 0.21, 0.13, 0, s * 1.39);
+  box(oak, 0, 8.23, -8.61, 3.19, 3.46, 1.94);
+  root.add(new T.HemisphereLight(0xffe1be, 0xb15a45, 1.44));
+  light(root, 0xff8c3c, 67, 14, 0, 2.24, -5.84);
+  light(root, 0xffc17f, 105, 19, -2.51, 7.72, 3.54);
+  batch();
+  return {
+    model: root,
+    dispose() {
+      root.removeFromParent();
+      for (const asset of assets) asset.dispose();
     },
   };
 }
