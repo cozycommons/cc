@@ -67,6 +67,14 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["arcade-pages"], selected)
 
+    def test_cross_tab_auth_check_runs_when_auth_or_its_harness_changes(self):
+        for path in ("src/auth/sessionSync.js", "src/supabase.js", "src/fridge/FridgeLibrary.jsx",
+                     "e2e/cross-tab-auth.mjs", "e2e/cross-tab-auth-api.mjs", "e2e/chrome.mjs"):
+            with self.subTest(path=path):
+                plan = ci.select([ci.WEB + path], [*TEST_FILES, ci.WEB + "src/auth/accountSwitch.test.jsx"])
+                self.assertTrue(plan["frontend-tests"])
+                self.assertIn("src/auth/accountSwitch.test.jsx", plan["frontend_files"])
+
     def test_chat_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
             "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/components/ui/button.jsx",
