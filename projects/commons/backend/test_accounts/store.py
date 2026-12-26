@@ -26,6 +26,7 @@ COMPUTER_NAME_MAX_LENGTH = 40
 DEFAULT_LABEL = 'Agent'
 CONNECT_TTL_SECONDS = 3600
 CONNECT_POLL_SECONDS = 5
+CONNECT_CLAIM_SECONDS = 60
 MAX_WAITING_CONNECTS = 1000
 CONNECT_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 CONNECT_CODE_RE = re.compile(rf'^[{CONNECT_ALPHABET}]{{8}}$')
@@ -514,9 +515,13 @@ class TestAccountStore:
                     account = self.create_account(owner_user_id, name)
                     made.append(account)
                 accounts.append(account)
+        answer = {'answered_at': iso_utc(now_utc()), 'allowed_ids': [account['id'] for account in accounts] or None}
+        if allow:
+            time_to_claim = now_utc() + timedelta(seconds=CONNECT_CLAIM_SECONDS)
+            answer['expires_at'] = iso_utc(max(datetime.fromisoformat(ask['expires_at']), time_to_claim))
         answered = (
             self.client.table('commons_test_connects')
-            .update({'answered_at': iso_utc(now_utc()), 'allowed_ids': [account['id'] for account in accounts] or None})
+            .update(answer)
             .eq('id', ask['id'])
             .is_('answered_at', 'null')
             .gt('expires_at', iso_utc(now_utc()))
@@ -524,10 +529,11 @@ class TestAccountStore:
             .data
         )
         if not answered:
-            return self._lost_answer(owner_user_id, raw_code, ask['id'], made)
+            self._delete_spares(owner_user_id, ask['id'], made)
+            return self.answer_connect(owner_user_id, raw_code, allow, account_id)
         return [account['label'] for account in accounts]
 
-    def _lost_answer(self, owner_user_id: str, raw_code: str, ask_id: str, made: list[dict[str, Any]]) -> list[str]:
+    def _delete_spares(self, owner_user_id: str, ask_id: str, made: list[dict[str, Any]]) -> None:
         """Another press answered first. It may have picked up accounts this one made, so only the rest go away."""
         rows = self.client.table('commons_test_connects').select('allowed_ids').eq('id', ask_id).execute().data
         kept = (rows[0]['allowed_ids'] or []) if rows else []
@@ -538,7 +544,6 @@ class TestAccountStore:
                 self.delete_account(owner_user_id, account['id'])
             except TestAccountError:
                 logger.warning('Could not remove spare test account %s', account['id'])
-        return self.find_connect(owner_user_id, raw_code)['allowed']
 
     def issue_signin_code(
         self,

@@ -124,3 +124,30 @@ it('keeps one account’s failure visible when another is changed right after', 
   expect(first).toBeChecked();
   expect(screen.getByText('Offline')).toBeInTheDocument();
 });
+
+it('goes back to what was saved when two quick taps both fail', async () => {
+  open();
+  const everything = await screen.findByRole('switch', { name: 'All my Fridge files' });
+  adminRequest.mockImplementation(async () => { throw new Error('Offline'); });
+  fireEvent.click(everything);
+  expect(screen.getByText('Saving…')).toBeInTheDocument();
+  fireEvent.click(everything);
+  await waitFor(() => expect(screen.queryByText('Saving…')).not.toBeInTheDocument());
+  expect(everything).toBeChecked();
+});
+
+it('keeps a switch that is still saving when the list reloads', async () => {
+  open();
+  const everything = await screen.findByRole('switch', { name: 'All my Fridge files' });
+  const answer = adminRequest.getMockImplementation();
+  let save;
+  adminRequest.mockImplementation((path, options) => (options?.method === 'PATCH'
+    ? new Promise((resolve) => { save = () => resolve(answer(path, options)); }) : answer(path, options)));
+  fireEvent.click(everything);
+  fireEvent.click(screen.getByRole('button', { name: 'Disconnect Studio Mac' }));
+  await waitFor(() => expect(screen.queryByText('Studio Mac')).not.toBeInTheDocument());
+  expect(everything).not.toBeChecked();
+  save();
+  await waitFor(() => expect(screen.queryByText('Saving…')).not.toBeInTheDocument());
+  expect(everything).not.toBeChecked();
+});

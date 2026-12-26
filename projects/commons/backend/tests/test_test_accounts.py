@@ -489,6 +489,36 @@ def test_two_presses_at_once_keep_the_accounts_that_were_allowed(monkeypatch):
     assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == 2
 
 
+def test_saying_no_just_after_another_tab_allowed_does_not_claim_access_was_refused(monkeypatch):
+    client, _, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    ask = _ask(client)
+    path = f"/admin/test-connects/{ask['code']}"
+    find, inner = TestAccountStore.find_connect, []
+
+    def allowed_midway(self, *args):
+        found = find(self, *args)
+        if not inner:
+            inner.append(None)
+            inner.append(client.post(path, headers=admin, json={'allow': True}))
+        return found
+
+    monkeypatch.setattr(TestAccountStore, 'find_connect', allowed_midway)
+    assert client.post(path, headers=admin, json={'allow': False}).status_code == 409
+    assert inner[1].status_code == 200
+    assert _poll(client, ask)['status'] == 'connected'
+
+
+def test_allowing_in_the_last_second_leaves_time_to_connect(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    ask = _ask(client)
+    row = db.tables['commons_test_connects'][0]
+    row['expires_at'] = (datetime.now(timezone.utc) + timedelta(seconds=2)).isoformat()
+    path = f"/admin/test-connects/{ask['code']}"
+    assert client.post(path, headers=auth_for(ADMIN_A), json={'allow': True}).status_code == 200
+    assert datetime.fromisoformat(row['expires_at']) > datetime.now(timezone.utc) + timedelta(seconds=50)
+
+
 def test_the_question_shows_the_account_that_a_lookalike_name_would_get(monkeypatch):
     client, _, auth_for = _make_app(monkeypatch)
     admin = auth_for(ADMIN_A)
