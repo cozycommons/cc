@@ -16,7 +16,7 @@ USER, MATCH = str(uuid4()), uuid4()
 
 
 class ServiceRole:
-    """The two calls the reports make, as the SQL PostgREST runs for them: RETURNING needs the right to read too."""
+    """The two calls the reports make, as the SQL PostgREST runs for them. Neither asks for the rows back."""
 
     def __init__(self, connection):
         self.connection = connection
@@ -25,15 +25,17 @@ class ServiceRole:
         self.name = sql.Identifier("public", name)
         return self
 
-    def upsert(self, row, on_conflict):
+    def upsert(self, row, on_conflict, returning):
+        assert returning == "minimal"
         columns = [sql.Identifier(key) for key in row]
         self.values = [Jsonb(value) if isinstance(value, dict) else value for value in row.values()]
-        self.statement = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT ({}) DO UPDATE SET {} RETURNING *").format(
+        self.statement = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT ({}) DO UPDATE SET {}").format(
             self.name, sql.SQL(",").join(columns), sql.SQL(",").join(sql.Placeholder() * len(columns)), sql.Identifier(on_conflict),
             sql.SQL(",").join(sql.SQL("{0}=EXCLUDED.{0}").format(column) for column in columns))
         return self
 
-    def delete(self):
+    def delete(self, returning):
+        assert returning == "minimal"
         self.values, self.statement = [], sql.SQL("DELETE FROM {} WHERE true").format(self.name)
         return self
 
@@ -45,12 +47,15 @@ class ServiceRole:
     def eq(self, column, value):
         return self._where(column, "=", value)
 
+    def in_(self, column, values):
+        self.values.append(values)
+        self.statement += sql.SQL(" AND {} = ANY (%s)").format(sql.Identifier(column))
+        return self
+
     def lt(self, column, value):
         return self._where(column, "<", value)
 
     def execute(self):
-        if self.statement.as_string(None).startswith("DELETE"):
-            self.statement += sql.SQL(" RETURNING *")
         self.connection.execute(self.statement, self.values)
 
 
@@ -77,7 +82,9 @@ def test_the_api_role_can_save_replace_and_purge_reports(service_role):
     assert rows() == [("arcade", "arcade.performance", "closed")]
     performance.store(client, USER, MATCH, report("match"), "a" * 64)
     assert rows() == [("arcade", "arcade.performance", "match")]
+    performance.store_load(client, USER, performance.LoadReport(launch_id=uuid4(), game="hill-bike", outcome="painted"))
     owner.execute("UPDATE public.analytics_events SET created_at=now()-interval '31 days'")
+    performance.store_load(client, USER, performance.LoadReport(launch_id=uuid4(), game="hill-bike", outcome="stuck"))
     owner.execute("INSERT INTO public.analytics_events(app,event_type,event_name,path,created_at) VALUES ('dice','activity','dice.old','/dice',now()-interval '31 days')")
     performance.purge(client)
-    assert rows() == [("dice", "dice.old", None)], "only old performance reports go"
+    assert rows() == [("arcade", "arcade.load", None), ("dice", "dice.old", None)], "only old reports go, of both kinds"

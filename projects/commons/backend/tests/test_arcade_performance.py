@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -28,8 +29,8 @@ class Events:
         assert name == "analytics_events"
         return self
 
-    def upsert(self, row, on_conflict):
-        assert on_conflict == "event_id"
+    def upsert(self, row, on_conflict, returning):
+        assert (on_conflict, returning) == ("event_id", "minimal")
         return SimpleNamespace(execute=lambda: self._write(row))
 
     def _write(self, row):
@@ -37,8 +38,13 @@ class Events:
             raise RuntimeError("secret database detail")
         self.rows[row["event_id"]] = row
 
-    def delete(self):
+    def delete(self, returning):
+        assert returning == "minimal"
         self.filters = {}
+        return self
+
+    def in_(self, key, values):
+        self.filters[key] = values
         return self
 
     def eq(self, key, value):
@@ -172,9 +178,27 @@ def test_reports_older_than_thirty_days_are_deleted_once_an_hour(arcade):
     for _ in range(3):
         put(arcade.player, report(), token(), launch())
     [gone] = arcade.events.deleted
-    assert (gone["app"], gone["event_name"]) == ("arcade", "arcade.performance")
+    assert (gone["app"], gone["event_name"]) == ("arcade", ["arcade.performance", "arcade.load"])
     age = datetime.now(timezone.utc) - datetime.fromisoformat(gone["created_at"])
     assert timedelta(days=30) <= age < timedelta(days=30, minutes=1)
+
+
+def test_supabase_is_asked_not_to_send_the_rows_back():
+    from supabase import Client, ClientOptions, create_client
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        return httpx.Response(201 if request.method == "POST" else 204)
+
+    client: Client = create_client("http://127.0.0.1:1", "sb_publishable_ci_placeholder", ClientOptions(
+        httpx_client=httpx.Client(transport=httpx.MockTransport(answer))))
+    performance.purge(client)
+    performance.store(client, ALICE, uuid4(), performance.Report(**report()), DIGEST)
+    performance.store_load(client, ALICE, performance.LoadReport(launch_id=uuid4(), game="hill-bike", outcome="painted"))
+    assert [request.method for request in sent if "returning" not in str(request.url)][-2:] == ["POST", "POST"]
+    assert all("return=minimal" in request.headers["prefer"] for request in sent)
+    assert sent[0].url.params["event_name"] == "in.(arcade.performance,arcade.load)"
 
 
 def test_a_database_failure_says_nothing_about_it(arcade, caplog):

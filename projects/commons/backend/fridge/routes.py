@@ -3,6 +3,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import inspect
 import logging
 import os
 import re
@@ -10,15 +11,18 @@ import secrets
 import threading
 import time
 from collections import Counter
-from functools import lru_cache
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import contextmanager, suppress
+from functools import lru_cache, wraps
 from datetime import datetime, timezone
-from typing import Annotated, Callable, Literal
+from typing import Annotated, Any, BinaryIO, Callable, Literal
 from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi import Query
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -58,8 +62,9 @@ MAX_CATALOG_SIDECAR_BYTES = 2 << 20
 CACHE_LIST = 2000
 WAIT_SECONDS = 30.0
 STORE_TIMEOUT_SECONDS = 20
-MAX_WAITERS = 8
-POLL_SECONDS = 0.5
+MAX_WAITERS = 64
+WAITERS_PER_USER = 16
+POLL_SECONDS = 5.0
 SWEEP_SECONDS = 300.0
 READ_BLOCK = 1 << 20
 WHOLE_REPLY_BYTES = 16 << 20
@@ -365,6 +370,7 @@ def approve(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store 
     require_live_user(user)
     outcome = fridge.approve(str(enrollment_id), str(user.id))
     if outcome == 'approved':
+        thaw_queued.ring(str(user.id))
         return {'state': 'approved'}
     raise FridgeError(*{'not_found': (404, 'not_found'), 'expired': (410, 'expired')}.get(outcome, (409, 'conflict')))
 
@@ -492,6 +498,8 @@ async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MA
                 break
     if not task:
         return Response(status_code=204)
+    if task['kind'] == 'thaw':
+        metrics.thaw_clock.claimed(task['id'])
     return {'task_id': task['id'], 'kind': task['kind'], 'sha256': task['sha256'],
             'lease_until': task['lease_until'], 'params': task['params']}
 
@@ -943,6 +951,7 @@ def node_approve(enrollment_id: UUID, node=Depends(current_node),
     form = parsed(raw, NodeApproval)
     outcome = fridge.node_approve(str(enrollment_id), node['id'], form.age_public_key, form.witness)
     if outcome == 'approved':
+        thaw_queued.ring(node['owner_user_id'])
         return {'state': 'approved'}
     raise FridgeError(*{'not_found': (404, 'not_found'), 'expired': (410, 'expired'), 'forbidden': (403, 'forbidden'),
                         'key_mismatch': (403, 'forbidden')}.get(outcome, (409, 'conflict')))
@@ -1348,7 +1357,33 @@ def warm(library_id: UUID, request: Request, user=Depends(current_user),
         app=entry.get('app') or app_slug or 'direct',
         library_label=entry['label'],
     )
-    return {'items': [{'path': item['path'], 'state': item['state']} for item in opened]}
+    line = thaw_line(fridge, library_owner_id) if any(item['state'] in ('queued', 'filling') for item in opened) else {}
+    return {'items': [warm_view(item, line) for item in opened]}
+
+
+def thaw_line(fridge: Store, owner_user_id: str) -> dict[str, int]:
+    """Each unfinished thaw's place in the owner's line: 0 while a computer works on it, 1 when it is next."""
+    unfinished = getattr(fridge, 'unfinished_thaws', None)
+    if not callable(unfinished):
+        return {}
+    try:
+        thaws = unfinished(owner_user_id)
+    except Exception:
+        logger.warning('fridge thaw line lookup failed', exc_info=True)
+        return {}
+    line: dict[str, int] = {}
+    waiting = 0
+    for thaw in thaws:
+        waiting += thaw['state'] == 'queued'
+        line[thaw['item_id']] = waiting if thaw['state'] == 'queued' else 0
+    return line
+
+
+def warm_view(item: dict, line: dict[str, int]) -> dict:
+    view = {'path': item['path'], 'state': item['state'], 'bytes_ready': item.get('bytes_ready', 0), 'size': item.get('size')}
+    if item['state'] in ('queued', 'filling') and item['item_id'] in line:
+        view['queue_position'] = line[item['item_id']]
+    return view
 
 
 @router.get('/metrics')
@@ -1368,6 +1403,7 @@ def usage_metrics(
         cache_usage=fridge.cache_usage(uid) or {},
         cap_bytes=config.max_bytes,
         days=days,
+        thaw_phases=metrics.thaw_clock.summary(uid),
     )
 
 
@@ -1444,6 +1480,8 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
     handle = await anyio.to_thread.run_sync(open_at, path, start)
     try:
         async for chunk in request.stream():
+            if not received and chunk:
+                metrics.thaw_clock.first_byte(item['task_id'])
             received += len(chunk)
             if received > length:
                 break
@@ -1518,6 +1556,8 @@ def record_thaw(fridge: Store, owner_user_id: str, item: dict) -> None:
                     thaw_samples = 1
                 except ValueError:
                     thaw_ms = 0
+            if thaw_samples:
+                metrics.thaw_clock.finished(item['task_id'], owner_user_id, thaw_ms)
             app_name = entry.get('app') or 'direct'
             record_usage(
                 fridge,
@@ -1537,7 +1577,54 @@ def thawing() -> FridgeError:
     return FridgeError(503, 'thawing', headers={'Retry-After': '5'})
 
 
-WAITERS = threading.BoundedSemaphore(MAX_WAITERS)
+Reply = Response | Callable[[], Awaitable[Response]]
+
+
+async def finished(reply: Any) -> Any:
+    return await reply() if inspect.iscoroutinefunction(reply) else reply
+
+
+def replies_after_thaw(endpoint: Callable[..., Reply]) -> Callable[..., Awaitable[Response]]:
+    """Run a sync endpoint on a worker thread, then await the rest of its reply here.
+
+    An endpoint that has to wait for a thaw returns an async function, so the wait keeps no worker thread busy.
+    """
+    @wraps(endpoint)
+    async def route(*args, **kwargs) -> Response:
+        return await finished(await run_in_threadpool(endpoint, *args, **kwargs))
+
+    return route
+
+
+class Waiters:
+    """Counts the requests held open for a thaw.
+
+    A member may go past their share while others have room, but always leaves one whole share free.
+    """
+
+    def __init__(self, total: int, share: int) -> None:
+        self.total = total
+        self.share = share
+        self.held: Counter[str] = Counter()
+        self.lock = threading.Lock()
+
+    @contextmanager
+    def slot(self, user_id: str) -> Iterator[None]:
+        with self.lock:
+            free = self.total - self.held.total()
+            if free <= 0 or (self.held[user_id] >= self.share and free <= self.share):
+                raise thawing()
+            self.held[user_id] += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.held[user_id] -= 1
+                if not self.held[user_id]:
+                    del self.held[user_id]
+
+
+waiters = Waiters(MAX_WAITERS, WAITERS_PER_USER)
 
 
 def ready_row(row: dict | None, position: int) -> dict | None:
@@ -1548,71 +1635,79 @@ def ready_row(row: dict | None, position: int) -> dict | None:
     return None
 
 
-def wait_for(fridge: Store, item_id: str, position: int) -> dict:
-    row = ready_row(fridge.item(item_id), position)
+async def wait_for(fridge: Store, item_id: str, position: int, user_id: str) -> dict:
+    row = ready_row(await run_in_threadpool(fridge.item, item_id), position)
     if row is not None:
         return row
-    if not WAITERS.acquire(blocking=False):
-        raise thawing()
-    try:
-        return wait_on_bell(fridge, item_id, position)
-    finally:
-        WAITERS.release()
+    with waiters.slot(user_id):
+        return await wait_on_bell(fridge, item_id, position)
 
 
-def wait_for_range(fridge: Store, item_id: str, start: int, end: int) -> dict:
-    return wait_for(fridge, item_id, end if end - start < WHOLE_REPLY_BYTES else start)
+async def wait_for_range(fridge: Store, item_id: str, start: int, end: int, user_id: str) -> dict:
+    return await wait_for(fridge, item_id, end if end - start < WHOLE_REPLY_BYTES else start, user_id)
 
 
-def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
+async def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
+    """The bell wakes this at once. The slow poll is for bytes that land through another API process."""
+    loop = asyncio.get_running_loop()
     seen = None
     deadline = 0.0
-    landed = threading.Event()
-    with bytes_landed.listening(item_id, landed.set):
+    landed = asyncio.Event()
+    with bytes_landed.listening(item_id, lambda: loop.call_soon_threadsafe(landed.set)):
         while True:
             landed.clear()
-            row = fridge.item(item_id)
+            row = await run_in_threadpool(fridge.item, item_id)
             if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
             if marker != seen:
                 seen = marker
-                deadline = time.monotonic() + WAIT_SECONDS
-            if time.monotonic() >= deadline:
+                deadline = loop.time() + WAIT_SECONDS
+            left = deadline - loop.time()
+            if left <= 0:
                 raise thawing()
-            landed.wait(POLL_SECONDS)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(landed.wait(), min(POLL_SECONDS, left))
 
 
 def ready_bytes(row: dict) -> int:
     return row['size'] if row['state'] == 'hot' else row['bytes_ready']
 
 
-def stream(
+def read_at(handle: BinaryIO, position: int, length: int) -> bytes:
+    handle.seek(position)
+    return handle.read(length)
+
+
+async def stream(
     fridge: Store,
     config: CacheConfig,
     row: dict,
     start: int,
     end: int,
+    user_id: str,
     on_done: Callable[[int], None] | None = None,
-):
+) -> AsyncIterator[bytes]:
     position, ready = start, ready_bytes(row)
     sent = 0
+    handle = None
     try:
-        with config.item_path(row['item_id']).open('rb') as handle:
-            while position <= end:
-                if position >= ready:
-                    try:
-                        ready = ready_bytes(wait_for(fridge, row['item_id'], position))
-                    except FridgeError:
-                        return
-                handle.seek(position)
-                block = handle.read(min(READ_BLOCK, min(ready, end + 1) - position))
-                if not block:
+        handle = await run_in_threadpool(config.item_path(row['item_id']).open, 'rb')
+        while position <= end:
+            if position >= ready:
+                try:
+                    ready = ready_bytes(await wait_for(fridge, row['item_id'], position, user_id))
+                except FridgeError:
                     return
-                sent += len(block)
-                position += len(block)
-                yield block
+            block = await run_in_threadpool(read_at, handle, position, min(READ_BLOCK, min(ready, end + 1) - position))
+            if not block:
+                return
+            sent += len(block)
+            position += len(block)
+            yield block
     finally:
+        if handle is not None:
+            handle.close()
         if on_done is not None:
             on_done(sent)
 
@@ -1656,7 +1751,7 @@ def _content_reply_headers(
     return headers
 
 
-def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Response:
+def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Reply:
     config = cache_config(request)
     if config.ticket_secret is None:
         raise FridgeError(404, 'not_found')
@@ -1751,25 +1846,10 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         return Response(b'', status_code=200, headers=headers)
     start, end = wanted or (0, size - 1)
-    if row is None:
-        try:
-            row = wait_for(fridge, item_id, start)
-        except FridgeError as error:
-            if usage_counts:
-                record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
-            error.headers = {**cors, **error.headers}
-            raise
-        if row.get('state') == 'hot' and config.item_path(item_id).is_file():
-            _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
     served_bytes = end - start + 1
     headers['Content-Length'] = str(served_bytes)
     if wanted:
         headers['Content-Range'] = f'bytes {start}-{end}/{size}'
-
-    if request.method == 'HEAD':
-        if usage_counts:
-            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
-        return Response(b'', status_code=206 if wanted else 200, headers=headers)
 
     def finish_usage(actual_sent: int) -> None:
         counters = {**usage_counts}
@@ -1778,11 +1858,31 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
         if counters:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **counters)
 
-    return StreamingResponse(
-        stream(fridge, config, row, start, end, on_done=finish_usage),
-        status_code=206 if wanted else 200,
-        headers=headers,
-    )
+    def answer(row: dict) -> Response:
+        if request.method == 'HEAD':
+            finish_usage(0)
+            return Response(b'', status_code=206 if wanted else 200, headers=headers)
+        return StreamingResponse(
+            stream(fridge, config, row, start, end, viewer_user_id, on_done=finish_usage),
+            status_code=206 if wanted else 200,
+            headers=headers,
+        )
+
+    if row is not None:
+        return answer(row)
+
+    async def answer_when_thawed() -> Response:
+        try:
+            thawed = await wait_for(fridge, item_id, start, viewer_user_id)
+        except FridgeError as error:
+            finish_usage(0)
+            error.headers = {**cors, **error.headers}
+            raise
+        if thawed.get('state') == 'hot' and config.item_path(item_id).is_file():
+            _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
+        return answer(thawed)
+
+    return answer_when_thawed
 
 
 @router.options('/c/{ticket}/{member_path:path}')
@@ -1804,9 +1904,9 @@ def content_options(ticket: str, member_path: str, request: Request):
 
 
 @router.api_route('/c/{ticket}/{member_path:path}', methods=['GET', 'HEAD'])
-def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
+async def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
     try:
-        return content_response(ticket, member_path, request, fridge)
+        return await finished(await run_in_threadpool(content_response, ticket, member_path, request, fridge))
     except FridgeError as error:
         error.headers = {**CONTENT_HEADERS, **error.headers}
         raise

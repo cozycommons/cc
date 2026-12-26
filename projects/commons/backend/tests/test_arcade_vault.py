@@ -1,4 +1,5 @@
 """The save vault through its page API and Manic EMU's requests, with real PostgREST behind it."""
+import asyncio
 import base64
 import hashlib
 import os
@@ -1073,6 +1074,6 @@ def test_add_rom_and_rom_downloads_avoid_full_game_scans(monkeypatch, tmp_path):
     monkeypatch.setattr(vault_routes, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
     monkeypatch.setattr(handheld, "stream_fridge_file", lambda _r, _u, rom, _h: rom.name)
 
-    assert vault_routes.romm_rom_file(1, "Game.gba", req, user_id="alice") == "Game.gba"
-    assert handheld.handheld_rom(1, req, claims={"user_id": "alice"}) == "Game.gba"
+    assert asyncio.run(vault_routes.romm_rom_file(1, "Game.gba", req, user_id="alice")) == "Game.gba"
+    assert asyncio.run(handheld.handheld_rom(1, req, claims={"user_id": "alice"})) == "Game.gba"
 

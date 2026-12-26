@@ -1,12 +1,14 @@
 """Tests for owner-scoped Cozy Fridge chunk-aware BO1 streaming."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import anyio.to_thread
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -25,6 +27,7 @@ from arcade.bo1_rooms import _store, Bo1RoomHub, router as bo1_rooms_router
 from commons_account.routes import current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
+from fridge.bell import bytes_landed
 from tests.jwt_helpers import JwtTestIssuer
 
 JWT = JwtTestIssuer()
@@ -37,9 +40,13 @@ class FakeFridgeStore:
         self.files_by_lib = files_by_lib
         self.opened_calls: list[tuple[str, list[str]]] = []
         self.usage_bytes = 0
+        self.rows: dict[str, dict] = {}
 
     def library(self, owner_user_id: str, app: str) -> list[dict]:
         return [lib for lib in self.libraries if lib["app"] == app]
+
+    def item(self, item_id: str) -> dict | None:
+        return self.rows.get(item_id)
 
 
 def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files_by_lib: dict[str, dict[str, bytes]]):
@@ -53,7 +60,7 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
         content_origin=None,
     )
     store = FakeFridgeStore(cache_dir, libraries, files_by_lib)
-    rows: dict[str, dict] = {}
+    rows = store.rows
 
     def fake_open_members(fridge, cfg, owner_id, lib_id, paths, **kwargs):
         store.opened_calls.append((lib_id, list(paths)))
@@ -73,10 +80,10 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
             out.append(row)
         return out
 
-    def fake_wait_for(fridge, iid, start):
+    async def fake_wait_for(fridge, iid, start, user_id):
         return rows[iid]
 
-    def fake_stream(fridge, cfg, row, start, end, on_done=None):
+    async def fake_stream(fridge, cfg, row, start, end, user_id, on_done=None):
         data = cfg.item_path(row["item_id"]).read_bytes()
         yield data[start : end + 1]
 
@@ -599,3 +606,58 @@ def test_ranges_and_everything_but_the_program_are_not_kept(monkeypatch, tmp_pat
     token = client.post("/arcade/bo1/fridge/token")
     ready = client.get("/arcade/bo1/fridge/status", headers={"X-Cozy-Fridge-Token": token.json()["token"]})
     assert {token.headers["cache-control"], ready.headers["cache-control"]} == {"private, no-store"}
+
+
+def test_a_cold_index_and_file_wait_without_a_worker_thread(monkeypatch, tmp_path):
+    payload = b"payload" * 10
+    wait_for = fridge_routes.wait_for
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, payload)
+    monkeypatch.setattr(fridge_routes, "wait_for", wait_for)
+    monkeypatch.setattr(fridge_routes, "waiters", fridge_routes.Waiters(64, 16))
+    open_members = fridge_routes.open_members
+    landed = set()
+
+    def open_cold(*args, **kwargs):
+        rows = open_members(*args, **kwargs)
+        for row in rows:
+            if row["item_id"] not in landed:
+                row.update(state="queued", bytes_ready=0)
+        return rows
+
+    monkeypatch.setattr(fridge_routes, "open_members", open_cold)
+    index_id, file_id = (fridge_cache.item_id("lib-one", path) for path in (INDEX_MEMBER_PATH, "game/a.ff"))
+
+    async def play():
+        threads = anyio.to_thread.current_default_thread_limiter()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(client.app), base_url="http://testserver") as browser:
+            reads = [asyncio.create_task(browser.get("/arcade/bo1/fridge/game/a.ff", headers=headers)) for _ in range(12)]
+            for item_id in (index_id, file_id):
+                async with asyncio.timeout(5):
+                    while not (len(bytes_landed._listeners.get(item_id, ())) == 12 and threads.borrowed_tokens == 0):
+                        await asyncio.sleep(0.01)
+                landed.add(item_id)
+                store.rows[item_id].update(state="hot", bytes_ready=store.rows[item_id]["size"])
+                bytes_landed.ring(item_id)
+            return await asyncio.gather(*reads)
+
+    replies = asyncio.run(play())
+    assert [(reply.status_code, reply.content) for reply in replies] == [(200, payload)] * 12
+    assert not fridge_routes.waiters.held
+
+
+def test_an_index_that_stays_cold_asks_the_browser_to_retry(monkeypatch, tmp_path):
+    wait_for = fridge_routes.wait_for
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    monkeypatch.setattr(fridge_routes, "wait_for", wait_for)
+    monkeypatch.setattr(fridge_routes, "WAIT_SECONDS", 0.05)
+    open_members = fridge_routes.open_members
+
+    def open_cold(*args, **kwargs):
+        rows = open_members(*args, **kwargs)
+        for row in rows:
+            row.update(state="queued", bytes_ready=0)
+        return rows
+
+    monkeypatch.setattr(fridge_routes, "open_members", open_cold)
+    reply = client.get("/arcade/bo1/fridge/game/a.ff", headers=headers)
+    assert (reply.status_code, reply.json(), reply.headers["retry-after"]) == (503, {"error": {"code": "thawing"}}, "5")

@@ -175,8 +175,18 @@ def _percentile(values: list[float], pct: float) -> int | None:
     return round(ordered[idx])
 
 
+COMPLETED_OUTCOMES = {"ready", "painted", "loaded"}
+STUCK_OUTCOMES = {"stuck", "unsure"}
+ERROR_OUTCOMES = {"session_error", "session_timeout", "shelf_error"}
+ABORTED_OUTCOMES = {"aborted", "reloaded"}
+LOAD_SAMPLES_FOR_P99 = 30
+
+
 def _load_duration(meta: dict) -> float | None:
-    for key in ("first_frame_ms", "ready_ms", "html_ms", "abandoned_ms", "session_ms"):
+    """How long a load that finished took. One that was abandoned or got stuck has no such time."""
+    if meta.get("outcome") not in COMPLETED_OUTCOMES:
+        return None
+    for key in ("first_frame_ms", "ready_ms", "html_ms"):
         value = meta.get(key)
         if isinstance(value, (int, float)):
             return float(value)
@@ -191,14 +201,10 @@ def _load_bucket(rows: list[dict]) -> dict:
     session_ms = [float(m["session_ms"]) for m in metas if isinstance(m.get("session_ms"), (int, float))]
     abandoned_ms = [float(m["abandoned_ms"]) for m in metas if isinstance(m.get("abandoned_ms"), (int, float))]
     transfer = [float(m["transfer_bytes"]) for m in metas if isinstance(m.get("transfer_bytes"), (int, float))]
-    ok_outcomes = {"ready", "painted", "loaded"}
-    stuck_outcomes = {"stuck", "unsure"}
-    error_outcomes = {"session_error", "session_timeout", "shelf_error"}
-    abort_outcomes = {"aborted", "reloaded"}
-    ok_count = sum(1 for m in metas if m.get("outcome") in ok_outcomes)
-    stuck_count = sum(1 for m in metas if m.get("outcome") in stuck_outcomes)
-    error_count = sum(1 for m in metas if m.get("outcome") in error_outcomes)
-    aborted_count = sum(1 for m in metas if m.get("outcome") in abort_outcomes)
+    ok_count = sum(1 for m in metas if m.get("outcome") in COMPLETED_OUTCOMES)
+    stuck_count = sum(1 for m in metas if m.get("outcome") in STUCK_OUTCOMES)
+    error_count = sum(1 for m in metas if m.get("outcome") in ERROR_OUTCOMES)
+    aborted_count = sum(1 for m in metas if m.get("outcome") in ABORTED_OUTCOMES)
     retried = sum(1 for m in metas if (m.get("retries") or 0) > 0)
     reloaded = sum(
         1 for m in metas
@@ -208,10 +214,16 @@ def _load_bucket(rows: list[dict]) -> dict:
     cache_known = [m for m in metas if m.get("cache") in {"hit", "partial", "miss"}]
     cache_hits = sum(1 for m in cache_known if m.get("cache") in {"hit", "partial"})
     p99 = _percentile(durations, 0.99)
+    failed = stuck_count + error_count + rage_reloads > 0
+    sample_sufficient = len(durations) >= LOAD_SAMPLES_FOR_P99
     return {
         "launches": len(rows),
         "players": len({row.get("user_id") for row in rows if row.get("user_id")}),
         "ok_count": ok_count,
+        "completed_launches": ok_count,
+        "sample_count": len(durations),
+        "sample_sufficient": sample_sufficient,
+        "low_sample_warning": not sample_sufficient,
         "stuck_count": stuck_count,
         "error_count": error_count,
         "aborted_count": aborted_count,
@@ -231,14 +243,14 @@ def _load_bucket(rows: list[dict]) -> dict:
         "median_transfer_kb": round(median(transfer) / 1024, 1) if transfer else None,
         "cache_hit_pct": round(100 * cache_hits / len(cache_known), 1) if cache_known else None,
         "slo_p99_target_ms": LOAD_SLO_P99_MS,
-        "slo_met": (
-            p99 <= LOAD_SLO_P99_MS and stuck_count == 0 and error_count == 0 and aborted_count == 0
-        ) if p99 is not None else None,
+        # Someone closing the tab early says nothing about the game, so aborted_count is only shown.
+        "slo_met": False if failed else None if p99 is None else p99 <= LOAD_SLO_P99_MS,
     }
 
 
 def _load_line(row: dict) -> dict:
     meta = row.get("metadata") or {}
+    duration = _load_duration(meta)
     return {
         "launch_id": row.get("event_id"),
         "at": row.get("created_at"),
@@ -247,7 +259,7 @@ def _load_line(row: dict) -> dict:
         "entry_source": meta.get("entry_source"),
         "group": meta.get("group"),
         "outcome": meta.get("outcome"),
-        "duration_ms": round(_load_duration(meta)) if _load_duration(meta) is not None else None,
+        "duration_ms": round(duration) if duration is not None else None,
         "session_ms": round(meta["session_ms"]) if isinstance(meta.get("session_ms"), (int, float)) else None,
         "html_ms": round(meta["html_ms"]) if isinstance(meta.get("html_ms"), (int, float)) else None,
         "ready_ms": round(meta["ready_ms"]) if isinstance(meta.get("ready_ms"), (int, float)) else None,
@@ -267,7 +279,8 @@ def _load_line(row: dict) -> dict:
 
 def _load_alerts(by_game: dict[str, dict]) -> dict:
     slo_breached = [
-        {"game": game, "p99_ms": stats["p99_ms"], "launches": stats["launches"]}
+        {"game": game, "p99_ms": stats["p99_ms"], "launches": stats["launches"],
+         "sample_count": stats["sample_count"], "low_sample_warning": stats["low_sample_warning"]}
         for game, stats in by_game.items()
         if stats["p99_ms"] is not None and stats["p99_ms"] > LOAD_SLO_P99_MS
     ]
@@ -295,7 +308,8 @@ def _load_alerts(by_game: dict[str, dict]) -> dict:
         if stats["stuck_count"] > 0 or stats["error_count"] > 0
     ]
     return {
-        "needs_attention": bool(slo_breached or high_reload or high_stuck),
+        # One slow load is a p99 too, so a slow game is only listed until it has enough loads to judge.
+        "needs_attention": bool(high_reload or high_stuck or any(not game["low_sample_warning"] for game in slo_breached)),
         "slo_breached_games": sorted(slo_breached, key=lambda item: item["p99_ms"], reverse=True),
         "high_reload_games": sorted(high_reload, key=lambda item: (item["rage_reload_count"], item["reload_rate_pct"] or 0), reverse=True),
         "high_stuck_games": sorted(high_stuck, key=lambda item: item["stuck_count"] + item["error_count"], reverse=True),
@@ -317,7 +331,8 @@ def summarize_loads(rows: list[dict]) -> dict:
         for source, part in _groups(rows, lambda row: (row.get("metadata") or {}).get("entry_source") or "unknown").items()
     ]
     lines = [_load_line(row) for row in rows]
-    slowest = sorted(lines, key=lambda line: line["duration_ms"] or 0, reverse=True)[:SHOWN]
+    completed = [line for line in lines if line["duration_ms"] is not None]
+    slowest = sorted(completed, key=lambda line: line["duration_ms"], reverse=True)[:SHOWN]
     return {
         "overall": overall,
         "alerts": _load_alerts(by_game),

@@ -320,7 +320,8 @@ def warm_fridge_file(request: Request, owner_user_id: str, asset: FridgeMapAsset
 
 def stream_fridge_file(
     request: Request, owner_user_id: str, asset: FridgeMapAsset, base_headers: dict[str, str],
-) -> Response:
+    content_type: str = "application/octet-stream",
+) -> fridge_routes.Reply:
     fridge = _fridge_store(request)
     if fridge is None:
         return _refusal_response(StoreRefusal("unavailable"), base_headers)
@@ -330,7 +331,7 @@ def stream_fridge_file(
                 return _refusal_response(StoreRefusal("not_found"), base_headers)
         except STORE_ERRORS:
             return _refusal_response(StoreRefusal("unavailable"), base_headers)
-    return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
+    return _stream_asset(request, fridge, owner_user_id, asset, base_headers, content_type)
 
 
 def fridge_files_listing(request: Request, owner_user_id: str, game_id: str, base_headers: dict[str, str]) -> JSONResponse:
@@ -365,7 +366,7 @@ def serve_fridge_file(
     game_id: str,
     member_path: str,
     base_headers: dict[str, str],
-) -> Response | None:
+) -> fridge_routes.Reply | None:
     """Serve one Fridge file by its library path, thawing into the VPS hot cache on demand."""
     if not owner_user_id or not controls.GAME_ID.fullmatch(game_id):
         return None
@@ -382,7 +383,7 @@ def serve_fridge_map(
     game_id: str,
     filename: str,
     base_headers: dict[str, str],
-) -> Response | None:
+) -> fridge_routes.Reply | None:
     """Serve a map file from the owner's Fridge library, thawing into the VPS hot cache on demand."""
     if not owner_user_id or not controls.GAME_ID.fullmatch(game_id) or not is_allowed_asset_name(filename, game_id):
         return None
@@ -400,13 +401,26 @@ def _serve_matching(
     game_id: str,
     matches: Callable[[FridgeMapAsset], bool],
     base_headers: dict[str, str],
-) -> Response | None:
-    try:
-        asset = _find_fridge_file(request, fridge, owner_user_id, game_id, matches)
-        return None if asset is None else _stream_asset(request, fridge, owner_user_id, asset, base_headers)
-    except STORE_ERRORS:
+) -> fridge_routes.Reply | None:
+    def unavailable() -> Response:
         logger.warning("arcade fridge file lookup failed for game %s", game_id, exc_info=True)
         return _refusal_response(StoreRefusal("unavailable"), base_headers)
+
+    try:
+        asset = _find_fridge_file(request, fridge, owner_user_id, game_id, matches)
+        reply = None if asset is None else _stream_asset(request, fridge, owner_user_id, asset, base_headers)
+    except STORE_ERRORS:
+        return unavailable()
+    if reply is None or isinstance(reply, Response):
+        return reply
+
+    async def answer_when_thawed() -> Response:
+        try:
+            return await reply()
+        except STORE_ERRORS:
+            return unavailable()
+
+    return answer_when_thawed
 
 
 def _stream_asset(
@@ -415,7 +429,8 @@ def _stream_asset(
     owner_user_id: str,
     asset: FridgeMapAsset,
     base_headers: dict[str, str],
-) -> Response:
+    content_type: str = "application/octet-stream",
+) -> fridge_routes.Reply:
     size = asset.size
     wanted = fridge_cache.byte_range(request.headers.get("range"), size)
     if wanted is False:
@@ -465,7 +480,7 @@ def _stream_asset(
         "X-Content-Type-Options": "nosniff",
         "Accept-Ranges": "bytes",
         "ETag": f'"{asset.sha256}"',
-        "Content-Type": "application/octet-stream",
+        "Content-Type": content_type,
     }
     if size == 0:
         record()
@@ -473,9 +488,23 @@ def _stream_asset(
         return Response(b"", status_code=200, headers=headers)
 
     start, end = wanted or (0, size - 1)
-    if row is None:
+    headers["Content-Length"] = str(end - start + 1)
+    if wanted:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+
+    def answer(row: dict[str, Any]) -> Response:
+        return StreamingResponse(
+            fridge_routes.stream(fridge, config, row, start, end, owner_user_id, on_done=record),
+            status_code=206 if wanted else 200,
+            headers=headers,
+        )
+
+    if row is not None:
+        return answer(row)
+
+    async def answer_when_thawed() -> Response:
         try:
-            row = fridge_routes.wait_for_range(fridge, item_id, start, end)
+            row = await fridge_routes.wait_for_range(fridge, item_id, start, end, owner_user_id)
         except fridge_routes.FridgeError as error:
             record()
             return JSONResponse(
@@ -494,15 +523,9 @@ def _stream_asset(
             fridge_routes._hot_cache_put(
                 fridge, owner_user_id, asset.library_id, asset.member_path, library, member, item_id,
             )
+        return answer(row)
 
-    headers["Content-Length"] = str(end - start + 1)
-    if wanted:
-        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-    return StreamingResponse(
-        fridge_routes.stream(fridge, config, row, start, end, on_done=record),
-        status_code=206 if wanted else 200,
-        headers=headers,
-    )
+    return answer_when_thawed
 
 
 def hot_cache_row(

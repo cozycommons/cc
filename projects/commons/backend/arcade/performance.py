@@ -176,7 +176,8 @@ _purged_at: float | None = None
 
 def purge(client: Any) -> None:
     before = (datetime.now(timezone.utc) - KEEP).isoformat()
-    client.table("analytics_events").delete().eq("app", APP).eq("event_name", EVENT_NAME).lt("created_at", before).execute()
+    (client.table("analytics_events").delete(returning="minimal").eq("app", APP).in_("event_name", [EVENT_NAME, LOAD_EVENT_NAME])
+     .lt("created_at", before).execute())
 
 
 def purge_sometimes(client: Any) -> None:
@@ -200,7 +201,7 @@ def store(client: Any, user_id: str, report_id: UUID, report: Report, package: s
         "schema_version": 1, "app": APP, "event_type": "activity", "event_name": EVENT_NAME, "label": report.game,
         "path": "/arcade", "user_id": user_id, "identity_status": "verified",
         "metadata": {**report.model_dump(exclude_none=True), "package": package},
-    }, on_conflict="event_id").execute()
+    }, on_conflict="event_id", returning="minimal").execute()
 
 
 async def read_report(request: Request, game: str) -> Report:
@@ -259,7 +260,7 @@ def store_load(client: Any, user_id: str, report: LoadReport) -> None:
         "label": report.game, "path": "/arcade/kids" if report.surface == "kids" else "/arcade",
         "user_id": user_id, "identity_status": "verified",
         "metadata": meta,
-    }, on_conflict="event_id").execute()
+    }, on_conflict="event_id", returning="minimal").execute()
 
 
 @router.post("/telemetry/load", status_code=204)

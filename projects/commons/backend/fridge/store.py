@@ -616,6 +616,11 @@ class Store:
         return bool(self.table('cache_items').update({'bytes_ready': 0, 'state': 'cold'})
                     .eq('item_id', item_id).eq('task_id', task_id).execute().data)
 
+    def unfinished_thaws(self, owner_user_id: str) -> list[dict]:
+        """In the order fridge_claim_task hands them out."""
+        return (self.table('tasks').select('state,item_id:params->>item_id').eq('owner_user_id', owner_user_id)
+                .eq('kind', 'thaw').in_('state', ['queued', 'running']).order('created_at').order('id').execute().data)
+
     def task_created_at(self, task_id: str) -> str | None:
         rows = self.table('tasks').select('created_at').eq('id', task_id).limit(1).execute().data
         return rows[0]['created_at'] if rows else None

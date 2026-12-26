@@ -1,4 +1,5 @@
 """Unit tests for Fridge cold-tier endpoint metrics and cost-savings calculations."""
+import asyncio
 import hashlib
 import time
 from datetime import datetime, timedelta, timezone
@@ -346,20 +347,22 @@ def test_dropped_stream_never_waits_for_the_database_lock(tmp_path):
     path.write_bytes(b'x' * (4 * 1024 * 1024))
     row = {'item_id': 'ab' * 32, 'state': 'hot', 'size': 4 * 1024 * 1024, 'bytes_ready': 4 * 1024 * 1024}
     blocks = fridge_routes.stream(
-        store, config, row, 0, row['size'] - 1,
+        store, config, row, 0, row['size'] - 1, 'viewer',
         on_done=lambda sent: fridge_routes.record_usage(store, 'owner', 'arcade', 'arcade_map', 'bo1-game', bytes_served=sent),
     )
-    first = len(next(blocks))
+    loop = asyncio.new_event_loop()
+    first = len(loop.run_until_complete(anext(blocks)))
 
     closed = threading.Event()
 
     def drop_while_holding_the_client_lock():
         with client_lock:
-            blocks.close()
+            loop.run_until_complete(blocks.aclose())
             closed.set()
 
     threading.Thread(target=drop_while_holding_the_client_lock, daemon=True).start()
     assert closed.wait(3), 'closing a dropped stream waited for the database client lock'
+    loop.close()
     assert usage_writer.flush()
     assert saved == [first]
 
@@ -380,3 +383,122 @@ def test_failed_usage_writes_do_not_stop_later_ones():
     store.record_usage('owner', 'arcade', 'arcade_map', 'good', hot_hits=1)
     assert usage_writer.flush()
     assert saved == ['good']
+
+
+def test_a_thaws_time_splits_into_queue_first_byte_and_transfer():
+    now = [100.0]
+    clock = metrics.ThawClock(lambda: now[0])
+    for task, waits in (('one', (2.0, 5.0)), ('two', (4.0, 1.0))):
+        clock.claimed(task)
+        now[0] += waits[0]
+        clock.first_byte(task)
+        now[0] += waits[1]
+        clock.first_byte(task)
+        clock.finished(task, 'alice', 10_000)
+    assert clock.summary('alice') == {
+        'samples': 2,
+        'queue_ms': {'p50': 3000, 'p95': 5000},
+        'first_byte_ms': {'p50': 2000, 'p95': 4000},
+        'transfer_ms': {'p50': 1000, 'p95': 5000},
+    }
+    assert clock.summary('bob') == {'samples': 0, 'queue_ms': None, 'first_byte_ms': None, 'transfer_ms': None}
+
+
+def test_a_thaw_seen_only_in_part_is_not_timed_and_a_retry_starts_over():
+    now = [0.0]
+    clock = metrics.ThawClock(lambda: now[0])
+    clock.first_byte('elsewhere')
+    clock.finished('elsewhere', 'alice', 9000)
+    clock.claimed('no bytes')
+    clock.finished('no bytes', 'alice', 9000)
+    assert clock.summary('alice')['samples'] == 0
+
+    clock.claimed('retried')
+    clock.first_byte('retried')
+    now[0] = 60.0
+    clock.claimed('retried')
+    now[0] = 61.0
+    clock.first_byte('retried')
+    now[0] = 63.0
+    clock.finished('retried', 'alice', 63_000)
+    clock.finished('retried', 'alice', 63_000)
+    assert clock.summary('alice') == {'samples': 1, 'queue_ms': {'p50': 60_000, 'p95': 60_000},
+                                      'first_byte_ms': {'p50': 1000, 'p95': 1000}, 'transfer_ms': {'p50': 2000, 'p95': 2000}}
+
+
+def test_the_thaw_clock_stays_small():
+    clock = metrics.ThawClock(lambda: 0.0)
+    for index in range(metrics.MAX_RUNNING_THAWS * 2):
+        clock.claimed(str(index))
+    assert len(clock._running) == metrics.MAX_RUNNING_THAWS
+    for index in range(metrics.MAX_TIMED_THAWS * 2):
+        clock.claimed('task')
+        clock.first_byte('task')
+        clock.finished('task', 'alice', 0)
+    assert clock.summary('alice')['samples'] == metrics.MAX_TIMED_THAWS
+
+
+class LiningStore(FakeMetricsStore):
+    """Answers like the database: sizes with each opened file, and the owner's unfinished thaws oldest first."""
+
+    def open_items(self, owner_user_id, library_id, paths, item_ids, cap, item_cap):
+        answer = super().open_items(owner_user_id, library_id, paths, item_ids, cap, item_cap)
+        for item in answer['items']:
+            row = self.items[item['item_id']]
+            item.update(size=row['size'], bytes_ready=row['bytes_ready'])
+        return answer
+
+    def unfinished_thaws(self, owner_user_id):
+        return [{'state': 'running' if row['state'] == 'filling' else 'queued', 'item_id': row['item_id']}
+                for row in self.items.values() if row['owner_user_id'] == owner_user_id and row['state'] in ('queued', 'filling')]
+
+    def claim(self, node_id, owner_user_id, kinds, lease_seconds):
+        row = next((row for row in self.items.values() if row['state'] == 'queued'), None)
+        return row and {'id': row['task_id'], 'kind': 'thaw', 'sha256': 'a' * 64, 'lease_until': 'soon', 'params': {}}
+
+
+def test_warm_says_how_much_is_ready_and_how_many_thaws_are_ahead(tmp_path):
+    owner = str(uuid4())
+    fake_store = LiningStore(tmp_path)
+    files = {name: name.encode() * 10 for name in ('a.mp4', 'b.mp4', 'c.mp4', 'd.mp4')}
+    lib_id = fake_store.add_library(owner, 'clips', None, files)
+    client = metrics_client(fake_store, owner)
+
+    def warm(*paths):
+        answer = client.post(f'/fridge/library/{lib_id}/warm', json={'paths': list(paths)})
+        assert answer.status_code == 200
+        return answer.json()['items']
+
+    warm('a.mp4', 'b.mp4', 'c.mp4')
+    fake_store.items[cache.item_id(lib_id, 'a.mp4')].update(state='hot', bytes_ready=50)
+    fake_store.items[cache.item_id(lib_id, 'b.mp4')].update(state='filling', bytes_ready=20)
+    assert warm(*files) == [
+        {'path': 'a.mp4', 'state': 'hot', 'bytes_ready': 50, 'size': 50},
+        {'path': 'b.mp4', 'state': 'filling', 'bytes_ready': 20, 'size': 50, 'queue_position': 0},
+        {'path': 'c.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': 50, 'queue_position': 1},
+        {'path': 'd.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': 50, 'queue_position': 2},
+    ]
+    fake_store.unfinished_thaws = lambda _owner: 1 / 0
+    assert warm('c.mp4') == [{'path': 'c.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': 50}]
+
+
+def test_metrics_show_the_split_of_a_real_upload(tmp_path, monkeypatch):
+    monkeypatch.setattr(metrics, 'thaw_clock', metrics.ThawClock())
+    owner = str(uuid4())
+    payload = b'frame' * 20
+    fake_store = LiningStore(tmp_path)
+    lib_id = fake_store.add_library(owner, 'clips', None, {'a.mp4': payload})
+    client = metrics_client(fake_store, owner)
+    client.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['a.mp4']})
+    assert client.post('/fridge/node/tasks/claim', json={'kinds': ['thaw']}).status_code == 200
+    half = len(payload) // 2
+    for start, end in ((0, half), (half, len(payload))):
+        time.sleep(0.05)
+        assert client.put(f"/fridge/node/cache/{cache.item_id(lib_id, 'a.mp4')}", content=payload[start:end],
+                          headers={'Content-Range': f'bytes {start}-{end - 1}/{len(payload)}'}).status_code == 200
+    report = client.get('/fridge/metrics').json()
+    phases = report['thaw_phases']
+    parts = [phases[name]['p50'] for name in ('queue_ms', 'first_byte_ms', 'transfer_ms')]
+    assert phases['samples'] == 1
+    assert parts[0] >= 1500 and parts[1] >= 40 and parts[2] >= 40, parts
+    assert abs(sum(parts) - report['totals']['avg_thaw_ms']) <= 2

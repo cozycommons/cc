@@ -1032,6 +1032,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/package/prune"),
         ("POST", "/arcade/web-shares"),
         ("GET", "/arcade/web-shares"),
+        ("GET", "/arcade/telemetry/load"),
         ("DELETE", "/arcade/web-shares/{share_id}"),
         ("DELETE", "/arcade/vault/devices/{device_id}"),
         ("POST", "/arcade/vault/devices"),

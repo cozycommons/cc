@@ -169,7 +169,7 @@ def test_load_summary_computes_percentiles_slo_cache_and_admin_guard(roles):
     via_tool = agent_tools.load_performance(Client(rows), ADMIN, surface="kids")
     assert via_tool["overall"]["slo_met"] is True
 
-    # Reloads, rage refreshes (2+ reloads in 2 min), and mid-load aborts are tracked and trip slo_met.
+    # Reloads, rage refreshes (2+ reloads in 2 min) and mid-load aborts are all tracked; the rage refresh trips slo_met.
     frustrated = [
         *rows,
         {
@@ -212,3 +212,48 @@ def test_load_summary_computes_percentiles_slo_cache_and_admin_guard(roles):
     assert summary_frustrated["alerts"]["needs_attention"] is True
     assert [g["game"] for g in summary_frustrated["alerts"]["high_reload_games"]] == ["bear-house"]
     assert "by_entry_source" in summary_frustrated
+
+
+def load(outcome="painted", *, game="hill-bike", **meta):
+    return {"event_id": str(uuid4()), "created_at": START.isoformat(), "user_id": "p", "label": game,
+            "metadata": {"surface": "kids", "outcome": outcome, **meta}}
+
+
+def test_only_loads_that_finished_have_a_load_time():
+    result = performance_summary.summarize_loads([
+        load(first_frame_ms=400), load("ready", ready_ms=500), load("loaded", html_ms=600),
+        load("aborted", abandoned_ms=90_000), load("reloaded", abandoned_ms=80_000, html_ms=70_000),
+        load("stuck", ready_ms=60_000, session_ms=50_000), load("session_timeout", session_ms=40_000),
+        load("painted", session_ms=30_000),
+    ])
+    overall = result["overall"]
+    assert (overall["p50_ms"], overall["p99_ms"]) == (500, 600)
+    assert (overall["launches"], overall["completed_launches"], overall["sample_count"]) == (8, 4, 3)
+    assert overall["median_abandoned_ms"] == 85_000, "time to giving up is still shown, on its own"
+    assert [line["duration_ms"] for line in result["slowest"]] == [600, 500, 400]
+
+
+@pytest.mark.parametrize(("rows", "met"), [
+    ([], None),
+    ([load("aborted", abandoned_ms=20_000)], None),
+    ([load(first_frame_ms=900), load("aborted", abandoned_ms=20_000)], True),
+    ([load(first_frame_ms=10_000)], True),
+    ([load(first_frame_ms=10_001)], False),
+    ([load("stuck", session_ms=40)], False),
+    ([load("session_error")], False),
+    ([load(first_frame_ms=900), load("unsure")], False),
+    ([load(first_frame_ms=900), load(first_frame_ms=900, reloads=2)], False),
+])
+def test_when_the_load_target_is_met(rows, met):
+    assert performance_summary.summarize_loads(rows)["overall"]["slo_met"] is met
+
+
+@pytest.mark.parametrize(("loads", "enough"), [(1, False), (29, False), (30, True)])
+def test_a_slow_game_needs_thirty_loads_to_raise_an_alert(loads, enough):
+    result = performance_summary.summarize_loads(
+        [load(first_frame_ms=12_000) for _ in range(loads)] + [load("aborted", abandoned_ms=5) for _ in range(40)])
+    game = result["games"]["hill-bike"]
+    assert (game["sample_count"], game["sample_sufficient"], game["low_sample_warning"]) == (loads, enough, not enough)
+    assert result["alerts"]["slo_breached_games"] == [
+        {"game": "hill-bike", "p99_ms": 12_000, "launches": loads + 40, "sample_count": loads, "low_sample_warning": not enough}]
+    assert result["alerts"]["needs_attention"] is enough

@@ -23,6 +23,7 @@ from commons_account.routes import current_user, current_user_live, require_live
 from commons_roles import user_role
 from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
+from fridge.routes import Reply, replies_after_thaw
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -1464,7 +1465,7 @@ def _serve_web_bundle_map_file(
     *,
     request: Request | None = None,
     owner_user_id: str | None = None,
-) -> Response:
+) -> Reply:
     if not is_allowed_asset_name(filename, game_id):
         raise HTTPException(404)
     path = cache.game_maps(game_id).get(filename)
@@ -1778,6 +1779,7 @@ def member_web_launch_warm_maps(
 
 
 @router.get("/w/{ticket}/data/maps/{filename}")
+@replies_after_thaw
 def member_web_launch_map_file(
     ticket: str,
     filename: str,
@@ -1804,6 +1806,7 @@ def member_web_launch_fridge_files(ticket: str, game_id: str, request: Request):
 
 
 @router.get("/w/{ticket}/arcade/{game_id}/fridge/file/{member_path:path}")
+@replies_after_thaw
 def member_web_launch_fridge_file(ticket: str, game_id: str, member_path: str, request: Request):
     claims = _launch_claims_for(ticket, game_id)
     resp = serve_fridge_file(request, claims["user_id"], game_id, member_path, dict(WEB_BUNDLE_HEADERS))
