@@ -76,6 +76,13 @@ def require_live_user(user):
     verified `SessionUser` instead of a live-checked user from `current_user_live`."""
     if user is None or isinstance(user, SessionUser):
         raise HTTPException(403, 'Live session verification is required for this action.')
+    app_metadata = getattr(user, 'app_metadata', None)
+    email = getattr(user, 'email', None)
+    if (
+        (isinstance(app_metadata, dict) and app_metadata.get('commons_test_account') is True)
+        or (isinstance(email, str) and email.strip().lower().endswith('@testers.cozycommons.invalid'))
+    ):
+        raise HTTPException(403, 'Test accounts cannot perform this action.')
     return user
 
 
@@ -102,6 +109,13 @@ def current_user_live(request: Request, credentials: HTTPAuthorizationCredential
         raise HTTPException(401, SESSION_EXPIRED)
     if getattr(user, 'is_anonymous', False):
         raise HTTPException(403, ANONYMOUS_SIGN_IN)
+    app_metadata = getattr(user, 'app_metadata', None)
+    email = getattr(user, 'email', None)
+    if (
+        (isinstance(app_metadata, dict) and app_metadata.get('commons_test_account') is True)
+        or (isinstance(email, str) and email.strip().lower().endswith('@testers.cozycommons.invalid'))
+    ):
+        raise HTTPException(403, 'Test accounts cannot perform this action.')
     mark_verified_user(request, user)
     return user
 

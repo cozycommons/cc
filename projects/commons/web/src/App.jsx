@@ -65,6 +65,7 @@ const Bo1Lobby = lazyWithRecovery(loadBo1Lobby);
 const Mw3Lobby = lazyWithRecovery(loadMw3Lobby);
 const MinecraftLobby = lazyWithRecovery(loadMinecraftLobby);
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
+const TesterLogin = lazyWithRecovery(() => import('./account/TesterLogin.jsx'));
 const FridgeLibrary = lazyWithRecovery(() => import('./fridge/FridgeLibrary.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
@@ -149,6 +150,7 @@ export default function App() {
           <Route path="/smart-home/*" element={<React.Suspense fallback={<p>Opening Smart Home…</p>}><PreloadedSupabaseRoute load={loadSmartHomeApp}><SmartHomeApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/connect" element={<React.Suspense fallback={<p>Loading…</p>}><Connect /></React.Suspense>} />
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
+          <Route path="/account/tester-login" element={<React.Suspense fallback={<p>Signing in…</p>}><TesterLogin /></React.Suspense>} />
           <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />

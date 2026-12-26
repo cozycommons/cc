@@ -450,3 +450,6 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0123: Progress of a web game with its own save format, on arcade_vault_games.
 -- arcade_readiness() above now attests the platform.
+
+-- 0124: Isolated admin-owned test accounts, hashed agent keys, and single-use sign-in codes.
+SELECT public.commons_test_accounts_readiness();

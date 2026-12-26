@@ -71,6 +71,29 @@ it('offers the newest files to someone who holds only an older copy, and removes
   await waitFor(() => expect(shared.size).toBe(0));
 });
 
+it('shows active test accounts as quick-pick chips for one-click read-only sharing', async () => {
+  mocked.request.mockImplementation(async (path, options) => {
+    const list = () => ({ grants: [...shared.values()] });
+    if (path === '/fridge/grants' && !options) return list();
+    if (path === '/account/test-accounts/summary') {
+      return { test_accounts: [{ user_id: 'u-tester', label: 'Sprout QA' }] };
+    }
+    const { shared: on, library_ids: ids = [...shared.keys()] } = options.body;
+    for (const id of ids) {
+      if (on) shared.set(id, { library_id: id, grantee_user_id: 'u-tester', grantee_name: 'Sprout QA', expires_at: null });
+      else shared.delete(id);
+    }
+    return list();
+  });
+  render(<FridgeSharing items={items} />);
+  expect(await screen.findByRole('button', { name: 'Sprout QA (Test)' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('switch', { name: 'Star Wars Battlefront' }));
+  await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/grants', {
+    method: 'PUT',
+    body: { grantee_user_id: 'u-tester', shared: true, library_ids: ['bf'] },
+  }));
+});
+
 it('explains an unknown email, and never leaves the page empty when the list fails', async () => {
   render(<FridgeSharing items={items} />);
   fireEvent.change(await screen.findByLabelText('Their email or username'), { target: { value: 'nobody@example.test' } });

@@ -118,6 +118,15 @@
   .admin-roster td:empty { display: none; }
 }
 
+.admin-testers-list { display: grid; gap: 1rem; margin-block-start: 1rem; }
+.admin-tester-card { display: grid; gap: .65rem; }
+.admin-tester-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem 1rem; }
+.admin-tester-secret { display: grid; gap: .5rem; margin-block: .5rem; }
+.admin-tester-shares { display: grid; gap: .65rem; padding-block: .5rem; }
+.admin-tester-share-list { list-style: none; margin: .35rem 0 0; padding: 0; display: grid; gap: .5rem; }
+.admin-tester-share-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-block: .4rem; border-block-end: 1px solid var(--border); }
+.admin-tester-share-row > div { min-width: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   .admin-main *, .admin-main *::before, .admin-main *::after { animation: none !important; transition: none !important; }
 }

@@ -135,6 +135,13 @@ class ToolContext:
             raise ToolError("Your Cozy Commons sign-in expired. Reconnect your agent.") from error
         if not user:
             raise ToolError(SIGN_IN_MESSAGE)
+        app_metadata = getattr(user, "app_metadata", None)
+        email = getattr(user, "email", None)
+        if (
+            (isinstance(app_metadata, dict) and app_metadata.get("commons_test_account") is True)
+            or (isinstance(email, str) and email.strip().lower().endswith("@testers.cozycommons.invalid"))
+        ):
+            raise ToolError("Test accounts cannot connect to the Cozy Commons MCP server.")
         _request_user.set((access.token, user))
         return user
 
@@ -402,6 +409,13 @@ class SupabaseOAuthTokenVerifier(TokenVerifier):
         if not verified:
             return None
         claims = verified.claims
+        app_metadata = claims.get("app_metadata")
+        email = claims.get("email")
+        if (
+            (isinstance(app_metadata, dict) and app_metadata.get("commons_test_account") is True)
+            or (isinstance(email, str) and email.strip().lower().endswith("@testers.cozycommons.invalid"))
+        ):
+            return None
         if claims.get("client_id") != self._oauth_client_id:
             return None
         expires_at = claims.get("exp")
