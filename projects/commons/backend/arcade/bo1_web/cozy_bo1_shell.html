@@ -702,11 +702,23 @@
       return !!form.elements.web_game_url.value.trim();
     }
 
+    var programCachePromise = null;
+    function openProgramCache() {
+      if (typeof caches === 'undefined') return Promise.resolve(null);
+      if (!programCachePromise) programCachePromise = caches.open('cozy-bo1-program-v1').catch(function() { return null; });
+      return programCachePromise;
+    }
+
     async function fetchFridgeAsset(url, label, deadlineMs) {
       if (fridgeToken && !isSameOriginFridgeUrl(url)) {
         throw new Error('Refused to send Fridge token to cross-origin URL: ' + url);
       }
       var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+      var cacheKey = /\/bo1(zm|mp)\.(wasm|js)(?:[?#]|$)/.test(url) ? url.split(/[?#]/)[0] : null;
+      var progCache = cacheKey ? await openProgramCache() : null;
+      var cached = progCache ? await progCache.match(cacheKey).catch(function() { return null; }) : null;
+      var cachedEtag = cached && cached.headers ? cached.headers.get('ETag') : null;
+      if (cachedEtag) headers['If-None-Match'] = cachedEtag;
       var deadline = deadlineMs || (performance.now() + 90000);
       var attempt = 0;
       for (;;) {
@@ -722,6 +734,10 @@
           await new Promise(function(resolve) { setTimeout(resolve, netDelay * 1000); });
           continue;
         }
+        if (resp.status === 304 && cached) {
+          appendLog('[fridge] ' + label + ' cached (304)');
+          return cached;
+        }
         if (resp.status === 502 || resp.status === 503 || resp.status === 504 || resp.status === 429) {
           if (performance.now() >= deadline) {
             throw new Error('Timed out waiting for ' + label + ' (last HTTP ' + resp.status + ').');
@@ -734,6 +750,9 @@
         }
         if (!resp.ok) {
           throw new Error(label + ' returned HTTP ' + resp.status);
+        }
+        if (progCache && cacheKey && resp.headers && resp.headers.get('ETag')) {
+          try { progCache.put(cacheKey, resp.clone()).catch(function() {}); } catch (e) {}
         }
         return resp;
       }
