@@ -66,12 +66,21 @@ export function pickTrain(cars, {plays, day: chosen, favourites}, day) {
   const all = inOrder(cars.filter(({key}) => key !== LEAD));
   const byKey = new Map(all.map((car) => [car.key, car]));
   let seats = favourites;
-  if (chosen !== day || seats.length !== held || seats.some((key) => !byKey.has(key))) {
+  if (chosen !== day || seats.length !== held || new Set(seats).size !== held || seats.some((key) => !byKey.has(key))) {
     const best = all.map(({key}) => key)
       .sort((a, b) => (Number(plays[b]) || 0) - (Number(plays[a]) || 0) || place(STARTERS, a) - place(STARTERS, b))
       .slice(0, held);
-    const next = best.filter((key) => !favourites.includes(key));
-    seats = Array.from({length: held}, (_, i) => (best.includes(favourites[i]) ? favourites[i] : next.shift()));
+    const kept = [];
+    const used = new Set();
+    for (let i = 0; i < held; i++) {
+      const key = favourites[i];
+      if (best.includes(key) && !used.has(key)) {
+        kept[i] = key;
+        used.add(key);
+      }
+    }
+    const next = best.filter((key) => !used.has(key));
+    seats = Array.from({length: held}, (_, i) => kept[i] ?? next.shift()).filter((key) => byKey.has(key));
   }
   const rest = all.filter(({key}) => !seats.includes(key));
   const step = Math.ceil(rest.length / NEW_TODAY);
