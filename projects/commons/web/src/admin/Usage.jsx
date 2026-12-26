@@ -53,11 +53,11 @@ function useReport(name, range, onAccessLost) {
   return { ...state, retry: () => setTries((n) => n + 1) };
 }
 
-function Report({ title, report, children }) {
+function Report({ title, titled = true, report, children }) {
   return <section className="admin-panel admin-report" aria-label={title} aria-busy={Boolean(report.busy)}>
-    <h2>{title}</h2>
+    {titled && <h2>{title}</h2>}
     {report.error ? <RequestError error={report.error} onRetry={report.retry} />
-      : report.rows ? children(report.rows) : <Loading label={`Loading ${title.toLowerCase()}`} />}
+      : report.rows ? children(report.rows) : <Loading label="Loading" />}
   </section>;
 }
 
@@ -95,30 +95,29 @@ export default function Usage({ onAccessLost, more }) {
       setRange(lastDays(Number(value)));
     }}>{RANGES.map(([value, label]) => <SegmentedControlItem key={value} value={String(value)}>{label}</SegmentedControlItem>)}</SegmentedControl>
 
-    <Report title="Overview" report={apps}>{() => <>
+    <Report title="Overview" titled={false} report={apps}>{() => <>
       <dl className="admin-figures">
         <div><dt>Visits</dt><dd>{(total?.visits || 0).toLocaleString()}</dd></div>
-        <div><dt>Signed-in people</dt><dd>{(total?.people || 0).toLocaleString()}</dd></div>
+        <div><dt>People</dt><dd>{(total?.people || 0).toLocaleString()}</dd></div>
       </dl>
       {visits.error ? <RequestError error={visits.error} onRetry={visits.retry} /> : visits.rows && <DailyBars rows={visits.rows} />}
     </>}</Report>
 
-    <Report title="By app" report={apps}>{() => byApp.length === 0 ? <p className="admin-muted">No visits yet.</p>
+    <Report title="Apps" report={apps}>{() => byApp.length === 0 ? <p className="admin-muted">No visits yet.</p>
       : <ul className="admin-list">{byApp.map((row) => <li key={row.project} className="admin-app-bar">
         <strong>{NAMES[row.project] || row.project}</strong>
         <span className="admin-muted">{plural(row.visits, 'visit')} · {plural(row.people, 'person', 'people')}</span>
         <i style={{ width: `${row.visits / most * 100}%` }} aria-hidden="true" />
       </li>)}</ul>}</Report>
 
-    <Report title="Who’s active" report={people}>{(rows) => rows.length === 0 ? <p className="admin-muted">Nobody signed in.</p>
+    <Report title="People" report={people}>{(rows) => rows.length === 0 ? <p className="admin-muted">No people yet.</p>
       : <ShortList rows={rows}>{(row) => <li key={row.id} className="admin-line">
         <strong>{row.name}</strong><span className="admin-muted">{plural(row.days, 'day')} · {ago(row.last_at)}</span>
       </li>}</ShortList>}</Report>
 
-    <Report title="Server errors" report={errors}>{(rows) => rows.length === 0 ? <p className="admin-muted">None.</p>
-      : <ShortList rows={rows}>{(row) => <li key={row.route} className="admin-line">
+    {(errors.error || errors.rows?.length > 0) && <Report title="Errors" report={errors}>{(rows) => <ShortList rows={rows}>{(row) => <li key={row.route} className="admin-line">
         <code>{row.route}</code><span className="admin-muted">{row.errors.toLocaleString()} · {ago(row.last_at)}</span>
-      </li>}</ShortList>}</Report>
+      </li>}</ShortList>}</Report>}
     {more}
   </section>;
 }

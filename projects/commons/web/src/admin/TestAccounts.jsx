@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
@@ -18,15 +17,23 @@ const used = (value) => (value ? `Used ${new Date(value).toLocaleString([], {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 })}` : 'Not used yet');
 
-function CopyButton({ text, children }) {
+function CopyButton({ text, children, onFail, ...props }) {
   const [said, setSaid] = useState('');
   useEffect(() => {
     if (!said) return undefined;
     const timer = setTimeout(() => setSaid(''), 2500);
     return () => clearTimeout(timer);
   }, [said]);
-  const copy = () => navigator.clipboard.writeText(text).then(() => setSaid('Copied'), () => setSaid('Select and copy it'));
-  return <Button variant="outline" onClick={copy}><span aria-live="polite">{said || children}</span></Button>;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaid('Copied');
+    } catch {
+      if (onFail) onFail();
+      else setSaid('Select and copy it');
+    }
+  };
+  return <Button variant="outline" {...props} onClick={copy}><span aria-live="polite">{said || children}</span></Button>;
 }
 
 function SwitchRow({ title, details, children, ...props }) {
@@ -42,11 +49,11 @@ function SwitchRow({ title, details, children, ...props }) {
 
 function FridgeChoices({ rows, grants, onShare }) {
   if (!rows) return null;
-  if (rows.length === 0) return <p className="admin-muted">You have not published anything to your Fridge yet.</p>;
+  if (rows.length === 0) return <p className="admin-muted">No Fridge files yet.</p>;
   return SECTIONS.map(([key, title]) => {
     const inSection = rows.filter((row) => row.section === key && !row.ownCopy);
     return inSection.length > 0 && <section key={key} aria-label={title}>
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       <ul>{inSection.map((row) => <SwitchRow key={row.id} title={row.title} details={formatBytes(row.bytes)}
         checked={rowState(row, grants).state === 'on'}
         onCheckedChange={(on) => onShare(on, on ? row.newest : row.all)} />)}</ul>
@@ -81,42 +88,42 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
     const link = await adminRequest(`${path}/sign-in-link`, { method: 'POST', body: { target } });
     setSecret({
       label: 'Sign-in link', value: link.sign_in_url,
-      hint: `Works once, for ${Math.round(link.expires_in_seconds / 60)} minutes. Whoever opens it is signed in to ${TARGETS[target]} as ${account.label}.`,
+      hint: `Works once, for ${Math.round(link.expires_in_seconds / 60)} minutes. Whoever opens it becomes ${account.label}.`,
     });
   });
   const makeKey = () => act(async () => {
     const made = await adminRequest(`${path}/keys`, { method: 'POST', body: { name: 'Key made by hand' } });
-    setSecret({ label: 'Key', value: made.agent_key, hint: 'Shown once. Save it on the agent’s computer as ~/.config/cozy-commons/tester.key.' });
+    setSecret({ label: 'Key', value: made.agent_key, hint: 'Shown once. Save it on the agent’s computer: ~/.config/cozy-commons/tester.key.' });
   }, { reload: true });
 
   return <article className="admin-panel admin-tester" aria-label={account.label} aria-busy={busy}>
     <header>
-      <h3>{account.label}</h3>
+      <h2>{account.label}</h2>
       <span className="admin-muted">{used(account.last_used_at)}</span>
     </header>
 
-    <ul><SwitchRow title="Everything in my Fridge" details="Includes anything you add later. Read-only."
+    <ul><SwitchRow title="All my Fridge files" details="Read-only"
       checked={account.opens_everything} onCheckedChange={onEverything} /></ul>
-    {!account.opens_everything && <FridgeChoices rows={rows} grants={grants} onShare={onShare} />}
+    {!account.opens_everything && <details className="admin-disclosure">
+      <summary>Choose files</summary>
+      <FridgeChoices rows={rows} grants={grants} onShare={onShare} />
+    </details>}
 
-    <section aria-label="Connected computers">
-      <h4>Connected computers</h4>
-      {account.computers.length === 0 ? <p className="admin-muted">None yet.</p> : <ul>
-        {account.computers.map((computer) => <SwitchRow key={computer.id} title={computer.name} details={used(computer.last_used_at)}>
-          <Button variant="outline" disabled={busy} aria-label={`Disconnect ${computer.name}`}
-            data-agent-confirm={`Disconnect ${computer.name} from ${account.label}`}
-            onClick={() => act(() => adminRequest(`${path}/keys/${encodeURIComponent(computer.id)}`, { method: 'DELETE' }), { reload: true })}>
-            Disconnect
-          </Button>
-        </SwitchRow>)}
-      </ul>}
-    </section>
+    {account.computers.length > 0 && <ul aria-label="Connected computers">
+      {account.computers.map((computer) => <SwitchRow key={computer.id} title={computer.name} details={used(computer.last_used_at)}>
+        <Button variant="outline" disabled={busy} aria-label={`Disconnect ${computer.name}`}
+          data-agent-confirm={`Disconnect ${computer.name} from ${account.label}`}
+          onClick={() => act(() => adminRequest(`${path}/keys/${encodeURIComponent(computer.id)}`, { method: 'DELETE' }), { reload: true })}>
+          Disconnect
+        </Button>
+      </SwitchRow>)}
+    </ul>}
 
     <details className="admin-disclosure">
       <summary ref={removal.fallback}>More</summary>
       <div className="admin-tester-more">
         <div className="admin-controls">
-          <label>One-time sign-in link for
+          <label>Sign in to
             <select className="admin-select" value={target} disabled={busy} onChange={(event) => setTarget(event.target.value)}>
               {Object.entries(TARGETS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
@@ -124,12 +131,12 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
           <Button variant="outline" disabled={busy} onClick={signInLink}>Get link</Button>
         </div>
         <div className="admin-row-actions">
-          <Button variant="outline" disabled={busy} onClick={makeKey}>Make a key by hand</Button>
-          <Button variant="outline" disabled={busy} onClick={(event) => removal.open(event, account)}>Delete account</Button>
+          <Button variant="outline" disabled={busy} onClick={makeKey}>New key</Button>
+          <Button variant="outline" disabled={busy} onClick={(event) => removal.open(event, account)}>Delete</Button>
         </div>
         {secret && <Secret {...secret} onClose={() => setSecret(null)} />}
         {removal.pending && <Confirmation label="Delete" busy={busy} onCancel={removal.close}
-          message={`Delete ${account.label}? Its computers and access stop working right away.`}
+          message={`Delete ${account.label}? Its agents lose access right away.`}
           onConfirm={() => act(() => adminRequest(path, { method: 'DELETE' }), { reload: true })} />}
       </div>
     </details>
@@ -140,6 +147,7 @@ export default function TestAccounts({ onAccessLost }) {
   const [accounts, setAccounts] = useState(null);
   const [items, setItems] = useState(null);
   const [label, setLabel] = useState('');
+  const [copyFailed, setCopyFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -217,35 +225,28 @@ export default function TestAccounts({ onAccessLost }) {
     setCreating(false);
   };
 
-  return <section className="admin-testers">
-    <header>
-      <h2>Test accounts</h2>
-      <p>Agents sign in as these to try your apps. They can look, listen and play. They can’t change your files or use your account.</p>
-    </header>
-
-    <section className="admin-panel admin-tester-ask" aria-labelledby="connect-an-agent">
-      <h3 id="connect-an-agent">Connect an agent</h3>
-      <p>Send it this message. It answers with a link. Open the link, tap <strong>Allow</strong>, and it is connected.</p>
-      <blockquote>{ASK_AN_AGENT}</blockquote>
-      <CopyButton text={ASK_AN_AGENT}>Copy message</CopyButton>
-    </section>
-
+  return <section className="admin-testers" aria-label="Test accounts">
     {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
     <p className="admin-muted" role="status">{changes.length > 0 ? 'Saving…' : ''}</p>
 
-    {accounts === null ? !error && <Loading label="Loading test accounts" /> : accounts.map((account) => <TesterCard
+    {accounts === null ? !error && <Loading label="Loading" /> : accounts.map((account) => <TesterCard
       key={account.id} account={account} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
       onEverything={(on) => setEverything(account, on)}
       onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
 
+    <section className="admin-panel admin-tester-ask" aria-labelledby="connect-an-agent">
+      <h2 id="connect-an-agent">Connect an agent</h2>
+      <p className="admin-muted">Send this to your agent, then open its link.</p>
+      {copyFailed && <blockquote>{ASK_AN_AGENT}</blockquote>}
+      <CopyButton variant="default" text={ASK_AN_AGENT} onFail={() => setCopyFailed(true)}>Copy message</CopyButton>
+    </section>
+
     {accounts && <details className="admin-disclosure">
-      <summary>{accounts.length ? 'Add another test account' : 'Make a test account without an agent'}</summary>
-      {accounts.length === 0 && <p className="admin-muted">You can skip this. Allowing your first agent makes one for you.</p>}
-      <form className="admin-controls" onSubmit={create}>
-        <label>Name<Input maxLength={80} placeholder="Kids tester" value={label} disabled={creating} onChange={(event) => setLabel(event.target.value)} /></label>
+      <summary>New test account</summary>
+      <form className="admin-invite" onSubmit={create}>
+        <Input aria-label="Name" maxLength={80} placeholder="Name" value={label} disabled={creating} onChange={(event) => setLabel(event.target.value)} />
         <Button type="submit" disabled={creating || !label.trim()}>{creating ? 'Adding…' : 'Add'}</Button>
       </form>
     </details>}
-    <p className="admin-muted">Sharing with a real person? Use <Link to="/fridge?view=sharing">Fridge Sharing</Link>.</p>
   </section>;
 }
