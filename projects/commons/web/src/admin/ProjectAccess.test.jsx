@@ -50,12 +50,12 @@ it('uses the project response for the title and copy link and shows access sourc
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
   show();
   expect(await screen.findByRole('heading', { name: 'Cozy Workshop access' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Copy project link' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
   expect(await screen.findByText('Project link copied.')).toBeInTheDocument();
   expect(writeText).toHaveBeenCalledWith(access.url);
   expect(screen.getByRole('link', { name: 'Manage Commons roles in People' })).toHaveAttribute('href', '/?section=users');
   expect(screen.getByText('legacy@example.test')).toBeInTheDocument();
-  const history = screen.getByText('Recent access history').closest('details');
+  const history = screen.getByText('History').closest('details');
   expect(history.open).toBe(false);
   history.open = true;
   expect(within(history).getByText(/Invite claimed/)).toBeVisible();
