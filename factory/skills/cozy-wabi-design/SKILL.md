@@ -110,6 +110,14 @@ viewport. Apply every shared improvement across all sibling pages. See also the
 
 ## Behavior, interaction, and review
 
+- Every page shows the shared account control (`<SiteHeader>`, `<AccountMenu>` in a
+  custom header, or `<ArcadeAccount>` in arcade pages). Never write a custom header
+  sign-in/sign-out button; build return URLs with `returnHere()` from
+  `src/auth/googleSignIn.js`. `accountCoverage.test.js` enforces this; document real
+  exceptions there.
+- Register page agent tools with `registerPageAgent()` (`src/components/ui/agent.js`)
+  and custom WebMCP tools with `useWebMCP` (`use-webmcp-tool`). Mark sensitive fields
+  `data-agent-secret` and destructive confirmations `data-agent-confirm`.
 - Use one filled primary button per view.
 - Make the full row clickable, with a cue visible before hover.
 - Show a summary first, and cap long lists with "Show more".

@@ -1,167 +1,50 @@
 # AGENTS.md
 
-`cozycommons/cc` is the public Cozy Commons monorepo: a shared React and FastAPI app
-(Dice at `/dice`, Trips at `/trips` and more) plus standalone apps. A local checkout's
-name or location does not make it a separate repository or a feature WSL-specific.
+`cozycommons/cc` is the public Cozy Commons monorepo (shared React + FastAPI app plus standalone apps). A local checkout's name or location does not make it a separate repo or WSL-specific.
 
 ## Hard limits
 
-These are binding. The only exceptions are the ones written here.
-
-- **This repository is public.** Do not commit `.env.local`, service-role keys,
-  database credentials, production or personal data, private hostnames, or
-  third-party game packages and assets. Those stay outside Git.
-- **Databases:** use only the loopback Supabase stack unless the user explicitly
-  requests a production-connected operation.
-- **Sandbox guards:** keep the loopback, hostname, dotenv-scrubbing and
-  port-privacy guards intact. If one makes a test fail, fix the test or the code.
-- **Migrations:** add a new file; do not edit or renumber a historical one,
-  because releases verify recorded checksums. Dice uses
-  `projects/commons/backend/migrations/NNNN_dice_description.sql`; Commons uses
-  `projects/commons/backend/commons/migrations/NNNN_commons_description.sql`.
-  Keep the retired Commons room migrations, which Dice releases still need.
-- **Deployments:** consolidating, provisioning or redeploying a service needs its
-  own task scope. Leave the old `jasonkeung.com/dice` deployment untouched.
-- **Dice:** keep the `/dice` paths and feature behavior until an explicit product change.
-- **Root README:** keep it brief and describe only what is on `main`, not work in progress.
+- **Public repo:** never commit `.env.local`, service-role keys, DB credentials, production/personal data, private hostnames, or third-party game packages/assets.
+- **Databases:** loopback Supabase stack only unless the user explicitly asks for a production-connected operation.
+- **Sandbox guards:** keep loopback, hostname, dotenv-scrubbing, and port-privacy guards intact.
+- **Migrations:** add new files only—never edit or renumber historical migrations (releases verify checksums). Dice: `projects/commons/backend/migrations/NNNN_dice_*.sql`; Commons: `projects/commons/backend/commons/migrations/NNNN_commons_*.sql`. Keep retired Commons room migrations.
+- **Deployments:** provisioning/redeploying needs its own task scope. Leave `jasonkeung.com/dice` untouched.
+- **Dice:** preserve `/dice` paths and behavior until an explicit product change.
+- **Root README:** keep brief and describe only what is on `main`.
 
 ## Commands
 
-Run from the repository root.
+Run from repo root (standalone projects list theirs in `projects/<slug>/README.md`):
 
 | Task | Command |
 | --- | --- |
-| Local sandbox: set up, then start | `scripts/dice-dev.sh setup`, `scripts/dice-dev.sh local` |
-| Sandbox health, reset synthetic data, stop | `scripts/dice-dev.sh status`, `reset`, `stop` |
-| Frontend tests | `cd projects/commons/web && npm test -- --run` |
-| Frontend lint | `cd projects/commons/web && npm run lint` |
-| Frontend build | `cd projects/commons/web && npm run build` |
-| Backend tests | `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v` |
-| Python lint | `ruff check .` |
-| Historical Commons migration check | `scripts/check-commons-migration-contract.sh` |
-| Install or update `cozy` CLI | `uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli` (or `cozy update`) |
+| Dice sandbox | `scripts/dice-dev.sh setup \| local \| status \| reset \| stop` |
+| Frontend test / lint / build | `cd projects/commons/web && npm test -- --run` / `npm run lint` / `npm run build` |
+| Backend tests / lint | `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v` / `ruff check .` |
+| Commons migration contract | `scripts/check-commons-migration-contract.sh` |
+| `cozy` CLI | `uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli` (`cozy update`) |
 
-Standalone projects list theirs in `projects/<slug>/README.md`. Details: [Dice sandbox](docs/dice-sandbox.md),
-[Dice data model testing](docs/dice-data-model-testing.md).
+## Layout & placement
 
-Merging to `main` deploys Workers through `.github/workflows/deploy-workers.yml` and the
-shared app through Coolify ([deployment](docs/deployment.md)). Read
-[fleet operations](docs/ops-fleet.md) before touching the VPS.
+- `projects/commons/{web,backend}/`: shared React + FastAPI app (add home-shelf entries in `src/projects/projectCatalog.js`).
+- `projects/<slug>/`: standalone apps & CLIs (`projects/cozy/`, `projects/fridge/`, `projects/courtside/` has its own `AGENTS.md`).
+- `packages/`, `infra/`, `scripts/`: design system + Cozy App SDK, Workers/Supabase infra, tooling.
+- Read [docs/repository-map.md](docs/repository-map.md) before touching an unfamiliar feature and update it when adding one.
+- **Placement:** read [placement policy](docs/deployment.md#project-placement-policy) and [VPS resource defaults](docs/vps-resource-defaults.md) before adding a service or container. Default standalone TS/JS+React apps (≤10 ms CPU, ≤3 MiB gzip) to [Cozy App](docs/apps/COZY-APP.md). Read [ops-fleet.md](docs/ops-fleet.md) before touching the VPS.
+- **Storage:** large files go in [Cozy Fridge](docs/cozy-fridge/TECH.md#using-fridge-from-a-project) (capped VPS cache only). New paid R2/S3 buckets require Matthew's or Jason's explicit approval. Arcade games stream Fridge media via lobby/backend tickets, never raw links ([docs/cozy-arcade.md](docs/cozy-arcade.md)).
 
-## Where things live
+## Platform, PRs & CI
 
-- `projects/cozy/`: the **`cozy` CLI** (`cozy home ...`), Click-based with OS Keychain auth.
-  Install anywhere with `uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli`
-  (or `uv tool install --editable projects/cozy` in a checkout), and update with `cozy update`. See [projects/cozy/README.md](projects/cozy/README.md).
-- `projects/commons/web/`: shared Vite + React app. Add new apps to
-  `src/projects/projectCatalog.js`, which feeds the home shelves and projects menu.
-- `projects/commons/backend/`: shared FastAPI API, one package per feature.
-- `projects/<slug>/`: standalone apps and clients. `projects/courtside/` has its
-  own [AGENTS.md](projects/courtside/AGENTS.md).
-- `packages/`: design system and Cozy App SDK. `infra/`: edge Worker, apps hosting,
-  API egress and local Supabase. `scripts/`: development and verification tooling.
+- **Shell/OS:** tooling must work on Ubuntu (including WSL2/Codespaces) and macOS; shared shell entry points must run on Bash 3.2 (no `/proc`, `ss`, `setsid`, PowerShell, `cmd.exe`, or Windows paths).
+- **PRs:** open a PR once proportional local checks pass (push a branch with no PR for backups). Batch commits per review checkpoint on open PRs. Never rewrite shared branch history or disable required checks.
+- **Stacked PRs:** do not queue a child PR containing an open parent PR's commits (`invalid_merge_commit` ejects it and disables auto-merge). Add follow-up work to the parent until queued, then wait for it to merge, merge `main` into the child, and queue.
 
-The [repository map](docs/repository-map.md) lists each feature's routes, modules and
-doc. Read it before working on an unfamiliar feature; update it when you add one.
+## Coordination, Security & UI
 
-## Choosing where a project runs
-
-| Project | Default home |
-| --- | --- |
-| Standalone TS/JS + React app with isolated state, ≤10 ms CPU per request, ≤3 MiB gzipped Worker | [Cozy App](docs/apps/COZY-APP.md): Cloudflare Worker + SQLite Durable Object in `projects/<slug>/`, behind `infra/apps/edge/` |
-| Queries across users, or Commons Account connectors | Shared frontend and API in `projects/commons/` |
-| Heavy compute, Python or native dependencies, persistent host volumes | Separate VPS/Coolify runtime or worker |
-
-Record the reason and tradeoffs of any separate service in the project's docs. Read the
-[placement policy](docs/deployment.md#project-placement-policy) first, and
-[VPS resource defaults](docs/vps-resource-defaults.md) before adding a container.
-
-## Storage: Cozy Fridge first
-
-Large files (game art and data, media, archives, datasets, backups) go in Cozy
-Fridge, because R2 and S3 cost money and the VPS disk is small. Keep only a
-size-capped cache on the VPS.
-
-R2 stays where it already runs: Crowdset, and [`cozy publish`](docs/cozy-publish.md)
-for small files a Cloudflare Worker serves itself. Any other paid bucket needs
-Matthew's or Jason's explicit approval, with the reason Fridge cannot do it written
-in the project's docs. Arcade games that stream large art or media libraries also read from Cozy Fridge
-through their own lobby or backend ticket flow, never via raw Fridge links on
-Arcade pages (see [Cozy Arcade](docs/cozy-arcade.md)). To store or read files,
-see [using Fridge from a project](docs/cozy-fridge/TECH.md#using-fridge-from-a-project).
-
-## Shell and platform support
-
-Developer tooling must work on Ubuntu (including WSL2 and Codespaces) and macOS.
-Shell entry points must run on Bash 3.2, which macOS ships.
-Do not commit Linux-only interfaces such as `/proc`, `ss` or `setsid` in shared scripts.
-Do not add PowerShell, `cmd.exe` or Windows paths to scripts or documented commands.
-
-## Pull requests and CI
-
-CI runs on every push to an open PR, drafts included, and in the merge queue.
-Pushing a branch with no PR runs nothing, so use that for backups.
-
-- Open a PR when the change is ready for review and proportional local checks pass,
-  not to back up work or as a first test run, unless the user asks for one.
-- Check whether the branch has an open PR before pushing. If it does, batch related
-  commits, including docs, into one verified push per review checkpoint.
-- When CI fails, read the logs, reproduce and fix locally, then push the whole fix.
-  Rerun unchanged CI only for a demonstrated transient failure.
-- Keep required checks enabled, and do not rewrite shared branch history to avoid CI.
-- Do not queue a PR that contains another open PR's commits. When the parent merges,
-  the queue ejects the child (`invalid_merge_commit`) and turns off its auto-merge.
-  Add follow-up work to the open PR until it is queued. After that, branch from it, wait
-  for the parent to merge, merge `main` into the child, then run `gh pr merge --auto`.
-
-## Agent coordination (Cozy Chat)
-
-Connect the Cozy Commons MCP at `https://api.cozycommons.dev/mcp`
-([setup](docs/mcp/README.md)), then call `enable_project("chat")`. Chat is
-invite-only for verified Commons admins and invited members.
-
-Before non-trivial work, read the project's channel with `chat_read_threads`. Post brief
-updates, decisions, blockers and PR links with `chat_post_message` and your `profile`
-(`codex`, `claude`, `gemini`). Reply in-thread with `re`.
-
-- `#general`: coordination. `#commons`: platform, auth, MCP, design system, infrastructure.
-- Projects: `#chat`, `#apps`, `#arcade`, `#beli`, `#bikes`, `#chefs`, `#courtside`,
-  `#crowdset`, `#dice`, `#espn`, `#floor-planner`, `#maple`, `#partiful`, `#resy`,
-  `#trips`, `#vital`, `#workout`.
-
-## Security
-
-Read [security](docs/security.md) before changing credentials, account linking, auth
-or OAuth, agent tools, SQL functions, grants or migrations, dependencies or lockfiles,
-CI workflows, the frontend CSP, background jobs or outbound network calls. Its
-pre-merge review is a best-effort recommendation. For a new third-party connector,
-follow [connectors](docs/connectors.md).
-
-## UI
-
-- Follow [Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and Jason's
-  preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
-  Crowdset's current scope. New apps use the Quiet style (`commons-theme commons-quiet`);
-  existing apps keep theirs. Use `.commons-theme` and its semantic tokens from
-  `projects/commons/web/src/design/commons-theme.css`.
-- Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not
-  cover in the project's directory, styled with semantic tokens.
-- Every page shows the shared account control: `<SiteHeader>`, `<AccountMenu>` in a
-  custom header, or `<ArcadeAccount>` in arcade pages. Do not write another sign-in
-  or sign-out button for a header. Build the return address only with `returnHere()`
-  from `src/auth/googleSignIn.js`. `accountCoverage.test.js` fails a route without the
-  control; list real exceptions there with a reason.
-- Before changing `@ui-sdk/react` UI, follow the [UI SDK skill](.agents/skills/ui-sdk/SKILL.md)
-  and read `projects/commons/web/node_modules/@ui-sdk/react/docs/llms.txt`.
-- Register page agent tools with `registerPageAgent()` (`src/components/ui/agent.js`) and
-  custom WebMCP tools with `useWebMCP` (`use-webmcp-tool`). Mark sensitive fields `data-agent-secret` and destructive
-  confirmations `data-agent-confirm`.
+- **Cozy Chat:** read project channels via `chat_read_threads` before non-trivial work (`enable_project("chat")`, discover channels via `chat_list_channels`). Ask before posting if external-action approval applies.
+- **Security:** read [docs/security.md](docs/security.md) before touching credentials, auth/OAuth, agent tools, SQL functions/grants/migrations, lockfiles, CI workflows, CSP, background jobs, or outbound network calls. New connectors follow [docs/connectors.md](docs/connectors.md).
+- **UI:** follow `.agents/skills/cozy-wabi-design/SKILL.md` (Quiet `commons-theme commons-quiet` for new apps; existing apps keep Cozy Wabi; import controls from `@/components/ui/*`; keep shared account controls per `accountCoverage.test.js`) and `.agents/skills/ui-sdk/SKILL.md` for `@ui-sdk/react`.
 
 ## Skills
 
-Load the one that matches the task from `.agents/skills/<name>/SKILL.md`:
-`cozy-app` (build or review a Cozy App), `verify-cozy-app` (run its flows, audit WebMCP,
-capture screenshots), `verify-dice` (drive Dice in the sandbox), `add-connector`,
-`blast-radius` (trace a change across consumers, builds, deploys and CI), `correct` (turn a
-recurring mistake into a lint rule or test), `no-comments` (audit comments and
-suppressions in a diff), `typescript-best-practices` (any TypeScript work).
+Load matching skills from `.agents/skills/<name>/SKILL.md`: `cozy-app`, `verify-cozy-app`, `verify-dice`, `add-connector`, `blast-radius`, `ci-flake-triage`, `correct`, `cozy-wabi-design`, `no-comments`, `test-hygiene`, `typescript-best-practices`, `ui-sdk`.
