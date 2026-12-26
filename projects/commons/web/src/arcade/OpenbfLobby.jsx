@@ -4,6 +4,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
+import { useArcadeLoad } from '../perf/useArcadeLoad.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -301,6 +302,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Battlefront');
   const mouse = useMouse(request, session, 'openbf');
+  const { begin: beginLoad, stamp } = useArcadeLoad(session, 'shooter');
   const [meta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [room, setRoom] = useState(null);
@@ -349,8 +351,9 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const handledPlayLinkRef = useRef(null);
   const stopPollingRef = useRef(() => null);
 
-  const gameUrl = useCallback(async (query, seat = {}) => {
-    const launch = await request('sessions', 'POST', { game: 'openbf' });
+  const gameUrl = useCallback(async (load, query, seat = {}) => {
+    const launch = await request('sessions', 'POST', { game: 'openbf' }, load.nextId());
+    load.session();
     if (!launch?.launch_url) throw new Error('Battlefront is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => { if (value != null) url.searchParams.set(key, String(value)); });
@@ -359,15 +362,23 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   }, [request]);
 
   const openGame = useCallback(async (query) => {
-    const url = await gameUrl(query);
-    saveMatch(KIND_KEY, { kind });
-    navigateTo(url);
-  }, [gameUrl, navigateTo, kind]);
+    const load = beginLoad('openbf');
+    try {
+      const url = await gameUrl(load, query);
+      saveMatch(KIND_KEY, { kind });
+      load.left();
+      navigateTo(url);
+    } catch (err) {
+      load.fail(err);
+      throw err;
+    }
+  }, [beginLoad, gameUrl, navigateTo, kind]);
 
   const launchRoomInBrowser = useCallback(async (target, stopped = () => false) => {
     if (launchingRef.current) return;
     if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
     launchingRef.current = true;
+    const load = beginLoad('openbf');
     try {
       const { map, mode, era, difficulty, bots, awards, cheats, scenario, mission: index } = target.settings;
       const plays = {
@@ -388,24 +399,28 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
           expires_at: target.relay.wt.expires_at,
         });
       }
-      const url = await gameUrl({
+      const url = await gameUrl(load, {
         play: 1, room: target.code, ...plays, difficulty,
         awards: awards == null ? null : Number(awards),
         players: target.is_host ? 1 : null,
         name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
       }, relaySeat);
       if (stopped()) return;
-      if (target.is_host) await request(roomPath(target.code, '/start'), 'POST');
-      const seat = await request(roomPath(target.code, '/launch'), 'POST').catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });
+      if (target.is_host) await request(roomPath(target.code, '/start'), 'POST', undefined, load.nextId());
+      const seat = await request(roomPath(target.code, '/launch'), 'POST', undefined, load.nextId()).catch((err) => { if (ROOM_LOST.has(err.status)) throw err; return null; });
       if (stopped()) return;
       if (!target.is_host && seat?.compatible === false) throw new Error('This battle runs on a different version of the game.');
       enteredRef.current = { code: target.code, seq: target.match_seq };
       saveMatch(KIND_KEY, { kind: target.settings.kind || 'battle' });
+      load.left();
       navigateTo(url);
+    } catch (err) {
+      if (!stopped()) load.fail(err);
+      throw err;
     } finally {
       launchingRef.current = false;
     }
-  }, [gameUrl, navigateTo, request, userId]);
+  }, [beginLoad, gameUrl, navigateTo, request, userId]);
 
   const launchSoloDirect = useCallback(({ map, mode, era, difficulty, bots, awards, cheats } = draft) => openGame({
     play: 1, kind: 'instant', map, ...modeQuery(mode), era, difficulty, bots, heroes: Number(heroes), dlc_heroes: 1, awards: Number(awards), cheats: cheats ? 'all' : 'none',
@@ -647,7 +662,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
           <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}</div>}
+        {error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (

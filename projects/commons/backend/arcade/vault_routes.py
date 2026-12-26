@@ -30,6 +30,7 @@ from starlette.datastructures import UploadFile
 from storage3.utils import StorageException
 
 from commons_account.routes import current_user, current_user_live, require_live_user
+from fridge.routes import Reply, replies_after_thaw
 from .fridge_maps import STORE_ERRORS, FridgeMapAsset, own_fridge_files, stream_fridge_file, warm_fridge_file
 from .save_vault import G1R, HISTORY_SHOWN, MAX_ROMS, SaveVault, UnknownDevice, VaultFull, VaultMissing, VaultUnavailable, describe
 
@@ -153,15 +154,12 @@ def cover_id(game: dict, pictures: dict[str, FridgeMapAsset]) -> str | None:
     return cover.sha256[:16] if cover else None
 
 
-def send_cover(request: Request, user_id: str, game_id: int, headers: dict[str, str]) -> Response:
+def send_cover(request: Request, user_id: str, game_id: int, headers: dict[str, str]) -> Reply:
     game = answer(vault(request).game, user_id, checked(game_id))
     cover = cover_of(game, covers(request, user_id))
     if cover is None:
         raise HTTPException(404, "No picture for that game", headers=headers)
-    response = stream_fridge_file(request, user_id, cover, headers)
-    if response.status_code in (200, 206):
-        response.headers["Content-Type"] = picture_type(cover.name)
-    return response
+    return stream_fridge_file(request, user_id, cover, headers, picture_type(cover.name))
 
 
 def library(request: Request, user_id: str) -> tuple[list[dict], dict[str, FridgeMapAsset]]:
@@ -379,6 +377,7 @@ async def vault_upload_part(upload_id: UUID, request: Request, offset: int = Que
 
 
 @router.get("/vault/games/{game_id}/cover")
+@replies_after_thaw
 def vault_cover(game_id: int, request: Request, user=Depends(current_user)):
     return send_cover(request, str(user.id), game_id, HEADERS)
 
@@ -624,6 +623,7 @@ def romm_one_rom(rom_id: int, request: Request, user_id: str = Depends(device_us
 
 
 @manic_covers.get("/{rom_id}/{version}")
+@replies_after_thaw
 def romm_cover(rom_id: int, version: str, request: Request, user_id: str = Depends(device_user)):
     return send_cover(request, user_id, rom_id, HEADERS)
 
@@ -638,6 +638,7 @@ def added_rom(request: Request, user_id: str, game: dict, headers: dict[str, str
 
 
 @romm.get("/roms/{rom_id}/content/{file_name:path}")
+@replies_after_thaw
 def romm_rom_file(rom_id: int, file_name: str, request: Request, user_id: str = Depends(device_user)):
     game = answer(vault(request).game, user_id, checked(rom_id))
     if game["rom_blob"]:

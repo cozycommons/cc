@@ -58,7 +58,7 @@ SHARED_WEB_FILES = {
 
 def backend_test_project(path):
     name = Path(path).name
-    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
+    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_perf_mcp", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
         return "cc_mcp"
     return next((p for p in BACKEND_PROJECTS if name == f"test_{p}.py" or name.startswith(f"test_{p}_")), None)
 
@@ -115,7 +115,7 @@ def select(paths, test_files):
             elif path == ".github/workflows/deploy-workers.yml":
                 app_edge = True
             continue
-        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
+        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path) or path.startswith("projects/perf/"):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
@@ -146,6 +146,8 @@ def select(paths, test_files):
             crowdset = True
         elif path.startswith("projects/workout/"):
             workout = True
+        elif path.startswith(("infra/apps/perf-ingest/", "packages/cozy-cli/")):
+            app_edge = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
             if path == COZY_APP_MANIFEST.as_posix():
@@ -173,7 +175,7 @@ def select(paths, test_files):
                 backend.add("cc_mcp")
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
             backend.add("api_egress")
-        elif path.startswith(("projects/commons/backend/sprout_mcp/", "projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
+        elif path.startswith(("projects/commons/backend/perf_mcp/", "projects/commons/backend/sprout_mcp/", "projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
             backend.add("cc_mcp")
         elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")

@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +27,7 @@ TEST_FILES = [
     "projects/commons/web/e2e/dice-regressions.spec.js",
     *(f"projects/commons/backend/tests/test_{p}.py" for p in ci.BACKEND_PROJECTS),
     "projects/commons/backend/tests/test_api_egress_entrypoint.py",
+    "projects/commons/backend/tests/test_perf_mcp.py",
     "projects/commons/backend/tests/test_sprout_mcp.py",
     "projects/commons/backend/tests/test_vital_mcp.py",
     "projects/commons/backend/tests/test_workout_mcp.py",
@@ -184,6 +187,48 @@ class SelectionTests(unittest.TestCase):
             deploy = next(step for step in steps if step.startswith(name + "\n"))
             self.assertLess(steps.index(parity), steps.index(deploy))
 
+    def test_perf_ingest_is_checked_with_the_app_it_is_bound_to(self):
+        for path, jobs in {
+            "infra/apps/perf-ingest/src/index.ts": ["app-edge"],
+            "infra/apps/perf-ingest/wrangler.jsonc": ["app-edge"],
+            "packages/cozy-cli/src/archive.mjs": ["app-edge"],
+            "projects/perf/src/contract.ts": ["cozy-apps", "app-edge"],
+        }.items():
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
+        self.assertTrue(ci.select(["packages/cozy-perf/schema.json"], TEST_FILES)["app-edge"])
+
+    def test_perf_ingest_deploys_after_the_perf_app_and_without_the_vps(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        names = [step.split("\n", 1)[0] for step in workflow.split("\n      - name: ")[1:]]
+        order = [names.index(name) for name in (
+            "Build and verify cc-perf-ingest Worker", "Deploy Cozy App Workers", "Deploy cc-perf-ingest Worker",
+            "Wait for Apps Pilot manifest reconciliation")]
+        self.assertEqual(order, sorted(order))
+        for path in ("infra/apps/perf-ingest/**", "packages/cozy-perf/schema.json"):
+            self.assertIn(f"      - {path}\n", workflow)
+
+    def test_worker_deploy_targets(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        script = textwrap.dedent(workflow.split("python3 - <<'PYTHON'\n", 1)[1].split("\n          PYTHON\n", 1)[0])
+
+        def outputs(target):
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = {**os.environ, "EVENT_NAME": "workflow_dispatch", "INPUT_TARGET": target, "GITHUB_OUTPUT": str(output)}
+                subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env, check=True, capture_output=True)
+                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true"})
+        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false"})
+        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false"})
+        everything = outputs("all")
+        self.assertIn("projects/perf", json.loads(everything["projects"]))
+        self.assertEqual((everything["edge"], everything["perf_ingest"]), ("true", "true"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            outputs("nothing-like-it")
+
     def test_worker_deploy_waits_for_the_manager_manifest(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
         steps = workflow.split("\n      - name: ")
@@ -276,6 +321,7 @@ class SelectionTests(unittest.TestCase):
                     ]
                 if "cc_mcp" in selected:
                     expected.extend([
+                        "projects/commons/backend/tests/test_perf_mcp.py",
                         "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
                         "projects/commons/backend/tests/test_workout_mcp.py",
@@ -406,7 +452,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("projects/commons/backend/tests/test_dice.py", plan["backend_files"])
 
     def test_vital_mcp_changes_run_mcp_tests(self):
-        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py"]:
+        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py", "perf_mcp/agent_tools.py", "tests/test_perf_mcp.py"]:
             with self.subTest(path=path):
                 plan = ci.select(["projects/commons/backend/" + path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container"])

@@ -2,6 +2,7 @@
   const tag = document.currentScript;
   const page = window.parent !== window ? window.parent : null;
   const files = JSON.parse(tag.dataset.files || '{}');
+  const blobs = JSON.parse(tag.dataset.blobs || '{}');
   const says = JSON.parse(tag.dataset.says || '[]');
   const { game } = tag.dataset;
   let host = document.getElementById('cozy-load');
@@ -145,6 +146,7 @@
     label = '';
     draw();
     tell('cozy-game-ready');
+    dispatchEvent(new Event('cozy-load-ready'));
     enter('');
     try { if (Object.keys(took).length) localStorage.setItem(TOOK, JSON.stringify(took)); } catch {}
     leave();
@@ -208,6 +210,8 @@
   const base = new URL('.', location.href).href;
   const versioned = tag.dataset.root ? new URL(tag.dataset.root, location.href).href : base;
   function note(url) {
+    const shared = blobs[/\/b\/([0-9a-f]{64})\./.exec(url)?.[1]];
+    if (shared) got.add(shared);
     for (const root of [base, versioned]) {
       const name = url.startsWith(root) ? url.slice(root.length).split(/[?#]/)[0] : '';
       if (name in files) got.add(name);

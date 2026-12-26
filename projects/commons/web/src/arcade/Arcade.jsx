@@ -28,6 +28,7 @@ import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
 import GameCover from './GameCover.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {fetchThroughRestart} from './fetchThroughRestart';
+import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
@@ -167,6 +168,8 @@ export default function Arcade() {
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState('');
   const [launch, setLaunch] = useState(null);
+  const {begin: beginLoad, stamp} = useArcadeLoad(session);
+  const activeLoad = useRef(null);
   const [saved, setSaved] = useState(false);
   const [nameDraft, setNameDraft] = useState(null);
   const [bundle, setBundle] = useState(null);
@@ -359,8 +362,9 @@ export default function Arcade() {
     };
   }, [immersive]);
 
-  const request = React.useCallback(async function request(path, method = 'GET', body) {
+  const request = React.useCallback(async function request(path, method = 'GET', body, requestId) {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
+    if (requestId) headers['X-Request-ID'] = requestId;
     if (!path.startsWith('guest/')) {
       const {data} = await supabase.auth.getSession();
       if (!data.session) throw new Error('Sign in to save your runs and settings.');
@@ -372,7 +376,10 @@ export default function Arcade() {
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(typeof data.detail === 'string' ? data.detail : 'Arcade could not complete the request.');
+      throw Object.assign(
+        new Error(typeof data.detail === 'string' ? data.detail : 'Arcade could not complete the request.'),
+        {status: response.status},
+      );
     }
     return response.json();
   }, [api, supabase]);
@@ -534,6 +541,7 @@ export default function Arcade() {
       }
       if (type === 'arcade-input-ready') {
         setInputReady(true);
+        activeLoad.current?.ready();
         if (guest && BOXHEAD_GAMES.has(launch?.game)) {
           const binding = guestBoxheadRef.current[launch.game] || boxheadDefaultBindingFor(launch.game);
           send({
@@ -546,11 +554,16 @@ export default function Arcade() {
       if (type === 'arcade-pads' && Number.isInteger(event.data.count)) setPadCount(event.data.count);
       if (shell && type === 'arcade-shell-mode' && SHELL_VIEWS.has(event.data.mode)) setShellView(event.data.mode);
       if (type === 'arcade-result') {
+        activeLoad.current = null;
         if (!shell) setFinished(true);
         if (!ephemeral) request(shell ? 'runs' : 'runs?game=' + launch.game)
           .then(setRuns).catch(err => setError(err.message));
       }
-      if (type === 'arcade-error') setError('The game could not continue. Start a new game to retry.');
+      if (type === 'arcade-error') {
+        const message = 'The game could not continue. Start a new game to retry.';
+        activeLoad.current?.fail({errorClass: 'game_error'}, message);
+        setError(message);
+      }
       if (sparring && type === 'arcade-bot-spawn') {
         worker?.postMessage({serial: event.data.serial, spawn: event.data.spawn, style: opponent});
       }
@@ -635,9 +648,12 @@ export default function Arcade() {
     const stillHere = () => owner.current === launchOwner && routeVersion.current === launchRoute;
     const targetGame = options?.game || game;
     const targetVersion = options?.version || null;
+    activeLoad.current?.abandoned();
+    const load = beginLoad(targetGame, targetVersion || bundle?.version);
+    activeLoad.current = load;
     try {
       if (!ephemeral && !shellSelection && !classicSelection && !targetVersion) {
-        const profile = await request('profile', 'PUT', settings);
+        const profile = await request('profile', 'PUT', settings, load.nextId());
         if (!stillHere()) return;
         setSettings(profile);
       }
@@ -649,10 +665,12 @@ export default function Arcade() {
       if (targetVersion && !ephemeral) payload.version = targetVersion;
       const target = bundle?.games?.find(item => item.id === targetGame);
       if (target?.kind === 'web_bundle') setOpening(target);
-      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload);
+      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload, load.nextId());
       if (!stillHere()) {setOpening(null); return;}
+      load.session();
       rememberGame(targetGame);
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
+        load.left();
         window.location.assign(`${next.launch_url}${webBundleQuery(next, joinRoom)}#${webBundleHash(next)}`);
         return;
       }
@@ -666,7 +684,13 @@ export default function Arcade() {
       setCoopRoom(null);
       setInputReady(false); setShellView(next.shell_mode || 'hub'); setLaunch(next); setFinished(false);
       if (options.host) setPanel('coop');
-    } catch (err) {setOpening(null); if (stillHere()) setError(err.message);}
+    } catch (err) {
+      setOpening(null);
+      if (stillHere()) {
+        load.fail(err);
+        setError(err.message);
+      }
+    }
     finally {launchPending.current = false; setLaunching(false);}
   }
   const autoplay = route.state?.play === true;
@@ -715,6 +739,8 @@ export default function Arcade() {
   }
   function update(name, value) {setSettings(previous => ({...previous, [name]: value})); setSaved(false);}
   function returnToModes() {
+    activeLoad.current?.abandoned();
+    activeLoad.current = null;
     setInputReady(false); setLaunch(null); setFinished(false); setError(''); setPadCount(0); setImmersive(false);
     if (stage.current && document.fullscreenElement === stage.current) void document.exitFullscreen();
   }
@@ -955,7 +981,7 @@ export default function Arcade() {
           onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>
     </div>}
-    {error && <p className="arcade-error" role="alert">{error}</p>}
+    {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
     {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>

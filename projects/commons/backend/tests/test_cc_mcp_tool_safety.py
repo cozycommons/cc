@@ -197,6 +197,11 @@ FIXTURES = {
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
     ),
+    'perf': Fixture(
+        args=lambda db: {'perf_inbox': {}, 'perf_issue': {'issue_id': 'PERF-1'}, 'perf_code': {'code': 'CZ-CJF7-A8W5'}, 'perf_slo': {}},
+        no_resource=dict.fromkeys(('perf_inbox', 'perf_issue', 'perf_code', 'perf_slo'),
+                                  'One shared inbox without names of players. The Apps edge lets in only members of the Perf app.'),
+    ),
     'sprout': Fixture(
         args=lambda db: {
             'sprout_overview': {},
@@ -267,7 +272,8 @@ FIXTURES = {
             'render_view': 'renders only the data supplied in the call',
         }),
     'arcade': Fixture(
-        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_begin_upload': {},
+        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_load_performance': {},
+                         'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
                          'arcade_activate': {'digest': 'd' * 64},
                          'arcade_prune': {},
@@ -280,6 +286,7 @@ FIXTURES = {
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
                      'arcade_performance': 'summarizes shared performance reports; only verified admins may read them',
+                     'arcade_load_performance': 'summarizes shared load-time telemetry; only verified admins may read it',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
                      'arcade_activate': 'versions are shared; only verified admins may switch them',
                      'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them',

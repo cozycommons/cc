@@ -18,7 +18,7 @@ OWN_SCREEN = {"halo-ce", "openbf", "mw2"}
 ASKS = re.compile(rb'<meta\s+name="cozy-load"\s+content="(\d{1,3})"')
 BODY = re.compile(rb"<body[^>]*>", re.IGNORECASE)
 TAG = re.compile(rb"<(?:script|link)\b[^>]*>", re.IGNORECASE)
-LINKED = re.compile(rb'(\s(?:src|href)=")([^":?#]+)(")')
+LINKED = re.compile(rb'\s(?:src|href)="([^":?#]+)"')
 IMPORTED = re.compile(r"""(?:\bfrom|\bimport)\s*["'](\.{1,2}/[^"']+)["']""")
 MAX_SCRIPT = 4_000_000
 
@@ -61,7 +61,7 @@ def _imports(path: Path) -> tuple[str, ...]:
 
 def first_files(bundle: Package, web_root: str, html: bytes) -> dict[str, int]:
     """Each file the page needs before it can start, with its size: its tags, then every module those import."""
-    waiting = [_join(PurePosixPath(), found.group(2).decode("utf-8", "replace"))
+    waiting = [_join(PurePosixPath(), found.group(1).decode("utf-8", "replace"))
                for tag in TAG.findall(html) if (found := LINKED.search(tag))]
     sizes: dict[str, int] = {}
     while waiting:
@@ -75,7 +75,14 @@ def first_files(bundle: Package, web_root: str, html: bytes) -> dict[str, int]:
     return sizes
 
 
-def screen(game_id: str, game: dict, digest: str, files: dict[str, int], root: str, later: int = 0) -> bytes:
+def _blobs(bundle: Package, web_root: str, files: dict[str, int]) -> dict[str, str]:
+    """Kids pages fetch some files from an address games share, named after their content."""
+    assets = bundle.manifest.get("assets", {})
+    return {sha: name for name in files if (sha := (assets.get(web_root + name) or {}).get("file"))}
+
+
+def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: dict[str, str], root: str,
+           later: int = 0, prefix: str = "") -> bytes:
     look = theme(game_id, game)
     title = escape(str(game.get("title") or "Game"))
     colours = ";".join(f"--load-{name}:{look[name]}" for name in ("from", "to", "accent", "ink", "ring", "on"))
@@ -91,31 +98,21 @@ def screen(game_id: str, game: dict, digest: str, files: dict[str, int], root: s
         f'<p class="cozy-load-step"><span>{escape(look["says"][0])}</span><b>0%</b></p>'
         '<p class="cozy-load-more" role="status"></p><button class="cozy-load-again" type="button" hidden>Try again</button>'
         "</div></template></div>"
-        f'<script src="cozy-load.js" data-game="{escape(game_id)}" data-root="{escape(root)}" data-later="{later}" '
+        f'<script src="{escape(prefix)}cozy-load.js" data-game="{escape(game_id)}" data-root="{escape(root)}" data-later="{later}" '
+        f'data-blobs="{escape(json.dumps(blobs, separators=(",", ":")))}" '
         f'data-files="{escape(json.dumps(files, separators=(",", ":")))}" data-says="{escape(json.dumps(look["says"]))}"></script>'
     ).encode("utf-8")
 
 
-def with_screen(bundle: Package, game_id: str, game: dict, html: bytes) -> bytes:
-    """The game's page with its loading screen first, so it shows before anything of the game has arrived."""
-    if not BODY.search(html) or (game_id in OWN_SCREEN and not ASKS.search(html)):
+def with_screen(bundle: Package, game_id: str, game: dict, html: bytes, files: dict[str, int], prefix: str = "") -> bytes:
+    """The game's page with its loading screen first, so it shows before anything of the game has arrived.
+
+    `files` is what `first_files` found. `prefix` is where the screen's own script is when the page has another base."""
+    body = BODY.search(html)
+    asks = ASKS.search(html)
+    if not body or (game_id in OWN_SCREEN and not asks):
         return html
     web_root = game["web_root"]
-    files = first_files(bundle, web_root, html)
-    root = f"/arcade/v/{bundle.digest}/assets/{web_root}"
-    asks = ASKS.search(html)
-    cover = screen(game_id, game, bundle.digest, files, root, int(asks.group(1)) if asks else 0)
-    if str(game.get("group") or "").strip().lower() == "kids":
-        # A kids game keeps no secrets in its files, so they come from the version's own address and stay on the device.
-        html = _from_version(html, files, root)
-    body = BODY.search(html)
+    cover = screen(game_id, game, bundle.digest, files, _blobs(bundle, web_root, files),
+                   f"/arcade/v/{bundle.digest}/assets/{web_root}", int(asks.group(1)) if asks else 0, prefix)
     return html[:body.end()] + cover + html[body.end():]
-
-
-def _from_version(html: bytes, files: dict[str, int], root: str) -> bytes:
-    def move(tag: re.Match) -> bytes:
-        def link(found: re.Match) -> bytes:
-            name = _join(PurePosixPath(), found.group(2).decode("utf-8", "replace"))
-            return found.group(1) + (root + name).encode() + found.group(3) if name in files else found.group(0)
-        return LINKED.sub(link, tag.group(0), count=1)
-    return TAG.sub(move, html)

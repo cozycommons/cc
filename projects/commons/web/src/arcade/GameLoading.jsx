@@ -50,7 +50,7 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
   return [loading, loaded];
 }
 
-export default function GameLoading({game, loading = WAITING, art = null, onRetry}) {
+export default function GameLoading({game, loading = WAITING, art = null, onRetry, children}) {
   const look = {...PLAIN, ...game?.loading};
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
@@ -80,6 +80,7 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
       <p className="cozy-load-step"><span>{step}</span><b>{whole}%</b></p>
       <p className="cozy-load-more" role="status">{more || ''}</p>
       {onRetry && (loading.again || stuck) && <button className="cozy-load-again" type="button" onClick={onRetry}>Try again</button>}
+      {children}
     </div>
   );
 }

@@ -88,7 +88,8 @@ automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
-For a manual redeploy, choose `all`, `edge`, or an app slug in **Actions →
+It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md), which has its own setup steps.
+For a manual redeploy, choose `all`, `edge`, `perf-ingest`, or an app slug in **Actions →
 Deploy Cloudflare Workers**. Release the Apps manager from the same revision
 so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 
@@ -148,7 +149,8 @@ VITE_SUPABASE_ANON_KEY=your-publishable-key
 The frontend enforces a build-generated Content Security Policy. See
 [the origin inventory and credential-page policy](frontend-csp.md) before adding
 a browser origin. `VITE_CSP_CROWDSET_UPLOAD_ORIGIN` is an optional exact upload
-origin for deployments serving Crowdset through nginx.
+origin for deployments serving Crowdset through nginx. `VITE_PERF_INGEST_URL` is the optional
+address for [perf events](../infra/apps/perf-ingest/README.md#setup-in-this-order).
 
 The publishable/anon key is intentionally browser-visible. Supabase row-level
 security remains the authorization boundary. Do not substitute a secret or
@@ -168,7 +170,7 @@ smoke test succeed. When enabled, use Coolify watch paths for each service and i
   - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
   - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
   - `packages/design-system/cozy-wabi/**`
-- Frontend: `projects/commons/web/**`, `packages/design-system/**`
+- Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/cozy-perf/**`
 
 ## GitHub Actions
 
@@ -201,7 +203,10 @@ receipt. A separate `trips` job requires real Supabase Auth/API integration test
 and the frontend container checks `/trips` and its deep links. Trips migrations
 live under `projects/commons/backend/trips/migrations/`; its schema marker and readiness function
 must advance together when the schema contract changes. `/ready` checks both
-the existing Dice/Commons attestation and the Trips attestation.
+the existing Dice/Commons attestation and the Trips attestation. After it has
+checked every schema it checks one per probe, in turn, for
+`READINESS_SCHEMA_CACHE_SECONDS` (default 300; 0 turns this off). Any failure
+makes the next probe check them all.
 
 CI does not itself trigger Coolify. Verify the actual auto-deploy trigger
 and required-check gating in Coolify before enabling it; a push webhook alone

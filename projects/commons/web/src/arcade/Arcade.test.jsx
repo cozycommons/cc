@@ -182,6 +182,11 @@ it('keeps the finished game available for retry when a restart fails',async()=>{
  fireEvent.click(replay);
  expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
  expect(replay).toBeEnabled();
+ expect(screen.getByRole('alert')).toHaveTextContent(/Connection lost CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC/);
+ const reports=fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
+ expect(reports).toHaveLength(1);
+ expect(reports[0]).toMatchObject({game:'sprint',surface:'arcade',outcome:'session_error',error:'Connection lost'});
+ expect(screen.getByRole('alert')).toHaveTextContent(reports[0].photo_code);
  expect(screen.getByRole('region',{name:'Run finished'})).toBeInTheDocument();
 });
 it('opens by itself when the API was restarting as the page loaded',async()=>{
@@ -194,6 +199,22 @@ it('opens by itself when the API was restarting as the page loaded',async()=>{
  renderArcade();
  expect(await screen.findByRole('button',{name:'Play'},{timeout:4000})).toBeEnabled();
  expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+});
+it('reports a launch once, on the trace its requests carried',async()=>{
+ const reports=()=>fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=type=>act(()=>{window.dispatchEvent(new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data:{type}}));});
+ say('arcade-input-ready'); say('arcade-input-ready');
+ expect(reports()).toHaveLength(1);
+ expect(reports()[0]).toMatchObject({game:'sprint',surface:'arcade',outcome:'ready'});
+ const session=fetch.mock.calls.find(([url])=>url.endsWith('/arcade/sessions'));
+ expect(session[1].headers['X-Request-ID']).toBe(reports()[0].request_id);
+ expect(reports()[0].request_id).toMatch(new RegExp(`^cz-${reports()[0].trace}-`));
+ say('arcade-error');
+ expect(screen.getByRole('alert')).toHaveTextContent(/Start a new game to retry\. CZ-/);
+ expect(reports()).toHaveLength(1);
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();

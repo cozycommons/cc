@@ -451,7 +451,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app-edge == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,7 +460,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: infra/apps/edge/package-lock.json
+          cache-dependency-path: |
+            infra/apps/edge/package-lock.json
+            infra/apps/perf-ingest/package-lock.json
+            projects/perf/package-lock.json
       - name: Verify app edge Worker
         working-directory: infra/apps/edge
         run: |
@@ -468,6 +471,17 @@ jobs:
           npm run typecheck
           npm test
           npx wrangler deploy --dry-run
+      - name: Verify perf ingest Worker against the real perf app
+        run: |
+          (cd projects/perf && npm ci --ignore-scripts)
+          cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+          npx wrangler deploy --dry-run
+      - name: Test the perf library and the cozy CLI
+        run: |
+          (cd packages/cozy-perf && npm test)
+          (cd packages/cozy-cli && npm test)
 
   trips:
     needs: changes
@@ -841,7 +855,7 @@ jobs:
           command -v psql'
 
   arcade-pages:
-    name: arcade-pages (${{ matrix.visitor }})
+    name: arcade-pages (${{ matrix.label }})
     needs: changes
     if: needs.changes.outputs.arcade-pages == 'true'
     runs-on: ubuntu-latest
@@ -849,7 +863,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        visitor: [desktop-signed-out, desktop-signed-in, phone-signed-out, phone-signed-in]
+        include:
+          - label: desktop-signed-out
+            visitor: desktop-signed-out
+          - label: desktop-signed-in 1/3
+            visitor: desktop-signed-in
+            shard: 1/3
+          - label: desktop-signed-in 2/3
+            visitor: desktop-signed-in
+            shard: 2/3
+          - label: desktop-signed-in 3/3
+            visitor: desktop-signed-in
+            shard: 3/3
+          - label: phone-signed-out
+            visitor: phone-signed-out
+          - label: phone-signed-in 1/2
+            visitor: phone-signed-in
+            shard: 1/2
+          - label: phone-signed-in 2/2
+            visitor: phone-signed-in
+            shard: 2/2
     defaults:
       run:
         working-directory: projects/commons/web
@@ -869,9 +902,15 @@ jobs:
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
       - name: Click through every arcade page
-        run: npm run test:arcade-pages -- --visitor "$VISITOR"
+        run: |
+          if [ -n "$SHARD" ]; then
+            npm run test:arcade-pages -- --visitor "$VISITOR" --shard "$SHARD"
+          else
+            npm run test:arcade-pages -- --visitor "$VISITOR"
+          fi
         env:
           VISITOR: ${{ matrix.visitor }}
+          SHARD: ${{ matrix.shard || '' }}
 
   frontend:
     needs: [changes, frontend-tests, arcade-pages]

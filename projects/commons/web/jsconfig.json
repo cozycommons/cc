@@ -7,6 +7,9 @@
             ],
             "@cozy/design-system/*": [
                 "../../../packages/design-system/*"
+            ],
+            "@cozy/perf/*": [
+                "../../../packages/cozy-perf/src/*"
             ]
         }
     }

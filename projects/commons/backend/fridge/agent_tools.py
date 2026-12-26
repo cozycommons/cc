@@ -262,6 +262,7 @@ def usage_metrics(client, user, days: int = 30) -> dict:
         cache_usage=fridge.cache_usage(uid) or {},
         cap_bytes=config.max_bytes,
         days=window_days,
+        thaw_phases=metrics.thaw_clock.summary(uid),
     )
 
 

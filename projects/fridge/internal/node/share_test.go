@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +175,54 @@ func TestServeStopsClaimingWhileDriveRejectsItsLogin(t *testing.T) {
 	<-done
 	if cp.tasks[1]["claimed"] != nil {
 		t.Fatalf("claimed a thaw with a rejected login: %s", log.String())
+	}
+}
+
+type failedClaims struct{ asked chan<- string }
+
+func (f failedClaims) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !strings.HasSuffix(r.URL.Path, "/tasks/claim") {
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	select {
+	case f.asked <- r.URL.RawQuery:
+	default:
+	}
+	return nil, errors.New("no network")
+}
+
+func TestServeHoldsAClaimLongerThanItWaitsAfterAFailure(t *testing.T) {
+	cp := newFakeCP(t)
+	a := home(t)
+	if _, err := Enroll(context.Background(), testEnv(a, cp)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	claims := make(chan string, 8)
+	e := testEnv(a, cp)
+	e.Client = func(server, token string) *Client {
+		return &Client{Server: server, Token: token, HTTP: &http.Client{Transport: failedClaims{claims}}}
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- Serve(ctx, e, ServeOptions{Members: fakeMembers{}, Idle: time.Millisecond, Beat: time.Hour})
+	}()
+	for range 2 {
+		select {
+		case got := <-claims:
+			if got != "wait_seconds=20" {
+				t.Errorf("claim asked %q", got)
+			}
+		case <-ctx.Done():
+			t.Fatal("a failed claim was not retried after Idle")
+		}
+	}
+	cancel()
+	<-done
+	o := ServeOptions{}
+	o.defaults()
+	if o.Hold != 20*time.Second || o.Idle != 5*time.Second || o.Hold >= (&Client{}).httpClient().Timeout {
+		t.Fatalf("hold %v idle %v", o.Hold, o.Idle)
 	}
 }

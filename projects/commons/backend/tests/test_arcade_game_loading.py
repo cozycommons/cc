@@ -1,5 +1,7 @@
 import json
 import re
+from hashlib import sha256
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -28,7 +30,8 @@ def bundle(tmp_path: Path):
     def file(key: str):
         path = tmp_path / key.removeprefix(ROOT)
         return (path, "text/plain") if key.startswith(ROOT) and path.is_file() else None
-    return SimpleNamespace(digest="d" * 64, file=file)
+    assets = {ROOT + name: {"file": sha256(data).hexdigest()} for name, data in FILES.items()}
+    return SimpleNamespace(digest="d" * 64, file=file, manifest={"assets": assets})
 
 
 def game(**more) -> dict:
@@ -41,7 +44,7 @@ def test_progress_counts_every_file_the_page_starts_with(bundle):
 
 
 def test_the_screen_comes_before_anything_of_the_game(bundle):
-    page = with_screen(bundle, "bath-time", game(), PAGE).decode()
+    page = with_screen(bundle, "bath-time", game(), PAGE, {}).decode()
     body = page.split('<body class="kids">')[1]
     assert body.startswith('<div id="cozy-load"')
     assert body.index('src="cozy-load.js"') < body.index("<canvas>")
@@ -50,22 +53,20 @@ def test_the_screen_comes_before_anything_of_the_game(bundle):
     assert game_loading.THEMES["bath-time"]["accent"] in body
 
 
-def test_a_kids_game_loads_from_its_version_so_the_device_keeps_it(bundle):
-    page = with_screen(bundle, "bath-time", game(), PAGE).decode()
-    root = f"/arcade/v/{'d' * 64}/assets/{ROOT}"
-    for name in ("style.css", "vendor/three.js", "words.js", "game.js"):
-        assert f'="{root}{name}"' in page
-    assert 'href="data:,"' in page
-    other = with_screen(bundle, "handheld", game(group="Handheld Games"), PAGE).decode()
-    assert 'src="./game.js"' in other
+def test_the_screen_counts_files_that_come_from_an_address_games_share(bundle):
+    page = with_screen(bundle, "bath-time", game(), PAGE, first_files(bundle, ROOT, PAGE), "/arcade/w/wl.a.b/").decode()
+    assert '<script src="/arcade/w/wl.a.b/cozy-load.js"' in page
+    blobs = json.loads(unescape(re.search(r'data-blobs="([^"]+)"', page).group(1)))
+    assert blobs[sha256(FILES["vendor/three.js"]).hexdigest()] == "vendor/three.js"
+    assert set(blobs.values()) == set(first_files(bundle, ROOT, PAGE))
 
 
 @pytest.mark.parametrize("game_id", sorted(game_loading.OWN_SCREEN))
 def test_a_game_with_its_own_screen_keeps_it_until_it_asks(bundle, game_id):
     plain = game(group="Xbox Games")
-    assert with_screen(bundle, game_id, plain, PAGE) == PAGE
+    assert with_screen(bundle, game_id, plain, PAGE, {}) == PAGE
     asking = PAGE.replace(b"<head>", b'<head><meta name="cozy-load" content="1">')
-    assert b'id="cozy-load"' in with_screen(bundle, game_id, plain, asking)
+    assert b'id="cozy-load"' in with_screen(bundle, game_id, plain, asking, {})
 
 
 def test_every_theme_is_complete_and_any_new_game_still_gets_one():
