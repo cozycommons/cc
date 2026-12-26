@@ -31,7 +31,7 @@ export default function Projects({ project, onSelect, peopleLink, onAccessLost }
         {projects.map(([name, path, description]) => <Card className="admin-panel" key={path}>
           <h4>{name}</h4>
           <p>{description}</p>
-          <a className="admin-action-link" href={path} aria-label={`Open ${name}`}>Open project ↗</a>
+          <a className="admin-action-link" href={path} aria-label={`Open ${name}`}>Open ↗</a>
         </Card>)}
       </div>
     </section>

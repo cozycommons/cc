@@ -29,6 +29,12 @@ export default function Admin() {
   const [revision, setRevision] = useState(0);
   const recheck = useCallback(() => setRevision((value) => value + 1), []);
 
+  const nav = useRef(null);
+  useEffect(() => {
+    const tab = nav.current?.querySelector('[aria-current]');
+    if (tab) nav.current.scrollLeft = tab.offsetLeft - (nav.current.clientWidth - tab.offsetWidth) / 2;
+  }, [access, section]);
+
   const sessionCheck = useRef(null);
   const accessLost = useCallback((status) => {
     sessionCheck.current?.abort();
@@ -98,7 +104,7 @@ export default function Admin() {
     <main className="admin-main">
       <h1 className="sr-only">Admin</h1>
       {access === 'allowed' ? <>
-        <nav className="admin-nav" aria-label="Admin sections">
+        <nav ref={nav} className="admin-nav" aria-label="Admin sections">
           {Object.entries(sections).map(([key, label]) => <Link key={key} to={sectionLink(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
           <a href="https://apps.cozycommons.dev">Your apps<ExternalLink size={14} aria-hidden="true" /></a>
         </nav>
