@@ -335,10 +335,10 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     assert "bo1zm" in body and "bo1mp" in body
     assert b"XEX2" not in shell.content and b"IWffu100" not in shell.content
 
-    # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
+    # 4. Allowlisted helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
     for asset in (
         "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
-        "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+        "progress.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
     ):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200
@@ -350,6 +350,7 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
         assert (res.status_code, res.headers["content-type"], res.content[:4]) == (200, "font/woff2", b"wOF2")
     assert client.get("/arcade/bo1/web/bo1zm.wasm").status_code == 404
     assert client.get("/arcade/bo1/web/secret.txt").status_code == 404
+    assert client.get("/arcade/bo1/web/xiso_browser.mjs").status_code == 404
 
     # 5. Owner's private bin/web/bo1zm.{js,wasm} streams from Fridge with proper JS / WASM Content-Types
     hdr = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}

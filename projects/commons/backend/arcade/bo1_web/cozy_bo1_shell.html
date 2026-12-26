@@ -62,22 +62,11 @@
   button:hover:not(:disabled), a.btn:hover { background: #262b40; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); }
-  button.small { padding: 2px 7px; font-size: 11px; }
-  button.danger { background: rgba(242, 85, 90, 0.18); border-color: var(--bad); color: var(--bad); }
   .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #2a2e38; color: var(--dim); white-space: nowrap; }
   .pill[data-state="loading"], .pill[data-state="warn"] { background: rgba(242, 184, 75, 0.18); color: var(--warn); }
   .pill[data-state="running"], .pill[data-state="ok"] { background: rgba(60, 207, 122, 0.18); color: var(--ok); }
   .pill[data-state="error"] { background: rgba(242, 85, 90, 0.18); color: var(--bad); }
   .hint { margin: 0; color: var(--dim); font-size: 12px; }
-  #drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 14px; text-align: center; color: var(--dim); }
-  #drop.over { border-color: var(--accent); color: var(--text); background: rgba(47, 95, 208, 0.12); }
-  #progress-wrap[hidden] { display: none; }
-  progress { width: 100%; height: 8px; }
-  #files { max-height: 170px; overflow: auto; margin: 0; padding: 0; list-style: none; font: 11px/1.5 ui-monospace, monospace; }
-  #files li { display: flex; gap: 6px; align-items: center; }
-  #files li span.name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #files li span.meta { color: var(--ok); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #files li span.size { color: var(--dim); white-space: nowrap; }
   details summary { cursor: pointer; color: var(--dim); font-size: 12px; }
   #log { margin: 6px 0 0; max-height: 180px; overflow: auto; font: 11px/1.35 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; word-break: break-all; }
 </style>
@@ -131,7 +120,7 @@
           <option value="mp">Multiplayer (bo1mp.wasm)</option>
         </select>
       </label>
-      <label>Game URL (Cozy Fridge) <input name="web_game_url" type="url" placeholder="/arcade/bo1/fridge/game/ (or drop ISO below)"></label>
+      <label>Game URL (Cozy Fridge) <input name="web_game_url" type="url" placeholder="/arcade/bo1/fridge/game/"></label>
       <label>Update URL (TU11) <input name="web_update_url" type="url" placeholder="/arcade/bo1/fridge/update/ (optional)"></label>
       <label>Cozy Relay URL <input name="net_cozy_relay_url" type="url" placeholder="wss://host/arcade/bo1/relay/room (optional)"></label>
       <div class="row">
@@ -144,7 +133,7 @@
         <span id="fridge-pill" class="pill" data-state="idle">Fridge token: none</span>
         <span id="bin-pill" class="pill" data-state="idle">Binary: bo1zm</span>
       </div>
-      <p class="hint" id="game-source">Game files: checking Cozy Fridge &amp; browser storage…</p>
+      <p class="hint" id="game-source"></p>
     </section>
 
     <section aria-labelledby="h-perf">
@@ -181,39 +170,6 @@
       <div class="row"><input id="room-input" placeholder="room code" style="flex:1"><button type="button" id="room-copy">Copy invite</button></div>
     </section>
 
-    <section aria-labelledby="h-files">
-      <h2 id="h-files">OPFS Fallback (Browser Storage)</h2>
-      <div class="row" id="stage-badges">
-        <span id="badge-xex" class="pill" data-state="idle">default.xex: missing</span>
-        <span id="badge-xexp" class="pill" data-state="idle">TU11: none</span>
-        <span id="badge-mp" class="pill" data-state="idle">default_mp.xex: missing</span>
-        <span id="badge-dlc" class="pill" data-state="idle">DLC: 0</span>
-      </div>
-      <label>Import mode
-        <select id="target">
-          <option value="auto" selected>Auto-detect (.iso / TU11 / DLC / files)</option>
-          <option value="game">Game files (bo1-game/)</option>
-          <option value="dlc">DLC packages (bo1-content/dlc/)</option>
-        </select>
-      </label>
-      <div id="drop">Drop Xbox 360 .iso, TU11 update, DLC packages, or game folder here<br><span class="row" style="justify-content:center;margin-top:6px"><button type="button" id="pick-files">Choose files</button><button type="button" id="pick-folder">Choose folder</button></span></div>
-      <input type="file" id="file-input" multiple hidden>
-      <input type="file" id="folder-input" webkitdirectory multiple hidden>
-      <div id="progress-wrap" class="row" hidden>
-        <progress id="progress" max="1" value="0" style="flex:1" hidden></progress>
-        <span id="import-rate" class="pill">0.0 MB/s</span>
-        <button type="button" id="import-cancel" class="small danger">Cancel</button>
-      </div>
-      <p class="hint" id="import-status"></p>
-      <p class="hint" id="usage">Storage: –</p>
-      <ul id="files"></ul>
-      <div class="row">
-        <button type="button" id="save-export">Export saves</button>
-        <button type="button" id="save-import">Import saves</button>
-        <input type="file" id="save-input" accept=".bo1save" hidden>
-      </div>
-    </section>
-
     <details><summary>Log</summary><pre id="log"></pre></details>
   </form>
 </aside>
@@ -222,12 +178,7 @@
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
     var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true, skip_intro: true, rules: true, controls: true };
     var storageKey = 'cozy-bo1-shell';
-    var gameDir = 'bo1-game';
-    var contentDir = 'bo1-content';
-    var dlcDir = 'dlc';
-    var saveDirs = ['bo1', 'bo1-content'];
     var shaderCacheDir = 'bo1-shader-cache';
-    var chunkBytes = 4 * 1024 * 1024;
     var $ = function(id) { return document.getElementById(id); };
     var canvas = $('canvas');
     var banner = $('banner');
@@ -332,25 +283,7 @@
 
     var blockers = [];
     var started = false;
-    var busy = false;
-    var importController = null;
     var logLines = [];
-    var opfsGame = { xex: false, zmXex: false, mpXex: false, xexp: false, zmXexp: false, mpXexp: false, files: 0, bytes: 0 };
-    var opfsDlc = 0;
-    var extractorsPromise = null;
-
-    function loadExtractors() {
-      if (!extractorsPromise) {
-        extractorsPromise = Promise.all([
-          import('./xiso_browser.mjs'),
-          import('./stfs_browser.mjs'),
-        ]).then(function(mods) {
-          return { xiso: mods[0], stfs: mods[1] };
-        });
-      }
-      return extractorsPromise;
-    }
-
     function setStatus(text, state) {
       status.textContent = text;
       status.dataset.state = state;
@@ -410,7 +343,7 @@
     function showBanner() {
       banner.textContent = blockers.join(' ');
       banner.hidden = blockers.length === 0;
-      startButton.disabled = started || busy || blockers.length > 0;
+      startButton.disabled = started || blockers.length > 0;
     }
     function block(message) {
       blockers.push(message);
@@ -421,10 +354,6 @@
       hud.classList.toggle('collapsed', !open);
       toggle.textContent = open ? 'Hide' : 'Show';
       toggle.setAttribute('aria-expanded', String(open));
-      if (open && !storageRefreshed) {
-        storageRefreshed = true;
-        refreshStorage().catch(function() {});
-      }
       if (open && document.pointerLockElement) document.exitPointerLock();
       if (!open && started) canvas.focus();
     }
@@ -433,14 +362,6 @@
       var i = 0;
       while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; ++i; }
       return (i ? bytes.toFixed(1) : String(bytes)) + ' ' + units[i];
-    }
-    function formatRate(mbPerSec) {
-      if (!Number.isFinite(mbPerSec) || mbPerSec < 0) return '0.0 MB/s';
-      return mbPerSec.toFixed(1) + ' MB/s';
-    }
-    function formatTitleTag(header) {
-      if (!header || !header.titleId || !header.titleIdHex) return '';
-      return header.isBlackOps ? header.titleIdHex + ' Black Ops' : header.titleIdHex;
     }
     function relayForRoom(room) {
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/arcade/bo1/relay/' + encodeURIComponent(room);
@@ -494,6 +415,7 @@
     $('room').textContent = room || (form.elements.net_cozy_relay_url.value ? form.elements.net_cozy_relay_url.value.replace(/^.*\/relay\//, '').split('?')[0] : '–');
     $('room-input').value = room;
     updateBinaryPills();
+    $('game-source').textContent = haveGame() ? 'Game files: Cozy Fridge (' + form.elements.web_game_url.value + ')' : '';
 
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
     canvas.width = Math.round(1280 * dpr);
@@ -658,443 +580,6 @@
     });
 
     function opfsRoot() { return navigator.storage && navigator.storage.getDirectory ? navigator.storage.getDirectory() : Promise.reject(new Error('OPFS unavailable')); }
-    async function directory(path, create) {
-      var dir = await opfsRoot();
-      for (var part of path.split('/').filter(Boolean)) dir = await dir.getDirectoryHandle(part, { create: !!create });
-      return dir;
-    }
-    async function walk(dir, prefix, out) {
-      for await (var entry of dir.entries()) {
-        var name = entry[0], handle = entry[1];
-        if (handle.kind === 'directory') await walk(handle, prefix + name + '/', out);
-        else out.push({ path: prefix + name, handle: handle, size: (await handle.getFile()).size });
-      }
-      return out;
-    }
-    async function listDir(path) {
-      try { return await walk(await directory(path, false), '', []); } catch (e) { return []; }
-    }
-
-    function updateStageBadges() {
-      var xexBadge = $('badge-xex');
-      var xexpBadge = $('badge-xexp');
-      var mpBadge = $('badge-mp');
-      var dlcBadge = $('badge-dlc');
-      xexBadge.textContent = opfsGame.zmXex ? 'default.xex: ready' : 'default.xex: missing';
-      xexBadge.dataset.state = opfsGame.zmXex ? 'ok' : 'idle';
-      var xexpList = [];
-      if (opfsGame.zmXexp) xexpList.push('default.xexp');
-      if (opfsGame.mpXexp) xexpList.push('default_mp.xexp');
-      xexpBadge.textContent = xexpList.length ? 'TU11: ' + xexpList.join(' + ') : 'TU11: none';
-      xexpBadge.dataset.state = xexpList.length ? 'ok' : 'idle';
-      mpBadge.textContent = opfsGame.mpXex ? 'default_mp.xex: ready' : 'default_mp.xex: missing';
-      mpBadge.dataset.state = opfsGame.mpXex ? 'ok' : 'idle';
-      dlcBadge.textContent = 'DLC: ' + opfsDlc;
-      dlcBadge.dataset.state = opfsDlc ? 'ok' : 'idle';
-    }
-
-    async function inspectDlcLabel(fileHandle) {
-      try {
-        var mods = await loadExtractors();
-        var blob = await fileHandle.getFile();
-        if (!(await mods.stfs.isStfsBlob(blob))) return '';
-        var header = await mods.stfs.parseStfsHeader(blob);
-        var parts = [];
-        if (header.displayName) parts.push(header.displayName);
-        else if (header.titleName) parts.push(header.titleName);
-        if (header.titleId) parts.push(formatTitleTag(header));
-        return parts.join(' · ');
-      } catch (e) {
-        return '';
-      }
-    }
-
-    var storageRefreshed = false;
-    async function checkOpfsDlcQuick() {
-      try {
-        var dir = await directory(contentDir + '/' + dlcDir, false);
-        for await (var entry of dir.entries()) {
-          if (entry) { opfsDlc = 1; break; }
-        }
-      } catch (e) {
-        opfsDlc = 0;
-      }
-      var url = form.elements.web_game_url.value.trim();
-      if (url) $('game-source').textContent = 'Game files: Cozy Fridge chunked streaming (' + url + ')';
-      return opfsGame;
-    }
-
-    async function refreshStorage() {
-      storageRefreshed = true;
-      var game = await listDir(gameDir);
-      var dlc = await listDir(contentDir + '/' + dlcDir);
-      var zmXex = game.some(function(f) { return /^default\.xex$/i.test(f.path); });
-      var mpXex = game.some(function(f) { return /^default_mp\.xex$/i.test(f.path); });
-      var zmXexp = game.some(function(f) { return /^default\.xexp$/i.test(f.path); });
-      var mpXexp = game.some(function(f) { return /^default_mp\.xexp$/i.test(f.path); });
-      opfsGame = {
-        xex: zmXex || mpXex,
-        zmXex: zmXex,
-        mpXex: mpXex,
-        xexp: zmXexp || mpXexp,
-        zmXexp: zmXexp,
-        mpXexp: mpXexp,
-        files: game.length,
-        bytes: game.reduce(function(n, f) { return n + f.size; }, 0),
-      };
-      opfsDlc = dlc.length;
-      updateStageBadges();
-
-      var dlcLabels = await Promise.all(dlc.map(function(f) { return inspectDlcLabel(f.handle); }));
-      var list = $('files');
-      list.replaceChildren();
-      [[gameDir, game, null], [contentDir + '/' + dlcDir, dlc, dlcLabels]].forEach(function(group) {
-        group[1].forEach(function(file, idx) {
-          var li = document.createElement('li');
-          var name = document.createElement('span');
-          name.className = 'name';
-          name.textContent = group[0] + '/' + file.path;
-          var metaText = group[2] ? group[2][idx] : '';
-          var size = document.createElement('span');
-          size.className = 'size';
-          size.textContent = formatBytes(file.size);
-          var remove = document.createElement('button');
-          remove.type = 'button';
-          remove.className = 'small';
-          remove.textContent = 'Delete';
-          remove.disabled = started;
-          remove.addEventListener('click', async function() {
-            var parts = (group[0] + '/' + file.path).split('/');
-            var leaf = parts.pop();
-            try { await (await directory(parts.join('/'), false)).removeEntry(leaf); } catch (e) { appendLog('delete failed: ' + e); }
-            refreshStorage();
-          });
-          if (metaText) {
-            var meta = document.createElement('span');
-            meta.className = 'meta';
-            meta.textContent = metaText;
-            meta.title = metaText;
-            li.append(name, meta, size, remove);
-          } else {
-            li.append(name, size, remove);
-          }
-          list.appendChild(li);
-        });
-      });
-      if (navigator.storage && navigator.storage.estimate) {
-        var estimate = await navigator.storage.estimate();
-        $('usage').textContent = 'Storage: ' + formatBytes(estimate.usage || 0) + ' used of ' + formatBytes(estimate.quota || 0);
-      }
-      var url = form.elements.web_game_url.value.trim();
-      $('game-source').textContent = url ? 'Game files: Cozy Fridge chunked streaming (' + url + ')'
-          : opfsGame.xex ? 'Game files: ' + opfsGame.files + ' files (' + formatBytes(opfsGame.bytes) + ') in browser OPFS' + (opfsGame.xexp ? ' (TU11 ready)' : '') + (opfsDlc ? ', ' + opfsDlc + ' DLC package(s)' : '')
-          : 'Game files: launch from Cozy BO1 Lobby (Fridge) or drop an Xbox 360 .iso / game folder below.';
-      return opfsGame;
-    }
-
-    async function collectDropped(dataTransfer) {
-      var out = [];
-      async function readEntry(entry, path) {
-        if (entry.isFile) {
-          out.push({ file: await new Promise(function(resolve, reject) { entry.file(resolve, reject); }), path: path + entry.name });
-          return;
-        }
-        var reader = entry.createReader();
-        for (;;) {
-          var batch = await new Promise(function(resolve, reject) { reader.readEntries(resolve, reject); });
-          if (!batch.length) break;
-          for (var child of batch) await readEntry(child, path + entry.name + '/');
-        }
-      }
-      var items = dataTransfer && dataTransfer.items ? dataTransfer.items : [];
-      var entries = Array.prototype.map.call(items, function(item) { return item.webkitGetAsEntry && item.webkitGetAsEntry(); }).filter(Boolean);
-      if (entries.length) {
-        for (var entry of entries) await readEntry(entry, '');
-        return out;
-      }
-      var fileList = dataTransfer && dataTransfer.files ? dataTransfer.files : [];
-      return Array.prototype.map.call(fileList, function(file) { return { file: file, path: file.webkitRelativePath || file.name }; });
-    }
-    function stripTopFolder(files) {
-      var tops = new Set(files.map(function(f) { return f.path.split('/')[0]; }));
-      if (tops.size !== 1 || files.every(function(f) { return f.path.indexOf('/') < 0; })) return files;
-      return files.map(function(f) { return { file: f.file, path: f.path.slice(f.path.indexOf('/') + 1) }; });
-    }
-
-    $('import-cancel').addEventListener('click', function() {
-      if (importController) {
-        importController.abort();
-        $('import-cancel').disabled = true;
-        $('import-status').textContent = 'Cancelling import…';
-      }
-    });
-
-    function setProgressUi(visible, value, max, rateText) {
-      var wrap = $('progress-wrap');
-      var bar = $('progress');
-      wrap.hidden = !visible;
-      bar.hidden = !visible;
-      if (visible) {
-        bar.max = Math.max(max || 1, 1);
-        bar.value = Math.min(value || 0, bar.max);
-        $('import-rate').textContent = rateText || '0.0 MB/s';
-      }
-    }
-
-    async function importFiles(files) {
-      if (!files.length || busy) return;
-      if (started) { $('import-status').textContent = 'Import before pressing Start; the running game holds these files open.'; return; }
-      busy = true;
-      importController = new AbortController();
-      var signal = importController.signal;
-      $('import-cancel').disabled = false;
-      showBanner();
-      setProgressUi(true, 0, 1, '0.0 MB/s');
-
-      var target = $('target').value;
-      var startedAt = performance.now();
-      var writable = null;
-      var totalFilesWritten = 0;
-      var totalBytesWritten = 0;
-      var notes = [];
-      var destNote = '';
-      var finalStatus = '';
-
-      try {
-        if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
-        var mods = await loadExtractors();
-        var xiso = mods.xiso;
-        var stfs = mods.stfs;
-
-        var isoItems = [];
-        var stfsItems = [];
-        var looseItems = [];
-
-        for (var item of files) {
-          if (signal.aborted) {
-            var abortErr = new Error('Import cancelled');
-            abortErr.name = 'AbortError';
-            throw abortErr;
-          }
-          var leafName = item.path.split(/[\\/]/).pop() || item.file.name;
-          if (target !== 'dlc' && ((await xiso.isXisoBlob(item.file, { signal: signal })) || /\.iso$/i.test(leafName))) {
-            isoItems.push(item);
-          } else if (await stfs.isStfsBlob(item.file, { signal: signal })) {
-            stfsItems.push(item);
-          } else {
-            looseItems.push(item);
-          }
-        }
-
-        for (var isoItem of isoItems) {
-          var gameHandle = await directory(gameDir, true);
-          var isoResult = await xiso.extractXisoToOpfs(isoItem.file, gameHandle, {
-            signal: signal,
-            chunkBytes: chunkBytes,
-            onProgress: function(p) {
-              setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
-              $('import-status').textContent = 'Extracting XISO (' + p.filesDone + '/' + p.filesTotal + '): '
-                + (p.currentFile || 'scanning…') + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
-            },
-          });
-          totalFilesWritten += isoResult.filesExtracted;
-          totalBytesWritten += isoResult.bytesExtracted;
-          notes.push('XISO [' + isoResult.partition.label + ', ' + isoResult.filesExtracted + ' files]');
-          destNote = gameDir + '/';
-          appendLog('[xiso] extracted ' + isoResult.filesExtracted + ' files (' + formatBytes(isoResult.bytesExtracted) + ') from ' + isoItem.file.name);
-        }
-
-        for (var stfsItem of stfsItems) {
-          var info = await stfs.inspectStfsPackage(stfsItem.file, { signal: signal });
-          var isTuRoute = info.hasXexp || (target !== 'dlc' && info.isTitleUpdate && !info.isDlc);
-          var tag = formatTitleTag(info.header);
-          if (isTuRoute) {
-            var tuGameHandle = await directory(gameDir, true);
-            var onlyXexp = info.header.contentType !== stfs.STFS_CONTENT_TYPE.TITLE_UPDATE;
-            var tuResult = await stfs.extractStfsToOpfs(stfsItem.file, tuGameHandle, {
-              signal: signal,
-              chunkBytes: chunkBytes,
-              onlyXexp: onlyXexp,
-              flattenXexp: true,
-              onProgress: function(p) {
-                setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
-                $('import-status').textContent = 'Extracting STFS update (' + p.filesDone + '/' + p.filesTotal + '): '
-                  + (p.currentFile || 'reading…') + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
-              },
-            });
-            totalFilesWritten += tuResult.filesExtracted;
-            totalBytesWritten += tuResult.bytesExtracted;
-            var xexpNames = tuResult.files.filter(function(f) { return /\.xexp$/i.test(f); });
-            notes.push('TU (' + (xexpNames.length ? xexpNames.join(', ') : tuResult.filesExtracted + ' files') + (tag ? ', ' + tag : '') + ')');
-            destNote = gameDir + '/';
-          } else {
-            var dlcHandle = await directory(contentDir + '/' + dlcDir, true);
-            var dlcResult = await stfs.stageStfsDlcToOpfs(stfsItem.file, dlcHandle, {
-              signal: signal,
-              chunkBytes: chunkBytes,
-              filename: stfsItem.path.split(/[\\/]/).pop(),
-              onProgress: function(p) {
-                setProgressUi(true, p.bytesDone, p.bytesTotal, formatRate(p.mbPerSec));
-                $('import-status').textContent = 'Staging DLC ' + (info.header.displayName || p.currentFile)
-                  + ' (' + formatBytes(p.bytesDone) + ' / ' + formatBytes(p.bytesTotal) + ')';
-              },
-            });
-            totalFilesWritten += 1;
-            totalBytesWritten += dlcResult.bytesWritten;
-            notes.push('DLC "' + (dlcResult.header.displayName || dlcResult.filename) + '"');
-            destNote = contentDir + '/' + dlcDir + '/';
-          }
-        }
-
-        if (looseItems.length) {
-          var looseBase = target === 'dlc' ? contentDir + '/' + dlcDir : gameDir;
-          var plan = target === 'dlc'
-            ? looseItems.map(function(f) { return { file: f.file, path: f.path.split(/[\\/]/).pop() }; })
-            : stripTopFolder(looseItems);
-          var looseTotal = plan.reduce(function(n, f) { return n + f.file.size; }, 0);
-          var looseDone = 0;
-          var looseStart = performance.now();
-          for (var loose of plan) {
-            if (signal.aborted) {
-              var looseAbort = new Error('Import cancelled');
-              looseAbort.name = 'AbortError';
-              throw looseAbort;
-            }
-            var parts = xiso.sanitizeRelativePath(loose.path.replace(/\\/g, '/'), 'import path');
-            var leaf = parts.pop();
-            var dir = await directory(looseBase + (parts.length ? '/' + parts.join('/') : ''), true);
-            writable = await (await dir.getFileHandle(leaf, { create: true })).createWritable();
-            for (var offset = 0; offset < loose.file.size; offset += chunkBytes) {
-              if (signal.aborted) {
-                var chunkAbort = new Error('Import cancelled');
-                chunkAbort.name = 'AbortError';
-                throw chunkAbort;
-              }
-              var end = Math.min(offset + chunkBytes, loose.file.size);
-              await writable.write(loose.file.slice(offset, end));
-              looseDone += (end - offset);
-              var rate = (looseDone / (1024 * 1024)) / Math.max((performance.now() - looseStart) / 1000, 0.001);
-              setProgressUi(true, looseDone, looseTotal, formatRate(rate));
-              $('import-status').textContent = 'Writing ' + loose.path + ' (' + formatBytes(looseDone) + ' of ' + formatBytes(looseTotal) + ')';
-            }
-            await writable.close();
-            writable = null;
-          }
-          totalFilesWritten += plan.length;
-          totalBytesWritten += looseTotal;
-          destNote = looseBase + '/';
-        }
-
-        var seconds = (performance.now() - startedAt) / 1000;
-        var summary = 'Imported ' + totalFilesWritten + ' file(s), ' + formatBytes(totalBytesWritten) + ' in ' + seconds.toFixed(1) + ' s';
-        if (notes.length) summary += ' [' + notes.join(' + ') + ']';
-        else if (destNote) summary += ' into ' + destNote;
-        finalStatus = summary;
-      } catch (e) {
-        if (writable) await writable.abort().catch(function() {});
-        if (e && e.name === 'AbortError') finalStatus = 'Import cancelled.';
-        else finalStatus = 'Import stopped: ' + (e && e.message ? e.message : String(e));
-      } finally {
-        setProgressUi(false, 0, 1, '0.0 MB/s');
-        importController = null;
-        $('import-cancel').disabled = false;
-        busy = false;
-        showBanner();
-        try { await refreshStorage(); } catch (e) {}
-        if (finalStatus) $('import-status').textContent = finalStatus;
-      }
-    }
-
-    var drop = $('drop');
-    drop.addEventListener('dragover', function(event) { event.preventDefault(); drop.classList.add('over'); });
-    drop.addEventListener('dragleave', function() { drop.classList.remove('over'); });
-    drop.addEventListener('drop', function(event) {
-      event.preventDefault();
-      drop.classList.remove('over');
-      collectDropped(event.dataTransfer).then(importFiles);
-    });
-    $('pick-files').addEventListener('click', function() { $('file-input').click(); });
-    $('pick-folder').addEventListener('click', function() { $('folder-input').click(); });
-    function pickedFiles(input) {
-      return Array.prototype.map.call(input.files, function(file) { return { file: file, path: file.webkitRelativePath || file.name }; });
-    }
-    $('file-input').addEventListener('change', function(event) { importFiles(pickedFiles(event.target)); event.target.value = ''; });
-    $('folder-input').addEventListener('change', function(event) { importFiles(pickedFiles(event.target)); event.target.value = ''; });
-
-    var saveMagic = 'BO1SAVE1\n';
-    $('save-export').addEventListener('click', async function() {
-      var files = [];
-      for (var dir of saveDirs) {
-        (await listDir(dir)).forEach(function(f) {
-          if (dir === contentDir && f.path.split('/')[0] === dlcDir) return;
-          files.push({ path: dir + '/' + f.path, handle: f.handle, size: f.size });
-        });
-      }
-      var blobs = [];
-      var skipped = 0;
-      for (var f of files) {
-        try { blobs.push({ path: f.path, blob: await f.handle.getFile() }); } catch (e) { ++skipped; }
-      }
-      var header = JSON.stringify({ exported: new Date().toISOString(), files: blobs.map(function(b) { return { path: b.path, size: b.blob.size }; }) });
-      var parts = [saveMagic, header + '\n'].concat(blobs.map(function(b) { return b.blob; }));
-      var link = document.createElement('a');
-      link.href = URL.createObjectURL(new Blob(parts, { type: 'application/octet-stream' }));
-      link.download = 'cozy-bo1-' + new Date().toISOString().slice(0, 10) + '.bo1save';
-      link.click();
-      setTimeout(function() { URL.revokeObjectURL(link.href); }, 10000);
-      $('import-status').textContent = 'Exported ' + blobs.length + ' save file(s)' + (skipped ? ', ' + skipped + ' in use were skipped' : '') + '.';
-    });
-    $('save-import').addEventListener('click', function() { $('save-input').click(); });
-    $('save-input').addEventListener('change', async function(event) {
-      var file = event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-      if (started) { $('import-status').textContent = 'Import saves before pressing Start.'; return; }
-      if (busy) { $('import-status').textContent = 'Wait for the current import to finish.'; return; }
-      busy = true;
-      showBanner();
-      var writable = null;
-      try {
-        var magic = new TextEncoder().encode(saveMagic);
-        var head = new Uint8Array(await file.slice(0, Math.min(file.size, 4 * 1024 * 1024)).arrayBuffer());
-        if (head.length < magic.length || magic.some(function(b, i) { return head[i] !== b; })) throw new Error('not a .bo1save file');
-        var newline = head.indexOf(0x0A, magic.length);
-        if (newline < 0) throw new Error('header is missing or larger than 4 MB');
-        var header = JSON.parse(new TextDecoder().decode(head.subarray(magic.length, newline)));
-        if (!header || !Array.isArray(header.files)) throw new Error('header has no file list');
-        var offset = newline + 1;
-        var plan = header.files.map(function(entry) {
-          var path = entry && typeof entry.path === 'string' ? entry.path : '';
-          var parts = path.split('/');
-          if (parts.length < 2 || saveDirs.indexOf(parts[0]) < 0 ||
-              parts.some(function(p) { return !p || p === '.' || p === '..'; }) ||
-              (parts[0] === contentDir && parts[1] === dlcDir)) {
-            throw new Error('unexpected path ' + path);
-          }
-          if (!Number.isInteger(entry.size) || entry.size < 0 || offset + entry.size > file.size) {
-            throw new Error('bad size for ' + path);
-          }
-          var item = { parts: parts, start: offset, end: offset + entry.size };
-          offset += entry.size;
-          return item;
-        });
-        for (var item of plan) {
-          var leaf = item.parts.pop();
-          writable = await (await (await directory(item.parts.join('/'), true)).getFileHandle(leaf, { create: true })).createWritable();
-          await writable.write(file.slice(item.start, item.end));
-          await writable.close();
-          writable = null;
-        }
-        $('import-status').textContent = 'Imported ' + plan.length + ' save file(s) from ' + header.exported + '.';
-      } catch (e) {
-        if (writable) await writable.abort().catch(function() {});
-        $('import-status').textContent = 'Save import failed: ' + e.message;
-      } finally {
-        busy = false;
-        showBanner();
-        refreshStorage();
-      }
-    });
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
     var shaderPackVersion = 'v8';
@@ -1192,8 +677,6 @@
       } else {
         delete globalThis.rexWebIoAuth;
       }
-      if (!form.elements.web_game_url.value.trim() && opfsGame.xex && !params.get('web_game_opfs')) args.push('--web_game_opfs=' + gameDir);
-      if (opfsDlc && !params.has('web_dlc_opfs')) args.push('--web_dlc_opfs=' + contentDir + '/' + dlcDir);
       if ($('uncap-fps') && $('uncap-fps').checked) {
         if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
         if (!params.has('vsync')) args.push('--vsync=false');
@@ -1205,7 +688,7 @@
     }
 
     function haveGame() {
-      return !!(form.elements.web_game_url.value.trim() || opfsGame.xex || params.get('web_game_opfs'));
+      return !!form.elements.web_game_url.value.trim();
     }
 
     async function fetchFridgeAsset(url, label, deadlineMs) {
@@ -1253,6 +736,7 @@
       console.log(line);
       if (stage === 'in-game') stopSoloFilePrefetch();
     }
+    var zombiesModule = null;
     var perfErrors = [];
     function recordPerfError(msg) {
       var text = String(msg || 'unknown error');
@@ -1262,25 +746,29 @@
     window.addEventListener('error', function(e) { recordPerfError(e && (e.message || (e.error && e.error.message)) || 'window error'); });
     window.addEventListener('unhandledrejection', function(e) { recordPerfError(e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandled rejection'); });
 
+    // Older builds lack some of these exports, and then the page reports null.
+    function engineRead(name, index) {
+      var read = window.Module && Module['_' + name];
+      return read ? read(index) : null;
+    }
+    function engineReadAll(name, count) {
+      return window.Module && Module['_' + name] ? Array.from({ length: count }, function(_, i) {
+        var value = engineRead(name, i);
+        return value === -1 ? null : value;
+      }) : null;
+    }
+    function round(value, digits) { return value === null ? null : Number(value.toFixed(digits)); }
+    function playerAlive() {
+      var now = zombiesModule && window.Module ? zombiesModule.readZombies(Module) : null;
+      return now ? !now.watching && !now.over : null;
+    }
     function buildBo1PerfSnapshot() {
-      var hasStatFn = !!(window.Module && Module._rex_webgpu_perf_stat);
-      var samples = hasStatFn ? Math.round(Module._rex_webgpu_perf_stat(5)) : 0;
-      var hasStats = samples > 0;
-      var perfVer = (window.Module && Module._rex_webgpu_perf_version) ? Module._rex_webgpu_perf_version() : 1;
-      var frames = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      var avgFps = hasStats ? Number(Module._rex_webgpu_perf_stat(0).toFixed(1)) : 0;
-      var onePct = (hasStats && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(1).toFixed(1)) : null;
-      var low01 = (hasStats && samples >= 1000) ? Number(Module._rex_webgpu_perf_stat(2).toFixed(1)) : null;
-      var maxMs = hasStats ? Number(Module._rex_webgpu_perf_stat(3).toFixed(2)) : null;
-      var avgMs = hasStats ? Number(Module._rex_webgpu_perf_stat(4).toFixed(2)) : null;
-      var p50Ms = (hasStats && perfVer >= 2) ? Number(Module._rex_webgpu_perf_stat(6).toFixed(2)) : null;
-      var p95Ms = (hasStats && perfVer >= 2 && samples >= 20) ? Number(Module._rex_webgpu_perf_stat(7).toFixed(2)) : null;
-      var p99Ms = (hasStats && perfVer >= 2 && samples >= 100) ? Number(Module._rex_webgpu_perf_stat(8).toFixed(2)) : null;
-      var hitches16 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(9)) : null;
-      var hitches33 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(10)) : null;
-      var hitches50 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(11)) : null;
-      var freezes100 = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(12)) : null;
-      var windowMs = (hasStats && perfVer >= 2) ? Math.round(Module._rex_webgpu_perf_stat(13)) : null;
+      var samples = Math.round(engineRead('rex_webgpu_perf_stat', 5) || 0);
+      var newer = (engineRead('rex_webgpu_perf_version') || 1) >= 2;
+      var stat = function(index, needed) { return samples >= (needed || 1) ? engineRead('rex_webgpu_perf_stat', index) : null; };
+      var newerStat = function(index, needed) { return newer ? stat(index, needed) : null; };
+      var frames = engineRead('rex_webgpu_presented_frames') || 0;
+      var yaw = engineRead('rex_bo1_mouse_stat', 2);
       return {
         game: 'bo1',
         engine: 'bo1-webgpu',
@@ -1295,25 +783,24 @@
         fetchedPaks: null,
         frames: frames,
         samples: samples,
-        windowFrames: samples,
-        windowMs: windowMs,
-        avgFps: avgFps,
-        p50Ms: p50Ms,
-        p95Ms: p95Ms,
-        p99Ms: p99Ms,
-        onePctLowFps: onePct,
-        pointOnePctLowFps: low01,
-        maxMs: maxMs,
-        hitchesOver16: hitches16,
-        hitchesOver33: hitches33,
-        hitchesOver50: hitches50,
-        freezesOver100: freezes100,
+        windowMs: round(newerStat(13), 0),
+        avgFps: round(stat(0), 1) || 0,
+        avgMs: round(stat(4), 2),
+        p50Ms: round(newerStat(6), 2),
+        p95Ms: round(newerStat(7, 20), 2),
+        p99Ms: round(newerStat(8, 100), 2),
+        onePctLowFps: round(stat(1, 100), 1),
+        pointOnePctLowFps: round(stat(2, 1000), 1),
+        maxMs: round(stat(3), 2),
+        hitchesOver16: round(newerStat(9), 0),
+        hitchesOver33: round(newerStat(10), 0),
+        hitchesOver50: round(newerStat(11), 0),
+        freezesOver100: round(newerStat(12), 0),
         errors: perfErrors.slice(-20),
-        fps: avgFps,
-        p1_fps: onePct,
-        p01_fps: low01,
-        max_ms: maxMs,
-        avg_ms: avgMs,
+        viewangles: yaw === null ? null : [engineRead('rex_bo1_mouse_stat', 3), yaw],
+        position: null,
+        alive: playerAlive(),
+        health: { session: engineReadAll('rex_bo1_probe', 6), gpu: engineReadAll('rex_webgpu_health', 4), io: engineReadAll('rex_web_io_stat', 5) },
         shader_cache: shaderStat(0) !== null ? { enabled: shaderStat(0), hits: shaderStat(1), misses: shaderStat(2), tint_compiles: shaderStat(3), stored: shaderStat(4), compile_ms: Number(shaderStat(5).toFixed(1)), file_bytes: shaderStat(6), flushes: shaderStat(10), seeded: shaderStat(12), flush_ms: Number((shaderStat(13) || 0).toFixed(1)) } : null,
         pipelines: window.Module && Module._rex_webgpu_pipeline_prewarm_stat ? { saved: Module._rex_webgpu_pipeline_prewarm_stat(0), queued: Module._rex_webgpu_pipeline_prewarm_stat(1), ready: Module._rex_webgpu_pipeline_prewarm_stat(3), used: Module._rex_webgpu_pipeline_prewarm_stat(4) } : null,
       };
@@ -1325,28 +812,10 @@
       }
       return false;
     }
-    window.__cozyPerf = {
-      game: 'bo1',
-      get ready() { return buildBo1PerfSnapshot().ready; },
-      get bootMs() { return buildBo1PerfSnapshot().bootMs; },
-      opfsMountMs: null,
-      get wasmFetchMs() { return wasmFetchMs; },
-      get wasmCompileMs() { return wasmCompileMs; },
-      get playableMs() { return bootFirstFrameMs; },
-      coldBytes: null,
-      fetchedPaks: null,
-      get frames() { return buildBo1PerfSnapshot().frames; },
-      get avgFps() { return buildBo1PerfSnapshot().avgFps; },
-      get p50Ms() { return buildBo1PerfSnapshot().p50Ms; },
-      get p99Ms() { return buildBo1PerfSnapshot().p99Ms; },
-      get onePctLowFps() { return buildBo1PerfSnapshot().onePctLowFps; },
-      get maxMs() { return buildBo1PerfSnapshot().maxMs; },
-      get hitchesOver16() { return buildBo1PerfSnapshot().hitchesOver16; },
-      get errors() { return perfErrors.slice(-20); },
-      resetWindow: resetBo1PerfWindow,
-      reset: resetBo1PerfWindow,
-      snapshot: buildBo1PerfSnapshot,
-    };
+    window.__cozyPerf = { game: 'bo1', resetWindow: resetBo1PerfWindow, reset: resetBo1PerfWindow, snapshot: buildBo1PerfSnapshot };
+    Object.keys(buildBo1PerfSnapshot()).forEach(function(name) {
+      if (name !== 'game') Object.defineProperty(window.__cozyPerf, name, { enumerable: true, get: function() { return buildBo1PerfSnapshot()[name]; } });
+    });
 
     var precompiledWasmUrl = null;
     var precompiledWasmPromise = null;
@@ -1485,6 +954,7 @@
           import('/arcade/cozy-match.mjs'),
           import('/arcade/cozy-after-match.mjs'),
         ]);
+        zmModulesPromise.then(function(modules) { zombiesModule = modules[0]; }, function() {});
       }
       if (isSoloZombiesLaunch() && !partsModulePromise) {
         partsModulePromise = import('./parts.mjs').catch(function() { return null; });
@@ -1596,7 +1066,6 @@
       stopBootSplash();
       started = false;
       modeSelect.disabled = false;
-      Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = false; });
       showBanner();
       if (fromLobby) showStopped(NOT_LOADED, true);
       else setDrawer(true);
@@ -1767,10 +1236,10 @@
     }
 
     async function start() {
-      if (started || busy || blockers.length) return;
+      if (started || blockers.length) return;
       if (!haveGame()) {
         setDrawer(true);
-        $('game-source').textContent = 'Game files: set a Cozy Fridge Game URL or drop an Xbox 360 .iso / game folder (with default.xex) first.';
+        $('game-source').textContent = 'Open the game from the Black Ops page, which sends your Cozy Fridge game files along.';
         form.elements.web_game_url.focus();
         return;
       }
@@ -1887,7 +1356,6 @@
         bootMark('script', binName);
         document.body.appendChild(script);
         setDrawer(false);
-        Array.prototype.forEach.call(document.querySelectorAll('#files button'), function(button) { button.disabled = true; });
       } catch (err) {
         recordPerfError('failed to load ' + binName + ': ' + (err && err.message ? err.message : String(err)));
         resetStartState();
@@ -1907,9 +1375,7 @@
       if (haveGame()) startShaderPackSeed(initBin, initBase).promise.catch(function() {});
       preloadMatchModules();
     }
-    var useQuickStorage = params.get('autostart') === '1' && !!form.elements.web_game_url.value.trim() && !!fridgeToken;
-    var storageCheck = (useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()).catch(function() { return opfsGame; });
-    Promise.all([gpuCheck, storageCheck]).then(function() {
+    gpuCheck.then(function() {
       bootMark('ready');
       if (!blockers.length) setStatus('ready', 'idle');
       if (fromLobby && blockers.length) showStopped('This browser cannot run Black Ops. Try Chrome or Edge on a computer.', false);

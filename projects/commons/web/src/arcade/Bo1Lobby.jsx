@@ -27,15 +27,9 @@ import arena from './assets/bo1-map-arena.webp';
 import './bo1-lobby.css';
 
 const MATCH_KEY = 'arcade.bo1.match';
-const CLIENT_URL_STORAGE_KEY = 'arcade.bo1.client_url';
 const LEAVE_MS = 5000;
 
 const DEFAULT_META = {
-  game: 'bo1',
-  subnet: '10.36.0.0/24',
-  frame_header_bytes: 12,
-  max_datagram_bytes: 4096,
-  max_rooms: 16,
   modes: [
     { id: 'zm', label: 'Zombies', max_players: 4, default_map: 'zombie_theater' },
     { id: 'mp', label: 'Multiplayer', max_players: 18, default_map: 'mp_nuked' },
@@ -63,8 +57,6 @@ const DEFAULT_META = {
     { id: 'hard', label: 'Hardened' },
     { id: 'fu', label: 'Veteran' },
   ],
-  client_url: '/arcade/bo1/web/',
-  client_urls: { zm: '/arcade/bo1/web/', mp: '/arcade/bo1/web/' },
 };
 
 const DEFAULT_MP_BOTS = 9;
@@ -74,15 +66,15 @@ const DEFAULT_BOT_DIFFICULTY = 'normal';
 const botsOf = (settings) => (settings.mode === 'mp' ? settings.bots || DEFAULT_MP_BOTS : 0);
 
 function modeInfo(meta, modeId) {
-  return (meta.modes || DEFAULT_META.modes).find((m) => m.id === modeId) || DEFAULT_META.modes[0];
+  return meta.modes.find((m) => m.id === modeId) || meta.modes[0];
 }
 
 function mapsForMode(meta, modeId) {
-  return (meta.maps || DEFAULT_META.maps).filter((m) => m.mode === modeId);
+  return meta.maps.filter((m) => m.mode === modeId);
 }
 
 function gametypesForMap(meta, mapId) {
-  const entry = (meta.maps || DEFAULT_META.maps).find((m) => m.id === mapId);
+  const entry = meta.maps.find((m) => m.id === mapId);
   return entry?.gametypes || ['zclassic'];
 }
 
@@ -103,20 +95,12 @@ function snapSettings(meta, settings, patch) {
   const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : botsOf({ mode: 'mp', bots: Number(next.bots) });
   return {
     ...snapped,
-    bots: Math.max(1, Math.min(meta.max_bots ?? DEFAULT_META.max_bots, rawBots)),
+    bots: Math.max(1, Math.min(meta.max_bots, rawBots)),
     bot_difficulty: next.bot_difficulty || DEFAULT_BOT_DIFFICULTY,
   };
 }
 
 const playerCountOptions = (cap) => Array.from({ length: cap - 1 }, (_, i) => ({ id: i + 2, label: `${i + 2} players` }));
-
-function loadSavedClientUrl() {
-  try {
-    return localStorage.getItem(CLIENT_URL_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
 
 export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
@@ -187,15 +171,16 @@ function GameFiles({ fridgeStatus }) {
     </p>
   ) : (
     <p>
-      Black Ops is not in your Cozy Fridge yet. You can still play: open the game and drop in your own Xbox 360 disc
-      image and title update 11.
+      <span className="halo-dot cod-dot" aria-hidden="true" />
+      Black Ops is not in your Cozy Fridge, so you cannot play it yet. It needs the files of your own Xbox 360 copy and
+      title update 11.
     </p>
   );
 }
 
 function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, onRules }) {
   const change = (patch) => onChange(snapSettings(meta, settings, patch));
-  const gametypes = meta.gametypes || DEFAULT_META.gametypes;
+  const gametypes = meta.gametypes;
   const maps = mapsForMode(meta, settings.mode);
   return (
     <>
@@ -225,14 +210,14 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, on
           <Pick
             label="Bots"
             value={botsOf(settings)}
-            options={botOptions(meta.max_bots ?? DEFAULT_META.max_bots).filter(({ id }) => id > 0)}
+            options={botOptions(meta.max_bots).filter(({ id }) => id > 0)}
             disabled={disabled}
             onChange={(bots) => change({ bots: Number(bots) })}
           />
           <Pick
             label="Bot difficulty"
             value={settings.bot_difficulty || DEFAULT_BOT_DIFFICULTY}
-            options={meta.bot_difficulties || DEFAULT_META.bot_difficulties}
+            options={meta.bot_difficulties}
             disabled={disabled}
             onChange={(bot_difficulty) => change({ bot_difficulty })}
           />
@@ -303,7 +288,6 @@ function useBestRounds(request, session) {
 
 export default function Bo1Lobby({
   navigateTo = (url) => window.location.assign(url),
-  clientUrl = '',
 }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
@@ -325,7 +309,6 @@ export default function Bo1Lobby({
   const stopPollingRef = useRef(() => null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [zombiesRules, setZombiesRules] = useState(loadZombiesRules);
-  const [customClientUrl, setCustomClientUrl] = useState(loadSavedClientUrl);
   const [tab, setTab] = useState('play');
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
@@ -524,16 +507,7 @@ export default function Bo1Lobby({
     await play({ prestige: { from, rev } });
   });
 
-  function resolvedClientUrl(mode) {
-    const envUrl = import.meta.env?.VITE_BO1_CLIENT_URL || '';
-    const metaModeUrl = meta.client_urls?.[mode] || meta.client_url || '';
-    return clientUrl || customClientUrl.trim() || metaModeUrl || envUrl;
-  }
-
-  function updateCustomClientUrl(value) {
-    setCustomClientUrl(value);
-    try { localStorage.setItem(CLIENT_URL_STORAGE_KEY, value); } catch { /* ignore */ }
-  }
+  const clientUrl = (mode) => meta.client_urls?.[mode] || meta.client_url;
 
   async function play({ classes = false, prestige = null } = {}) {
     setError(''); setToast('');
@@ -556,7 +530,7 @@ export default function Bo1Lobby({
       ]);
       if (prestige && (!profile?.token || current.settings.mode !== 'mp')) throw new Error('Prestige could not start, so nothing was reset. Try again.');
       const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
-      const target = buildBo1LaunchUrl(resolvedClientUrl(current.settings.mode), {
+      const target = buildBo1LaunchUrl(clientUrl(current.settings.mode), {
         roomCode: current.code,
         wsUrl: current.relay?.url,
         mode: current.settings.mode,
@@ -573,7 +547,7 @@ export default function Bo1Lobby({
         profileToken: profile?.token || '',
         apiOrigin: api,
       });
-      if (!target) throw new Error('Enter a valid game address (https:// or localhost) before launching.');
+      if (!target) throw new Error('Black Ops has no game address right now. Try again later.');
       warm(current.settings.mode, current.settings.map);
       const ready = [request(roomPath(id, '/launch'), 'POST').catch(() => {})];
       if (current.is_host && !classes && !prestige) ready.push(request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {}));
@@ -588,20 +562,9 @@ export default function Bo1Lobby({
     }
   }
 
-  function copyNativeSyncCommand() {
-    if (!room?.fridge?.token || !room?.fridge?.game_url) return;
-    const base = room.fridge.game_url.replace(/\/game\/$/, '');
-    const cmd = `py -I tools/cozy_bo1.py sync --fridge-url ${base} --token ${room.fridge.token} --out bo1-data --mode ${room.settings.mode} --map ${room.settings.map}`;
-    copyDone(cmd, 'Windows download command copied.');
-  }
-
-  async function copyDone(text, done) {
-    setToast(await copyText(text) ? done : text);
-  }
-
-  const activeClientUrl = resolvedClientUrl(settings.mode);
   const modeMaps = mapsForMode(meta, settings.mode);
   const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
+  const noGame = fridgeStatus?.reason === 'no_bo1_library';
   const soloBlocked = Boolean(room?.alone && !room.is_host);
   const modeLocked = !canEdit || busy || launching;
   function openTab(next) {
@@ -609,7 +572,7 @@ export default function Bo1Lobby({
     setTab('play');
     if (next !== settings.mode && !modeLocked) change(snapSettings(meta, settings, { ...draft?.byMode?.[next], mode: next }));
   }
-  const cannotPlay = busy || launching || !liveMeta || !activeClientUrl || soloBlocked || (!room && modeMaps.length === 0);
+  const cannotPlay = busy || launching || !liveMeta || noGame || soloBlocked || (!room && modeMaps.length === 0);
 
   return (
     <main className="halo-lobby-page cod-lobby-page bo1-lobby-page" data-mode={settings.mode}>
@@ -682,18 +645,6 @@ export default function Bo1Lobby({
                     {!room.alone && <p>{guestNote(room)}</p>}
                   </>
                 )}
-                {!activeClientUrl && (
-                  <label className="cod-row">
-                    <span>Game address</span>
-                    <input
-                      className="halo-select"
-                      type="url"
-                      placeholder="https://… or http://localhost:8088/"
-                      value={customClientUrl}
-                      onChange={(e) => updateCustomClientUrl(e.target.value)}
-                    />
-                  </label>
-                )}
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
                   {launching ? 'Opening Black Ops…' : `Play ${gameName}`}
                 </button>
@@ -737,7 +688,7 @@ export default function Bo1Lobby({
               )}
               {room && (
                 <details className="cod-details">
-                  <summary>Room address and Windows setup</summary>
+                  <summary>Room details</summary>
                   {room.is_host && (
                     <Pick
                       label="Room size"
@@ -752,18 +703,6 @@ export default function Bo1Lobby({
                       <li key={m.user_id} className="cod-row"><span>{m.name}’s address</span><code>{m.ip}</code></li>
                     ))}
                   </ul>
-                  <div className="halo-lobby-actions">
-                    {room.relay?.url && (
-                      <button type="button" className="halo-btn" onClick={() => copyDone(room.relay.url, 'Room relay address copied.')}>
-                        Copy room relay address
-                      </button>
-                    )}
-                    {room.fridge?.token && (
-                      <button type="button" className="halo-btn" onClick={copyNativeSyncCommand} disabled={busy}>
-                        Copy Windows download command
-                      </button>
-                    )}
-                  </div>
                 </details>
               )}
             </PartyPanel>

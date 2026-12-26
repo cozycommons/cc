@@ -938,6 +938,12 @@ only helps with the shaders it was recorded with, and raise `shaderPackVersion` 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
 
+The page's `window.__cozyPerf` adds the Black Ops engine's own numbers to the shared contract, and reports null for whatever an
+older build does not export: `viewangles` as `[pitch, yaw]`, `alive` (Zombies only) and `health`, the raw counters of
+`rex_bo1_probe` (`session`), `rex_webgpu_health` (`gpu`) and `rex_web_io_stat` (`io`). No build reports `position` yet.
+
+The lobby offers no Play while the player's Fridge has no Black Ops library. The page takes game files from Fridge only.
+
 ## Battlefront rooms
 
 The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the lobby (`/arcade/openbf/rooms`) and

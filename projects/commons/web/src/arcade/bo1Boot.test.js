@@ -19,30 +19,21 @@ describe('Black Ops shell boot', () => {
     expect(() => new Function(script.textContent)).not.toThrow();
   });
 
-  it('checks OPFS DLC presence quickly without walking bo1-game or importing STFS extractors', async () => {
-    const visited = [];
-    const directory = async (path) => {
-      visited.push(path);
-      return {
-        async *entries() {
-          yield ['pack1', { kind: 'file' }];
-        },
-      };
+  it('reports what the engine build can measure, and null for the rest', () => {
+    const code = shellSlice('var zombiesModule = null;', 'var precompiledWasmUrl');
+    const perfOf = (Module) => {
+      const window = { Module, addEventListener() {} };
+      new Function('window', 'Module', 'shaderStat', 'bootFirstFrameMs', 'wasmFetchMs', 'wasmCompileMs', 'pageStartMs', code)(window, Module, () => null, 900, 10, 20, 0);
+      return window.__cozyPerf;
     };
-    const gameSource = { textContent: '' };
-    const code = shellSlice('var storageRefreshed = false;', 'async function refreshStorage()');
-    const run = new Function(
-      'directory', 'contentDir', 'dlcDir', 'form', '$', 'opfsGame',
-      `let opfsDlc = 0; ${code}; return checkOpfsDlcQuick().then(() => ({ opfsDlc, text: $('game-source').textContent }));`,
-    );
-    const result = await run(
-      directory, 'bo1-content', 'dlc',
-      { elements: { web_game_url: { value: '/arcade/bo1/fridge/game/' } } },
-      () => gameSource, { xex: false },
-    );
-    expect(visited).toEqual(['bo1-content/dlc']);
-    expect(result.opfsDlc).toBe(1);
-    expect(result.text).toContain('/arcade/bo1/fridge/game/');
+    const old = perfOf({ _rex_webgpu_presented_frames: () => 500, _rex_webgpu_perf_stat: (i) => [120.04, 80, 60, 21.5, 8.333, 400][i] });
+    expect(old).toMatchObject({ ready: true, avgFps: 120, avgMs: 8.33, onePctLowFps: 80, pointOnePctLowFps: null, p50Ms: null });
+    expect(old).toMatchObject({ viewangles: null, position: null, alive: null, health: { session: null, gpu: null, io: null } });
+
+    const perf = perfOf({ _rex_bo1_mouse_stat: (i) => [0, 0, 90, -5][i], _rex_bo1_probe: (i) => (i === 1 ? -1 : i), _rex_webgpu_health: () => 0, _rex_web_io_stat: () => 1 });
+    expect(perf.viewangles).toEqual([-5, 90]);
+    expect(perf.snapshot().health).toEqual({ session: [0, null, 2, 3, 4, 5], gpu: [0, 0, 0, 0], io: [1, 1, 1, 1, 1] });
+    expect(perfOf(undefined)).toMatchObject({ ready: false, frames: 0, avgFps: 0, errors: [] });
   });
 
   it('deduplicates bo1zm.js preloads and resets the cache on failure so retries work', async () => {
@@ -95,7 +86,6 @@ describe('Black Ops shell boot', () => {
     expect(tail).toContain('startJsPreload(');
     expect(tail).toContain('startShaderPackSeed(');
     expect(tail).toContain('preloadMatchModules()');
-    expect(tail).toContain('useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()');
   });
 
   it.each([

@@ -26,10 +26,6 @@ import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
 const META = {
   game: 'bo1',
-  subnet: '10.36.0.0/24',
-  frame_header_bytes: 12,
-  max_datagram_bytes: 4096,
-  max_rooms: 16,
   modes: [
     { id: 'zm', label: 'Zombies', max_players: 4, default_map: 'zombie_theater' },
     { id: 'mp', label: 'Multiplayer', max_players: 18, default_map: 'mp_nuked' },
@@ -46,6 +42,13 @@ const META = {
     { id: 'tdm', label: 'Team Deathmatch' },
     { id: 'dom', label: 'Domination' },
     { id: 'sd', label: 'Search & Destroy' },
+  ],
+  max_bots: 17,
+  bot_difficulties: [
+    { id: 'easy', label: 'Recruit' },
+    { id: 'normal', label: 'Regular' },
+    { id: 'hard', label: 'Hardened' },
+    { id: 'fu', label: 'Veteran' },
   ],
   client_url: 'https://bo1.cozycommons.dev/',
   client_urls: {
@@ -250,7 +253,7 @@ describe('Bo1Lobby', () => {
     const room = makeRoom();
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
-      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: false, reason: 'no_bo1_library' }) };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-360' }] }) };
       if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
       return { ok: true, json: async () => room };
     }));
@@ -260,7 +263,6 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('Woods')).toBeTruthy();
     expect(screen.getByText('10.36.0.1')).toBeTruthy();
     expect(screen.getByText('10.36.0.2')).toBeTruthy();
-    expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeTruthy();
     expect(screen.getByText(/starts when all 2 of you are in/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
@@ -274,6 +276,33 @@ describe('Bo1Lobby', () => {
     expect(launched.searchParams.get('mode')).toBe('zm');
     expect(launched.searchParams.get('autostart')).toBe('1');
     expect(['match', 'map', 'players', 'friends'].map((k) => launched.searchParams.get(k))).toEqual(['host', 'zombie_theater', '2', '1']);
+  });
+
+  it('cannot play without Black Ops in your Fridge, and says what is missing', async () => {
+    signIn('u-host');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: false, reason: 'no_bo1_library' }) };
+      return { ok: true, json: async () => ({ rooms: [] }) };
+    }));
+    renderAt('/arcade/bo1');
+    expect(await screen.findByText(/not in your Cozy Fridge, so you cannot play it yet/)).toBeTruthy();
+    expect(screen.getByText(/title update 11/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Play Zombies' }).disabled).toBe(true);
+  });
+
+  it('never sends the Fridge token to a game address saved in the browser', async () => {
+    signIn('u-host');
+    localStorage.setItem('arcade.bo1.client_url', 'https://old.example.test/');
+    const room = makeRoom();
+    vi.stubGlobal('fetch', vi.fn(async (url) => ({
+      ok: true,
+      json: async () => (url.endsWith('/arcade/bo1/meta') ? META : url.endsWith('/arcade/bo1/rooms') ? { rooms: [] } : room),
+    })));
+    const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Zombies' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).origin).toBe('https://bo1.cozycommons.dev');
   });
 
   it('shows your best round on each Zombies map, and gives the game a token to save the next one', async () => {
