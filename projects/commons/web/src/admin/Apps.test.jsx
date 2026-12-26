@@ -57,7 +57,7 @@ it('adds a member, changes their role, and removes their explicit assignment', a
   expect(await screen.findByText('Alex is now Contributor.')).toBeInTheDocument();
   expect(select).toHaveValue('contributor');
   fireEvent.click(table.getByRole('button', { name: 'Remove Alex' }));
-  expect(screen.getByText('Alex can still use Ping. Anyone can.')).toBeInTheDocument();
+  expect(screen.getByText('Alex can still use Ping. Anyone signed in can.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Remove' })).toHaveAttribute('data-agent-confirm');
   fireEvent.keyDown(screen.getByRole('button', { name: 'Remove' }), { key: 'Escape' });
   expect(table.getByRole('button', { name: 'Remove Alex' })).toHaveFocus();

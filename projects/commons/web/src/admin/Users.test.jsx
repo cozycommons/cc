@@ -108,7 +108,7 @@ it('starts with a short list', async () => {
   show();
   expect(await screen.findAllByRole('button', { name: /^Change role/ })).toHaveLength(6);
   expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
   expect(screen.getAllByRole('button', { name: /^Change role/ })).toHaveLength(8);
   expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
 });

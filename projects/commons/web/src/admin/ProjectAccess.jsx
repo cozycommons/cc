@@ -7,7 +7,7 @@ import { Account, Confirmation, Loading, RequestError, accessDate, accountLabel,
 function removalMessage(member, name, envEmails) {
   const who = accountLabel(member);
   const listed = envEmails.some((email) => email.toLowerCase() === member.email?.toLowerCase());
-  return member.is_admin || listed ? `${who} can still open ${name} as ${member.is_admin ? 'an admin' : 'part of its fixed list'}.` : `${who} will lose access to ${name}.`;
+  return member.is_admin || listed ? `${who} can still open ${name} (${member.is_admin ? 'admin' : 'always allowed'}).` : `${who} will lose access to ${name}.`;
 }
 
 const historyActions = {
@@ -99,12 +99,12 @@ function AccessPanel({ project, title, onAccessLost }) {
       if (result?.cancelled === false) {
         const refreshed = await loadAccess();
         confirmation.close();
-        if (refreshed) setStatus('They already joined, or the invite was removed.');
+        if (refreshed) setStatus('Already joined or removed.');
         return;
       }
       setData((current) => ({ ...current, invites: current.invites.filter((entry) => entry.email !== inviteEmail) }));
       confirmation.close();
-      setStatus(`Cancelled ${inviteEmail}.`);
+      setStatus(`Cancelled the invite for ${inviteEmail}.`);
       await loadAccess();
     });
   }
@@ -116,7 +116,7 @@ function AccessPanel({ project, title, onAccessLost }) {
       await navigator.clipboard.writeText(data.url);
       setStatus('Link copied.');
     } catch {
-      setError('Could not copy the link.');
+      setError('Couldn’t copy the link.');
     }
   }
 
@@ -136,7 +136,7 @@ function AccessPanel({ project, title, onAccessLost }) {
     {loadError && <RequestError error={loadError} onRetry={refresh} />}
     {error && <RequestError error={error} />}
     {status && <p role="status">{status}</p>}
-    {!data && !loadError && <Loading label="Loading people" />}
+    {!data && !loadError && <Loading label="Loading" />}
     {data && <>
       <form className="admin-invite" onSubmit={(event) => {
         event.preventDefault();
@@ -167,7 +167,7 @@ function AccessPanel({ project, title, onAccessLost }) {
         </li>)}
       </ul>}
       {data.env_emails.length > 0 && <details className="admin-disclosure">
-        <summary>Fixed list</summary>
+        <summary>Always allowed</summary>
         <ul className="admin-role-history">{data.env_emails.map((address) => <li key={address}>{address}</li>)}</ul>
       </details>}
       {data.history.length > 0 && <details className="admin-disclosure">

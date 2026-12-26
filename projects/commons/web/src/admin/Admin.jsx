@@ -123,8 +123,8 @@ export default function Admin() {
           </div>}
         </div>
       </> : <section className={connect ? 'admin-connect' : 'admin-panel'}>
-        {connect && <><h1>Connect an agent</h1><p>Sign in, then tap Allow.</p></>}
-        {access === 'loading' && <Loading label="Loading admin" />}
+        {connect && <><h1>Connect an agent</h1></>}
+        {access === 'loading' && <Loading label="Loading" />}
         {access === 'signed-out' && <Button onClick={signIn}>Sign in with Google</Button>}
         {access === 'denied' && <><p>Access denied</p><Button variant="outline" onClick={signOut}>Sign out</Button></>}
         {error && <RequestError error={error} onRetry={access === 'error' ? recheck : undefined} />}

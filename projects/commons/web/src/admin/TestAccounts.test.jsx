@@ -43,7 +43,7 @@ const open = (onAccessLost = vi.fn()) => render(<MemoryRouter><TestAccounts onAc
 it('opens everything with one switch and lists single files only when that is off', async () => {
   open();
   const card = await screen.findByRole('article', { name: 'Agent' });
-  const everything = within(card).getByRole('switch', { name: 'Everything in my Fridge' });
+  const everything = within(card).getByRole('switch', { name: 'All my Fridge files' });
   expect(everything).toBeChecked();
   expect(within(card).getAllByRole('switch')).toHaveLength(1);
 
@@ -60,7 +60,7 @@ it('opens everything with one switch and lists single files only when that is of
 
 it('puts the switch back and says why when saving fails', async () => {
   open();
-  const everything = await screen.findByRole('switch', { name: 'Everything in my Fridge' });
+  const everything = await screen.findByRole('switch', { name: 'All my Fridge files' });
   adminRequest.mockRejectedValueOnce(new Error('Offline'));
   fireEvent.click(everything);
   expect(everything).not.toBeChecked();
@@ -73,7 +73,7 @@ it('disconnects a computer and keeps secrets marked', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Studio Mac' }));
   await waitFor(() => expect(screen.queryByText('Studio Mac')).not.toBeInTheDocument());
   fireEvent.click(screen.getByText('More'));
-  fireEvent.click(screen.getByRole('button', { name: 'Make a key' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New key' }));
   expect(await screen.findByLabelText('Key')).toHaveValue('cct_made-by-hand');
   expect(screen.getByLabelText('Key')).toHaveAttribute('data-agent-secret');
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -96,7 +96,7 @@ it('gives a message to send an agent when there are no accounts yet', async () =
 
 it('saves quick taps in order so the last one wins', async () => {
   open();
-  const everything = await screen.findByRole('switch', { name: 'Everything in my Fridge' });
+  const everything = await screen.findByRole('switch', { name: 'All my Fridge files' });
   const waiting = [];
   adminRequest.mockImplementation((path, options) => new Promise((resolve) => { waiting.push({ body: options.body, resolve }); }));
   fireEvent.click(everything);
@@ -114,7 +114,7 @@ it('saves quick taps in order so the last one wins', async () => {
 it('keeps one account’s failure visible when another is changed right after', async () => {
   accounts.push({ ...accounts[0], id: 'acc-2', test_user_id: 'u-2', label: 'Player', computers: [] });
   open();
-  const [first, second] = await screen.findAllByRole('switch', { name: 'Everything in my Fridge' });
+  const [first, second] = await screen.findAllByRole('switch', { name: 'All my Fridge files' });
   const answer = adminRequest.getMockImplementation();
   adminRequest.mockImplementation((path, options) => (path === '/test-accounts/acc-1' ? Promise.reject(new Error('Offline')) : answer(path, options)));
   fireEvent.click(first);

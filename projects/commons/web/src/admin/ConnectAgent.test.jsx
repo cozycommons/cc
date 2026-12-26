@@ -36,7 +36,7 @@ const visit = (code) => render(<MemoryRouter initialEntries={[`/admin?section=te
 
 it('shows only the question, and connects with one tap', async () => {
   visit('ABCD-2345');
-  expect(await screen.findByRole('heading', { name: 'Let “Studio Mac” in?' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Allow “Studio Mac”?' })).toBeInTheDocument();
   expect(screen.getByLabelText('Code')).toHaveTextContent('ABCD-2345');
   expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
@@ -49,7 +49,7 @@ it('says what the chosen account can open, and can refuse', async () => {
   accounts = [{ id: 'a', label: 'Agent', opens_everything: true }, { id: 'b', label: 'Kids tester', opens_everything: false }];
   visit('ABCD-2345');
   fireEvent.change(await screen.findByLabelText('Signs in as'), { target: { value: 'b' } });
-  expect(screen.getByText('Open only the Fridge files you chose for Kids tester')).toBeInTheDocument();
+  expect(screen.getByText('Read only the Fridge files you chose for Kids tester')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Don’t allow' }));
   expect(await screen.findByRole('heading', { name: 'Not allowed' })).toBeInTheDocument();
   expect(answers).toEqual([{ allow: false }]);
@@ -76,10 +76,10 @@ it('stays put when the phone switches to the agent and back', async () => {
 it('connects several people at once, by name', async () => {
   named = [{ label: 'Player 1', is_new: false, opens_everything: false }, { label: 'Player 2', is_new: true, opens_everything: true }];
   visit('ABCD-2345');
-  expect((await screen.findAllByRole('listitem')).map((item) => item.textContent)).toEqual(expect.arrayContaining(['Player 1 Already yours', 'Player 2 New test account']));
-  expect(screen.getByText('Open only the Fridge files you chose for Player 1')).toBeInTheDocument();
-  expect(screen.getByText('Open everything in your Fridge, including things you add later')).toBeInTheDocument();
-  expect(screen.getByText('Use your apps as 2 separate people')).toBeInTheDocument();
+  expect((await screen.findAllByRole('listitem')).map((item) => item.textContent)).toEqual(expect.arrayContaining(['Player 1 Existing', 'Player 2 New']));
+  expect(screen.getByText('Read only the Fridge files you chose for Player 1')).toBeInTheDocument();
+  expect(screen.getByText('Read all your Fridge files, including future ones')).toBeInTheDocument();
+  expect(screen.getByText('Use your apps as 2 test accounts')).toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Allow' }));
   await screen.findByRole('heading', { name: 'Allowed' });

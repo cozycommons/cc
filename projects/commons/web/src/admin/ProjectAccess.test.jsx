@@ -88,7 +88,7 @@ it('previews removal inline, guards the agent action, and restores focus on Esca
   expect(trigger).toHaveFocus();
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove Sam' }));
-  expect(screen.getByRole('region', { name: 'Remove' })).toHaveTextContent('Sam can still open Cozy Workshop as an admin.');
+  expect(screen.getByRole('region', { name: 'Remove' })).toHaveTextContent('Sam can still open Cozy Workshop (admin).');
 });
 
 it('revokes an encoded member ID and cancels an email invite through the project endpoints', async () => {
@@ -136,7 +136,7 @@ it('keeps the confirmation open after a failed removal so it can be retried', as
   access = { ...access, env_emails: [] };
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Jules' }));
-  expect(screen.queryByRole('group', { name: 'Fixed list' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'Always allowed' })).not.toBeInTheDocument();
   const confirm = screen.getByRole('button', { name: 'Remove' });
   adminRequest.mockRejectedValueOnce(new Error('Could not remove access'));
   fireEvent.click(confirm);
@@ -162,7 +162,7 @@ it('refreshes a claimed invite into the active roster without announcing cancell
   expect(cancel).toBeInTheDocument();
   expect(confirm).toBeInTheDocument();
   finishRefresh({ ...access, members: [...access.members, claimed], invites: [] });
-  expect(await screen.findByText('They already joined, or the invite was removed.')).toHaveAttribute('role', 'status');
+  expect(await screen.findByText('Already joined or removed.')).toHaveAttribute('role', 'status');
   expect(screen.getByText('Casey')).toBeInTheDocument();
   expect(confirm).not.toBeInTheDocument();
   expect(cancel).not.toBeInTheDocument();

@@ -36,7 +36,7 @@ it('runs a draft without saving and clears results when filters change', async (
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
   expect(await screen.findByText('[{"events":42}]')).toBeInTheDocument();
   expect(adminRequest.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'dice' } });
+  fireEvent.change(screen.getByLabelText('App'), { target: { value: 'dice' } });
   await waitFor(() => expect(screen.queryByText('[{"events":42}]')).not.toBeInTheDocument());
 });
 it('saves named SQL and visualization settings', async () => {

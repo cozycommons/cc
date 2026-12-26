@@ -49,7 +49,7 @@ function SwitchRow({ title, details, children, ...props }) {
 
 function FridgeChoices({ rows, grants, onShare }) {
   if (!rows) return null;
-  if (rows.length === 0) return <p className="admin-muted">You have not published anything to your Fridge yet.</p>;
+  if (rows.length === 0) return <p className="admin-muted">No Fridge files yet.</p>;
   return SECTIONS.map(([key, title]) => {
     const inSection = rows.filter((row) => row.section === key && !row.ownCopy);
     return inSection.length > 0 && <section key={key} aria-label={title}>
@@ -88,12 +88,12 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
     const link = await adminRequest(`${path}/sign-in-link`, { method: 'POST', body: { target } });
     setSecret({
       label: 'Sign-in link', value: link.sign_in_url,
-      hint: `Works once, for ${Math.round(link.expires_in_seconds / 60)} minutes. Whoever opens it is signed in to ${TARGETS[target]} as ${account.label}.`,
+      hint: `Works once, for ${Math.round(link.expires_in_seconds / 60)} minutes. Whoever opens it becomes ${account.label}.`,
     });
   });
   const makeKey = () => act(async () => {
     const made = await adminRequest(`${path}/keys`, { method: 'POST', body: { name: 'Key made by hand' } });
-    setSecret({ label: 'Key', value: made.agent_key, hint: 'Shown once. Save it on the agent’s computer as ~/.config/cozy-commons/tester.key.' });
+    setSecret({ label: 'Key', value: made.agent_key, hint: 'Shown once. Save it on the agent’s computer: ~/.config/cozy-commons/tester.key.' });
   }, { reload: true });
 
   return <article className="admin-panel admin-tester" aria-label={account.label} aria-busy={busy}>
@@ -102,7 +102,7 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
       <span className="admin-muted">{used(account.last_used_at)}</span>
     </header>
 
-    <ul><SwitchRow title="Everything in my Fridge" details="Read-only"
+    <ul><SwitchRow title="All my Fridge files" details="Read-only"
       checked={account.opens_everything} onCheckedChange={onEverything} /></ul>
     {!account.opens_everything && <details className="admin-disclosure">
       <summary>Choose files</summary>
@@ -131,12 +131,12 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
           <Button variant="outline" disabled={busy} onClick={signInLink}>Get link</Button>
         </div>
         <div className="admin-row-actions">
-          <Button variant="outline" disabled={busy} onClick={makeKey}>Make a key</Button>
+          <Button variant="outline" disabled={busy} onClick={makeKey}>New key</Button>
           <Button variant="outline" disabled={busy} onClick={(event) => removal.open(event, account)}>Delete</Button>
         </div>
         {secret && <Secret {...secret} onClose={() => setSecret(null)} />}
         {removal.pending && <Confirmation label="Delete" busy={busy} onCancel={removal.close}
-          message={`Delete ${account.label}? Its computers stop working right away.`}
+          message={`Delete ${account.label}? Its agents lose access right away.`}
           onConfirm={() => act(() => adminRequest(path, { method: 'DELETE' }), { reload: true })} />}
       </div>
     </details>
@@ -229,14 +229,14 @@ export default function TestAccounts({ onAccessLost }) {
     {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
     <p className="admin-muted" role="status">{changes.length > 0 ? 'Saving…' : ''}</p>
 
-    {accounts === null ? !error && <Loading label="Loading test accounts" /> : accounts.map((account) => <TesterCard
+    {accounts === null ? !error && <Loading label="Loading" /> : accounts.map((account) => <TesterCard
       key={account.id} account={account} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
       onEverything={(on) => setEverything(account, on)}
       onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
 
     <section className="admin-panel admin-tester-ask" aria-labelledby="connect-an-agent">
       <h2 id="connect-an-agent">Connect an agent</h2>
-      <p className="admin-muted">Send it this message, then tap Allow.</p>
+      <p className="admin-muted">Send this to your agent, then open its link.</p>
       {copyFailed && <blockquote>{ASK_AN_AGENT}</blockquote>}
       <CopyButton variant="default" text={ASK_AN_AGENT} onFail={() => setCopyFailed(true)}>Copy message</CopyButton>
     </section>

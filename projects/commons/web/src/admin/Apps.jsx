@@ -63,7 +63,7 @@ function AppCard({ app, onUpdate, onAccessLost }) {
           </>}
         </div>
         {remove.pending?.user_id === id && <Confirmation label="Remove" busy={busy} onCancel={remove.close}
-          message={isPublic ? `${removed} can still use ${displayName}. Anyone can.` : `${removed} will lose access to ${displayName}.`}
+          message={isPublic ? `${removed} can still use ${displayName}. Anyone signed in can.` : `${removed} will lose access to ${displayName}.`}
           onConfirm={() => save(remove.pending, 'none')} />}
       </li>;
     })}</ul>
@@ -91,7 +91,7 @@ export default function Apps({ project, linkTo, onAccessLost, first }) {
   const selected = apps?.find((app) => app.name === project);
   const update = (updated) => setApps((current) => current.map((item) => item.name === updated.name ? updated : item));
   const problem = error ? <RequestError error={error} onRetry={() => setRetry((value) => value + 1)} />
-    : !apps && <Loading label="Loading apps" />;
+    : !apps && <Loading label="Loading" />;
   if (project) return selected ? <AppCard app={selected} onAccessLost={onAccessLost} onUpdate={update} />
     : <section className="admin-panel">{problem || <p>App not found.</p>}</section>;
   return <section className="admin-panel" aria-label="Apps">

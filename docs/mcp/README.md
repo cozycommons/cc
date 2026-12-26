@@ -57,11 +57,11 @@ Commons admin login or credentials for infrastructure or the database.
    returned connection ID, then grants that exact connection. The client name
    and redirect host are informational, not proof of identity.
 4. The worker calls `factory_admin_prepare(operation, arguments)` and gives the
-   proposal to the admin to paste into **Review a Factory proposal**. Reviewing
+   proposal to the admin to paste into **Review proposal**. Reviewing
    does not run anything. Explicitly submitting a routine action (for example,
    `people_search`) runs it. Sensitive actions, including role changes, Chat
    invitations and access changes, and saved-query deletion, require a separate
-   **Approve and execute** click before the request expires. For a Chat invite,
+   **Approve and run** click before the request expires. For a Chat invite,
    use `project_add_member` with `project: "chat"` and a body specifying the
    exact account UUID or email and `role: "member"`.
 5. Give the receipt ID to that dedicated worker. `factory_admin_result` returns

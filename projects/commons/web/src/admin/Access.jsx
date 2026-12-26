@@ -25,7 +25,7 @@ export default function Access({ page, project, linkTo, onAccessLost, onRecheck 
           <h2>Agents</h2>
           <ul className="admin-list">
             <Row name="Test accounts" details="Let agents try your apps" to={linkTo('testers')} />
-            <Row name="Factory" details="Review admin requests" to={linkTo('factory')} />
+            <Row name="Factory" details="Admin access for agents" to={linkTo('factory')} />
           </ul>
         </section>
       </div>

@@ -57,7 +57,7 @@ function Report({ title, titled = true, report, children }) {
   return <section className="admin-panel admin-report" aria-label={title} aria-busy={Boolean(report.busy)}>
     {titled && <h2>{title}</h2>}
     {report.error ? <RequestError error={report.error} onRetry={report.retry} />
-      : report.rows ? children(report.rows) : <Loading label={`Loading ${title.toLowerCase()}`} />}
+      : report.rows ? children(report.rows) : <Loading label="Loading" />}
   </section>;
 }
 
@@ -110,7 +110,7 @@ export default function Usage({ onAccessLost, more }) {
         <i style={{ width: `${row.visits / most * 100}%` }} aria-hidden="true" />
       </li>)}</ul>}</Report>
 
-    <Report title="People" report={people}>{(rows) => rows.length === 0 ? <p className="admin-muted">Nobody signed in.</p>
+    <Report title="People" report={people}>{(rows) => rows.length === 0 ? <p className="admin-muted">No people yet.</p>
       : <ShortList rows={rows}>{(row) => <li key={row.id} className="admin-line">
         <strong>{row.name}</strong><span className="admin-muted">{plural(row.days, 'day')} · {ago(row.last_at)}</span>
       </li>}</ShortList>}</Report>
