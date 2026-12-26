@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Admin from './Admin.jsx';
@@ -7,7 +7,8 @@ import { adminRequest } from './api.js';
 
 vi.mock('./api.js', () => ({ adminRequest: vi.fn() }));
 vi.mock('./Analytics.jsx', () => ({ default: () => null }));
-vi.mock('../supabase.js', () => ({ getClient: () => ({ auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }), signInWithOAuth: vi.fn() } }) }));
+const auth = vi.hoisted(() => ({ changed: null }));
+vi.mock('../supabase.js', () => ({ getClient: () => ({ auth: { onAuthStateChange: (changed) => (auth.changed = changed) && ({ data: { subscription: { unsubscribe: vi.fn() } } }), signInWithOAuth: vi.fn() } }) }));
 
 afterEach(cleanup);
 
@@ -54,4 +55,16 @@ it('explains an expired link', async () => {
   visit('ZZZZ-2345');
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Ask your agent for a new link'));
   expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument();
+});
+
+it('stays put when the phone switches to the agent and back', async () => {
+  accounts = [{ id: 'a', label: 'Agent', opens_everything: true }, { id: 'b', label: 'Kids tester', opens_everything: false }];
+  visit('ABCD-2345');
+  act(() => auth.changed('INITIAL_SESSION', { user: { id: 'me' } }));
+  fireEvent.change(await screen.findByLabelText('Signs in as'), { target: { value: 'b' } });
+  act(() => auth.changed('SIGNED_IN', { user: { id: 'me' } }));
+  expect(screen.getByLabelText('Signs in as')).toHaveValue('b');
+  act(() => auth.changed('SIGNED_IN', { user: { id: 'someone-else' } }));
+  expect(screen.queryByLabelText('Signs in as')).not.toBeInTheDocument();
+  await screen.findByLabelText('Signs in as');
 });

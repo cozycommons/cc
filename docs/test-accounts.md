@@ -15,8 +15,8 @@ their own Google account to try an app. Verified Commons admins manage them at
    mode 0600). It is never printed or shown to the owner.
 
 The link lasts 10 minutes and works once. The first **Allow** makes a test account
-named `Agent`. `--name` sets what the computer is called, and `--replace` swaps the
-saved key for a new one.
+named `Agent`. `--name` sets what the computer is called, and `--replace` saves a
+new key over the old one. The old key works until the owner disconnects it.
 
 Then sign in as often as needed. Each link lasts 5 minutes and works once:
 

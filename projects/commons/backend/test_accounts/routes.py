@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import hmac
+from ipaddress import ip_address, ip_network
 import os
 import threading
 import time
@@ -65,16 +66,26 @@ def _rate_limit(key: str, *, limit: int, window_s: int) -> None:
             _RATE_BUCKETS.popitem(last=False)
 
 
+def _rate_address(raw: str) -> str:
+    # One IPv6 household holds a whole /64, so count it as one address.
+    try:
+        address = ip_address(raw)
+    except ValueError:
+        return raw
+    address = getattr(address, 'ipv4_mapped', None) or address
+    return str(ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
+
+
 def _client_ip(request: Request) -> str:
     cf_ip = (request.headers.get('cf-connecting-ip') or '').strip()
     if cf_ip and len(cf_ip) <= 64 and cf_ip.isascii():
-        return cf_ip
+        return _rate_address(cf_ip)
     forwarded = (request.headers.get('x-forwarded-for') or '').strip()
     if forwarded:
         # Use the right-most untrusted client hop or first valid hop bounded in length.
         hop = forwarded.split(',')[0].strip()
         if hop and len(hop) <= 64 and hop.isascii():
-            return hop
+            return _rate_address(hop)
     return request.client.host if request.client and request.client.host else 'unknown'
 
 

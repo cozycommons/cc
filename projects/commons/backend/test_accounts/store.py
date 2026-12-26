@@ -482,6 +482,8 @@ class TestAccountStore:
             .data
         )
         if not answered:
+            if account and not account_id:
+                self.delete_account(owner_user_id, account['id'])
             raise TestAccountError(409, 'This request was already answered. Ask your agent for a new link.')
         return account['label'] if account else None
 

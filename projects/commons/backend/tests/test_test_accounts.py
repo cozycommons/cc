@@ -415,6 +415,34 @@ def test_one_tap_connect_hands_the_key_to_the_waiting_computer_once(monkeypatch)
     assert len(account['computers']) == 2
 
 
+def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    ask = _ask(client)
+    made = TestAccountStore.create_account
+
+    def slow(self, *args):
+        account = made(self, *args)
+        db.tables['commons_test_connects'][0]['answered_at'] = _now_iso()
+        return account
+
+    monkeypatch.setattr(TestAccountStore, 'create_account', slow)
+    admin = auth_for(ADMIN_A)
+    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 409
+    assert client.get('/admin/test-accounts', headers=admin).json() == {'test_accounts': []}
+
+
+def test_connect_starts_are_counted_per_ipv6_household(monkeypatch):
+    client, _, _ = _make_app(monkeypatch)
+
+    def start(address):
+        return client.post('/account/test-accounts/connect', json={'name': 'Mac'},
+                           headers={'cf-connecting-ip': address}).status_code
+
+    assert {start(f'2001:db8:1:2::{n:x}') for n in range(ta_routes.CONNECT_STARTS)} == {201}
+    assert start('2001:db8:1:2:ffff::1') == 429
+    assert start('2001:db8:1:3::1') == start('192.0.2.7') == 201
+
+
 def test_connect_refuses_when_denied_expired_or_demoted(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
     admin = auth_for(ADMIN_A)

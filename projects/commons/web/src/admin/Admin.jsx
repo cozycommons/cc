@@ -55,10 +55,14 @@ export default function Admin() {
   useEffect(() => {
     let timer;
     let subscription;
+    let person;
     try {
-      subscription = getClient().auth.onAuthStateChange((event) => {
+      subscription = getClient().auth.onAuthStateChange((event, session) => {
+        const samePerson = Boolean(session) && session.user?.id === person;
+        person = session?.user?.id;
         if (event === 'INITIAL_SESSION') return;
-        if (event !== 'TOKEN_REFRESHED') setAccess('loading');
+        // Supabase repeats SIGNED_IN whenever this tab comes back into view.
+        if (event !== 'TOKEN_REFRESHED' && !samePerson) setAccess('loading');
         clearTimeout(timer);
         timer = setTimeout(recheck, 0);
       }).data.subscription;

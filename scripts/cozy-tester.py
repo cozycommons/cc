@@ -15,6 +15,7 @@ Then get a five-minute, single-use sign-in link or an API token:
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -119,11 +120,14 @@ def connect(*, api_url: str, key_file: Path, name: str, replace: bool) -> None:
             if err.code < 500 and err.code != 429:
                 raise SystemExit(f'Could not connect ({_refused(err)})') from None
             continue
-        except (urllib.error.URLError, TimeoutError):
+        except (OSError, http.client.HTTPException, ValueError):
             continue
         if answer['status'] == 'connected':
+            replaced = key_file.exists()
             _save_private(key_file, answer['agent_key'])
             print(f"Connected as {answer['label']}. Key saved to {key_file}.")
+            if replaced:
+                print('The old key still works until its owner taps Disconnect next to it in Test accounts.')
             return
         if answer['status'] != 'waiting':
             raise SystemExit({

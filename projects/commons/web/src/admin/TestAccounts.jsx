@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
@@ -41,6 +41,7 @@ function SwitchRow({ title, details, children, ...props }) {
 }
 
 function FridgeChoices({ rows, grants, onShare }) {
+  if (!rows) return null;
   if (rows.length === 0) return <p className="admin-muted">You have not published anything to your Fridge yet.</p>;
   return SECTIONS.map(([key, title]) => {
     const inSection = rows.filter((row) => row.section === key && !row.ownCopy);
@@ -137,11 +138,14 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
 
 export default function TestAccounts({ onAccessLost }) {
   const [accounts, setAccounts] = useState(null);
-  const [items, setItems] = useState([]);
+  const [items, setItems] = useState(null);
   const [label, setLabel] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [fridgeTry, setFridgeTry] = useState(0);
+  const sending = useRef(Promise.resolve());
+  const lastTap = useRef(0);
   const { grants, saving, load: loadGrants, change: changeGrants } = useGrants();
 
   const failed = useCallback((err) => {
@@ -166,9 +170,9 @@ export default function TestAccounts({ onAccessLost }) {
       loadGrants(shared.grants || []);
     }).catch((err) => { if (!gone) setError(err.message); });
     return () => { gone = true; };
-  }, [loadGrants]);
+  }, [loadGrants, fridgeTry]);
 
-  const rows = useMemo(() => shareRows(items), [items]);
+  const rows = useMemo(() => items && shareRows(items), [items]);
   const grantsOf = useMemo(() => new Map(peopleOf(grants || []).map((person) => [person.id, person.grants])), [grants]);
 
   const run = async (work, { reload = false } = {}) => {
@@ -187,10 +191,21 @@ export default function TestAccounts({ onAccessLost }) {
     const show = (value) => setAccounts((list) => list.map((entry) => (
       entry.id === account.id ? { ...entry, opens_everything: value } : entry)));
     show(on);
-    const kept = await run(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
+    lastTap.current += 1;
+    const tap = lastTap.current;
+    const kept = sending.current.then(() => run(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
       method: 'PATCH', body: { opens_everything: on },
-    }));
-    if (!kept) show(!on);
+    })));
+    sending.current = kept;
+    if (await kept || tap !== lastTap.current) return;
+    show(!on);
+    setRefresh((n) => n + 1);
+  };
+
+  const retry = () => {
+    setError('');
+    if (!accounts) setRefresh((n) => n + 1);
+    if (!items) setFridgeTry((n) => n + 1);
   };
 
   const create = async (event) => {
@@ -213,7 +228,7 @@ export default function TestAccounts({ onAccessLost }) {
       <CopyButton text={ASK_AN_AGENT}>Copy message</CopyButton>
     </section>
 
-    {error && <RequestError error={error} onRetry={accounts ? undefined : () => { setError(''); setRefresh((n) => n + 1); }} />}
+    {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
     <p className="admin-muted" role="status">{saving ? 'Saving…' : ''}</p>
 
     {accounts === null ? !error && <Loading label="Loading test accounts" /> : accounts.map((account) => <TesterCard

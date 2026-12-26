@@ -91,3 +91,20 @@ it('gives a message to send an agent when there are no accounts yet', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   await waitFor(() => expect(sent).toEqual([['POST', '/test-accounts', { label: 'Kids tester' }]]));
 });
+
+it('saves quick taps in order so the last one wins', async () => {
+  open();
+  const everything = await screen.findByRole('switch', { name: 'Everything in my Fridge' });
+  const waiting = [];
+  adminRequest.mockImplementation((path, options) => new Promise((resolve) => { waiting.push({ body: options.body, resolve }); }));
+  fireEvent.click(everything);
+  fireEvent.click(everything);
+  fireEvent.click(everything);
+  expect(everything).not.toBeChecked();
+  for (const [index, on] of [false, true, false].entries()) {
+    await waitFor(() => expect(waiting).toHaveLength(index + 1));
+    expect(waiting[index].body).toEqual({ opens_everything: on });
+    waiting[index].resolve(null);
+  }
+  expect(everything).not.toBeChecked();
+});
