@@ -258,7 +258,8 @@ describe("beacons from a browser", () => {
 
 describe("batches from the API", () => {
   test("a signed one goes in, with what the API lost and its build", async () => {
-    const response = await post(batch(Array.from({ length: 3 }, (_, n) => failure({ at: Date.now() - n })), { dropped: 4, build: NEW }));
+    const base = Date.now();
+    const response = await post(batch(Array.from({ length: 3 }, (_, n) => failure({ at: base - n * 10 })), { dropped: 4, build: NEW }));
     expect([response.status, await response.json()]).toEqual([200, { accepted: 3, dropped: 4 }]);
     expect(await perf.sql("SELECT kind, first_seen_sha FROM issues")).toEqual([{ kind: "server", first_seen_sha: NEW }]);
     expect(JSON.parse(String((await perf.sql("SELECT dropped FROM daily_caps"))[0].dropped))).toEqual({ lost_by_api: 4 });
