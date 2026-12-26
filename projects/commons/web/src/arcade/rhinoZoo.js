@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { sign } from './rhinoCinema';
 
-export const habitats = { 6: 'Penguin Pier', 7: 'Savanna Walk', 9: 'Glacier Gardens', 10: 'West Exit' };
+export const habitats = { 4: 'Savanna Walk', 6: 'Glacier Exit' };
 
 // Batch the static paths, pens and railings into a single draw call.
 export function zooCourse(world, shape, pads, level, sound) {
@@ -12,7 +12,7 @@ export function zooCourse(world, shape, pads, level, sound) {
   const removeSigns = [];
   const traps = [],
     shooters = [];
-  const light = level === 6 || level === 9 ? 0xc2edf1 : 0xb9be65;
+  const light = level === 6 ? 0xc2edf1 : 0xb9be65;
   for (const side of [-1, 1]) {
     block(0xc39665, side * 11, -2, 6 - length / 2, 5, 1, length);
     for (let i = 0; i < length; i += 20) {

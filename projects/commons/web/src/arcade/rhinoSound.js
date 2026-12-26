@@ -1,24 +1,75 @@
+import parkTrack from './park-run.mp3';
+import { cast, cues } from './rhinoVoices';
 import chaseTrack from './zoo-run.mp3';
 export function gameSound() {
   let context,
     output,
     noise,
     muted = false;
-  let chase = false,
+  let mode = 'park',
     track,
-    buffer;
-  function music(on) {
-    chase = on;
-    if (!on && track) {
-      track.stop();
+    bed,
+    speech,
+    turn = 0;
+  const files = new Map();
+  function decode(url) {
+    if (!files.has(url))
+      files.set(
+        url,
+        fetch(url)
+          .then((r) => r.arrayBuffer())
+          .then((data) => context.decodeAudioData(data))
+          .catch(() => {
+            files.delete(url);
+            return null;
+          }),
+      );
+    return files.get(url);
+  }
+  function duck() {
+    if (bed)
+      bed.gain.setTargetAtTime(speech ? 0.055 : mode === 'park' ? 0.32 : 0.72, context.currentTime, 0.06);
+  }
+  async function music(next) {
+    if (next !== mode) {
+      track?.stop();
       track = null;
+      mode = next;
     }
-    if (!on || !buffer || track || !context) return;
+    if (!mode || !context || track) return;
+    const buffer = await decode(mode === 'park' ? parkTrack : chaseTrack);
+    if (!buffer || next !== mode || track || context.state === 'closed') return;
     track = context.createBufferSource();
     track.buffer = buffer;
     track.loop = true;
-    track.connect(output);
+    track.connect(bed);
+    duck();
     track.start();
+  }
+  function silence() {
+    turn++;
+    speech?.stop();
+    speech = null;
+    duck();
+  }
+  async function say(actor, text) {
+    silence();
+    const token = turn,
+      clip = cues[actor]?.[text];
+    if (!context || !clip || muted) return;
+    const data = await decode(cast[actor]);
+    if (!data || token !== turn || muted || context.state === 'closed') return;
+    speech = context.createBufferSource();
+    speech.buffer = data;
+    speech.connect(output);
+    speech.onended = () => {
+      if (token === turn) {
+        speech = null;
+        duck();
+      }
+    };
+    duck();
+    speech.start(0, ...clip);
   }
   function unlock() {
     if (!window.AudioContext) return;
@@ -27,15 +78,12 @@ export function gameSound() {
       output = context.createGain();
       output.gain.value = muted ? 0 : 0.64;
       output.connect(context.destination);
-      fetch(chaseTrack)
-        .then((response) => response.arrayBuffer())
-        .then((bytes) => context.decodeAudioData(bytes))
-        .then((decoded) => {
-          if (context.state === 'closed') return;
-          buffer = decoded;
-          music(chase);
-        })
-        .catch(() => {});
+      bed = context.createGain();
+      bed.connect(output);
+      music(mode);
+      decode(cast.Bram);
+      decode(cast.Lyra);
+      decode(cast.Neri);
       noise = context.createBuffer(1, context.sampleRate, context.sampleRate);
       const samples = noise.getChannelData(0);
       for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
@@ -64,9 +112,13 @@ export function gameSound() {
   }
   function play(kind) {
     if (!context || muted) return;
-    if (kind === 'fall') {
-      layer(1850, 110, 1.36, 0.48, 0, true);
-      layer(410, 64, 1.12, 0.13);
+    if (kind === 'impact') {
+      layer(186, 36, 0.36, 0.53);
+      layer(1750, 95, 0.25, 0.4, 0, true);
+    } else if (kind === 'fall') {
+      layer(3200, 290, 1.35, 0.29, 0, true);
+      layer(1230, 155, 1.31, 0.105);
+      layer(2460, 310, 1.17, 0.034);
     } else if (kind === 'down') {
       layer(165, 38, 0.68, 0.34);
       layer(540, 65, 0.72, 0.4, 0.12, true);
@@ -121,13 +173,17 @@ export function gameSound() {
   return {
     play,
     music,
+    say,
+    silence,
     mute(value) {
       muted = value;
+      if (value) silence();
       if (output) output.gain.value = value ? 0 : 0.64;
     },
     dispose() {
       window.removeEventListener('keydown', unlock, true);
       window.removeEventListener('pointerdown', unlock, true);
+      silence();
       context?.close();
     },
   };

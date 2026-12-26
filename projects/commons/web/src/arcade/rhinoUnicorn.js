@@ -66,14 +66,17 @@ export function unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black
   mesh(spike, keep(new T.ConeGeometry(0.115, 0.89, 16)), gold, 0, 0.443, 0);
   mesh(spike, keep(new T.TubeGeometry(new T.CatmullRomCurve3(spiral), 80, 0.021, 6)), pearl);
   const tip = joint(spike, 0, 0.88, 0);
-  const legs = [];
+  const legs = [],
+    eyes = [];
   const light = keep(new T.MeshBasicMaterial({ color: 0xffffff }));
   const hoof = keep(new T.CylinderGeometry(0.092, 0.129, 0.14, 12));
   for (const s of [-1, 1]) {
     oval(face, pearl, s * 0.155, 0.337, 0.12, 0.071, 0.213, 0.081).rotation.z = -s * 0.26;
-    oval(face, black, s * 0.245, 0.032, -0.14, 0.051, 0.064, 0.073);
+    const eye = joint(face, s * 0.245, 0.032, -0.14);
+    eyes.push(eye);
+    oval(eye, black, 0, 0, 0, 0.051, 0.064, 0.073);
     oval(face, black, s * 0.14, -0.354, -0.769, 0.044, 0.042, 0.035);
-    oval(face, light, s * 0.283, 0.055, -0.166, 0.012, 0.014, 0.012);
+    oval(eye, light, s * 0.038, 0.023, -0.026, 0.012, 0.014, 0.012);
     oval(face, pearl, s * 0.218, 0.103, -0.16, 0.075, 0.053, 0.112);
     oval(face, grey, s * 0.15, 0.359, 0.073, 0.043, 0.14, 0.044).rotation.z = -s * 0.26;
 
@@ -115,6 +118,21 @@ export function unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black
     }
   }
   const tail = joint(body, 0, 0.25, 1.02);
+  function lockGeometry(path, radius) {
+    const tube = keep(new T.TubeGeometry(path, 9, radius, 5));
+    const position = tube.attributes.position;
+    const point = new T.Vector3();
+    for (let row = 0; row <= 9; row++) {
+      const t = row / 9;
+      const center = path.getPointAt(t);
+      for (let j = 0; j <= 5; j++) {
+        const i = row * 6 + j;
+        point.fromBufferAttribute(position, i).lerp(center, 0.94 * t ** 3);
+        position.setXYZ(i, point.x, point.y, point.z);
+      }
+    }
+    return tube;
+  }
   // Taper the locks along the crest and fan the tail out behind the hindquarters.
   for (let i = 0; i < 15; i++) {
     const t = i / 14;
@@ -125,27 +143,37 @@ export function unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black
       new T.Vector3(0.31, 1.1 - t * 0.82, -0.8 + t * 0.6),
       new T.Vector3(0.347, 0.88 - t * 0.72 + flick * 0.07, -0.75 + t * 0.64),
     ]);
-    mesh(body, keep(new T.TubeGeometry(lock, 9, 0.059, 5)), mane[i % 3]);
+    mesh(body, lockGeometry(lock, 0.068), mane[i % 3]);
     const strand = new T.CatmullRomCurve3([
       new T.Vector3(0, 0, 0),
       new T.Vector3(0.13 * flick, -0.06, 0.27),
       new T.Vector3(0.165 * flick, -0.58, 0.4 + t * 0.16),
       new T.Vector3(0.19 * flick, -1.21 + t * 0.23, 0.55 + t * 0.31),
     ]);
-    mesh(tail, keep(new T.TubeGeometry(strand, 9, 0.062, 5)), mane[i % 3]);
+    mesh(tail, lockGeometry(strand, 0.076), mane[i % 3]);
   }
   return {
     horse,
     tip,
-    animate(time, running, air) {
-      const pace = time * 14;
+    flail(time) {
+      legs.forEach(({ leg, knee }, i) => {
+        leg.rotation.x = 0.89 * Math.sin(time * 20 + i * 2.41);
+        knee.rotation.x = 0.48 + 0.53 * Math.cos(time * 20 + i * 2.41);
+      });
+    },
+    animate(time, run, tuck, pace, blink) {
+      const ground = run * (1 - tuck);
+      for (const eye of eyes) eye.scale.y = blink;
       legs.forEach(({ leg, knee, t }, i) => {
         const phase = pace + (i === 1 || i === 2 ? 0 : Math.PI);
-        leg.rotation.x = air ? (t === 1 ? 0.64 : -0.94) : running ? 0.53 * Math.sin(phase) : 0;
-        knee.rotation.x = air ? 0.59 : running ? 0.78 * Math.max(0, Math.cos(phase)) : 0;
+        const swing = 0.53 * ground * Math.sin(phase);
+        leg.rotation.x = (t === 1 ? 0.64 : -0.94) * tuck + swing;
+        knee.rotation.x = 0.59 * tuck + 0.78 * ground * Math.max(0, Math.cos(phase));
+        leg.position.y = 1.34 * Math.cos(swing);
       });
-      body.position.y = 1.31 + (running ? 0.08 * Math.sin(pace * 2) : 0.016 * Math.sin(time * 3));
-      face.rotation.x = running ? 0.094 * Math.cos(pace) : 0;
+      body.position.y = 1.31 + 0.07 * ground * Math.sin(pace * 2) + 0.016 * (1 - run) * Math.sin(time * 3);
+      face.rotation.x = 0.094 * ground * Math.cos(pace) + 0.04 * (1 - run) * Math.sin(time * 1.7);
+      tail.rotation.x = -0.35 * run - 0.08 * ground * Math.sin(pace);
       tail.rotation.z = 0.3 * Math.sin(time * 4);
     },
   };

@@ -24,6 +24,7 @@ const tile = (x, z) => new T.Vector3((x - 5) * 3, 0, (z - 5) * 3);
 export function giraffe(parent, shape) {
   const animal = new T.Group();
   parent.add(animal);
+  const legs = [];
   const fur = 0xeaa74b,
     spot = 0x7d421f;
   const part = (color, x, y, z, w, h, d) => shape(animal, 'ball', color, x, y, z, w, h, d);
@@ -37,8 +38,12 @@ export function giraffe(parent, shape) {
     part(fur, side * 0.35, 3.98, -1.13, 0.46, 0.21, 0.21).rotation.z = side * 0.38;
     part(0x15100c, side * 0.277, 3.83, -1.56, 0.135, 0.14, 0.12);
     for (const end of [-1, 1]) {
-      part(fur, side * 0.29, 0.751, end * 0.57, 0.212, 1.58, 0.22);
-      part(spot, side * 0.29, 0.1, end * 0.57, 0.23, 0.21, 0.26);
+      const limb = new T.Group();
+      limb.position.set(side * 0.29, 1.49, end * 0.57);
+      animal.add(limb);
+      legs.push(limb);
+      shape(limb, 'ball', fur, 0, -0.739, 0, 0.212, 1.58, 0.22);
+      shape(limb, 'ball', spot, 0, -1.39, 0, 0.23, 0.21, 0.26);
     }
     for (let i = 0; i < 6; i++) {
       const y = 1.94 + i * 0.28;
@@ -46,6 +51,10 @@ export function giraffe(parent, shape) {
       part(spot, side * 0.414, 1.48 + (i % 2 ? 0.14 : -0.14), -0.57 + i * 0.22, 0.17, 0.27, 0.31);
     }
   }
+  animal.userData.flail = (t) =>
+    legs.forEach((limb, i) => {
+      limb.rotation.x = t ? 0.81 * Math.sin(14 * t + i * 2.6) : 0;
+    });
   return animal;
 }
 export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
