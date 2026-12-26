@@ -270,13 +270,14 @@ export function FridgeCourseStudio({
       }
       if (onToggleLessonDone) {
         void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => {
-          writeStored(userId, "fridge-done", [...doneIds]);
-          setDoneIds((current) => {
+          const undo = (current: Set<string>) => {
             const back = new Set(current);
             if (nextCompleted) back.delete(lessonId);
             else back.add(lessonId);
             return back;
-          });
+          };
+          writeStored(userId, "fridge-done", [...undo(loadDoneSet(userId))]);
+          setDoneIds(undo);
         });
       }
     },
