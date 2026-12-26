@@ -118,6 +118,8 @@
   .admin-roster td:empty { display: none; }
 }
 
+.admin-tester-ask { display: grid; gap: .5rem; margin-block: .75rem; }
+.admin-tester-ask > * { margin: 0; }
 .admin-testers-list { display: grid; gap: 1rem; margin-block-start: 1rem; }
 .admin-tester-card { display: grid; gap: .65rem; }
 .admin-tester-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem 1rem; }

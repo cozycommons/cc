@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
@@ -7,6 +7,7 @@ import { formatBytes } from '../fridge/fridgeContent.js';
 import { SECTIONS, rowState, shareRows } from '../fridge/sharing.js';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
+import TesterAsk from './TesterAsk.jsx';
 
 const TARGETS = [
   { id: 'sprout', label: 'Sprout (sprout.cozycommons.dev)' },
@@ -274,6 +275,7 @@ function TesterCard({
 }
 
 export default function TestAccounts({ onAccessLost }) {
+  const askId = useSearchParams()[0].get('ask');
   const [accounts, setAccounts] = useState(null);
   const [fridgeItems, setFridgeItems] = useState(null);
   const [grants, setGrants] = useState([]);
@@ -449,6 +451,16 @@ export default function TestAccounts({ onAccessLost }) {
           Refresh
         </Button>
       </header>
+      {askId && (
+        <TesterAsk
+          key={askId}
+          id={askId}
+          rows={rows}
+          fridgeReady={fridgeItems !== null}
+          onDone={() => setRefresh((n) => n + 1)}
+          onAccessLost={onAccessLost}
+        />
+      )}
       <p className="admin-muted">
         Create isolated test accounts for agents so they can test Sprout and Commons without you signing in with Google.
         Test accounts can never become admins, touch your linked third-party accounts, or change your Fridge files.

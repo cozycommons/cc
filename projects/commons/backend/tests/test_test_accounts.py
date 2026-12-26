@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import importlib.util
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -13,6 +15,7 @@ import pytest
 from admin.routes import router as admin_router
 from commons_account.routes import require_live_user, router as commons_account_router
 from test_accounts import routes as ta_routes
+from test_accounts.asks import ASK_TTL_SECONDS, MAX_OPEN_ASKS, AskBook
 from test_accounts.store import (
     AGENT_KEY_PREFIX,
     MAX_TEST_ACCOUNTS_PER_OWNER,
@@ -239,6 +242,7 @@ def _make_app(monkeypatch):
     monkeypatch.setenv('APPS_DOMAIN', 'cozycommons.dev')
     monkeypatch.setenv('COMMONS_PUBLIC_ORIGIN', 'https://cozycommons.dev')
     ta_routes._RATE_BUCKETS.clear()
+    monkeypatch.setattr(ta_routes, 'ASKS', AskBook())
 
     db = FakeDB()
     app = FastAPI()
@@ -592,3 +596,137 @@ def test_mint_supabase_session_verifies_user_id_and_never_leaks_tokens():
             http_client=FakeHttp(),
         )
     assert exc_info.value.status == 503
+
+
+ASK = {'device': 'mac-mini', 'accounts': ['Battlefront 1', ' Battlefront  2 '], 'share': ['openbf']}
+
+
+def _claim(client, ask, secret=None):
+    return client.post(f"/account/test-accounts/asks/{ask['ask_id']}/claim", json={'claim_secret': secret or ask['claim_secret']})
+
+
+def test_an_agent_asks_and_one_approval_hands_it_the_keys_once(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin, member = auth_for(ADMIN_A), auth_for(MEMBER_ID)
+    opened = client.post('/account/test-accounts/asks', json=ASK)
+    assert opened.status_code == 201 and 'no-store' in opened.headers['cache-control']
+    ask = opened.json()
+    path = f"/admin/test-accounts/asks/{ask['ask_id']}"
+    assert ask['approve_url'] == f"https://cozycommons.dev/admin?section=testers&ask={ask['ask_id']}"
+    assert ask['claim_secret'] not in ask['approve_url']
+    assert _claim(client, ask).json() == {'state': 'pending'}
+
+    for headers in ({}, member):
+        assert client.get(path, headers=headers).status_code in (401, 403)
+        assert client.post(f'{path}/approve', headers=headers).status_code in (401, 403)
+        assert client.post(f'{path}/refuse', headers=headers).status_code in (401, 403)
+    assert client.get(path, headers=admin).json() == {
+        'device': 'mac-mini', 'code': ask['code'], 'accounts': ['Battlefront 1', 'Battlefront 2'], 'share': ['openbf'], 'state': 'pending',
+    }
+
+    approved = client.post(f'{path}/approve', headers=admin)
+    assert [a['label'] for a in approved.json()['test_accounts']] == ['Battlefront 1', 'Battlefront 2']
+    assert client.post(f'{path}/approve', headers=admin).status_code == 409
+    assert client.post(f'{path}/refuse', headers=admin).status_code == 409
+
+    assert _claim(client, ask, 'x' * 43).status_code == 404
+    claimed = _claim(client, ask).json()
+    assert claimed['state'] == 'approved' and [a['label'] for a in claimed['accounts']] == ['Battlefront 1', 'Battlefront 2']
+    assert _claim(client, ask).status_code == 404
+    for account in claimed['accounts']:
+        assert account['agent_key'] not in approved.text
+        exchanged = client.post('/account/test-accounts/exchange', headers={'Authorization': f"Bearer {account['agent_key']}"}, json={'mode': 'token'})
+        assert exchanged.json()['test_user_id'] == account['test_user_id']
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == 2
+
+
+def test_a_refused_ask_makes_nothing(monkeypatch):
+    client, _db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    ask = client.post('/account/test-accounts/asks', json=ASK).json()
+    path = f"/admin/test-accounts/asks/{ask['ask_id']}"
+    assert client.post(f'{path}/refuse', headers=admin).status_code == 204
+    assert client.post(f'{path}/approve', headers=admin).status_code == 409
+    assert _claim(client, ask).json() == {'state': 'refused'}
+    assert client.get(path, headers=admin).status_code == 404
+    assert client.get('/admin/test-accounts', headers=admin).json()['test_accounts'] == []
+
+
+def test_a_second_press_after_a_failure_makes_only_what_is_missing(monkeypatch):
+    client, _db, auth_for = _make_app(monkeypatch)
+    admin_a, admin_b = auth_for(ADMIN_A), auth_for(ADMIN_B)
+    ask = client.post('/account/test-accounts/asks', json=ASK).json()
+    path = f"/admin/test-accounts/asks/{ask['ask_id']}"
+    create, calls = ta_routes.TestAccountStore.create_account, []
+
+    def flaky(self, owner, label):
+        calls.append(label)
+        if len(calls) == 2:
+            raise ta_routes.TestAccountError(503, 'Could not create the test account.')
+        return create(self, owner, label)
+
+    monkeypatch.setattr(ta_routes.TestAccountStore, 'create_account', flaky)
+    assert client.post(f'{path}/approve', headers=admin_a).status_code == 503
+    assert _claim(client, ask).json() == {'state': 'pending'}
+    assert client.post(f'{path}/approve', headers=admin_b).status_code == 409
+    assert client.post(f'{path}/approve', headers=admin_a).status_code == 200
+    assert calls == ['Battlefront 1', 'Battlefront 2', 'Battlefront 2']
+    assert len(_claim(client, ask).json()['accounts']) == 2
+
+
+def test_asks_are_bounded_and_expire(monkeypatch):
+    client, _db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    moment = [1000.0]
+    monkeypatch.setattr(ta_routes, 'ASKS', AskBook(clock=lambda: moment[0]))
+    for bad in ({**ASK, 'accounts': []}, {**ASK, 'accounts': ['a'] * 5}, {**ASK, 'accounts': ['\x07']}, {**ASK, 'share': ['../x']}, {**ASK, 'device': '<b>'}, {**ASK, 'more': 1}):
+        assert client.post('/account/test-accounts/asks', json=bad).status_code == 422
+    ta_routes._RATE_BUCKETS.clear()
+    asks = [client.post('/account/test-accounts/asks', json=ASK) for _ in range(ta_routes.ASK_LIMIT + 1)]
+    assert [r.status_code for r in asks] == [201] * ta_routes.ASK_LIMIT + [429]
+    moment[0] += ASK_TTL_SECONDS
+    first = asks[0].json()
+    assert client.post(f"/admin/test-accounts/asks/{first['ask_id']}/approve", headers=admin).status_code == 404
+    assert _claim(client, first).status_code == 404
+    book = AskBook(clock=lambda: moment[0])
+    for _ in range(MAX_OPEN_ASKS):
+        book.open(device='x', labels=['a'], share=[])
+    with pytest.raises(ta_routes.TestAccountError):
+        book.open(device='x', labels=['a'], share=[])
+    moment[0] += ASK_TTL_SECONDS
+    book.open(device='x', labels=['a'], share=[])
+
+
+def test_the_agent_script_waits_for_the_approval_and_keeps_the_keys_private(monkeypatch, tmp_path, capsys):
+    client, _db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    spec = importlib.util.spec_from_file_location('cozy_tester', Path(__file__).parents[4] / 'scripts' / 'cozy-tester.py')
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    monkeypatch.setattr(script, 'ACCOUNTS_DIR', tmp_path / 'testers')
+    pauses = []
+
+    def post(url, payload, key=None):
+        answer = client.post(urlsplit(url).path, json=payload, headers={'Authorization': f'Bearer {key}'} if key else {})
+        assert answer.status_code < 300, answer.text
+        return answer.json()
+
+    def pause(_seconds):
+        pauses.append(1)
+        if len(pauses) == 2:
+            ask_id = parse_qs(urlsplit(capsys.readouterr().out.split()[-1]).query)['ask'][0]
+            assert client.post(f'/admin/test-accounts/asks/{ask_id}/approve', headers=admin).status_code == 200
+
+    monkeypatch.setattr(script, '_post', post)
+    monkeypatch.setattr(script.time, 'sleep', pause)
+    ask = ['--ask', 'Battlefront 1', '--ask', 'Battlefront 2', '--share', 'openbf']
+    assert script.main(ask) == 0
+    out = capsys.readouterr()
+    files = sorted((tmp_path / 'testers').iterdir())
+    assert [f.name for f in files] == ['battlefront-1.key', 'battlefront-2.key']
+    assert all(f.stat().st_mode & 0o777 == 0o600 and f.read_text().startswith(AGENT_KEY_PREFIX) for f in files)
+    assert AGENT_KEY_PREFIX not in out.out + out.err
+
+    assert script.main(ask) == 0 and len(pauses) == 2  # saved keys need no second approval
+    assert script.main(['--account', 'Battlefront 2', '--mode', 'token']) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1].startswith('sb-access-')

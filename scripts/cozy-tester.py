@@ -5,6 +5,10 @@ Reads the revocable tester key (cct_...) from a private local file (default
 ~/.config/cozy-commons/tester.key, chmod 600) so the secret never appears on
 the command line, in shell history, or in agent transcripts.
 
+No key yet? Ask for one. This prints a link, and an admin opens it and presses Approve:
+  python3 scripts/cozy-tester.py --ask "Sprout QA" --share sprout
+  python3 scripts/cozy-tester.py --account "Sprout QA" --target sprout
+
 Usage:
   python3 scripts/cozy-tester.py --target sprout
   python3 scripts/cozy-tester.py --target commons --next /fridge
@@ -16,22 +20,26 @@ import argparse
 import json
 import os
 from pathlib import Path
+import platform
+import re
 import stat
 import sys
+import time
 import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 
 DEFAULT_API_URL = 'https://api.cozycommons.dev'
 DEFAULT_KEY_FILE = Path.home() / '.config' / 'cozy-commons' / 'tester.key'
+ACCOUNTS_DIR = Path.home() / '.config' / 'cozy-commons' / 'testers'
+ASK_POLL_SECONDS = 3
 
 
 def _read_key(path: Path) -> str:
     if not path.is_file():
         raise SystemExit(
             f'Tester key file not found at {path}.\n'
-            'Create a test account at https://cozycommons.dev/admin?section=testers, '
-            'copy its cct_ key once, and save it with chmod 600.'
+            'Run this script with --ask "NAME" --share GAME_OR_APP and send an admin the link it prints.'
         )
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
@@ -53,6 +61,74 @@ def _validate_api_url(raw: str) -> str:
     return cleaned
 
 
+def _account_key_file(name: str) -> Path:
+    slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
+    if not slug:
+        raise SystemExit('An account name needs at least one letter or digit.')
+    return ACCOUNTS_DIR / f'{slug}.key'
+
+
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(path, flags, 0o600)
+    if hasattr(os, 'fchmod'):
+        os.fchmod(fd, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(text + '\n')
+
+
+def _post(url: str, payload: dict, key: str | None = None) -> dict:
+    headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
+    if key:
+        headers['Authorization'] = f'Bearer {key}'
+    req = urllib.request.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as err:
+        try:
+            detail = json.loads(err.read().decode('utf-8')).get('detail') or ''
+        except Exception:
+            detail = ''
+        problem = f'HTTP {err.code}{": " + str(detail) if detail else ""}'
+        if err.code >= 500:
+            raise urllib.error.URLError(problem) from None
+        raise SystemExit(f'Request failed ({problem})') from None
+
+
+def ask(*, api_url: str, names: list[str], share: list[str], device: str) -> None:
+    """Get keys for accounts that this computer has none for, after an admin's one approval."""
+    files = {name: _account_key_file(name) for name in dict.fromkeys(names)}
+    if len(set(files.values())) < len(files):
+        raise SystemExit('Two of these names are too alike.')
+    absent = [name for name, path in files.items() if not path.is_file()]
+    if not absent:
+        print('This computer already has these keys.', file=sys.stderr)
+        return
+    base = _validate_api_url(api_url) + '/account/test-accounts/asks'
+    try:
+        opened = _post(base, {'device': device, 'accounts': absent, 'share': share})
+    except urllib.error.URLError as err:
+        raise SystemExit(f'Could not reach {base}: {err.reason}') from None
+    print(f"Ask an admin to open this link and press Approve (code {opened['code']}): {opened['approve_url']}", flush=True)
+    end = time.monotonic() + opened['expires_in_seconds']
+    while time.monotonic() < end:
+        time.sleep(ASK_POLL_SECONDS)
+        try:
+            answer = _post(f"{base}/{opened['ask_id']}/claim", {'claim_secret': opened['claim_secret']})
+        except (urllib.error.URLError, TimeoutError):
+            continue
+        if answer['state'] == 'refused':
+            raise SystemExit('The admin refused.')
+        if answer['state'] == 'approved':
+            for name, account in zip(absent, answer['accounts'], strict=True):
+                _write_private(files[name], account['agent_key'])
+                print(f'Saved the key of {name}: {files[name]}', file=sys.stderr)
+            return
+    raise SystemExit('Nobody answered in time. Run this again for a new link.')
+
+
 def exchange(
     *,
     api_url: str,
@@ -65,27 +141,8 @@ def exchange(
     if next_path:
         payload['next'] = next_path
     url = _validate_api_url(api_url) + '/account/test-accounts/exchange'
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode('utf-8'),
-        method='POST',
-        headers={
-            'Authorization': f'Bearer {key}',
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-        },
-    )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as err:
-        detail = ''
-        try:
-            body = json.loads(err.read().decode('utf-8'))
-            detail = body.get('detail') or ''
-        except Exception:
-            detail = ''
-        raise SystemExit(f'Exchange failed (HTTP {err.code}){": " + detail if detail else ""}') from None
+        return _post(url, payload, key)
     except urllib.error.URLError as err:
         raise SystemExit(f'Could not reach {url}: {err.reason}') from None
 
@@ -97,13 +154,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--next', dest='next_path', default=None, help='Optional relative path when --target commons (e.g. /fridge).')
     parser.add_argument('--key-file', default=os.environ.get('COZY_TESTER_KEY_FILE', str(DEFAULT_KEY_FILE)),
                         help='Path to file holding the cct_ key (default ~/.config/cozy-commons/tester.key).')
+    parser.add_argument('--account', metavar='NAME', help='Use the key that --ask saved for this test account.')
+    parser.add_argument('--ask', action='append', metavar='NAME', help='Ask an admin for a test account with this name. Repeat for more.')
+    parser.add_argument('--share', action='append', default=[], metavar='GAME_OR_APP',
+                        help='With --ask: read-only access to this game or app in the admin\'s Fridge, e.g. openbf or sprout.')
+    parser.add_argument('--device', default=re.sub(r'[^A-Za-z0-9_. -]', '-', platform.node()).strip('-_. ')[:64] or 'agent',
+                        help='With --ask: the name the admin sees (default: this computer).')
     parser.add_argument('--api-url', default=os.environ.get('COZY_API_URL', DEFAULT_API_URL),
                         help=f'Commons API origin (default {DEFAULT_API_URL}).')
     parser.add_argument('--out', default=None, help='Write the resulting link or token to this file (mode 0600) instead of stdout.')
     parser.add_argument('--json', dest='as_json', action='store_true', help='Print full JSON response.')
     args = parser.parse_args(argv)
 
-    key = _read_key(Path(args.key_file).expanduser())
+    if args.ask:
+        ask(api_url=args.api_url, names=args.ask, share=args.share, device=args.device)
+        return 0
+    key = _read_key(_account_key_file(args.account) if args.account else Path(args.key_file).expanduser())
     result = exchange(
         api_url=args.api_url,
         key=key,
@@ -121,12 +187,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.out:
         out_path = Path(args.out).expanduser()
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
-        fd = os.open(out_path, flags, 0o600)
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            handle.write(output + '\n')
+        _write_private(out_path, output)
         print(f'Wrote {args.mode} for {result.get("label") or "test account"} to {out_path}', file=sys.stderr)
     else:
         print(output)

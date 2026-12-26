@@ -6,18 +6,19 @@ import hmac
 import os
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
 from commons_account.routes import current_user
 from project_access import NO_STORE
 
+from .asks import ASK_TTL_SECONDS, ASKS, MAX_ACCOUNTS_PER_ASK, Ask
 from .store import (
     AGENT_KEY_PREFIX,
     TestAccountError,
@@ -39,6 +40,10 @@ EXCHANGE_LIMIT = 30
 EXCHANGE_WINDOW_S = 3600
 REDEEM_LIMIT = 30
 REDEEM_WINDOW_S = 3600
+ASK_LIMIT = 10
+ASK_WINDOW_S = 3600
+CLAIM_LIMIT = 60
+CLAIM_WINDOW_S = 60
 INTERNAL_HOST_LIMIT = 60
 INTERNAL_GLOBAL_LIMIT = 600
 MAX_RATE_BUCKETS = 2048
@@ -119,6 +124,18 @@ class CreateTestAccount(BaseModel):
     label: str = Field(min_length=1, max_length=80)
 
 
+class OpenAsk(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    device: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_. -]{0,63}$')
+    accounts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(min_length=1, max_length=MAX_ACCOUNTS_PER_ASK)
+    share: list[Annotated[str, StringConstraints(pattern=r'^[a-z0-9][a-z0-9-]{0,63}$')]] = Field(default_factory=list, max_length=5)
+
+
+class ClaimAsk(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    claim_secret: str = Field(min_length=1, max_length=256)
+
+
 class SignInLinkRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     target: str = Field(default='sprout', min_length=1, max_length=30)
@@ -156,6 +173,37 @@ def create_test_account(payload: CreateTestAccount, request: Request, response: 
     response.headers.update(NO_STORE)
     summary, agent_key = _handle(lambda: _store(request).create_account(str(user.id), payload.label))
     return {'test_account': summary, 'agent_key': agent_key}
+
+
+def _ask_view(ask: Ask) -> dict:
+    return {
+        'device': ask.device, 'code': ask.code, 'accounts': list(ask.labels), 'share': list(ask.share),
+        'state': ask.state,
+    }
+
+
+@admin_router.get('/test-accounts/asks/{ask_id}')
+def read_ask(ask_id: UUID, response: Response, _user=Depends(require_admin)):
+    response.headers.update(NO_STORE)
+    return _handle(lambda: _ask_view(ASKS.get(str(ask_id))))
+
+
+@admin_router.post('/test-accounts/asks/{ask_id}/approve')
+def approve_ask(ask_id: UUID, request: Request, response: Response, user=Depends(require_admin)):
+    response.headers.update(NO_STORE)
+    owner = str(user.id)
+
+    def _work():
+        store = _store(request)
+        return ASKS.approve(ASKS.get(str(ask_id)), owner, lambda label: store.create_account(owner, label))
+
+    return {'test_accounts': _handle(_work)}
+
+
+@admin_router.post('/test-accounts/asks/{ask_id}/refuse', status_code=204)
+def refuse_ask(ask_id: UUID, _user=Depends(require_admin)):
+    _handle(lambda: ASKS.refuse(ASKS.get(str(ask_id))))
+    return Response(status_code=204, headers=NO_STORE)
 
 
 @admin_router.post('/test-accounts/{account_id}/rotate-key')
@@ -215,6 +263,25 @@ def own_test_accounts_summary(request: Request, response: Response, user=Depends
     if is_test_account_user(user):
         raise HTTPException(403, 'Test accounts cannot manage other test accounts.', headers=NO_STORE)
     return {'test_accounts': _handle(lambda: _store(request).list_active_brief(str(user.id)))}
+
+
+@account_router.post('/test-accounts/asks', status_code=201)
+def open_ask(payload: OpenAsk, request: Request, response: Response):
+    """Anyone may ask. Nothing is made until a Commons admin opens the link and approves."""
+    response.headers.update(NO_STORE)
+    _rate_limit(f'ask-ip:{_client_ip(request)}', limit=ASK_LIMIT, window_s=ASK_WINDOW_S)
+    ask, secret = _handle(lambda: ASKS.open(device=payload.device, labels=payload.accounts, share=payload.share))
+    return {
+        'ask_id': ask.id, 'code': ask.code, 'claim_secret': secret, 'expires_in_seconds': ASK_TTL_SECONDS,
+        'approve_url': f'{_commons_origin()}/admin?section=testers&ask={ask.id}',
+    }
+
+
+@account_router.post('/test-accounts/asks/{ask_id}/claim')
+def claim_ask(ask_id: UUID, payload: ClaimAsk, request: Request, response: Response):
+    response.headers.update(NO_STORE)
+    _rate_limit(f'claim-ip:{_client_ip(request)}', limit=CLAIM_LIMIT, window_s=CLAIM_WINDOW_S)
+    return _handle(lambda: ASKS.claim(str(ask_id), payload.claim_secret))
 
 
 @account_router.post('/test-accounts/exchange')

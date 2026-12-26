@@ -27,25 +27,30 @@ with a personal Google account.
   sign-in codes, Fridge grants, and Auth user. If the owning admin is ever
   demoted, the database RPCs immediately reject exchanges and sign-in redemptions.
 
-## Local agent setup (no manual Google sign-in)
+## Local agent setup (one press for the admin)
 
-1. Open `https://cozycommons.dev/admin?section=testers` and create a test
-   account (for example, `Sprout QA`).
-2. Save the shown `cct_...` key once in a private local file (never commit it or
-   paste it in chat):
+1. The agent asks for what it needs and sends the admin the link that is printed:
    ```bash
-   mkdir -p ~/.config/cozy-commons && chmod 700 ~/.config/cozy-commons
-   umask 077 && cat > ~/.config/cozy-commons/tester.key
-   # paste key, press Enter, then Ctrl-D
+   python3 scripts/cozy-tester.py --ask "Battlefront 1" --ask "Battlefront 2" --share openbf
    ```
-3. Toggle on read-only access for **Sprout** (or any other Fridge library) on
-   the test account card or in `/fridge?view=sharing`.
-4. Agents can now mint fresh 5-minute single-use browser sign-in links on demand:
+   `--share` takes a game or app of the admin's Fridge, such as `openbf`,
+   `halo-ce` or `sprout`. The script waits up to 30 minutes for the answer.
+2. The admin opens the link, compares the short code and presses **Approve**.
+   That makes the accounts, shares the named libraries read-only and hands the
+   keys to the waiting script. Nobody copies anything.
+3. The script saves each key in `~/.config/cozy-commons/testers/` (mode 0600).
+   Asking again for the same name on that computer uses the saved key.
+4. Agents mint fresh 5-minute single-use browser sign-in links on demand:
    ```bash
-   python3 scripts/cozy-tester.py --target sprout
-   python3 scripts/cozy-tester.py --target commons --next /fridge
+   python3 scripts/cozy-tester.py --account "Battlefront 1" --target commons --next /arcade
    ```
-   Or mint a short-lived bearer token for API verification:
+   Or a short-lived bearer token for API verification:
    ```bash
-   python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
+   python3 scripts/cozy-tester.py --account "Battlefront 1" --mode token --out /tmp/tester-token.txt
    ```
+
+An open request lives only in the API's memory. It ends after 30 minutes, after
+an answer or when the API restarts, and the keys leave once, only to the script
+that asked. Creating an account by hand at
+`https://cozycommons.dev/admin?section=testers` still works; save that key with
+`chmod 600` as `~/.config/cozy-commons/tester.key` and leave out `--account`.

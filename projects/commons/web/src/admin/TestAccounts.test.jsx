@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TestAccounts from './TestAccounts.jsx';
 import { adminRequest } from './api.js';
 import { commonsRequest } from '../components/commonsIdentity.js';
@@ -88,4 +88,69 @@ it('creates a test account, reveals key once, toggles read-only Fridge access, a
     'https://sprout.cozycommons.dev/_commons/tester-login#code=one-time-code',
   );
   expect(screen.getByLabelText('One-time sign-in link')).toHaveAttribute('data-agent-secret');
+});
+
+describe('a request from an agent', () => {
+  const ASK = { device: 'mac-mini', code: 'AB12-CD34', accounts: ['Battlefront 1', 'Battlefront 2'], share: ['openbf', 'nothing-here'], state: 'pending' };
+  const MADE = ASK.accounts.map((label, i) => ({
+    id: `acc-${i}`, test_user_id: `u-${i}`, label, last_used_at: null, has_active_key: true, key_prefix: 'cct_abcdef12',
+  }));
+  const LIBRARY = [
+    { library_id: 'maps', label: 'openbf-webpaks-v2', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-25T00:00:00Z' },
+    { library_id: 'maps-old', label: 'openbf-webpaks-v1', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-01T00:00:00Z' },
+    { library_id: 'halo', label: 'halo-ce-v1', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-01T00:00:00Z' },
+  ];
+  const open = () => render(<MemoryRouter initialEntries={['/admin?section=testers&ask=ask-1']}><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
+  const puts = () => commonsRequest.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([, options]) => options.body);
+  let approvals;
+  let sharing;
+
+  beforeEach(() => {
+    approvals = 0;
+    sharing = async () => ({ grants: [] });
+    adminRequest.mockImplementation(async (path, options) => {
+      if (path === '/test-accounts') return { test_accounts: approvals ? MADE : [] };
+      if (path === '/test-accounts/asks/ask-1') return ASK;
+      if (path === '/test-accounts/asks/ask-1/approve' && options.method === 'POST') { approvals += 1; return { test_accounts: MADE }; }
+      if (path === '/test-accounts/asks/ask-1/refuse' && options.method === 'POST') return null;
+      throw new Error(`Unexpected adminRequest: ${path}`);
+    });
+    commonsRequest.mockImplementation(async (path, options) => {
+      if (path === '/fridge/library') return { items: LIBRARY };
+      if (options?.method === 'PUT') return sharing();
+      return { grants: [] };
+    });
+  });
+
+  it('is approved with one press, which also shares only what was asked for', async () => {
+    open();
+    expect(await screen.findByText('An agent asks for 2 test accounts')).toBeInTheDocument();
+    expect(screen.getByText('AB12-CD34')).toBeInTheDocument();
+    expect(await screen.findByText(/Star Wars Battlefront/, { selector: '.admin-tester-ask strong' })).toBeInTheDocument();
+    expect(screen.getByText('Not in your Fridge, so not shared: nothing-here')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(/The agent has its keys/)).toBeInTheDocument();
+    expect(approvals).toBe(1);
+    expect(puts()).toEqual(MADE.map((account) => ({ grantee_user_id: account.test_user_id, shared: true, library_ids: ['maps'] })));
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('tries only the sharing again when that failed', async () => {
+    sharing = async () => { throw new Error('Fridge is busy.'); };
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The accounts are made, but sharing failed: Fridge is busy.');
+    sharing = async () => ({ grants: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Try sharing again' }));
+    expect(await screen.findByText(/The agent has its keys/)).toBeInTheDocument();
+    expect(approvals).toBe(1);
+  });
+
+  it('can be refused', async () => {
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Refuse' }));
+    expect(await screen.findByText('Refused. Nothing was made.')).toBeInTheDocument();
+    expect(approvals).toBe(0);
+    expect(puts()).toEqual([]);
+  });
 });
