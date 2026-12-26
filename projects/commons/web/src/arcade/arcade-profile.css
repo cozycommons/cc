@@ -1096,6 +1096,15 @@
   .profile-matches .profile-match-facts{grid-column:2 / 4;grid-row:2}
   .profile-compare-bars{grid-template-columns:minmax(0,1fr)}
 }
+@media(max-width:580px){
+  .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link,.arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link:hover{
+    border-color:transparent;background:none;color:#c4dcf2;
+  }
+  .arcade[data-theme=dark] .arcade-portal--profile .portal-subnav-link[aria-current=page]{border-bottom-color:#ffcf40;background:none;color:#fff}
+  .arcade-portal a.profile-player-chip,.arcade .arcade-profile .profile-action-btn{min-height:40px}
+  .profile-flexes{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .profile-flex-plaque:last-child:nth-child(odd){grid-column:1/-1}
+}
 @media(prefers-reduced-motion:reduce){
   .arcade-profile,.arcade-portal a.profile-player-chip,.arcade .arcade-profile .profile-cart-tab{transition:none}
 }
