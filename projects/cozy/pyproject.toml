@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "cozy-cli"
+version = "0.1.0"
+description = "Cozy Commons CLI — manage Smart Home layouts, furniture, device pins, and future Cozy apps from the terminal."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1,<9",
+]
+
+[project.scripts]
+cozy = "cozy_cli.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/cozy_cli"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

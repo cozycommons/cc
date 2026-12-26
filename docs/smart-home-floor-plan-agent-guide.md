@@ -110,50 +110,50 @@ All coordinates live on a single **`0..100` × `0..100`** canvas with the origin
 
 ---
 
-## 3. Agentic editing & importing (CLI first, GUI optional)
+## 3. Agentic editing & importing (`cozy` CLI first, GUI optional)
 
-Agents and scripts do **not** need a GUI to inspect, rearrange, validate, or sync layouts. The primary interface is the zero-dependency Python CLI **`scripts/smart-home-cli.py`**, which shares the exact backend validator and atomic edit engine.
+Agents and scripts do **not** need a GUI or MCP connection to inspect, rearrange, validate, diff, or sync layouts. Use the **`cozy` CLI** (`projects/cozy/`):
 
-### A. CLI workflow (`scripts/smart-home-cli.py`)
-
-Authenticate remote commands with your revocable per-home `cch_...` key (minted once in `/smart-home` and revocable anytime; never pass a Supabase JWT or put tokens in argv):
+### A. Install & authenticate once
 
 ```bash
-export COZY_HOME_TOKEN="cch_..."  # also reads COZY_HOME_INGEST_TOKEN
+# Editable install from this repo (updates automatically on git pull)
+uv tool install --editable projects/cozy
+
+# Or install directly from GitHub on any machine (no PyPI publishing)
+uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli
+
+# Save a revocable per-home cch_... key to macOS Keychain (or 0600 file on Linux)
+cozy home login
 ```
 
-**Inspect & validate:**
+### B. CLI workflow
+
+Every edit command targets your **live Cozy Commons account** by default, or pass `--file /path/to/apartment-layout.json` to edit a private local file offline. Add `--json` on any command for structured agent output.
 
 ```bash
-# Machine-readable v2 schema, furniture types, and atomic operations
-python3 scripts/smart-home-cli.py schema
+# Inspect schema, live status, or local/live layout
+cozy home layout schema
+cozy home status --json
+cozy home layout show --file /path/to/apartment-layout.json
+cozy home layout validate /path/to/apartment-layout.json
 
-# Validate or inspect a private local layout file
-python3 scripts/smart-home-cli.py validate /path/to/apartment-layout.json
-python3 scripts/smart-home-cli.py show /path/to/apartment-layout.json
+# Rearrange rooms, furniture, and smart device pins
+cozy home furniture move sofa-1 42 20 --rot 90
+cozy home furniture add plant plant-1 --x 64 --y 10 --room living_room
+cozy home pin set switch.living_room_corner_lamp 66 16
 
-# Inspect your live apartment layout & status directly from the terminal
-python3 scripts/smart-home-cli.py show --remote
-python3 scripts/smart-home-cli.py status
-```
-
-**Rearrange rooms, furniture, and smart device pins (local file OR `--remote`):**
-
-```bash
-# Edit a local file
-python3 scripts/smart-home-cli.py set-furniture /path/to/apartment-layout.json --id sofa-1 --x 42 --y 20 --rotation 90
-python3 scripts/smart-home-cli.py set-pin /path/to/apartment-layout.json --entity-id switch.office_light --x 40 --y 44
-
-# Or apply atomic batch operations directly to your live account (stdin pipe friendly)
+# Or apply atomic batch operations over stdin
 echo '[
   {"op":"upsert_furniture","furniture":{"id":"sofa-1","x":42,"y":20,"rotation":90}},
-  {"op":"upsert_furniture","furniture":{"id":"plant-1","type":"plant","room":"living_room","x":64,"y":10}},
-  {"op":"set_pin","entity_id":"switch.living_room_corner_lamp","x_pct":66,"y_pct":16}
-]' | python3 scripts/smart-home-cli.py apply-ops --remote --ops-file -
+  {"op":"set_pin","entity_id":"switch.office_light","x_pct":40,"y_pct":44}
+]' | cozy home apply - --json
 
-# Sync a private JSON file with your Cozy Commons account
-python3 scripts/smart-home-cli.py pull --out /path/to/apartment-layout.json
-python3 scripts/smart-home-cli.py push /path/to/apartment-layout.json
+# Diff, pull, push, or edit in $EDITOR
+cozy home layout diff /path/to/apartment-layout.json
+cozy home layout push /path/to/apartment-layout.json
+cozy home layout pull /path/to/apartment-layout.json
+cozy home layout edit
 ```
 
 ### B. GUI import & visual trace (optional)

@@ -199,6 +199,43 @@ def test_profile_accepts_v2_layout_with_windows_and_furniture():
     assert bad_window.status_code == 422
 
 
+def test_revocable_cch_key_authorizes_cli_state_profile_and_ops_but_not_token_management():
+    client, _db = _make_app()
+    alice_jwt = {"Authorization": "Bearer alice-jwt"}
+    bob_jwt = {"Authorization": "Bearer bob-jwt"}
+
+    key = client.post("/smart-home/token", headers=alice_jwt).json()["token"]
+    cli_hdr = {"Authorization": f"Bearer {key}"}
+
+    assert client.get("/smart-home/state", headers=cli_hdr).status_code == 200
+
+    ops_res = client.post(
+        "/smart-home/profile/ops",
+        headers=cli_hdr,
+        json={
+            "operations": [
+                {"op": "upsert_room", "room": {"id": "living_room", "name": "Main Living", "windows": ["north"]}},
+                {"op": "upsert_furniture", "furniture": {"id": "island-1", "type": "island", "x": 46, "y": 72}},
+                {"op": "set_pin", "entity_id": "switch.office_light", "x_pct": 38, "y_pct": 42},
+            ]
+        },
+    )
+    assert ops_res.status_code == 200
+    profile = ops_res.json()["profile"]
+    assert profile["layout"]["furniture"][0]["id"] == "island-1"
+    assert profile["device_pins"]["switch.office_light"] == {"x_pct": 38.0, "y_pct": 42.0}
+
+    bob_profile = client.get("/smart-home/state", headers=bob_jwt).json()["profile"]
+    assert bob_profile["device_pins"] == {}
+
+    assert client.post("/smart-home/token", headers=cli_hdr).status_code == 401
+    assert client.delete("/smart-home/token", headers=cli_hdr).status_code == 401
+
+    assert client.delete("/smart-home/token", headers=alice_jwt).status_code == 200
+    assert client.get("/smart-home/state", headers=cli_hdr).status_code == 401
+    assert client.post("/smart-home/profile/ops", headers=cli_hdr, json={"operations": []}).status_code == 401
+
+
 def test_ingest_token_push_applies_pin_overrides_and_revokes_immediately():
     client, db = _make_app()
 
