@@ -2,8 +2,10 @@ import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
 import {
   asSave, canPrestige, finishedAnother, hasPrestiged, isBlank, laterProblem, matchResult, rankOf, readProgress as readSave, recordProblem, saveProblem, saveTotals,
 } from './progress.mjs';
+import { ruleCommands, rulesFromParams } from './zombies-options.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
+const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
 const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
@@ -11,6 +13,8 @@ const RANK_MOVED = 'Your rank changed in another tab or on another device. Go ba
 const ELSEWHERE = 'You are also playing in another tab or on another device, so rank from here is not being saved.';
 const REPLY_MS = 15000;
 const STEP_MS = 250;
+const SOLO_LOAD_CHECK_MS = 250;
+const SKIP_PRESS_STEPS = 2;
 const LOAD_WAIT_MS = 20000;
 const CHECK_MS = 3000;
 // The host sends about 20 updates a second, also while the final scores are up.
@@ -103,7 +107,12 @@ export function matchFromParams(params) {
     const alone = players === 1 && params.get('friends') !== '1';
     const asked = params.get('map') || '';
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
-    return alone ? { solo: true, map } : { zombies: true, kind, map, players };
+    if (!alone) return { zombies: true, kind, map, players };
+    const rules = rulesFromParams(params, map);
+    const withRules = rules.length ? { rules } : {};
+    const skipParam = params.get('skip_intro');
+    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules };
+    return { solo: true, map, ...withRules };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes', 'prestige'].includes(kind)) return null;
   if (kind === 'prestige') return { kind, map: '', from: wholeNumber(params.get('from')), rev: wholeNumber(params.get('rev')) };
@@ -332,6 +341,29 @@ const nothing = () => false;
 const NO_SCORE = { check: nothing, leave: nothing, next: nothing, wait: nothing, close: nothing, showing: nothing, pressed: nothing, waitingToSpawn: nothing, hold: nothing };
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
 
+export function readSeenIntros(storage, key = SEEN_INTROS_KEY) {
+  try {
+    const parsed = JSON.parse(storage?.getItem?.(key) || '[]');
+    return new Set(Array.isArray(parsed) ? parsed.filter((m) => ZOMBIES_MAP.test(m)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function markIntroSeen(storage, map, key = SEEN_INTROS_KEY) {
+  if (!storage?.setItem || !ZOMBIES_MAP.test(map || '')) return;
+  const seen = readSeenIntros(storage, key);
+  if (seen.has(map)) return;
+  seen.add(map);
+  try { storage.setItem(key, JSON.stringify([...seen])); } catch { /* private mode */ }
+}
+
+function readDvar(game, name) {
+  if (!game._rex_bo1_dvar_query || !game._rex_bo1_dvar_char) return null;
+  for (const char of name) game._rex_bo1_cmd_char(char.charCodeAt(0));
+  return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
+}
+
 function commandRunner(game) {
   return (line) => {
     for (const char of line) game._rex_bo1_cmd_char(char.charCodeAt(0));
@@ -365,11 +397,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     }
     return done();
   };
-  const notice = () => {
-    if (!game._rex_bo1_dvar_query) return '';
-    for (const char of 'com_errorMessage') game._rex_bo1_cmd_char(char.charCodeAt(0));
-    return Array.from({ length: game._rex_bo1_dvar_query() }, (_, i) => String.fromCharCode(game._rex_bo1_dvar_char(i))).join('');
-  };
+  const notice = () => readDvar(game, 'com_errorMessage') || '';
   // The game stays on an error notice until its text is gone, then returns to the menus by itself. A map that starts loading
   // on top of a notice stops the game, and the host can start the next one at any moment, so the notice goes at once.
   // A guest who is slow to get back can find the next game already running, and so can anyone whose map loads very slowly.
@@ -421,6 +449,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
   let played = false;
   while (running()) {
     if (!await settledInMenus(started)) return;
+    if (!started) ruleCommands([]).forEach(run);
     const kept = played && game._rex_bo1_party_count() > 0;
     if (played && inMenus() && (hosting || kept)) {
       say(hosting ? `the next game starts in ${NEXT_GAME_CHECKS} seconds` : 'the game is over, waiting for the host');
@@ -506,29 +535,63 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
 
 // The game starts the map again by itself about 25 seconds after everyone dies, unless it is paused. It lifts a pause
 // when it opens its own scoreboard, so the page asks again at every check.
-async function runZombiesAlone(game, match, { score, say, sleep, running }) {
+async function runZombiesAlone(game, match, { score, say, sleep, running, storage = null, pressSkip = null, bootMark = () => {} }) {
   const run = commandRunner(game);
   const inMenus = () => game._rex_bo1_in_menus?.() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
   const inGame = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
+  const frames = () => game._rex_webgpu_presented_frames?.() ?? 0;
+  const shouldSkip = () => match.skipIntro === true || (match.skipIntro !== false && readSeenIntros(storage).has(match.map));
+  const onTargetMap = (startFrames) => {
+    if (inMenus() || inGame()) return false;
+    const currentMap = readDvar(game, 'mapname');
+    if (currentMap !== null) return currentMap === match.map;
+    return frames() > startFrames;
+  };
   let settled = 0;
   let playing = 0;
+  let entered = false;
+  let skipTicks = 0;
+  let skipPresses = 0;
+  let startFrames = frames();
+  ruleCommands(match.rules, match.map).forEach(run);
   run(`map ${match.map}`);
+  bootMark('map-sent', match.map);
   say('starting your map');
   while (running()) {
-    await sleep(LOBBY_CHECK_MS);
+    await sleep(playing < 2 && !settled ? SOLO_LOAD_CHECK_MS : LOBBY_CHECK_MS);
     score.check();
     settled = inMenus() ? settled + 1 : 0;
     playing = inGame() ? playing + 1 : 0;
+    if (!entered && playing > 0) {
+      entered = true;
+      markIntroSeen(storage, match.map);
+      if (skipPresses > 0) bootMark('intro-skip', `${match.map} presses=${skipPresses}`);
+      bootMark('in-game', match.map);
+    } else if (!entered && pressSkip && game._rex_bo1_in_menus && shouldSkip() && onTargetMap(startFrames)) {
+      if (skipTicks % SKIP_PRESS_STEPS === 0) {
+        skipPresses += 1;
+        await pressSkip();
+      }
+      skipTicks += 1;
+    }
     if (playing === 2) say('in the game');
     if (settled > MENU_SETTLE_CHECKS) score.leave();
     if (!score.showing()) continue;
     if (!settled) score.hold(!score.pressed());
     if (!score.pressed()) continue;
     score.close();
-    run(settled ? `map ${match.map}` : 'fast_restart');
+    const fromMenus = settled > 0;
+    ruleCommands(match.rules, match.map).forEach(run);
+    run(fromMenus ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
     playing = 0;
-    await sleep(LOBBY_CHECK_MS * MENU_SETTLE_CHECKS);
+    if (fromMenus) {
+      entered = false;
+      skipTicks = 0;
+      skipPresses = 0;
+      startFrames = frames();
+    }
+    await sleep(LOBBY_CHECK_MS);
   }
 }
 
@@ -563,10 +626,10 @@ async function runPrestige({ game, match, progress, run, read, save, sleep }) {
   return { problem: `You are Prestige ${match.from + 1} in this browser, but your account could not be reached. It is sent the next time you play here.` };
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true, storage = null, pressSkip = null, bootMark = () => {} }) {
   const run = commandRunner(game);
   if (match.solo) {
-    await runZombiesAlone(game, match, { score, say, sleep, running });
+    await runZombiesAlone(game, match, { score, say, sleep, running, storage, pressSkip, bootMark });
     return;
   }
   if (match.zombies) {

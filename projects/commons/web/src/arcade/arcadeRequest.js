@@ -6,14 +6,19 @@ export function useArcadeRequest(supabase, game) {
   return useCallback(async (path, method = 'GET', body) => {
     const { data } = await supabase.auth.getSession();
     if (!data?.session?.access_token) throw new Error(`Sign in with Cozy Commons to play ${game}.`);
-    const resp = await fetch(`${api}/arcade/${path}`, {
-      method,
-      headers: {
-        Authorization: 'Bearer ' + data.session.access_token,
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    let resp;
+    try {
+      resp = await fetch(`${api}/arcade/${path}`, {
+        method,
+        headers: {
+          Authorization: 'Bearer ' + data.session.access_token,
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      throw new Error('Could not reach Cozy Commons. Check your connection and try again.');
+    }
     const payload = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const { detail } = payload;
