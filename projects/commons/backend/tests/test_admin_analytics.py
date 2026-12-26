@@ -385,3 +385,36 @@ def test_app_profile_lookups_batch_both_tables(api, monkeypatch):
         assert [call.args for call in table.select.return_value.in_.call_args_list] == [
             ('user_id', ids[:100]), ('user_id', ids[100:]),
         ]
+
+
+def test_a_busy_reader_waits_for_a_turn_instead_of_refusing(monkeypatch):
+    from threading import BoundedSemaphore, Timer
+    from admin import query
+    slots = BoundedSemaphore(1)
+    monkeypatch.setattr(query, 'SLOTS', slots)
+    monkeypatch.setenv('ANALYTICS_DATABASE_URL', 'postgresql://commons_analytics_reader:x@127.0.0.1:1/none')
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def run():
+        with pytest.raises(HTTPException) as refused:
+            query.execute_query('SELECT 1', start, start + timedelta(days=1), None)
+        return refused.value.status_code
+
+    slots.acquire()
+    Timer(0.2, slots.release).start()
+    assert run() == 422
+    slots.acquire()
+    monkeypatch.setattr(query, 'SLOT_WAIT_SECONDS', 0.05)
+    assert run() == 429
+
+
+def test_usage_page_queries_pass_the_validator():
+    import re
+    from pathlib import Path
+    source = (Path(__file__).parents[2] / 'web/src/admin/Usage.jsx').read_text()
+    counts = re.search(r'const COUNTS = `(.*?)`', source, re.S)[1]
+    in_range = re.search(r"const IN_RANGE = '(.*?)'", source)[1]
+    queries = re.findall(r'^  \w+: `(.*?)`,$', source, re.S | re.M)
+    assert len(queries) == 4
+    for sql in queries:
+        validate_query(sql.replace('${COUNTS}', counts).replace('${IN_RANGE}', in_range))

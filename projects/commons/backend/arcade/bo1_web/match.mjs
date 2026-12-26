@@ -80,6 +80,7 @@ const ZOMBIES_LINK = [
 const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
 const LET_FRIENDS_IN = ['set party_joinInProgressAllowed 1', 'set sv_timeout 60'];
 const DEAD_OPS = 'zombietron';
+const DROPPED = /host has left|lost connection|server disconnected/i;
 
 const PRESTIGE_MENU_MS = 4000;
 const PRESTIGE_WAIT_MS = 20_000;
@@ -446,6 +447,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     let last = frames();
     let steady = 0;
     let waiting = false;
+    let restarted = false;
     ENTERING_TIMEOUTS.forEach(run);
     await until(() => {
       const now = frames();
@@ -459,6 +461,14 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       if (!waiting && score.waitingToSpawn()) say('You are in. You spawn when this round ends');
       else if (waiting && !score.waitingToSpawn()) say('in the game');
       waiting = score.waitingToSpawn();
+      const again = hosting && score.showing() && score.pressed();
+      if (again && !restarted) {
+        run('fast_restart');
+        say('starting a new game');
+      } else if (restarted && !again) {
+        say('in the game');
+      }
+      restarted = again;
       return !inGame();
     }, Infinity);
     // The page is closing or the game crashed. A panel would hide the page's own notice.
@@ -736,14 +746,17 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let result = null;
   let seen = null;
   let played = match;
-  let hostLeft = false;
+  let dropped = false;
+  const noticeDrop = () => {
+    if (match.kind === 'join' && playing && !resting) dropped ||= DROPPED.test(readDvar(game, 'com_errorMessage') || '');
+  };
   const report = () => {
-    const about = { seen, gametype: played.gametype, hostLeft };
+    const about = { seen, gametype: played.gametype, dropped };
     if (progress.stopped?.()) {
       after.show(null, null, { ...about, saved: NOT_SAVED });
       return;
     }
-    const facts = before && latest ? matchResult(before, latest, played.gametype, hostLeft) : null;
+    const facts = before && latest ? matchResult(before, latest, played.gametype, dropped) : null;
     const sending = facts && result?.end(facts);
     const [ended, from, to] = [result, before, latest];
     if (progress.elsewhere?.()) {
@@ -764,11 +777,6 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     quiet = now === heard ? quiet + 1 : 0;
     heard = now;
   };
-  const takeNotice = () => {
-    const notice = match.kind === 'join' && readDvar(game, 'com_errorMessage');
-    if (notice) run('set com_errorMessage ""');
-    return Boolean(notice);
-  };
   // Without this the game waits for a host who has left a finished match, and then says the connection was lost.
   const leftFinished = () => {
     listen();
@@ -783,7 +791,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) {
+      await sleep(STEP_MS);
+      noticeDrop();
+    }
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
@@ -798,11 +809,11 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         before = latest;
         played = playedNow();
         result = results.start(played);
-        hostLeft = false;
-        takeNotice();
         heard = 0;
         quiet = 0;
         seen = null;
+        dropped = false;
+        if (readDvar(game, 'com_errorMessage')) run('set com_errorMessage ""');
         steady = 0;
         run('set cl_timeout 60');
         say('in the match');
@@ -823,8 +834,8 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     typeBefore ??= readDvar(game, 'g_gametype');
     if (playing && !resting) {
       resting = true;
-      // A friend who leaves by themselves hears the host until the end and gets no notice.
-      hostLeft = takeNotice() || quiet >= HOST_GONE_STEPS;
+      // A friend who leaves by themselves hears the host until the end.
+      dropped ||= quiet >= HOST_GONE_STEPS;
       report();
       progress.upload();
       after.open(match.kind === 'host' ? (NEXT_MATCH_CHECKS * CHECK_MS) / 1000 : null);

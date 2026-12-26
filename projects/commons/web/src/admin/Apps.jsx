@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Badge, Button, Card } from '@/components/ui';
 import { adminRequest } from './api.js';
 import { Account, AccountPicker, Confirmation, Loading, RequestError, accountLabel, useConfirmation } from './AdminControls.jsx';
 
+const appName = ({ name }) => name[0].toUpperCase() + name.slice(1).replaceAll('-', ' ');
 const roles = { owner: 'Owner', contributor: 'Contributor', member: 'Member' };
 
 function RoleSelect({ label, value, disabled, manifest, onChange }) {
@@ -21,7 +23,7 @@ function AppCard({ app, onUpdate, onAccessLost }) {
   const remove = useConfirmation();
   const { name, url, visibility, owner, members, accounts } = app;
   const isPublic = visibility === 'public';
-  const displayName = name[0].toUpperCase() + name.slice(1);
+  const displayName = appName(app);
   const removed = remove.pending && accountLabel(remove.pending);
 
   async function save(account, nextRole) {
@@ -46,14 +48,13 @@ function AppCard({ app, onUpdate, onAccessLost }) {
   return <Card className="admin-panel admin-card" aria-label={name}>
     <header>
       <h2>{displayName}</h2>
-      <Badge variant="accent">{isPublic ? 'Public — signed-in users are automatically members' : 'Private — invite only'}</Badge>
-      <Badge variant="outline">{app.status}</Badge>
+      {app.status !== 'running' && app.status !== 'active' && <Badge variant="outline">{app.status}</Badge>}
       <a className="admin-action-link" href={url}>Open app ↗</a>
     </header>
-    <p className="admin-muted">App owners can also manage members at <a href="https://apps.cozycommons.dev">apps.cozycommons.dev</a>.</p>
+    <p className="admin-muted">{isPublic ? 'Anyone signed in can use it.' : 'Only people listed here can use it.'}</p>
     {error && <RequestError error={error} />}
     {status && <p role="status">{status}</p>}
-    <h3 ref={remove.fallback} tabIndex={-1}>People with explicit roles</h3>
+    <h3 ref={remove.fallback} tabIndex={-1}>People with a role</h3>
     {removed && <Confirmation label="Confirm removal" busy={busy} onCancel={remove.close}
       message={isPublic ? `${removed} will keep standard Member access because ${displayName} is public.` : `${removed} will lose access to ${displayName}.`}
       onConfirm={() => save(remove.pending, 'none')} />}
@@ -80,7 +81,14 @@ function AppCard({ app, onUpdate, onAccessLost }) {
   </Card>;
 }
 
-export default function Apps({ project, onSelect, onAccessLost }) {
+export function AppRow({ name, details, onOpen }) {
+  return <li><button type="button" className="admin-row" onClick={onOpen}>
+    <span><strong>{name}</strong><span className="admin-user-email">{details}</span></span>
+    <ChevronRight size={18} aria-hidden="true" />
+  </button></li>;
+}
+
+export default function Apps({ project, onSelect, onAccessLost, first, back }) {
   const [apps, setApps] = useState(null);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
@@ -99,18 +107,16 @@ export default function Apps({ project, onSelect, onAccessLost }) {
   }, [retry, onAccessLost]);
 
   const selected = apps?.find((app) => app.name === project);
-  return <section aria-label="Cozy Apps" className="admin-apps">
-    {onSelect && <h3>Cozy Apps</h3>}
+  const update = (updated) => setApps((current) => current.map((item) => item.name === updated.name ? updated : item));
+  if (selected) return <>{back}<AppCard key={selected.name} app={selected} onAccessLost={onAccessLost} onUpdate={update} /></>;
+  return <section className="admin-panel" aria-label="Cozy Apps">
+    <h2>Who can use each app</h2>
+    <ul className="admin-list">
+      {first}
+      {apps?.map((app) => <AppRow key={app.name} name={appName(app)} onOpen={() => onSelect(app.name)}
+        details={`${app.visibility === 'public' ? 'Anyone signed in' : 'Invite only'}${app.status === 'running' || app.status === 'active' ? '' : ` · ${app.status}`}`} />)}
+    </ul>
     {error ? <RequestError error={error} onRetry={() => setRetry((value) => value + 1)} />
-      : !apps ? <Loading label="Loading Cozy Apps" />
-      : !apps.length ? <p>No Cozy Apps found</p>
-      : onSelect && <ul className="admin-project-list">{apps.map((app) => <li key={app.name}>
-        <Button variant="outline" aria-pressed={project === app.name} onClick={() => onSelect(app.name)}>
-          <strong>{app.name}</strong><Badge variant="muted">{app.visibility === 'public' ? 'Public' : 'Private'}</Badge>
-          <span>{Object.keys(app.members).length} with roles · {app.status}</span>
-        </Button>
-      </li>)}</ul>}
-    {(onSelect ? selected ? [selected] : [] : apps || []).map((app) => <AppCard key={app.name} app={app}
-      onAccessLost={onAccessLost} onUpdate={(updated) => setApps((current) => current.map((item) => item.name === app.name ? updated : item))} />)}
+      : !apps ? <Loading label="Loading Cozy Apps" /> : !apps.length && <p>No Cozy Apps found</p>}
   </section>;
 }

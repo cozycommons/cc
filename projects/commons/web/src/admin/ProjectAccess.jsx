@@ -130,7 +130,7 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
       <h3>{title || `${name} access`}</h3>
       {data?.url && <div className="admin-copy">
         <a className="admin-action-link" href={data.url}>Open {name} ↗</a>
-        <Button variant="outline" onClick={copyLink}>Copy project link</Button>
+        <Button variant="outline" onClick={copyLink}>Copy link</Button>
       </div>}
     </header>
     {(description || data) && <p className="admin-muted">{description ?? `Manage who can access ${name}.`}</p>}
@@ -185,19 +185,19 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
             onClick={(event) => confirmation.open(event, entry)}>Cancel</Button>
         </li>)}</ul> : <p>No pending email invites</p>}
       </section>
-      <section className="admin-subpanel">
-        <h4>Commons admins</h4>
+      <details className="admin-disclosure">
+        <summary>Admins can always open it</summary>
         <p>Commons admins have automatic access to {name}. {peopleLink && <Link to={peopleLink}>Manage Commons roles in People</Link>}</p>
         {data.admins.length ? <ul className="admin-account-list">{data.admins.map((admin) => <li key={admin.user_id}><div><Account account={admin} /></div></li>)}</ul>
           : <p>No Commons admins listed</p>}
-      </section>
+      </details>
       {data.env_emails.length > 0 && <section className="admin-subpanel">
         <h4>Legacy environment allowlist</h4>
         <p>These emails have access through the project’s environment configuration.</p>
         <ul className="admin-role-history">{data.env_emails.map((address) => <li key={address}>{address}</li>)}</ul>
       </section>}
       <details className="admin-disclosure">
-        <summary>Recent access history</summary>
+        <summary>History</summary>
         {data.history.length ? <ul className="admin-role-history">{data.history.map((entry) => <li key={entry.id}>
           <strong>{entry.target_label || entry.target_email || entry.target_user_id}</strong> · {historyActions[entry.action] || entry.action.replaceAll('_', ' ')}
           <br /><span>{entry.actor_label || 'System'} · {accessDate(entry.created_at)}</span>

@@ -3,6 +3,7 @@
 Supabase access tokens stay in bounded process memory; cookies/tickets contain
 only random references. Restart signs browsers out. No refresh tokens are kept.
 """
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -168,6 +169,7 @@ class HostedAuth:
         # Each slot is a blocking Supabase call; stay well under the 40-thread pool.
         self.auth_slots = threading.BoundedSemaphore(16)
         self.tester_slots = threading.BoundedSemaphore(4)
+        self.checks = {}
 
     def new_session(self, host, token, family=None):
         if family is None:
@@ -411,6 +413,22 @@ class HostedAuth:
 
     def browser_user(self, request, session):
         who = self.user(session['token']) if session else None
+        return who if who and self.session(request) is session else None
+
+    async def shared_browser_user(self, request, session):
+        """browser_user, with one live check for requests that arrive together.
+
+        A page load sends dozens at once. The answer is dropped as soon as the
+        check finishes, so a revoked sign-in is refused on the next request.
+        """
+        if not session:
+            return None
+        token = session['token']
+        check = self.checks.get(token)
+        if check is None:
+            check = self.checks[token] = asyncio.ensure_future(run_in_threadpool(self.user, token))
+            check.add_done_callback(lambda _: self.checks.pop(token, None))
+        who = await asyncio.shield(check)
         return who if who and self.session(request) is session else None
 
     async def portal_form(self, request):

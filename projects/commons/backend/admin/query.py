@@ -16,6 +16,7 @@ TYPES = set('text varchar date timestamp timestamptz interval numeric int2 int4 
 NODES = set('SelectStmt ResTarget ColumnRef String Integer Float Boolean A_Const A_Star FuncCall A_Expr RangeVar RangeSubselect RangeFunction JoinExpr Alias TypeCast TypeName SortBy WithClause CommonTableExpr WindowDef NullTest BooleanTest BoolExpr CaseExpr CaseWhen CoalesceExpr MinMaxExpr ParamRef SubLink List'.split())
 OPERATORS = {'=', '<>', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%', '||', '~~', '!~~', '~~*', '!~~*'}
 SLOTS = BoundedSemaphore(4)
+SLOT_WAIT_SECONDS = 10
 
 
 def walk(value):
@@ -116,7 +117,7 @@ def execute_query(source, start_at, end_at, project, policy=None):
     import psycopg
     validate_query(source)
     url = reader_url(policy)
-    if not SLOTS.acquire(blocking=False):
+    if not SLOTS.acquire(timeout=SLOT_WAIT_SECONDS):
         raise HTTPException(429, 'Too many queries. Retry shortly.')
     try:
         with psycopg.connect(url, connect_timeout=3, options='-c default_transaction_read_only=on') as connection:

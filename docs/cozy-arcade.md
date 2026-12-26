@@ -828,8 +828,9 @@ menus:
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
 Zombies co-op uses the same page code with the game's own System Link lobby. The lobby outlives a finished game, so the
-next one starts 15 seconds later, or on **Play again**, with whoever is still there. After 4 minutes the host starts
-without anyone missing.
+next one starts 15 seconds later with whoever is still there. After 4 minutes the host starts without anyone missing.
+**Play again** on the final scores does not go back to the lobby: the host's page restarts the map in place, which keeps
+everyone connected.
 
 A friend who comes late joins the running game if the `bo1zm` build can take them in: `rex_bo1_late_join` answers 1 once
 its script patches fit the map, and the host's page then sets `party_joinInProgressAllowed`. The friend spectates and
@@ -878,8 +879,7 @@ fills it from two places, and leaves a line out when the game did not report it:
   the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
 
 **Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
-When the host goes away before the match is over, a guest sees "The host left", and the arcade profile gets no defeat. The
-game's own record still counts the loss. A guest's result names the map and mode the game ran, not the ones in the link.
+A guest's result names the map and mode the game ran, not the ones in the link.
 `after-look.mjs` holds the Multiplayer and Zombies looks and draws their backdrops and medals, so there are no image files.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
@@ -899,7 +899,9 @@ starts and takes that one back later. Each save is compared with the one the ses
 took and the last one written. Between the account's copy and the browser's any number of matches can lie, so that check
 (`laterProblem`) allows a Prestige with matches after it. A save that cannot be read is refused too. The last good save then stays, nothing more is
 saved until the page is opened again, the player is told, and the numbers go into a performance report. A stats reset in
-the game's own menus is refused the same way.
+the game's own menus is refused the same way. A friend whose
+host leaves, or whose connection drops, before the end gets no result on the page or in the arcade profile. The game's own
+record keeps that loss.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's

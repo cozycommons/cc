@@ -403,6 +403,22 @@ describe('Black Ops match start', () => {
     expect(waiting.seen).toContainEqual(['next', 15]);
   });
 
+  it('starts the next co-op game in place when the host presses Play again on the final scores, once per press', async () => {
+    let checks = 0;
+    let showing = false;
+    const score = fakeScore({
+      check() { checks += 1; if (checks === 3) showing = true; if (checks === 8) showing = false; if (checks === 11) showing = true; },
+      showing: () => showing, pressed: () => showing, close() {},
+    });
+    const steps = [...stretch(5, { party: 2 }), ...stretch(16, { menus: 0, party: 2 })];
+    const { game, said } = await playScored('match=host&players=2', steps, score);
+    expect(game.ran.filter((line) => line === 'fast_restart')).toHaveLength(2);
+    expect(said.filter((text) => ['in the game', 'starting a new game'].includes(text))).toEqual(['in the game', 'starting a new game', 'in the game', 'starting a new game']);
+    checks = 0; showing = false;
+    const guest = await playScored('match=join&players=2', steps, score);
+    expect(guest.game.ran).not.toContain('fast_restart');
+  });
+
   it('gives guests a moment to get back when the host presses Play again before the game has closed', async () => {
     let pressed = true;
     const score = fakeScore({ pressed: () => pressed, close() { pressed = false; } });
@@ -738,7 +754,7 @@ describe('Black Ops match start', () => {
       expect((await play({ silentFrom: Infinity, hiccup: [20, 21.5] })).leaves).toBe(0);
     });
 
-    async function dropped({ silent = false, notice = '', counted = false }) {
+    async function leave({ silent = false, counted = false }) {
       const heap = new Uint8Array(1 << 20);
       const view = new DataView(heap.buffer);
       view.setUint32(0x82964ea0 - base, client);
@@ -746,15 +762,9 @@ describe('Black Ops match start', () => {
       const from = savedBytes(savedGame({ losses: counted ? 1 : 0, completed: 3 }));
       const lost = [...savedBytes(savedGame({ losses: 1, completed: 3, kills: 2 }))];
       let now = 0;
-      let text = '';
       const game = Object.assign(fakeGame({ size: from.length }), {
         _rex_bo1_guest_ptr: (address) => address - base,
         _rex_bo1_client_state: () => (now > 20 ? 0 : 10),
-        _rex_bo1_dvar_query: () => {
-          text = game.typed() === 'com_errorMessage' && now > 20 && !game.ran.includes('set com_errorMessage ""') ? notice : '';
-          return text.length;
-        },
-        _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
       });
       const storage = memoryStorage();
       writeProgress(storage, from);
@@ -770,25 +780,49 @@ describe('Black Ops match start', () => {
         results: { start: () => ({ end: async (facts) => { ends.push(facts); } }) },
       });
       vi.unstubAllGlobals();
-      return { hostLeft: after.about[0].hostLeft, ends };
+      return { dropped: after.about[0].dropped, ends };
     }
 
-    it.each([[true], [false]])('saves no defeat when the host leaves a running match (loss counted before the first look: %s)', async (counted) => {
-      for (const sign of [{ silent: true }, { notice: 'Server Disconnected' }]) {
-        const { hostLeft, ends } = await dropped({ ...sign, counted });
-        expect(hostLeft).toBe(true);
-        expect(ends).toEqual([{ kills: 2, deaths: 0, extras: { streak: 0, xp: 0 } }]);
-      }
+    it.each([[true], [false]])('saves no defeat when the host goes silent in a running match (loss counted before the first look: %s)', async (counted) => {
+      const { dropped, ends } = await leave({ silent: true, counted });
+      expect(dropped).toBe(true);
+      expect(ends).toEqual([{ kills: 2, deaths: 0, extras: { streak: 0, xp: 0 } }]);
     });
 
     it('still counts the loss of a friend who leaves by themselves', async () => {
-      const { hostLeft, ends } = await dropped({});
-      expect(hostLeft).toBe(false);
+      const { dropped, ends } = await leave({});
+      expect(dropped).toBe(false);
       expect(ends).toMatchObject([{ result: 'lost', kills: 2 }]);
     });
 
     it('leaves a dropped connection in a running match to the game', async () => {
       expect((await play({ finishAt: Infinity })).leaves).toBe(0);
+    });
+
+    it('takes no defeat from a host who left halfway, and still takes one from a player who quit', async () => {
+      const start = [...savedBytes(savedGame({ losses: 0, completed: 3, kills: 4 }))];
+      const after = [...savedBytes(savedGame({ losses: 1, completed: 3, kills: 6 }))];
+      const leave = async (notice) => {
+        const game = fakeGame({ size: start.length, states: [10, 10, 10, 0] });
+        let step = 0;
+        let asked = '';
+        Object.assign(game, {
+          _rex_bo1_dvar_query: () => { game.typed(); asked = step > 14 ? notice : ''; return asked.length; },
+          _rex_bo1_dvar_char: (i) => asked.charCodeAt(i),
+        });
+        const storage = memoryStorage();
+        writeProgress(storage, Uint8Array.from(start));
+        const ends = [];
+        const sleep = async () => { step += 1; if (step === 13) { game.block.splice(0, after.length, ...after); game.version += 1; } };
+        await runMatch(game, params('mode=mp&match=join'), {
+          progress: await openProgress({ storage }), after: fakePanel(), sleep, running: forChecks(5),
+          results: { start: () => ({ end: async (facts) => { ends.push(facts); } }) },
+        });
+        return ends[0];
+      };
+      expect(await leave('Server Disconnected - Host has left the game')).toEqual({ kills: 2, deaths: 0, extras: { streak: 0, xp: 0 } });
+      expect(await leave('Lost connection to host')).not.toHaveProperty('result');
+      expect(await leave('')).toMatchObject({ result: 'lost', kills: 2 });
     });
 
     it('never makes the host leave', async () => {
@@ -1268,7 +1302,7 @@ describe('Black Ops match start', () => {
       progress, after, results: { start: () => ({ end }) }, say, sleep: async () => {}, running: forChecks(8),
     });
     expect(say).toHaveBeenCalledWith(expect.stringMatching(/not being saved/));
-    expect(show).toHaveBeenCalledWith(null, null, expect.objectContaining({ seen: null, saved: expect.stringMatching(/not being saved/) }));
+    expect(show).toHaveBeenCalledWith(null, null, expect.objectContaining({ seen: null, dropped: false, saved: expect.stringMatching(/not being saved/) }));
     expect(end).not.toHaveBeenCalled();
   });
 

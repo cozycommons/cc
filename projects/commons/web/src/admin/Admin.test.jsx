@@ -30,7 +30,7 @@ it('shows sign-in for anonymous access and denies ordinary accounts', async () =
   expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin');
 });
 it('runs a draft without saving and clears results when filters change', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
   expect(await screen.findByText('[{"events":42}]')).toBeInTheDocument();
@@ -39,7 +39,7 @@ it('runs a draft without saving and clears results when filters change', async (
   await waitFor(() => expect(screen.queryByText('[{"events":42}]')).not.toBeInTheDocument());
 });
 it('saves named SQL and visualization settings', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'My chart' } });
   adminRequest.mockImplementation(async (path, options) => {
@@ -53,7 +53,7 @@ it('saves named SQL and visualization settings', async () => {
 });
 
 it('saves the shared view selector value', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Bar' }));
   expect(screen.getByRole('radio', { name: 'Bar' })).toBeChecked();
@@ -82,7 +82,7 @@ it('keeps existing chart data visible while refreshing', async () => {
       return new Promise((resolve) => { finishRefresh = resolve; });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('Refreshing…')).toBeInTheDocument();
@@ -92,12 +92,12 @@ it('keeps existing chart data visible while refreshing', async () => {
 });
 
 it('opens Cozy Apps from the admin section selector', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('link', { name: 'Projects' }));
+  render(<MemoryRouter initialEntries={['/admin?section=users']}><Admin /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('link', { name: 'Apps' }));
   expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
 });
 
-it('deep links to Chat and restores Projects selection with Back', async () => {
+it('deep links to Chat and restores the Apps selection with Back', async () => {
   function Back() {
     const navigate = useNavigate();
     return <button onClick={() => navigate(-1)}>Browser Back</button>;
@@ -125,10 +125,10 @@ it('keeps Projects available after a failed Analytics load', async () => {
     if (path === '/catalog') return { views: [] };
     if (path === '/apps') return { apps: [] };
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Analytics unavailable');
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('link', { name: 'Projects' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Apps' }));
   expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
 });
 
@@ -144,7 +144,7 @@ it('retries a failed saved query independently', async () => {
       return { rows: [{ users: 12 }] };
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
@@ -164,7 +164,7 @@ it('clears Analytics and unregisters the page agent when a chart refresh is forb
       throw Object.assign(new Error('Forbidden'), { status: 403 });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
   expect(registerPageAgent).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -182,7 +182,7 @@ it('switches to signed out when the catalog fails after a local queries error', 
     if (path === '/queries') throw new Error('Queries unavailable');
     if (path === '/catalog') return new Promise((resolve, reject) => { rejectCatalog = reject; });
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Queries unavailable');
   rejectCatalog(Object.assign(new Error('Session expired'), { status: 401 }));
   expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
@@ -199,10 +199,88 @@ it('retries a non-auth draft run failure and propagates access loss on retry', a
       throw Object.assign(new Error('Forbidden'), { status: 403 });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Invalid query');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Access denied')).toBeInTheDocument();
+});
+
+const report = (sql) => ({
+  rows: sql.includes('UNION ALL') ? [{ project: 'all', people: 4, visits: 120 }, { project: 'arcade', people: 4, visits: 90 }, { project: 'dice', people: 1, visits: 30 }]
+    : sql.includes('generate_series') ? [{ day: '2026-12-24', visits: 70 }, { day: '2026-12-25', visits: 50 }]
+      : sql.includes('route_users') ? [{ id: 'u1', name: 'Taylor', days: 3, last_at: new Date().toISOString() }] : [],
+});
+
+it('opens on Usage, shows one report failing without the others, and retries it', async () => {
+  let failed = false;
+  adminRequest.mockImplementation(async (path, options) => {
+    if (path === '/session') return { id: 'admin' };
+    if (options.body.sql.includes('route_users') && !failed) { failed = true; throw new Error('Query timed out.'); }
+    return report(options.body.sql);
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  expect(await screen.findByText('90 visits · 4 people')).toBeInTheDocument();
+  expect(screen.getByText('None.')).toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Query timed out.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Taylor')).toBeInTheDocument();
+  const before = adminRequest.mock.calls.length;
+  fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
+  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 4));
+  const { start_at: start, end_at: end } = adminRequest.mock.calls.at(-1)[1].body;
+  expect(new Date(end) - new Date(start)).toBe(7 * 86400000);
+});
+
+const touch = (target, type, clientX, clientY = 300) => {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+  Object.assign(event, { pointerId: 1 });
+  Object.defineProperty(event, 'pointerType', { value: 'touch' });
+  fireEvent(target, event);
+};
+const swipe = (target, from, to, down = 0) => {
+  touch(target, 'pointerdown', from);
+  touch(target, 'pointermove', (from + to) / 2, 300 + down);
+  touch(target, 'pointermove', to, 300 + down);
+  touch(target, 'pointerup', to, 300 + down);
+};
+
+it('swipes between tabs, but not while scrolling, at the ends, from the screen edge or in a field', async () => {
+  window.scrollTo = vi.fn();
+  adminRequest.mockImplementation(async (path, options) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/query') return report(options.body.sql);
+    if (path === '/role-history') return [];
+    if (path.startsWith('/users?')) return { users: [], has_more: false };
+    if (path === '/apps') return { apps: [] };
+  });
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  const heading = await screen.findByText('Overview');
+  const open = () => screen.getByRole('navigation', { name: 'Admin sections' }).querySelector('[aria-current]').textContent;
+  swipe(heading, 300, 900);
+  expect(open()).toBe('Usage');
+  swipe(heading, 900, 300, 700);
+  expect(open()).toBe('Usage');
+  swipe(heading, 1020, 300);
+  expect(open()).toBe('Usage');
+  swipe(heading, 900, 300);
+  expect(open()).toBe('People');
+  swipe(await screen.findByRole('searchbox', { name: 'Search people' }), 900, 300);
+  expect(open()).toBe('People');
+  swipe(await screen.findByText('No users found'), 900, 300);
+  expect(open()).toBe('Apps');
+  swipe(await screen.findByText('No Cozy Apps found'), 300, 900);
+  expect(open()).toBe('People');
+});
+
+it('opens Factory from its own link, inside Agents', async () => {
+  adminRequest.mockImplementation(async (path) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path === '/test-accounts') return { test_accounts: [] };
+    if (path === '/factory') return { grants: [], requests: [], operations: { people_search: { path: '/users', query: [] } } };
+  });
+  render(<MemoryRouter initialEntries={['/admin?section=factory']}><Admin /></MemoryRouter>);
+  expect(await screen.findByLabelText('Connection ID')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Agents' })).toHaveAttribute('aria-current', 'page');
 });
