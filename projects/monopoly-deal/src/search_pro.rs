@@ -1520,6 +1520,7 @@ fn settle_replies(s: &mut GameState, unknown_value: f64) {
 struct Outcome {
     landed: GameState,
     landed_beliefs: JsnBeliefs,
+    countered: Option<(GameState, f64)>,
     blocked: Option<(GameState, JsnBeliefs)>,
     p_block: f64,
     bonus: f64,
@@ -1532,6 +1533,7 @@ struct Planner<'a> {
     limit: usize,
     plan_memo: HashMap<u64, f64>,
     lethal_memo: HashMap<u64, f64>,
+    pay_for_counters: bool,
 }
 
 fn mix(mut z: u64) -> u64 {
@@ -1561,6 +1563,22 @@ fn state_key(s: &GameState, beliefs: &JsnBeliefs) -> u64 {
     h
 }
 
+/// `landed` with one of `me`'s Just Say Nos, and its play, spent on cancelling a block.
+pub(crate) fn after_counter(landed: &GameState, me: usize) -> GameState {
+    let mut s = landed.clone();
+    if let Some(pos) = s.players[me]
+        .hand
+        .iter()
+        .position(|&id| s.catalog[id as usize].kind == CardKind::JustSayNo)
+    {
+        s.players[me].hand.remove(pos);
+        if s.active_player == me {
+            s.plays_left = s.plays_left.saturating_sub(1);
+        }
+    }
+    s
+}
+
 impl<'a> Planner<'a> {
     fn new(belief: &'a Belief) -> Self {
         Self {
@@ -1569,6 +1587,7 @@ impl<'a> Planner<'a> {
             nodes: 0,
             limit: usize::MAX,
             plan_memo: HashMap::new(),
+            pay_for_counters: false,
             lethal_memo: HashMap::new(),
         }
     }
@@ -1639,6 +1658,7 @@ impl<'a> Planner<'a> {
             return Outcome {
                 landed,
                 landed_beliefs,
+                countered: None,
                 blocked: None,
                 p_block: 0.0,
                 bonus: bonus / SCALE,
@@ -1673,11 +1693,13 @@ impl<'a> Planner<'a> {
         let mut blocked_beliefs = *beliefs;
         let mut all_land = 1.0;
         let mut block_sum = 0.0;
+        let mut counter_sum = 0.0;
         let count = targets.iter().filter(|&&t| t).count();
         for o in (0..s.num_players).filter(|&o| targets[o]) {
             let block = respond * at_least(&beliefs[o], 1 + my_jsn);
             all_land *= 1.0 - block;
             block_sum += block;
+            counter_sum += respond * at_least(&beliefs[o], 1) - block;
             if landed_beliefs[o] == beliefs[o] {
                 let mut post = beliefs[o];
                 post.iter_mut().skip(1).for_each(|p| *p *= 1.0 - respond);
@@ -1694,8 +1716,11 @@ impl<'a> Planner<'a> {
             }
         }
         let p_block = if wins { 1.0 - all_land } else { block_sum / count as f64 };
+        let countered = (self.pay_for_counters && my_jsn > 0 && !landed.is_terminal())
+            .then(|| (after_counter(&landed, self.me), counter_sum / count as f64));
         Outcome {
             landed,
+            countered,
             landed_beliefs,
             blocked: Some((blocked, blocked_beliefs)),
             p_block,
@@ -1916,7 +1941,15 @@ impl<'a> Planner<'a> {
         let mut best = (0.0, None);
         for a in self.lethal_candidates(s, beliefs) {
             let out = self.outcome(s, a, beliefs);
-            let mut p = (1.0 - out.p_block) * self.lethal(&out.landed, &out.landed_beliefs).0;
+            let mut p = 0.0;
+            let mut p_land = 1.0 - out.p_block;
+            if let Some((state, q)) = &out.countered {
+                if *q > 1e-3 {
+                    p_land -= q;
+                    p += q * self.lethal(state, &out.landed_beliefs).0;
+                }
+            }
+            p += p_land * self.lethal(&out.landed, &out.landed_beliefs).0;
             if let Some((blocked, blocked_beliefs)) = &out.blocked {
                 if out.p_block > 0.0 {
                     p += out.p_block * self.lethal(blocked, blocked_beliefs).0;
@@ -2030,12 +2063,18 @@ impl GrandmasterBot {
 
     /// Best line that wins this turn: its first action and its estimated success probability.
     pub fn find_lethal(&self, state: &GameState) -> Option<(Action, f64)> {
+        self.find_lethal_with(state, false)
+    }
+
+    pub(crate) fn find_lethal_with(&self, state: &GameState, pay_for_counters: bool) -> Option<(Action, f64)> {
         if !matches!(state.decision, PendingDecision::MainTurn) {
             return None;
         }
         let belief = Belief::with_memory(state, state.active_player, self.use_public_memory);
         let blind = blind_state(state, state.active_player);
-        self.lethal_from(&mut Planner::new(&belief), &blind)
+        let mut planner = Planner::new(&belief);
+        planner.pay_for_counters = pay_for_counters;
+        self.lethal_from(&mut planner, &blind)
     }
 
     fn lethal_from(&self, planner: &mut Planner, blind: &GameState) -> Option<(Action, f64)> {

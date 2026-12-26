@@ -1437,7 +1437,7 @@ impl GameState {
                 let score = |c: Color| -> i32 {
                     let cur = ps.sets[c.idx()].len();
                     let need = c.set_size();
-                    if cur + 1 == need && ps.has_non_rainbow_in(c, &self.catalog) {
+                    if cur + 1 == need {
                         100
                     } else if !ps.is_complete_set(c, &self.catalog) {
                         (cur as i32) * 10 + (10 - need as i32)

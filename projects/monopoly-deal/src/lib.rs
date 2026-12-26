@@ -19,4 +19,5 @@ pub mod rng;
 pub mod search_pro;
 pub mod state;
 pub mod study;
+pub mod trace;
 pub mod web_server;

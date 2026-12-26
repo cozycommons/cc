@@ -51,6 +51,12 @@ fn main() {
                 std::process::exit(2);
             }
         }
+        "trace" => {
+            if let Err(message) = monopoly_deal::trace::run_cli(&args[2..]) {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
         "play" => cmd_play(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "cfr-study" => cmd_cfr_study(&args[2..]),
@@ -73,6 +79,7 @@ fn main() {
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
             eprintln!("  study <format|rules|challenge|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--without Kind,...] [--only name,...]");
+            eprintln!("  trace <classic|no_mercy> <2..5> <games> <seed> <out.jsonl>   Record games for an outside rules check");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");

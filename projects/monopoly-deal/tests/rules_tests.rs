@@ -784,3 +784,18 @@ fn test_end_of_turn_extras_go_to_the_discard_pile() {
         s.verify_invariants().unwrap();
     }
 }
+
+#[test]
+fn test_paid_two_color_wild_completes_a_waiting_rainbow_wild() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::DebtCollector);
+    to_set(&mut s, 0, Color::DarkBlue, CardKind::RainbowWild);
+    to_set(&mut s, 1, Color::Green, CardKind::DualWild(Color::Green, Color::DarkBlue));
+    s.step(Action::PlayDebtCollector { hand_idx: 0, target: 1 });
+    while let PendingDecision::PayDebt { .. } = s.decision {
+        let pay = s.legal_actions()[0];
+        s.step(pay);
+    }
+    assert!(s.players[0].is_complete_set(Color::DarkBlue, &s.catalog));
+    s.verify_invariants().unwrap();
+}

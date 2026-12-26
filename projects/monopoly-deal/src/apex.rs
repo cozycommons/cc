@@ -10,7 +10,7 @@ use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rl_trainer::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
-use crate::search_pro::{public_memory_sampling_multiplier, Belief, GrandmasterBot};
+use crate::search_pro::{after_counter, public_memory_sampling_multiplier, Belief, GrandmasterBot};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
 use std::io;
@@ -153,6 +153,11 @@ pub struct ApexProfile {
     /// Share of `empty_hand_bonus` kept for each card still in hand, since a small hand can be
     /// emptied next turn.
     pub near_empty: f64,
+    /// Experiment switches, one bit per change under test.
+    pub fixes: u32,
+    pub bank_shield: f64,
+    pub feed_penalty: f64,
+    pub turn_urgency: f64,
     pub rollout_turns: u32,
     /// Utility gain, beyond noise, needed to override the planner.
     pub override_margin: f64,
@@ -236,6 +241,10 @@ impl ApexProfile {
             hold: [1.0; HOLD_GROUPS],
             empty_hand_bonus: 0.0,
             near_empty: 0.0,
+            fixes: 0,
+            bank_shield: 0.0,
+            feed_penalty: 0.0,
+            turn_urgency: 0.0,
             rollout_turns: 3,
             override_margin: 0.03,
             override_z: 1.5,
@@ -362,6 +371,10 @@ impl ApexProfile {
             hold: std::array::from_fn(|i| get(20 + i, self.hold[i]).clamp(0.0, 4.0)),
             empty_hand_bonus: get(20 + HOLD_GROUPS, self.empty_hand_bonus).clamp(0.0, 40.0),
             near_empty: get(21 + HOLD_GROUPS, self.near_empty).clamp(0.0, 0.95),
+            fixes: self.fixes,
+            bank_shield: self.bank_shield,
+            feed_penalty: self.feed_penalty,
+            turn_urgency: self.turn_urgency,
             rollout_turns: self.rollout_turns,
             override_margin: self.override_margin,
             override_z: self.override_z,
@@ -437,6 +450,10 @@ impl ApexProfile {
             vals.push(v);
         }
         let mut profile = Self::from_vec(&vals);
+        profile.fixes = get_f64("fixes").unwrap_or(0.0) as u32;
+        profile.bank_shield = get_f64("bank_shield").unwrap_or(0.0);
+        profile.feed_penalty = get_f64("feed_penalty").unwrap_or(0.0);
+        profile.turn_urgency = get_f64("turn_urgency").unwrap_or(0.0);
         if let Some(v) = fields.get("rollout_turns").and_then(|s| s.parse::<u32>().ok()) {
             profile.rollout_turns = v.clamp(1, 10);
         }
@@ -468,6 +485,14 @@ impl ApexProfile {
             _ => 0.0,
         };
         base + self.duo_bonus * duo * n as f64 / size as f64
+    }
+
+    fn fix(&self, bit: u32) -> bool {
+        self.fixes & bit != 0
+    }
+
+    fn empty_bonus(&self, cards: usize) -> f64 {
+        self.empty_hand_bonus * self.near_empty.powi(cards as i32)
     }
 
     fn jsn_threshold(&self, bomb: bool) -> f64 {
@@ -693,6 +718,32 @@ impl Read {
             + threats.super_sly_deal
             + threats.market_crash
             + threats.repossession;
+        let next_draw = |ps: &PlayerState| {
+            if profile.fix(32) && ps.hand.is_empty() { 5 } else { 2 }
+        };
+        let horizon = 2 * state.num_players + 2;
+        let (steals, sweeps, pool) = if profile.fix(1024) && state.draw_pile.len() < horizon {
+            let w = 1.0 - state.draw_pile.len() as f64 / horizon as f64;
+            let back = |sweep_only: bool| {
+                let n = state
+                    .discard_pile
+                    .iter()
+                    .filter(|&&id| match state.catalog[id as usize].kind {
+                        CardKind::SuperSlyDeal => true,
+                        CardKind::DealBreaker | CardKind::MarketCrash | CardKind::Repossession => !sweep_only,
+                        _ => false,
+                    })
+                    .count();
+                (w * n as f64).round() as usize
+            };
+            (
+                steals + back(false),
+                threats.super_sly_deal + back(true),
+                total + (w * state.discard_pile.len() as f64) as usize,
+            )
+        } else {
+            (steals, threats.super_sly_deal, total)
+        };
         let holds_steal: [f64; MAX_PLAYERS] = std::array::from_fn(|o| {
             state.players.get(o).map_or(0.0, |ps| {
                 let has_known = belief.known_hands[o].iter().any(|&id| {
@@ -708,7 +759,7 @@ impl Read {
                     1.0
                 } else {
                     let unknown_slots = ps.hand.len().saturating_sub(belief.known_hands[o].len());
-                    p_any(total, steals, unknown_slots + 2, 1.25)
+                    p_any(pool, steals, unknown_slots + next_draw(ps), 1.25)
                 }
             })
         });
@@ -721,7 +772,7 @@ impl Read {
                     1.0
                 } else {
                     let unknown_slots = ps.hand.len().saturating_sub(belief.known_hands[o].len());
-                    p_any(total, threats.super_sly_deal, unknown_slots + 2, 1.25)
+                    p_any(pool, sweeps, unknown_slots + next_draw(ps), 1.25)
                 }
             })
         });
@@ -1152,7 +1203,10 @@ impl<'a> HandView<'a> {
             let natural = kinds().filter(|&k| k == CardKind::Property(c)).count();
             let usable = kinds().filter(|k| wild(k) && k.can_sit_on_color(c)).count();
             let from_wilds = deficit.saturating_sub(natural);
-            if deficit <= 3 && from_wilds <= usable {
+            let solid = natural > 0
+                || self.ps.has_non_rainbow_in(c, self.cat)
+                || kinds().any(|k| matches!(k, CardKind::DualWild(_, _)) && k.can_sit_on_color(c));
+            if deficit <= 3 && from_wilds <= usable && (solid || !self.profile.fix(2)) {
                 options.push((deficit, from_wilds));
             }
         }
@@ -1221,7 +1275,24 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     let (mut score, complete) = table_points(p, s, q, &read.outs);
     let view = HandView::new(p, s, q, read.unknown_value);
     score += p.hand_value_scale * view.total();
-    score += p.empty_hand_bonus * p.near_empty.powi(ps.hand.len() as i32);
+    score += p.empty_bonus(ps.hand.len());
+
+    if p.bank_shield > 0.0 {
+        let floor = if s.ruleset == Ruleset::NoMercy { 8.0 } else { 5.0 };
+        let gap = (floor - ps.bank_value(cat) as f64).max(0.0);
+        score -= p.bank_shield * gap * (ps.total_properties() as f64 / 3.0).min(1.0);
+    }
+    if p.feed_penalty > 0.0 {
+        let fed = Color::ALL
+            .into_iter()
+            .filter(|&c| !ps.sets[c.idx()].is_empty() && !ps.is_complete_set(c, cat))
+            .filter(|&c| {
+                (0..s.num_players)
+                    .any(|o| o != q && s.players[o].sets[c.idx()].len() + 1 == c.set_size())
+            })
+            .count();
+        score -= p.feed_penalty * fed as f64;
+    }
 
     let rival = top_rival(s, q);
     let jsn = ps.hand.iter().filter(|&&id| cat[id as usize].kind == CardKind::JustSayNo).count();
@@ -1232,7 +1303,7 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     }
     if complete > 0 {
         let mut loss = if complete >= 2 { 42.0 * p.second_set_exposure } else { 24.0 };
-        if burst {
+        if burst && !p.fix(512) {
             loss *= 0.6;
         }
         // Several attackers can hold a steal, but at a big table they aim it at the leader.
@@ -1269,6 +1340,10 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
             if creditor as usize == q {
                 score += p.debt_value(o == rival);
             }
+        }
+        if p.turn_urgency > 0.0 && s.num_players > 2 {
+            let gap = (o + s.num_players - q - 1) % s.num_players;
+            threat *= 1.0 + p.turn_urgency * (1.0 - gap as f64 / (s.num_players - 2) as f64);
         }
         worst = worst.max(threat);
         sum += threat;
@@ -1847,6 +1922,7 @@ struct PaymentSolver<'a> {
     payer: &'a PlayerState,
     creditor: &'a PlayerState,
     creditor_weight: f64,
+    flip_wins: bool,
 }
 
 impl<'a> PaymentSolver<'a> {
@@ -1858,6 +1934,10 @@ impl<'a> PaymentSolver<'a> {
             payer: &s.players[payer],
             creditor: &s.players[creditor],
             creditor_weight,
+            flip_wins: p.fix(128)
+                && s.active_player == creditor
+                && s.flips_left > 0
+                && s.players[creditor].complete_sets_count(&s.catalog) >= 2,
         }
     }
 
@@ -1919,7 +1999,20 @@ impl<'a> PaymentSolver<'a> {
             let held = |c: Color| self.creditor.sets[c.idx()].len() + received[c.idx()];
             let finishes = |c: Color| {
                 let solid = received[c.idx()] > 0 || self.creditor.has_non_rainbow_in(c, cat);
-                held(c) + 1 >= c.set_size() && !(solid && held(c) >= c.set_size())
+                let movable = if self.flip_wins {
+                    Color::ALL
+                        .into_iter()
+                        .filter(|&d| d != c && !self.creditor.is_complete_set(d, cat))
+                        .flat_map(|d| self.creditor.sets[d.idx()].iter())
+                        .filter(|&&id| {
+                            let k = cat[id as usize].kind;
+                            matches!(k, CardKind::DualWild(_, _) | CardKind::RainbowWild) && k.can_sit_on_color(c)
+                        })
+                        .count()
+                } else {
+                    0
+                };
+                held(c) + movable + 1 >= c.set_size() && !(solid && held(c) >= c.set_size())
             };
             let gain_on = |c: Color| self.p.progress(c, held(c) + 1) - self.p.progress(c, held(c));
             let to = def
@@ -1933,6 +2026,14 @@ impl<'a> PaymentSolver<'a> {
             let premium = wild_premium(def.kind);
             cost += premium + self.creditor_weight * (gain_on(to) + premium);
             received[to.idx()] += 1;
+        }
+        // The rules take a Hotel off before the House under it.
+        let taken = |kind: CardKind| {
+            items.iter().enumerate().any(|(i, &(_, id))| mask >> i & 1 == 1 && cat[id as usize].kind == kind)
+        };
+        let has_hotel = buildings.iter().any(|&id| cat[id as usize].kind == CardKind::Hotel);
+        if has_hotel && taken(CardKind::House) && !taken(CardKind::Hotel) {
+            cost = f64::INFINITY;
         }
         let was_complete = solid && count >= size;
         let complete = naturals > 0 && left >= size;
@@ -2020,6 +2121,7 @@ impl<'a> PaymentSolver<'a> {
                     })
                 })
                 .map(|mask| self.group_payment(color, group, mask))
+                .filter(|option| option.cost.is_finite())
                 .collect();
             let before = cells.clone();
             for paid in 0..due {
@@ -2179,6 +2281,15 @@ fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
             _ => f64::NEG_INFINITY,
         }),
         PendingDecision::Discard { player } => {
+            if p.fix(4) {
+                return best_by(legal, |a| {
+                    let mut kept = s.clone();
+                    let Some(slot) = hand_slot(a).1 else { return f64::NEG_INFINITY };
+                    kept.players[*player].hand.remove(slot as usize);
+                    points(&kept, *player, read)
+                })
+                .unwrap_or(legal[0]);
+            }
             let view = HandView::new(p, s, *player, read.unknown_value);
             best_by(legal, |a| action_kind(s, a).map_or(f64::NEG_INFINITY, |k| -view.value(k)))
         }
@@ -2221,6 +2332,8 @@ fn settle_replies(s: &mut GameState, read: &Read) {
 struct Outcome {
     landed: GameState,
     landed_beliefs: JsnBeliefs,
+    /// The landed position after `me` spends a Just Say No to get there, and its probability.
+    countered: Option<(GameState, f64)>,
     blocked: Option<(GameState, JsnBeliefs)>,
     p_block: f64,
     bonus: f64,
@@ -2359,7 +2472,22 @@ impl<'a> Planner<'a> {
             if category == CardCategory::Action {
                 landed_beliefs[t] = [1.0, 0.0, 0.0, 0.0];
             }
-            self.spent(s, a)
+            let mut landed = self.spent(s, a);
+            if self.read.profile.fix(16) {
+                let blank = s.catalog.len() as u16 - 1;
+                let moved = (expected.round() as usize).min(s.players[t].hand.len());
+                for _ in 0..moved {
+                    landed.players[t].hand.pop();
+                    landed.players[self.me].hand.push(blank);
+                }
+                let mut bare = landed.clone();
+                let keep = bare.players[self.me].hand.len() - moved;
+                bare.players[self.me].hand.truncate(keep);
+                let view = HandView::new(&self.read.profile, &bare, self.me, self.read.unknown_value);
+                let with = HandView::new(&self.read.profile, &landed, self.me, self.read.unknown_value);
+                bonus -= self.read.profile.hand_value_scale * (with.total() - view.total());
+            }
+            landed
         } else {
             self.simulate(s, a)
         };
@@ -2373,6 +2501,7 @@ impl<'a> Planner<'a> {
             return Outcome {
                 landed,
                 landed_beliefs,
+                countered: None,
                 blocked: None,
                 p_block: 0.0,
                 bonus: bonus / SCALE,
@@ -2406,11 +2535,13 @@ impl<'a> Planner<'a> {
         let mut blocked_beliefs = *beliefs;
         let mut all_land = 1.0;
         let mut block_sum = 0.0;
+        let mut counter_sum = 0.0;
         let count = targets.iter().filter(|&&t| t).count();
         for o in (0..s.num_players).filter(|&o| targets[o]) {
             let block = respond * at_least(&beliefs[o], 1 + my_jsn);
             all_land *= 1.0 - block;
             block_sum += block;
+            counter_sum += respond * at_least(&beliefs[o], 1) - block;
             if landed_beliefs[o] == beliefs[o] {
                 let mut post = beliefs[o];
                 post.iter_mut().skip(1).for_each(|p| *p *= 1.0 - respond);
@@ -2427,8 +2558,11 @@ impl<'a> Planner<'a> {
             }
         }
         let p_block = if wins { 1.0 - all_land } else { block_sum / count as f64 };
+        let countered = (self.read.profile.fix(64) && my_jsn > 0 && !landed.is_terminal())
+            .then(|| (after_counter(&landed, self.me), counter_sum / count as f64));
         Outcome {
             landed,
+            countered,
             landed_beliefs,
             blocked: Some((blocked, blocked_beliefs)),
             p_block,
@@ -2440,6 +2574,25 @@ impl<'a> Planner<'a> {
         let tactics = Tactics::new(s, self.read);
         let hand = &s.players[self.me].hand;
         let kind_at = |i: usize| s.catalog[hand[i] as usize].kind;
+        // Cards past the seventh are discarded anyway, and an emptied hand earns a bigger draw.
+        let weakest = if hand.len() > 7 {
+            let mut values: Vec<f64> =
+                (0..hand.len()).map(|i| tactics.view.value(kind_at(i))).collect();
+            values.sort_unstable_by(f64::total_cmp);
+            Some(values[hand.len() - 8])
+        } else {
+            None
+        };
+        let profile = &self.read.profile;
+        let emptying = if hand.is_empty() {
+            0.0
+        } else {
+            profile.empty_bonus(hand.len() - 1) - profile.empty_bonus(hand.len())
+        };
+        let free_card = |kind: Option<CardKind>| {
+            let cost = kind.map_or(0.0, |k| tactics.view.value(k));
+            emptying + weakest.map_or(0.0, |w| (cost - w).max(0.0))
+        };
         let mut scored: Vec<(f64, Action, Option<u8>)> = Vec::with_capacity(legal.len());
         for &a in legal {
             if a == Action::EndTurn || (matches!(a, Action::PlayGoAgain { .. }) && s.plays_left > 1) {
@@ -2452,7 +2605,10 @@ impl<'a> Planner<'a> {
                     continue;
                 }
             }
-            let v = tactics.score(a);
+            let mut v = tactics.score(a);
+            if self.read.profile.fix(8) && slot.is_some() {
+                v += free_card(slot.map(|i| kind_at(i as usize)));
+            }
             if v >= -9.0 {
                 scored.push((v, a, slot));
             }
@@ -2496,11 +2652,26 @@ impl<'a> Planner<'a> {
             return if next.is_terminal() {
                 self.utility(&next)
             } else {
-                squash(points(&next, self.me, self.read) + FRESH_TURN_POINTS)
+                let p = &self.read.profile;
+                let cards = next.players[self.me].hand.len();
+                let refill = if p.fix(256) {
+                    p.empty_bonus(cards.saturating_sub(3)) - p.empty_bonus(cards)
+                } else {
+                    0.0
+                };
+                squash(points(&next, self.me, self.read) + FRESH_TURN_POINTS + refill)
             };
         }
         let out = self.outcome(s, a, beliefs);
-        let mut v = (1.0 - out.p_block) * self.plan(&out.landed, &out.landed_beliefs) + out.bonus;
+        let mut v = out.bonus;
+        let mut p_land = 1.0 - out.p_block;
+        if let Some((state, p)) = &out.countered {
+            if *p > 1e-3 {
+                p_land -= p;
+                v += p * self.plan(state, &out.landed_beliefs);
+            }
+        }
+        v += p_land * self.plan(&out.landed, &out.landed_beliefs);
         if let Some((blocked, blocked_beliefs)) = &out.blocked {
             if out.p_block > 0.0 {
                 v += out.p_block * self.plan(blocked, blocked_beliefs);
@@ -2568,7 +2739,21 @@ impl<'a> Planner<'a> {
         let refused = self.simulate(s, jsn);
         let accept = self.utility(&accepted);
         let refuse = self.utility(&refused);
-        let countered = self.read.belief.p_has_jsn(opponent);
+        let countered = if self.read.profile.fix(1) {
+            let spare = refused.players[self.me]
+                .hand
+                .iter()
+                .filter(|&&id| s.catalog[id as usize].kind == CardKind::JustSayNo)
+                .count()
+                .min(self.jsn_plays(s, &refused));
+            if opponent == s.active_player && s.plays_left == 0 {
+                0.0
+            } else {
+                at_least(&self.read.belief.jsn[opponent], 1 + spare)
+            }
+        } else {
+            self.read.belief.p_has_jsn(opponent)
+        };
         let play = (1.0 - countered) * refuse + countered * (accept - 0.06).max(-1.0);
         let decisive = accepted.is_terminal() || refused.winner == Some(self.me);
         let reserve = if decisive || is_bomb(s, *defender, effect) {
@@ -2891,7 +3076,7 @@ impl ApexBot {
     fn main_turn(&self, state: &GameState, blind: &GameState, legal: &[Action], planner: &mut Planner, rng: &mut Rng) -> ApexDecision {
         let read = planner.read;
         // `find_lethal` plans on its own blinded copy of the state.
-        let lethal = self.lethal.find_lethal(state);
+        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
         if let Some((action, p)) = lethal {
             if p >= LETHAL_THRESHOLD {
                 return ApexDecision {
@@ -2901,7 +3086,8 @@ impl ApexBot {
             }
         }
         let mut planned = planner.root_values(blind, legal, self.root_width, self.plan_budget);
-        if let Some((a, p)) = lethal {
+        // A sure win may use an action the caller withheld, but a gamble may not.
+        if let Some((a, p)) = lethal.filter(|(a, _)| legal.contains(a)) {
             let gamble = p + (1.0 - p) * (planner.utility(blind) - 0.12);
             match planned.iter_mut().find(|(_, b)| *b == a) {
                 Some(entry) => entry.0 = entry.0.max(gamble),
@@ -3961,6 +4147,23 @@ mod tests {
             });
         }
         assert!(checked >= 5, "only {checked} payments checked");
+    }
+
+    #[test]
+    fn apex_payment_never_takes_the_house_from_under_a_hotel() {
+        let mut setup = Setup::new(Ruleset::Classic, 2).set(0, Color::Red, &[natural(Color::Red); 3]);
+        for kind in [CardKind::House, CardKind::Hotel] {
+            let id = setup.take(kind);
+            setup.s.players[0].buildings[Color::Red.idx()].push(id);
+        }
+        let s = setup.done();
+        for due in 1..=7 {
+            let plan = best_payment(&s, 0, 1, due).unwrap();
+            let at = |bld_idx| plan.iter().position(|&a| a == Action::PayBuilding { color: Color::Red, bld_idx });
+            if let Some(house) = at(0) {
+                assert!(at(1).is_some_and(|hotel| hotel < house), "due {due}: {plan:?}");
+            }
+        }
     }
 
     #[test]

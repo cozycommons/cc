@@ -88,7 +88,12 @@ impl RuleBot<'_> {
         let lays_property = matches!(action, Action::PlayProperty { .. });
         match self.rule {
             Rule::PlayCap(_) | Rule::FireDealBreaker => true,
-            Rule::DumpHand => !(action == Action::EndTurn && s.plays_left > 0 && legal.len() > 1),
+            Rule::DumpHand => {
+                let playable = legal
+                    .iter()
+                    .any(|a| !matches!(a, Action::EndTurn | Action::FlipWild { .. }));
+                !(action == Action::EndTurn && s.plays_left > 0 && playable)
+            }
             Rule::SlowOpening => !lays_property || s.turn_number > 2 * s.num_players as u32,
             Rule::HoldProperties => !lays_property || ps.hand.len() > 7,
             Rule::HideSecondSet => {
@@ -187,7 +192,7 @@ struct Game {
     winner_bank: u32,
     colors: Vec<Color>,
     cards_per_turn: f64,
-    /// Cards kept in hand each time a player chose to end a turn.
+    /// Cards kept in hand, after the discard to seven, each time a player ended a turn.
     kept: Vec<usize>,
 }
 
@@ -220,7 +225,7 @@ fn play(mut s: GameState, bots: &[&dyn Bot], seed: u64) -> Game {
         if matches!(s.decision, PendingDecision::MainTurn) {
             last_main = action;
             if action == Action::EndTurn {
-                game.kept.push(s.players[p].hand.len());
+                game.kept.push(s.players[p].hand.len().min(7));
             }
         }
         s.step(action);
@@ -361,11 +366,11 @@ fn kind_name(kind: CardKind) -> String {
     format!("{kind:?}").replace(", ", "/")
 }
 
-/// Swaps one copy of `kind` from the draw pile into `seat`'s opening hand as an extra card.
-fn gift(mut s: GameState, seat: usize, kind: CardKind) -> Option<GameState> {
+/// Swaps a random card of `seat`'s opening five for a copy of `kind` from the draw pile.
+fn swap_in(mut s: GameState, seat: usize, kind: CardKind, seed: u64) -> Option<GameState> {
     let at = s.draw_pile.iter().position(|&id| s.catalog[id as usize].kind == kind)?;
-    let id = s.draw_pile.remove(at);
-    s.players[seat].hand.push(id);
+    let slot = Rng::from_seed(mix_seed(seed, 11, seat as u64)).gen_range(5);
+    std::mem::swap(&mut s.draw_pile[at], &mut s.players[seat].hand[slot]);
     Some(s)
 }
 
@@ -460,7 +465,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             let bots: Vec<&dyn Bot> = vec![&study.bot; players];
             for &(kind, copies) in kinds.iter().filter(|(k, _)| wanted(&kind_name(*k))) {
                 let (gain, se, used) = study.gain(&base, |d, seat| {
-                    let s = gift(study.deal(d, &study.without), seat, kind)?;
+                    let s = swap_in(study.deal(d, &study.without), seat, kind, study.seed(d))?;
                     Some(play(s, &bots, study.seed(d)).winner)
                 });
                 emit(
@@ -470,10 +475,20 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             }
         }
         "remove-one" | "remove-all" => {
+            let base = study.self_play(&[]);
             for &(kind, copies) in kinds.iter().filter(|(k, _)| wanted(&kind_name(*k))) {
                 let gone = if experiment == "remove-one" { 1 } else { copies };
                 let games = study.self_play(&vec![kind; gone]);
-                emit(&kind_name(kind), format!("\"copies\":{copies},{}", study.summary(&games)))?;
+                let first = |g: &Game| 100.0 * (g.winner == Some(0)) as u8 as f64;
+                let shift: Vec<f64> = games.iter().zip(&base).map(|(g, b)| first(g) - first(b)).collect();
+                let (gain, se) = mean_se(&shift);
+                emit(
+                    &kind_name(kind),
+                    format!(
+                        "\"copies\":{copies},\"first_seat_shift\":{gain:.3},\"first_seat_shift_se\":{se:.3},{}",
+                        study.summary(&games)
+                    ),
+                )?;
             }
         }
         _ => return Err(usage.into()),
@@ -545,6 +560,21 @@ mod tests {
         };
         assert_eq!(pick(0.0), Action::EndTurn);
         assert!(matches!(pick(40.0), Action::BankCard { .. }));
+    }
+
+    #[test]
+    fn swapping_a_card_in_keeps_the_hand_size() {
+        let s = GameState::new(Ruleset::NoMercy, 3, 5);
+        for seat in 0..3 {
+            let t = swap_in(s.clone(), seat, CardKind::DealBreaker, 9).unwrap();
+            t.verify_invariants().unwrap();
+            let count = |s: &GameState| {
+                s.players[seat].hand.iter().filter(|&&id| s.catalog[id as usize].kind == CardKind::DealBreaker).count()
+            };
+            assert_eq!(t.players[seat].hand.len(), s.players[seat].hand.len());
+            assert!(count(&t) >= count(&s));
+            assert_eq!(t.draw_pile.len(), s.draw_pile.len());
+        }
     }
 
     #[test]
