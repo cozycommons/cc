@@ -1,9 +1,10 @@
 import React from 'react';
-import { cleanup, fireEvent, render as renderUI, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderUI, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Crowdset from './Crowdset';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 const render = (node) => renderUI(<BrowserRouter><Routes><Route path="/crowdset/:slug?" element={node} /></Routes></BrowserRouter>);
+import { getPageAgent } from '@/components/ui/agent';
 import { request } from './api';
 import { auth } from '../supabase';
 vi.mock('../supabase', () => ({ auth: { signInWithGoogle: vi.fn() } }));
@@ -50,11 +51,10 @@ it('creates a set, finds it in the catalog, opens it and uploads a video', async
   fireEvent.click(await screen.findByRole('button', { name: 'New set' }));
   expect(screen.getByLabelText('Set name')).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Create set' })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Set name'), { target: { value: `  ${performance.name}  ` } });
+  fireEvent.input(screen.getByLabelText('Set name'), { target: { value: `  ${performance.name}  ` } });
   fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
-  await screen.findByRole('heading', { name: performance.name });
+  expect(await screen.findByLabelText('Add clips')).toBeEnabled();
   expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ name: performance.name });
-  expect(screen.getByLabelText('Add clips')).toBeEnabled();
   expect(screen.getByText('No clips yet.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /All sets/ }));
   await openSet();
@@ -70,7 +70,7 @@ it('shows creation progress and keeps the name when creation fails', async () =>
   request.mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise((resolve, fail) => { reject = fail; }));
   render(<Crowdset />);
   fireEvent.click(await screen.findByRole('button', { name: 'New set' }));
-  fireEvent.change(await screen.findByLabelText('Set name'), { target: { value: performance.name } });
+  fireEvent.input(await screen.findByLabelText('Set name'), { target: { value: performance.name } });
   fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
   expect(screen.getByRole('button', { name: 'Creating…' })).toBeDisabled();
   reject(new Error('Storage unavailable'));
@@ -185,7 +185,7 @@ it('imports a YouTube link and preserves the current player while downloading', 
   render(<Crowdset />);
   await openSet();
   const player = screen.getByLabelText('Current mix');
-  fireEvent.change(screen.getByLabelText('Or add from YouTube'), { target: { value: 'https://youtu.be/9dhFH_G5Bow' } });
+  fireEvent.input(screen.getByLabelText('Or add from YouTube'), { target: { value: 'https://youtu.be/9dhFH_G5Bow' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add video' }));
   await screen.findByText('Downloading from YouTube · 42%…');
   expect(request.mock.calls[1][0]).toBe('/one/youtube');
@@ -314,13 +314,13 @@ it('collapses unused clips with preview posters and omits file sizes', async () 
   render(<Crowdset />);
   await openSet();
   const preview = screen.getByLabelText('Play Back of crowd.mov');
-  const section = preview.closest('details');
-  expect(section).not.toHaveAttribute('open');
-  expect(section.querySelector('summary')).toHaveTextContent('Not in the set 1');
+  const trigger = screen.getByRole('button', { name: 'Not in the set 1' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(document.getElementById(trigger.getAttribute('aria-controls'))).toContainElement(preview);
   expect(preview).toHaveAttribute('poster', '/crowdset/sets/one/clips/unused/thumbnail');
   expect(preview).toHaveAttribute('preload', 'none');
   expect(preview.closest('article')).not.toHaveTextContent('MB');
-  expect(screen.getByLabelText('Play Stage.mp4').closest('details')).toBeNull();
+  expect(document.getElementById(trigger.getAttribute('aria-controls'))).not.toContainElement(screen.getByLabelText('Play Stage.mp4'));
 });
 
 it('pauses other recordings while preserving the two synchronized cut videos', async () => {
@@ -394,4 +394,50 @@ it('lets an admin prepare missing previews without replacing the published playe
   await screen.findByText('Starting processing…');
   expect(request).toHaveBeenLastCalledWith('/one/process', { method: 'POST' });
   expect(screen.getByLabelText('Current cut')).toBe(player);
+});
+
+
+it('keeps Commons home and the Crowdset catalog as distinct header links on a direct set URL', async () => {
+  window.history.replaceState({}, '', '/crowdset/a-night-together');
+  request.mockResolvedValue([performance]);
+  render(<Crowdset />);
+  await screen.findByRole('heading', { name: performance.name });
+  expect(screen.getByRole('link', { name: 'Cozy Commons home' })).toHaveAttribute('href', '/');
+  const product = screen.getByRole('link', { name: 'Crowdset' });
+  expect(product).toHaveAttribute('href', '/crowdset');
+  fireEvent.click(product);
+  await screen.findByRole('heading', { name: 'Sets', exact: true });
+  expect(window.location.pathname).toBe('/crowdset');
+});
+
+it('exposes named catalog controls to agents and opens set creation by agent action', async () => {
+  const agent = getPageAgent();
+  request.mockResolvedValue([performance]);
+  render(<Crowdset />);
+  await screen.findByRole('link', { name: /A night together/ });
+  const scoped = agent.snapshot().filter(({ label }) => ['Find a set', 'New set'].includes(label));
+  expect(scoped.map(({ label }) => label)).toEqual(expect.arrayContaining(['Find a set', 'New set']));
+  fireEvent.input(screen.getByRole('searchbox', { name: 'Find a set' }), { target: { value: 'unlikely venue' } });
+  expect(screen.getByText('No sets found.')).toBeVisible();
+  await act(async () => {
+    expect((await agent.act({ steps: [{ ref: 'New set', action: 'press' }] })).ok).toBe(true);
+  });
+  expect(screen.getByLabelText('Set name')).toHaveFocus();
+});
+
+it('only deletes a set after confirmation and returns to the catalog', async () => {
+  request.mockResolvedValueOnce([performance]).mockResolvedValue(undefined);
+  render(<Crowdset />);
+  await openSet();
+  const trigger = screen.getByRole('button', { name: 'Delete set' });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole('alertdialog', { name: `Delete ${performance.name}?` });
+  expect(dialog).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(request).not.toHaveBeenCalledWith('/one', { method: 'DELETE' });
+  request.mockResolvedValueOnce(undefined).mockResolvedValueOnce([]);
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm deletion' }));
+  expect(await screen.findByText('No sets yet.')).toBeVisible();
+  expect(request).toHaveBeenCalledWith('/one', { method: 'DELETE' });
 });
