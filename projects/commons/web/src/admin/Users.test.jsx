@@ -95,10 +95,10 @@ it.each([true, false])('restores focus after cancel and save when the user remai
   expect(heading).not.toHaveFocus();
   finishRefresh({ users: remains ? [{ ...member, role: 'admin' }] : [], has_more: false });
   if (remains) {
-    expect(await screen.findByRole('button', { name: 'Change role for member@example.test' })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Change role for member@example.test' })).toHaveFocus());
   } else {
     await screen.findByText('Nobody found.');
-    expect(heading).toHaveFocus();
+    await waitFor(() => expect(heading).toHaveFocus());
   }
 });
 
