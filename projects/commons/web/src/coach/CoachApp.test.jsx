@@ -153,7 +153,7 @@ describe('CoachApp', { timeout: 20000 }, () => {
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Clipboard blocked'));
     fireEvent.click(screen.getByRole('button', { name: 'Share replay' }));
     const share = await screen.findByLabelText('Direct replay URL');
-    expect(share).toHaveFocus();
+    await waitFor(() => expect(share).toHaveFocus());
     expect(share.selectionEnd - share.selectionStart).toBe(share.value.length);
     const link = new URL(share.value);
     expect(link.pathname).toBe('/tape/public');
