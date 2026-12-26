@@ -301,3 +301,111 @@ def test_covers_reach_guests_for_launcher_games_and_web_bundles(tmp_path, monkey
     ]):
         with pytest.raises(ValueError, match="Invalid game cover"):
             unpack(build(covers, content_type), tmp_path / f"bad-{index}")
+
+
+def test_active_digest_refresh_never_blocks_loaded_version_and_survives_db_failure():
+    import threading
+    from unittest.mock import MagicMock
+
+    from arcade.package_store import PackageStore
+
+    raw = package_bytes(games=["sprint"])
+    digest = hashlib.sha256(raw).hexdigest()
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowFailingQuery:
+        def select(self, *_):
+            return self
+
+        def eq(self, *_):
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def execute(self):
+            started.set()
+            release.wait(timeout=5)
+            raise RuntimeError("supabase stalled")
+
+    client = MagicMock()
+    client.table.return_value = SlowFailingQuery()
+    pkg_store = PackageStore(client)
+    bundle = pkg_store.prepare(raw)
+    pkg_store.keep(bundle)
+    pkg_store.active = digest
+    pkg_store.checked_at = 0.0  # force stale refresh
+
+    # Stale-while-revalidate returns last-known active digest immediately and refreshes in background.
+    assert pkg_store.active_digest() == digest
+    assert started.wait(timeout=2)
+    # While DB refresh is in flight, loaded versions still serve without waiting on the DB.
+    assert pkg_store.version(digest) is bundle
+    release.set()
+    # After background failure, active digest remains intact.
+    assert pkg_store.active_digest() == digest
+
+
+def with_files(content, extra):
+    """The same package with more files in it."""
+    import io
+    import tarfile
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as old, tarfile.open(fileobj=out, mode="w:gz") as new:
+        for member in old.getmembers():
+            new.addfile(member, old.extractfile(member) if member.isfile() else None)
+        for name, data in extra.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            new.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def compressed(suffix, data):
+    import compression
+    made = {".gz": compression.compress_gzip, ".zst": compression.compress_zstd, ".br": compression.compress_brotli}[suffix](data)
+    if made is None:
+        pytest.skip(f"no codec for {suffix} here")
+    return made
+
+
+@pytest.mark.parametrize("suffix", [".gz", ".zst", ".br"])
+def test_a_package_may_bring_its_own_compressed_copies(tmp_path, suffix):
+    from arcade.package_store import unpack
+    movie = b"compressible movie " * 200_000
+    name = f"files/{hashlib.sha256(movie).hexdigest()}{suffix}"
+    copy = compressed(suffix, movie)
+    unpack(with_files(package_bytes(movie=movie), {name: copy}), tmp_path / "good")
+    assert (tmp_path / "good" / name).read_bytes() == copy
+
+    false = {
+        "other bytes": compressed(suffix, b"X" + movie[1:]), "longer": compressed(suffix, movie + b"X"), "shorter": compressed(suffix, movie[:-1]),
+        "cut off": copy[:-5], "not compressed": movie, "empty": b"", "extra data": copy + b"trailing",
+    }
+    for case, data in false.items():
+        bundle = unpack(with_files(package_bytes(movie=movie), {name: data}), tmp_path / case)
+        assert not (tmp_path / case / name).exists(), case
+        assert bundle.file("main/movie.swf")[0].read_bytes() == movie
+
+
+def test_a_false_copy_of_the_player_or_of_nothing_is_dropped(tmp_path):
+    from arcade.package_store import unpack
+    evil = compressed(".gz", b"alert(1)")
+    unpack(with_files(package_bytes(), {"player/ruffle.js.gz": evil, "player/ghost.js.gz": evil, "files/ghost.gz": evil, "player/ruffle.js.gz.gz": evil}), tmp_path)
+    assert not list(tmp_path.rglob("*.gz"))
+
+
+@pytest.mark.parametrize("suffix", [".gz", ".zst", ".br"])
+def test_a_copy_that_would_fill_the_memory_is_dropped_early(tmp_path, suffix):
+    import tracemalloc
+    from arcade.package_store import unpack
+    bomb = compressed(suffix, bytes(200 * 1024 * 1024))
+    content = with_files(package_bytes(movie=b"\0" * 10), {f"files/{hashlib.sha256(bytes(10)).hexdigest()}{suffix}": bomb})
+    tracemalloc.start()
+    try:
+        unpack(content, tmp_path)
+        assert tracemalloc.get_traced_memory()[1] < 40 * 1024 * 1024
+    finally:
+        tracemalloc.stop()
+    assert not list(tmp_path.rglob(f"*{suffix}"))

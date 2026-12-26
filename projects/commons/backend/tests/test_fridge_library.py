@@ -183,6 +183,9 @@ MEDIA = {'a.mp4': ('video/mp4', 40), 'b.mp4': ('video/mp4', 40), 'c.mp4': ('vide
          'big.mkv': ('video/x-matroska', 70), 'page.html': ('text/html', 12), 'empty.txt': ('text/plain', 0)}
 
 
+A_QUEUED = {'path': 'a.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': 40, 'queue_position': 1}
+
+
 def library_for(client, user_id: str, settings: CacheConfig, members=MEDIA, kind='media'):
     node_id, auth = enrolled_node(client, user_id, f'n{uuid4().hex[:8]}')
     machine = http(client, settings)
@@ -226,7 +229,7 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_past_the_members_
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
-    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert warm(lib, 'a.mp4').json() == {'items': [A_QUEUED]}
     assert fill(lib, 'a.mp4') == {'bytes_ready': 40, 'state': 'hot'}
     assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'
     assert fill(lib, 'b.mp4')['state'] == 'hot'
@@ -273,8 +276,8 @@ def test_pins_hold_at_most_half_the_cap_and_one_thaw_task_per_item(fridge, tmp_p
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
-    assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
-    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [A_QUEUED]}
+    assert warm(lib, 'a.mp4').json() == {'items': [A_QUEUED]}
     assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '1'
     assert fill(lib, 'a.mp4')['state'] == 'hot'
     assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'

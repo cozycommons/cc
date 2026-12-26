@@ -5,6 +5,7 @@ comes from the session or token, never from the body.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import re
@@ -15,7 +16,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -357,9 +358,20 @@ def history(state: Store, user_id: str, game: str) -> JSONResponse:
     }, headers=HEADERS)
 
 
-def page_file(name: str) -> FileResponse:
-    return FileResponse(PAGE_FILES[name], media_type="text/javascript; charset=utf-8",
-                        headers={**HEADERS, "Cross-Origin-Resource-Policy": "same-origin"})
+_PAGE_FILE_CACHE: dict[str, dict[str, bytes]] = {}
+
+
+def page_file(name: str, accept_encoding: str = "") -> Response:
+    from compression import negotiate_memory, precompress_memory
+    cached = _PAGE_FILE_CACHE.get(name)
+    if cached is None:
+        cached = precompress_memory(PAGE_FILES[name].read_bytes())
+        _PAGE_FILE_CACHE[name] = cached
+    encoding, body = negotiate_memory(accept_encoding, cached)
+    headers = {**HEADERS, "Cross-Origin-Resource-Policy": "same-origin", "Vary": "Accept-Encoding"}
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    return Response(body, media_type="text/javascript; charset=utf-8", headers=headers)
 
 
 router = APIRouter()
@@ -445,18 +457,18 @@ def get_matches_from_share(code: str, request: Request, state: Store = Depends(m
 
 
 def _page_file_route(name: str):
-    async def on_api():
-        return page_file(name)
+    async def on_api(request: Request):
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
-    async def on_launch(ticket: str):
+    async def on_launch(ticket: str, request: Request):
         if verify_launch_ticket(ticket) is None:
             raise HTTPException(404)
-        return page_file(name)
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
     def on_share(code: str, request: Request):
         if not SHARE_CODE_RE.fullmatch(code) or share_store(request).resolve(code) is None:
             raise HTTPException(404)
-        return page_file(name)
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
     router.add_api_route(f"/{name}", on_api, methods=["GET"], include_in_schema=False)
     router.add_api_route(f"/w/{{ticket}}/{name}", on_launch, methods=["GET"], include_in_schema=False)

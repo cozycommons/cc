@@ -214,3 +214,166 @@ def test_a_package_holds_up_to_64_games(tmp_path):
         fill(count)
         with pytest.raises(ValueError, match="between 1 and 64 games"):
             check_games(bundle)
+
+
+def test_kids_web_bundle_injects_immutable_base_href_and_keeps_monitor_on_ticket(tmp_path, monkeypatch):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.state.mcp_supabase = Client()
+    app.dependency_overrides[package] = lambda: bundle
+    from arcade import routes as arcade_routes
+    monkeypatch.setattr(arcade_routes, "_resolve_share_bundle", lambda req, digest: bundle)
+
+    client = TestClient(app)
+    kids_ticket = issue_launch_ticket("alice", "kids-puzzle", bundle.digest)["ticket"]
+    kids_resp = client.get(f"/arcade/w/{kids_ticket}/")
+    assert kids_resp.status_code == 200
+    assert f'<base href="/arcade/v/{bundle.digest}/assets/web/kids-puzzle/">' in kids_resp.text
+    assert f'src="/arcade/w/{kids_ticket}/cozy-perf-auto.mjs?game=kids-puzzle"' in kids_resp.text
+
+    adult_ticket = issue_launch_ticket("alice", "halo-ce", bundle.digest)["ticket"]
+    adult_resp = client.get(f"/arcade/w/{adult_ticket}/")
+    assert adult_resp.status_code == 200
+    assert "<base " not in adult_resp.text
+    assert adult_resp.text.endswith('<script type="module" async src="cozy-perf-auto.mjs?game=halo-ce"></script>')
+
+
+def test_kids_session_launch_skips_display_name_db_lookup(tmp_path):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[package] = lambda: bundle
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    calls = []
+
+    def fail_display_name(_user_id):
+        calls.append(_user_id)
+        raise AssertionError("Kids launches should not query display_name")
+
+    app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=fail_display_name)
+    client = TestClient(app)
+    res = client.post("/arcade/sessions", json={"game": "kids-puzzle"})
+    assert res.status_code == 200
+    assert res.json()["kind"] == "web_bundle"
+    assert calls == []
+
+
+def test_package_catalog_falls_back_when_role_lookup_is_temporarily_unavailable(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from arcade import routes as arcade_routes
+
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    monkeypatch.setattr(arcade_routes, "local_package", lambda: bundle)
+
+    def failing_role(_client, _uid):
+        raise HTTPException(503, "Account roles are temporarily unavailable.")
+
+    monkeypatch.setattr(arcade_routes, "user_role", failing_role)
+    app = FastAPI()
+    app.state.mcp_supabase = Client()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    client = TestClient(app)
+    res = client.get("/arcade/package")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["installed"] is True
+    assert body["can_install"] is False
+    assert {g["id"] for g in body["games"]} == {"kids-puzzle", "halo-ce"}
+
+
+def test_kids_shared_blobs_importmap_boost_and_blob_isolation(tmp_path, monkeypatch):
+    from arcade import routes as arcade_routes
+    from arcade.package_store import precompress
+
+    three_js = b"export const Scene = class {};" * 80
+    words_js = b"window.KidsWord = {};" * 10
+    cat_mp3 = b"ID3FAKECAT" * 30
+    swf_secret = b"CWS\x0aPRIVATE_FLASH"
+    html_doc = (
+        b'<!doctype html><html><head><link rel="modulepreload" href="./vendor/three.js" /></head>'
+        b'<body><script src="./words.js"></script><script type="module" src="./game.js"></script></body></html>'
+    )
+
+    assets: dict[str, dict] = {}
+    blobs: dict[str, bytes] = {}
+
+    def add(key: str, data: bytes, ctype: str) -> str:
+        sha = hashlib.sha256(data).hexdigest()
+        blobs[sha] = data
+        assets[key] = {"file": sha, "content_type": ctype}
+        return sha
+
+    three_sha = add("web/kids-a/vendor/three.js", three_js, "text/javascript; charset=utf-8")
+    add("web/kids-b/vendor/three.js", three_js, "text/javascript; charset=utf-8")
+    words_sha = add("web/kids-a/words.js", words_js, "text/javascript; charset=utf-8")
+    add("web/kids-b/words.js", words_js, "text/javascript; charset=utf-8")
+    cat_sha = add("web/kids-a/audio/call-cat.mp3", cat_mp3, "audio/mpeg")
+    add("web/kids-b/audio/call-cat.mp3", cat_mp3, "audio/mpeg")
+    add("web/kids-a/index.html", html_doc, "text/html; charset=utf-8")
+    add("web/kids-b/index.html", html_doc, "text/html; charset=utf-8")
+    swf_sha = add("classic/secret/game.swf", swf_secret, "application/x-shockwave-flash")
+
+    manifest = {
+        "version": 3,
+        "games": {
+            "kids-a": {"title": "Kids A", "kind": "web_bundle", "group": "Kids", "entry": "web/kids-a/index.html", "web_root": "web/kids-a/", "frame_rates": [0], "callbacks": {}},
+            "kids-b": {"title": "Kids B", "kind": "web_bundle", "group": "Kids", "entry": "web/kids-b/index.html", "web_root": "web/kids-b/", "frame_rates": [0], "callbacks": {}},
+            "secret": {"title": "Secret", "kind": "flash", "entry": "classic/secret/game.swf", "frame_rates": [0], "callbacks": {}},
+        },
+        "origins": {},
+        "assets": assets,
+        "api_hosts": [],
+        "wire_key": "test-kids-key",
+    }
+    root = tmp_path / "pkg-shared"
+    (root / "files").mkdir(parents=True)
+    (root / "player").mkdir(parents=True)
+    (root / "player" / "ruffle.js").write_bytes(b"ruffle")
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for sha, data in blobs.items():
+        (root / "files" / sha).write_bytes(data)
+    bundle = Package(root, digest="b" * 64)
+    precompress(bundle)
+
+    app = FastAPI()
+    app.state.mcp_supabase = Client()
+    app.include_router(router, prefix="/arcade")
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    monkeypatch.setattr(arcade_routes, "local_package", lambda: bundle)
+    monkeypatch.setattr(arcade_routes, "user_role", lambda _c, _u: "member")
+    monkeypatch.setattr(arcade_routes, "_resolve_share_bundle", lambda _r, _d: bundle)
+    client = TestClient(app)
+
+    pkg = client.get("/arcade/package").json()
+    three_url = f"/arcade/v/{bundle.digest}/b/{three_sha}.js"
+    boost_url = f"/arcade/v/{bundle.digest}/cozy-kids-boost.js"
+    assert three_url in pkg["kids_preload"]
+    assert boost_url in pkg["kids_preload"]
+
+    ticket = issue_launch_ticket("alice", "kids-a", bundle.digest)["ticket"]
+    page = client.get(f"/arcade/w/{ticket}/")
+    assert page.status_code == 200
+    assert '<script type="importmap">' in page.text
+    assert three_url in page.text
+    assert f'src="/arcade/v/{bundle.digest}/b/{words_sha}.js"' in page.text
+    assert f'"call-cat.mp3":"/arcade/v/{bundle.digest}/b/{cat_sha}.mp3"' in page.text
+    assert f'<script src="{boost_url}"></script>' in page.text
+    assert "'sha256-" in page.headers["content-security-policy"]
+    assert "'unsafe-inline'" not in page.headers["content-security-policy"].split("script-src ")[1].split(";")[0]
+
+    # Shared web blobs serve compressed + immutable; private Flash SWF blobs are strictly 404.
+    got_three = client.get(three_url, headers={"accept-encoding": "gzip"})
+    assert got_three.status_code == 200
+    assert got_three.content == three_js
+    assert "immutable" in got_three.headers["cache-control"]
+    assert got_three.headers["content-encoding"] == "gzip"
+
+    got_boost = client.get(boost_url, headers={"accept-encoding": "gzip"})
+    assert got_boost.status_code == 200
+    assert "cozy-kids-blobs" in got_boost.text
+    assert "immutable" in got_boost.headers["cache-control"]
+
+    assert client.get(f"/arcade/v/{bundle.digest}/b/{swf_sha}.js").status_code == 404
+    assert client.get(f"/arcade/v/{bundle.digest}/b/{swf_sha}.swf").status_code == 404

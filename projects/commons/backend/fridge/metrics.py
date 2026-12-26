@@ -5,9 +5,13 @@ docs/cozy-fridge/TECH.md Invariant 4 (never emits raw member paths or untrusted 
 """
 from __future__ import annotations
 
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from datetime import date
 import math
 import re
+import threading
+import time
 
 GIB = 1 << 30
 VALID_ENDPOINTS = frozenset({'fridge_content', 'fridge_warm', 'arcade_map'})
@@ -23,6 +27,65 @@ BENCHMARKS_USD_PER_GIB = {
     'r2_storage_month': 0.015,
     's3_egress': 0.09,
 }
+
+
+MAX_RUNNING_THAWS = 512
+MAX_TIMED_THAWS = 1000
+
+
+def _percentile(values: list[int], share: float) -> int:
+    return sorted(values)[math.ceil(len(values) * share) - 1]
+
+
+class ThawClock:
+    """Splits a thaw's time into waiting for a computer, reaching the first byte, and sending the rest.
+
+    It lives in this process's memory, so it starts empty after a restart. The database keeps only the total,
+    which the three parts add up to. A thaw that this process did not see from its claim on is left out.
+    """
+
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
+        self._now = now
+        self._lock = threading.Lock()
+        self._running: OrderedDict[str, tuple[float, float | None]] = OrderedDict()
+        self._timed: deque[tuple[str, int, int, int]] = deque(maxlen=MAX_TIMED_THAWS)
+        self.on_timed: Callable[[int, int, int], None] | None = None
+
+    def claimed(self, task_id: str) -> None:
+        with self._lock:
+            self._running.pop(task_id, None)
+            self._running[task_id] = (self._now(), None)
+            if len(self._running) > MAX_RUNNING_THAWS:
+                self._running.popitem(last=False)
+
+    def first_byte(self, task_id: str) -> None:
+        with self._lock:
+            claimed_at, first_byte_at = self._running.get(task_id, (None, None))
+            if claimed_at is not None and first_byte_at is None:
+                self._running[task_id] = (claimed_at, self._now())
+
+    def finished(self, task_id: str, owner_user_id: str, total_ms: int) -> None:
+        with self._lock:
+            claimed_at, first_byte_at = self._running.pop(task_id, (None, None))
+            if claimed_at is None or first_byte_at is None:
+                return
+            first_byte_ms = round((first_byte_at - claimed_at) * 1000)
+            transfer_ms = round((self._now() - first_byte_at) * 1000)
+            queue_ms = max(0, total_ms - first_byte_ms - transfer_ms)
+            self._timed.append((owner_user_id, queue_ms, first_byte_ms, transfer_ms))
+        if self.on_timed is not None:
+            self.on_timed(queue_ms, first_byte_ms, transfer_ms)
+
+    def summary(self, owner_user_id: str) -> dict:
+        with self._lock:
+            timed = [parts for owner, *parts in self._timed if owner == owner_user_id]
+        phases = zip(('queue_ms', 'first_byte_ms', 'transfer_ms'), zip(*timed) if timed else ((), (), ()))
+        return {'samples': len(timed), **{
+            name: {'p50': _percentile(values, 0.5), 'p95': _percentile(values, 0.95)} if values else None
+            for name, values in phases}}
+
+
+thaw_clock = ThawClock()
 
 
 def clamp_days(days) -> int:
@@ -76,6 +139,7 @@ def compute_metrics(
     cache_usage: dict,
     cap_bytes: int,
     days: int,
+    thaw_phases: dict | None = None,
 ) -> dict:
     """Aggregate daily usage rows and compute storage + egress cost-savings estimates."""
     window_days = clamp_days(days)
@@ -290,4 +354,5 @@ def compute_metrics(
         'by_app': apps_out,
         'by_endpoint': endpoints_out,
         'daily': sorted(by_day.values(), key=lambda item: item['day'], reverse=True),
+        'thaw_phases': thaw_phases,
     }

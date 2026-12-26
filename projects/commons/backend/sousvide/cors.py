@@ -16,7 +16,7 @@ class ChefsComputeCors:
         self.app = CORSMiddleware(app, allow_origins=[origin for origin in commons_origins if origin != CHEFS_ORIGIN],
                                   allow_credentials=True,
                                   allow_methods=['*'], allow_headers=['*'],
-                                  expose_headers=['ETag', 'X-Accel-Buffering'])
+                                  expose_headers=['ETag', 'X-Accel-Buffering', 'X-Request-ID', 'Server-Timing'])
         self.cors = {
             method: CORSMiddleware(app, allow_origins=[CHEFS_ORIGIN], allow_methods=[method],
                                    allow_headers=['Content-Type'])

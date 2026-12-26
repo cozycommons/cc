@@ -1,9 +1,11 @@
 """Tests for serving and pre-warming Arcade web_bundle map packs from Cozy Fridge."""
+import asyncio
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import anyio.to_thread
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from arcade.fridge_maps import MAX_WARM_MAPS, list_fridge_maps, warm_fridge_maps
 from arcade.web_profiles import issue_launch_ticket
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
+from fridge.bell import bytes_landed
 from fridge.store import StoreRefusal
 from tests.test_arcade_web_shares import API, PLAYER, _make_app
 
@@ -917,3 +920,24 @@ def test_repeated_ranges_of_a_hot_file_skip_the_store(monkeypatch, tmp_path):
     assert b"".join(parts) == b"0123456789"
     assert len(ctx.fridge.opened_calls) == 1
     assert sum(event[4].get("bytes_served", 0) for event in ctx.fridge.usage_events) == 10
+
+
+def test_a_cold_map_waits_without_a_worker_thread(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(fridge_routes, "waiters", fridge_routes.Waiters(64, 16))
+    data = b"COLD-MAP" * 20
+    lib_id = ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("a10.map", data, "application/octet-stream")], hot=False)
+    item_id = fridge_cache.item_id(lib_id, "a10.map")
+
+    async def play():
+        threads = anyio.to_thread.current_default_thread_limiter()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(ctx.env.app), base_url=PLAYER) as player:
+            reads = [asyncio.create_task(player.get(f"/arcade/w/{ctx.ticket}/data/maps/a10.map")) for _ in range(20)]
+            async with asyncio.timeout(5):
+                while not (fridge_routes.waiters.held.total() == 20 and threads.borrowed_tokens == 0):
+                    await asyncio.sleep(0.01)
+            ctx.fridge.set_item_state(lib_id, ctx.owner_id, "a10.map", data, state="hot", bytes_ready=len(data))
+            bytes_landed.ring(item_id)
+            return await asyncio.gather(*reads)
+
+    assert [(reply.status_code, reply.content) for reply in asyncio.run(play())] == [(200, data)] * 20

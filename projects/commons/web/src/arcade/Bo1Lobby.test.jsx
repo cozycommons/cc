@@ -815,7 +815,15 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     healthy = false;
     fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Request failed.');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/^Request failed\. CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC · build /);
+    expect(screen.getByRole('button', { name: 'Copy photo code' })).toBeTruthy();
+    const sent = fetch.mock.calls.filter(([, options]) => options?.headers?.['X-Request-ID']);
+    const report = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/arcade/telemetry/load'))[1].body);
+    expect(report).toMatchObject({ game: 'bo1', surface: 'arcade', group: 'shooter', outcome: 'session_error', error: 'Request failed.' });
+    expect(alert.textContent).toContain(report.photo_code);
+    expect(sent.map(([, options]) => options.headers['X-Request-ID'])).toContain(report.request_id);
+    expect(report.request_id).toMatch(new RegExp(`^cz-${report.trace}-\\d+$`));
     expect(screen.getByText('Mason')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
   });
