@@ -524,7 +524,7 @@ export function startRhino(canvas, report, saved) {
     }
     const falling = loss.kind === 'fall';
     if (falling) {
-      if (friend.visible) friend.userData.flail(loss.elapsed);
+      if (friend.visible) friend.userData.flail(loss.elapsed, true);
       else landscape.flail(loss.elapsed);
     }
     const bend = T.MathUtils.smoothstep(t, 0, 0.69);

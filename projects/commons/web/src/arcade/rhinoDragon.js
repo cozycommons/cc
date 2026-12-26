@@ -1,3 +1,4 @@
+import { dress, rigDragon } from './rhinoModels';
 import * as T from 'three';
 
 const { sin, cos, PI } = Math;
@@ -311,7 +312,9 @@ export function dragon(parent) {
     part(torso, spike, 0xb58c52, 0, y, z, 0.047, 0.24 - i * 0.008, 0.104, 0.57);
   }
   bake();
+  const drake = keep(dress(model, 'dragon', rigDragon, [...model.children]));
   function animate(t, flying, walking = false) {
+    if (drake.rig) return drake.rig.animate(t, flying, walking);
     const beat = sin(t * 8.2);
     torso.position.y = 0.79 + (flying ? 0.064 * beat : 0.021 * sin(t * 2.67));
     moveTail(t, flying);

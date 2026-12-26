@@ -1,3 +1,5 @@
+import { dress } from './rhinoModels';
+import { rigKito } from './rhinoKito';
 import * as T from 'three';
 
 const grid = [
@@ -315,7 +317,16 @@ export function giraffe(parent, shape) {
       }
     }
   }
-  animal.userData.flail = (t) => {
+  const kito = dress(animal, 'kito', rigKito, [...animal.children]);
+  paints.set(animal, kito);
+  let previous = 0;
+  animal.userData.flail = (t, fall = false) => {
+    if (kito.rig) {
+      const dt = t > previous ? Math.min(0.06, (t - previous) / 0.55) : 1 / 60;
+      previous = t;
+      kito.rig.animate(t / 0.55, t ? 1 : 0, 0, 0, false, dt, fall ? t : 0);
+      return;
+    }
     const phase = t * 14;
     trunk.position.y = t ? 0.032 * Math.sin(phase * 2) : 0;
     head.rotation.x = t ? 0.063 * Math.sin(phase * 2 - 0.4) : 0;

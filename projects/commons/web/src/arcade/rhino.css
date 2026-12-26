@@ -540,3 +540,50 @@
     grid-template-columns: repeat(6, 65px);
   }
 }
+.rhino-credits {
+  position: absolute;
+  top: 114px;
+  right: 16px;
+  z-index: 30;
+  font-size: 13px;
+}
+.rhino-credits summary {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  background: #182346;
+  color: white;
+  cursor: pointer;
+  font-size: 19px;
+}
+.rhino-credits summary::-webkit-details-marker {
+  display: none;
+}
+.rhino-credits div {
+  position: absolute;
+  right: 0;
+  top: 40px;
+  width: min(310px, 90vw);
+  max-height: calc(100dvh - 160px);
+  background: #142343f5;
+  border-radius: 16px;
+  padding: 16px;
+  overflow: auto;
+  touch-action: pan-y;
+  font-weight: 500;
+  line-height: 1.45;
+}
+.rhino-credits p {
+  margin-top: 8px;
+}
+.rhino-credits a {
+  color: #ffe498;
+  text-decoration: underline;
+}
+@media (max-width: 620px) {
+  .rhino-credits {
+    right: 8px;
+  }
+}
