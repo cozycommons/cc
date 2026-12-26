@@ -1,3 +1,4 @@
+import midnight from './Midnight-run.mp3';
 import parkTrack from './park-run.mp3';
 import { cast, cues } from './rhinoVoices';
 import chaseTrack from './zoo-run.mp3';
@@ -28,7 +29,11 @@ export function gameSound() {
   }
   function duck() {
     if (bed)
-      bed.gain.setTargetAtTime(speech ? 0.055 : mode === 'park' ? 0.32 : 0.72, context.currentTime, 0.06);
+      bed.gain.setTargetAtTime(
+        speech ? 0.055 : mode === 'night' ? 0.39 : mode === 'park' ? 0.32 : 0.72,
+        context.currentTime,
+        0.06,
+      );
   }
   async function music(next) {
     if (next !== mode) {
@@ -37,7 +42,7 @@ export function gameSound() {
       mode = next;
     }
     if (!mode || !context || track) return;
-    const buffer = await decode(mode === 'park' ? parkTrack : chaseTrack);
+    const buffer = await decode(mode === 'night' ? midnight : mode === 'park' ? parkTrack : chaseTrack);
     if (!buffer || next !== mode || track || context.state === 'closed') return;
     track = context.createBufferSource();
     track.buffer = buffer;
