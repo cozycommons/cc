@@ -921,7 +921,8 @@ that changes `progress.mjs` alone must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
-own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together. A [test account](test-accounts.md)
+also reads its owner's `bo1-*` libraries. A library shared with anyone else stays hidden.
 
 `bin/web/` can also hold packs that spare the game work while you play. The page fetches three for the map it starts on:
 
