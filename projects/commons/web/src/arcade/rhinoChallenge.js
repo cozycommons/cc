@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-const { PI, sin, cos, min, max } = Math;
+const { sin, cos, min, max } = Math;
 export function hazards(scene) {
   const g = new T.PlaneGeometry(64, 2.35, 60, 6);
   const mat = new T.MeshBasicMaterial({ transparent: true, opacity: 0.78, side: T.DoubleSide });

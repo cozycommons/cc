@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-const { random, sin, cos, PI } = Math;
+const { random, sin, cos } = Math;
 function surface(ice) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 512;
