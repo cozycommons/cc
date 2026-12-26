@@ -36,6 +36,8 @@ export function watchPreview(game) {
     'rhinoStairs.js',
     'rhinoDragon.js',
     'rhinoCutout.js',
+    'rhinoTrain.js',
+    'rhinoCrossing.js',
 
     'rhinoVehicle.js',
     'rhinoHighway.js',

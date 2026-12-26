@@ -1,3 +1,5 @@
+import { haunt } from './rhinoHaunt';
+import { tracks } from './rhinoTrain';
 import { cutout } from './rhinoCutout';
 import { giraffe } from './rhinoMaze';
 import { makeVehicle, disposeVehicles } from './rhinoVehicle';
@@ -8,6 +10,7 @@ import { createEffects } from './rhinoEffects';
 import { gameSound } from './rhinoSound';
 
 export function rush({
+  finalJump,
   level,
   scene,
   hero,
@@ -88,7 +91,18 @@ export function rush({
   const kito = giraffe(hero, shape);
   const portal = cutout(world, -40);
   let passed = false;
-  labels.push(sign(finish.node, 'EXIT  0' + level, 0, 6, -5, 6, 1.6));
+  let continuation;
+  const crossing = level === 9 ? tracks(world, 46) : null;
+  if (crossing) {
+    crossing.model.position.set(0, 3.35, -105);
+    crossing.model.rotation.y = Math.PI / 2;
+    shape(world, 'box', 0x4c505d, 0, 3, -105, 46, 0.39, 6);
+    for (const x of [-5, 5]) {
+      shape(world, 'box', 0x272739, x, 5.2, -105, 0.24, 4, 0.24);
+      shape(world, 'ball', 0xff4728, x, 7.3, -105, 0.75, 0.75, 0.75);
+    }
+    labels.push(sign(world, 'RAIL CROSSING', 0, 7.3, -109, 7.2, 1.6));
+  } else labels.push(sign(finish.node, 'EXIT  0' + level, 0, 6, -5, 6, 1.6));
   let t,
     started,
     magic,
@@ -132,18 +146,30 @@ export function rush({
       s.panel.visible = true;
       s.panel.scale.setScalar(1);
     }
+    if (finalJump) {
+      passed = true;
+      portal.model.visible = false;
+      ground = finish;
+      pos.set(0, finish.h, finish.z);
+      for (const s of signs) {
+        s.broken = true;
+        s.panel.visible = false;
+      }
+    }
     prev = '';
   }
   reset();
   function start() {
+    if (continuation) return;
     if (!started) {
       started = true;
       speak(0);
     }
   }
   function action(code) {
+    if (continuation) return continuation.action(code);
     if (won && code === 'Enter') {
-      location.assign('?scene=' + (level === 9 ? 'manor' : level + 1));
+      location.assign('?scene=' + (level + 1));
       return;
     }
     if (code === 'KeyR') {
@@ -214,6 +240,7 @@ export function rush({
   window.addEventListener('blur', blur);
   canvas.parentElement.addEventListener('pointerdown', start);
   function step(dt) {
+    if (continuation) return continuation.step(dt);
     if (dead) {
       dead -= dt;
       if (pos.y < 0.38) {
@@ -321,7 +348,41 @@ export function rush({
       phrase = 'Nooo!';
       until = t + 1.45;
     }
-    if (ground === finish && pos.z < finish.node.position.z + 1) {
+    if (crossing && !dead && pos.z <= -102 && pos.z >= -108 && old >= 3.35 && pos.y <= 3.35 && ySpeed < 0) {
+      world.visible = false;
+      kito.visible = false;
+      hero.rotation.set(0, 0, 0);
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      sound.silence();
+      continuation = haunt(
+        {
+          scene,
+          hero,
+          landscape,
+          shape,
+          camera,
+          renderer,
+          canvas,
+          report,
+          shapes,
+          paints,
+          sharedSound: sound,
+          sharedStick: stick,
+        },
+        'crash',
+      );
+      continuation.step(dt);
+      return;
+    }
+    if (ground === finish && crossing) {
+      finalJump = true;
+      for (const s of signs) {
+        s.broken = true;
+        s.panel.visible = false;
+      }
+    }
+    if (!crossing && ground === finish && pos.z < finish.node.position.z + 1) {
       won = true;
       sound.play('finish');
     }
@@ -333,27 +394,29 @@ export function rush({
     effects.animate(dt, t, fire > 0, canvas.height, 0, magic);
     if (kito.visible) kito.userData.flail(Math.hypot(x, z) > 0.1 ? t * 0.55 : 0);
     const hint =
-      !passed && pos.z < -22 && !dead && (!danger || pos.z <= -35)
-        ? kito.visible
-          ? 'Line up with the giraffe · Go through'
-          : 'Giraffe gate · Switch to Kito'
-        : dead
-          ? 'Missed it! Retrying…'
-          : won
-            ? 'Exit reached!'
-            : !started
-              ? 'Move to ride · Jump between roofs'
-              : danger
-                ? magic || kito.visible
-                  ? 'Switch to Bram · Fire at the sign'
-                  : 'Fire now to melt the sign'
-                : !bridgeOn && pos.z < -29 && pos.z > -65
-                  ? magic
-                    ? 'Cast Moonbridge · F or Bridge'
-                    : 'Switch to Lyra · Cast Moonbridge'
-                  : 'Jump from the arrows · Reach the blue truck';
+      crossing && pos.z < -89 && !danger && !dead
+        ? 'Run to the roof edge · Jump to the tracks'
+        : !passed && pos.z < -22 && !dead && (!danger || pos.z <= -35)
+          ? kito.visible
+            ? 'Line up with the giraffe · Go through'
+            : 'Giraffe gate · Switch to Kito'
+          : dead
+            ? 'Missed it! Retrying…'
+            : won
+              ? 'Exit reached!'
+              : !started
+                ? 'Move to ride · Jump between roofs'
+                : danger
+                  ? magic || kito.visible
+                    ? 'Switch to Bram · Fire at the sign'
+                    : 'Fire now to melt the sign'
+                  : !bridgeOn && pos.z < -29 && pos.z > -65
+                    ? magic
+                      ? 'Cast Moonbridge · F or Bridge'
+                      : 'Switch to Lyra · Cast Moonbridge'
+                    : 'Jump from the arrows · Reach the blue truck';
     const caption = !won && t < until ? phrase : '';
-    const progress = Math.max(0, Math.min(100, Math.round((-pos.z / 92) * 100)));
+    const progress = Math.max(0, Math.min(100, Math.round((-pos.z / (crossing ? 105 : 92)) * 100)));
     const token = [hint, kito.visible, magic, caption, progress].join();
     if (token !== prev) {
       prev = token;
@@ -371,12 +434,16 @@ export function rush({
     }
   }
   function frame(now) {
-    let delta = Math.min(0.09, (now - last) / 1000);
+    let delta = Math.min(continuation?.cinematic() ? 0.5 : 0.09, (now - last) / 1000);
     last = now;
     while (delta > 0) {
       const dt = Math.min(delta, 1 / 60);
       step(dt);
       delta -= dt;
+    }
+    if (continuation) {
+      renderer.render(scene, camera);
+      return;
     }
     const far = camera.aspect < 0.8 ? 12 : 9;
     camera.position.set(
@@ -402,7 +469,7 @@ export function rush({
       yaw = T.MathUtils.clamp(yaw - dx * 0.003, -0.6, 0.6);
     },
     snapshot() {
-      return null;
+      return continuation?.snapshot() ?? null;
     },
     dispose() {
       renderer.setAnimationLoop(null);
@@ -411,6 +478,8 @@ export function rush({
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
+      crossing?.dispose();
+      continuation?.dispose();
       portal.dispose();
       city.dispose();
       sound.dispose();

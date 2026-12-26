@@ -1,3 +1,4 @@
+import Rail from './Rail-run.mp3';
 import Vesper from './Vesper-run.mp3';
 import Bram from './bram-run.mp3';
 import Lyra from './lyra-run.mp3';
@@ -8,12 +9,14 @@ import Tavi from './tavi-run.mp3';
 // Each speaker has a mono audio sprite. Offsets and lengths are in seconds.
 import BramRoad from './Bram-rush-run.mp3';
 import LyraRoad from './Lyra-rush-run.mp3';
-export const cast = { Vesper, BramRoad, LyraRoad, Bram, Lyra, Neri, Lark, Tavi };
+export const cast = { Rail, Vesper, BramRoad, LyraRoad, Bram, Lyra, Neri, Lark, Tavi };
 export const cues = {
+  Rail: { whistle: [0, 5.3] },
   Vesper: {
-    "Come inside, all three of you! There's a warm supper waiting.": [0, 5.12],
-    "Oh, did I forget to mention? I'm a witch!": [5.17, 4.68],
-    'Bubble and brew, into the pot with you!': [9.97, 4.95],
+    'Oh, you poor things! Are you hurt? Here, let me help you up.': [0, 4.82],
+    "Come inside my house. You'll be safe here.": [4.86, 3.07],
+    'Would you check on the soup for me?': [8, 2.48],
+    'In you go! Ha ha ha!': [10.49, 3.5],
   },
   BramRoad: {
     'Hang on!': [0, 1.48],

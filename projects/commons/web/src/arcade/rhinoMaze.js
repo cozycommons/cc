@@ -21,40 +21,317 @@ const dirs = [
 ];
 const tile = (x, z) => new T.Vector3((x - 5) * 3, 0, (z - 5) * 3);
 
+// A periodic, jittered Voronoi coat. Both halves of every seam sample the same cells.
+function coatMap() {
+  const size = 512,
+    cells = 10;
+  let seed = 292;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const sites = Array.from({ length: cells * cells }, () => [
+    0.1 + 0.8 * random(),
+    0.1 + 0.8 * random(),
+    random(),
+  ]);
+  const data = new Uint8Array(size * size * 4);
+  const clamp = T.MathUtils.clamp;
+  for (let i = 0; i < size * size; i++) {
+    const v = ((i % size) * cells) / size,
+      u = (Math.floor(i / size) * cells) / size;
+    const x =
+      v + 0.028 * Math.sin(Math.PI * (2.2 * u + 0.4 * v)) + 0.012 * Math.sin(Math.PI * (8 * v + 0.4 * u));
+    const y = u + 0.034 * Math.sin(Math.PI * 2 * v) + 0.012 * Math.cos(Math.PI * (5.8 * u + 0.4 * v));
+    let near = 9,
+      next = 9,
+      hue = 0;
+    for (let a = Math.floor(x) - 1; a <= Math.floor(x) + 1; a++) {
+      for (let b = Math.floor(y) - 1; b <= Math.floor(y) + 1; b++) {
+        const p = sites[((a + cells) % cells) + cells * ((b + cells) % cells)];
+        const d = (a + p[0] - x) ** 2 + (b + p[1] - y) ** 2;
+        if (d < near) {
+          next = near;
+          near = d;
+          hue = p[2];
+        } else if (d < next) next = d;
+      }
+    }
+    const edge = Math.sqrt(next) - Math.sqrt(near);
+    const cream = clamp((0.148 - edge + random() * 0.045) / 0.07, 0, 1);
+    const fiber = (random() - 0.5) * 23;
+    const shade = 33 * hue + Math.min(1, near) * 18;
+    data[i * 4] = T.MathUtils.lerp(138 + shade, 242, cream) + fiber;
+    data[i * 4 + 1] = T.MathUtils.lerp(62 + shade * 0.82, 219, cream) + fiber;
+    data[i * 4 + 2] = T.MathUtils.lerp(26 + shade * 0.62, 176, cream) + fiber;
+    data[i * 4 + 3] = 255;
+  }
+  const map = new T.DataTexture(data, size, size);
+  map.colorSpace = T.SRGBColorSpace;
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = T.LinearMipmapLinearFilter;
+  map.magFilter = T.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 export function giraffe(parent, shape) {
   const animal = new T.Group();
   parent.add(animal);
+  const cache = shape.shapes ?? new Map(),
+    paints = shape.paints ?? new Map();
+  function kept(map, key, make) {
+    const id = 'kito:' + key;
+    if (!map.has(id)) map.set(id, make());
+    return map.get(id);
+  }
+  function group(p, x = 0, y = 0, z = 0) {
+    const g = new T.Group();
+    p.add(g);
+    g.position.set(x, y, z);
+    return g;
+  }
+  const skin = kept(
+    paints,
+    'coat',
+    () => new T.MeshStandardMaterial({ map: kept(paints, 'map', coatMap), roughness: 0.92 }),
+  );
+  function mesh(p, g, color) {
+    const mat =
+      color === skin
+        ? skin
+        : kept(
+            paints,
+            color,
+            () => new T.MeshStandardMaterial({ color, roughness: color === 0x201610 ? 0.25 : 0.86 }),
+          );
+    const m = new T.Mesh(g, mat);
+    p.add(m);
+    m.castShadow = m.receiveShadow = true;
+    return m;
+  }
+  function oval(p, color, x, y, z, w, h, d) {
+    const m = mesh(
+      p,
+      kept(cache, 'oval', () => new T.SphereGeometry(1, 12, 8)),
+      color,
+    );
+    m.position.set(x, y, z);
+    m.scale.set(w, h, d);
+    return m;
+  }
+  // Rings follow the animal's profile, from the haunch over the withers to the poll.
+  // Each row supplies the two ends of a sagittal chord and its transverse radius.
+  function loft(p, id, rows, material = skin, repeat = 1, length = 1) {
+    const geometry = kept(cache, id, () => {
+      const profile = [0, 1, 2, 3, 4].map(
+        (k) => new T.SplineCurve(rows.map((r, i) => new T.Vector2(i, r[k]))),
+      );
+      const positions = [],
+        uv = [],
+        index = [],
+        sides = id === 'body' || id === 'face' ? 24 : 14,
+        n = (rows.length - 1) * 3;
+      for (let i = 0; i <= n; i++) {
+        const [y, z, b, c, w] = profile.map((s) => s.getPoint(i / n).y);
+        for (let j = 0; j <= sides; j++) {
+          const a = (j * Math.PI * 2) / sides,
+            t = (1 + Math.cos(a)) * 0.5;
+          positions.push(Math.max(0.001, w) * Math.sin(a), y * t + b * (1 - t), z * t + c * (1 - t));
+          uv.push((j / sides) * repeat, (i / n) * length);
+          if (i && j) {
+            const k = i * (sides + 1) + j;
+            index.push(k - sides - 2, k - 1, k, k - sides - 2, k, k - sides - 1);
+          }
+        }
+      }
+      const geo = new T.BufferGeometry();
+      geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      if (['body', 'face', 'mane', 'ear'].includes(id)) index.reverse();
+      geo.setIndex(index);
+      geo.computeVertexNormals();
+      const normal = geo.attributes.normal;
+      for (let i = 0; i <= n; i++) {
+        const a = i * (sides + 1),
+          b = a + sides;
+        const v = new T.Vector3()
+          .fromBufferAttribute(normal, a)
+          .add(new T.Vector3().fromBufferAttribute(normal, b))
+          .normalize();
+        normal.setXYZ(a, v.x, v.y, v.z);
+        normal.setXYZ(b, v.x, v.y, v.z);
+      }
+      return geo;
+    });
+    return mesh(p, geometry, material);
+  }
+  const ivory = 0xf3dfb9,
+    chestnut = 0x9b542e,
+    dark = 0x452a1f,
+    black = 0x201610;
+  const trunk = group(animal);
+  loft(
+    trunk,
+    'body',
+    [
+      [1.88, 0.95, 1.86, 0.95, 0.002],
+      [2.09, 0.87, 1.57, 0.87, 0.21],
+      [2.2, 0.66, 1.43, 0.7, 0.335],
+      [2.23, 0.42, 1.38, 0.45, 0.35],
+      [2.25, 0.14, 1.32, 0.21, 0.37],
+      [2.31, -0.12, 1.29, -0.07, 0.39],
+      [2.4, -0.29, 1.29, -0.39, 0.367],
+      [2.5, -0.43, 1.39, -0.71, 0.315],
+      [2.63, -0.53, 1.66, -0.9, 0.255],
+      [2.8, -0.61, 2.04, -0.97, 0.212],
+      [2.98, -0.69, 2.43, -1.04, 0.182],
+      [3.19, -0.77, 2.78, -1.1, 0.162],
+      [3.4, -0.85, 3.11, -1.19, 0.144],
+      [3.65, -0.93, 3.4, -1.27, 0.132],
+      [3.84, -1, 3.64, -1.36, 0.15],
+      [3.91, -1.15, 3.77, -1.35, 0.09],
+      [3.87, -1.28, 3.87, -1.28, 0.001],
+    ],
+    skin,
+    0.7,
+    1.53,
+  );
+  loft(
+    trunk,
+    'mane',
+    [
+      [2.32, -0.1, 2.31, -0.1, 0.001],
+      [2.55, -0.35, 2.38, -0.45, 0.045],
+      [2.85, -0.53, 2.73, -0.65, 0.041],
+      [3.19, -0.67, 3.11, -0.8, 0.038],
+      [3.6, -0.82, 3.52, -0.97, 0.036],
+      [3.89, -1, 3.82, -1.1, 0.028],
+      [3.91, -1.13, 3.91, -1.13, 0.001],
+    ],
+    dark,
+  );
+  const head = group(trunk, 0, 3.78, -1.23);
+  loft(
+    head,
+    'face',
+    [
+      [0.02, 0.23, 0.01, 0.23, 0.002],
+      [0.15, 0.16, -0.14, 0.16, 0.13],
+      [0.225, 0.03, -0.23, 0.04, 0.187],
+      [0.19, -0.11, -0.233, -0.11, 0.177],
+      [0.1, -0.22, -0.24, -0.22, 0.14],
+      [-0.035, -0.34, -0.27, -0.34, 0.112],
+      [-0.115, -0.46, -0.32, -0.46, 0.103],
+      [-0.19, -0.5, -0.26, -0.5, 0.01],
+    ],
+    skin,
+    0.52,
+    0.35,
+  );
+  oval(head, 0xd5a370, 0, -0.218, -0.478, 0.132, 0.121, 0.144);
+  oval(head, 0x73422c, 0, -0.296, -0.478, 0.111, 0.065, 0.122);
+  oval(head, 0xdaa777, 0, -0.324, -0.452, 0.096, 0.061, 0.116);
+  const tail = group(trunk, 0, 2.01, 0.89);
+  oval(tail, chestnut, 0, -0.38, 0.078, 0.027, 0.43, 0.027).rotation.x = -0.18;
+  oval(tail, dark, 0, -0.91, 0.154, 0.061, 0.221, 0.057).rotation.x = -0.1;
   const legs = [];
-  const fur = 0xeaa74b,
-    spot = 0x7d421f;
-  const part = (color, x, y, z, w, h, d) => shape(animal, 'ball', color, x, y, z, w, h, d);
-  part(fur, 0, 1.44, 0, 0.98, 1.14, 1.89);
-  part(fur, 0, 2.53, -0.88, 0.48, 2.55, 0.62).rotation.x = -0.29;
-  part(fur, 0, 3.74, -1.35, 0.69, 0.69, 1.16);
-  part(0xffdfa4, 0, 3.56, -1.83, 0.65, 0.44, 0.54);
   for (const side of [-1, 1]) {
-    part(spot, side * 0.156, 4.11, -1.24, 0.094, 0.41, 0.094);
-    part(spot, side * 0.156, 4.32, -1.24, 0.16, 0.15, 0.16);
-    part(fur, side * 0.35, 3.98, -1.13, 0.46, 0.21, 0.21).rotation.z = side * 0.38;
-    part(0x15100c, side * 0.277, 3.83, -1.56, 0.135, 0.14, 0.12);
-    for (const end of [-1, 1]) {
-      const limb = new T.Group();
-      limb.position.set(side * 0.29, 1.49, end * 0.57);
-      animal.add(limb);
-      legs.push(limb);
-      shape(limb, 'ball', fur, 0, -0.739, 0, 0.212, 1.58, 0.22);
-      shape(limb, 'ball', spot, 0, -1.39, 0, 0.23, 0.21, 0.26);
-    }
-    for (let i = 0; i < 6; i++) {
-      const y = 1.94 + i * 0.28;
-      part(spot, side * 0.19, y, -0.72 - i * 0.079, 0.119, 0.211, 0.234);
-      part(spot, side * 0.414, 1.48 + (i % 2 ? 0.14 : -0.14), -0.57 + i * 0.22, 0.17, 0.27, 0.31);
+    const ear = group(head, side * 0.132, 0.078, 0.072);
+    ear.rotation.z = -side * 0.96;
+    ear.rotation.x = 0.4;
+    loft(
+      ear,
+      'ear',
+      [
+        [0, 0, 0, 0, 0.001],
+        [0.077, 0.04, 0.077, -0.045, 0.064],
+        [0.16, 0.04, 0.16, -0.038, 0.075],
+        [0.239, 0.018, 0.239, -0.02, 0.038],
+        [0.311, 0.011, 0.311, 0.011, 0.001],
+      ],
+      ivory,
+    );
+    oval(ear, 0x755041, 0, 0.145, -0.035, 0.05, 0.11, 0.016);
+    const horn = group(head, side * 0.093, 0.156, 0.026);
+    horn.rotation.z = -side * 0.146;
+    oval(horn, chestnut, 0, 0.105, 0, 0.044, 0.157, 0.045);
+    oval(horn, dark, 0, 0.229, 0, 0.053, 0.051, 0.053);
+    oval(head, ivory, side * 0.157, 0.04, -0.113, 0.042, 0.083, 0.094);
+    oval(head, black, side * 0.181, 0.036, -0.137, 0.04, 0.051, 0.058);
+    oval(head, 0xfff6e3, side * 0.215, 0.058, -0.153, 0.009, 0.011, 0.011);
+    oval(head, dark, side * 0.179, 0.079, -0.135, 0.032, 0.012, 0.065).rotation.x = 0.18;
+    oval(head, dark, side * 0.089, -0.198, -0.558, 0.013, 0.023, 0.035).rotation.y = -side * 0.46;
+    for (const front of [false, true]) {
+      const hip = group(animal, side * 0.221, 1.83, front ? -0.545 : 0.59);
+      const bend = front ? 0.015 : 0.105;
+      const mid = group(hip, 0, -0.975, bend);
+      const foot = group(mid, 0, -0.735, -0.049);
+      legs.push({ hip, mid, foot, side, front });
+      const sections = (rows) => rows.map(([y, z, w, r]) => [y, z + r, y, z - r, w]);
+      loft(
+        hip,
+        front ? 'shoulder' : 'rump',
+        sections([
+          [0.285, 0, 0, 0],
+          [0.14, 0, 0.12, 0.2],
+          [-0.07, 0, 0.16, front ? 0.205 : 0.267],
+          [-0.3, front ? 0.012 : -0.065, 0.143, front ? 0.173 : 0.226],
+          [-0.516, front ? 0.05 : -0.064, 0.099, front ? 0.112 : 0.143],
+          [-0.767, bend * 0.68, 0.064, 0.075],
+          [-0.95, bend, 0.064, 0.076],
+          [-1.016, bend, 0.027, 0.036],
+        ]),
+        skin,
+        0.4,
+        0.57,
+      );
+      loft(
+        mid,
+        'shin',
+        sections([
+          [0.065, 0, 0.014, 0.024],
+          [0, 0, 0.069, 0.085],
+          [-0.108, -0.006, 0.051, 0.056],
+          [-0.44, -0.02, 0.038, 0.05],
+          [-0.65, -0.023, 0.049, 0.066],
+          [-0.737, -0.049, 0.049, 0.056],
+          [-0.78, -0.049, 0.01, 0.015],
+        ]),
+        ivory,
+      );
+      for (const toe of [-1, 1]) {
+        const hoof = loft(
+          foot,
+          'hoof',
+          sections([
+            [0.04, 0, 0.01, 0.01],
+            [0, -0.011, 0.039, 0.074],
+            [-0.09, -0.044, 0.048, 0.121],
+            [-0.119, -0.043, 0.052, 0.122],
+            [-0.119, -0.043, 0.001, 0.001],
+          ]),
+          0x392b25,
+        );
+        hoof.position.x = toe * 0.043;
+      }
     }
   }
-  animal.userData.flail = (t) =>
-    legs.forEach((limb, i) => {
-      limb.rotation.x = t ? 0.81 * Math.sin(14 * t + i * 2.6) : 0;
-    });
+  animal.userData.flail = (t) => {
+    const phase = t * 14;
+    trunk.position.y = t ? 0.032 * Math.sin(phase * 2) : 0;
+    head.rotation.x = t ? 0.063 * Math.sin(phase * 2 - 0.4) : 0;
+    tail.rotation.z = 0.18 + 0.2 * Math.sin(phase * 0.5);
+    for (const { hip, mid, foot, side, front } of legs) {
+      const a = phase + (side > 0 ? Math.PI : 0) + (front ? 1.08 : 0);
+      const swing = t ? 0.28 * Math.sin(a) : 0,
+        lift = t ? Math.max(0, Math.cos(a)) : 0;
+      const bend = (front ? 1 : -1) * 0.68 * lift;
+      hip.rotation.x = swing - 0.43 * bend;
+      mid.rotation.x = bend;
+      foot.rotation.x = -swing - 0.57 * bend;
+      hip.position.y = 1.83 - 0.064 * Math.sin(a) ** 2 * (t ? 1 : 0) + 0.08 * lift;
+    }
+  };
+  animal.userData.flail(0);
   return animal;
 }
 export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {

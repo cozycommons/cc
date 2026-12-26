@@ -110,6 +110,7 @@ export default function CousinGame() {
                           : ''}
               </a>
             ))}
+            <a href="?scene=train">Train</a>
             <a href="?scene=manor">Manor</a>
             <a href="?scene=pot">Pot</a>
             <a href="?scene=apples">Apples</a>
@@ -141,10 +142,10 @@ export default function CousinGame() {
       </button>
       {hud.haunt && !hud.level ? (
         <div className="vesper">
-          <strong>{hud.started ? hud.speaker : 'Chapter Four · Midnight Manor'}</strong>
+          <strong>{hud.started ? hud.speaker : 'Midnight Crossing'}</strong>
           <p>{hud.hint}</p>
           <button onClick={() => game.current.action('Enter')}>
-            {hud.started ? 'Skip' : 'Enter mansion'} ↵
+            {hud.started ? 'Skip' : 'Play scene'} ↵
           </button>
         </div>
       ) : hud.finishedTrail ? (
