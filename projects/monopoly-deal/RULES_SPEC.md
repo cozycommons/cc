@@ -128,9 +128,11 @@ For RL / ML / IS-MCTS bots, a player's observation at any decision point MUST NE
 Checked on December 25, 2026.
 
 - No Mercy: the printed Hasbro G3071 rule sheet and reference card, printed card faces in the [Geeky Hobbies](https://www.geekyhobbies.com/monopoly-deal-no-mercy-rules/) photos, and Hasbro's [how-to-play video](https://www.youtube.com/watch?v=6e-7H_dULok).
+- No Mercy money counts: NTUnlocked's [money card video](https://www.youtube.com/watch?v=3KSHGI6hAXw) fans out every value: four $1M, four $2M, three $3M, three $4M, two $5M, one $10M and one $15M. Some fan lists wrongly say five $1M and two $4M.
+- No Mercy property and wild values and rents: NTUnlocked's [property card video](https://www.youtube.com/watch?v=xQk287k9ZSI).
 - Classic: Hasbro's current [G0351 rule sheet (2024)](https://consumercare.hasbro.com/api/download/G0351_en-in), with action card values from the [B0965 sheet (2014)](https://consumercare.hasbro.com/api/download/B0965_en-hk).
 
-Wild values, including Light Blue/Brown ($1M) and Railroad/Utility ($2M), match the printed 2008 Classic cards photographed by [monopolydealrules.com](https://www.monopolydealrules.com/). No Mercy uses the same 11 wilds; its copies of those two were not seen.
+Wild values, including Light Blue/Brown ($1M) and Railroad/Utility ($2M), match the printed 2008 Classic cards photographed by [monopolydealrules.com](https://www.monopolydealrules.com/). No Mercy prints the same values on its own copies (see the property video below).
 
 Classic follows the 2024 sheet. The [2008 sheet](https://www.buffalolib.org/sites/default/files/gaming-unplugged/inst/Monopoly%20Deal%20Card%20Game%20Instructions.pdf) differs: you had to wait for your own turn to claim a win, and extra cards went under the draw pile.
 
@@ -139,7 +141,6 @@ Not settled by those sources:
 | Question | What the engine does |
 | --- | --- |
 | Classic any-color Rent in the 2024 edition | Charges one player, as printed on the 2014 card. The 2024 card face was not seen. |
-| How many $1M and $4M cards No Mercy has | Four $1M and three $4M. Some fan lists say five and two. Both add up to 18 money cards. |
 | Rent on a color where you only have every-color wilds | None. |
 | Two Double The Rent cards on one rent (Classic) | Allowed: four times the rent, using all 3 plays. |
 | Color of a wild you receive | The engine picks the most useful one. You can move it on your own turn. |
