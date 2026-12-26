@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Sparkles } from "lucide-react";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
 import { usePublished } from "../graph/feed";
+import { LazyBoundary } from "../LazyBoundary";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -14,6 +16,8 @@ import { dueSession, matchSet, studyItem, type StudyItem } from "./session";
 import { StudySession } from "./StudySession";
 import { WordLists } from "./WordLists";
 import "./words.css";
+
+const KidsQuiz = lazy(() => import("../kidsQuiz/KidsQuiz").then((module) => ({ default: module.KidsQuiz })));
 
 export interface WordsViewProps extends ShellProps {
   bridgeVisible: boolean;
@@ -62,6 +66,7 @@ export function WordsView({
   );
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
+  const [quizOpen, setQuizOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [graded, setGraded] = useState<ReadonlyMap<string, EarCard>>(new Map());
   const audio = useClipAudio(feedLibrary);
@@ -131,6 +136,23 @@ export function WordsView({
     void load();
   }
 
+  if (quizOpen) {
+    return (
+      <LazyBoundary>
+        <KidsQuiz
+          lane={lane}
+          prefs={prefs}
+          items={items}
+          feed={published.feed}
+          feedLibrary={feedLibrary}
+          audio={audio}
+          onCredited={() => void refresh.current()}
+          onClose={() => setQuizOpen(false)}
+        />
+      </LazyBoundary>
+    );
+  }
+
   if (session) {
     return (
       <StudySession
@@ -157,6 +179,8 @@ export function WordsView({
     );
   }
 
+  const kidsPreset = prefs.audience_preset === "kids";
+
   return (
     <div className="wd">
       {problem && <p className="wd-problem" role="alert">{problem}</p>}
@@ -165,17 +189,39 @@ export function WordsView({
         <div>
           <h1 id="words-hero">{headline}</h1>
           <p>{due.length > 0 ? "About 2 minutes" : "Save words while you watch, then come back."}</p>
-          {due.length > 0 && (
-            <Button
-              className="wd-study"
-              onClick={() => {
-                studied.current = true;
-                setSession({ items: due, matches: matchSet(due, items) });
-              }}
-            >
-              Study
-            </Button>
-          )}
+          <div className="wd-hero-actions">
+            {kidsPreset && (
+              <Button
+                className="wd-study wd-quiz-primary"
+                data-featured="true"
+                onClick={() => setQuizOpen(true)}
+              >
+                <Sparkles size={18} aria-hidden="true" />
+                <span>Picture quiz</span>
+              </Button>
+            )}
+            {due.length > 0 && (
+              <Button
+                className={kidsPreset ? "wd-study-alt" : "wd-study"}
+                onClick={() => {
+                  studied.current = true;
+                  setSession({ items: due, matches: matchSet(due, items) });
+                }}
+              >
+                Study
+              </Button>
+            )}
+            {!kidsPreset && (
+              <Button
+                className="wd-study-alt"
+                data-featured="false"
+                onClick={() => setQuizOpen(true)}
+              >
+                <Sparkles size={16} aria-hidden="true" />
+                <span>Picture quiz</span>
+              </Button>
+            )}
+          </div>
         </div>
         <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />
       </section>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { Plus } from "lucide-react";
 import {
   ExamplesIndex,
   WatchClipV3,
@@ -33,6 +34,8 @@ export interface WatchFeedProps extends ShellProps {
   libraryLabel: string;
   earBand: number | null;
   focus: ClipFocus | null;
+  suspended?: boolean;
+  onOpenAddUrl?: () => void;
   onOpenCourses: () => void;
 }
 
@@ -71,6 +74,8 @@ export function WatchFeed({
   libraryLabel,
   earBand,
   focus,
+  suspended = false,
+  onOpenAddUrl,
   lane,
   prefs,
   onPrefsChange,
@@ -147,7 +152,7 @@ export function WatchFeed({
   };
   const currentVideo = useCallback(() => videos.current[slotOf(indexRef.current)], []);
   const videoUrl = card && pool.url(card.videoPath);
-  const playing = active && visible && !paused && !lookup && videoUrl !== undefined;
+  const playing = active && visible && !paused && !lookup && !suspended && videoUrl !== undefined;
 
   useEffect(
     () => () => {
@@ -430,7 +435,15 @@ export function WatchFeed({
     return (
       <section className="sf-empty" aria-labelledby="watch-heading">
         <h1 id="watch-heading">No {kidsOnly && "kids "}clips in {lane === "cantonese" ? "Cantonese" : "Mandarin"} yet</h1>
-        <Button className="sf-btn" onClick={onOpenCourses}>Open your courses</Button>
+        <div className="wt-empty-actions">
+          <Button className="sf-btn" onClick={onOpenCourses}>Open your courses</Button>
+          {onOpenAddUrl && (
+            <Button className="wt-add-clip wt-add-clip--empty" onClick={onOpenAddUrl}>
+              <Plus size={16} aria-hidden="true" />
+              <span>Add clip</span>
+            </Button>
+          )}
+        </div>
       </section>
     );
   }
@@ -506,19 +519,27 @@ export function WatchFeed({
         })}
       </div>
 
-      <SegmentedControl
-        className="wt-pills"
-        aria-label="Clips"
-        value={filter}
-        onValueChange={(value) => {
-          const next = options.find((option) => option.value === value);
-          if (next) choose(next.value);
-        }}
-      >
-        {options.map((option) => (
-          <SegmentedControlItem key={option.value} value={option.value}>{option.label}</SegmentedControlItem>
-        ))}
-      </SegmentedControl>
+      <div className="wt-bar">
+        <SegmentedControl
+          className="wt-pills"
+          aria-label="Clips"
+          value={filter}
+          onValueChange={(value) => {
+            const next = options.find((option) => option.value === value);
+            if (next) choose(next.value);
+          }}
+        >
+          {options.map((option) => (
+            <SegmentedControlItem key={option.value} value={option.value}>{option.label}</SegmentedControlItem>
+          ))}
+        </SegmentedControl>
+        {onOpenAddUrl && (
+          <Button className="wt-add-clip" aria-label="Add clip" onClick={onOpenAddUrl}>
+            <Plus size={16} aria-hidden="true" />
+            <span>Add clip</span>
+          </Button>
+        )}
+      </div>
 
       {target && (
         <WordPopover
