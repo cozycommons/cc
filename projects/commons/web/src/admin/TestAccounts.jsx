@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { Badge, Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
@@ -17,7 +16,7 @@ const TARGETS = [
 
 const formatWhen = (value) => (value ? new Date(value).toLocaleString([], {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-}) : 'Never used');
+}) : '');
 
 function ReadOnlyRow({ row, grantsMap, onToggle }) {
   const { state } = rowState(row, grantsMap);
@@ -89,81 +88,10 @@ function TesterCard({
   return (
     <article className="admin-panel admin-tester-card" aria-label={account.label}>
       <header className="admin-tester-header">
-        <div>
-          <h3>{account.label}</h3>
-          <p className="admin-muted">
-            {account.username ? `@${account.username} · ` : ''}
-            ID <code>{account.test_user_id}</code>
-          </p>
-        </div>
-        <div className="admin-row-actions">
-          <Badge variant="muted">Read-only tester</Badge>
-          {account.has_active_key ? (
-            <Badge variant="accent">Key {account.key_prefix}…</Badge>
-          ) : (
-            <Badge variant="muted">No agent key</Badge>
-          )}
-        </div>
+        <h3>{account.label}</h3>
+        <span className="admin-muted">{account.last_used_at ? `Used ${formatWhen(account.last_used_at)}` : 'Never used'}</span>
+        {!account.has_active_key && <Badge variant="muted">No key</Badge>}
       </header>
-
-      <p className="admin-muted">
-        Last used: {formatWhen(account.last_used_at)} · Fridge: {everything ? 'everything' : `${sharedCount} shared`}
-      </p>
-
-      <div className="admin-subpanel">
-        <h4>Sign in as this test account</h4>
-        <div className="admin-controls">
-          <label>
-            Destination
-            <select
-              className="admin-select"
-              value={target}
-              disabled={busy}
-              onChange={(event) => setTarget(event.target.value)}
-            >
-              {TARGETS.map((entry) => (
-                <option key={entry.id} value={entry.id}>{entry.label}</option>
-              ))}
-            </select>
-          </label>
-          <Button variant="outline" disabled={busy} onClick={handleGetLink}>
-            Get one-time sign-in link
-          </Button>
-        </div>
-
-        {linkResult && (
-          <div className="admin-tester-secret" role="region" aria-label="Generated sign-in link">
-            <p className="admin-muted">
-              Single-use link for <strong>{linkResult.target_host}</strong> (expires in {Math.round(linkResult.expires_in_seconds / 60)} min).
-              {linkResult.target_host === window.location.host && ' Open in a private window or agent browser so it does not replace your own sign-in.'}
-            </p>
-            <div className="admin-controls">
-              <Input
-                readOnly
-                data-agent-secret="One-time test account sign-in link"
-                aria-label="One-time sign-in link"
-                value={linkResult.sign_in_url}
-                onFocus={(event) => event.target.select()}
-              />
-              <Button variant="outline" onClick={copyLink}>
-                {linkCopied === 'Copied' ? 'Copied' : 'Copy link'}
-              </Button>
-              {linkResult.target_host !== window.location.host && (
-                <a
-                  className="admin-action-link"
-                  href={linkResult.sign_in_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Open ↗
-                </a>
-              )}
-              <Button variant="outline" onClick={() => setLinkResult(null)}>Hide</Button>
-            </div>
-            {linkCopied && linkCopied !== 'Copied' && <p role="status" className="admin-muted">{linkCopied}</p>}
-          </div>
-        )}
-      </div>
 
       <div className="admin-tester-share-row">
         <div>
@@ -226,7 +154,66 @@ function TesterCard({
         )}
       </details>
 
-      <div className="admin-subpanel">
+      <details className="admin-disclosure">
+        <summary>Sign in as this account</summary>
+        <div className="admin-controls">
+          <label>
+            Destination
+            <select
+              className="admin-select"
+              value={target}
+              disabled={busy}
+              onChange={(event) => setTarget(event.target.value)}
+            >
+              {TARGETS.map((entry) => (
+                <option key={entry.id} value={entry.id}>{entry.label}</option>
+              ))}
+            </select>
+          </label>
+          <Button variant="outline" disabled={busy} onClick={handleGetLink}>
+            Get one-time sign-in link
+          </Button>
+        </div>
+
+        {linkResult && (
+          <div className="admin-tester-secret" role="region" aria-label="Generated sign-in link">
+            <p className="admin-muted">
+              Single-use link for <strong>{linkResult.target_host}</strong> (expires in {Math.round(linkResult.expires_in_seconds / 60)} min).
+              {linkResult.target_host === window.location.host && ' Open in a private window or agent browser so it does not replace your own sign-in.'}
+            </p>
+            <div className="admin-controls">
+              <Input
+                readOnly
+                data-agent-secret="One-time test account sign-in link"
+                aria-label="One-time sign-in link"
+                value={linkResult.sign_in_url}
+                onFocus={(event) => event.target.select()}
+              />
+              <Button variant="outline" onClick={copyLink}>
+                {linkCopied === 'Copied' ? 'Copied' : 'Copy link'}
+              </Button>
+              {linkResult.target_host !== window.location.host && (
+                <a
+                  className="admin-action-link"
+                  href={linkResult.sign_in_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Open ↗
+                </a>
+              )}
+              <Button variant="outline" onClick={() => setLinkResult(null)}>Hide</Button>
+            </div>
+            {linkCopied && linkCopied !== 'Copied' && <p role="status" className="admin-muted">{linkCopied}</p>}
+          </div>
+        )}
+      </details>
+
+      <details className="admin-disclosure">
+        <summary>Key and removal</summary>
+        <p className="admin-user-email">
+          {account.has_active_key && <>Key <code>{account.key_prefix}…</code> </>}ID <code>{account.test_user_id}</code>
+        </p>
         <div className="admin-row-actions">
           {confirming === 'rotate' ? (
             <div className="admin-role-confirm" role="region" aria-label={`Rotate key for ${account.label}`}>
@@ -286,7 +273,7 @@ function TesterCard({
             </>
           )}
         </div>
-      </div>
+      </details>
     </article>
   );
 }
@@ -488,35 +475,24 @@ export default function TestAccounts({ onAccessLost }) {
   };
 
   return (
-    <section className="admin-panel admin-card admin-testers" aria-busy={busy}>
-      <header>
-        <h2>Test accounts</h2>
-        <Button variant="outline" disabled={busy} onClick={() => setRefresh((n) => n + 1)}>
-          Refresh
-        </Button>
-      </header>
-      <p className="admin-muted">
-        Create isolated test accounts for agents so they can test Sprout and Commons without you signing in with Google.
-        They can read everything in your Fridge unless you turn that off. They can never become admins, touch your linked third-party accounts, or change your Fridge files.
-      </p>
-      <p className="admin-muted">
-        To share read-only libraries with other real people too, open <Link to="/fridge?view=sharing">Fridge Sharing</Link>.
-      </p>
+    <section className="admin-testers" aria-busy={busy}>
+      <h2>Test accounts</h2>
+      <p className="admin-muted">Agents sign in with these to test Cozy Commons. They can read your Fridge but never change it.</p>
 
-      <form className="admin-controls" onSubmit={create}>
+      <form className="admin-controls admin-tester-new" onSubmit={create}>
         <label>
-          New test account name
+          New account name
           <Input
             type="text"
             maxLength={80}
-            placeholder="Sprout QA"
+            placeholder="Arcade QA"
             value={label}
             disabled={busy}
             onChange={(event) => setLabel(event.target.value)}
           />
         </label>
         <Button type="submit" disabled={busy || !label.trim()}>
-          {busy ? 'Working…' : 'Create test account'}
+          {busy ? 'Working…' : 'Create'}
         </Button>
       </form>
 

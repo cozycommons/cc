@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChartColumn } from 'lucide-react';
+import { ChartColumn, ExternalLink } from 'lucide-react';
 import { Button, registerPageAgent } from '@/components/ui';
 import { getClient } from '../supabase.js';
 import { startGoogleSignIn } from '../auth/googleSignIn.js';
@@ -13,6 +13,7 @@ import TestAccounts from './TestAccounts.jsx';
 import Users from './Users.jsx';
 import FactoryAdmin from './FactoryAdmin.jsx';
 import '../design/commons-theme.css';
+import '@cozy/design-system/cozy-wabi/quiet.css';
 import './admin.css';
 
 const sections = { projects: 'Projects', users: 'People', testers: 'Test accounts', analytics: 'Analytics', factory: 'Factory' };
@@ -92,18 +93,14 @@ export default function Admin() {
     } catch (err) { setError(err.message); }
   }
 
-  return <div className="commons-theme admin-workspace">
+  return <div className="commons-theme commons-quiet admin-workspace" data-theme="light">
     <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
-      <header className="admin-intro">
-        <h1>Admin</h1>
-        <p>Manage Cozy Chat invites, Cozy App roles, Commons users, and analytics.</p>
-        <a href="https://apps.cozycommons.dev">Open apps.cozycommons.dev ↗</a>
-        <p className="admin-muted">Use apps.cozycommons.dev for your personal app launcher and self-service app-owner controls.</p>
-      </header>
+      <h1 className="sr-only">Admin</h1>
       {access === 'allowed' ? <>
         <nav className="admin-nav" aria-label="Admin sections">
           {Object.entries(sections).map(([key, label]) => <Link key={key} to={sectionLink(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
+          <a href="https://apps.cozycommons.dev">Your apps<ExternalLink size={14} aria-hidden="true" /></a>
         </nav>
         <Analytics active={section === 'analytics'} onAccessLost={accessLost} />
         {section === 'users' && <Users onAccessLost={recheck} onRoleChanged={recheck} />}

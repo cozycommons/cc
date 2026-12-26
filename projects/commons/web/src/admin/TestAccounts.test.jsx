@@ -68,8 +68,8 @@ it('creates a test account, reveals key once, toggles read-only Fridge access, a
   render(<MemoryRouter><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
   expect(await screen.findByText(/No test accounts yet/)).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText('New test account name'), { target: { value: 'Sprout QA' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create test account' }));
+  fireEvent.change(screen.getByLabelText('New account name'), { target: { value: 'Sprout QA' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
   expect(await screen.findByLabelText('Agent key')).toHaveValue('cct_abcdef1234567890secret');
   expect(screen.getByLabelText('Agent key')).toHaveAttribute('data-agent-secret');
