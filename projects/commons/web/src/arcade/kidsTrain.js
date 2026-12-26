@@ -1,5 +1,6 @@
 const KEY = 'arcade.kids.train.v1';
 const FRIENDS_KEY = 'arcade.kids.friends.v1';
+const LEAD = 'element-sandbox';
 const FAVOURITES = 4;
 const NEW_TODAY = 3;
 const STARTERS = ['fire-truck', 'bubble-meadow', 'pizza-oven', 'dino-eggs'];
@@ -60,19 +61,21 @@ export function keepFriends(day, found) {
 // Favourites change at most once a day and keep their seats, because small children find a game by where it is.
 export function pickTrain(cars, {plays, day: chosen, favourites}, day) {
   if (cars.length <= FAVOURITES + NEW_TODAY + 1) return {cars, favourites: null};
-  const all = inOrder(cars);
+  const lead = cars.filter(({key}) => key === LEAD);
+  const held = FAVOURITES - lead.length;
+  const all = inOrder(cars.filter(({key}) => key !== LEAD));
   const byKey = new Map(all.map((car) => [car.key, car]));
   let seats = favourites;
-  if (chosen !== day || seats.length !== FAVOURITES || seats.some((key) => !byKey.has(key))) {
+  if (chosen !== day || seats.length !== held || seats.some((key) => !byKey.has(key))) {
     const best = all.map(({key}) => key)
       .sort((a, b) => (Number(plays[b]) || 0) - (Number(plays[a]) || 0) || place(STARTERS, a) - place(STARTERS, b))
-      .slice(0, FAVOURITES);
+      .slice(0, held);
     const next = best.filter((key) => !favourites.includes(key));
-    seats = Array.from({length: FAVOURITES}, (_, i) => (best.includes(favourites[i]) ? favourites[i] : next.shift()));
+    seats = Array.from({length: held}, (_, i) => (best.includes(favourites[i]) ? favourites[i] : next.shift()));
   }
   const rest = all.filter(({key}) => !seats.includes(key));
   const step = Math.ceil(rest.length / NEW_TODAY);
   const picks = new Set();
   for (let i = 0; picks.size < Math.min(NEW_TODAY, rest.length); i++) picks.add(rest[(day % step + i * step + Math.floor(i / NEW_TODAY)) % rest.length]);
-  return {cars: [...seats.map((key) => byKey.get(key)), ...picks], favourites: seats};
+  return {cars: [...lead, ...seats.map((key) => byKey.get(key)), ...picks], favourites: seats};
 }

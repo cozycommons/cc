@@ -23,6 +23,20 @@ describe('pickTrain', () => {
     expect(pickTrain(cars(34), {plays, day: 1, favourites: first.favourites}, 2).favourites).toEqual(['g1', 'g2', 'g3', 'g30']);
   });
 
+  it('keeps Powder Sandbox in the first car, whatever else is played', () => {
+    const shown = [...cars(37), {key: 'element-sandbox'}];
+    const seen = new Set();
+    let memory = {plays: {g1: 9, g2: 8, g3: 7, g4: 6}, day: 19999, favourites: ['g1', 'g2', 'g3', 'g4']};
+    for (let day = 20000; day < 20014; day++) {
+      const train = pickTrain(shown, memory, day);
+      expect(keys(train).slice(0, 4)).toEqual(['element-sandbox', 'g1', 'g2', 'g3']);
+      expect(new Set(keys(train)).size).toBe(7);
+      keys(train).forEach((key) => seen.add(key));
+      memory = {...memory, day, favourites: train.favourites};
+    }
+    expect(seen.size).toBe(38);
+  });
+
   it('replaces a favourite that a grown-up has hidden, the same day', () => {
     const shown = cars(34).filter(({key}) => key !== 'g2');
     const {favourites} = pickTrain(shown, {plays: {g1: 9, g2: 8, g3: 7, g4: 6, g5: 5}, day: 1, favourites: ['g1', 'g2', 'g3', 'g4']}, 1);
