@@ -42,7 +42,7 @@ export function syncSessionAcrossTabs(client) {
         if (error || idOf(data.session) === account) continue;
         note(data.session);
         const event = data.session ? 'SIGNED_IN' : 'SIGNED_OUT';
-        for (const listener of [...listeners]) listener(event, data.session).catch((failure) => console.error(failure));
+        for (const listener of Array.from(listeners)) listener(event, data.session).catch((failure) => console.error(failure));
       } while (queued);
     } finally {
       running = false;

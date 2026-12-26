@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { registerPageAgent } from '@/components/ui/agent';
-import { useSupabase } from '../contexts/SupabaseContext';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -167,7 +166,6 @@ export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
 function H1Lobby({ session, onLaunchUri }) {
   const { code } = useParams();
   const navigate = useNavigate();
-  const { supabase } = useSupabase();
 
   const coverOf = useArcadeCovers();
   const [meta, setMeta] = useState(null);
