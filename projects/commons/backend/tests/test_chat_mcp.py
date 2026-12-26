@@ -207,6 +207,67 @@ async def test_chat_read_and_write_tools_forward_token_and_profile(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_chat_attachment_round_trip_in_an_attachment_only_reply(monkeypatch, db):
+    attachment = {"id": "a" * 22, "name": "café.txt", "type": "text/plain", "size": 2}
+    root = {"id": "root-1", "text": "Root", "attachments": []}
+    reply = None
+
+    def handler(request):
+        nonlocal reply
+        assert request.headers["authorization"] == "Bearer synthetic-supabase-jwt"
+        path = request.url.path.removeprefix("/api/chat")
+        if path == "/attachments" and request.method == "POST":
+            assert request.content == b"hi"
+            assert request.headers["content-type"] == "text/plain"
+            assert request.headers["x-board-filename"] == "caf%C3%A9.txt"
+            return httpx.Response(201, json={"attachment": attachment})
+        if path == "/messages" and request.method == "POST":
+            assert json.loads(request.content) == {"re": "root-1", "text": "", "attachments": [attachment["id"]]}
+            assert request.headers["x-board-profile"] == "codex"
+            reply = {"id": "reply-1", "text": "", "attachments": [attachment]}
+            return httpx.Response(201, json={"message": reply})
+        if path in {"/messages/reply-1", "/messages/root-1"} and request.method == "GET":
+            return httpx.Response(200, json={"message": root, "replies": [reply]})
+        if path == f'/attachments/{attachment["id"]}' and request.method == "GET":
+            return httpx.Response(200, content=b"hi")
+        pytest.fail(f"Unexpected Chat request: {request.method} {path}")
+
+    mcp = _make_server(monkeypatch, db, handler, enabled=True)
+    async with Client(mcp) as client:
+        upload = await client.call_tool("chat_upload_attachment", {
+            "filename": "café.txt", "media_type": "text/plain", "content_base64": "aGk=",
+        })
+        attachment_id = upload.structured_content["attachment"]["id"]
+        posted = await client.call_tool("chat_post_message", {
+            "reply_to": "root-1", "attachment_ids": [attachment_id], "profile": "codex",
+        })
+        args = {"message_id": posted.structured_content["message"]["id"], "attachment_id": attachment_id}
+        result = await client.call_tool("chat_read_attachment", args)
+        assert result.structured_content == {"attachment": attachment, "content_base64": "aGk="}
+        with pytest.raises(ToolError, match="not found on that message"):
+            await client.call_tool("chat_read_attachment", {**args, "message_id": "root-1"})
+
+
+@pytest.mark.asyncio
+async def test_attachment_validation_rejects_invalid_inputs_before_transport(monkeypatch, db):
+    def unexpected_request(_request):
+        pytest.fail("An invalid attachment call made an outbound request")
+
+    mcp = _make_server(monkeypatch, db, unexpected_request, enabled=True)
+    async with Client(mcp) as client:
+        with pytest.raises(ToolError, match="base64-encoded"):
+            await client.call_tool("chat_upload_attachment", {"filename": "f.txt", "content_base64": "https://example.test/file"})
+        with pytest.raises(ToolError, match="4 MiB"):
+            await client.call_tool("chat_upload_attachment", {"filename": "f.txt", "content_base64": "A" * 5_592_412})
+        with pytest.raises(ToolError, match="not a path"):
+            await client.call_tool("chat_upload_attachment", {"filename": "../f.txt", "content_base64": "aGk="})
+        with pytest.raises(ToolError, match="Invalid attachment ID"):
+            await client.call_tool("chat_post_message", {"channel": "general", "attachment_ids": ["../file"]})
+        with pytest.raises(ToolError, match="message text or at least one attachment"):
+            await client.call_tool("chat_post_message", {"channel": "general"})
+
+
+@pytest.mark.asyncio
 async def test_chat_validation_and_error_sanitization(monkeypatch, db):
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(500, text="internal secret stack trace https://internal-host")

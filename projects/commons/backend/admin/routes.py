@@ -31,7 +31,14 @@ def require_admin(request: Request, response: Response, credentials: HTTPAuthori
         raise HTTPException(401, 'Invalid authentication token.')
     if user:
         mark_verified_user(request, user)
-    if not user or not user.email_confirmed_at or getattr(user, 'is_anonymous', False) or user_role(request.app.state.analytics_supabase, user.id) != 'admin':
+    if (
+        not user
+        or not user.email_confirmed_at
+        or getattr(user, 'is_anonymous', False)
+        or (isinstance(getattr(user, 'app_metadata', None), dict) and user.app_metadata.get('commons_test_account') is True)
+        or (isinstance(getattr(user, 'email', None), str) and user.email.strip().lower().endswith('@testers.cozycommons.invalid'))
+        or user_role(request.app.state.analytics_supabase, user.id) != 'admin'
+    ):
         raise HTTPException(403, 'Access denied.')
     return user
 
@@ -156,6 +163,11 @@ def change_role(user_id: UUID, payload: RoleChange, request: Request, user=Depen
         'p_actor_id': str(user.id), 'p_user_id': str(user_id),
         'p_role': payload.role, 'p_expected_role': payload.expected_role,
     })
+    if role == 'member' and payload.expected_role == 'admin':
+        client = request.app.state.analytics_supabase
+        if callable(getattr(client, 'table', None)):
+            from test_accounts.store import TestAccountStore
+            TestAccountStore(client).revoke_all_for_owner(str(user_id))
     return {'user_id': str(user_id), 'role': role}
 
 

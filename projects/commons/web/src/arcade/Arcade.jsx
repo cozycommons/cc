@@ -1,11 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
-import {House, Moon, Sun, Settings} from 'lucide-react';
+import {House, Moon, Settings, Sun} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
+import {openWaitingTab} from '../newTab';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
 import {CoopGuest, CoopHost} from './CoopRoom';
@@ -445,8 +446,7 @@ export default function Arcade() {
   async function launchExternal(serviceId) {
     if (!session || launchingExternal) return;
     setLaunchingExternal(serviceId); setError('');
-    const launchTab = window.open('', '_blank');
-    if (launchTab) launchTab.opener = null;
+    const launchTab = openWaitingTab();
     try {
       const result = await request('external/' + encodeURIComponent(serviceId) + '/launch', 'POST');
       if (!result?.url) throw new Error('Could not launch external game.');

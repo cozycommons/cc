@@ -950,6 +950,9 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("POST", f"/fridge/nodes/{rid}/revoke", None),
         ("POST", f"/fridge/library/{rid}/grants", {"grantee": "friend@example.test"}),
         ("DELETE", f"/fridge/library/{rid}/grants/{gid}", None),
+        ("POST", "/fridge/grants/person", {"grantee": "friend@example.test"}),
+        ("POST", "/fridge/grants/search", {"username": "friend"}),
+        ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -1019,6 +1022,9 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/fridge/nodes/{node_id}/revoke"),
         ("POST", "/fridge/library/{library_id}/grants"),
         ("DELETE", "/fridge/library/{library_id}/grants/{grant_id}"),
+        ("POST", "/fridge/grants/person"),
+        ("POST", "/fridge/grants/search"),
+        ("PUT", "/fridge/grants"),
         # Arcade verified-admin package/share/cache routes & 7-day web profile token minting
         ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/package"),

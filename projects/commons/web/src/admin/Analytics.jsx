@@ -30,7 +30,7 @@ function QueryCard({ query, filters, onEdit, refresh, onAccessLost }) {
   return <article className="admin-panel admin-card" aria-busy={Boolean(state.loading)}>
     <header><h2>{query.title}</h2><div className="admin-card-actions">{state.loading && state.result && <span className="admin-muted" role="status">Refreshing…</span>}<Button variant="ghost" onClick={() => onEdit(query)}>Edit</Button></div></header>
     {state.error && <RequestError error={state.error} onRetry={() => setRetry((n) => n + 1)} />}
-    {state.result ? <><Chart result={state.result} config={query.visualization} />{state.result.truncated && <p className="admin-muted">Results truncated</p>}</> : state.loading ? <Loading label={`Loading ${query.title}`} /> : null}
+    {state.result ? <><Chart result={state.result} config={query.visualization} />{state.result.truncated && <p className="admin-muted">Partial results</p>}</> : state.loading ? <Loading label={`Loading ${query.title}`} /> : null}
   </article>;
 }
 export default function Analytics({ active, onAccessLost }) {
@@ -112,7 +112,7 @@ export default function Analytics({ active, onAccessLost }) {
   if (!active) return null;
   return <section aria-label="Analytics">
     {loadError && <RequestError error={loadError} onRetry={() => setRefresh((n) => n + 1)} />}
-    {loading && !catalog && <Loading label="Loading analytics" />}
+    {loading && !catalog && <Loading label="Loading" />}
     <div className="admin-controls">
       <label>From<Input type="date" value={dates[0]} onChange={(event) => {
         changeFilters(() => setDates([event.target.value, dates[1]]));
@@ -120,14 +120,14 @@ export default function Analytics({ active, onAccessLost }) {
       <label>To (UTC)<Input type="date" value={dates[1]} onChange={(event) => {
         changeFilters(() => setDates([dates[0], event.target.value]));
       }} /></label>
-      <label>Project<select className="admin-select" value={project} onChange={(event) => changeFilters(() => setProject(event.target.value))}>
-        <option value="">All projects</option>
+      <label>App<select className="admin-select" value={project} onChange={(event) => changeFilters(() => setProject(event.target.value))}>
+        <option value="">All apps</option>
         {['commons', 'dice', 'trips', 'crowdset', 'fantasy'].map((key) => <option key={key}>{key}</option>)}
       </select></label>
       <Button variant="outline" onClick={() => setRefresh((n) => n + 1)}>Refresh</Button>
       <Button disabled={Boolean(busy)} onClick={() => open(blank())}>New query</Button>
     </div>
-    {!filters && <p className="admin-error" role="alert">Choose a date range of 1–366 days.</p>}
+    {!filters && <p className="admin-error" role="alert">Pick 1 to 366 days.</p>}
     {error && <RequestError error={error.message} onRetry={() => action(error.action)} />}
     {draft && <fieldset className="admin-panel admin-card admin-editor" disabled={busy === 'save' || busy === 'delete'}>
       <header><h2>{draft.id ? 'Edit query' : 'New query'}</h2>
@@ -136,11 +136,11 @@ export default function Analytics({ active, onAccessLost }) {
       <label>Title<Input value={draft.title} onChange={(event) => change({ title: event.target.value })} /></label>
       <label>SQL<Textarea spellCheck={false} rows={12} value={draft.sql} onChange={(event) => change({ sql: event.target.value })} /></label>
       <details className="admin-disclosure">
-        <summary>Schema & parameters</summary>
-        <p>$1 start · $2 end (exclusive) · $3 project (nullable)</p>
+        <summary>Tables and parameters</summary>
+        <p>$1 start · $2 end (exclusive) · $3 project (optional)</p>
         {catalog ? catalog.views.map((view) => <p key={view.view}>
           <strong>{view.view}</strong> · {view.columns.map((col) => `${col.name} (${col.type})`).join(', ')}
-        </p>) : <p>Catalog unavailable</p>}
+        </p>) : <p>Tables unavailable</p>}
       </details>
       <div className="admin-controls">
         <SegmentedControl aria-label="View" value={draft.visualization.type} onValueChange={(type) => visualize({ type })}>
@@ -163,15 +163,15 @@ export default function Analytics({ active, onAccessLost }) {
           <Button variant="destructive" data-agent-confirm="Delete this saved query" disabled={Boolean(busy)} onClick={() => action('delete')}>Delete</Button>
         </>}
       </div>
-      {result && <><Chart result={result} config={draft.visualization} />{result.truncated && <p>Results truncated</p>}</>}
+      {result && <><Chart result={result} config={draft.visualization} />{result.truncated && <p>Partial results</p>}</>}
     </fieldset>}
     {catalog && <p className="admin-collection">
-      {catalog.collection_started_at ? `Collection since ${new Date(catalog.collection_started_at).toISOString().slice(0, 10)} UTC` : 'No events collected yet'}
+      {catalog.collection_started_at ? `Data since ${new Date(catalog.collection_started_at).toISOString().slice(0, 10)} UTC` : 'No data yet'}
     </p>}
     <div className="admin-definitions">
       <details className="admin-disclosure">
-        <summary>Metric definitions</summary>
-        <p>Active users: distinct verified accounts with activity. Visits: browser sessions, expiring after 30 minutes without reports. Logged-in and logged-out visits overlap when someone signs in. Daily uniques cannot be added to produce range totals. Tracking begins with this release; earlier history is excluded. Today is partial.</p>
+        <summary>Definitions</summary>
+        <p>People: verified signed-in accounts. Visits: browser sessions, reset after 30 idle minutes. Someone who signs in partway counts in both groups. Daily counts don’t add up to totals. Today is incomplete.</p>
       </details>
     </div>
     {filters && <div className="admin-grid">

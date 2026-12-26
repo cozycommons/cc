@@ -1,0 +1,69 @@
+# Test accounts
+
+A test account is a separate person that agents sign in as, so nobody has to use
+their own Google account to try an app. Verified Commons admins manage them at
+`https://cozycommons.dev/admin?section=testers`.
+
+## Connect an agent
+
+1. The agent runs this and sends the owner the link and code it prints:
+   ```bash
+   python3 scripts/cozy-tester.py connect
+   ```
+2. The owner opens the link on any device, checks the code and taps **Allow**.
+3. The key is saved on the agent's computer (`~/.config/cozy-commons/tester.key`,
+   mode 0600). It is never printed or shown to the owner.
+
+The link lasts an hour and works once. The first **Allow** makes a test account
+named `Agent`. `--name` sets what the computer is called, and `--replace` saves a
+new key over the old one. The old key works until the owner disconnects it.
+
+### Several people at once
+
+Name up to four accounts to get them all with one link and one **Allow**, for example
+for two players in one room:
+
+```bash
+python3 scripts/cozy-tester.py connect --account "Player 1" --account "Player 2"
+python3 scripts/cozy-tester.py --account "Player 1" --target commons --next /arcade
+```
+
+A name the owner already has is reused, and a new name makes a new account, so asking
+again never makes a second set. Each key is saved in `~/.config/cozy-commons/testers/`.
+
+## Sign in
+
+Sign in as often as needed. Each link lasts 5 minutes and works once:
+
+```bash
+python3 scripts/cozy-tester.py --target sprout
+python3 scripts/cozy-tester.py --target commons --next /fridge
+python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
+```
+
+## What it can open
+
+**All my Fridge files** is on for new test accounts. It gives read-only access to
+all the owner's Fridge libraries, including ones published later. Turn it off to choose
+libraries one by one, there or in [Fridge Sharing](https://cozycommons.dev/fridge?view=sharing).
+While it is on, single libraries cannot be taken away, and both sharing pages say so.
+Test accounts made before this setting existed have it off.
+
+## Security model
+
+- **Separate identity:** every test account has its own `auth.users` row and a
+  synthetic `@testers.cozycommons.invalid` address. It cannot sign in as a real person.
+- **Hard privilege ceiling:** test accounts are left out of `public.commons_accounts`
+  and refused by `require_admin` and `require_live_user`. They cannot become admins,
+  manage connected accounts, approve devices or share files.
+- **Read-only:** `commons_test_accounts.opens_everything` and `fridge_library_grants`
+  only let an account read and stream. They reach the owner's own libraries, never
+  libraries other people shared with the owner.
+- **Connecting:** the agent keeps a secret that never appears in the link. The link
+  only names the request. A signed-in admin must allow it, and the key goes to
+  whoever holds the secret, once. If the owner stops being an admin before then,
+  no key is issued.
+- **Easy to stop:** each computer has its own key, stored as a SHA-256 hash.
+  Disconnecting one stops its new sign-ins. A session it already opened lasts until it
+  ends on its own, so delete the test account to cut off everything at once. That stops
+  its keys, links, shares and Auth user. Demoting the owner does the same.

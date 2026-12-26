@@ -106,6 +106,11 @@ public. The Worker receives `X-Commons-App-User` for verified users and
 Authenticated responses are private, non-cacheable, and isolated to the app
 origin. Anonymous responses retain the app's cache policy.
 
+Content-hashed build files (`/assets/<name>-<hash>.<ext>`) of a public app are the
+same for everyone, so the edge requests them without the sign-in cookie and lets
+browsers keep them for a year. Never put per-user content under such a name. If an
+owner has made the app private in the portal, the edge asks again with the cookie.
+
 ### 3. Wire agent access (WebMCP + Remote MCP)
 
 - **In-browser WebMCP:** Register `snapshot`, `act`, and `query` via `@ui-sdk/react/agent` (`createAgent` + `registerTools`) when `document.modelContext` is available, gating destructive controls (`step.confirm`) with `window.confirm`. Reference: [`projects/workout/frontend/src/workout/webmcp.js`](../../projects/workout/frontend/src/workout/webmcp.js) and [`webmcp.spec.js`](../../projects/workout/frontend/tests/browser/webmcp.spec.js).

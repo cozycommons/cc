@@ -392,7 +392,10 @@ export default function SproutApp() {
   }
 
   async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
-    const res = await sproutApi.setCourseProgress(lessonId, courseId, completed);
+    const res = await sproutApi.setCourseProgress(lessonId, courseId, completed).catch((error: unknown) => {
+      flash("That lesson did not save. Try again in a moment.");
+      throw error;
+    });
     setState((prev) =>
       prev
         ? {
@@ -601,6 +604,7 @@ export default function SproutApp() {
                   corpusLibrary={libraryFor("sprout-corpus")}
                   courseTarget={courseTarget}
                   showId={showId}
+                  onShadow={setShadow}
                   practice={
                     <PracticeSection
                       lane={lane}

@@ -565,6 +565,8 @@
   .portal-grid .portal-card-foot{padding-top:4px}
   .portal-spotlight{gap:8px;margin:8px 8px 0;padding:10px}
   .portal-spotlight h2{margin-top:0;font-size:22px}
+  .launcher-hero h2{margin-top:8px}
+  .launcher-systems{display:none}
   .portal-spot-summary{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-top:4px;font-size:13px;line-height:1.35}
   .launcher-hero .portal-spot-summary{display:block;overflow:visible;-webkit-line-clamp:unset}
   .launcher-cmd-bar{flex-wrap:wrap;padding:8px 10px}
@@ -1055,9 +1057,12 @@
   .home .home-filters{flex:0 0 calc(100% + 20px);flex-wrap:nowrap;box-sizing:border-box;margin-inline:-10px;padding:3px 10px;overflow-x:auto;scrollbar-width:none}
   .home .home-filters [data-slot=segmented-control-item]{flex:none}
   .home-card .portal-tag{padding:0;border:0;background:none;color:#456179;font-weight:normal;font-size:12px}
-  .home-card-foot>span{display:none}
-  .home-card-foot{padding:0}
-  .home-card-foot a{margin:-4px 0;padding:6px 0}
+  .home-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-content:start}
+  .home-card>:is(.portal-cover,strong,.home-card-line){grid-column:1/-1}
+  .home-card-line{order:1}
+  .home-card-foot{align-self:start;margin:0;padding:0;font-size:12px;line-height:1.45}
+  .home-card-foot>span:not([data-opening]){display:none}
+  .home-card-foot a{margin:-12px -8px;padding:12px 8px}
 }
 @media(pointer:coarse){
   .arcade .home .home-search-clear{width:44px;height:44px;min-height:44px;right:0}
@@ -1066,19 +1071,29 @@
 /* Phones: the header and the section tabs take one row each. */
 .arcade-bar-icon{display:none}
 @media(max-width:580px){
-  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar{flex-wrap:nowrap;justify-content:flex-start;min-height:60px;padding:8px 10px;gap:6px}
+  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar{
+    --bar-fill:#0b2447d9;--bar-line:#7fb2df66;--bar-ink:#eaf5ff;--bar-press:#1b4273;
+    flex-wrap:nowrap;justify-content:flex-start;min-height:60px;padding:8px 10px;gap:6px;
+  }
+  .arcade:is([data-portal],[data-shell-cabinet])[data-theme=light] .arcade-bar{--bar-fill:#ffffffd9;--bar-line:#2f7db880;--bar-ink:#0a3d69;--bar-press:#d7f0ff}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1{flex:1 1 auto;min-width:0;font-size:17px;letter-spacing:-.5px;white-space:nowrap;-webkit-text-stroke-width:3px}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1 a{justify-content:flex-start;gap:5px}
   .arcade:is([data-portal],[data-shell-cabinet]) .portal-stick{width:26px}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle){
     display:inline-flex;flex:none;align-items:center;justify-content:center;width:40px;min-width:0;height:40px;min-height:40px;padding:0;box-sizing:border-box;
   }
+  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle,.cc-account-trigger){
+    border:1px solid var(--bar-line);border-radius:10px;background:var(--bar-fill);box-shadow:none;color:var(--bar-ink);text-shadow:none;
+  }
+  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle,.cc-account-trigger):is(:hover,:active,[aria-expanded=true]):not(:disabled){
+    border-color:var(--bar-ink);background:var(--bar-press);
+  }
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-home,.arcade-panel-toggle,.arcade-theme-toggle) svg{display:block;width:18px;height:18px}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar :is(.arcade-bar-label,.cc-account-name){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .arcade-bar .arcade-account-slot{flex:none}
   .arcade-bar .arcade-account-slot :is(.cc-account-trigger,.cc-account-signin){min-height:40px;justify-content:center}
   .arcade-bar .arcade-account-slot .cc-account-trigger{width:40px;padding:0}
-  .arcade-bar .arcade-account-slot .cc-account-signin{padding-inline:9px;white-space:nowrap}
+  .arcade-bar .arcade-account-slot .cc-account-signin{padding-inline:12px;border-radius:10px;white-space:nowrap}
   .arcade-bar .arcade-account-slot .cc-account-placeholder{width:40px;height:40px}
   .portal-subnav{flex-wrap:nowrap;gap:0;padding:0 4px}
   .portal-subnav-link,.portal-subnav-link:hover,.portal-subnav-link[aria-current=page]{
@@ -1088,5 +1103,8 @@
 }
 @media(max-width:374px){
   .arcade:is([data-portal],[data-shell-cabinet]) .portal-stick{display:none}
+}
+@media(max-width:350px){
   .portal-subnav-link svg{display:none}
+  .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1{font-size:14px}
 }

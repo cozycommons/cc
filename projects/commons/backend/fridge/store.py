@@ -7,6 +7,8 @@ import threading
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from commons_account.profile import suggest_username
+
 logger = logging.getLogger(__name__)
 
 NODE_COLUMNS = ('id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at,'
@@ -17,10 +19,27 @@ OBJECT_COLUMNS = ('sha256,kind,class,label,size,packed,wrapped_key,replicas_requ
 TASK_COLUMNS = 'id,kind,sha256,params,lease_until'
 LIBRARY_COLUMNS = 'id,owner_user_id,label,kind,entry,app,member_count,bytes,published_at'
 GRANT_COLUMNS = 'id,library_id,owner_user_id,grantee_user_id,expires_at,created_at,revoked_at'
+SHARE_HISTORY = 20
 MEMBER_COLUMNS = 'path,size,sha256,content_type'
 ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
 SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
 USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{1,30}$')
+USERNAME_PART_RE = re.compile(r'[a-z0-9_-]{2,30}')
+EMAIL_RE = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
+MEMBER_SEARCH_LIMIT = 6
+MEMBER_SEARCH_SCAN = 60
+
+
+def _made_from(username: str, text: str) -> bool:
+    base = suggest_username(text)
+    return re.fullmatch(rf'{base}(-[0-9]{{1,2}})?|{base[:22]}-[0-9a-f]{{6}}', username) is not None
+
+
+def _shows_email(username: str, name: str, email: str) -> bool:
+    mailbox = email.split('@')[0]
+    if not mailbox or not _made_from(username, mailbox):
+        return False
+    return name.lower() == mailbox.lower() or not _made_from(username, name)
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -256,10 +275,34 @@ class Store:
             return {}
         out: dict[str, str] = {}
         for row in rows:
-            name = (row.get('display_name') or row.get('username') or '').strip()
+            name = (row.get('display_name') or '').strip()
+            if not name or EMAIL_RE.search(name):
+                name = row.get('username')
             if name and row.get('user_id'):
                 out[row['user_id']] = name
         return out
+
+    def search_members(self, query: str, searcher_id: str) -> list[dict]:
+        part = query.strip().removeprefix('@').lower()
+        if not USERNAME_PART_RE.fullmatch(part):
+            return []
+        rows = (self.client.table('commons_profiles').select('user_id,display_name,username')
+                .like('username', '%' + part.replace('_', r'\_') + '%').neq('user_id', searcher_id)
+                .order('username').limit(MEMBER_SEARCH_SCAN).execute().data or [])
+        if not rows:
+            return []
+        emails = {row['user_id']: row.get('email') or '' for row in
+                  (self.client.table('commons_accounts').select('user_id,email')
+                   .in_('user_id', [row['user_id'] for row in rows]).execute().data or [])}
+        people = []
+        for row in rows:
+            user_id, username, name = row['user_id'], row['username'], (row.get('display_name') or '').strip()
+            if user_id not in emails or _shows_email(username, name, emails[user_id]):
+                continue
+            hidden = EMAIL_RE.search(name) or name.lower() == emails[user_id].split('@')[0].lower()
+            people.append({'user_id': user_id, 'username': username, 'name': None if hidden else name or None})
+        people.sort(key=lambda person: (not person['username'].startswith(part), person['username']))
+        return people[:MEMBER_SEARCH_LIMIT]
 
     def find_member(self, identifier: str) -> str | None:
         cleaned = identifier.strip()
@@ -297,19 +340,23 @@ class Store:
             for row in raw_grants
             if row['library_id'] not in seen and _grant_active(row, moment)
         }
-        if not active_by_lib:
+        opened_by = self.opens_everything_of(owner_user_id)
+        opened = {row['id']: row for row in self.owned_library(opened_by, app)} if opened_by else {}
+        others = [library_id for library_id in active_by_lib if library_id not in opened]
+        if others:
+            shared_query = self.table('library').select(LIBRARY_COLUMNS).in_('id', others)
+            if app is not None:
+                shared_query = shared_query.eq('app', app)
+            opened |= {row['id']: row for row in shared_query.execute().data or []}
+        if not opened:
             return owned
 
-        shared_query = self.table('library').select(LIBRARY_COLUMNS).in_('id', list(active_by_lib))
-        if app is not None:
-            shared_query = shared_query.eq('app', app)
-        shared_rows = shared_query.order('published_at').execute().data or []
+        shared_rows = sorted(opened.values(), key=lambda row: row['published_at'])
+        everything = {row['id'] for row in shared_rows if row['owner_user_id'] == opened_by}
         names = self.display_names([row['owner_user_id'] for row in shared_rows])
         shared = []
         for row in shared_rows:
-            grant = active_by_lib.get(row['id'])
-            if not grant:
-                continue
+            grant = {} if row['id'] in everything else active_by_lib[row['id']]
             shared.append({
                 **row,
                 'shared': True,
@@ -340,7 +387,26 @@ class Store:
                   .is_('revoked_at', 'null').limit(1).execute().data or [])
         if grants and _grant_active(grants[0], now()):
             return {**entry, 'shared': True, 'grant_expires_at': grants[0].get('expires_at')}
+        if self.opens_everything_of(viewer_user_id) == entry['owner_user_id']:
+            return {**entry, 'shared': True, 'grant_expires_at': None}
         return None
+
+    def test_account_owner(self, user_id: str) -> str | None:
+        rows = (self.client.table('commons_test_accounts').select('owner_user_id')
+                .eq('test_user_id', user_id).is_('revoked_at', 'null').limit(1).execute().data)
+        return rows[0]['owner_user_id'] if rows else None
+
+    def opens_everything_of(self, viewer_user_id: str) -> str | None:
+        rows = (self.client.table('commons_test_accounts').select('owner_user_id')
+                .eq('test_user_id', viewer_user_id).eq('opens_everything', True)
+                .is_('revoked_at', 'null').limit(1).execute().data)
+        return rows[0]['owner_user_id'] if rows else None
+
+    def readers_of_everything(self, owner_user_id: str) -> set[str]:
+        rows = (self.client.table('commons_test_accounts').select('test_user_id')
+                .eq('owner_user_id', owner_user_id).eq('opens_everything', True)
+                .is_('revoked_at', 'null').execute().data or [])
+        return {row['test_user_id'] for row in rows}
 
     def library_grants(self, owner_user_id: str, library_id: str) -> list[dict]:
         moment = now()
@@ -362,8 +428,78 @@ class Store:
                 counts[lib_id] = counts.get(lib_id, 0) + 1
         return counts
 
+    def owner_grants(self, owner_user_id: str) -> list[dict]:
+        moment = now()
+        rows = (self.table('library_grants').select(GRANT_COLUMNS).eq('owner_user_id', owner_user_id)
+                .is_('revoked_at', 'null').order('created_at').execute().data or [])
+        active = [row for row in rows if _grant_active(row, moment)]
+        names = self.display_names([row['grantee_user_id'] for row in active])
+        return [{**row, 'grantee_name': names.get(row['grantee_user_id'])} for row in active]
+
+    def share_libraries(self, owner_user_id: str, library_ids: list[str], grantee_user_id: str) -> None:
+        moment = now()
+        rows = (self.table('library_grants').select(GRANT_COLUMNS).eq('owner_user_id', owner_user_id)
+                .eq('grantee_user_id', grantee_user_id).in_('library_id', library_ids)
+                .is_('revoked_at', 'null').execute().data or [])
+        expired = [row['id'] for row in rows if not _grant_active(row, moment)]
+        if expired:
+            (self.table('library_grants').update({'expires_at': None}).in_('id', expired)
+             .eq('owner_user_id', owner_user_id).execute())
+        held = {row['library_id'] for row in rows}
+        missing = [library_id for library_id in library_ids if library_id not in held]
+        if missing:
+            self.table('library_grants').insert([{
+                'library_id': library_id, 'owner_user_id': owner_user_id,
+                'grantee_user_id': grantee_user_id, 'expires_at': None,
+            } for library_id in missing]).execute()
+
+    def unshare_libraries(self, owner_user_id: str, library_ids: list[str] | None, grantee_user_id: str) -> None:
+        query = (self.table('library_grants').update({'revoked_at': iso(now())})
+                 .eq('owner_user_id', owner_user_id).eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null'))
+        if library_ids is not None:
+            query = query.in_('library_id', library_ids)
+        query.execute()
+
+    def share_people(self, owner_user_id: str) -> list[dict]:
+        rows = self.client.rpc('fridge_share_people', {'p_owner_user_id': owner_user_id}).execute().data or []
+        if not rows:
+            return []
+        ids = [row['grantee_user_id'] for row in rows]
+        names = self.display_names(ids)
+        usernames = self.usernames(ids)
+        return sorted(({'user_id': row['grantee_user_id'], 'username': usernames.get(row['grantee_user_id']),
+                        'name': names.get(row['grantee_user_id']), 'until': row['until']} for row in rows),
+                      key=lambda person: person['username'] or '')
+
+    def usernames(self, user_ids: list[str]) -> dict[str, str]:
+        rows = (self.client.table('commons_profiles').select('user_id,username')
+                .in_('user_id', user_ids).execute().data or [])
+        return {row['user_id']: row['username'] for row in rows if row.get('username')}
+
+    def node_share(self, owner_user_id: str, node_id: str, grantee_user_id: str, library_ids: list[str],
+                   shared: bool) -> list[str]:
+        try:
+            return self.client.rpc('fridge_node_share', {
+                'p_owner_user_id': owner_user_id, 'p_node_id': node_id, 'p_grantee_user_id': grantee_user_id,
+                'p_library_ids': library_ids, 'p_shared': shared,
+            }).execute().data or []
+        except APIError as error:
+            raise refused(error) from None
+
+    def share_history(self, owner_user_id: str) -> list[dict]:
+        columns = 'library_id,grantee_user_id,created_at,revoked_at,granted_by_node,revoked_by_node'
+        events = []
+        for shared, at, by in ((True, 'created_at', 'granted_by_node'), (False, 'revoked_at', 'revoked_by_node')):
+            query = self.table('library_grants').select(columns).eq('owner_user_id', owner_user_id)
+            if not shared:
+                query = query.not_.is_('revoked_at', 'null')
+            rows = query.order(at, desc=True).limit(SHARE_HISTORY).execute().data or []
+            events += [{'at': row[at], 'shared': shared, 'library_id': row['library_id'],
+                        'grantee_user_id': row['grantee_user_id'], 'node_id': row[by]} for row in rows]
+        return sorted(events, key=lambda event: datetime.fromisoformat(event['at']), reverse=True)[:SHARE_HISTORY]
+
     def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
-                      expires_at: str | None) -> dict:
+                      expires_at: str | None, node_id: str | None = None) -> dict:
         existing = (self.table('library_grants').select(GRANT_COLUMNS)
                     .eq('library_id', library_id).eq('owner_user_id', owner_user_id)
                     .eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null')
@@ -379,6 +515,7 @@ class Store:
             'owner_user_id': owner_user_id,
             'grantee_user_id': grantee_user_id,
             'expires_at': expires_at,
+            'granted_by_node': node_id,
         }).execute().data[0]
         names = self.display_names([grantee_user_id])
         return {**created, 'grantee_name': names.get(grantee_user_id)}

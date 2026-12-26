@@ -7,12 +7,14 @@ const READ_RETRY_MS = [300, 900];
 const busy = new Set([502, 503, 504]);
 const reloadKey = "sprout:chunk-reload";
 const RELOAD_WINDOW_MS = 60_000;
-const chunkFailure = /dynamically imported module|importing a module script|unable to preload css/i;
+const chunkFailure = /dynamically imported module|importing a module script|unable to preload css|valid javascript mime type/i;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export async function steadyFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  const delays = (init.method ?? "GET").toUpperCase() === "GET" ? READ_RETRY_MS : [];
+const isRead = (init: RequestInit) => (init.method ?? "GET").toUpperCase() === "GET";
+
+export async function steadyFetch(input: string, init: RequestInit = {}, repeatable = isRead(init)): Promise<Response> {
+  const delays = repeatable ? READ_RETRY_MS : [];
   for (const delay of delays) {
     try {
       const response = await fetch(input, init);

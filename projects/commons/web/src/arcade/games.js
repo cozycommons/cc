@@ -82,7 +82,8 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    input: 'Keyboard, gamepad or touch',
+    summary: 'The stories of both Battlefront games, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves. Up to 4 people can share one screen.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
@@ -100,7 +101,7 @@ export const GAME_INFO = {
   'pokemon-gen1': {
     genre: 'Handheld · Adventure', by: 'Your own game files', site: 'Gen 1 Recompilation Project', year: 2026,
     input: 'Touch or keyboard',
-    summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
+    summary: 'Explore is for little ones: tap to walk, find Pokémon in twelve places and try play battles nobody loses. Whole game is the full adventure. Plays from your own copy in Cozy Fridge, and progress follows you between devices.',
     controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
   },
   handheld: {

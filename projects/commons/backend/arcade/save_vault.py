@@ -41,6 +41,8 @@ GAME_COLUMNS = "id,rom_sha256,file_name,platform,cartridge_code,head_save_id,hea
 SAVE_COLUMNS = "id,game_id,kind,file_name,blob,bytes,save_count,info,source,held,created_at,content_sha256,file_sha256"
 MAX_DEVICES = 10
 MAX_GAMES = 500
+G1R = "g1r"
+G1R_SLOTS = 5
 MAX_ROMS = 10
 ROM_LINK_SECONDS = 60
 MAX_STATES_PER_GAME = 20
@@ -110,7 +112,8 @@ class SaveVault:
         return bool(self.client.table("arcade_vault_tokens").delete().eq("user_id", user_id).eq("id", device_id)
                     .execute().data)
 
-    def device_user(self, token: str) -> str:
+    def device_owner(self, token: str) -> tuple[str, str]:
+        """The device and the player it belongs to."""
         row = resolve_row_by_token(self.client, "arcade_vault_tokens", token, prefix=TOKEN_PREFIX,
                                    columns=TOKEN_COLUMNS, error_type=UnknownDevice)
         now = datetime.now(timezone.utc)
@@ -118,11 +121,29 @@ class SaveVault:
         if used is None or now - datetime.fromisoformat(used) > USED_EVERY:
             (self.client.table("arcade_vault_tokens").update({"last_used_at": now.isoformat()})
              .eq("id", row["id"]).execute())
-        return row["user_id"]
+        return row["id"], row["user_id"]
 
     def games(self, user_id: str) -> list[dict]:
-        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id)
-                .order("file_name").limit(MAX_GAMES).execute().data)
+        """The player's cartridge games."""
+        rows = (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id)
+                .order("file_name").limit(MAX_GAMES + G1R_SLOTS).execute().data)
+        return [row for row in rows if row.get("platform") != G1R]
+
+    def pokemon(self, user_id: str) -> list[dict]:
+        """The slots of the Pokémon web game, which keeps saves in a format no emulator reads."""
+        return (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).eq("platform", G1R)
+                .order("file_name").execute().data)
+
+    def add_pokemon(self, user_id: str, slots: dict[str, str]) -> list[dict]:
+        """`slots` maps each slot's hash to its file name."""
+        known = self.pokemon(user_id)
+        new = [{"user_id": user_id, "rom_sha256": sha, "file_name": name, "platform": G1R}
+               for sha, name in slots.items() if sha not in {game["rom_sha256"] for game in known}]
+        if not new:
+            return known
+        self.client.table("arcade_vault_games").upsert(
+            new, on_conflict="user_id,rom_sha256", ignore_duplicates=True).execute()
+        return self.pokemon(user_id)
 
     def add_games(self, user_id: str, roms: list[dict]) -> list[dict]:
         """Returns the player's games after adding any of these ROMs that are new."""
@@ -136,6 +157,13 @@ class SaveVault:
         return self.games(user_id)
 
     def game(self, user_id: str, game_id: int) -> dict:
+        """A cartridge game. Nothing that expects a battery save may reach a Pokémon slot."""
+        game = self.any_game(user_id, game_id)
+        if game["platform"] == G1R:
+            raise VaultMissing
+        return game
+
+    def any_game(self, user_id: str, game_id: int) -> dict:
         rows = (self.client.table("arcade_vault_games").select(GAME_COLUMNS).eq("user_id", user_id).eq("id", game_id)
                 .limit(1).execute().data)
         if not rows:
@@ -232,11 +260,11 @@ class SaveVault:
                                    .in_("id", ids).execute().data)
         return {row["game_id"]: row for row in rows}
 
-    def push(self, user_id: str, game_id: int, kind: str, file_name: str, data: bytes, source: str, **play) -> dict:
-        """`play` is what a browser says about its save: `based_on`, `chosen` and `launched_at`."""
+    def push(self, user_id: str, game_id: int, kind: str, file_name: str, data: bytes, source: str, **about_push) -> dict:
+        """`about_push` is `based_on`, `chosen` and `launched_at` from a browser, or a phone's `device_id`."""
         about = describe(data) if kind == "save" else {"content_sha256": hashlib.sha256(data).hexdigest()}
         sent = {"kind": kind, "file_name": file_name, "bytes": len(data), "source": source,
-                "file_sha256": hashlib.sha256(data).hexdigest(), **about, **play}
+                "file_sha256": hashlib.sha256(data).hexdigest(), **about, **about_push}
 
         def record(blob: str | None) -> dict:
             return self._call("arcade_vault_push", {
@@ -268,12 +296,14 @@ class SaveVault:
             self._drop(*(self._key(user_id, dropped) for dropped in result["dropped_blobs"]))
         return result
 
-    def copy_save(self, user_id: str, game_id: int, file_name: str, data: bytes) -> dict:
-        result = self.push(user_id, game_id, "save", file_name, data, "web", chosen=True)
-        if not result["current"]:
-            self.use(user_id, game_id, result["save"]["id"])
-            result = {**result, "current": True}
-        return result
+    def device_loaded(self, user_id: str, device_id: str, save: dict) -> None:
+        """If this fails the phone still gets its save, and its next push may be held."""
+        try:
+            self._call("arcade_vault_device_has", {
+                "p_user_id": user_id, "p_device_id": device_id, "p_game_id": save["game_id"], "p_save_id": save["id"],
+                "p_synced": True})
+        except Exception:
+            logger.warning("arcade save vault did not record what a device loaded", exc_info=True)
 
     def read(self, user_id: str, save: dict) -> bytes:
         return gzip.decompress(self._bucket().download(self._key(user_id, save["blob"])))

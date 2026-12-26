@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+export const fingerprint = (key: string) => createHash("sha256").update(key).digest("hex");
 
 export async function bundleWorker(entry: string): Promise<string> {
   const bundle = await build({

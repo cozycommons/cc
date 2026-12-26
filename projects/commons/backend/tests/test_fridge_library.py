@@ -1,4 +1,5 @@
 import hashlib
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +13,10 @@ from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
 from espn.public_compression import PublicPredictionsCompression
-from fridge import cache, routes
+from fridge import cache, routes, shares
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
+from fridge.store import Store, StoreRefusal
 from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
 
 SECRET = b'test-ticket-secret'
@@ -1400,3 +1402,394 @@ def test_content_head_etag_304_owned_image_cache_non_ascii_download_and_edges(tm
     expired_t = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) - 1)
     assert reader.get(f'/fridge/c/{expired_t}/poster.jpg').headers['cache-control'] == 'private, no-store'
     assert reader.get(f'/fridge/c/{alice_ticket}/missing.jpg').headers['cache-control'] == 'private, no-store'
+
+
+class SharingStore:
+    def __init__(self, owner: str, libraries: list[str], members: dict[str, str]):
+        self.owner, self.libraries, self.members = owner, libraries, members
+        self.held: dict[tuple[str, str], str] = {}
+
+    def owned_library(self, owner_id, app=None):
+        return [{'id': library_id} for library_id in self.libraries] if owner_id == self.owner else []
+
+    def find_member(self, identifier):
+        return self.members.get(identifier)
+
+    def display_names(self, ids):
+        return {uid: 'Bob' for uid in ids if uid in self.members.values()}
+
+    def owner_grants(self, owner_id):
+        return [{'id': grant_id, 'library_id': library_id, 'grantee_user_id': grantee, 'grantee_name': 'Bob',
+                 'expires_at': None, 'created_at': '2026-12-25T00:00:00+00:00'}
+                for (library_id, grantee), grant_id in self.held.items() if owner_id == self.owner]
+
+    def share_libraries(self, owner_id, library_ids, grantee):
+        for library_id in library_ids:
+            self.held.setdefault((library_id, grantee), str(uuid4()))
+
+    def unshare_libraries(self, owner_id, library_ids, grantee):
+        for key in [key for key in self.held if key[1] == grantee and (library_ids is None or key[0] in library_ids)]:
+            del self.held[key]
+
+
+def test_an_owner_shares_and_unshares_several_libraries_with_one_person(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    alice, bob = str(uuid4()), str(uuid4())
+    first, second, someone_elses = (str(uuid4()) for _ in range(3))
+    fake = SharingStore(alice, [first, second], {'bob@example.test': bob, bob: bob, alice: alice})
+
+    def client_for(uid):
+        application = app(None, config(tmp_path), uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    browser = client_for(alice)
+    assert browser.get('/fridge/grants').json() == {'grants': []}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'bob@example.test'}).json() == {
+        'grantee_user_id': bob, 'grantee_name': 'Bob'}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'nobody@example.test'}).status_code == 404
+    assert browser.post('/fridge/grants/person', json={'grantee': alice}).status_code == 422
+
+    def change(**body):
+        return browser.put('/fridge/grants', json={'grantee_user_id': bob, **body})
+
+    assert change(shared=True).status_code == 422
+    assert change(shared=True, library_ids=[first, someone_elses]).status_code == 404
+    assert browser.put('/fridge/grants', json={
+        'grantee_user_id': str(uuid4()), 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert fake.held == {}
+
+    shared = change(shared=True, library_ids=[first, second, first])
+    assert shared.status_code == 200
+    assert {grant['library_id'] for grant in shared.json()['grants']} == {first, second}
+    assert client_for(bob).get('/fridge/grants').json() == {'grants': []}
+    assert client_for(bob).put('/fridge/grants', json={
+        'grantee_user_id': alice, 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert [grant['library_id'] for grant in change(shared=False, library_ids=[first]).json()['grants']] == [second]
+    assert change(shared=False).json() == {'grants': []}
+
+    from_an_app = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+    assert browser.get('/fridge/grants', headers=from_an_app).status_code == 403
+    assert browser.post('/fridge/grants/person', headers=from_an_app, json={'grantee': bob}).status_code == 403
+    assert browser.put('/fridge/grants', headers=from_an_app,
+                       json={'grantee_user_id': bob, 'shared': False}).status_code == 403
+
+
+class PeopleTables:
+    def __init__(self, tables):
+        self.tables, self.rows = tables, []
+
+    def table(self, name):
+        found = PeopleTables(self.tables)
+        found.rows = list(self.tables[name])
+        return found
+
+    def select(self, _columns):
+        return self
+
+    def like(self, column, pattern):
+        part = pattern[1:-1].replace('\\_', '_')
+        self.rows = [row for row in self.rows if part in row[column]]
+        return self
+
+    def neq(self, column, value):
+        self.rows = [row for row in self.rows if row[column] != value]
+        return self
+
+    def in_(self, column, values):
+        self.rows = [row for row in self.rows if row[column] in values]
+        return self
+
+    def order(self, column):
+        self.rows.sort(key=lambda row: row[column])
+        return self
+
+    def limit(self, count):
+        self.rows = self.rows[:count]
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+def people_store(*people):
+    return Store(PeopleTables({
+        'commons_profiles': [{'user_id': uid, 'username': username, 'display_name': name} for uid, username, name, _ in people],
+        'commons_accounts': [{'user_id': uid, 'email': email} for uid, _, _, email in people if email is not None],
+    }))
+
+
+def test_username_search_never_gives_away_an_email():
+    found = people_store(
+        ('me', 'robin-me', 'Me', 'me@example.test'),
+        ('named', 'robin-lee', 'Robin Lee', 'robin.lee@example.test'),
+        ('chosen', 'a-robin', 'Alex', 'sunny@example.test'),
+        ('name-from-email', 'the-robin', 'moon42', 'moon42@example.test'),
+        ('email-as-name', 'robin-x', 'secret@example.test', 'secret@example.test'),
+        ('from-email', 'robin77', 'robin77', 'robin77@example.test'),
+        ('from-email-again', 'robin77-2', 'robin77', 'robin77@example.org'),
+        ('renamed-later', 'robin88', 'Sam', 'robin88@example.test'),
+        ('test-account', 'robin-tester', 'Tester', None),
+    ).search_members(' @Robin', 'me')
+    assert found == [
+        {'user_id': 'named', 'username': 'robin-lee', 'name': 'Robin Lee'},
+        {'user_id': 'email-as-name', 'username': 'robin-x', 'name': None},
+        {'user_id': 'chosen', 'username': 'a-robin', 'name': 'Alex'},
+        {'user_id': 'name-from-email', 'username': 'the-robin', 'name': None},
+    ]
+    assert 'example' not in str(found)
+
+
+@needs_database
+def test_username_search_against_the_real_tables(fridge):
+    client, (alice, bob), sql = fridge
+    sql(f"UPDATE auth.users SET email = 'hidden-box@example.test' WHERE id = '{bob}';")
+    sql(f"""INSERT INTO public.commons_profiles(user_id, display_name, username)
+            VALUES ('{bob}', 'Zed Quill', 'zed_quill-x')
+            ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name, username = excluded.username;""")
+    fridge_store = Store(client)
+    expected = [{'user_id': bob, 'username': 'zed_quill-x', 'name': 'Zed Quill'}]
+    assert fridge_store.search_members('ed_qu', alice) == expected
+    assert fridge_store.search_members('@ZED', alice) == expected
+    assert fridge_store.search_members('ed-qu', alice) == []
+    assert fridge_store.search_members('zed_', bob) == []
+    assert fridge_store.search_members('z_d', alice) == []
+    sql(f"UPDATE auth.users SET email = 'zed_quill-x@example.test' WHERE id = '{bob}';")
+    sql(f"UPDATE public.commons_profiles SET username = 'zed-quill-x' WHERE user_id = '{bob}';")
+    assert fridge_store.search_members('zed', alice) == []
+
+
+def test_username_search_is_short_and_treats_symbols_as_text():
+    crowd = people_store(*((str(n), f'pal-{n:02}', f'Pal {n:02}', f'{n}@example.test') for n in range(20)))
+    assert len(crowd.search_members('pal', 'me')) == 6
+    for query in ('p', '%%', 'pal%', 'pal@example.test', 'pa l', ''):
+        assert crowd.search_members(query, 'me') == []
+
+
+def test_username_search_is_for_signed_in_people_and_slows_down_a_scraper(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    me = str(uuid4())
+    application = app(None, config(tmp_path), me)
+    application.dependency_overrides[routes.store] = lambda: people_store(('u1', 'robin-lee', 'Robin Lee', 'r@example.test'))
+    browser = TestClient(application)
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}).json() == {
+        'people': [{'user_id': 'u1', 'username': 'robin-lee', 'name': 'Robin Lee'}]}
+    assert browser.post('/fridge/grants/search', json={'username': 'r'}).status_code == 422
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}, headers={
+        'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+        'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}).status_code == 403
+    statuses = [browser.post('/fridge/grants/search', json={'username': 'rob'}).status_code
+                for _ in range(routes.MEMBER_SEARCH_PER_USER)]
+    assert (statuses[0], statuses[-1]) == (200, 429)
+
+
+def test_publishing_like_another_library_reaches_only_the_people_who_can_open_that_one(tmp_path):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    old, new, trips, foreign = (str(uuid4()) for _ in range(4))
+    apps = {old: 'sprout', trips: 'trips'}
+    ends = '2030-01-01T00:00:00+00:00'
+    held = {(old, bob): ends, (old, carol): None, (new, carol): ends}
+    published = []
+
+    class Shelf:
+        def library_entry(self, owner_id, library_id):
+            return {'id': library_id, 'app': apps[library_id]} if owner_id == alice and library_id in apps else None
+
+        def publish(self, owner_id, *_):
+            published.append(owner_id)
+            return new
+
+        def library_grants(self, owner_id, library_id):
+            return [{'grantee_user_id': person, 'expires_at': end}
+                    for (library, person), end in held.items() if owner_id == alice and library == library_id]
+
+        def grant_library(self, owner_id, library_id, person, expires_at, node_id=None):
+            held[library_id, person] = expires_at
+
+    application = app(None, config(tmp_path))
+    application.dependency_overrides[routes.store] = Shelf
+    application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': alice}
+    machine = TestClient(application)
+
+    def publish(**extra):
+        return machine.post('/fridge/node/library', json={
+            'object_sha256': 'a' * 64, 'label': 'pack-v2', 'kind': 'media', 'entry': '', 'app': 'sprout',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+
+    before = dict(held)
+    assert publish(share_like=foreign).status_code == 404
+    assert publish(share_like=trips).status_code == 422
+    assert published == []
+    assert publish().json() == {'library_id': new} and held == before
+    assert publish(share_like=old).json() == {'library_id': new}
+    assert held == {**before, (new, bob): ends}
+
+
+@needs_database
+def test_a_new_version_opens_for_the_same_people_until_they_are_removed(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+
+    def version(**extra):
+        sha256 = uuid4().hex * 2
+        assert lib.machine.post('/fridge/node/objects', headers=lib.auth, json={
+            'sha256': sha256, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1, 'packed': 1,
+            'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64},
+        }).status_code == 200
+        answer = lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+            'object_sha256': sha256, 'label': 'clips-v2', 'kind': 'media', 'entry': '',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+        assert answer.status_code == 200, answer.text
+        return answer.json()['library_id']
+
+    def bob_sees():
+        return {item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']}
+
+    share = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+    assert lib.browser.put('/fridge/grants', json=share).status_code == 200
+    version()
+    assert bob_sees() == {lib.library_id}
+    second = version(share_like=lib.library_id)
+    assert bob_sees() == {lib.library_id, second}
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
+    version(share_like=second)
+    assert bob_sees() == set()
+
+
+def test_sharing_stops_at_the_limit_of_people_for_one_library(tmp_path, monkeypatch):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    library_id = str(uuid4())
+    fake = SharingStore(alice, [library_id], {bob: bob, carol: carol})
+    monkeypatch.setattr(routes, 'MAX_GRANTS_PER_LIBRARY', 1)
+    application = app(None, config(tmp_path), alice)
+    application.dependency_overrides[routes.store] = lambda: fake
+    browser = TestClient(application)
+    share = {'shared': True, 'library_ids': [library_id]}
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': carol, **share}).status_code == 429
+
+
+@needs_database
+def test_sharing_several_libraries_renews_expired_grants_and_keeps_live_ones(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+    body = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+
+    first = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert [grant['library_id'] for grant in first] == [lib.library_id]
+    assert lib.browser.put('/fridge/grants', json=body).json()['grants'] == first
+    assert [item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']] == [lib.library_id]
+
+    sql(f"UPDATE public.fridge_library_grants SET expires_at = now() - interval '1 day' WHERE owner_user_id = '{alice}';")
+    assert lib.browser.get('/fridge/grants').json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+    renewed = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert renewed[0]['grant_id'] == first[0]['grant_id'] and renewed[0]['expires_at'] is None
+
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+
+
+def shelf_row(label, app='arcade', kind='game', day=1):
+    return {'id': str(uuid4()), 'label': label, 'app': app, 'kind': kind, 'published_at': f'2026-12-{day:02d}T00:00:00+00:00'}
+
+
+def test_machines_name_the_same_things_the_sharing_page_shows():
+    old, new = shelf_row('pokemon-gen1-v1'), shelf_row('pokemon-gen1-v2', day=2)
+    maps, black_ops = shelf_row('mw2-maps'), shelf_row('bo1-20261201')
+    clip, pack = shelf_row('beach-day', app=None, kind='media'), shelf_row('sprout-canto-mando-core', app=None, kind='media')
+    rows = shares.things([old, new, maps, black_ops, clip, pack, shelf_row('words', app='sprout'), shelf_row('kids-ruffle')])
+    assert [(row.group, row.name, row.title) for row in rows] == [
+        ('kids', 'kids-packs', 'Cozy Kids packs'), ('kids', 'pokemon', 'Pokémon'), ('games', 'bo1', 'Black Ops'),
+        ('games', 'mw2', 'Modern Warfare 2'), ('videos', 'beach-day', 'Beach Day'), ('apps', 'sprout', 'Sprout')]
+    pokemon = shares.pick(rows, ['pokemon', 'arcade/pokemon-gen1'], True)
+    assert [(row.newest, row.all) for row in pokemon] == [([new['id']], [new['id'], old['id']])]
+    assert [row.name for row in shares.pick(rows, ['games'], True)] == ['mw2']
+    assert [row.name for row in shares.pick(rows, ['games'], False)] == ['bo1', 'mw2']
+    with pytest.raises(shares.OwnCopyOnly):
+        shares.pick(rows, ['bo1'], True)
+    with pytest.raises(shares.UnknownThing):
+        shares.pick(rows, ['pokemon', 'zelda'], True)
+    twins = shares.things([shelf_row('clips'), shelf_row('clips', app=None, kind='media')])
+    assert [row.name for row in twins] == ['arcade/clips', 'own/clips']
+
+
+@needs_database
+def test_a_machine_changes_access_only_for_people_already_added(fridge, tmp_path, monkeypatch):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    robin = f'robin-{uuid4().hex[:8]}'
+    sql(f"""INSERT INTO public.commons_profiles(user_id, display_name, username)
+            VALUES ('{bob}', 'Robin', '{robin}');""")
+    bob_browser = http(client, settings, bob)
+    bob_machine = library_for(client, bob, settings)
+
+    def publish(label):
+        sha256 = uuid4().hex * 2
+        lib.machine.post('/fridge/node/objects', headers=lib.auth, json={
+            'sha256': sha256, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1, 'packed': 1,
+            'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64}})
+        return lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+            'object_sha256': sha256, 'label': label, 'kind': 'game', 'entry': '', 'app': 'arcade',
+            'members': [{'path': 'a.bin', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'application/octet-stream'}],
+        }).json()['library_id']
+
+    pokemon, halo = publish('pokemon-gen1'), publish('halo-ce')
+
+    def ask(shared, *things, username=robin, **extra):
+        return lib.machine.put('/fridge/node/shares', headers=lib.auth,
+                               json={'username': username, 'shared': shared, 'things': list(things), **extra})
+
+    def bob_sees():
+        return {item['library_id'] for item in bob_browser.get('/fridge/library').json()['items'] if item['shared']}
+
+    def listed():
+        return lib.machine.get('/fridge/node/shares', headers=lib.auth).json()
+
+    refusals = [ask(True, 'pokemon'), ask(True, 'pokemon', username='nobody-here'), ask(True, 'zelda')]
+    assert [(answer.status_code, answer.json()['error']['code']) for answer in refusals] == [(403, 'person_not_added')] * 3
+    assert listed()['people'] == [] and bob_sees() == set()
+
+    grant = lib.browser.post(f'/fridge/library/{lib.library_id}/grants', json={'grantee': robin, 'expires_in_days': 2})
+    assert grant.status_code == 201, grant.text
+
+    trial = ask(True, 'pokemon', 'halo', dry_run=True).json()
+    assert (trial['changed'], trial['dry_run']) == (['pokemon', 'halo'], True) and bob_sees() == {lib.library_id}
+    done = ask(True, 'pokemon', 'halo', username=f'@{robin.upper()}').json()
+    assert done['changed'] == ['pokemon', 'halo'] and done['notes'] and bob_sees() == {lib.library_id, pokemon, halo}
+    assert ask(True, 'pokemon').json()['unchanged'] == ['pokemon']
+    assert {row['expires_at'] for row in Store(client).owner_grants(alice)} == {done['until']}
+    assert ask(True, 'zelda').json()['error']['code'] == 'unknown_thing'
+    assert ask(True).status_code == ask(True, everything=True).status_code == 422
+
+    page = listed()
+    assert page['people'][0]['username'] == robin and set(page['people'][0]['can_open']) == {'pokemon', 'halo', 'clips'}
+    assert page['recent'][0]['machine'] and page['recent'][-1]['machine'] is None
+    assert bob not in json.dumps(page) and '@' not in json.dumps(page)
+    assert bob_machine.machine.get('/fridge/node/shares', headers=bob_machine.auth).json()['people'] == []
+
+    assert page['people'][0]['opens_everything'] is False
+    assert ask(False, 'halo').json()['changed'] == ['halo'] and bob_sees() == {lib.library_id, pokemon}
+    assert set(ask(False, everything=True).json()['changed']) == {'pokemon', 'clips'} and bob_sees() == set()
+    assert ask(True, 'pokemon').json()['changed'] == ['pokemon'] and bob_sees() == {pokemon}
+
+    monkeypatch.setattr(Store, 'readers_of_everything', lambda self, owner: {bob} if owner == alice else set())
+    trial = ask(False, 'pokemon', dry_run=True).json()
+    assert trial['opens_everything'] and any('test account' in note for note in trial['notes'])
+    assert listed()['people'][0]['opens_everything']
+    monkeypatch.undo()
+    assert Store(client).readers_of_everything(alice) == set()
+
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
+    assert ask(True, 'pokemon').status_code == 403 and bob_sees() == set()
+    with pytest.raises(StoreRefusal, match='person_not_added'):
+        Store(client).node_share(alice, lib.node_id, bob, [pokemon], True)
+    with pytest.raises(StoreRefusal, match='forbidden'):
+        Store(client).node_share(alice, bob_machine.node_id, bob, [pokemon], True)

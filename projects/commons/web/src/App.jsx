@@ -21,6 +21,8 @@ function sharedImport(importer) {
 const loadDiceApp = sharedImport(() => import('./dice/App.jsx'));
 const loadTripsApp = sharedImport(() => import('./trips/TripsApp.jsx'));
 const loadFloorPlannerApp = sharedImport(() => import('./floor-planner/App.jsx'));
+const loadSmartHomeApp = sharedImport(() => import('./smart-home/SmartHomeApp.jsx'));
+const loadSmartHomeSimulator = sharedImport(() => import('./smart-home/SmartHomeSimulator.jsx'));
 const loadCoachApp = sharedImport(() => import('./coach/CoachApp.jsx'));
 const loadArcade = sharedImport(() => import('./arcade/Arcade.jsx'));
 const loadHaloLobby = sharedImport(() => import('./arcade/HaloLobby.jsx'));
@@ -44,6 +46,8 @@ const Crowdset = lazyWithRecovery(() => import('./crowdset/Crowdset.jsx'));
 const TripsApp = lazyWithRecovery(loadTripsApp);
 const Fantasy = lazyWithRecovery(() => import('./fantasy/Fantasy.jsx'));
 const FloorPlannerApp = lazyWithRecovery(loadFloorPlannerApp);
+const SmartHomeApp = lazyWithRecovery(loadSmartHomeApp);
+const SmartHomeSimulator = lazyWithRecovery(loadSmartHomeSimulator);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
 const LegacyChefsSignIn = lazyWithRecovery(() => import('./chefs/LegacyChefsSignIn.jsx'));
@@ -61,6 +65,7 @@ const Bo1Lobby = lazyWithRecovery(loadBo1Lobby);
 const Mw3Lobby = lazyWithRecovery(loadMw3Lobby);
 const MinecraftLobby = lazyWithRecovery(loadMinecraftLobby);
 const Account = lazyWithRecovery(() => import('./account/Account.jsx'));
+const TesterLogin = lazyWithRecovery(() => import('./account/TesterLogin.jsx'));
 const FridgeLibrary = lazyWithRecovery(() => import('./fridge/FridgeLibrary.jsx'));
 const OAuthConsent = lazyWithRecovery(() => import('./auth/OAuthConsent.jsx'));
 
@@ -128,7 +133,7 @@ export default function App() {
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/profile/:handle?" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeProfile}><ArcadeProfile /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/saves" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeSaves}><ArcadeSaves /></PreloadedSupabaseRoute></React.Suspense>} />
-          <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" aria-label="Loading Cozy Kids" style={{position: 'fixed', inset: 0, background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)'}} />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" style={{position: 'fixed', inset: 0, display: 'grid', placeItems: 'center', background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)', color: '#3B322B', font: '800 22px system-ui, sans-serif'}}>Loading Cozy Kids…</div>}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />
@@ -141,8 +146,11 @@ export default function App() {
           <Route path="/" element={<React.Suspense fallback={null}><CozyWabiLanding /></React.Suspense>} />
           <Route path="/trips/*" element={<React.Suspense fallback={<TripsSplash />}><PreloadedSupabaseRoute load={loadTripsApp}><TripsApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/floor-planner/*" element={<React.Suspense fallback={<p>Opening Floor Planner…</p>}><PreloadedSupabaseRoute load={loadFloorPlannerApp}><FloorPlannerApp /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/smart-home/simulator" element={<React.Suspense fallback={<p>Opening simulator…</p>}><PreloadedSupabaseRoute load={loadSmartHomeSimulator}><SmartHomeSimulator /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/smart-home/*" element={<React.Suspense fallback={<p>Opening Smart Home…</p>}><PreloadedSupabaseRoute load={loadSmartHomeApp}><SmartHomeApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/connect" element={<React.Suspense fallback={<p>Loading…</p>}><Connect /></React.Suspense>} />
           <Route path="/account" element={<React.Suspense fallback={<p>Loading…</p>}><Account /></React.Suspense>} />
+          <Route path="/account/tester-login" element={<React.Suspense fallback={<p>Signing in…</p>}><TesterLogin /></React.Suspense>} />
           <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />

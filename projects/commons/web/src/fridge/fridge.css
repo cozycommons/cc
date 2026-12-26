@@ -4010,3 +4010,220 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
     display: none;
   }
 }
+
+.fridge-sharing {
+  max-width: 720px;
+}
+
+.fridge-sharing > p {
+  margin: 6px 0 0;
+}
+
+.fridge-share-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.fridge-share-people .fridge-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.fridge-sharing .fridge-share-add {
+  flex-wrap: nowrap;
+}
+
+.fridge-sharing .fridge-share-add input {
+  height: 44px;
+  font-size: 16px;
+}
+
+.fridge-vod-surface .fridge-share-add .cc-button {
+  height: 44px;
+}
+
+.fridge-share-matches ul {
+  margin: 0 0 8px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--yt-raised);
+  list-style: none;
+}
+
+.fridge-share-matches button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: var(--yt-text);
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.fridge-share-matches button:hover {
+  background: var(--yt-soft-hover);
+}
+
+.fridge-vod-surface .fridge-share-matches button:focus-visible {
+  outline-offset: -2px;
+}
+
+.fridge-share-matches button span {
+  color: var(--yt-muted);
+  font-size: 14px;
+}
+
+.fridge-share-matches p {
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+
+.fridge-sharing .fridge-share-notice {
+  min-height: 20px;
+  color: var(--yt-muted);
+  font-size: 14px;
+}
+
+.fridge-share-person {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.fridge-share-person h4 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.fridge-share-section {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--yt-border);
+}
+
+.fridge-share-section h5 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+
+.fridge-share-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--yt-muted);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fridge-share-more[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.fridge-share-all {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.fridge-share-all a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.fridge-share-all svg {
+  flex: none;
+  margin-top: 4px;
+}
+
+.fridge-share-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fridge-share-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--yt-border);
+}
+
+.fridge-share-row__text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fridge-share-row.fridge-share-group,
+.fridge-share-row:last-child {
+  border-bottom: 0;
+}
+
+.fridge-share-row [data-slot="switch"] {
+  position: relative;
+}
+
+.fridge-share-row [data-slot="switch"]::after {
+  position: absolute;
+  inset: -14px -10px;
+  content: "";
+}
+
+.fridge-share-row [data-slot="switch"]:not([data-checked]) > * {
+  background: var(--yt-muted);
+}
+
+.fridge-share-row__text strong {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.fridge-share-row__text span,
+.fridge-share-row__fixed {
+  color: var(--yt-muted);
+  font-size: 13px;
+}
+
+.fridge-share-row__fixed {
+  flex: none;
+}
+
+.fridge-share-row__text .fridge-share-row__warn {
+  color: var(--yt-warm);
+}
+
+.fridge-share-row__text .fridge-share-kids {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--yt-text);
+  font-weight: 600;
+}

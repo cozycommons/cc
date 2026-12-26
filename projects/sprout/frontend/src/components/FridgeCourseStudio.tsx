@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ExternalLink, FileText, X } from "lucide-react";
 import { fridgeApi, type FridgeLibraryItem, type FridgeMember, type Lane } from "../api";
@@ -23,7 +23,8 @@ import {
   loadManualUndone,
   recordManualLessonChoice,
 } from "../library/playbackStore";
-import type { CourseTarget } from "../shell";
+import { LessonDrill } from "../lesson/LessonDrill";
+import type { CourseTarget, ShellProps } from "../shell";
 import { EmptyShelf } from "./EmptyShelf";
 import { FridgeVideo, type NextUpAction } from "./FridgeVideo";
 import "../original/courses.css";
@@ -82,6 +83,7 @@ interface FridgeCourseStudioProps {
   userId: string | null;
   completedLessons?: string[];
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
+  onShadow: ShellProps["onShadow"];
   onJumpSpeak?: () => void;
   onJumpReview?: () => void;
   lane: Lane;
@@ -96,6 +98,7 @@ export function FridgeCourseStudio({
   userId,
   completedLessons,
   onToggleLessonDone,
+  onShadow,
   onJumpSpeak,
   onJumpReview,
   lane,
@@ -235,6 +238,7 @@ export function FridgeCourseStudio({
         for (const video of lesson.videos) {
           if (video.fridgeLabel) labels.add(video.fridgeLabel);
         }
+        if (lesson.drill) labels.add(lesson.drill.fridgeLabel);
       }
     }
     for (const label of labels) {
@@ -265,7 +269,15 @@ export function FridgeCourseStudio({
         setManualUndone(recordManualLessonChoice(userId, lessonId, nextCompleted));
       }
       if (onToggleLessonDone) {
-        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => undefined);
+        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => {
+          writeStored(userId, "fridge-done", [...doneIds]);
+          setDoneIds((current) => {
+            const back = new Set(current);
+            if (nextCompleted) back.delete(lessonId);
+            else back.add(lessonId);
+            return back;
+          });
+        });
       }
     },
     [doneIds, userId, onToggleLessonDone],
@@ -612,7 +624,7 @@ export function FridgeCourseStudio({
       <section className="sf-shelf-empty">
         <span><Critter id="red-panda" mood="check" /></span>
         <h2>Your courses did not open</h2>
-        <p role="alert">Check that the computer that keeps your Fridge is on, then try again.</p>
+        <p role="alert">Try again in a moment.</p>
         <Button className="sf-btn" onClick={() => setCatalogRetryTick((n) => n + 1)}>
           Try again
         </Button>
@@ -649,6 +661,19 @@ export function FridgeCourseStudio({
           userId={userId}
           mediaKey={mediaKey}
           done={doneIds.has(lessonPlace.lesson.id)}
+          drill={
+            lessonPlace.lesson.drill && (
+              <LessonDrill
+                key={lessonPlace.lesson.id}
+                lessonId={lessonPlace.lesson.id}
+                drill={lessonPlace.lesson.drill}
+                library={libsByLabel.get(lessonPlace.lesson.drill.fridgeLabel) ?? null}
+                userId={userId}
+                onShadow={onShadow}
+                onFinished={() => autoCompleteLesson(lessonPlace.lesson.id, lessonPlace.model.course.id)}
+              />
+            )
+          }
           onToggleDone={() => toggleDone(lessonPlace.lesson.id, lessonPlace.model.course.id)}
           onAutoComplete={() => {
             if (isLastVideoPart) autoCompleteLesson(lessonPlace.lesson.id, lessonPlace.model.course.id);
@@ -746,6 +771,7 @@ interface LessonPageProps {
   userId: string | null;
   mediaKey: string;
   done: boolean;
+  drill: ReactNode;
   onToggleDone: () => void;
   onAutoComplete: () => void;
   onNext: (next: Lesson) => void;
@@ -796,6 +822,7 @@ function LessonPage({
   userId,
   mediaKey,
   done,
+  drill,
   onToggleDone,
   onAutoComplete,
   onNext,
@@ -807,7 +834,27 @@ function LessonPage({
   const nextInStop = stop.lessons[index + 1];
   const nextOverall = nextInStop?.available ? nextInStop : nextLessonInCourse(model, lesson);
   const notes = lesson.notes ?? [];
-  const empty = lesson.videos.length === 0 && !lesson.pdfs?.length && notes.length === 0;
+  const empty = lesson.videos.length === 0 && !lesson.pdfs?.length && notes.length === 0 && !lesson.drill;
+
+  const practiceOnly = lesson.drill !== undefined && lesson.videos.length === 0;
+  const lessonNav = (
+    <div className="sp-row sp-row--between">
+      {previous ? (
+        <a className="sp-btn sp-btn--sm cl-lesson-action" href={lessonPage(previous)}>
+          <Icon name="back" />
+          Previous lesson
+        </a>
+      ) : (
+        <span />
+      )}
+      {nextOverall && (
+        <Button className="sp-btn--sm cl-lesson-action" onClick={() => onNext(nextOverall)}>
+          Next lesson
+          <Icon name="arrow" />
+        </Button>
+      )}
+    </div>
+  );
 
   const lessonTitle = cleanDisplayTitle(lesson.title, "Lesson");
   const courseTitle = cleanDisplayTitle(model.course.title, "Course");
@@ -834,7 +881,7 @@ function LessonPage({
         <Icon name="back" />
         {stopTitle}
       </a>
-      <div className="sp-fridge-stage" aria-label="Lesson player" data-testid="sprout-lesson-view">
+      <div className={practiceOnly ? "ld-head" : "sp-fridge-stage"} aria-label="Lesson player" data-testid="sprout-lesson-view">
         <div className="sp-row sp-row--between">
           <div style={{ minWidth: 0, flex: "1 1 200px" }}>
             <strong className="cl-lesson-title">{lessonTitle}</strong>
@@ -924,23 +971,11 @@ function LessonPage({
           />
         )}
 
-        <div className="sp-row sp-row--between">
-          {previous ? (
-            <a className="sp-btn sp-btn--sm cl-lesson-action" href={lessonPage(previous)}>
-              <Icon name="back" />
-              Previous lesson
-            </a>
-          ) : (
-            <span />
-          )}
-          {nextOverall && (
-            <Button className="sp-btn--sm cl-lesson-action" onClick={() => onNext(nextOverall)}>
-              Next lesson
-              <Icon name="arrow" />
-            </Button>
-          )}
-        </div>
+        {!practiceOnly && lessonNav}
       </div>
+
+      {drill}
+      {practiceOnly && lessonNav}
 
       {notes.length > 0 && (
         <section className="sp-card sp-stack" aria-label="Lesson notes" data-testid="sprout-lesson-notes">

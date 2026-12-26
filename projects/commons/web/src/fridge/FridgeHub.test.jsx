@@ -295,7 +295,7 @@ it('offers only the views that have something in them', async () => {
   open('/fridge?view=movies');
   await screen.findByRole('button', { name: 'Browse Bleach Kai 2022' });
   const nav = screen.getByRole('navigation', { name: 'Fridge' });
-  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'All Files']);
+  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Home', 'All Files', 'Sharing']);
   expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
 });
 

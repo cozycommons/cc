@@ -169,6 +169,8 @@ function House() {
   </>;
 }
 
+export const POKEMON = 'pokemon-gen1';
+
 export const PLACES = {
   'peekaboo-meadow': {Art: Barn, spot: 'barn', sound: 'cow', toy: 'Barn'},
   'bath-time': {Art: Tub, spot: 'tub', sound: 'splash', toy: 'Bath'},
@@ -230,6 +232,24 @@ export function CarArt({id, index, thumb}) {
       <Wheels at={[52, 148]} />
     </svg>
   );
+}
+
+export function BalloonArt() {
+  return (
+    <svg className="km-svg" viewBox="0 0 200 236" aria-hidden="true">
+      <path d="M62 158 78 200M138 158l-16 42M100 176v24" stroke="#8C5B3A" strokeWidth="5" strokeLinecap="round" />
+      <circle cx="100" cy="92" r="86" fill="#FFFDF7" /><path d="M14 92a86 86 0 0 1 172 0z" fill="#E4503F" /><path d="M150 22a86 86 0 0 1 36 70h-34q0-42-24-79 12 3 22 9z" fill="#C73E30" /><path d="M186 92a86 86 0 0 1-58 81q24-33 24-81z" fill="#E9DFCB" />
+      <path d="M40 56q14-26 40-34" stroke="#fff" strokeWidth="11" strokeLinecap="round" fill="none" opacity="0.7" />
+      <circle cx="100" cy="92" r="86" fill="none" stroke="#3B322B" strokeWidth="8" /><path d="M14 92h172" stroke="#3B322B" strokeWidth="12" /><circle cx="100" cy="92" r="26" fill="#FFFDF7" stroke="#3B322B" strokeWidth="11" /><circle cx="100" cy="92" r="9" fill="#D8C7AC" />
+      <path d="M70 198h60l-6 30q-1 6-7 6H83q-6 0-7-6z" fill="#D9A05B" /><rect x="64" y="194" width="72" height="11" rx="5.5" fill="#B57D3D" />
+    </svg>
+  );
+}
+
+export function GameArt({id, thumb}) {
+  if (id === POKEMON) return <BalloonArt />;
+  const Place = PLACES[id]?.Art;
+  return Place ? <svg className="km-svg" viewBox="0 0 300 260" aria-hidden="true"><Place /></svg> : <CarArt id={id} index={0} thumb={thumb} />;
 }
 
 export function EngineArt() {

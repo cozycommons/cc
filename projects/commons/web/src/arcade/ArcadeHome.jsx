@@ -65,6 +65,9 @@ function useLiveRooms(request, signedIn) {
   return rooms;
 }
 
+// Battlefront's rooms for its story and conquest keep a map they do not play.
+const KIND_LABELS = { story: 'Story', galactic: 'Galactic Conquest' };
+
 function roomLine(room) {
   const mine = room.is_host;
   const host = room.members?.find(member => member.is_host)?.name || 'Someone';
@@ -72,7 +75,7 @@ function roomLine(room) {
   return {
     key: `${room.game.id}-${room.code}`,
     title: mine ? `Your ${room.game.name} room` : `${host} is playing ${room.game.name}`,
-    note: [room.settings?.map_label, players].filter(Boolean).join(', '),
+    note: [KIND_LABELS[room.settings?.kind] || room.settings?.map_label, players].filter(Boolean).join(', '),
     to: `/arcade/${room.game.page || room.game.path}/${encodeURIComponent(room.code)}`,
     action: mine ? 'Open' : 'Join',
   };
@@ -125,7 +128,7 @@ export function HomeCard({card, priority, brief, ...launch}) {
     <span className="portal-tag">{card.tag}</span>
     {!brief && <span className="home-card-line">{card.line}</span>}
     <span className="home-card-foot">
-      <span aria-hidden="true">{launch.opening === card.id ? 'Opening…' : card.action}</span>
+      <span aria-hidden="true" data-opening={launch.opening === card.id || undefined}>{launch.opening === card.id ? 'Opening…' : card.action}</span>
       {card.about && <Link to={card.about} aria-label={`About ${card.title}`}>Details</Link>}
     </span>
   </li>;

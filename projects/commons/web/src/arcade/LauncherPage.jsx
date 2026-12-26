@@ -4,9 +4,9 @@ import {
   Check,
   ChevronRight,
   Copy,
-  House,
   Crosshair,
   ExternalLink,
+  House,
   Lock,
   Moon,
   Rocket,
@@ -195,7 +195,7 @@ export default function LauncherPage() {
           <div className="portal-spot-copy">
             <p className="portal-spot-eyebrow">
               <Rocket size={14} aria-hidden="true" />
-              Companion Helper · Windows · macOS · Linux
+              Companion Helper<span className="launcher-systems"> · Windows · macOS · Linux</span>
             </p>
             <h2 id="launcher-setup-title">Cozy Launcher</h2>
             <p className="portal-spot-summary">

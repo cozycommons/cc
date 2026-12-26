@@ -101,6 +101,20 @@ async function askManager(target: URL, init: RequestInit) {
   throw new Error("Manager unavailable");
 }
 
+const buildFilePath = /^\/assets\/[\w.-]+-[\w-]{8}\.[a-z0-9]+$/;
+const buildFileCache = "public, max-age=31536000, immutable";
+
+function isBuildFile(request: Request, pathname: string) {
+  return (request.method === "GET" || request.method === "HEAD") && buildFilePath.test(pathname) &&
+    !request.headers.has("authorization") && !request.headers.has("upgrade");
+}
+
+function withoutCookies(request: Request) {
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
+  return new Request(request, { headers });
+}
+
 async function authorize(request: Request, url: URL, manager: URL, secret: string) {
   const authorization = request.headers.get("authorization");
   const appsCaller = request.headers.get("x-commons-apps-caller");
@@ -162,7 +176,7 @@ function filterSetCookie(cookie: string, host: string): string | null {
 const immutableBlobPath = /^\/api\/blobs\/(?:app|me)\/[0-9a-f]{64}$/;
 const immutableBlobCache = "private, max-age=31536000, immutable";
 
-function appResponse(response: Response, host: string, cacheablePublic: boolean, pathname: string) {
+function appResponse(response: Response, host: string, cacheablePublic: boolean, buildFile: boolean, pathname: string) {
   const cookies = response.headers.getSetCookie();
   const appCookies: string[] = [];
   let cookiesChanged = false;
@@ -180,7 +194,9 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
-  if (cacheablePublic) {
+  if (cacheablePublic && buildFile && response.ok && !response.headers.get("Content-Type")?.startsWith("text/html")) {
+    outgoing.headers.set("Cache-Control", buildFileCache);
+  } else if (cacheablePublic) {
     const vary = new Map<string, string>();
     for (const token of (outgoing.headers.get("Vary") ?? "").split(",")) {
       const field = token.trim();
@@ -234,7 +250,9 @@ export default {
       const manager = new URL(env.APPS_MANAGER_URL);
       if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
 
-      const decision = await authorize(request, url, manager, secret);
+      const buildFile = app.visibility === "public" && isBuildFile(request, url.pathname);
+      let decision = buildFile ? await authorize(withoutCookies(request), url, manager, secret) : null;
+      if (decision?.action !== "allow") decision = await authorize(request, url, manager, secret);
       if (!decision) return unavailable(request);
       switch (decision.action) {
         case "redirect":
@@ -258,7 +276,7 @@ export default {
           if (!service || typeof service === "string") return unavailable(request);
           const response = await service.fetch(forwarded);
           const cacheablePublic = decision.public_route && decision.user_id === null;
-          return appResponse(response, host, cacheablePublic, url.pathname);
+          return appResponse(response, host, cacheablePublic, buildFile, url.pathname);
         }
       }
     } catch {

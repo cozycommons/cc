@@ -102,8 +102,16 @@ fridge service install            # start serve at login: launchd, schtasks ONLO
 fridge add mini-box               # over ssh: install the release binary if missing, then enroll it
 fridge publish games/arcade/site --kind site --entry index.html
 fridge freeze ./clips --ns media --name clips --publish
+fridge publish media/clips-v2 --share-like media/clips   # open to the same people as clips
 fridge unpublish media/clips      # or a library_id
+fridge share list                 # who can open what, and the names to use
+fridge share robin kids pokemon   # by username; add --dry-run to only look
+fridge unshare robin pokemon      # or --all
 ```
+
+`share` and `unshare` work for people you have already added on the Sharing page
+(`/fridge?view=sharing`). Removing someone there also stops machines from
+adding them back.
 
 `serve` thaws at most two members at once: it reads only the member's blocks,
 uploads plaintext in chunks of up to 64 MiB to `PUT /fridge/node/cache/{item}`

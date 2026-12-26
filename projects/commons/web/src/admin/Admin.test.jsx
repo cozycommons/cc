@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import Admin from './Admin.jsx';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { adminRequest } from './api.js';
@@ -16,7 +16,8 @@ beforeEach(() => {
   adminRequest.mockImplementation(async (path) => {
     if (path === '/session') return { id: 'admin' };
     if (path === '/apps') return { apps: [] };
-    if (path === '/users?offset=0') return { users: [] };
+    if (path === '/role-history') return [];
+    if (path.startsWith('/users?')) return { users: [], has_more: false };
     if (path === '/queries') return [];
     if (path === '/catalog') return { views: [] };
     if (path === '/query') return { columns: ['events'], rows: [{ events: 42 }], truncated: false };
@@ -30,16 +31,16 @@ it('shows sign-in for anonymous access and denies ordinary accounts', async () =
   expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin');
 });
 it('runs a draft without saving and clears results when filters change', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
   expect(await screen.findByText('[{"events":42}]')).toBeInTheDocument();
   expect(adminRequest.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
-  fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'dice' } });
+  fireEvent.change(screen.getByLabelText('App'), { target: { value: 'dice' } });
   await waitFor(() => expect(screen.queryByText('[{"events":42}]')).not.toBeInTheDocument());
 });
 it('saves named SQL and visualization settings', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'My chart' } });
   adminRequest.mockImplementation(async (path, options) => {
@@ -53,7 +54,7 @@ it('saves named SQL and visualization settings', async () => {
 });
 
 it('saves the shared view selector value', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('radio', { name: 'Bar' }));
   expect(screen.getByRole('radio', { name: 'Bar' })).toBeChecked();
@@ -82,7 +83,7 @@ it('keeps existing chart data visible while refreshing', async () => {
       return new Promise((resolve) => { finishRefresh = resolve; });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('Refreshing…')).toBeInTheDocument();
@@ -91,45 +92,76 @@ it('keeps existing chart data visible while refreshing', async () => {
   expect(await screen.findByText('[{"users":13}]')).toBeInTheDocument();
 });
 
-it('opens Cozy Apps from the admin section selector', async () => {
-  render(<MemoryRouter><Admin /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('link', { name: 'Projects' }));
-  expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
+const ping = { name: 'ping', url: 'https://ping.example.test', visibility: 'public', status: 'running', members: {}, accounts: {} };
+const everything = async (path, options) => {
+  if (path === '/session') return { id: 'admin' };
+  if (path === '/projects/chat/access') return { project: 'chat', name: 'Cozy Chat', url: 'https://chat.example.test', members: [], admins: [], invites: [], env_emails: [], history: [] };
+  if (path === '/apps') return { apps: [ping] };
+  if (path.startsWith('/users?')) return { users: [], has_more: false };
+  if (path === '/role-history' || path === '/queries') return [];
+  if (path === '/catalog') return { views: [] };
+  if (path === '/test-accounts') return { test_accounts: [] };
+  if (path === '/factory') return { grants: [], requests: [], operations: { people_search: { path: '/users', query: [] } } };
+  if (path === '/query') return report(options.body.sql);
+};
+
+it('shows people, apps and agents together and opens each one', async () => {
+  adminRequest.mockImplementation(everything);
+  render(<MemoryRouter initialEntries={['/admin']}><Admin /></MemoryRouter>);
+  expect(await screen.findByRole('heading', { name: 'People' })).toBeVisible();
+  for (const [row, landmark] of [
+    [/^Ping/, () => screen.findByRole('searchbox', { name: 'Add by name or email' })],
+    [/^Cozy Chat Invite|^Cozy Chat/, () => screen.findByRole('textbox', { name: 'Email' })],
+    [/^Test accounts/, () => screen.findByRole('button', { name: 'Copy message' })],
+    [/^Factory/, () => screen.findByLabelText('Connection ID')],
+  ]) {
+    fireEvent.click(await within(screen.getByRole('main')).findByRole('link', { name: row }));
+    expect(await landmark()).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'People' })).not.toBeInTheDocument();
+    fireEvent.click(document.querySelector('.admin-back-link'));
+    expect(screen.getByRole('heading', { name: 'People' })).toBeVisible();
+  }
 });
 
-it('deep links to Chat and restores Projects selection with Back', async () => {
+it.each([
+  ['users', () => screen.findByRole('heading', { name: 'People' })],
+  ['projects', () => screen.findByRole('heading', { name: 'Apps' })],
+  ['projects&project=chat', () => screen.findByRole('textbox', { name: 'Email' })],
+  ['projects&project=ping', () => screen.findByRole('heading', { name: 'Ping' })],
+  ['testers', () => screen.findByRole('button', { name: 'Copy message' })],
+  ['factory', () => screen.findByLabelText('Connection ID')],
+])('keeps the older link %s working', async (section, landmark) => {
+  adminRequest.mockImplementation(everything);
+  render(<MemoryRouter initialEntries={[`/admin?section=${section}`]}><Admin /></MemoryRouter>);
+  expect(await landmark()).toBeVisible();
+});
+
+it('returns to the app with the browser Back button', async () => {
   function Back() {
     const navigate = useNavigate();
     return <button onClick={() => navigate(-1)}>Browser Back</button>;
   }
-  adminRequest.mockImplementation(async (path) => {
-    if (path === '/session') return { id: 'admin' };
-    if (path === '/projects/chat/access') return { project: 'chat', name: 'Cozy Chat', url: 'https://chat.cozycommons.dev', members: [], admins: [], invites: [], env_emails: [], history: [] };
-    if (path === '/apps') return { apps: [] };
-    if (path.startsWith('/users?')) return { users: [] };
-    if (path === '/role-history') return [];
-  });
+  adminRequest.mockImplementation(everything);
   render(<MemoryRouter initialEntries={['/admin?section=projects&project=chat']}><Admin /><Back /></MemoryRouter>);
-  expect(await screen.findByText('No invited members')).toBeInTheDocument();
+  expect(await screen.findByRole('textbox', { name: 'Email' })).toBeInTheDocument();
   expect(adminRequest).not.toHaveBeenCalledWith('/queries', expect.anything());
-  fireEvent.click(screen.getByRole('link', { name: 'People' }));
+  fireEvent.click(document.querySelector('.admin-back-link'));
   expect(await screen.findByRole('heading', { name: 'People' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Browser Back' }));
-  expect(await screen.findByText('No invited members')).toBeInTheDocument();
+  expect(await screen.findByRole('textbox', { name: 'Email' })).toBeInTheDocument();
 });
 
-it('keeps Projects available after a failed Analytics load', async () => {
-  adminRequest.mockImplementation(async (path) => {
-    if (path === '/session') return { id: 'admin' };
+it('keeps Access available after a failed Analytics load', async () => {
+  adminRequest.mockImplementation(async (path, options) => {
     if (path === '/queries') throw Object.assign(new Error('Analytics unavailable'), { status: 503 });
-    if (path === '/catalog') return { views: [] };
-    if (path === '/apps') return { apps: [] };
+    return everything(path, options);
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Analytics unavailable');
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('link', { name: 'Projects' }));
-  expect(await screen.findByText('No Cozy Apps found')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Usage' }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Access' }));
+  expect(await screen.findByRole('heading', { name: 'Apps' })).toBeInTheDocument();
 });
 
 it('retries a failed saved query independently', async () => {
@@ -144,7 +176,7 @@ it('retries a failed saved query independently', async () => {
       return { rows: [{ users: 12 }] };
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Try again');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
@@ -164,7 +196,7 @@ it('clears Analytics and unregisters the page agent when a chart refresh is forb
       throw Object.assign(new Error('Forbidden'), { status: 403 });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByText('[{"users":12}]')).toBeInTheDocument();
   expect(registerPageAgent).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
@@ -182,7 +214,7 @@ it('switches to signed out when the catalog fails after a local queries error', 
     if (path === '/queries') throw new Error('Queries unavailable');
     if (path === '/catalog') return new Promise((resolve, reject) => { rejectCatalog = reject; });
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Queries unavailable');
   rejectCatalog(Object.assign(new Error('Session expired'), { status: 401 }));
   expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeInTheDocument();
@@ -199,10 +231,80 @@ it('retries a non-auth draft run failure and propagates access loss on retry', a
       throw Object.assign(new Error('Forbidden'), { status: 403 });
     }
   });
-  render(<MemoryRouter><Admin /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin?section=analytics&view=queries']}><Admin /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: 'New query' }));
   fireEvent.click(screen.getByRole('button', { name: 'Run' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Invalid query');
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Access denied')).toBeInTheDocument();
+});
+
+const report = (sql) => ({
+  rows: sql.includes('UNION ALL') ? [{ project: 'all', people: 4, visits: 120 }, { project: 'arcade', people: 4, visits: 90 }, { project: 'dice', people: 1, visits: 30 }, { project: 'agents', people: 0, visits: 17 }]
+    : sql.includes('generate_series') ? [{ day: '2026-12-24', visits: 70 }, { day: '2026-12-25', visits: 50 }]
+      : sql.includes("actor = 'agent'") ? [{ id: 'u1', surface: 'mcp', name: 'Taylor', calls: 12, last_at: new Date().toISOString() }, { id: 't1', surface: 'http', name: 'Arcade QA', calls: 1, last_at: new Date().toISOString() }]
+      : sql.includes('route_users') ? [{ id: 'u1', name: 'Taylor', days: 3, last_at: new Date().toISOString() }] : [],
+});
+
+it('shows one report failing without the others, and retries it', async () => {
+  let failed = false;
+  adminRequest.mockImplementation(async (path, options) => {
+    if (path === '/session') return { id: 'admin' };
+    if (options.body.sql.includes('route_users') && !failed) { failed = true; throw new Error('Query timed out.'); }
+    return report(options.body.sql);
+  });
+  render(<MemoryRouter initialEntries={['/admin?section=analytics']}><Admin /></MemoryRouter>);
+  expect(await screen.findByText('90 visits · 4 people')).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Errors' })).not.toBeInTheDocument();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Query timed out.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Taylor')).toBeInTheDocument();
+  const before = adminRequest.mock.calls.length;
+  fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
+  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 5));
+  const { start_at: start, end_at: end } = adminRequest.mock.calls.at(-1)[1].body;
+  expect(new Date(end) - new Date(start)).toBe(7 * 86400000);
+});
+
+it('counts agents apart from people', async () => {
+  adminRequest.mockImplementation(async (path, options) => path === '/session' ? { id: 'admin' } : report(options.body.sql));
+  render(<MemoryRouter initialEntries={['/admin?section=analytics']}><Admin /></MemoryRouter>);
+  expect((await screen.findByText('Agent visits')).nextSibling).toHaveTextContent('17');
+  const agents = within(await screen.findByRole('region', { name: 'Agents' }));
+  expect(agents.getByText('Taylor’s agent').nextSibling).toHaveTextContent('12 calls');
+  expect(agents.getByText('Arcade QA').nextSibling).toHaveTextContent('1 call ·');
+  expect(within(screen.getByRole('region', { name: 'Apps' })).queryByText('agents')).not.toBeInTheDocument();
+});
+
+const touch = (target, type, clientX, clientY = 300) => {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+  Object.assign(event, { pointerId: 1 });
+  Object.defineProperty(event, 'pointerType', { value: 'touch' });
+  fireEvent(target, event);
+};
+const swipe = (target, from, to, down = 0) => {
+  touch(target, 'pointerdown', from);
+  touch(target, 'pointermove', (from + to) / 2, 300 + down);
+  touch(target, 'pointermove', to, 300 + down);
+  touch(target, 'pointerup', to, 300 + down);
+};
+
+it('swipes between tabs, but not while scrolling, at the ends, from the screen edge or in a field', async () => {
+  window.scrollTo = vi.fn();
+  adminRequest.mockImplementation(everything);
+  render(<MemoryRouter><Admin /></MemoryRouter>);
+  const heading = await screen.findByRole('heading', { name: 'People' });
+  const open = () => screen.getByRole('navigation', { name: 'Admin sections' }).querySelector('[aria-current]').textContent;
+  swipe(heading, 300, 900);
+  expect(open()).toBe('Access');
+  swipe(heading, 900, 300, 700);
+  expect(open()).toBe('Access');
+  swipe(heading, 1020, 300);
+  expect(open()).toBe('Access');
+  swipe(await screen.findByRole('searchbox', { name: 'Search people' }), 900, 300);
+  expect(open()).toBe('Access');
+  swipe(heading, 900, 300);
+  expect(open()).toBe('Usage');
+  swipe(await screen.findByText('90 visits · 4 people'), 300, 900);
+  expect(open()).toBe('Access');
 });

@@ -71,10 +71,11 @@ export default function SaveCarryOver({game, games, request, onCopied, defaultOp
     try {
       const reply = await (await request(`/games/${game.id}/saves/carry-over`, {
         method: 'POST',
-        json: {from_game_id: chosen.id},
+        json: {from_game_id: chosen.id, current_save_id: game.current_save_id ?? 0},
       })).json();
-      const message = reply.copied === false
-        ? `${game.name} now uses the same save as ${chosen.name}.`
+      const message = !reply.current
+        ? `${game.name} got a newer save while you were here, so that one is still current. The save from ${chosen.name} is in its history.`
+        : reply.copied === false ? `${game.name} now uses the same save as ${chosen.name}.`
         : `Copied the current save from ${chosen.name}. Your devices load it next.`;
       setOpen(false);
       setNotice(message);

@@ -53,6 +53,9 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s", code, raw)
 	}
+	if _, sent := published["share_like"]; sent {
+		t.Fatalf("published %v", published)
+	}
 	lib := doc["library"].(map[string]any)
 	object := doc["object"].(map[string]any)
 	if lib["library_id"] != "lib-42" || lib["members"] != float64(2) || lib["label"] != "site" || lib["app"] != "sprout" || published["app"] != "sprout" || published["object_sha256"] != object["content_sha256"] {
@@ -80,6 +83,13 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if _, code, raw := runCLI(t, "publish", "test/site", "--app", "BAD!"); code != 64 || !strings.Contains(raw, "bad_app") {
 		t.Fatalf("%d %s", code, raw)
 	}
+	for _, like := range []string{"test/site", "lib-7"} {
+		doc, code, raw = runCLI(t, "publish", "test/site", "--app", "sprout", "--share-like", like)
+		want := map[string]string{"test/site": "lib-42", "lib-7": "lib-7"}[like]
+		if code != 0 || doc["share_like"] != want || published["share_like"] != want {
+			t.Fatalf("%d %s / %v", code, raw, published)
+		}
+	}
 	doc, code, raw = runCLI(t, "unpublish", "test/site")
 	if code != 0 || doc["library_id"] != "lib-42" {
 		t.Fatalf("%d %s", code, raw)
@@ -87,7 +97,7 @@ func TestFreezePublishAndUnpublish(t *testing.T) {
 	if _, code, raw := runCLI(t, "unpublish", "test/site"); code != 2 || !strings.Contains(raw, "not_published") {
 		t.Fatalf("%d %s", code, raw)
 	}
-	if strings.Join(calls, ",") != "POST /fridge/node/objects,POST /fridge/node/library,DELETE /fridge/node/library/lib-42" {
+	if strings.Join(calls, ",") != strings.Repeat("POST /fridge/node/objects,POST /fridge/node/library,", 3)+"DELETE /fridge/node/library/lib-42" {
 		t.Fatalf("calls %v", calls)
 	}
 }
@@ -122,5 +132,58 @@ func TestAddScriptsInstallThenEnroll(t *testing.T) {
 	}
 	if len(scripts) != 1 || !strings.HasPrefix(scripts[0], "me@Mini-Box.local|sh -s|") || !strings.Contains(scripts[0], "fridge-v$v") || !strings.Contains(scripts[0], "v=0.2.0") || !strings.Contains(scripts[0], "enroll --name mini-box-local") {
 		t.Fatalf("scripts %v", scripts)
+	}
+}
+
+func TestShareAndUnshareByName(t *testing.T) {
+	home := isolate(t)
+	var sent []string
+	status := 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(raw))
+		w.WriteHeader(status)
+		w.Write([]byte(`{"changed":["pokemon"]}`))
+	}))
+	defer srv.Close()
+	controlHTTP = srv.Client()
+	state, _ := json.Marshal(map[string]string{"server": srv.URL, "node_id": "n1", "node_token": "fnode_0123456789abcdef0123", "name": "box"})
+	os.WriteFile(filepath.Join(home, "node.json"), state, 0o600)
+
+	for _, args := range [][]string{
+		{"share", "list"},
+		{"share", "@Robin", "pokemon", "kids", "--dry-run"},
+		{"unshare", "robin", "pokemon"},
+		{"unshare", "robin", "--all"},
+	} {
+		if doc, code, raw := runCLI(t, args...); code != 0 || doc["changed"] == nil {
+			t.Fatalf("%v: %d %s", args, code, raw)
+		}
+	}
+	want := []string{
+		`GET /fridge/node/shares `,
+		`PUT /fridge/node/shares {"username":"robin","shared":true,"things":["pokemon","kids"],"dry_run":true}`,
+		`PUT /fridge/node/shares {"username":"robin","shared":false,"things":["pokemon"]}`,
+		`PUT /fridge/node/shares {"username":"robin","shared":false,"everything":true}`,
+	}
+	if strings.Join(sent, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("sent %q", sent)
+	}
+	for _, args := range [][]string{
+		{"share"}, {"share", "robin"}, {"share", "robin", "--all"}, {"unshare", "robin"}, {"unshare", "robin", "kids", "--all"},
+		{"unshare", "--all"}, {"share", "robin", "kids", "--dryrun"}, {"share", "robin@example.test", "kids"},
+	} {
+		if _, code, raw := runCLI(t, args...); code != 64 {
+			t.Fatalf("%v: %d %s", args, code, raw)
+		}
+	}
+	if len(sent) != len(want) {
+		t.Fatalf("sent %q", sent)
+	}
+	for answer, code := range map[int]string{401: "node_unauthorized", 403: "person_not_added", 404: "unknown_thing", 409: "own_copy_only", 429: "rate_limited"} {
+		status = answer
+		if _, _, raw := runCLI(t, "share", "robin", "kids"); !strings.Contains(raw, `"`+code+`"`) {
+			t.Fatalf("%d %s", answer, raw)
+		}
 	}
 }

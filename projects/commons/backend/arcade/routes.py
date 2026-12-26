@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
+from fridge.cache import etag_matches
 from .package import Package, SHELL_MODES
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
@@ -65,8 +66,10 @@ from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .handheld import router as handheld_router
+from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .pokemon_saves import router as pokemon_saves_router
 from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
@@ -84,6 +87,7 @@ router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
+router.include_router(openbf_daily_router)
 router.include_router(mw3_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
@@ -92,6 +96,7 @@ router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
 router.include_router(handheld_router)
+router.include_router(pokemon_saves_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -615,11 +620,6 @@ def _portal_extras(request: Request) -> dict:
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
 
 
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
-
-
 @router.get("/guest/catalog")
 def guest_catalog(request: Request):
     bundle = local_package() or package_store(request).current()
@@ -1020,7 +1020,7 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
-from .room_base import wt_relay_csp_origins
+from .room_base import wt_relay_csp_origins, wt_relay_note_join
 
 
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
@@ -1752,4 +1752,8 @@ def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
         return {"allow": False, "code": 4404, "reason": "not a member of this room"}
     if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
         return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    if not hub.on_wt_relay(room):
+        return {"allow": False, "code": 4401, "reason": "this room is on the other relay"}
+    hub.wt_joined(member)
+    wt_relay_note_join(payload.room, payload.user_id)
     return {"allow": True, "code": 0, "reason": ""}

@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections import Counter
 from functools import lru_cache
 from datetime import datetime, timezone
 from typing import Annotated, Callable, Literal
@@ -25,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 
-from . import cache, metrics
+from . import cache, metrics, shares
 from .bell import bytes_landed, thaw_queued
 from .cache import CacheConfig
 from .store import Store, StoreRefusal
@@ -35,6 +36,8 @@ ENROLL_WINDOW_S = 3600
 ENROLL_PER_ADDRESS = 10
 GRANT_LOOKUP_WINDOW_S = 3600
 GRANT_LOOKUP_PER_USER = 60
+MEMBER_SEARCH_WINDOW_S = 60
+MEMBER_SEARCH_PER_USER = 40
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
 HELD_CLAIM_LEASE_SECONDS = 30
@@ -71,7 +74,7 @@ SIDECAR_HEADERS = {'Cache-Control': 'private, no-cache', 'Vary': 'Authorization,
                    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}
 IMAGE_CONTENT_CACHE_CONTROL = 'private, max-age=3600'
 REFUSALS = {'not_found': 404, 'too_large': 413, 'cache_full': 507, 'pin_limit': 507, 'unavailable': 503,
-            'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410}
+            'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410, 'person_not_added': 403}
 
 Label = Annotated[str, StringConstraints(pattern=r'^[a-z0-9-]{1,48}$')]
 Sha256 = Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{64}$')]
@@ -241,6 +244,7 @@ def visible_state(enrollment: dict) -> str:
 
 _enroll_attempts: dict[str, list[float]] = {}
 _grant_lookup_attempts: dict[str, list[float]] = {}
+_member_searches: dict[str, list[float]] = {}
 
 
 def enroll_allowed(address: str) -> bool:
@@ -261,6 +265,14 @@ def grant_lookup_allowed(user_id: str) -> bool:
         return False
     _grant_lookup_attempts[user_id] = recent + [moment]
     return True
+
+
+def member_search_allowed(user_id: str) -> bool:
+    moment = time.monotonic()
+    recent = [t for t in _member_searches.get(user_id, []) if moment - t < MEMBER_SEARCH_WINDOW_S]
+    allowed = len(recent) < MEMBER_SEARCH_PER_USER
+    _member_searches[user_id] = recent + [moment] if allowed else recent
+    return allowed
 
 
 def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
@@ -544,6 +556,7 @@ class Publish(Strict):
     kind: Literal['media', 'site', 'game']
     entry: str = Field(max_length=1024)
     app: AppSlug | None = None
+    share_like: UUID | None = None
     members: list[Member] = Field(min_length=1, max_length=MAX_MEMBERS)
 
     @model_validator(mode='after')
@@ -564,11 +577,46 @@ class Warm(Strict):
 
 
 MAX_GRANTS_PER_LIBRARY = 50
+MAX_SHARE_CHANGE = 100
 
 
 class GrantCreate(Strict):
     grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class MemberSearch(Strict):
+    username: Annotated[str, StringConstraints(min_length=2, max_length=31)]
+
+
+class PersonLookup(Strict):
+    grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
+
+
+class ShareChange(Strict):
+    grantee_user_id: UUID
+    shared: bool
+    library_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_SHARE_CHANGE)
+
+    @model_validator(mode='after')
+    def sharing_names_libraries(self):
+        if self.shared and self.library_ids is None:
+            raise ValueError('sharing needs library_ids')
+        return self
+
+
+class NodeShare(Strict):
+    username: Annotated[str, StringConstraints(min_length=2, max_length=31)]
+    shared: bool
+    things: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(default=[], max_length=50)
+    everything: bool = False
+    dry_run: bool = False
+
+    @model_validator(mode='after')
+    def names_something(self):
+        if self.everything == bool(self.things) or (self.everything and self.shared):
+            raise ValueError('name things, or everything when unsharing')
+        return self
 
 
 class Settings(Strict):
@@ -913,16 +961,99 @@ def put_settings(user=Depends(current_user),
     return {'auto_approve_tailnet': saved['auto_approve_tailnet'], 'cache_ttl_hours': saved['cache_ttl_hours']}
 
 
+def share_like(fridge: Store, owner_id: str, source_id: str, library_id: str, node_id: str) -> None:
+    held = {row['grantee_user_id'] for row in fridge.library_grants(owner_id, library_id)}
+    for row in fridge.library_grants(owner_id, source_id):
+        if row['grantee_user_id'] not in held:
+            fridge.grant_library(owner_id, library_id, row['grantee_user_id'], row['expires_at'], node_id)
+
+
+OPENS_EVERYTHING = 'This is a test account that opens everything you have. Turn that off in Test accounts for sharing to matter.'
+
+
+def names_open(rows: list[shares.Thing], held: set[str]) -> list[str]:
+    return [row.name for row in rows if held.issuperset(row.newest)]
+
+
+@router.get('/node/shares')
+def node_shares(node=Depends(current_node), fridge: Store = Depends(store)):
+    owner_id = node['owner_user_id']
+    rows = shares.things(fridge.owned_library(owner_id))
+    people = fridge.share_people(owner_id)
+    grants = fridge.owner_grants(owner_id)
+    held = {person['user_id']: {row['library_id'] for row in grants if row['grantee_user_id'] == person['user_id']}
+            for person in people}
+    readers = fridge.readers_of_everything(owner_id)
+    named = {library_id: row.name for row in rows for library_id in row.all}
+    who = {person['user_id']: person['username'] for person in people}
+    machines = {machine['id']: machine['name'] for machine in fridge.nodes(owner_id)}
+    history = fridge.share_history(owner_id)
+    others = [event['grantee_user_id'] for event in history if event['grantee_user_id'] not in who]
+    who |= fridge.usernames(others) if others else {}
+    return {
+        'people': [{'username': person['username'], 'name': person['name'], 'until': person['until'],
+                    'opens_everything': person['user_id'] in readers,
+                    'can_open': names_open(rows, held[person['user_id']])} for person in people],
+        'things': [{'name': row.name, 'title': row.title, 'group': row.group, 'shareable': not row.own_copy,
+                    **({'note': row.note} if row.note else {})} for row in rows],
+        'recent': [{'at': event['at'], 'username': who.get(event['grantee_user_id']), 'shared': event['shared'],
+                    'thing': named.get(event['library_id']), 'machine': machines.get(event['node_id'])} for event in history],
+    }
+
+
+@router.put('/node/shares')
+def change_node_shares(node=Depends(current_node), raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, NodeShare)
+    owner_id, username = node['owner_user_id'], form.username.removeprefix('@').lower()
+    person = next((entry for entry in fridge.share_people(owner_id) if entry['username'] == username), None)
+    if person is None:
+        raise FridgeError(403, 'person_not_added')
+    rows = shares.things(fridge.owned_library(owner_id))
+    try:
+        picked = rows if form.everything else shares.pick(rows, form.things, form.shared)
+    except shares.UnknownThing:
+        raise FridgeError(404, 'unknown_thing') from None
+    except shares.OwnCopyOnly:
+        raise FridgeError(409, 'own_copy_only') from None
+    grantee_id = person['user_id']
+    grants = fridge.owner_grants(owner_id)
+    held = {row['library_id'] for row in grants if row['grantee_user_id'] == grantee_id}
+    ids = [library_id for row in picked for library_id in (row.newest if form.shared else row.all)
+           if (library_id in held) != form.shared]
+    if form.shared:
+        crowd = Counter(row['library_id'] for row in grants)
+        if any(crowd[library_id] >= MAX_GRANTS_PER_LIBRARY for library_id in ids):
+            raise FridgeError(429, 'rate_limited')
+    if ids and not form.dry_run:
+        ids = fridge.node_share(owner_id, node['id'], grantee_id, ids, form.shared)
+    after = held | set(ids) if form.shared else held - set(ids)
+    opens_everything = grantee_id in fridge.readers_of_everything(owner_id)
+    changed = [row for row in picked if not set(ids).isdisjoint(row.all)]
+    return {
+        'username': person['username'], 'name': person['name'], 'shared': form.shared, 'dry_run': form.dry_run,
+        'changed': [row.name for row in changed], 'unchanged': [row.name for row in picked if row not in changed],
+        'can_open': names_open(rows, after), 'until': person['until'],
+        'opens_everything': opens_everything,
+        'notes': sorted({row.note for row in changed if form.shared and row.note}
+                        | ({OPENS_EVERYTHING} if opens_everything else set())),
+    }
+
+
 @router.post('/node/library')
 def publish(request: Request, node=Depends(current_node),
             raw: bytes = Depends(library_body), fridge: Store = Depends(store)):
     form = parsed(raw, Publish)
-    outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
+    owner_id = node['owner_user_id']
+    if form.share_like and owned_library(fridge, owner_id, form.share_like).get('app') != form.app:
+        raise FridgeError(422, 'invalid_request')
+    outcome = fridge.publish(owner_id, form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
         raise FridgeError(404, 'not_found')
     if outcome == 'invalid_request':
         raise FridgeError(422, 'invalid_request')
+    if form.share_like:
+        share_like(fridge, owner_id, str(form.share_like), outcome, node['id'])
     return {'library_id': outcome}
 
 
@@ -1111,6 +1242,72 @@ def delete_library_grant(library_id: UUID, grant_id: UUID, request: Request,
     owned_library(fridge, str(user.id), library_id)
     if not fridge.revoke_library_grant(str(user.id), str(library_id), str(grant_id)):
         raise FridgeError(404, 'not_found')
+
+
+def refuse_app_callers(request: Request) -> None:
+    if app_caller_scope(request)[0] is not None:
+        raise FridgeError(403, 'forbidden')
+
+
+def looked_up_member(fridge: Store, user_id: str, identifier: str) -> str:
+    if not grant_lookup_allowed(user_id):
+        raise FridgeError(429, 'rate_limited')
+    member_id = fridge.find_member(identifier)
+    if not member_id:
+        raise FridgeError(404, 'not_found')
+    if member_id == user_id:
+        raise FridgeError(422, 'invalid_request')
+    return member_id
+
+
+@router.get('/grants')
+def list_owner_grants(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    refuse_app_callers(request)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(str(user.id))]}
+
+
+@router.post('/grants/person')
+def find_grantee(request: Request, user=Depends(current_user_live),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    member_id = looked_up_member(fridge, str(user.id), parsed(raw, PersonLookup).grantee)
+    return {'grantee_user_id': member_id, 'grantee_name': fridge.display_names([member_id]).get(member_id)}
+
+
+@router.post('/grants/search')
+def search_grantees(request: Request, user=Depends(current_user_live),
+                    raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, MemberSearch)
+    if not member_search_allowed(str(user.id)):
+        raise FridgeError(429, 'rate_limited')
+    return {'people': fridge.search_members(form.username, str(user.id))}
+
+
+@router.put('/grants')
+def change_grants(request: Request, user=Depends(current_user_live),
+                  raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, ShareChange)
+    owner_id, grantee_id = str(user.id), str(form.grantee_user_id)
+    library_ids = None if form.library_ids is None else list(dict.fromkeys(map(str, form.library_ids)))
+    if form.shared:
+        owned = {row['id'] for row in fridge.owned_library(owner_id)}
+        if not owned.issuperset(library_ids):
+            raise FridgeError(404, 'not_found')
+        grants = fridge.owner_grants(owner_id)
+        if not any(row['grantee_user_id'] == grantee_id for row in grants):
+            looked_up_member(fridge, owner_id, grantee_id)
+        others = Counter(row['library_id'] for row in grants if row['grantee_user_id'] != grantee_id)
+        if any(others[library_id] >= MAX_GRANTS_PER_LIBRARY for library_id in library_ids):
+            raise FridgeError(429, 'rate_limited')
+        fridge.share_libraries(owner_id, library_ids, grantee_id)
+    else:
+        fridge.unshare_libraries(owner_id, library_ids, grantee_id)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(owner_id)]}
 
 
 @router.post('/library/{library_id}/ticket')

@@ -114,6 +114,13 @@ def test_the_black_ops_page_has_a_token_but_no_launch(arcade):
     assert (row["user_id"], row["label"], row["metadata"]["package"]) == (ALICE, "bo1", None)
 
 
+def test_a_refused_black_ops_save_is_reported_without_frames(arcade):
+    problem = "save refused (lost): won 0 lost 4 drawn 1 finished 3 xp 3581 prestige 0, then won 0 lost 1 drawn 1 finished 3 xp 3581 prestige 0"
+    body = {"game": "bo1", "ended": "closed", "map": "mp_nuked", "summary": {}, "moments": [], "errors": [problem]}
+    assert put(arcade.api, body, token(game="bo1"), "/arcade/performance").status_code == 204
+    assert [row["metadata"]["errors"] for row in arcade.events.rows.values()] == [[problem]]
+
+
 def test_a_report_is_kept_apart_from_the_public_events(arcade):
     assert put(arcade.player, report(), token(), launch()).status_code == 204
     [row] = arcade.events.rows.values()

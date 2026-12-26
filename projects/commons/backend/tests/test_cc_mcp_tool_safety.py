@@ -156,6 +156,7 @@ def chat_foreign(_db, monkeypatch):
     monkeypatch.setattr('cc_mcp.chat_tools._make_client', lambda: orig(transport=httpx.MockTransport(refuse)))
     return {
         'chat_read_thread': {'message_id': 'msg-foreign'},
+        'chat_read_attachment': {'message_id': 'msg-foreign', 'attachment_id': 'a' * 22},
         'chat_edit_or_delete_message': {'message_id': 'msg-foreign', 'revision': 1, 'action': 'edit', 'text': 'hi'},
         'chat_react_or_label': {'message_id': 'msg-foreign', 'emoji': 'thumbs_up'},
         'chat_update_task': {'task_id': 'task-foreign', 'action': 'claim'},
@@ -183,6 +184,14 @@ def app_fixture(app, actions):
 
 
 FIXTURES = {
+    'factory-admin': Fixture(
+        args=lambda db: {'factory_admin_connection': {}, 'factory_admin_result': {'request_id': PLAN_ID},
+                         'factory_admin_prepare': {'operation': 'people_search', 'arguments': {}}},
+        foreign=lambda db, monkeypatch: {'factory_admin_result': {'request_id': PLAN_ID}},
+        no_resource={'factory_admin_connection': 'Returns only the calling OAuth connection identifier.',
+                     'factory_admin_prepare': 'Formats an unexecuted proposal for the calling connection only.'},
+        foreign_error='dedicated Commons OAuth installation',
+    ),
     **{app: app_fixture(app, actions) for app, actions in CATALOG.items()},
     'vital': Fixture(
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
@@ -228,6 +237,8 @@ FIXTURES = {
             'chat_list_channels': {},
             'chat_read_threads': {'channel': 'general'},
             'chat_read_thread': {'message_id': 'msg-1'},
+            'chat_read_attachment': {'message_id': 'msg-1', 'attachment_id': 'a' * 22},
+            'chat_upload_attachment': {'filename': 'notes.txt', 'content_base64': 'aGk='},
             'chat_list_tasks': {},
             'chat_create_channel': {'path': 'deploys'},
             'chat_post_message': {'channel': 'general', 'text': 'hello'},
@@ -243,6 +254,7 @@ FIXTURES = {
             'chat_list_tasks': 'Board enforces channel/task visibility from the caller token',
             'chat_create_channel': 'Board enforces member/admin channel creation permissions from the caller token',
             'chat_post_message': 'Board enforces channel post permissions from the caller token',
+            'chat_upload_attachment': 'Creates a new upload under the signed-in Board principal; takes no existing resource ID',
         },
     ),
     COMMONS: Fixture(
@@ -393,6 +405,8 @@ def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
     monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    monkeypatch.setenv('CC_FACTORY_ADMIN_ACCOUNT_ID', db.user.id)
+    monkeypatch.setattr('cc_mcp.factory_admin.user_role', lambda *_: 'member')
     original_rpc = db.rpc
 
     def rpc(name, args):

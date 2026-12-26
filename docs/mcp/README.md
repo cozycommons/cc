@@ -40,6 +40,44 @@ Cozy Chat is invite-only. Verified Commons admins and verified accounts in
 Cozy Chat seeds `#general` and per-project channels at startup. See
 [Cozy Chat](../../projects/chat/README.md) for admission and channel details.
 
+## Factory Admin
+
+Factory Admin is off until configured and granted. It does not give Warp a
+Commons admin login or credentials for infrastructure or the database.
+
+1. Provision a verified, dedicated Commons **member** account. Do not promote it
+   to admin. Set `CC_FACTORY_ADMIN_ACCOUNT_ID` to its Commons user UUID on the API.
+2. Create a dedicated managed OAuth installation of `https://api.cozycommons.dev/mcp`
+   for that account. In Warp, attach it only to a dedicated worker for explicitly
+   requested admin work. Do not attach it to the whole Factory, or make it
+   available to PR, webhook, scheduled, or other untrusted jobs. Use read scope.
+3. In that worker call `enable_project("factory-admin")`, then
+   `factory_admin_connection()`. A signed-in Commons admin opens
+   [Admin → Factory](https://cozycommons.dev/admin?section=factory), reviews the
+   returned connection ID, then grants that exact connection. The client name
+   and redirect host are informational, not proof of identity.
+4. The worker calls `factory_admin_prepare(operation, arguments)` and gives the
+   proposal to the admin to paste into **Review proposal**. Reviewing
+   does not run anything. Explicitly submitting a routine action (for example,
+   `people_search`) runs it. Sensitive actions, including role changes, Chat
+   invitations and access changes, and saved-query deletion, require a separate
+   **Approve and run** click before the request expires. For a Chat invite,
+   use `project_add_member` with `project: "chat"` and a body specifying the
+   exact account UUID or email and `role: "member"`.
+5. Give the receipt ID to that dedicated worker. `factory_admin_result` returns
+   the HTTP outcome and, for up to 15 minutes, the successful JSON result if it
+   fit the 1 MB limit. Results may contain personal data: share them only in the
+   restricted admin workflow. Do not put credentials in proposals or chats.
+
+The API reuses the existing admin handlers for Analytics, People, Cozy Apps and
+managed project access. Commons records the verified requester and approver,
+exact arguments, and outcome. The agent cannot execute or approve requests,
+and access to results is limited to the granted OAuth connection. A Commons
+admin can revoke the grant in **Admin → Factory**; disconnect the OAuth
+installation as well to retire its underlying connection. Reauthorization makes
+a new connection and requires a new grant. Revocation blocks future requests
+and result reads; it does not undo an action already claimed for execution.
+
 ## Connection and deployment
 
 The deployment endpoint is `https://api.cozycommons.dev/mcp`.

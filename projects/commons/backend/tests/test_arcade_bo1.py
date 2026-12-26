@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,9 @@ from arcade.bo1_relay import (
 from arcade.bo1_rooms import (
     BROADCAST_IP,
     FRAME_HEADER_BYTES,
+    MAPS,
     MAX_DATAGRAM_BYTES,
+    MP_GAMETYPES,
     ROOM_CODE_RE,
     SUBNET_BROADCAST_IP,
     Bo1RelaySeat,
@@ -103,6 +106,7 @@ def test_bo1_meta_and_player_origin_guard(bo1, monkeypatch):
     assert modes["zm"]["max_players"] == 4
     assert modes["mp"]["max_players"] == 18
     assert meta["client_url"] == "https://bo1.cozycommons.dev/"
+    assert meta["prestige"] is True
     assert meta["client_urls"] == {
         "zm": "https://bo1.cozycommons.dev/",
         "mp": "https://bo1.cozycommons.dev/mp/",
@@ -182,6 +186,11 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert listed("alice") == [code] and listed("bob") == []
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
 
+    # Alice goes back to the lobby while the game still loads, and opens the room to friends.
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_theater"}).json()["alone"] is False
+    assert listed("bob") == [code]
+
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
     env.hub.relay_attach(code, "alice")
     assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["alone"] is True
     env.hub.relay_detach(code, "alice")
@@ -614,3 +623,16 @@ def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now["t"] += 120.0
     hub.sweep()
     assert code not in hub.rooms
+
+
+def test_bo1_page_names_every_multiplayer_map():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for key, entry in MAPS.items():
+        if entry.mode == "mp":
+            assert f"{key}: '{entry.label}'" in page
+
+
+def test_bo1_page_names_every_multiplayer_mode():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for gametype in MP_GAMETYPES:
+        assert f"  {gametype}: {{ label: " in page

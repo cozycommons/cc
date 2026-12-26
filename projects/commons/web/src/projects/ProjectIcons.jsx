@@ -122,6 +122,19 @@ export function FridgeIcon() {
   );
 }
 
+export function SmartHomeIcon() {
+  return (
+    <ProjectIcon>
+      <path fill="#efe4cf" d="M10 30L32 10l22 20v26H10z" />
+      <path fill="#69755a" d="M6 31L32 8l26 23-4 4-22-20-22 20z" />
+      <rect x="24" y="34" width="16" height="22" rx="2" fill="#d68b61" />
+      <circle cx="36" cy="45" r="1.5" fill="#faf6ee" stroke="none" />
+      <rect x="14" y="34" width="6" height="8" rx="1" fill="#f0c477" />
+      <rect x="44" y="34" width="6" height="8" rx="1" fill="#a9c7c4" />
+    </ProjectIcon>
+  );
+}
+
 export function SproutIcon() {
   return (
     <ProjectIcon>

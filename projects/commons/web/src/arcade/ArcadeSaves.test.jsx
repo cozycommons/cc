@@ -1,6 +1,6 @@
 import React from 'react';
 import {MemoryRouter} from 'react-router-dom';
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const session = {user: {id: 'u-1'}, access_token: 'jwt'};
@@ -33,6 +33,7 @@ let refuse;
 let sent;
 let dropped;
 let installed;
+let covers;
 function open() {
   vi.stubGlobal('fetch', vi.fn(async (url, {method, body, headers}) => {
     const path = String(url).replace('https://api.example.test/arcade/vault', '');
@@ -41,9 +42,10 @@ function open() {
     if (method !== 'GET') sent.push([method, path, body]);
     if (method === 'PUT' && dropped-- > 0) throw new TypeError('Load failed');
     if (path.endsWith('/arcade/sessions') && !refuse) return Response.json(
-      {kind: 'web_bundle', game: 'handheld', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
+      {kind: 'web_bundle', game: JSON.parse(body).game, launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.tok'});
     if (refuse) return Response.json({detail: refuse}, {status: 507});
     if (path === '') return Response.json(vault);
+    if (path.endsWith('/cover')) return covers.shift()?.() ?? new Response('png');
     if (path === '/devices') {
       vault = {...vault, devices: [{id: 'd-1', label: 'iPhone', created_at: '2026-12-23T00:00:00Z', last_used_at: null}]};
       return Response.json({...vault.devices[0], token: 'cozysave_secret'}, {status: 201});
@@ -83,10 +85,40 @@ describe('Your saves', () => {
     refuse = '';
     sent = [];
     dropped = 0;
+    covers = [];
     installed = [{id: 'halo-ce', kind: 'web_bundle'}];
     saves = [save(3, {held: true}), save(2, {current: true}), save(1)];
     vault = {fridge: true, devices: [], games: [{id: 7, name: 'Radical Red', platform: 'Game Boy Advance', available: true, uploaded: true,
       saved_at: '2026-12-22T18:00:00+00:00', play_ms: 7500000, held: 1}]};
+  });
+
+  it('shows the picture from Fridge, and waits while it is fetched', async () => {
+    const {container} = open();
+    await screen.findByText('Radical Red');
+    expect(container.querySelector('.saves-cover')).toBeNull();
+    cleanup();
+
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    URL.createObjectURL = vi.fn(() => 'blob:cover');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      covers = [() => Response.json({error: {code: 'thawing'}}, {status: 503})];
+      vault.games = [{...vault.games[0], cover: 'abc'}, {...vault.games[0], id: 8, name: 'Crystal', cover: null}];
+      const page = open();
+      await screen.findByText('Crystal');
+      expect(page.container.querySelectorAll('.saves-cover')).toHaveLength(2);
+      await vi.waitFor(() => expect(covers).toHaveLength(0));
+      expect(page.container.querySelector('.saves-cover img')).toBeNull();
+      await vi.advanceTimersByTimeAsync(5000);
+      await vi.waitFor(() => expect(page.container.querySelectorAll('.saves-cover img')).toHaveLength(1));
+      expect(page.container.querySelector('.saves-cover img').getAttribute('src')).toBe('blob:cover');
+      page.unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:cover');
+    } finally {
+      vi.useRealTimers();
+      delete URL.createObjectURL;
+      delete URL.revokeObjectURL;
+    }
   });
 
   it('hides Play until the player is installed', async () => {
@@ -111,6 +143,23 @@ describe('Your saves', () => {
     expect(page).toBe('https://play.example.test/arcade/w/wl.tok/');
     expect(Object.fromEntries(new URLSearchParams(hash))).toEqual({profile: 'wp.tok', game: '7',
       fridge_api: '/arcade/w/wl.tok/arcade/handheld/fridge', vault_api: '/arcade/w/wl.tok/arcade/handheld/vault'});
+  });
+
+  it('opens Pokémon progress in its own game and never offers cartridge tools', async () => {
+    installed = [{id: 'pokemon-gen1', kind: 'web_bundle'}];
+    vault = {...vault, games: [vault.games[0], {...vault.games[0], name: 'Pokémon FireRed', platform: 'Cozy Arcade', player: 'pokemon-gen1', uploaded: false}]};
+    vault.games[0] = {...vault.games[0], id: 8};
+    const assign = vi.fn();
+    vi.stubGlobal('location', {...window.location, assign});
+    open();
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Pokémon FireRed'}));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
+    expect(screen.queryByRole('button', {name: 'Play Radical Red'})).toBeNull();
+    expect(sent).toEqual([['POST', 'https://api.example.test/arcade/sessions', '{"game":"pokemon-gen1"}']]);
+    const hash = new URLSearchParams(assign.mock.calls[0][0].split('#')[1]);
+    expect(hash.get('vault_api')).toBe('/arcade/w/wl.tok/arcade/pokemon-gen1/vault');
+    expect(hash.has('game')).toBe(false);
   });
 
   it('says so when the player cannot open', async () => {
@@ -312,7 +361,7 @@ describe('Your saves', () => {
     expect(await screen.findByText('Continue Patch Quest v4.2 from Patch Quest v4.1?')).toBeTruthy();
     expect(screen.getByText(/A save from an older version usually works, but check the hack's notes/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
-    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7}']));
+    await waitFor(() => expect(sent.at(-1)).toEqual(['POST', '/games/20/saves/carry-over', '{"from_game_id":7,"current_save_id":0}']));
     expect(await screen.findByText('Copied the current save from Patch Quest v4.1. Your devices load it next.')).toBeTruthy();
   });
 
@@ -326,7 +375,7 @@ describe('Your saves', () => {
     open();
     fireEvent.click(await screen.findByRole('button', {name: "Continue Patch Quest v4.2 from another game's save"}));
     fireEvent.click(screen.getByRole('button', {name: 'Continue from this save'}));
-    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7}']]));
+    await waitFor(() => expect(sent).toEqual([['POST', '/games/9/saves/carry-over', '{"from_game_id":7,"current_save_id":0}']]));
 
     fireEvent.click(screen.getByRole('button', {name: 'Show saves for Patch Quest v4.1'}));
     fireEvent.click(await screen.findByRole('button', {name: 'Upload, copy or remove'}));

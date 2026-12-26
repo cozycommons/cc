@@ -257,6 +257,7 @@ export function startMonitor({ game, token, url, page = window, reports = create
 // Added to a page by the server as `cozy-perf-auto.mjs?game=<id>`. A game may clear its token from the address early.
 const asked = new URL(import.meta.url).searchParams.get('game');
 if (asked && typeof window === 'object') {
+  if (window.parent !== window) window.parent.postMessage({ type: 'cozy-game-ready', game: asked }, '*');
   const hash = new URLSearchParams((location.hash || new URL(performance.getEntriesByType('navigation')[0]?.name || location.href).hash).slice(1));
   startMonitor({ game: asked, token: hash.get('profile') || hash.get('profile_token') || '' });
 }
