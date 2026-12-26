@@ -1,6 +1,6 @@
 import { captureScene } from './rhinoCinema';
 import { giraffe, zooMaze } from './rhinoMaze';
-import { conversation, quests, village } from './rhinoStory';
+import { conversation, quests, village, resumeStage } from './rhinoStory';
 import { hazards, orchard } from './rhinoChallenge';
 import { gameSound } from './rhinoSound';
 import { createEffects } from './rhinoEffects';
@@ -59,23 +59,9 @@ export function startRhino(canvas, report, saved) {
   const hero = new T.Group();
   scene.add(hero, world);
   const landscape = nature(scene, hero, sun, renderer);
-  // Earlier local previews had ten trail stages followed by the zoo.
-  let migratedLevel;
-  if (saved && !saved.chapterSize && saved.level > 5) {
-    migratedLevel = saved.level <= 10 ? 5 : saved.level === 11 ? 6 : Math.min(10, saved.level - 5);
-    saved = null;
-  }
-  let level = migratedLevel ?? saved?.level ?? 1,
-    pads,
-    walls,
-    gate,
-    checkpoint,
-    jump,
-    boost,
-    fuel,
-    grace,
-    yaw,
-    pitch;
+  let level = resumeStage(saved);
+  if (saved && saved.level !== level) saved = null;
+  let pads, walls, gate, checkpoint, jump, boost, fuel, grace, yaw, pitch;
   let intro,
     speedY,
     time = 0,
@@ -104,7 +90,7 @@ export function startRhino(canvas, report, saved) {
     disaster.reset();
     blur();
     chase.reset(pos);
-    hunt = orchard(world, landscape, shape, level);
+    hunt = orchard(world, landscape, shape);
     pos.set(0, 0, 0);
     grace = boost = jump = fuel = speedY = yaw = heading = 0;
     pitch = 0.44;
@@ -408,8 +394,8 @@ export function startRhino(canvas, report, saved) {
       }
     }
   }
-  if (saved?.hunt) startHunt();
-  if (saved?.maze || migratedLevel === 6) startMaze();
+  if (level === 3 && saved?.hunt) startHunt();
+  if (level === 6) startMaze();
   function burst(block, frozen) {
     const mesh = shape(
       world,
@@ -566,8 +552,7 @@ export function startRhino(canvas, report, saved) {
       if (maze.phase === 'exit') {
         maze = null;
         sound.music(false);
-        landscape.overhead(false);
-        startHunt();
+        continueRun(0, true);
         return;
       }
       const token = [maze.phase, magic, friend.visible].join();
@@ -749,7 +734,7 @@ export function startRhino(canvas, report, saved) {
         finale = captureScene({ world, shape, landscape, sound, report, hero, camera });
         return;
       }
-      if (level % 3 === 0) {
+      if (level === 3) {
         startHunt();
         sound.play('finish');
         return;

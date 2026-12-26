@@ -144,3 +144,12 @@ export function conversation(level, complete) {
         [name, directions + ' ' + task],
       ];
 }
+
+// Older previews had ten lantern levels or extra hunts after the maze and alpine trail.
+export function resumeStage(saved) {
+  if (!saved) return 1;
+  if (!saved.chapterSize && saved.level > 5)
+    return saved.level <= 10 ? 5 : saved.level === 11 ? 6 : Math.min(10, saved.level - 5);
+  if (saved.hunt && saved.level !== 3) return Math.min(10, saved.level + 1);
+  return saved.level;
+}

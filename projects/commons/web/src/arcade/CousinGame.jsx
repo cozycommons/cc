@@ -186,18 +186,10 @@ export default function CousinGame() {
                 <>
                   <div>
                     {hud.hunt.phase === 'won'
-                      ? [
-                          'Orin awaits at the river crossing.',
-                          'Lead Kito onto the meadow trail.',
-                          'One last crossing to freedom.',
-                        ][hud.level / 3 - 1]
+                      ? 'Orin awaits at the river crossing.'
                       : hud.hunt.phase === 'lost'
-                        ? hud.level === 3
-                          ? 'Time’s up · 10 apples in 30 seconds'
-                          : 'Time’s up'
-                        : hud.level === 3
-                          ? 'Follow the arrow · 10 apples in 30 seconds'
-                          : 'Follow the arrow and run to the apples.'}
+                        ? 'Time’s up · 10 apples in 30 seconds'
+                        : 'Follow the arrow · 10 apples in 30 seconds'}
                   </div>
                   <button onClick={() => game.current.huntAction()}>
                     {hud.hunt.phase === 'won'

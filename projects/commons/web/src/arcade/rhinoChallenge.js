@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-const { sin, cos, min, max } = Math;
+const { sin, cos, max } = Math;
 export function hazards(scene) {
   const g = new T.PlaneGeometry(64, 2.35, 60, 6);
   const mat = new T.MeshBasicMaterial({ transparent: true, opacity: 0.78, side: T.DoubleSide });
@@ -72,12 +72,12 @@ export function hazards(scene) {
   };
 }
 
-export function orchard(world, landscape, shape, level) {
+export function orchard(world, landscape, shape) {
   world.clear();
   landscape.biome(0);
   shape(world, 'round', 0x80a348, 0, -0.6, 0, 48, 1.2, 48);
   const apples = [];
-  const required = min(20, 10 + 2 * (level / 3 - 1));
+  const required = 10;
   for (let i = 0; i < 42; i++) {
     const a = i * 2.39996;
     const radius = i < 25 ? 22 + Math.random() * 2 : 5 + Math.random() * 15;
@@ -88,7 +88,7 @@ export function orchard(world, landscape, shape, level) {
     if (i < 14) landscape.grass(world, x * 0.75, 0, z * 0.75, 5, 5);
   }
   for (let i = 0; i < required + 8; i++) {
-    const angle = i * 2.39996 + level;
+    const angle = i * 2.39996 + 3;
     const radius = 4 + 15 * Math.sqrt(i / (required + 8));
     const apple = new T.Group();
     apple.position.set(sin(angle) * radius, 1, cos(angle) * radius);
@@ -99,7 +99,7 @@ export function orchard(world, landscape, shape, level) {
     apples.push(apple);
   }
   let count = 0,
-    seconds = required === 10 ? 30 : 70 + required,
+    seconds = 30,
     phase = 'ready';
   return {
     get phase() {

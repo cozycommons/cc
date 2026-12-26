@@ -1,7 +1,7 @@
 import { Group, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { orchard } from './rhinoChallenge';
-import { conversation, quests } from './rhinoStory';
+import { conversation, quests, resumeStage } from './rhinoStory';
 
 it('gives all five trail stages a conversation and a clue after the quest', () => {
   expect(quests).toHaveLength(5);
@@ -12,13 +12,22 @@ it('gives all five trail stages a conversation and a clue after the quest', () =
     expect(conversation(i + 1, true)[0]).toEqual([name, clue]);
   });
 });
+
 it.each([
-  [3, 10, 30],
-  [6, 12, 82],
-  [9, 14, 84],
-])('times the apple hunt after level %i', (level, required, seconds) => {
+  [3, 3],
+  [6, 7],
+  [9, 10],
+])('restores or retires the hunt at level %i', (level, next) => {
+  expect(resumeStage({ chapterSize: 5, hunt: true, level })).toBe(next);
+});
+it('moves old maze saves to the opening of chapter two', () => {
+  expect(resumeStage({ level: 11, maze: true })).toBe(6);
+});
+it('gives players 30 seconds to gather ten apples', () => {
+  const required = 10,
+    seconds = 30;
   const noop = () => {};
-  const hunt = orchard(new Group(), { tree: noop, grass: noop, biome: noop }, () => new Group(), level);
+  const hunt = orchard(new Group(), { tree: noop, grass: noop, biome: noop }, () => new Group());
   const advance = (dt) => hunt.step(dt, new Vector3(), 0, 0, { play: noop });
   expect(advance(1)).toMatchObject({ required, seconds, phase: 'ready' });
   hunt.begin();
