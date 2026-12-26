@@ -251,8 +251,10 @@ export default {
       if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
 
       const buildFile = app.visibility === "public" && isBuildFile(request, url.pathname);
-      let decision = buildFile ? await authorize(withoutCookies(request), url, manager, secret) : null;
-      if (decision?.action !== "allow") decision = await authorize(request, url, manager, secret);
+      let decision = await authorize(buildFile ? withoutCookies(request) : request, url, manager, secret);
+      if (buildFile && decision && decision.action !== "allow" && request.headers.has("cookie")) {
+        decision = await authorize(request, url, manager, secret);
+      }
       if (!decision) return unavailable(request);
       switch (decision.action) {
         case "redirect":
