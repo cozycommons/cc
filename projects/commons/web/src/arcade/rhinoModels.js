@@ -7,6 +7,12 @@ import dragon from './rhinoDragon.glb?url';
 
 const models = { bram, lyra, kito, dragon };
 const loader = new GLTFLoader();
+// Embedded GLB textures become blob URLs. Commons permits these for images
+// but excludes them from fetch, which Three's ImageBitmapLoader normally uses.
+loader.register((parser) => {
+  parser.textureLoader = new T.TextureLoader(parser.options.manager);
+  return { name: 'CommonsEmbeddedTextures' };
+});
 
 // Keep a playable lightweight representation on slow connections and handle
 // scene changes during decoding without reattaching a disposed model.
