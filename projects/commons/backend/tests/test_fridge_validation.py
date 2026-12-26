@@ -404,11 +404,11 @@ def test_open_members_expired_hot_item_requeued_counts_as_cold_thaw(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_fridge_migration_v10_contract_and_readiness_are_aligned():
+def test_fridge_migration_v11_contract_and_readiness_are_aligned():
     contract_version = int((MIGRATIONS_DIR / 'FRIDGE_SCHEMA_CONTRACT_VERSION').read_text().strip())
     migration_files = sorted(MIGRATIONS_DIR.glob('[0-9][0-9][0-9][0-9]_fridge_*.sql'))
     latest_version = int(migration_files[-1].name[:4])
-    assert contract_version == latest_version == 10
+    assert contract_version == latest_version == 11
 
     latest_sql = migration_files[-1].read_text()
     assert f'fridge_schema_migrations WHERE version = {contract_version}' in latest_sql

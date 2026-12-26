@@ -174,13 +174,13 @@ export function setAccountScope(userId: string | null): void {
   accountHeader = userId ? userId.toLowerCase() : null;
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit, repeatable?: boolean): Promise<T> {
   const headers = new Headers(init?.headers);
   if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await steadyFetch(path, { ...init, headers });
+  const response = await steadyFetch(path, { ...init, headers }, repeatable);
   if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -277,6 +277,7 @@ export const sproutApi = {
     api<{ lesson_id: string; course_id: string; completed: boolean; completed_lessons: string[] }>(
       "/api/sprout/course-progress",
       { method: "POST", body: JSON.stringify({ lesson_id, course_id, completed }) },
+      true,
     ),
 };
 
@@ -311,7 +312,7 @@ async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" });
+  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" }, true);
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code =

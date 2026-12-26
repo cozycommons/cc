@@ -614,3 +614,68 @@ describe("immutable private blob caching exception", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 });
+
+describe("build files of a public app", () => {
+  const file = "/assets/index-BUkpEhwE.js";
+  const anonymous = { action: "allow", role: "public", user_id: null, public_route: true };
+  const signedIn = { headers: { cookie: "__Host-commons-session=live; theme=dark" } };
+  const script = () => new Response("code", { headers: { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=0, must-revalidate" } });
+  const sprout = (path: string, init: RequestInit) => {
+    vi.stubGlobal("fetch", managerFetch);
+    return worker.fetch(new Request("https://sprout.cozycommons.dev" + path, init), { ...env, SPROUT: { fetch: binding } });
+  };
+  const askedCookies = () => managerFetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).cookie);
+
+  it("are fetched without the sign-in and kept by the browser", async () => {
+    managerFetch.mockResolvedValue(Response.json(anonymous));
+    binding.mockResolvedValue(script());
+    const response = await sprout(file, signedIn);
+    expect(await response.text()).toBe("code");
+    expect(askedCookies()).toEqual([null]);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.has("vary")).toBe(false);
+    const forwarded = binding.mock.calls[0]?.[0];
+    expect(forwarded?.headers.has("x-commons-app-user")).toBe(false);
+    expect(forwarded?.headers.get("cookie")).toBe("theme=dark");
+  });
+
+  it("fall back to the sign-in when the owner has made the app private", async () => {
+    managerFetch
+      .mockResolvedValueOnce(Response.json({ action: "redirect", location: "/_commons/login" }))
+      .mockResolvedValueOnce(Response.json(allow));
+    binding.mockResolvedValue(script());
+    const response = await sprout(file, signedIn);
+    expect(response.status).toBe(200);
+    expect(askedCookies()).toEqual([null, "__Host-commons-session=live"]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("never keep the page that stands in for a missing file", async () => {
+    managerFetch.mockResolvedValue(Response.json(anonymous));
+    binding.mockResolvedValue(new Response("<!doctype html>", {
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate" },
+    }));
+    const response = await sprout(file, signedIn);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+  });
+
+  it.each([
+    ["/assets/logo.svg", signedIn],
+    ["/api/assets/index-BUkpEhwE.js", signedIn],
+    [file, { ...signedIn, method: "POST" }],
+  ])("are the only requests asked about without the sign-in (%s)", async (path, init) => {
+    managerFetch.mockResolvedValue(Response.json({ ...allow, public_route: true }));
+    binding.mockResolvedValue(script());
+    const response = await sprout(path, init);
+    expect(askedCookies()).toEqual(["__Host-commons-session=live"]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("of a private app always need the sign-in", async () => {
+    managerFetch.mockResolvedValue(Response.json(allow));
+    binding.mockResolvedValue(script());
+    const response = await request(file, signedIn);
+    expect(askedCookies()).toEqual(["__Host-commons-session=live"]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
