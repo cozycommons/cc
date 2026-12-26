@@ -1,6 +1,6 @@
 """Test accounts that an agent asks for and a Commons admin approves with one press.
 
-An ask lives in memory like the game rooms: a restart ends the open ones, and no key is stored.
+An ask lives in memory like the game rooms. It and its keys are gone after half an hour or a restart.
 """
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ import time
 from typing import Any, Callable
 from uuid import uuid4
 
-from .store import TestAccountError, hash_secret, normalize_label
+from .store import MAX_TEST_ACCOUNTS_PER_OWNER, TestAccountError, TestAccountStore, hash_secret, normalize_label
 
 ASK_TTL_SECONDS = 30 * 60
 MAX_OPEN_ASKS = 200
 MAX_ACCOUNTS_PER_ASK = 4
+GONE = 'This request expired. Ask the agent for a new link.'
 
 
 @dataclass
@@ -60,44 +61,52 @@ class AskBook:
             self._asks[ask.id] = ask
         return ask, secret
 
-    def get(self, ask_id: str) -> Ask:
+    def get(self, ask_id: str, *, longer: bool = False) -> Ask:
         with self._lock:
             self._sweep()
             ask = self._asks.get(ask_id)
+            if ask is not None and longer:
+                ask.expires_at = self.clock() + ASK_TTL_SECONDS
         if ask is None:
-            raise TestAccountError(404, 'This request expired or was already answered. Ask the agent for a new link.')
+            raise TestAccountError(404, GONE)
         return ask
 
-    def approve(self, ask: Ask, owner_user_id: str, create: Callable[[str], tuple[dict[str, Any], str]]) -> list[dict[str, Any]]:
+    def approve(self, ask_id: str, owner_user_id: str, store: TestAccountStore) -> list[dict[str, Any]]:
+        """Make what is still missing. The same admin may press again, after a failure or to share once more."""
+        ask = self.get(ask_id, longer=True)
         with ask.lock:
-            if ask.state != 'pending' or ask.owner_user_id not in (None, owner_user_id):
+            if ask.state == 'refused' or ask.owner_user_id not in (None, owner_user_id):
                 raise TestAccountError(409, 'This request was already answered.')
-            ask.owner_user_id = owner_user_id
-            # A second press after a failure makes only the accounts that are still missing.
-            for label in ask.labels[len(ask.made):]:
-                ask.made.append(create(label))
+            missing = ask.labels[len(ask.made):]
+            if missing:
+                held = len(store.list_active_brief(owner_user_id))
+                over = held + len(missing) - MAX_TEST_ACCOUNTS_PER_OWNER
+                if over > 0:
+                    raise TestAccountError(409, (
+                        f'You have {held} test accounts and can have {MAX_TEST_ACCOUNTS_PER_OWNER}. '
+                        f'Delete {over} below, then press Approve again.'
+                    ))
+                ask.owner_user_id = owner_user_id
+            for label in missing:
+                ask.made.append(store.create_account(owner_user_id, label))
             ask.state = 'approved'
             return [summary for summary, _key in ask.made]
 
-    def refuse(self, ask: Ask) -> None:
+    def refuse(self, ask_id: str) -> None:
+        ask = self.get(ask_id)
         with ask.lock:
-            if ask.state != 'pending' or ask.made:
-                raise TestAccountError(409, 'This request was already answered.')
+            if ask.made:
+                raise TestAccountError(409, 'Some of these accounts are made already. Press Approve again, or delete them below.')
             ask.state = 'refused'
 
     def claim(self, ask_id: str, secret: str) -> dict[str, Any]:
-        """The keys leave once, only for the agent that asked."""
-        with self._lock:
-            self._sweep()
-            ask = self._asks.get(ask_id)
-            if ask is None or not hmac.compare_digest(ask.claim_hash, hash_secret(secret)):
-                raise TestAccountError(404, 'This request expired or was already answered.')
-            state = ask.state
-            if state != 'pending':
-                del self._asks[ask_id]
-        if state != 'approved':
-            return {'state': state}
-        return {'state': state, 'accounts': [
+        """The agent that asked may read its keys until the ask expires, so a lost answer costs nothing."""
+        ask = self.get(ask_id)
+        if not hmac.compare_digest(ask.claim_hash, hash_secret(secret)):
+            raise TestAccountError(404, GONE)
+        if ask.state != 'approved':
+            return {'state': ask.state}
+        return {'state': ask.state, 'accounts': [
             {'label': summary['label'], 'test_user_id': summary['test_user_id'], 'agent_key': key} for summary, key in ask.made
         ]}
 

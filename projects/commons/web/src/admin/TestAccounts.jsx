@@ -54,6 +54,7 @@ function TesterCard({
   rows,
   grantsMap,
   fridgeReady,
+  fridgeError,
   busy,
   onShareChange,
   onSignInLink,
@@ -166,7 +167,7 @@ function TesterCard({
       <details className="admin-disclosure" open={sharedCount === 0}>
         <summary>Read-only Fridge access ({sharedCount} shared)</summary>
         {!fridgeReady ? (
-          <p className="admin-muted">Loading your Fridge libraries…</p>
+          <p className="admin-muted">{fridgeError ? `Could not load your Fridge: ${fridgeError}` : 'Loading your Fridge libraries…'}</p>
         ) : rows.length === 0 ? (
           <p className="admin-muted">You have no published Fridge libraries yet.</p>
         ) : (
@@ -278,6 +279,7 @@ export default function TestAccounts({ onAccessLost }) {
   const askId = useSearchParams()[0].get('ask');
   const [accounts, setAccounts] = useState(null);
   const [fridgeItems, setFridgeItems] = useState(null);
+  const [fridgeError, setFridgeError] = useState('');
   const [grants, setGrants] = useState([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
@@ -292,12 +294,13 @@ export default function TestAccounts({ onAccessLost }) {
     try {
       const [testerRes, libRes, grantsRes] = await Promise.all([
         adminRequest('/test-accounts', { signal }),
-        commonsRequest('/fridge/library').catch(() => ({ items: [] })),
+        commonsRequest('/fridge/library').catch((err) => ({ error: err.message })),
         commonsRequest('/fridge/grants').catch(() => ({ grants: [] })),
       ]);
       if (signal?.aborted) return;
       setAccounts(testerRes.test_accounts || []);
-      setFridgeItems(libRes.items || []);
+      setFridgeError(libRes.error || '');
+      if (!libRes.error) setFridgeItems(libRes.items || []);
       setGrants(grantsRes.grants || []);
     } catch (err) {
       if (signal?.aborted || err.name === 'AbortError') return;
@@ -457,6 +460,8 @@ export default function TestAccounts({ onAccessLost }) {
           id={askId}
           rows={rows}
           fridgeReady={fridgeItems !== null}
+          fridgeError={fridgeError}
+          onRetry={() => setRefresh((n) => n + 1)}
           onDone={() => setRefresh((n) => n + 1)}
           onAccessLost={onAccessLost}
         />
@@ -528,6 +533,7 @@ export default function TestAccounts({ onAccessLost }) {
               rows={rows}
               grantsMap={grantsByUser.get(account.test_user_id) || new Map()}
               fridgeReady={fridgeItems !== null}
+              fridgeError={fridgeError}
               busy={busy}
               onShareChange={handleShareChange}
               onSignInLink={handleSignInLink}

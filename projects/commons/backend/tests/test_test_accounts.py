@@ -605,7 +605,7 @@ def _claim(client, ask, secret=None):
     return client.post(f"/account/test-accounts/asks/{ask['ask_id']}/claim", json={'claim_secret': secret or ask['claim_secret']})
 
 
-def test_an_agent_asks_and_one_approval_hands_it_the_keys_once(monkeypatch):
+def test_an_agent_asks_and_one_approval_hands_it_the_keys(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
     admin, member = auth_for(ADMIN_A), auth_for(MEMBER_ID)
     opened = client.post('/account/test-accounts/asks', json=ASK)
@@ -626,13 +626,15 @@ def test_an_agent_asks_and_one_approval_hands_it_the_keys_once(monkeypatch):
 
     approved = client.post(f'{path}/approve', headers=admin)
     assert [a['label'] for a in approved.json()['test_accounts']] == ['Battlefront 1', 'Battlefront 2']
-    assert client.post(f'{path}/approve', headers=admin).status_code == 409
+    # Pressed again, as after a lost answer, it names the same accounts.
+    assert client.post(f'{path}/approve', headers=admin).json() == approved.json()
+    assert client.post(f'{path}/approve', headers=auth_for(ADMIN_B)).status_code == 409
     assert client.post(f'{path}/refuse', headers=admin).status_code == 409
 
     assert _claim(client, ask, 'x' * 43).status_code == 404
     claimed = _claim(client, ask).json()
     assert claimed['state'] == 'approved' and [a['label'] for a in claimed['accounts']] == ['Battlefront 1', 'Battlefront 2']
-    assert _claim(client, ask).status_code == 404
+    assert _claim(client, ask).json() == claimed
     for account in claimed['accounts']:
         assert account['agent_key'] not in approved.text
         exchanged = client.post('/account/test-accounts/exchange', headers={'Authorization': f"Bearer {account['agent_key']}"}, json={'mode': 'token'})
@@ -648,7 +650,6 @@ def test_a_refused_ask_makes_nothing(monkeypatch):
     assert client.post(f'{path}/refuse', headers=admin).status_code == 204
     assert client.post(f'{path}/approve', headers=admin).status_code == 409
     assert _claim(client, ask).json() == {'state': 'refused'}
-    assert client.get(path, headers=admin).status_code == 404
     assert client.get('/admin/test-accounts', headers=admin).json()['test_accounts'] == []
 
 
@@ -669,9 +670,33 @@ def test_a_second_press_after_a_failure_makes_only_what_is_missing(monkeypatch):
     assert client.post(f'{path}/approve', headers=admin_a).status_code == 503
     assert _claim(client, ask).json() == {'state': 'pending'}
     assert client.post(f'{path}/approve', headers=admin_b).status_code == 409
+    assert client.post(f'{path}/refuse', headers=admin_a).status_code == 409
     assert client.post(f'{path}/approve', headers=admin_a).status_code == 200
     assert calls == ['Battlefront 1', 'Battlefront 2', 'Battlefront 2']
     assert len(_claim(client, ask).json()['accounts']) == 2
+
+
+def test_an_ask_that_does_not_fit_makes_nothing_until_there_is_room(monkeypatch):
+    client, _db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    held = [client.post('/admin/test-accounts', headers=admin, json={'label': f'Old {i}'}).json()['test_account'] for i in range(MAX_TEST_ACCOUNTS_PER_OWNER - 1)]
+    ask = client.post('/account/test-accounts/asks', json=ASK).json()
+    path = f"/admin/test-accounts/asks/{ask['ask_id']}"
+    full = client.post(f'{path}/approve', headers=admin)
+    assert full.status_code == 409 and 'Delete 1 below' in full.json()['detail']
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == len(held)
+    assert client.delete(f"/admin/test-accounts/{held[0]['id']}", headers=admin).status_code == 204
+    assert client.post(f'{path}/approve', headers=admin).status_code == 200
+
+
+def test_waiting_agents_do_not_use_up_the_limit_and_a_made_up_header_does_not_dodge_it(monkeypatch):
+    client, _db, _auth_for = _make_app(monkeypatch)
+    ask = client.post('/account/test-accounts/asks', json=ASK).json()
+    assert {_claim(client, ask).status_code for _ in range(ta_routes.CLAIM_LIMIT + 5)} == {200}
+    guesses = [_claim(client, ask, 'x' * 43).status_code for _ in range(ta_routes.CLAIM_LIMIT + 1)]
+    assert guesses == [404] * ta_routes.CLAIM_LIMIT + [429]
+    asks = [client.post('/account/test-accounts/asks', json=ASK, headers={'CF-Connecting-IP': f'192.0.2.{i}'}).status_code for i in range(ta_routes.ASK_LIMIT)]
+    assert asks[-1] == 429
 
 
 def test_asks_are_bounded_and_expire(monkeypatch):
@@ -697,36 +722,82 @@ def test_asks_are_bounded_and_expire(monkeypatch):
     book.open(device='x', labels=['a'], share=[])
 
 
-def test_the_agent_script_waits_for_the_approval_and_keeps_the_keys_private(monkeypatch, tmp_path, capsys):
+@pytest.fixture
+def agent(monkeypatch, tmp_path, capsys):
     client, _db, auth_for = _make_app(monkeypatch)
     admin = auth_for(ADMIN_A)
     spec = importlib.util.spec_from_file_location('cozy_tester', Path(__file__).parents[4] / 'scripts' / 'cozy-tester.py')
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     monkeypatch.setattr(script, 'ACCOUNTS_DIR', tmp_path / 'testers')
-    pauses = []
+    during = []
 
     def post(url, payload, key=None):
         answer = client.post(urlsplit(url).path, json=payload, headers={'Authorization': f'Bearer {key}'} if key else {})
-        assert answer.status_code < 300, answer.text
+        if answer.status_code >= 400:
+            raise script.Refused(answer.status_code, answer.text)
         return answer.json()
 
-    def pause(_seconds):
-        pauses.append(1)
-        if len(pauses) == 2:
-            ask_id = parse_qs(urlsplit(capsys.readouterr().out.split()[-1]).query)['ask'][0]
-            assert client.post(f'/admin/test-accounts/asks/{ask_id}/approve', headers=admin).status_code == 200
+    def asked():
+        return parse_qs(urlsplit(capsys.readouterr().out.split()[-1]).query)['ask'][0]
 
     monkeypatch.setattr(script, '_post', post)
-    monkeypatch.setattr(script.time, 'sleep', pause)
-    ask = ['--ask', 'Battlefront 1', '--ask', 'Battlefront 2', '--share', 'openbf']
-    assert script.main(ask) == 0
+    monkeypatch.setattr(script.time, 'sleep', lambda _seconds: during.pop(0)())
+    return SimpleNamespace(
+        script=script, during=during, asked=asked, folder=tmp_path / 'testers', monkeypatch=monkeypatch, post=post,
+        answer=lambda ask_id, verb='approve': client.post(f'/admin/test-accounts/asks/{ask_id}/{verb}', headers=admin),
+    )
+
+
+ASK_ARGS = ['--ask', 'Battlefront 1', '--ask', 'Battlefront 2', '--share', 'openbf']
+
+
+def test_the_agent_script_waits_for_the_approval_and_keeps_the_keys_private(agent, capsys):
+    agent.during.extend([lambda: None, lambda: agent.answer(agent.asked())])
+    assert agent.script.main(ASK_ARGS) == 0
     out = capsys.readouterr()
-    files = sorted((tmp_path / 'testers').iterdir())
+    files = sorted(agent.folder.iterdir())
     assert [f.name for f in files] == ['battlefront-1.key', 'battlefront-2.key']
     assert all(f.stat().st_mode & 0o777 == 0o600 and f.read_text().startswith(AGENT_KEY_PREFIX) for f in files)
     assert AGENT_KEY_PREFIX not in out.out + out.err
 
-    assert script.main(ask) == 0 and len(pauses) == 2  # saved keys need no second approval
-    assert script.main(['--account', 'Battlefront 2', '--mode', 'token']) == 0
+    assert agent.script.main(ASK_ARGS) == 0  # saved keys need no second approval
+    assert 'Nothing more is shared' in capsys.readouterr().err
+    assert agent.script.main(['--account', 'Battlefront 2', '--mode', 'token']) == 0
     assert capsys.readouterr().out.strip().splitlines()[-1].startswith('sb-access-')
+    files[1].write_text(AGENT_KEY_PREFIX + 'x' * 40)
+    with pytest.raises(SystemExit, match='no longer works'):
+        agent.script.main(['--account', 'Battlefront 2', '--mode', 'token'])
+
+
+def test_a_stopped_agent_goes_on_with_the_same_link_and_misses_nothing(agent):
+    def stop():
+        raise KeyboardInterrupt
+
+    agent.during.append(stop)
+    with pytest.raises(KeyboardInterrupt):
+        agent.script.main(ASK_ARGS)
+    first = agent.asked()
+    assert [f.stat().st_mode & 0o777 for f in agent.folder.iterdir()] == [0o600]
+    agent.during.append(stop)
+    with pytest.raises(KeyboardInterrupt):
+        agent.script.main(ASK_ARGS)
+    assert agent.asked() == first
+    agent.answer(first)
+    assert agent.script.main(ASK_ARGS) == 0
+    assert sorted(f.name for f in agent.folder.iterdir()) == ['battlefront-1.key', 'battlefront-2.key']
+
+
+def test_a_bad_connection_does_not_end_the_wait_and_a_refusal_does(agent):
+    broken = [ConnectionResetError(), TimeoutError(), agent.script.http.client.RemoteDisconnected(), agent.script.Refused(429, 'slow down')]
+
+    def flaky(url, payload, key=None):
+        if url.endswith('/claim') and broken:
+            raise broken.pop()
+        return agent.post(url, payload, key)
+
+    agent.monkeypatch.setattr(agent.script, '_post', flaky)
+    agent.during.extend([lambda: None] * 4 + [lambda: agent.answer(agent.asked(), 'refuse')])
+    with pytest.raises(SystemExit, match='refused'):
+        agent.script.main(ASK_ARGS)
+    assert broken == [] and list(agent.folder.iterdir()) == []

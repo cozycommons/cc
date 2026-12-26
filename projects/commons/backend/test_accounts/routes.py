@@ -66,12 +66,9 @@ def _rate_limit(key: str, *, limit: int, window_s: int) -> None:
 
 
 def _client_ip(request: Request) -> str:
-    cf_ip = (request.headers.get('cf-connecting-ip') or '').strip()
-    if cf_ip and len(cf_ip) <= 64 and cf_ip.isascii():
-        return cf_ip
+    # Traefik writes this header itself. No Cloudflare stands before the API, so its header would be the caller's word.
     forwarded = (request.headers.get('x-forwarded-for') or '').strip()
     if forwarded:
-        # Use the right-most untrusted client hop or first valid hop bounded in length.
         hop = forwarded.split(',')[0].strip()
         if hop and len(hop) <= 64 and hop.isascii():
             return hop
@@ -191,18 +188,12 @@ def read_ask(ask_id: UUID, response: Response, _user=Depends(require_admin)):
 @admin_router.post('/test-accounts/asks/{ask_id}/approve')
 def approve_ask(ask_id: UUID, request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
-    owner = str(user.id)
-
-    def _work():
-        store = _store(request)
-        return ASKS.approve(ASKS.get(str(ask_id)), owner, lambda label: store.create_account(owner, label))
-
-    return {'test_accounts': _handle(_work)}
+    return {'test_accounts': _handle(lambda: ASKS.approve(str(ask_id), str(user.id), _store(request)))}
 
 
 @admin_router.post('/test-accounts/asks/{ask_id}/refuse', status_code=204)
 def refuse_ask(ask_id: UUID, _user=Depends(require_admin)):
-    _handle(lambda: ASKS.refuse(ASKS.get(str(ask_id))))
+    _handle(lambda: ASKS.refuse(str(ask_id)))
     return Response(status_code=204, headers=NO_STORE)
 
 
@@ -280,8 +271,12 @@ def open_ask(payload: OpenAsk, request: Request, response: Response):
 @account_router.post('/test-accounts/asks/{ask_id}/claim')
 def claim_ask(ask_id: UUID, payload: ClaimAsk, request: Request, response: Response):
     response.headers.update(NO_STORE)
-    _rate_limit(f'claim-ip:{_client_ip(request)}', limit=CLAIM_LIMIT, window_s=CLAIM_WINDOW_S)
-    return _handle(lambda: ASKS.claim(str(ask_id), payload.claim_secret))
+    try:
+        return ASKS.claim(str(ask_id), payload.claim_secret)
+    except TestAccountError as exc:
+        # Only a wrong guess counts, so agents that share an address can all wait.
+        _rate_limit(f'claim-ip:{_client_ip(request)}', limit=CLAIM_LIMIT, window_s=CLAIM_WINDOW_S)
+        raise HTTPException(exc.status, exc.detail, headers=NO_STORE) from None
 
 
 @account_router.post('/test-accounts/exchange')

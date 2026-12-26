@@ -8,12 +8,11 @@ import { Loading, RequestError } from './AdminControls.jsx';
 // The agent names a game or an app; the arcade, app and own rows carry that name after their slash.
 const wanted = (rows, name) => rows.find((row) => !row.ownCopy && (row.id === name || row.id.endsWith(`/${name}`)));
 
-export default function TesterAsk({ id, rows, fridgeReady, onDone, onAccessLost }) {
+export default function TesterAsk({ id, rows, fridgeReady, fridgeError, onRetry, onDone, onAccessLost }) {
   const [ask, setAsk] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState('');
-  const [made, setMade] = useState(null);
   const path = `/test-accounts/asks/${encodeURIComponent(id)}`;
 
   const failed = useCallback((err) => {
@@ -36,8 +35,8 @@ export default function TesterAsk({ id, rows, fridgeReady, onDone, onAccessLost 
   const approve = async () => {
     setBusy(true); setError('');
     try {
-      const accounts = made || (await adminRequest(`${path}/approve`, { method: 'POST' })).test_accounts;
-      setMade(accounts);
+      const { test_accounts: accounts } = await adminRequest(`${path}/approve`, { method: 'POST' });
+      setAsk((now) => ({ ...now, state: 'approved' }));
       if (shared.length > 0) {
         const libraryIds = shared.flatMap((row) => row.newest);
         await Promise.all(accounts.map((account) => commonsRequest('/fridge/grants', {
@@ -53,6 +52,7 @@ export default function TesterAsk({ id, rows, fridgeReady, onDone, onAccessLost 
     setBusy(true); setError('');
     try {
       await adminRequest(`${path}/refuse`, { method: 'POST' });
+      setAsk((now) => ({ ...now, state: 'refused' }));
       setAnswer('refused');
     } catch (err) { failed(err); } finally { setBusy(false); }
   };
@@ -65,6 +65,8 @@ export default function TesterAsk({ id, rows, fridgeReady, onDone, onAccessLost 
     );
   }
   const count = ask.accounts.length;
+  const approved = ask.state === 'approved';
+  const blocked = busy || (ask.share.length > 0 && !fridgeReady);
   return (
     <section className="admin-role-confirm admin-tester-ask" aria-label="Request from an agent" aria-busy={busy}>
       <h3>An agent asks for {count === 1 ? 'a test account' : `${count} test accounts`}</h3>
@@ -72,23 +74,22 @@ export default function TesterAsk({ id, rows, fridgeReady, onDone, onAccessLost 
         <strong>{ask.accounts.join(', ')}</strong>
         {shared.length > 0 && <> with read-only access to <strong>{shared.map((row) => `${row.title} (${formatBytes(row.bytes)})`).join(', ')}</strong></>}
       </p>
+      {shared.filter((row) => row.note).map((row) => <p key={row.id}>{row.title}: {row.note}</p>)}
       {fridgeReady && missing.length > 0 && <p className="admin-muted">Not in your Fridge, so not shared: {missing.join(', ')}</p>}
       <p className="admin-muted">
-        From {ask.device}, code <strong>{ask.code}</strong>. Approve only if your agent shows the same code.
+        From {ask.device}, code <strong>{ask.code}</strong>. Anyone can make such a link, so approve only if your own agent gave you this code.
       </p>
-      {error && <p role="alert">{made ? `The accounts are made, but sharing failed: ${error}` : error}</p>}
-      {answer === 'approved' ? (
-        <p role="status">Approved. The agent has its keys, and you can close this page.</p>
-      ) : answer === 'refused' || ask.state === 'refused' ? (
-        <p role="status">Refused. Nothing was made.</p>
-      ) : ask.state === 'approved' && !made ? (
-        <p role="status">Already approved.</p>
-      ) : (
+      {ask.share.length > 0 && fridgeError && <RequestError error={`Could not load your Fridge: ${fridgeError}`} onRetry={onRetry} />}
+      {error && <p role="alert">{approved ? `The accounts are made, but sharing failed: ${error}` : error}</p>}
+      {answer === 'approved' && <p role="status">Approved. The agent picks up its keys, and you can close this page.</p>}
+      {answer === 'refused' && <p role="status">Refused. Nothing was made.</p>}
+      {!answer && approved && !error && <p role="status">Already approved.</p>}
+      {!answer && ask.state !== 'refused' && (!approved || shared.length > 0) && (
         <div className="admin-controls">
-          <Button data-agent-confirm={`Approve test accounts ${ask.accounts.join(', ')}`} disabled={busy || !fridgeReady} onClick={approve}>
-            {busy ? 'Working…' : made ? 'Try sharing again' : 'Approve'}
+          <Button data-agent-confirm={`Approve test accounts ${ask.accounts.join(', ')}`} disabled={blocked} onClick={approve}>
+            {busy ? 'Working…' : approved ? 'Share again' : 'Approve'}
           </Button>
-          {!made && <Button variant="outline" disabled={busy} onClick={refuse}>Refuse</Button>}
+          {!approved && <Button variant="outline" disabled={busy} onClick={refuse}>Refuse</Button>}
         </div>
       )}
     </section>

@@ -17,6 +17,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -33,6 +35,13 @@ DEFAULT_API_URL = 'https://api.cozycommons.dev'
 DEFAULT_KEY_FILE = Path.home() / '.config' / 'cozy-commons' / 'tester.key'
 ACCOUNTS_DIR = Path.home() / '.config' / 'cozy-commons' / 'testers'
 ASK_POLL_SECONDS = 3
+ASK_MAX_WAIT_SECONDS = 3600
+
+
+class Refused(SystemExit):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
 
 
 def _read_key(path: Path) -> str:
@@ -94,7 +103,21 @@ def _post(url: str, payload: dict, key: str | None = None) -> dict:
         problem = f'HTTP {err.code}{": " + str(detail) if detail else ""}'
         if err.code >= 500:
             raise urllib.error.URLError(problem) from None
-        raise SystemExit(f'Request failed ({problem})') from None
+        raise Refused(err.code, f'Request failed ({problem})') from None
+
+
+def _claim(base: str, opened: dict) -> dict | None:
+    """The answer so far, or None when the server could not give one just now."""
+    try:
+        return _post(f"{base}/{opened['ask_id']}/claim", {'claim_secret': opened['claim_secret']})
+    except Refused as err:
+        if err.status == 404:
+            return {'state': 'expired'}
+        if err.status == 429:
+            return None
+        raise
+    except (OSError, http.client.HTTPException):
+        return None
 
 
 def ask(*, api_url: str, names: list[str], share: list[str], device: str) -> None:
@@ -103,30 +126,41 @@ def ask(*, api_url: str, names: list[str], share: list[str], device: str) -> Non
     if len(set(files.values())) < len(files):
         raise SystemExit('Two of these names are too alike.')
     absent = [name for name, path in files.items() if not path.is_file()]
+    for name in files:
+        if name not in absent:
+            print(f'This computer already has a key for {name}.{" Nothing more is shared with it." if share else ""}', file=sys.stderr)
     if not absent:
-        print('This computer already has these keys.', file=sys.stderr)
         return
     base = _validate_api_url(api_url) + '/account/test-accounts/asks'
-    try:
-        opened = _post(base, {'device': device, 'accounts': absent, 'share': share})
-    except urllib.error.URLError as err:
-        raise SystemExit(f'Could not reach {base}: {err.reason}') from None
-    print(f"Ask an admin to open this link and press Approve (code {opened['code']}): {opened['approve_url']}", flush=True)
-    end = time.monotonic() + opened['expires_in_seconds']
-    while time.monotonic() < end:
-        time.sleep(ASK_POLL_SECONDS)
+    wanted = json.dumps([base, absent, share])
+    # Kept until the keys are here, so the same command goes on with the same link after it was stopped.
+    kept = ACCOUNTS_DIR / f'ask-{hashlib.sha256(wanted.encode()).hexdigest()[:16]}.json'
+    opened = json.loads(kept.read_text(encoding='utf-8')) if kept.is_file() else None
+    answer = _claim(base, opened) if opened else None
+    if opened is None or (answer and answer['state'] == 'expired'):
         try:
-            answer = _post(f"{base}/{opened['ask_id']}/claim", {'claim_secret': opened['claim_secret']})
-        except (urllib.error.URLError, TimeoutError):
-            continue
-        if answer['state'] == 'refused':
-            raise SystemExit('The admin refused.')
-        if answer['state'] == 'approved':
-            for name, account in zip(absent, answer['accounts'], strict=True):
-                _write_private(files[name], account['agent_key'])
-                print(f'Saved the key of {name}: {files[name]}', file=sys.stderr)
-            return
-    raise SystemExit('Nobody answered in time. Run this again for a new link.')
+            opened = _post(base, {'device': device, 'accounts': absent, 'share': share})
+        except (OSError, http.client.HTTPException) as err:
+            raise SystemExit(f'Could not reach {base}: {err}') from None
+        _write_private(kept, json.dumps(opened))
+        answer = None
+    if answer is None or answer['state'] == 'pending':
+        print(f"Ask an admin to open this link and press Approve (code {opened['code']}): {opened['approve_url']}", flush=True)
+    end = time.monotonic() + ASK_MAX_WAIT_SECONDS
+    while answer is None or answer['state'] == 'pending':
+        if time.monotonic() > end:
+            raise SystemExit('No answer yet. Run the same command again to go on waiting.')
+        time.sleep(ASK_POLL_SECONDS)
+        answer = _claim(base, opened)
+    if answer['state'] == 'approved':
+        for name, account in zip(absent, answer['accounts']):
+            _write_private(files[name], account['agent_key'])
+            print(f'Saved the key of {name}: {files[name]}', file=sys.stderr)
+    kept.unlink()
+    if answer['state'] == 'refused':
+        raise SystemExit('The admin refused.')
+    if answer['state'] == 'expired':
+        raise SystemExit('Nobody answered in time. Run this again for a new link.')
 
 
 def exchange(
@@ -143,8 +177,8 @@ def exchange(
     url = _validate_api_url(api_url) + '/account/test-accounts/exchange'
     try:
         return _post(url, payload, key)
-    except urllib.error.URLError as err:
-        raise SystemExit(f'Could not reach {url}: {err.reason}') from None
+    except (OSError, http.client.HTTPException) as err:
+        raise SystemExit(f'Could not reach {url}: {err}') from None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -169,14 +203,19 @@ def main(argv: list[str] | None = None) -> int:
     if args.ask:
         ask(api_url=args.api_url, names=args.ask, share=args.share, device=args.device)
         return 0
-    key = _read_key(_account_key_file(args.account) if args.account else Path(args.key_file).expanduser())
-    result = exchange(
-        api_url=args.api_url,
-        key=key,
-        target=args.target,
-        mode=args.mode,
-        next_path=args.next_path,
-    )
+    key_file = _account_key_file(args.account) if args.account else Path(args.key_file).expanduser()
+    try:
+        result = exchange(
+            api_url=args.api_url,
+            key=_read_key(key_file),
+            target=args.target,
+            mode=args.mode,
+            next_path=args.next_path,
+        )
+    except Refused as err:
+        if err.status == 401:
+            raise SystemExit(f'The key in {key_file} no longer works. Remove that file and use --ask for a new one.') from None
+        raise
 
     if args.as_json:
         output = json.dumps(result)

@@ -34,7 +34,8 @@ with a personal Google account.
    python3 scripts/cozy-tester.py --ask "Battlefront 1" --ask "Battlefront 2" --share openbf
    ```
    `--share` takes a game or app of the admin's Fridge, such as `openbf`,
-   `halo-ce` or `sprout`. The script waits up to 30 minutes for the answer.
+   `halo-ce` or `sprout`. The script waits for the answer, so run it in the
+   background. If it is stopped, the same command goes on with the same link.
 2. The admin opens the link, compares the short code and presses **Approve**.
    That makes the accounts, shares the named libraries read-only and hands the
    keys to the waiting script. Nobody copies anything.
@@ -49,8 +50,8 @@ with a personal Google account.
    python3 scripts/cozy-tester.py --account "Battlefront 1" --mode token --out /tmp/tester-token.txt
    ```
 
-An open request lives only in the API's memory. It ends after 30 minutes, after
-an answer or when the API restarts, and the keys leave once, only to the script
-that asked. Creating an account by hand at
+A request and its keys live only in the API's memory, for 30 minutes from the
+request or its approval, or until the API restarts. Only the script that asked
+can read them. Creating an account by hand at
 `https://cozycommons.dev/admin?section=testers` still works; save that key with
 `chmod 600` as `~/.config/cozy-commons/tester.key` and leave out `--account`.

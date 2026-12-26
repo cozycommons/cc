@@ -99,24 +99,31 @@ describe('a request from an agent', () => {
     { library_id: 'maps', label: 'openbf-webpaks-v2', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-25T00:00:00Z' },
     { library_id: 'maps-old', label: 'openbf-webpaks-v1', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-01T00:00:00Z' },
     { library_id: 'halo', label: 'halo-ce-v1', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-01T00:00:00Z' },
+    { library_id: 'monsters', label: 'pokemon-gen1-v1', app: 'arcade', kind: 'files', bytes: 2048, published_at: '2026-12-01T00:00:00Z' },
   ];
+  const SHARED = MADE.map((account) => ({ grantee_user_id: account.test_user_id, shared: true, library_ids: ['maps'] }));
   const open = () => render(<MemoryRouter initialEntries={['/admin?section=testers&ask=ask-1']}><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
   const puts = () => commonsRequest.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([, options]) => options.body);
-  let approvals;
+  const approve = () => screen.findByRole('button', { name: 'Approve' });
+  let ask;
+  let approved;
   let sharing;
+  let library;
 
   beforeEach(() => {
-    approvals = 0;
+    ask = ASK;
+    approved = 0;
     sharing = async () => ({ grants: [] });
+    library = async () => ({ items: LIBRARY });
     adminRequest.mockImplementation(async (path, options) => {
-      if (path === '/test-accounts') return { test_accounts: approvals ? MADE : [] };
-      if (path === '/test-accounts/asks/ask-1') return ASK;
-      if (path === '/test-accounts/asks/ask-1/approve' && options.method === 'POST') { approvals += 1; return { test_accounts: MADE }; }
+      if (path === '/test-accounts') return { test_accounts: approved ? MADE : [] };
+      if (path === '/test-accounts/asks/ask-1') return ask;
+      if (path === '/test-accounts/asks/ask-1/approve' && options.method === 'POST') { approved += 1; return { test_accounts: MADE }; }
       if (path === '/test-accounts/asks/ask-1/refuse' && options.method === 'POST') return null;
       throw new Error(`Unexpected adminRequest: ${path}`);
     });
     commonsRequest.mockImplementation(async (path, options) => {
-      if (path === '/fridge/library') return { items: LIBRARY };
+      if (path === '/fridge/library') return library();
       if (options?.method === 'PUT') return sharing();
       return { grants: [] };
     });
@@ -128,29 +135,51 @@ describe('a request from an agent', () => {
     expect(screen.getByText('AB12-CD34')).toBeInTheDocument();
     expect(await screen.findByText(/Star Wars Battlefront/, { selector: '.admin-tester-ask strong' })).toBeInTheDocument();
     expect(screen.getByText('Not in your Fridge, so not shared: nothing-here')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(await screen.findByText(/The agent has its keys/)).toBeInTheDocument();
-    expect(approvals).toBe(1);
-    expect(puts()).toEqual(MADE.map((account) => ({ grantee_user_id: account.test_user_id, shared: true, library_ids: ['maps'] })));
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    fireEvent.click(await approve());
+    expect(await screen.findByText(/The agent picks up its keys/)).toBeInTheDocument();
+    expect(approved).toBe(1);
+    expect(puts()).toEqual(SHARED);
+    expect(screen.queryByRole('button', { name: /Approve|Share again/ })).toBeNull();
   });
 
-  it('tries only the sharing again when that failed', async () => {
+  it('tries the sharing again when that failed, also after the page was loaded again', async () => {
     sharing = async () => { throw new Error('Fridge is busy.'); };
     open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    fireEvent.click(await approve());
     expect(await screen.findByRole('alert')).toHaveTextContent('The accounts are made, but sharing failed: Fridge is busy.');
+    cleanup();
+    commonsRequest.mockClear();
     sharing = async () => ({ grants: [] });
-    fireEvent.click(screen.getByRole('button', { name: 'Try sharing again' }));
-    expect(await screen.findByText(/The agent has its keys/)).toBeInTheDocument();
-    expect(approvals).toBe(1);
+    ask = { ...ASK, state: 'approved' };
+    open();
+    expect(await screen.findByText('Already approved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Share again' }));
+    expect(await screen.findByText(/The agent picks up its keys/)).toBeInTheDocument();
+    expect(puts()).toEqual(SHARED);
+  });
+
+  it('waits for the Fridge, so nothing is approved without the sharing that was asked for', async () => {
+    library = async () => { throw new Error('No connection.'); };
+    open();
+    expect(await screen.findByText('Could not load your Fridge: No connection.', { selector: '.admin-tester-ask *' })).toBeInTheDocument();
+    expect(await approve()).toBeDisabled();
+    expect(screen.queryByText(/Not in your Fridge/)).toBeNull();
+    library = async () => ({ items: LIBRARY });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled());
+  });
+
+  it('shows the warning of a library with personal files', async () => {
+    ask = { ...ASK, share: ['pokemon-gen1'] };
+    open();
+    expect(await screen.findByText(/Pokémon: Includes personal game files/)).toBeInTheDocument();
   });
 
   it('can be refused', async () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Refuse' }));
     expect(await screen.findByText('Refused. Nothing was made.')).toBeInTheDocument();
-    expect(approvals).toBe(0);
+    expect(approved).toBe(0);
     expect(puts()).toEqual([]);
   });
 });
