@@ -262,7 +262,8 @@ async function visit(chrome, base, visitor) {
       const key = target.kind === 'link' ? `${target.href.startsWith('/account') ? '/account' : target.href} ${target.card}` : `${target.shared ? '' : route} ${target.label}`;
       if (clicked.has(key)) continue;
       clicked.add(key);
-      if (SHARD && target.kind === 'control' && !via && !inShard(key)) continue;
+      const owner = target.shared ? 'shared' : route;
+      if (SHARD && target.kind === 'control' && !via && owner !== '/arcade' && !inShard(owner)) continue;
       clicks += 1;
       work.push({path, target, via});
     }
