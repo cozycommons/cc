@@ -116,8 +116,7 @@ export default function FactoryAdmin({ onAccessLost }) {
           })}>{data.operations[proposal.operation].sensitive ? 'Queue proposal for confirmation' : 'Run proposed operation'}</Button>
         </div>}
       </>}
-      {active.length > 0 && <form className="flex flex-col gap-3" onSubmit={submit}>
-        <h3>Request an operation</h3>
+      {active.length > 0 && <details className="admin-disclosure"><summary>Request an operation</summary><form className="flex flex-col gap-3" onSubmit={submit}>
         <Select value={selected.id} onValueChange={setGrant}>
           <SelectTrigger aria-label="Factory grant"><SelectValue /></SelectTrigger>
           <SelectContent>{active.map((item) => <SelectItem key={item.id} value={item.id}>{item.connection_id}</SelectItem>)}</SelectContent>
@@ -129,7 +128,7 @@ export default function FactoryAdmin({ onAccessLost }) {
         {[...pathKeys, ...spec.query].map((name) => <label key={name}>{label(name)}<Input value={values[name] ?? ''} required={pathKeys.includes(name)} onChange={(event) => update(name, event.target.value)} /></label>)}
         {spec.body && <label>Operation body (JSON)<Textarea maxLength={64000} rows={5} value={values.body ?? ''} onChange={(event) => update('body', event.target.value)} /></label>}
         <div><Button type="submit" disabled={busy} data-agent-confirm="Authorize the exact Factory admin operation shown">{spec.sensitive ? 'Queue for confirmation' : 'Run requested operation'}</Button></div>
-      </form>}
+      </form></details>}
       {result && <p role="status">Request <code className="break-all">{result.id}</code>: {result.outcome ? `HTTP ${result.outcome}` : 'awaiting confirmation'}. Give this ID to the dedicated Factory workflow.</p>}
       <h3>Recent requests</h3>
       {data.requests.length === 0 ? <p className="admin-muted">No requests yet.</p> : data.requests.map((entry) => <details key={entry.id} className="admin-disclosure">

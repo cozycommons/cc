@@ -71,9 +71,9 @@ it('puts the switch back and says why when saving fails', async () => {
 it('disconnects a computer and keeps secrets marked', async () => {
   open();
   fireEvent.click(await screen.findByRole('button', { name: 'Disconnect Studio Mac' }));
-  expect(await screen.findByText('None yet.')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText('Studio Mac')).not.toBeInTheDocument());
   fireEvent.click(screen.getByText('More'));
-  fireEvent.click(screen.getByRole('button', { name: 'Make a key by hand' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Make a key' }));
   expect(await screen.findByLabelText('Key')).toHaveValue('cct_made-by-hand');
   expect(screen.getByLabelText('Key')).toHaveAttribute('data-agent-secret');
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -85,8 +85,10 @@ it('disconnects a computer and keeps secrets marked', async () => {
 it('gives a message to send an agent when there are no accounts yet', async () => {
   accounts = [];
   open();
-  expect(await screen.findByText(/Allowing your first agent makes one for you/)).toBeInTheDocument();
-  expect(screen.getByText(/cozy-tester\.py connect/)).toBeInTheDocument();
+  await screen.findByText('New test account');
+  navigator.clipboard.writeText.mockRejectedValueOnce(new Error('Blocked'));
+  fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+  expect(await screen.findByText(/cozy-tester\.py connect/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Kids tester' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   await waitFor(() => expect(sent).toEqual([['POST', '/test-accounts', { label: 'Kids tester' }]]));

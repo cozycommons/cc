@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { adminRequest } from './api.js';
+import { ChevronDown } from 'lucide-react';
 import { Badge, Button, Input } from '@/components/ui';
 import { Loading, RequestError } from './AdminControls.jsx';
 
@@ -22,6 +23,7 @@ export default function Users({ onAccessLost, onRoleChanged }) {
     setHistoryRefresh((n) => n + 1);
   };
   const [error, setError] = useState('');
+  const [all, setAll] = useState(false);
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
   const confirmation = useRef(null);
@@ -84,29 +86,34 @@ export default function Users({ onAccessLost, onRoleChanged }) {
       else setError(err.message);
     } finally { setBusy(false); }
   };
+  const shown = all || filter || offset > 0 ? data?.users : data?.users.slice(0, 6);
   const next = (user) => (user.role === 'admin' ? 'member' : 'admin');
   return <section ref={section} className="admin-panel admin-card admin-users" aria-busy={busy}>
     <h2 ref={heading} tabIndex={-1}>People</h2>
-    <Input type="search" aria-label="Search people" maxLength={200} placeholder="Search by name or email" value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} />
+    <Input type="search" aria-label="Search people" maxLength={200} placeholder="Name or email" value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} />
     {error && <RequestError error={error} onRetry={refreshAll} />}
     {!data ? !error && <Loading label="Loading people" /> : <>
-      {!data.users.length ? <p>No users found</p> : <ul className="admin-list">{data.users.map((user) => <li key={user.user_id}>
+      {!data.users.length ? <p>Nobody found.</p> : <ul className="admin-list">{shown.map((user) => <li key={user.user_id}>
         <button type="button" className="admin-row" disabled={busy || (!user.verified && user.role !== 'admin')} data-role-action-for={user.user_id}
           aria-label={`Change role for ${user.email}`} aria-expanded={pending?.user_id === user.user_id}
           onClick={(event) => { trigger.current = event.currentTarget; setPending(pending?.user_id === user.user_id ? null : user); }}>
           <span><strong>{user.display_name || user.email}</strong><span className="admin-user-email">{user.email}</span></span>
-          {user.role === 'admin' ? <Badge variant="accent">Admin</Badge> : !user.verified && <Badge variant="muted">Unverified</Badge>}
+          <span className="admin-row-end">
+            {user.role === 'admin' ? <Badge variant="accent">Admin</Badge> : !user.verified && <Badge variant="muted">Unverified</Badge>}
+            {(user.verified || user.role === 'admin') && <ChevronDown size={18} aria-hidden="true" />}
+          </span>
         </button>
         {pending?.user_id === user.user_id && <section className="admin-role-confirm" role="region" aria-label="Confirm role change" onKeyDown={(event) => { if (event.key === 'Escape' && !busy) setPending(null); }}>
-          <p>{user.role === 'admin' ? `${user.email} will lose this page and stop managing apps.` : `${user.email} will be able to open this page, use Cozy Chat and manage every app.`}</p>
+          <p>{user.role === 'admin' ? 'They will lose Admin.' : 'Admins can change anyone’s access.'}</p>
           <div className="admin-controls"><Button ref={confirmation} data-agent-confirm="Change this account’s Commons role" disabled={busy} onClick={changeRole}>{busy ? 'Saving…' : `Make ${next(user)}`}</Button><Button variant="outline" disabled={busy} onClick={() => setPending(null)}>Cancel</Button></div>
         </section>}
       </li>)}</ul>}
-      {(offset > 0 || data.has_more) && <div className="admin-controls"><Button variant="outline" disabled={busy || offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 50))}>Previous</Button><Button variant="outline" disabled={busy || !data.has_more} onClick={() => setOffset((n) => n + 50)}>Next</Button></div>}
+      {data.users.length > shown.length && <Button variant="ghost" onClick={() => setAll(true)}>Show all</Button>}
+      {shown.length === data.users.length && (offset > 0 || data.has_more) && <div className="admin-controls"><Button variant="outline" disabled={busy || offset === 0} onClick={() => setOffset((n) => Math.max(0, n - 50))}>Previous</Button><Button variant="outline" disabled={busy || !data.has_more} onClick={() => setOffset((n) => n + 50)}>Next</Button></div>}
     </>}
-    <details className="admin-disclosure"><summary>Recent role changes</summary>
+    <details className="admin-disclosure"><summary>History</summary>
       {historyError ? <RequestError error={historyError} onRetry={() => setHistoryRefresh((n) => n + 1)} />
-        : !history ? <Loading label="Loading role history" /> : !history.length ? <p>No role changes</p> : <ul className="admin-role-history">{history.map((entry) => <li key={entry.id}><strong>{entry.user_label || entry.user_id}</strong>: {entry.old_role} → {entry.new_role}<br /><span>{entry.actor_label || (entry.source === 'migration' ? 'Initial migration' : 'Trusted recovery')} · {new Date(entry.created_at).toLocaleString()}</span></li>)}</ul>}
+        : !history ? <Loading label="Loading role history" /> : !history.length ? <p>No changes yet.</p> : <ul className="admin-role-history">{history.map((entry) => <li key={entry.id}><strong>{entry.user_label || entry.user_id}</strong>: {entry.old_role} → {entry.new_role}<br /><span>{entry.actor_label || (entry.source === 'migration' ? 'Initial migration' : 'Trusted recovery')} · {new Date(entry.created_at).toLocaleString()}</span></li>)}</ul>}
     </details>
   </section>;
 }

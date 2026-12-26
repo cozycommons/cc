@@ -7,36 +7,25 @@ import { startGoogleSignIn } from '../auth/googleSignIn.js';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
+import Access from './Access.jsx';
 import Analytics from './Analytics.jsx';
 import ConnectAgent from './ConnectAgent.jsx';
-import Projects from './Projects.jsx';
-import TestAccounts from './TestAccounts.jsx';
 import Usage from './Usage.jsx';
-import Users from './Users.jsx';
 import { useSwipe } from './useSwipe.js';
-import FactoryAdmin from './FactoryAdmin.jsx';
 import '../design/commons-theme.css';
 import '@cozy/design-system/cozy-wabi/quiet.css';
 import './admin.css';
 
-const sections = { analytics: 'Usage', users: 'People', projects: 'Apps', testers: 'Agents' };
+const sections = { access: 'Access', analytics: 'Usage' };
 const order = Object.keys(sections);
-
-function Factory({ start, onAccessLost }) {
-  const [open, setOpen] = useState(start);
-  return <details className="admin-disclosure admin-factory" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary>Factory requests</summary>
-    {open && <FactoryAdmin onAccessLost={onAccessLost} />}
-  </details>;
-}
 
 export default function Admin() {
   const [params, setParams] = useSearchParams();
-  const project = params.get('project');
   const requested = params.get('section');
-  const section = requested === 'apps' ? 'projects' : requested === 'people' ? 'users' : requested === 'factory' ? 'testers'
-    : Object.hasOwn(sections, requested) ? requested : params.has('project') ? 'projects' : 'analytics';
-  const connect = section === 'testers' ? params.get('connect') : null;
+  const section = requested === 'analytics' ? 'analytics' : 'access';
+  const project = section === 'access' && !['testers', 'factory', 'access', 'users'].includes(requested) ? params.get('project') : null;
+  const page = project ? 'app' : ['testers', 'factory'].includes(requested) ? requested : 'home';
+  const connect = page === 'testers' ? params.get('connect') : null;
   const [access, setAccess] = useState('loading');
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -88,20 +77,13 @@ export default function Admin() {
     if (access === 'allowed') return registerPageAgent();
   }, [access]);
 
-  function sectionLink(next) {
-    const search = new URLSearchParams(params);
-    search.set('section', next);
-    search.delete('view');
-    if (next !== 'projects') search.delete('project');
-    return { search: `?${search}` };
-  }
-
+  const linkTo = (next, slug) => ({ search: `?${new URLSearchParams({ section: next, ...(slug && { project: slug }) })}` });
   const queries = section === 'analytics' && params.get('view') === 'queries';
   const pages = useRef(null);
   const goTo = useRef(null);
-  goTo.current = (next) => setParams(new URLSearchParams(sectionLink(order[next]).search));
+  goTo.current = (next) => setParams({ section: order[next] });
   const [swipeTo] = useState(() => (next) => goTo.current(next));
-  useSwipe(pages, { index: order.indexOf(section), count: order.length, onChange: swipeTo, enabled: access === 'allowed' && !connect && !queries });
+  useSwipe(pages, { index: order.indexOf(section), count: order.length, onChange: swipeTo, enabled: access === 'allowed' && page === 'home' && !queries });
   const [opened, setOpened] = useState([section]);
   if (!opened.includes(section)) setOpened([...opened, section]);
 
@@ -125,28 +107,19 @@ export default function Admin() {
     <main className="admin-main">
       {!connect && <h1 className="sr-only">Admin</h1>}
       {access === 'allowed' && connect ? <ConnectAgent code={connect} onAccessLost={accessLost} /> : access === 'allowed' ? <>
-        <nav className="admin-nav" aria-label="Admin sections">
-          {Object.entries(sections).map(([key, label]) => <Link key={key} to={sectionLink(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
-        </nav>
+        {page === 'home' && !queries && <nav className="admin-nav" aria-label="Admin sections">
+          {Object.entries(sections).map(([key, label]) => <Link key={key} to={linkTo(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
+        </nav>}
         <div ref={pages} className="admin-pages">
           {queries && <>
-            <Link className="admin-back-link" to={sectionLink('analytics')}><ChevronLeft size={18} aria-hidden="true" />Usage</Link>
+            <Link className="admin-back-link" to={linkTo('analytics')}><ChevronLeft size={18} aria-hidden="true" />Usage</Link>
             <Analytics active onAccessLost={accessLost} />
           </>}
           {opened.includes('analytics') && !queries && <div hidden={section !== 'analytics'}>
-            <Usage onAccessLost={accessLost} more={<Link className="admin-more" to="?section=analytics&view=queries">Saved queries and SQL</Link>} />
+            <Usage onAccessLost={accessLost} more={<Link className="admin-more" to="?section=analytics&view=queries">Custom queries</Link>} />
           </div>}
-          {opened.includes('users') && <div hidden={section !== 'users'}><Users onAccessLost={recheck} onRoleChanged={recheck} /></div>}
-          {opened.includes('projects') && <div hidden={section !== 'projects'}><Projects project={project} peopleLink={sectionLink('users')} onAccessLost={recheck} onSelect={(slug) => {
-            const search = new URLSearchParams(params);
-            search.set('section', 'projects');
-            if (slug) search.set('project', slug);
-            else search.delete('project');
-            setParams(search);
-          }} /></div>}
-          {opened.includes('testers') && <div hidden={section !== 'testers'}>
-            <TestAccounts onAccessLost={accessLost} />
-            <Factory start={requested === 'factory'} onAccessLost={accessLost} />
+          {opened.includes('access') && <div hidden={section !== 'access'}>
+            <Access page={page} project={project} linkTo={linkTo} onAccessLost={accessLost} onRecheck={recheck} />
           </div>}
         </div>
       </> : <section className={connect ? 'admin-connect' : 'admin-panel'}>

@@ -16,7 +16,7 @@ function show() { render(<Users onAccessLost={onAccessLost} onRoleChanged={onRol
 it('requires confirmation, can cancel, and sends the expected old role', async () => {
   show();
   fireEvent.click(await screen.findByRole('button', { name: 'Change role for member@example.test' }));
-  expect(screen.getByRole('region', { name: 'Confirm role change' })).toHaveTextContent('member@example.test');
+  expect(screen.getByRole('region', { name: 'Confirm role change' })).toHaveTextContent('Admins can change');
   expect(screen.getByRole('button', { name: 'Make admin' })).toHaveFocus();
   expect(adminRequest.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
   expect(screen.getByRole('button', { name: 'Make admin' })).toHaveAttribute('data-agent-confirm');
@@ -64,7 +64,7 @@ it('ignores an old search response after a new search', async () => {
   });
   show();
   fireEvent.change(screen.getByLabelText('Search people'), { target: { value: 'nobody' } });
-  expect(await screen.findByText('No users found')).toBeInTheDocument();
+  expect(await screen.findByText('Nobody found.')).toBeInTheDocument();
   resolveFirst({ users: [member], has_more: false });
   await waitFor(() => expect(screen.queryByText('Taylor')).not.toBeInTheDocument());
 });
@@ -97,7 +97,18 @@ it.each([true, false])('restores focus after cancel and save when the user remai
   if (remains) {
     expect(await screen.findByRole('button', { name: 'Change role for member@example.test' })).toHaveFocus();
   } else {
-    await screen.findByText('No users found');
+    await screen.findByText('Nobody found.');
     expect(heading).toHaveFocus();
   }
+});
+
+it('starts with a short list', async () => {
+  const users = Array.from({ length: 8 }, (_, index) => ({ ...member, user_id: `m${index}`, email: `m${index}@example.test` }));
+  adminRequest.mockImplementation(async (path) => path === '/role-history' ? [] : { users, has_more: true });
+  show();
+  expect(await screen.findAllByRole('button', { name: /^Change role/ })).toHaveLength(6);
+  expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  expect(screen.getAllByRole('button', { name: /^Change role/ })).toHaveLength(8);
+  expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
 });
