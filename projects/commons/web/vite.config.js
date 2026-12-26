@@ -9,7 +9,7 @@ import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
 const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
-const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
+const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)
@@ -94,7 +94,7 @@ export default defineConfig(({ mode }) => {
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
   hashSources(cozyCanvas);
-  for (const filename of gameRules) buildHash.update(fs.readFileSync(filename));
+  for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
   const buildId = buildHash.digest('hex').slice(0, 16);
@@ -152,7 +152,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem, ...gameRules] },
+      fs: { allow: [__dirname, designSystem, ...sharedFiles] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox

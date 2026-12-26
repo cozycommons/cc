@@ -1,0 +1,10 @@
+[
+  {"id": "pokemon-gen1", "name": "pokemon", "title": "Pokémon", "kids": true, "note": "Includes personal game files. Only share this with an account of your own."},
+  {"id": "openbf", "name": "battlefront", "title": "Star Wars Battlefront"},
+  {"id": "halo-ce", "name": "halo", "title": "Halo: Combat Evolved"},
+  {"id": "mw2", "name": "mw2", "title": "Modern Warfare 2"},
+  {"id": "mw3", "name": "mw3", "title": "Modern Warfare 3"},
+  {"id": "handheld", "name": "handheld", "title": "Game Boy & DS"},
+  {"id": "bo1", "name": "bo1", "title": "Black Ops", "ownCopy": true, "note": "Only plays from each person’s own files, so sharing it does nothing."},
+  {"id": "h1", "name": "h1", "title": "Modern Warfare Remastered", "ownCopy": true, "note": "Only plays from each person’s own files, so sharing it does nothing."}
+]

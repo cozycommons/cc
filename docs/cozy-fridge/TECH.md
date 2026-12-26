@@ -320,6 +320,8 @@ holds plaintext.
 | Route | Caller | Body | Answer |
 | --- | --- | --- | --- |
 | `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000), optional `app` and `share_like` (a `library_id` this owner published for the same `app`) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry. `share_like` copies that library's live read grants, end dates included; it never adds anyone else or changes a grant the new library already has |
+| `GET /fridge/node/shares` | node | | `people` (`username`, `name`, `until`, `can_open`), `things` (`name`, `title`, `group`, `shareable`, optional `note`), `recent` (`at`, `username`, `shared`, `thing`, `machine`; `machine` is null for the browser). Never an email |
+| `PUT /fridge/node/shares` | node | `username`, `shared`, `things` (names or groups, up to 50) or `everything` when unsharing, `dry_run` | `changed`, `unchanged`, `can_open`, `until`, `notes`; 403 `person_not_added`, also for unknown usernames; 404 `unknown_thing`; 409 `own_copy_only` |
 | `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
 | `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
@@ -523,6 +525,13 @@ service's `sso_secret_env`. The payload is `purpose` (`fridge-ticket`),
   publishes an existing object's members from the local catalog.
   `--share-like REF` (a published object or `library_id`) opens it to the people
   who can open REF now. A node cannot share with anyone new.
+- `fridge share PERSON NAME...` and `fridge unshare PERSON NAME...|--all` change
+  what one person can open, by username. `--dry-run` only reports. The person
+  must have live access, or have lost their last access through a machine;
+  removing them in the browser closes them to machines (`person_not_added`). A
+  machine's grant ends no later than the person's longest access. Each grant
+  records the machine that made or removed it.
+- `fridge share list` shows people, the names to use and the last 20 changes.
 - `fridge freeze ... --publish` does both. Both commands reject expiring
   objects with `publish_ttl` (exit 64).
 - `fridge unpublish <object>` uses the `library_id` recorded locally when this
