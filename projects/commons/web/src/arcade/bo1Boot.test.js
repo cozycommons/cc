@@ -99,7 +99,7 @@ describe('Black Ops shell boot', () => {
   });
 
   it.each([
-    ['mode=zm&match=host&players=1', 1],
+    ['mode=zm&match=host&players=1', 31],
     ['mode=zm&match=host&players=1&friends=1', 31],
     ['mode=zm&match=host&players=2', 31],
     ['mode=mp&match=host&players=1', 31],

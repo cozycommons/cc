@@ -1602,7 +1602,7 @@
       else setDrawer(true);
     }
 
-    // A slow computer can stop for a long time after the first frame, before the game has read the player's rank.
+    // Sooner, a slow computer has not read the player's rank yet, and a Zombies map once froze while it loaded.
     function waitForFrames(count) {
       return new Promise(function(done) {
         function check() {
@@ -1666,7 +1666,7 @@
       var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
       if (!match) return;
-      await waitForFrames(isSoloZombiesLaunch() ? 1 : 31);
+      await waitForFrames(31);
       if (crashed) return;
       bootMark('match-ready', match.map || '');
       var note = $('match-note');
