@@ -386,6 +386,29 @@ describe('OpenbfLobby', () => {
     expect(query).toMatchObject({ play: '1', kind: 'instant', map: 'bf2_kas2', teams: 'rep,imp', time_limit: '10', daily: '20261221' });
   });
 
+  it('holds back what is below the battle of the day until the server has answered, also with an error', async () => {
+    for (const answer of [{ title: 'Flag day', text: '', map_label: 'Hoth', mode_label: 'Conquest', minutes: 10, ends_at: '2026-12-25T10:00:00Z', players: 0, scores: [], play: {} }, {}, new Error('offline')]) {
+      let reply;
+      const request = () => new Promise((resolve, reject) => { reply = () => (answer instanceof Error ? reject(answer) : resolve(answer)); });
+      const { container, unmount } = render(<OpenbfDaily request={request} session={{ user: { id: 'me' } }} onPlay={() => {}} />);
+      expect(container.querySelector('.openbf-daily-asked')).toBeTruthy();
+      await act(async () => reply());
+      expect(container.querySelector('.openbf-daily-asked, .openbf-daily-wait')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('does not start the time limit of that in a tab nobody has looked at', async () => {
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { container } = render(<OpenbfDaily request={() => new Promise(() => {})} session={{ user: { id: 'me' } }} onPlay={() => {}} />);
+    expect(container.querySelector('.openbf-daily-wait')).toBeTruthy();
+    visible.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(container.querySelector('.openbf-daily-wait')).toBeNull();
+    expect(container.querySelector('.openbf-daily-asked')).toBeTruthy();
+    visible.mockRestore();
+  });
+
   it('changes to the next battle of the day when the day ends, and asks again only while the old one is still there', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-25T09:59:00Z') });
     try {
