@@ -387,6 +387,7 @@
     --place: min(43vw, (var(--meadow) - var(--sky) - var(--beds)) / 2);
   }
   .km.has-tabs { --tabs: clamp(66px, 9vh, 112px); }
+  .km.has-note { --sky: max(23vh, 194px); }
   .km .km-tab { flex-direction: column; gap: 1px; padding: 5px 2px; border-radius: 16px 16px 0 0; font-size: clamp(12.5px, 2.4vw, 20px); }
   .km-tab .km-svg { height: auto; min-height: 0; flex: 0 1 auto; max-width: none; max-height: 70%; }
   .km-train { padding-inline: 8px; }
