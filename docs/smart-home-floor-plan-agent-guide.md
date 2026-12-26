@@ -110,60 +110,57 @@ All coordinates live on a single **`0..100` × `0..100`** canvas with the origin
 
 ---
 
-## 3. Agentic editing & importing (MCP, CLI, WebMCP, and GUI)
+## 3. Agentic editing & importing (CLI first, GUI optional)
 
-Agents and scripts do **not** need a GUI to inspect, rearrange, or import layouts—there are four first-class ways to edit the exact same v2 schema:
+Agents and scripts do **not** need a GUI to inspect, rearrange, validate, or sync layouts. The primary interface is the zero-dependency Python CLI **`scripts/smart-home-cli.py`**, which shares the exact backend validator and atomic edit engine.
 
-### A. Cozy Commons MCP (`/mcp`, recommended for remote/chat agents)
+### A. CLI workflow (`scripts/smart-home-cli.py`)
 
-Connect the Cozy Commons MCP at `https://api.cozycommons.dev/mcp` and call `enable_project("smart-home")`. Four OAuth-scoped tools act directly on your signed-in account:
-
-| Tool | Scope | What it does |
-| --- | --- | --- |
-| `smart_home_get_state` | `commons:read` | Reads your saved `layout`, `device_pins`, latest snapshot, and `room_summary`. |
-| `smart_home_describe_layout_schema` | `commons:read` | Returns the machine-readable v2 schema, furniture defaults, and atomic operation specs. |
-| `smart_home_set_layout` | `commons:edit` | Replaces your full `layout` (and optionally `device_pins` and `name`) in one validated write. |
-| `smart_home_edit_layout` | `commons:edit` | Applies 1–100 atomic edits (`upsert_room`, `remove_room`, `upsert_furniture`, `remove_furniture`, `set_pin`, `remove_pin`) without rewriting the whole file. |
-
-Example atomic rearrangement call:
-
-```json
-{
-  "operations": [
-    { "op": "upsert_furniture", "furniture": { "id": "sofa-1", "x": 42, "y": 20, "rotation": 90 } },
-    { "op": "upsert_furniture", "furniture": { "id": "plant-1", "type": "plant", "room": "living_room", "x": 64, "y": 10 } },
-    { "op": "set_pin", "entity_id": "switch.living_room_corner_lamp", "x_pct": 66, "y_pct": 16 }
-  ]
-}
-```
-
-### B. Local & remote CLI (`scripts/smart-home-cli.py`)
-
-Stdlib-only Python CLI sharing the exact backend validator and atomic operation engine—ideal for coding agents editing a private `apartment-layout.json` in a local repo or scripting batch changes:
+Authenticate remote commands with your revocable per-home `cch_...` key (minted once in `/smart-home` and revocable anytime; never pass a Supabase JWT or put tokens in argv):
 
 ```bash
-# Inspect schema or validate a private layout file
+export COZY_HOME_TOKEN="cch_..."  # also reads COZY_HOME_INGEST_TOKEN
+```
+
+**Inspect & validate:**
+
+```bash
+# Machine-readable v2 schema, furniture types, and atomic operations
 python3 scripts/smart-home-cli.py schema
+
+# Validate or inspect a private local layout file
 python3 scripts/smart-home-cli.py validate /path/to/apartment-layout.json
 python3 scripts/smart-home-cli.py show /path/to/apartment-layout.json
 
-# Rearrange rooms, furniture, and smart device pins atomically
-python3 scripts/smart-home-cli.py set-furniture /path/to/apartment-layout.json --id sofa-1 --x 42 --y 20 --rotation 90
-python3 scripts/smart-home-cli.py set-pin /path/to/apartment-layout.json switch.office_light --x 40 --y 44
-echo '[{"op":"upsert_furniture","furniture":{"id":"plant-1","type":"plant","x":64,"y":10}}]' \
-  | python3 scripts/smart-home-cli.py apply-ops /path/to/apartment-layout.json --ops-file -
-
-# Pull from or push to your signed-in Cozy Commons profile (token via env var only)
-COZY_COMMONS_TOKEN=... python3 scripts/smart-home-cli.py push /path/to/apartment-layout.json
+# Inspect your live apartment layout & status directly from the terminal
+python3 scripts/smart-home-cli.py show --remote
+python3 scripts/smart-home-cli.py status
 ```
 
-### C. Browser WebMCP & GUI
+**Rearrange rooms, furniture, and smart device pins (local file OR `--remote`):**
 
-1. **WebMCP:** When `/smart-home` is open in a WebMCP-capable browser, call `import_smart_home_layout` with the v2 JSON object. It validates, applies immediately, persists to `localStorage`, and saves to the signed-in user's account (`PUT /smart-home/profile`).
-2. **Paste or file import:** Click **Edit layout** on `/smart-home`, then **Import JSON** (file) or **Paste JSON** (clipboard), adjust visually, and click **Save layout** / **Save to account**.
-3. **Trace overlay:** Inside **Edit layout**, click **Trace floor plan image** to drop a local PNG/JPG screenshot underneath the 2D grid (stays 100% in-browser, never uploaded), dial its opacity, and align walls, furniture, and smart device pins while watching the live isometric preview update.
+```bash
+# Edit a local file
+python3 scripts/smart-home-cli.py set-furniture /path/to/apartment-layout.json --id sofa-1 --x 42 --y 20 --rotation 90
+python3 scripts/smart-home-cli.py set-pin /path/to/apartment-layout.json --entity-id switch.office_light --x 40 --y 44
 
-Users can also click **Copy agent prompt** inside **Edit layout** to copy a ready-to-paste version of these instructions for any AI agent.
+# Or apply atomic batch operations directly to your live account (stdin pipe friendly)
+echo '[
+  {"op":"upsert_furniture","furniture":{"id":"sofa-1","x":42,"y":20,"rotation":90}},
+  {"op":"upsert_furniture","furniture":{"id":"plant-1","type":"plant","room":"living_room","x":64,"y":10}},
+  {"op":"set_pin","entity_id":"switch.living_room_corner_lamp","x_pct":66,"y_pct":16}
+]' | python3 scripts/smart-home-cli.py apply-ops --remote --ops-file -
+
+# Sync a private JSON file with your Cozy Commons account
+python3 scripts/smart-home-cli.py pull --out /path/to/apartment-layout.json
+python3 scripts/smart-home-cli.py push /path/to/apartment-layout.json
+```
+
+### B. GUI import & visual trace (optional)
+
+1. **Paste or file import:** Click **Edit layout** on `/smart-home`, then **Import JSON** (file) or **Paste JSON** (clipboard), adjust visually, and click **Save layout** / **Save to account**.
+2. **Trace overlay:** Inside **Edit layout**, click **Trace floor plan image** to drop a local PNG/JPG screenshot underneath the 2D grid (stays 100% in-browser, never uploaded), dial its opacity, and align walls, furniture, and smart device pins while watching the live isometric preview update.
+3. **Copy agent prompt:** Click **Copy agent prompt** inside **Edit layout** to copy a ready-to-paste version of these instructions for any coding/browser agent.
 
 ---
 

@@ -57,7 +57,7 @@ describe('layoutSchema', () => {
   it('generates a complete agent floor-plan import prompt', () => {
     const prompt = buildAgentImportPrompt();
     expect(prompt).toContain('version": 2');
-    expect(prompt).toContain('import_smart_home_layout');
+    expect(prompt).toContain('smart-home-cli.py');
     expect(prompt).toContain('island');
   });
 });

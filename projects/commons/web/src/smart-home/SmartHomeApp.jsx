@@ -11,7 +11,6 @@ import {
   Pencil,
   RotateCcw,
 } from 'lucide-react';
-import { useWebMCP } from 'use-webmcp-tool';
 import { useCozyAuth } from '../auth/useCozyAuth';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { registerPageAgent } from '../components/ui/agent.js';
@@ -23,9 +22,7 @@ import { createStubHomeController, SCENE_CATALOG } from './homeController.js';
 import { readHome } from './homeStatus.js';
 import LayoutEditor from './LayoutEditor.jsx';
 import {
-  FURNITURE_CATALOG,
   loadSavedLocalLayout,
-  normalizeLayoutInput,
   saveLocalLayout,
 } from './layoutSchema.js';
 import RoomControls from './RoomControls.jsx';
@@ -223,65 +220,6 @@ export default function SmartHomeApp() {
       setSavingLayout(false);
     }
   }, [controller, live, supabase, user]);
-
-  const importLayoutTool = useMemo(() => ({
-    name: 'import_smart_home_layout',
-    description:
-      'Import or update the Smart Home floor plan layout (version 2 JSON with rooms, window edges, furniture, and optional device_pins on a 0..100 grid).',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        version: { type: 'number' },
-        rooms: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              name: { type: 'string' },
-              x: { type: 'number' },
-              y: { type: 'number' },
-              w: { type: 'number' },
-              h: { type: 'number' },
-              windows: { type: 'array', items: { type: 'string' } },
-            },
-            required: ['id', 'name', 'x', 'y', 'w', 'h'],
-          },
-        },
-        furniture: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string' },
-              type: { type: 'string', enum: FURNITURE_CATALOG.map((item) => item.type) },
-              room: { type: 'string' },
-              label: { type: 'string' },
-              x: { type: 'number' },
-              y: { type: 'number' },
-              w: { type: 'number' },
-              h: { type: 'number' },
-              rotation: { type: 'number', enum: [0, 90, 180, 270] },
-            },
-            required: ['id', 'type', 'x', 'y', 'w', 'h'],
-          },
-        },
-        device_pins: { type: 'object' },
-      },
-      required: ['rooms'],
-    },
-    execute: async (input) => {
-      const parsed = normalizeLayoutInput(input);
-      await persistLayout(parsed.layout, parsed.devicePins ?? {});
-      return {
-        imported: true,
-        rooms: parsed.layout.rooms.length,
-        furniture: parsed.layout.furniture?.length ?? 0,
-      };
-    },
-  }), [persistLayout]);
-
-  useWebMCP(importLayoutTool);
 
   const activeState = effectiveMode === 'simulated' ? stubState : live.state;
   const activeAt = effectiveMode === 'simulated' ? stubAt : live.at;

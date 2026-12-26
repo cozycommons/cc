@@ -304,6 +304,6 @@ export function buildAgentImportPrompt() {
     `- Allowed furniture types: ${FURNITURE_CATALOG.map((item) => item.type).join(', ')}.`,
     '- Allowed rotation values: 0, 90, 180, 270.',
     '- Keep private addresses, unit numbers, and photos out of public Git repos.',
-    '- Output only the JSON, or import it directly if the page exposes the import_smart_home_layout WebMCP tool.',
+    '- Validate and apply with `python3 scripts/smart-home-cli.py validate <file>` and `push <file>` (or paste the JSON in Edit layout).',
   ].join('\n');
 }

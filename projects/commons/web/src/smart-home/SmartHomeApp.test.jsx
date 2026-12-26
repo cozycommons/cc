@@ -15,7 +15,6 @@ vi.mock('./smartHomeApi', () => ({
   updateHomeProfile: vi.fn(),
 }));
 vi.mock('../components/ui/agent.js', () => ({ registerPageAgent: vi.fn(() => () => {}) }));
-vi.mock('use-webmcp-tool', () => ({ useWebMCP: vi.fn() }));
 
 const supabase = {};
 const open = (path = '/smart-home') => render(<MemoryRouter initialEntries={[path]}><SmartHomeApp /></MemoryRouter>);

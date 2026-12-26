@@ -89,8 +89,6 @@ class Query:
             return self.db.linked_execute(self)
         if self.table in ESPN_TABLES:
             return self.db.espn_execute(self)
-        if self.table in SMART_HOME_TABLES:
-            return self.db.smart_home_execute(self)
         if self.write is not None:
             assert self.table == 'cc_mcp_project_settings'
             self.db.settings[(self.write['user_id'], self.write['project_id'])] = deepcopy(self.write)
@@ -122,7 +120,6 @@ SPOTIFY_TABLES = ('spotify_plays', 'spotify_top_snapshots')
 # ESPN's own gate tables, stored as plain rows (the write-claim trigger is tested on Postgres).
 ESPN_TABLES = ('espn_lineup_runs', 'espn_roster_edits', 'espn_trade_proposals', 'espn_snapshots',
                'espn_lineup_approvals')
-SMART_HOME_TABLES = ('smart_home_profiles', 'smart_home_snapshots')
 
 
 class Database:
@@ -143,7 +140,6 @@ class Database:
         self.espn_tables = {name: [] for name in ESPN_TABLES}
         self.spotify_accounts = []
         self.spotify_tables = {name: [] for name in SPOTIFY_TABLES}
-        self.smart_home_tables = {name: [] for name in SMART_HOME_TABLES}
         self.clock = datetime.now(timezone.utc)
 
     def table(self, table):
@@ -200,20 +196,6 @@ class Database:
         if query.sort:
             matched.sort(key=lambda row: row.get(query.sort[0]) or '', reverse=query.sort[1])
         return SimpleNamespace(data=[deepcopy(row) for row in matched[:query.cap]])
-
-    def smart_home_execute(self, query):
-        rows = self.smart_home_tables[query.table]
-        if query.inserted is not None:
-            row = {'id': str(uuid4()), **deepcopy(query.inserted)}
-            rows.append(row)
-            return SimpleNamespace(data=[deepcopy(row)])
-        matched = [row for row in rows if query.matches(row)]
-        if query.action:
-            kind, change = query.action
-            if kind == 'update':
-                for row in matched:
-                    row.update(deepcopy(change))
-        return SimpleNamespace(data=[deepcopy(row) for row in matched])
 
     def rpc(self, name, args):
         if name in ('beli_link_account', 'resy_link_account', 'partiful_link_account', 'espn_link_account'):
@@ -285,7 +267,7 @@ def repayment_args(db, **overrides):
 
 EXPECTED_PROJECTS = {
     *(provider.name for provider in APP_PROVIDERS),
-    'arcade', 'coach', 'fridge', 'trips', 'floor-planner', 'smart-home', 'workout', 'vital', 'sprout', 'dice',
+    'arcade', 'coach', 'fridge', 'trips', 'floor-planner', 'workout', 'vital', 'sprout', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'spotify', 'fantasy', 'crowdset', 'design',
 }
 
