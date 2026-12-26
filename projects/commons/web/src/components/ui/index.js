@@ -52,6 +52,14 @@ export {
   SelectValue,
 } from "./select"
 export { Skeleton } from "./skeleton"
+export {
+  Slider,
+  SliderControl,
+  SliderIndicator,
+  SliderThumb,
+  SliderTrack,
+  SliderValue,
+} from "./slider"
 export { Switch } from "./switch"
 export { Tabs, TabsList, TabsPanel, TabsTab } from "./tabs"
 export { Textarea } from "./textarea"

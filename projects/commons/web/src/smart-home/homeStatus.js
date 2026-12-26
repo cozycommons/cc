@@ -11,6 +11,22 @@ const inRoom = (device, room) => roomKey(device.room) === roomKey(room.id);
 const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
+function lightingProfile(lightsOn) {
+  if (!lightsOn.length) return { brightness: 0, kelvin: 3000 };
+  let totalBrightness = 0;
+  let totalKelvin = 0;
+  for (const device of lightsOn) {
+    const pct = isNumber(device.attributes?.brightness) ? device.attributes.brightness : 75;
+    const kelvin = isNumber(device.attributes?.kelvin) ? device.attributes.kelvin : 3000;
+    totalBrightness += Math.max(0.15, Math.min(1, pct / 100));
+    totalKelvin += kelvin;
+  }
+  return {
+    brightness: totalBrightness / lightsOn.length,
+    kelvin: Math.round(totalKelvin / lightsOn.length),
+  };
+}
+
 export function joinNames(names) {
   if (names.length < 2) return names.join('');
   return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -62,17 +78,43 @@ export function readHome(state, now = Date.now()) {
 
   const rooms = layout.map((room) => {
     const own = devices.filter((device) => inRoom(device, room));
-    const lightsOn = own.filter((device) => isLight(device) && device.state === 'on');
+    const lights = own.filter(isLight);
+    const lightsOn = lights.filter((device) => device.state === 'on');
+    const light = lightingProfile(lightsOn);
     return {
       ...room,
       devices: own,
+      lightsCount: lights.length,
+      lightsOnCount: lightsOn.length,
       lit: lightsOn.length > 0,
+      brightness: light.brightness,
+      kelvin: light.kelvin,
       wet: own.some((device) => device.category === 'leak' && device.state === 'wet'),
+      heating: own.some((device) => device.category === 'climate' && device.state === 'heating'),
+      windowOpen: own.some((device) => device.category === 'window' && device.state === 'open'),
+      playing: own.some((device) => device.category === 'media' && device.state === 'playing'),
+      vacuumCleaning: own.some((device) => device.category === 'vacuum' && device.state === 'cleaning'),
       temperature: temperatureOf(room, own, summary),
       detail: describeRoom(own, lightsOn),
     };
   });
-  if (!snapshot) return { rooms, connected: false, stale: false, headline: '', updated: '', alerts: [], source: null };
+  if (!snapshot) {
+    return {
+      rooms,
+      connected: false,
+      stale: false,
+      urgent: false,
+      headline: '',
+      updated: '',
+      alerts: [],
+      source: null,
+      mode: null,
+      outdoorTemp: null,
+      co2: null,
+      pm25: null,
+      humidity: null,
+    };
+  }
 
   const age = Math.max(0, now - Date.parse(snapshot.received_at ?? snapshot.captured_at));
   const stale = !(age <= STALE_AFTER_MS);
@@ -108,5 +150,10 @@ export function readHome(state, now = Date.now()) {
     updated: Number.isFinite(age) ? `${stale ? 'Last updated' : 'Updated'} ${timeSince(age)}` : 'Update time unknown',
     alerts,
     source: snapshot.source_mode,
+    mode: summary.home_mode ?? null,
+    outdoorTemp: isNumber(summary.outdoor_temp_f) ? Math.round(summary.outdoor_temp_f) : null,
+    co2: isNumber(summary.co2_ppm) ? Math.round(summary.co2_ppm) : null,
+    pm25: isNumber(summary.pm25_ugm3) ? Math.round(summary.pm25_ugm3) : null,
+    humidity: isNumber(summary.humidity_pct) ? Math.round(summary.humidity_pct) : null,
   };
 }

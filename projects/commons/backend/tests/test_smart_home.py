@@ -162,6 +162,43 @@ def test_home_requires_google_auth_and_saves_custom_layout_and_pins():
     assert len(bob["profile"]["layout"]["rooms"]) == 5
 
 
+def test_profile_accepts_v2_layout_with_windows_and_furniture():
+    client, _db = _make_app()
+    alice_hdr = {"Authorization": "Bearer alice-jwt"}
+    v2_layout = {
+        "version": 2,
+        "rooms": [
+            {"id": "bedroom", "name": "Bedroom", "x": 0, "y": 0, "w": 45, "h": 70, "windows": ["north"]},
+            {"id": "living_room", "name": "Living Room", "x": 45, "y": 0, "w": 55, "h": 70, "windows": ["north", "east"]},
+        ],
+        "furniture": [
+            {"id": "bed-1", "type": "bed", "room": "bedroom", "x": 8, "y": 10, "w": 22, "h": 30, "rotation": 0, "label": "Bed"},
+            {"id": "sofa-1", "type": "sofa", "room": "living_room", "x": 54, "y": 14, "w": 26, "h": 12, "rotation": 90},
+        ],
+    }
+    res = client.put("/smart-home/profile", headers=alice_hdr, json={"layout": v2_layout})
+    assert res.status_code == 200
+    saved = res.json()["profile"]["layout"]
+    assert saved["version"] == 2
+    assert saved["rooms"][0]["windows"] == ["north"]
+    assert len(saved["furniture"]) == 2
+    assert saved["furniture"][1]["rotation"] == 90
+
+    bad_furn = client.put(
+        "/smart-home/profile",
+        headers=alice_hdr,
+        json={"layout": {**v2_layout, "furniture": [{"id": "x", "type": "spaceship", "x": 10, "y": 10, "w": 10, "h": 10}]}},
+    )
+    assert bad_furn.status_code == 422
+
+    bad_window = client.put(
+        "/smart-home/profile",
+        headers=alice_hdr,
+        json={"layout": {"rooms": [{"id": "a", "name": "A", "x": 0, "y": 0, "w": 50, "h": 50, "windows": ["ceiling"]}]}},
+    )
+    assert bad_window.status_code == 422
+
+
 def test_ingest_token_push_applies_pin_overrides_and_revokes_immediately():
     client, db = _make_app()
 

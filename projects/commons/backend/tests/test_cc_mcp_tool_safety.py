@@ -197,6 +197,30 @@ FIXTURES = {
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
     ),
+    'smart-home': Fixture(
+        args=lambda db: {
+            'smart_home_get_state': {},
+            'smart_home_describe_layout_schema': {},
+            'smart_home_set_layout': {
+                'layout': {
+                    'version': 2,
+                    'rooms': [{'id': 'living_room', 'name': 'Living Room', 'x': 0, 'y': 0, 'w': 60, 'h': 70, 'windows': ['north']}],
+                },
+            },
+            'smart_home_edit_layout': {
+                'operations': [
+                    {'op': 'upsert_furniture', 'furniture': {'id': 'sofa-1', 'type': 'sofa', 'x': 12, 'y': 14}},
+                    {'op': 'set_pin', 'entity_id': 'switch.office_light', 'x_pct': 24, 'y_pct': 30},
+                ],
+            },
+        },
+        no_resource={
+            'smart_home_get_state': 'Reads only the signed-in caller’s own smart_home_profiles row.',
+            'smart_home_describe_layout_schema': 'Returns static v2 layout schema and operation specs.',
+            'smart_home_set_layout': 'Writes only the signed-in caller’s own smart_home_profiles row.',
+            'smart_home_edit_layout': 'Edits only the signed-in caller’s own smart_home_profiles row.',
+        },
+    ),
     'sprout': Fixture(
         args=lambda db: {
             'sprout_overview': {},
