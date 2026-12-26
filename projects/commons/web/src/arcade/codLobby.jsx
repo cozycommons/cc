@@ -26,14 +26,21 @@ export function useOnReturn(session, load) {
 // Another tab, device or the game itself can save first, so a refused save is applied again to the newest copy.
 export function useSavedGame(request, path, session) {
   const [saved, setSaved] = useState(null);
+  const [failures, setFailures] = useState(0);
   const load = useCallback(async () => {
-    const doc = await request(path);
+    const doc = await request(path).catch((err) => { setFailures((n) => n + 1); throw err; });
     const next = { rev: doc.rev, files: doc.files || {} };
+    setFailures(0);
     setSaved(next);
     return next;
   }, [request, path]);
 
   useOnReturn(session, load);
+  useEffect(() => {
+    if (!session || !failures) return undefined;
+    const again = setTimeout(() => load().catch(() => {}), Math.min(60_000, 2500 * 2 ** failures));
+    return () => clearTimeout(again);
+  }, [session, failures, load]);
 
   const update = useCallback(async (edit) => {
     const put = async (doc) => {
@@ -49,7 +56,7 @@ export function useSavedGame(request, path, session) {
     }
   }, [request, path, saved, load]);
 
-  return [saved, update];
+  return [saved, update, failures > 0];
 }
 
 // The browser copy is what the launch uses. The account copy brings it to the player's other PCs.
@@ -200,9 +207,11 @@ export function PartyPanel({
         <p>Just you for now. Friends who open your link land in your match.</p>
       )}
       <div className="halo-lobby-actions">
-        <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
-          {room ? 'Copy invite link' : 'Invite friends'}
-        </button>
+        {onInvite && (
+          <button type="button" className="halo-btn halo-btn-gold" onClick={onInvite} disabled={busy}>
+            {room ? 'Copy invite link' : 'Invite friends'}
+          </button>
+        )}
         {room && (
           <button type="button" className="halo-btn halo-btn-danger" onClick={onLeave} disabled={busy}>
             {leaveLabel || (room.is_host ? 'Close room' : 'Leave room')}
@@ -214,11 +223,12 @@ export function PartyPanel({
   );
 }
 
-export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoinCode }) {
+export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabled = false, onJoinCode }) {
   function submit(event) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
     if (code) onJoinCode(code);
+    else event.currentTarget.elements.code?.focus();
   }
   return (
     <>
@@ -239,8 +249,8 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', onJoin
         </>
       )}
       <form className="halo-lobby-actions" onSubmit={submit}>
-        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" />
-        <button type="submit" className="halo-btn">Join by code</button>
+        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" disabled={disabled} />
+        <button type="submit" className="halo-btn" disabled={disabled}>Join by code</button>
       </form>
     </>
   );
