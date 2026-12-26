@@ -60,8 +60,8 @@ COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/template
 RUN rm /usr/share/nginx/html/nginx.conf \
     && sha="${GIT_SHA:-${SOURCE_COMMIT:-unknown}}" \
     && printf '{"status":"ok","git_sha":"%s"}\n' "$sha" > /usr/share/nginx/html/version.json \
-    && sed -i "s/name=\"cozy-build\" content=\"\"/name=\"cozy-build\" content=\"$sha\"/" /usr/share/nginx/html/index.html \
-    && grep -q "name=\"cozy-build\" content=\"$sha\"" /usr/share/nginx/html/index.html
+    && sed -i "s|name=\"cozy-build\" content=\"\"|name=\"cozy-build\" content=\"$sha\"|" /usr/share/nginx/html/index.html \
+    && grep -Fq "name=\"cozy-build\" content=\"$sha\"" /usr/share/nginx/html/index.html
 EXPOSE ${PORT}
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${PORT}/healthz\""]
