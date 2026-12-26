@@ -41,6 +41,7 @@ BODIES = {
     '/library/{library_id}/grants': {'grantee': 'someone'},
     '/grants': {'grantee_user_id': str(uuid4()), 'shared': False},
     '/grants/person': {'grantee': 'someone'},
+    '/grants/search': {'username': 'someone'},
     '/settings': {'cache_ttl_hours': 24},
 }
 

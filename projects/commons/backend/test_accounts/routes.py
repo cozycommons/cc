@@ -3,16 +3,17 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import hmac
+from ipaddress import ip_address, ip_network
 import os
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
 from commons_account.routes import current_user
@@ -20,6 +21,8 @@ from project_access import NO_STORE
 
 from .store import (
     AGENT_KEY_PREFIX,
+    CONNECT_SECRET_PREFIX,
+    MAX_ACCOUNTS_PER_CONNECT,
     TestAccountError,
     TestAccountStore,
     build_sign_in_url,
@@ -37,6 +40,10 @@ bearer = HTTPBearer(auto_error=False)
 
 EXCHANGE_LIMIT = 30
 EXCHANGE_WINDOW_S = 3600
+CONNECT_WINDOW_S = 3600
+CONNECT_STARTS = 20
+CONNECT_POLLS = 1500
+CONNECT_LOOKS = 60
 REDEEM_LIMIT = 30
 REDEEM_WINDOW_S = 3600
 INTERNAL_HOST_LIMIT = 60
@@ -60,16 +67,21 @@ def _rate_limit(key: str, *, limit: int, window_s: int) -> None:
             _RATE_BUCKETS.popitem(last=False)
 
 
+def _rate_address(raw: str) -> str:
+    # One IPv6 household holds a whole /64, so count it as one address.
+    try:
+        address = ip_address(raw)
+    except ValueError:
+        return raw
+    address = getattr(address, 'ipv4_mapped', None) or address
+    return str(ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
+
+
 def _client_ip(request: Request) -> str:
-    cf_ip = (request.headers.get('cf-connecting-ip') or '').strip()
-    if cf_ip and len(cf_ip) <= 64 and cf_ip.isascii():
-        return cf_ip
-    forwarded = (request.headers.get('x-forwarded-for') or '').strip()
-    if forwarded:
-        # Use the right-most untrusted client hop or first valid hop bounded in length.
-        hop = forwarded.split(',')[0].strip()
-        if hop and len(hop) <= 64 and hop.isascii():
-            return hop
+    # Traefik adds the last address itself. No Cloudflare stands before the API, so other values are the caller's word.
+    hop = (request.headers.get('x-forwarded-for') or '').split(',')[-1].strip()
+    if hop and len(hop) <= 64 and hop.isascii():
+        return _rate_address(hop)
     return request.client.host if request.client and request.client.host else 'unknown'
 
 
@@ -117,11 +129,34 @@ def _handle(fn):
 class CreateTestAccount(BaseModel):
     model_config = ConfigDict(extra='forbid')
     label: str = Field(min_length=1, max_length=80)
+    opens_everything: bool = True
 
 
-class FridgeAccess(BaseModel):
+class ChangeTestAccount(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    everything: StrictBool
+    opens_everything: bool
+
+
+class ComputerName(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=40)
+
+
+class ConnectStart(ComputerName):
+    accounts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=MAX_ACCOUNTS_PER_CONNECT)
+
+
+class ConnectAnswer(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    allow: bool
+    test_account_id: UUID | None = None
+
+
+class ConnectPoll(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    # Length checked in the route so secrets are never validated with constraints.
+    secret: str
 
 
 class SignInLinkRequest(BaseModel):
@@ -159,29 +194,49 @@ def list_test_accounts(request: Request, response: Response, user=Depends(requir
 @admin_router.post('/test-accounts', status_code=201)
 def create_test_account(payload: CreateTestAccount, request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
-    summary, agent_key = _handle(lambda: _store(request).create_account(str(user.id), payload.label))
-    return {'test_account': summary, 'agent_key': agent_key}
+    return {'test_account': _handle(
+        lambda: _store(request).create_account(str(user.id), payload.label, payload.opens_everything))}
 
 
-@admin_router.post('/test-accounts/{account_id}/rotate-key')
-def rotate_test_account_key(account_id: UUID, request: Request, response: Response, user=Depends(require_admin)):
-    response.headers.update(NO_STORE)
-    return _handle(lambda: _store(request).rotate_key(str(user.id), str(account_id)))
-
-
-@admin_router.put('/test-accounts/{account_id}/fridge-access')
-def set_test_account_fridge_access(
-    account_id: UUID, payload: FridgeAccess, request: Request, response: Response, user=Depends(require_admin),
-):
-    response.headers.update(NO_STORE)
-    return _handle(lambda: _store(request).set_fridge_access(str(user.id), str(account_id), payload.everything))
-
-
-@admin_router.delete('/test-accounts/{account_id}/key', status_code=204)
-def revoke_test_account_key(account_id: UUID, request: Request, response: Response, user=Depends(require_admin)):
-    response.headers.update(NO_STORE)
-    _handle(lambda: _store(request).revoke_keys(str(user.id), str(account_id)))
+@admin_router.patch('/test-accounts/{account_id}', status_code=204)
+def change_test_account(account_id: UUID, payload: ChangeTestAccount, request: Request, user=Depends(require_admin)):
+    _handle(lambda: _store(request).set_opens_everything(str(user.id), str(account_id), payload.opens_everything))
     return Response(status_code=204, headers=NO_STORE)
+
+
+@admin_router.post('/test-accounts/{account_id}/keys', status_code=201)
+def add_test_account_key(account_id: UUID, payload: ComputerName, request: Request, response: Response,
+                         user=Depends(require_admin)):
+    response.headers.update(NO_STORE)
+    return _handle(lambda: _store(request).add_key(str(user.id), str(account_id), payload.name))
+
+
+@admin_router.delete('/test-accounts/{account_id}/keys/{computer_id}', status_code=204)
+def disconnect_computer(account_id: UUID, computer_id: UUID, request: Request, user=Depends(require_admin)):
+    _handle(lambda: _store(request).disconnect(str(user.id), str(account_id), str(computer_id)))
+    return Response(status_code=204, headers=NO_STORE)
+
+
+@admin_router.get('/test-connects/{code}')
+def show_connect(code: str, request: Request, response: Response, user=Depends(require_admin)):
+    response.headers.update(NO_STORE)
+    _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
+    store = _store(request)
+    ask = _handle(lambda: store.find_connect(str(user.id), code))
+    held = store.named_accounts(str(user.id), ask['accounts']) if ask['accounts'] else []
+    return {'code': f"{ask['code'][:4]}-{ask['code'][4:]}", 'name': ask['name'],
+            'accounts': [{'label': account['label'] if account else name, 'is_new': account is None,
+                          'opens_everything': account['opens_everything'] if account else True}
+                         for name, account in zip(ask['accounts'], held)],
+            'allowed': bool(ask['allowed']), 'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
+
+
+@admin_router.post('/test-connects/{code}')
+def answer_connect(code: str, payload: ConnectAnswer, request: Request, response: Response, user=Depends(require_admin)):
+    response.headers.update(NO_STORE)
+    _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
+    account_id = str(payload.test_account_id) if payload.test_account_id else None
+    return {'labels': _handle(lambda: _store(request).answer_connect(str(user.id), code, payload.allow, account_id))}
 
 
 @admin_router.post('/test-accounts/{account_id}/sign-in-link')
@@ -205,7 +260,6 @@ def mint_sign_in_link(
             apps_domain=_apps_domain(),
         )
         next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None
-        store.share_fridge(account['id'])
         code, ttl = store.issue_signin_code(account['id'], target_host, str(user.id))
         return {
             'sign_in_url': build_sign_in_url(base_url, code, next_path),
@@ -231,6 +285,24 @@ def own_test_accounts_summary(request: Request, response: Response, user=Depends
     return {'test_accounts': _handle(lambda: _store(request).list_active_brief(str(user.id)))}
 
 
+@account_router.post('/test-accounts/connect', status_code=201)
+def start_connect(payload: ConnectStart, request: Request, response: Response):
+    response.headers.update(NO_STORE)
+    _rate_limit(f'connect-ip:{_client_ip(request)}', limit=CONNECT_STARTS, window_s=CONNECT_WINDOW_S)
+    ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts))
+    link = f"{_commons_origin()}/admin?section=testers&connect={ask['code']}"
+    return {**ask, 'approve_url': link}
+
+
+@account_router.post('/test-accounts/connect/poll')
+def poll_connect(payload: ConnectPoll, request: Request, response: Response):
+    response.headers.update(NO_STORE)
+    if not payload.secret.startswith(CONNECT_SECRET_PREFIX) or len(payload.secret) > 128 or not payload.secret.isascii():
+        raise HTTPException(401, 'Invalid connect secret.', headers=NO_STORE)
+    _rate_limit(f'connect-poll:{_client_ip(request)}', limit=CONNECT_POLLS, window_s=CONNECT_WINDOW_S)
+    return _handle(lambda: _store(request).claim_connect(payload.secret))
+
+
 @account_router.post('/test-accounts/exchange')
 def exchange_agent_key(
     payload: ExchangeRequest,
@@ -250,7 +322,6 @@ def exchange_agent_key(
         if not account:
             raise TestAccountError(401, 'Invalid or revoked test account key.')
         _rate_limit(f"exchange-acc:{account['test_account_id']}", limit=EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S)
-        store.share_fridge(account['test_account_id'])
         if payload.mode == 'link':
             target_host, base_url = resolve_target(
                 payload.target,

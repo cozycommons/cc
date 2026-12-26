@@ -8,6 +8,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
 import Analytics from './Analytics.jsx';
+import ConnectAgent from './ConnectAgent.jsx';
 import Projects from './Projects.jsx';
 import TestAccounts from './TestAccounts.jsx';
 import Users from './Users.jsx';
@@ -24,6 +25,7 @@ export default function Admin() {
   const requested = params.get('section');
   const section = requested === 'apps' ? 'projects' : requested === 'people' ? 'users'
     : Object.hasOwn(sections, requested) ? requested : params.has('project') ? 'projects' : 'analytics';
+  const connect = section === 'testers' ? params.get('connect') : null;
   const [access, setAccess] = useState('loading');
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -60,10 +62,14 @@ export default function Admin() {
   useEffect(() => {
     let timer;
     let subscription;
+    let person;
     try {
-      subscription = getClient().auth.onAuthStateChange((event) => {
+      subscription = getClient().auth.onAuthStateChange((event, session) => {
+        const samePerson = Boolean(session) && session.user?.id === person;
+        person = session?.user?.id;
         if (event === 'INITIAL_SESSION') return;
-        if (event !== 'TOKEN_REFRESHED') setAccess('loading');
+        // Supabase repeats SIGNED_IN whenever this tab comes back into view.
+        if (!samePerson) setAccess('loading');
         clearTimeout(timer);
         timer = setTimeout(recheck, 0);
       }).data.subscription;
@@ -102,8 +108,8 @@ export default function Admin() {
   return <div className="commons-theme commons-quiet admin-workspace" data-theme="light">
     <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
-      <h1 className="sr-only">Admin</h1>
-      {access === 'allowed' ? <>
+      {!connect && <h1 className="sr-only">Admin</h1>}
+      {access === 'allowed' && connect ? <ConnectAgent code={connect} onAccessLost={accessLost} /> : access === 'allowed' ? <>
         <nav ref={nav} className="admin-nav" aria-label="Admin sections">
           {Object.entries(sections).map(([key, label]) => <Link key={key} to={sectionLink(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
           <a href="https://apps.cozycommons.dev">Your apps<ExternalLink size={14} aria-hidden="true" /></a>
@@ -119,7 +125,8 @@ export default function Admin() {
           else search.delete('project');
           setParams(search);
         }} />}
-      </> : <section className="admin-panel">
+      </> : <section className={connect ? 'admin-connect' : 'admin-panel'}>
+        {connect && <><h1>Connect an agent</h1><p>Sign in, then tap Allow.</p></>}
         {access === 'loading' && <Loading label="Loading admin" />}
         {access === 'signed-out' && <Button onClick={signIn}>Sign in with Google</Button>}
         {access === 'denied' && <><p>Access denied</p><Button variant="outline" onClick={signOut}>Sign out</Button></>}

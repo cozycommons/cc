@@ -15,6 +15,7 @@ from espn.public_compression import PublicPredictionsCompression
 from fridge import cache, routes
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
+from fridge.store import Store
 from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
 
 SECRET = b'test-ticket-secret'
@@ -1474,6 +1475,114 @@ def test_an_owner_shares_and_unshares_several_libraries_with_one_person(tmp_path
                        json={'grantee_user_id': bob, 'shared': False}).status_code == 403
 
 
+class PeopleTables:
+    def __init__(self, tables):
+        self.tables, self.rows = tables, []
+
+    def table(self, name):
+        found = PeopleTables(self.tables)
+        found.rows = list(self.tables[name])
+        return found
+
+    def select(self, _columns):
+        return self
+
+    def like(self, column, pattern):
+        part = pattern[1:-1].replace('\\_', '_')
+        self.rows = [row for row in self.rows if part in row[column]]
+        return self
+
+    def neq(self, column, value):
+        self.rows = [row for row in self.rows if row[column] != value]
+        return self
+
+    def in_(self, column, values):
+        self.rows = [row for row in self.rows if row[column] in values]
+        return self
+
+    def order(self, column):
+        self.rows.sort(key=lambda row: row[column])
+        return self
+
+    def limit(self, count):
+        self.rows = self.rows[:count]
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+def people_store(*people):
+    return Store(PeopleTables({
+        'commons_profiles': [{'user_id': uid, 'username': username, 'display_name': name} for uid, username, name, _ in people],
+        'commons_accounts': [{'user_id': uid, 'email': email} for uid, _, _, email in people if email is not None],
+    }))
+
+
+def test_username_search_never_gives_away_an_email():
+    found = people_store(
+        ('me', 'robin-me', 'Me', 'me@example.test'),
+        ('named', 'robin-lee', 'Robin Lee', 'robin.lee@example.test'),
+        ('chosen', 'a-robin', 'Alex', 'sunny@example.test'),
+        ('name-from-email', 'the-robin', 'moon42', 'moon42@example.test'),
+        ('email-as-name', 'robin-x', 'secret@example.test', 'secret@example.test'),
+        ('from-email', 'robin77', 'robin77', 'robin77@example.test'),
+        ('from-email-again', 'robin77-2', 'robin77', 'robin77@example.org'),
+        ('renamed-later', 'robin88', 'Sam', 'robin88@example.test'),
+        ('test-account', 'robin-tester', 'Tester', None),
+    ).search_members(' @Robin', 'me')
+    assert found == [
+        {'user_id': 'named', 'username': 'robin-lee', 'name': 'Robin Lee'},
+        {'user_id': 'email-as-name', 'username': 'robin-x', 'name': None},
+        {'user_id': 'chosen', 'username': 'a-robin', 'name': 'Alex'},
+        {'user_id': 'name-from-email', 'username': 'the-robin', 'name': None},
+    ]
+    assert 'example' not in str(found)
+
+
+@needs_database
+def test_username_search_against_the_real_tables(fridge):
+    client, (alice, bob), sql = fridge
+    sql(f"UPDATE auth.users SET email = 'hidden-box@example.test' WHERE id = '{bob}';")
+    sql(f"""INSERT INTO public.commons_profiles(user_id, display_name, username)
+            VALUES ('{bob}', 'Zed Quill', 'zed_quill-x')
+            ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name, username = excluded.username;""")
+    fridge_store = Store(client)
+    expected = [{'user_id': bob, 'username': 'zed_quill-x', 'name': 'Zed Quill'}]
+    assert fridge_store.search_members('ed_qu', alice) == expected
+    assert fridge_store.search_members('@ZED', alice) == expected
+    assert fridge_store.search_members('ed-qu', alice) == []
+    assert fridge_store.search_members('zed_', bob) == []
+    assert fridge_store.search_members('z_d', alice) == []
+    sql(f"UPDATE auth.users SET email = 'zed_quill-x@example.test' WHERE id = '{bob}';")
+    sql(f"UPDATE public.commons_profiles SET username = 'zed-quill-x' WHERE user_id = '{bob}';")
+    assert fridge_store.search_members('zed', alice) == []
+
+
+def test_username_search_is_short_and_treats_symbols_as_text():
+    crowd = people_store(*((str(n), f'pal-{n:02}', f'Pal {n:02}', f'{n}@example.test') for n in range(20)))
+    assert len(crowd.search_members('pal', 'me')) == 6
+    for query in ('p', '%%', 'pal%', 'pal@example.test', 'pa l', ''):
+        assert crowd.search_members(query, 'me') == []
+
+
+def test_username_search_is_for_signed_in_people_and_slows_down_a_scraper(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    me = str(uuid4())
+    application = app(None, config(tmp_path), me)
+    application.dependency_overrides[routes.store] = lambda: people_store(('u1', 'robin-lee', 'Robin Lee', 'r@example.test'))
+    browser = TestClient(application)
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}).json() == {
+        'people': [{'user_id': 'u1', 'username': 'robin-lee', 'name': 'Robin Lee'}]}
+    assert browser.post('/fridge/grants/search', json={'username': 'r'}).status_code == 422
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}, headers={
+        'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+        'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}).status_code == 403
+    statuses = [browser.post('/fridge/grants/search', json={'username': 'rob'}).status_code
+                for _ in range(routes.MEMBER_SEARCH_PER_USER)]
+    assert (statuses[0], statuses[-1]) == (200, 429)
+
+
 def test_publishing_like_another_library_reaches_only_the_people_who_can_open_that_one(tmp_path):
     alice, bob, carol = (str(uuid4()) for _ in range(3))
     old, new, trips, foreign = (str(uuid4()) for _ in range(4))
@@ -1584,46 +1693,3 @@ def test_sharing_several_libraries_renews_expired_grants_and_keeps_live_ones(fri
 
     assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).json() == {'grants': []}
     assert bob_browser.get('/fridge/library').json() == {'items': []}
-
-
-@needs_database
-def test_a_test_account_reads_every_library_until_its_owner_takes_one_away(fridge, tmp_path):
-    client, (alice, tester), sql = fridge
-    settings = config(tmp_path, max_bytes=1000)
-    lib = library_for(client, alice, settings)
-    sql(f"UPDATE auth.users SET email = '{alice}@example.test', email_confirmed_at = now() WHERE id = '{alice}';")
-    sql(f"INSERT INTO public.commons_user_roles(user_id, role) VALUES ('{alice}', 'admin') ON CONFLICT (user_id) DO UPDATE SET role = 'admin';")
-    account = sql(f"INSERT INTO public.commons_test_accounts(owner_user_id, test_user_id, label, fridge_access) VALUES ('{alice}', '{tester}', 'QA', 'all') RETURNING id;")
-    browser = http(client, settings, tester)
-
-    def sync():
-        return client.rpc('commons_share_fridge_with_test_account', {'p_test_account_id': account}).execute().data
-
-    def access():
-        return sql(f"SELECT fridge_access FROM public.commons_test_accounts WHERE id = '{account}';")
-
-    def seen():
-        return [item['library_id'] for item in browser.get('/fridge/library').json()['items']]
-
-    def everything():
-        sql(f"UPDATE public.commons_test_accounts SET fridge_access = 'all' WHERE id = '{account}';")
-
-    assert (access(), seen()) == ('all', [])
-    assert (sync(), sync(), seen()) == (1, 0, [lib.library_id])
-
-    body = {'grantee_user_id': tester, 'shared': False}
-    assert lib.browser.put('/fridge/grants', json={**body, 'library_ids': [lib.library_id]}).json() == {'grants': []}
-    assert (access(), sync(), seen()) == ('chosen', 0, [])
-
-    everything()
-    assert (sync(), seen()) == (1, [lib.library_id])
-    held = lib.browser.get('/fridge/grants').json()['grants'][0]['grant_id']
-    assert lib.browser.delete(f'/fridge/library/{lib.library_id}/grants/{held}').status_code == 204
-    assert (access(), sync(), seen()) == ('chosen', 0, [])
-
-    everything()
-    sql(f"UPDATE public.commons_user_roles SET role = 'member' WHERE user_id = '{alice}';")
-    assert sync() == 0
-    sql(f"UPDATE public.commons_user_roles SET role = 'admin' WHERE user_id = '{alice}';")
-    sql(f"UPDATE public.commons_test_accounts SET revoked_at = now() WHERE id = '{account}';")
-    assert (sync(), seen()) == (0, [])
