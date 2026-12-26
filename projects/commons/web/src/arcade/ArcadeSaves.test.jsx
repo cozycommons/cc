@@ -3,7 +3,7 @@ import {MemoryRouter} from 'react-router-dom';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-const session = {user: {id: 'u-1'}, access_token: 'jwt'};
+let session = {user: {id: 'u-1'}, access_token: 'jwt'};
 const supabase = {auth: {getSession: async () => ({data: {session}})}};
 vi.mock('../contexts/SupabaseContext', () => ({useSupabase: () => ({supabase})}));
 vi.mock('./useArcadeSession.js', () => ({useArcadeSession: () => session}));
@@ -81,6 +81,7 @@ function open() {
 
 describe('Your saves', () => {
   beforeEach(() => {
+    session = {user: {id: 'u-1'}, access_token: 'jwt'};
     localStorage.clear();
     refuse = '';
     sent = [];
@@ -390,5 +391,18 @@ describe('Your saves', () => {
     refuse = '';
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     expect(await screen.findByRole('heading', {name: 'Radical Red'})).toBeTruthy();
+  });
+
+  it('starts over and clears a one-time device password when the account changes', async () => {
+    const view = open();
+    fireEvent.change(await screen.findByLabelText('Device name'), {target: {value: 'iPhone'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Connect a phone or tablet'}));
+    fireEvent.click(screen.getByRole('button', {name: 'Add device'}));
+    expect(await screen.findByText('cozysave_secret')).toBeTruthy();
+    session = {user: {id: 'u-2'}, access_token: 'jwt'};
+    vault = {fridge: true, devices: [], games: []};
+    view.rerender(<MemoryRouter initialEntries={['/arcade/saves']}><ArcadeSaves /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByText('cozysave_secret')).toBeNull());
+    expect(screen.queryByText('Radical Red')).toBeNull();
   });
 });

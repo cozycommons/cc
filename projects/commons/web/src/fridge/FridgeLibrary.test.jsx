@@ -709,3 +709,15 @@ it('restores a deep link in idle state without auto-thawing or autoplaying', asy
   expect(screen.queryByTestId('fridge-video')).toBeNull();
   expect(warmSpy).not.toHaveBeenCalled();
 });
+
+it('shows nothing from the last account when another tab switches account', async () => {
+  const page = () => <MemoryRouter initialEntries={['/fridge']}><FridgeLibrary /></MemoryRouter>;
+  const view = render(page());
+  await waitFor(() => expect(screen.queryAllByText(HOSTILE).length).toBeGreaterThan(0));
+  mocked.request.mockImplementation(() => new Promise(() => {}));
+  mocked.identity = { status: 'signed-in', user: { id: 'u2' }, profile: { user_id: 'u2', display_name: 'Bo' } };
+  view.rerender(page());
+  expect(screen.queryAllByText(HOSTILE)).toHaveLength(0);
+  expect(screen.getByText('Loading your library…')).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/library');
+});

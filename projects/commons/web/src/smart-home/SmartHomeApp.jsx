@@ -155,7 +155,7 @@ export default function SmartHomeApp() {
     return (
       <Page>
         <h1>Connect your home</h1>
-        <Connect supabase={supabase} hasToken={state.profile.has_ingest_token} />
+        <Connect key={user?.id} supabase={supabase} hasToken={state.profile.has_ingest_token} />
         <div className="sh-actions"><Link to="?sample">View a sample apartment</Link></div>
       </Page>
     );

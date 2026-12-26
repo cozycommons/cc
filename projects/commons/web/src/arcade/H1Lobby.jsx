@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { registerPageAgent } from '@/components/ui/agent';
-import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -164,12 +163,10 @@ export function buildCozyLauncherUri({ game = 'h1', room, ticket, apiBase }) {
   return `cozy-arcade://launch?${params.toString()}`;
 }
 
-export default function H1Lobby({ onLaunchUri } = {}) {
+function H1Lobby({ session, onLaunchUri }) {
   const { code } = useParams();
   const navigate = useNavigate();
-  const { supabase } = useSupabase();
 
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const [meta, setMeta] = useState(null);
   const [presets, setPresets] = useState(DEFAULT_PRESETS);
@@ -1005,3 +1002,5 @@ export default function H1Lobby({ onLaunchUri } = {}) {
     </main>
   );
 }
+
+export default perArcadeAccount(H1Lobby);
