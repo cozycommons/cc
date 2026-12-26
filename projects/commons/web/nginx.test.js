@@ -147,3 +147,13 @@ it('lets only the Arcade document start a same-origin coach worker and frame web
   );
   expect(policies.credentials).toContain("worker-src 'none'");
 });
+
+it('copies every backend file the web build reads into both images that build it', () => {
+  const list = /const sharedFiles = \[(.*?)\]/.exec(readFileSync(resolve(process.cwd(), 'vite.config.js'), 'utf8'))[1];
+  const files = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  expect(files.length).toBeGreaterThan(5);
+  for (const image of ['Dockerfile', '../backend/crowdset/Dockerfile']) {
+    const copied = readFileSync(resolve(process.cwd(), image), 'utf8');
+    expect(files.filter((name) => !copied.includes(`/repo/projects/commons/backend/${name}`))).toEqual([]);
+  }
+});

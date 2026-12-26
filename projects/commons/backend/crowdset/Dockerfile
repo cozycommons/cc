@@ -7,6 +7,7 @@ COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
+COPY projects/commons/backend/arcade/bo1_web/parts.mjs /repo/projects/commons/backend/arcade/bo1_web/parts.mjs
 COPY projects/commons/backend/arcade/bo1_web/controls.mjs /repo/projects/commons/backend/arcade/bo1_web/controls.mjs
 COPY projects/commons/backend/arcade/bo1_web/zombies-options.mjs /repo/projects/commons/backend/arcade/bo1_web/zombies-options.mjs
 COPY projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2 /repo/projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2
