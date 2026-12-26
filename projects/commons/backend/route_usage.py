@@ -30,6 +30,8 @@ UNMATCHED_ROUTE = "(unmatched)"
 ANY_METHOD = "*"
 MCP_METHOD = "call"
 SKIPPED_ROUTES = frozenset({"/health", "/ready"})
+# Intentional long-poll routes that hold connections open waiting for work; still record 5xx server_error.
+LONG_POLL_ROUTES = frozenset({"/fridge/node/tasks/claim"})
 HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 MAX_USAGE_KEYS = 5_000
 MAX_USER_KEYS = 20_000
@@ -263,14 +265,16 @@ class RouteUsageMiddleware:
         state["request_id"] = request_id
         started = perf_counter()
         status = 500
+        is_event_stream = False
         error_type: str | None = None
 
         async def send_with_status(message: Message) -> None:
-            nonlocal status
+            nonlocal status, is_event_stream
             if message["type"] == "http.response.start":
                 status = message["status"]
                 elapsed_ms = round((perf_counter() - started) * 1000, 1)
                 headers = MutableHeaders(raw=message.setdefault("headers", []))
+                is_event_stream = headers.get("content-type", "").lower().startswith("text/event-stream")
                 if "x-request-id" not in headers:
                     headers["x-request-id"] = request_id
                 headers.append("server-timing", f"app;dur={elapsed_ms}")
@@ -283,7 +287,7 @@ class RouteUsageMiddleware:
             raise
         finally:
             duration_ms = round((perf_counter() - started) * 1000, 1)
-            self._record(scope, app_root_path, status, duration_ms, request_id, error_type)
+            self._record(scope, app_root_path, status, duration_ms, request_id, error_type, is_event_stream)
 
     def _record(
         self,
@@ -293,6 +297,7 @@ class RouteUsageMiddleware:
         duration_ms: float = 0.0,
         request_id: str | None = None,
         error_type: str | None = None,
+        is_event_stream: bool = False,
     ) -> None:
         try:
             route = self.templates.template(scope, app_root_path)
@@ -305,7 +310,12 @@ class RouteUsageMiddleware:
             project = http_project(route)
             user_id = scope.get("state", {}).get("route_usage_user_id")
             self.usage.record("http", route, method, status, user_id, project)
-            if status >= 500 or duration_ms >= SLOW_REQUEST_MS:
+            is_slow = (
+                duration_ms >= SLOW_REQUEST_MS
+                and not is_event_stream
+                and route not in LONG_POLL_ROUTES
+            )
+            if status >= 500 or is_slow:
                 event = "server_error" if status >= 500 else "slow_request"
                 payload: dict[str, Any] = {
                     "event": event,
