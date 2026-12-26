@@ -1,20 +1,24 @@
 // Agentic end-to-end SLO & resilience harness for Cozy Arcade Kids (/arcade/kids).
 //   npm run build && node e2e/arcade-kids-slo.mjs
 //   node e2e/arcade-kids-slo.mjs --out /tmp/kids-slo.json
+//   node e2e/arcade-kids-slo.mjs --dist /tmp/another-build
 //
 // Proves in real headless Chrome (using the built Vite bundle + real cozy-kids-boost.js
 // and cozy-perf-auto.mjs):
 //   1. Cold shelf + game load finishes under the 10s p99 SLO and reports entry_source + request_id.
-//   2. Cross-game shared blobs (three.js + overlapping audio) hit persistent CacheStorage on game #2.
-//   3. Transient 503 on POST /arcade/sessions auto-recovers without stranding the player.
-//   4. Mid-load browser reload emits reloaded/aborted load telemetry with reloads >= 1.
+//   2. The cold game downloads its call and active-language clips, and holds every other language back until
+//      after its first paint.
+//   3. Game #2 plays the same clips from CacheStorage, with no audio request reaching the server.
+//   4. Transient 503 on POST /arcade/sessions auto-recovers without stranding the player.
+//   5. Mid-load browser reload emits reloaded/aborted load telemetry.
+//   6. No request got a 404, so a mock that has drifted from the real page fails the run.
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
-import {extname, join, normalize} from 'node:path';
+import {extname, join, normalize, resolve, sep} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
@@ -24,13 +28,14 @@ import {USER, session} from './arcade-pages-api.mjs';
 const {values: flags} = parseArgs({
   options: {
     chrome: {type: 'string'},
+    dist: {type: 'string'},
     out: {type: 'string'},
     sloMs: {type: 'string'},
   },
 });
 
 const SLO_P99_MS = Number(flags.sloMs || 10_000);
-const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
+const DIST = join(resolve(flags.dist || fileURLToPath(new URL('../dist/', import.meta.url))), sep);
 const BACKEND_GAME_WEB = fileURLToPath(new URL('../../backend/arcade/game_web/', import.meta.url));
 const BUILT_FOR = ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
 const TYPES = {
@@ -59,16 +64,21 @@ const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 const THREE_JS = Buffer.from('export const THREE_READY = true;\n' + '// '.repeat(4000));
 const THREE_SHA = sha256(THREE_JS);
+// The flat names real Kids games use: `call-` clips play in every language, the rest are `<language>-<word>`.
+const CALL_CLIPS = ['call-cow.mp3', 'call-duck.mp3'];
+const WORD_CLIPS = ['bear', 'hello', 'splash'];
+const clipsFor = (prefix) => WORD_CLIPS.map((word) => `${prefix}-${word}.mp3`);
+// A first-time player has no saved language, and cozy-kids-boost.js then plays Mandarin.
+const ACTIVE_CLIPS = [...CALL_CLIPS, ...clipsFor('zh')];
+const HELD_BACK_CLIPS = [...clipsFor('say'), ...clipsFor('yue')];
+const ALL_CLIPS = [...HELD_BACK_CLIPS, ...ACTIVE_CLIPS];
 const AUDIO_BLOBS = new Map();
 const AUDIO_MAP = {};
-for (const lang of ['en', 'es', 'zh']) {
-  for (const name of ['call-hello.mp3', 'splash.mp3', 'bubble.mp3']) {
-    const rel = `${lang}/${name}`;
-    const body = Buffer.from(`ID3-FAKE-MP3-${rel}-${'0'.repeat(2048)}`);
-    const digest = sha256(body);
-    AUDIO_BLOBS.set(digest, body);
-    AUDIO_MAP[rel] = digest;
-  }
+for (const file of ALL_CLIPS) {
+  const body = Buffer.from(`ID3-FAKE-MP3-${file}-${'0'.repeat(2048)}`);
+  const digest = sha256(body);
+  AUDIO_BLOBS.set(digest, {file, body});
+  AUDIO_MAP[file] = `/arcade/v/${DIGEST}/b/${digest}.mp3`;
 }
 
 const GAMES = [
@@ -103,20 +113,23 @@ function gameHtml(gameId, apiOrigin) {
   <canvas id="stage" width="320" height="240"></canvas>
   <script type="module">
     import {THREE_READY} from './vendor/three.js';
-    const langs = ['en', 'es', 'zh'];
-    const names = ['call-hello.mp3', 'splash.mp3', 'bubble.mp3'];
-    // Mirror real Kids sound.js eager preload across all 3 languages.
-    const fetches = [];
-    for (const lang of langs) {
-      for (const name of names) {
-        fetches.push(fetch('./audio/' + lang + '/' + name).then((r) => r.arrayBuffer()).catch(() => null));
-      }
-    }
-    // Wait only for active language call audio, then paint and announce ready.
-    await Promise.all(fetches.slice(0, 3));
+    // Like a real game's sound.js: ask for every clip at once. The held-back ones come first, so only the
+    // boost script can put the active language ahead of them.
+    const active = new Set(${JSON.stringify(ACTIVE_CLIPS)});
+    const clips = ${JSON.stringify(ALL_CLIPS)}.map((file) => ({
+      file,
+      played: fetch('./audio/' + file).then((r) => {
+        if (!r.ok) throw new Error(file + ': ' + r.status);
+        return r.arrayBuffer();
+      }),
+    }));
+    window.__sloClips = Promise.all(clips.map((clip) => clip.played)).then((all) => all.length);
+    window.__sloClips.catch(() => {});
+    await Promise.all(clips.filter((clip) => active.has(clip.file)).map((clip) => clip.played));
     const ctx = document.getElementById('stage').getContext('2d');
     ctx.fillStyle = THREE_READY ? '#55b36b' : '#c00';
     ctx.fillRect(0, 0, 320, 240);
+    window.__sloPaintedAt = Date.now();
     window.parent.postMessage({type: 'cozy-game-ready', game: ${JSON.stringify(gameId)}}, '*');
   </script>
   <script type="module" src="${apiOrigin}/arcade/w/ticket-${gameId}/cozy-perf-auto.mjs?game=${encodeURIComponent(gameId)}"></script>
@@ -199,10 +212,11 @@ function percentile(values, p) {
 
 async function run() {
   if (!existsSync(join(DIST, 'index.html'))) {
-    throw new Error('dist/index.html is missing. Run npm run build first.');
+    throw new Error(`${join(DIST, 'index.html')} is missing. Run npm run build first.`);
   }
   const telemetry = [];
-  const blobFetches = new Map();
+  const audioFetches = [];
+  const notFound = [];
   let failNextSessionFor = null;
   let stallGameHtml = null;
   let reqCounter = 0;
@@ -223,6 +237,7 @@ async function run() {
       'Server-Timing': 'app;dur=4.2',
     };
     const send = (status, type, body, extra = {}) => {
+      if (status === 404) notFound.push(`${req.method} api ${url.pathname}`);
       const accept = String(req.headers['accept-encoding'] || '');
       const raw = Buffer.isBuffer(body) ? body : Buffer.from(body || '');
       if (raw.length >= 1000 && accept.includes('gzip') && /json|javascript|html/.test(type)) {
@@ -282,14 +297,13 @@ async function run() {
       return send(200, 'text/javascript; charset=utf-8', boostScript, {'Cache-Control': 'public, max-age=31536000, immutable'});
     }
     if (url.pathname === `/arcade/v/${DIGEST}/b/${THREE_SHA}.js`) {
-      blobFetches.set('three.js', (blobFetches.get('three.js') || 0) + 1);
       return send(200, 'text/javascript; charset=utf-8', THREE_JS, {'Cache-Control': 'public, max-age=31536000, immutable'});
     }
     const audioMatch = url.pathname.match(new RegExp(`^/arcade/v/${DIGEST}/b/([0-9a-f]{64})\\.mp3$`));
     if (audioMatch && AUDIO_BLOBS.has(audioMatch[1])) {
-      const sha = audioMatch[1];
-      blobFetches.set(sha, (blobFetches.get(sha) || 0) + 1);
-      return send(200, 'audio/mpeg', AUDIO_BLOBS.get(sha), {'Cache-Control': 'public, max-age=31536000, immutable'});
+      const {file, body} = AUDIO_BLOBS.get(audioMatch[1]);
+      audioFetches.push({file, at: Date.now()});
+      return send(200, 'audio/mpeg', body, {'Cache-Control': 'public, max-age=31536000, immutable'});
     }
     const mjsMatch = url.pathname.match(/^\/arcade\/w\/ticket-[\w-]+\/([\w.-]+\.mjs)$/);
     if (mjsMatch && PAGE_MJS.has(mjsMatch[1])) {
@@ -326,7 +340,10 @@ async function run() {
       }
     }
     const entry = fileCache.get(pathname);
-    if (!entry) return res.writeHead(404).end();
+    if (!entry) {
+      notFound.push(`${req.method} app ${pathname}`);
+      return res.writeHead(404).end();
+    }
     return res.writeHead(200, {'Content-Type': entry.type}).end(entry.body);
   });
   appOrigin = appServer.origin;
@@ -334,6 +351,7 @@ async function run() {
   const chrome = await openChrome();
   const consoleErrors = [];
   const pageExceptions = [];
+  const contexts = new Map();
   const checks = [];
   const durations = [];
   const assertCheck = (name, ok, detail) => {
@@ -343,6 +361,9 @@ async function run() {
 
   try {
     const cdp = await chrome.tab(({method, params}) => {
+      if (method === 'Runtime.executionContextCreated') contexts.set(params.context.id, params.context);
+      if (method === 'Runtime.executionContextDestroyed') contexts.delete(params.executionContextId);
+      if (method === 'Runtime.executionContextsCleared') contexts.clear();
       if (method === 'Runtime.exceptionThrown') {
         pageExceptions.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       }
@@ -361,8 +382,8 @@ async function run() {
     }`;
     await cdp('Page.addScriptToEvaluateOnNewDocument', {source: seed});
 
-    const evalJs = async (expression) => {
-      const {result, exceptionDetails} = await cdp('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true});
+    const evalJs = async (expression, contextId) => {
+      const {result, exceptionDetails} = await cdp('Runtime.evaluate', {expression, contextId, awaitPromise: true, returnByValue: true});
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
       return result?.value;
     };
@@ -373,8 +394,19 @@ async function run() {
         if (value) return value;
         await sleep(50);
       }
-      throw new Error(`Timed out waiting for ${label}\nstate=${JSON.stringify({telemetry, consoleErrors, pageExceptions}, null, 2)}`);
+      throw new Error(`Timed out waiting for ${label}\nstate=${JSON.stringify({telemetry, consoleErrors, pageExceptions, notFound}, null, 2)}`);
     };
+    // Reads the boost script's own counters inside the game's frame, once every clip the game asked for has arrived.
+    const gameSound = (gameId) => waitFor(async () => {
+      for (const {id, origin} of [...contexts.values()].reverse()) {
+        if (origin !== apiServer.origin) continue;
+        const found = await evalJs(`document.title === ${JSON.stringify(gameId)} && window.__sloPaintedAt
+          ? window.__sloClips.then((clips) => ({clips, paintedAt: window.__sloPaintedAt, ...window.__cozyBoostStats}))
+          : null`, id).catch(() => null);
+        if (found) return found;
+      }
+      return null;
+    }, `${gameId} clips`);
 
     // Scenario 1: Cold shelf + Bath Time load
     const shelfStart = Date.now();
@@ -409,10 +441,21 @@ async function run() {
       group: bathPainted.group,
       request_id: bathPainted.request_id,
     });
-    const blobsAfterCold = Object.fromEntries(blobFetches.entries());
+    const coldSound = await gameSound('bath-time');
+    const coldAudioFetches = audioFetches.length;
+    const beforePaint = audioFetches.filter(({at}) => at <= coldSound.paintedAt).map(({file}) => file).sort();
+    const afterPaint = audioFetches.filter(({at}) => at > coldSound.paintedAt).map(({file}) => file).sort();
+    assertCheck(
+      'cold-active-language-first',
+      JSON.stringify(beforePaint) === JSON.stringify([...ACTIVE_CLIPS].sort())
+        && JSON.stringify(afterPaint) === JSON.stringify([...HELD_BACK_CLIPS].sort())
+        && coldSound.clips === ALL_CLIPS.length && coldSound.networkFetches === coldAudioFetches
+        && coldSound.deferred === HELD_BACK_CLIPS.length && coldSound.cacheHits === 0,
+      {coldAudioFetches, beforePaint, afterPaint, coldSound},
+    );
 
     const exitToShelf = () => evalJs(`document.querySelector('.kids-exit-btn').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))`);
-    // Scenario 2: Exit & open Snack Time (cross-game shared CacheStorage + HTTP cache reuse)
+    // Scenario 2: Exit & open Snack Time, which shares every clip with Bath Time
     await exitToShelf();
     await waitFor(
       () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Snack Time"]'))`),
@@ -426,14 +469,14 @@ async function run() {
     );
     const warmMs = Date.now() - warmStart;
     durations.push(warmMs);
-    const blobsAfterWarm = Object.fromEntries(blobFetches.entries());
-    const extraAudioNetworkFetches = Object.entries(blobsAfterWarm)
-      .filter(([k]) => k !== 'three.js')
-      .reduce((sum, [k, count]) => sum + Math.max(0, count - (blobsAfterCold[k] || 0)), 0);
+    const warmSound = await gameSound('snack-time');
+    const extraAudioNetworkFetches = audioFetches.length - coldAudioFetches;
+    // The HTTP cache alone could keep the server quiet, so the script's own counters must say CacheStorage did it.
     assertCheck(
       'warm-cross-game-cache',
-      warmMs < SLO_P99_MS && (snackPainted.cached_count || 0) > 0 && extraAudioNetworkFetches === 0,
-      {warmMs, cache: snackPainted.cache, cached_count: snackPainted.cached_count, extraAudioNetworkFetches},
+      warmMs < SLO_P99_MS && (snackPainted.cached_count || 0) > 0 && extraAudioNetworkFetches === 0
+        && warmSound.clips === ALL_CLIPS.length && warmSound.cacheHits === ALL_CLIPS.length && warmSound.networkFetches === 0,
+      {warmMs, cache: snackPainted.cache, cached_count: snackPainted.cached_count, extraAudioNetworkFetches, warmSound},
     );
 
     // Scenario 3: Transient 503 auto-recovery on Bubble Pop
@@ -481,6 +524,7 @@ async function run() {
     );
 
     const p99Ms = percentile(durations, 0.99);
+    assertCheck('zero-404s', notFound.length === 0, {notFound});
     assertCheck('zero-browser-errors', consoleErrors.length === 0 && pageExceptions.length === 0, {
       consoleErrors,
       pageExceptions,
