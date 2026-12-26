@@ -1,11 +1,10 @@
 -- A test account reads every library its owner has published, unless the owner chooses them one by one (0125).
--- Accounts created before this keep exactly the libraries their owner picked.
+-- Accounts created before this, or by an older API during the deploy, keep exactly the libraries their owner picked.
 SET LOCAL lock_timeout='5s';
 SET LOCAL statement_timeout='30s';
 
 ALTER TABLE public.commons_test_accounts
  ADD COLUMN fridge_access text NOT NULL DEFAULT 'chosen' CHECK (fridge_access IN ('all', 'chosen'));
-ALTER TABLE public.commons_test_accounts ALTER COLUMN fridge_access SET DEFAULT 'all';
 
 -- The row lock orders this against an owner taking access away: that sets 'chosen' first, then revokes,
 -- so a sync either commits before the revoke or sees 'chosen' and adds nothing.

@@ -376,6 +376,8 @@ def test_a_fridge_failure_never_blocks_signing_in(monkeypatch):
     monkeypatch.setattr(db, 'rpc', down)
     assert client.post('/account/test-accounts/exchange', headers={'Authorization': f"Bearer {created['agent_key']}"},
                        json={'mode': 'token'}).status_code == 200
+    assert client.put(f"/admin/test-accounts/{created['test_account']['id']}/fridge-access", headers=auth_for(ADMIN_A),
+                      json={'everything': True}).status_code == 200
 
 
 def test_signin_link_redeem_flows_for_sprout_and_commons(monkeypatch):
