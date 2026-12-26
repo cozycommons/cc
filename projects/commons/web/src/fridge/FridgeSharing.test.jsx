@@ -21,6 +21,7 @@ beforeEach(() => {
   mocked.request.mockImplementation(async (path, options) => {
     const list = () => ({ grants: [...shared.values()] });
     if (path === '/fridge/grants' && !options) return list();
+    if (path === '/fridge/grants/search') return { people: 'robin-lee'.includes(options.body.username) ? [{ user_id: 'u1', username: 'robin-lee', name: 'Robin' }] : [] };
     if (path === '/fridge/grants/person') {
       if (options.body.grantee !== 'robin@example.test') throw Object.assign(new Error('no'), { code: 'not_found' });
       return { grantee_user_id: 'u1', grantee_name: 'Robin' };
@@ -36,7 +37,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 async function addRobin() {
-  fireEvent.change(await screen.findByLabelText('Their email or username'), { target: { value: 'robin@example.test' } });
+  fireEvent.change(await screen.findByLabelText('Their username or email'), { target: { value: 'robin@example.test' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   return screen.findByRole('region', { name: 'What Robin can open' });
 }
@@ -59,6 +60,31 @@ it('adds a person, gives full kids access with one switch, and takes it all back
   expect(await screen.findByText('Robin can no longer open any of your files.')).toBeInTheDocument();
   expect(shared.size).toBe(0);
   expect(screen.getByRole('switch', { name: 'Pokémon' })).not.toBeChecked();
+});
+
+it('suggests usernames while typing and adds the one that is tapped', async () => {
+  render(<FridgeSharing items={items} />);
+  const input = await screen.findByLabelText('Their username or email');
+  fireEvent.change(input, { target: { value: 'r' } });
+  expect(screen.getByText('Type at least 2 letters of a username, or a full email.')).toBeInTheDocument();
+  fireEvent.change(input, { target: { value: '@Rob' } });
+  fireEvent.click(await screen.findByRole('button', { name: /@robin-lee/ }));
+  const panel = await screen.findByRole('region', { name: 'What Robin can open' });
+  expect(within(panel).getByText('@robin-lee')).toBeInTheDocument();
+  expect(mocked.request).toHaveBeenCalledWith('/fridge/grants/search', { method: 'POST', body: { username: 'rob' } });
+  fireEvent.click(within(panel).getByRole('switch', { name: 'Pokémon' }));
+  expect(await screen.findByText('Robin has full access to the kids arcade.')).toBeInTheDocument();
+  expect(within(panel).getByText('@robin-lee')).toBeInTheDocument();
+});
+
+it('never searches for a typed email or shows it afterwards, and says when nothing matches', async () => {
+  render(<FridgeSharing items={items} />);
+  fireEvent.change(await screen.findByLabelText('Their username or email'), { target: { value: 'zzz' } });
+  expect(await screen.findByText(/^No matches\./)).toBeInTheDocument();
+  mocked.request.mockClear();
+  await addRobin();
+  expect(mocked.request.mock.calls.map(([path]) => path)).not.toContain('/fridge/grants/search');
+  expect(document.body).not.toHaveTextContent('robin@example.test');
 });
 
 it('offers the newest files to someone who holds only an older copy, and removes every copy', async () => {
@@ -96,7 +122,7 @@ it('shows active test accounts as quick-pick chips for one-click read-only shari
 
 it('explains an unknown email, and never leaves the page empty when the list fails', async () => {
   render(<FridgeSharing items={items} />);
-  fireEvent.change(await screen.findByLabelText('Their email or username'), { target: { value: 'nobody@example.test' } });
+  fireEvent.change(await screen.findByLabelText('Their username or email'), { target: { value: 'nobody@example.test' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('They need to sign in to Cozy Commons once first');
   cleanup();
@@ -105,5 +131,5 @@ it('explains an unknown email, and never leaves the page empty when the list fai
   render(<FridgeSharing items={items} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(await screen.findByLabelText('Their email or username')).toBeInTheDocument();
+  expect(await screen.findByLabelText('Their username or email')).toBeInTheDocument();
 });
