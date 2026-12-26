@@ -2,6 +2,7 @@ import { matchReport } from './progress.mjs';
 import { matchLook, medalRow } from './after-look.mjs';
 import { modeName, scoreboard } from './board.mjs';
 
+const HOST_LEFT = 'The host left or the connection dropped, so this match has no result.';
 const TITLES = { won: 'Victory', lost: 'Defeat', tied: 'Draw' };
 const number = (n) => n.toLocaleString('en-US');
 const plus = (n) => `+${number(n)}`;
@@ -14,7 +15,7 @@ function nemesisLine({ name, killedYou, kills }) {
 }
 
 // What the panel says about a match. `seen` is the last scoreboard read, `report` comes from the player's save.
-export function afterMatch(report, seen, gametype = '') {
+export function afterMatch(report, seen, gametype = '', dropped = false) {
   const board = seen ? scoreboard(seen, gametype) : null;
   const mine = seen?.seats.find((seat) => seat.me);
   const { result = null, finished = false, streak = 0, headshots = 0 } = report || {};
@@ -23,6 +24,7 @@ export function afterMatch(report, seen, gametype = '') {
   const view = {
     title: TITLES[result] || 'Match over',
     news: [board?.news, modeName(gametype)].filter(Boolean).join(' · '),
+    ...(dropped && !finished && { note: HOST_LEFT }),
     highlights: [
       typeof shown.score === 'number' && { label: 'Score', value: number(shown.score) },
       typeof shown.kills === 'number' && { label: 'Kills / deaths', value: `${number(shown.kills)} / ${number(shown.deaths)}` },
@@ -53,9 +55,9 @@ export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after, { seen = null, saved = false } = {}) {
-      const report = before && after ? matchReport(before, after, gametype) : null;
-      const { medals, ...view } = afterMatch(report, seen, gametype);
+    show(before, after, { seen = null, saved = false, dropped = false } = {}) {
+      const report = before && after ? matchReport(before, after, gametype, dropped) : null;
+      const { medals, ...view } = afterMatch(report, seen, gametype, dropped);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';
       panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });
     },

@@ -121,20 +121,18 @@
 /* LAND */
 .km .km-balloon {
   position: absolute;
-  left: 50%;
-  top: max(8px, env(safe-area-inset-top));
+  left: 58%;
+  top: max(10vh, 66px);
   z-index: 2;
-  width: var(--balloon, min(24vw, 36vh));
-  margin-left: calc(var(--balloon, min(24vw, 36vh)) / -2);
+  width: min(11vw, 17vh);
   touch-action: none;
 }
 
 .km-balloon > .km-svg { transform-origin: 50% 0; animation: km-hover 5s ease-in-out infinite; }
 .km-balloon.is-opening > .km-svg { animation: km-open 0.5s ease-in-out infinite; }
 .km-balloon:active > .km-svg { scale: 0.95; }
-.km-balloon .km-sign { font-size: clamp(16px, 3vmin, 26px); }
-.has-balloon .km-sun { left: 19%; }
-.has-balloon .km-cloud-a { display: none; }
+.has-balloon .km-sun { left: 38%; }
+.has-balloon .km-cloud-b { right: 14%; }
 
 .km-hills {
   position: absolute;
@@ -344,9 +342,9 @@
   .km-rainbow { bottom: 66%; width: 88vw; }
   .km-sun { top: 9%; left: 41%; width: 18vw; }
   .km-cloud { width: 23vw; }
-  .km { --balloon: min(38vw, 20vh); }
-  .km .km-balloon { top: calc(max(12px, env(safe-area-inset-top)) + 52px); }
-  .has-balloon .km-sun { left: 7%; }
+  .km .km-balloon { left: 55%; top: 9.5%; width: min(20vw, 11vh); }
+  .has-balloon .km-sun { left: 24%; }
+  .has-balloon .km-cloud-b { right: 0; }
   .km-cloud-a { top: 11%; left: 8%; }
   .km-cloud-b { top: 13%; right: 8%; }
   .has-note .km-sun, .has-note .km-cloud { top: max(11%, 116px); }
@@ -363,6 +361,8 @@
 
 @media (max-height: 480px) and (orientation: landscape) {
   .km { --car: min(25vh, 17vw); }
+  .km .km-balloon { left: 49%; top: 6px; width: 18vh; }
+  .km-balloon .km-sign { max-width: none; }
   .km-spot-barn, .km-spot-house { top: 19%; }
   .km-spot-tub, .km-spot-picnic { top: 27%; }
   .km-garden { display: none; }
