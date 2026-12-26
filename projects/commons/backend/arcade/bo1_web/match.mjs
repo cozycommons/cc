@@ -441,6 +441,8 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       if (again && !restarted) {
         run('fast_restart');
         say('starting a new game');
+      } else if (restarted && !again) {
+        say('in the game');
       }
       restarted = again;
       return !inGame();

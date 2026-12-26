@@ -372,8 +372,9 @@ describe('Black Ops match start', () => {
       showing: () => showing, pressed: () => showing, close() {},
     });
     const steps = [...stretch(5, { party: 2 }), ...stretch(16, { menus: 0, party: 2 })];
-    const { game } = await playScored('match=host&players=2', steps, score);
+    const { game, said } = await playScored('match=host&players=2', steps, score);
     expect(game.ran.filter((line) => line === 'fast_restart')).toHaveLength(2);
+    expect(said.filter((text) => ['in the game', 'starting a new game'].includes(text))).toEqual(['in the game', 'starting a new game', 'in the game', 'starting a new game']);
     checks = 0; showing = false;
     const guest = await playScored('match=join&players=2', steps, score);
     expect(guest.game.ran).not.toContain('fast_restart');
