@@ -1,3 +1,6 @@
+import { trail } from './rhinoTrail';
+import { unicorn } from './rhinoUnicorn';
+import { evergreen } from './rhinoEffects';
 import * as T from 'three';
 
 const { sin, cos, PI, random } = Math;
@@ -31,7 +34,8 @@ export function nature(scene, hero, sun, renderer) {
       new T.MeshStandardMaterial({ color, roughness, map: textures, bumpMap: textures, bumpScale }),
     );
   }
-  const hide = material(0x88827e);
+  const hide = material(0x958f87, 0.96, 0.012);
+  const eyeLight = keep(new T.MeshBasicMaterial({ color: 0xffffed }));
   const folds = material(0x716c69);
   const muzzle = material(0x696360);
   const horn = material(0xe4c898, 0.62, 0.012);
@@ -56,23 +60,34 @@ export function nature(scene, hero, sun, renderer) {
     parent.add(group);
     return group;
   }
-  // Successive elliptical cross sections follow the spine from muzzle to rump.
-  function sculpt(parent, mat, sections) {
+  // Loft profiles in anatomical order. Limb profiles run from hip to hoof.
+  function sculpt(parent, mat, sections, vertical = false) {
     const points = [],
-      indices = [];
-    const count = 32;
-    sections.forEach(([z, y, w, h], row) => {
-      for (let i = 0; i < count; i++) {
-        const a = (i * 2 * PI) / count;
-        points.push(w * cos(a), y + h * sin(a), z);
-        if (!row) continue;
-        const b = row * count + i,
-          c = row * count + ((i + 1) % count);
-        indices.push(b - count, c - count, b, b, c - count, c);
+      uv = [],
+      indices = [],
+      count = 32;
+    const rows = sections.length * 4;
+    const curves = [0, 1, 2, 3].map((k) => new T.SplineCurve(sections.map((v, i) => new T.Vector2(i, v[k]))));
+    for (let row = 0; row <= rows; row++) {
+      const t = row / rows;
+      const [depth, center, w, h] = curves.map((c) => c.getPoint(t).y);
+      for (let i = 0; i <= count; i++) {
+        const a = (i * 2 * PI) / count - PI / 2;
+        const fold = mat === hide ? 1 + 0.009 * cos(105 * t + 3 * sin(a)) + 0.006 * sin(21 * a + 28 * t) : 1;
+        const x = Math.max(0.003, w) * cos(a) * fold,
+          y = center + Math.max(0.003, h) * sin(a) * fold;
+        if (vertical) points.push(x, -depth, y);
+        else points.push(x, y, depth);
+        uv.push(i / count, t);
+        if (!row || !i) continue;
+        const b = row * (count + 1) + i,
+          c = b - count - 1;
+        indices.push(c - 1, c, b - 1, b - 1, c, b);
       }
-    });
+    }
     const g = keep(new T.BufferGeometry());
     g.setAttribute('position', new T.Float32BufferAttribute(points, 3));
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(indices);
     g.computeVertexNormals();
     return mesh(parent, g, mat);
@@ -84,14 +99,14 @@ export function nature(scene, hero, sun, renderer) {
     [-0.99, 1.21, 0.55, 0.55],
     [-0.94, 1.21, 0.52, 0.52],
     [-0.88, 1.21, 0.58, 0.59],
-    [-0.69, 1.22, 0.66, 0.68],
+    [-0.69, 1.22, 0.69, 0.75],
     [-0.45, 1.18, 0.7, 0.69],
     [-0.28, 1.14, 0.69, 0.66],
     [-0.23, 1.14, 0.66, 0.63],
     [-0.16, 1.13, 0.7, 0.67],
     [0.17, 1.08, 0.73, 0.68],
     [0.49, 1.1, 0.68, 0.62],
-    [0.78, 1.12, 0.63, 0.6],
+    [0.78, 1.12, 0.665, 0.628],
     [1, 1.12, 0.52, 0.52],
     [1.15, 1.13, 0.35, 0.36],
     [1.23, 1.12, 0.01, 0.01],
@@ -144,6 +159,7 @@ export function nature(scene, hero, sun, renderer) {
     oval(head, folds, s * 0.406, -0.008, -0.456, 0.066, 0.1, 0.126);
     oval(head, black, s * 0.441, 0.01, -0.48, 0.054, 0.055, 0.077);
     oval(head, hide, s * 0.395, 0.099, -0.458, 0.081, 0.063, 0.18).rotation.x = 0.32;
+    oval(head, eyeLight, s * 0.477, 0.033, -0.524, 0.012, 0.012, 0.012);
     const ear = joint(head, s * 0.28, 0.33, -0.16);
     ear.rotation.z = -s * 0.49;
     oval(ear, hide, 0, 0.16, 0, 0.118, 0.236, 0.075);
@@ -151,9 +167,25 @@ export function nature(scene, hero, sun, renderer) {
     ears.push(ear);
     for (const t of [-1, 1]) {
       const leg = joint(hero, s * 0.415, 1.07, t * 0.73);
-      oval(leg, hide, 0, -0.11, 0, 0.266, 0.535, 0.344);
-      oval(leg, folds, 0, -0.584, t * 0.05, 0.187, 0.4, 0.184).rotation.x = t * 0.15;
-      oval(leg, hide, 0, -0.858, 0, 0.205, 0.185, 0.227);
+      sculpt(
+        leg,
+        hide,
+        [
+          [-0.38, 0, 0.048, 0.06],
+          [-0.19, 0, 0.2, 0.27],
+          [0.02, 0, 0.259, 0.335],
+          [0.24, 0.014 * t, 0.238, 0.32],
+          [0.44, 0.06 * t, 0.187, 0.215],
+          [0.55, 0.087 * t, 0.169, 0.187],
+          [0.61, 0.085 * t, 0.181, 0.19],
+          [0.78, 0.051 * t, 0.159, 0.16],
+          [0.87, 0.02, 0.188, 0.196],
+          [0.97, -0.02, 0.219, 0.242],
+          [1.045, -0.035, 0.218, 0.237],
+          [1.058, -0.035, 0.01, 0.01],
+        ],
+        true,
+      );
       for (let j = -1; j <= 1; j++)
         oval(leg, nail, j * 0.119, -0.99, -0.176 + Math.abs(j) * 0.045, 0.081, 0.077, 0.095);
       legs.push(leg);
@@ -163,12 +195,15 @@ export function nature(scene, hero, sun, renderer) {
   oval(tail, folds, 0, -0.36, 0.13, 0.042, 0.41, 0.045).rotation.x = -0.23;
   oval(tail, muzzle, 0, -0.74, 0.22, 0.068, 0.121, 0.06);
   const grassMeshes = new Set();
+  const dust = trail(scene, keep);
+  const wake = { value: new T.Vector4() };
   const wind = { value: 0 };
   const meadow = keep(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
   meadow.onBeforeCompile = (shader) => {
     shader.uniforms.breeze = wind;
+    shader.uniforms.wake = wake;
     shader.vertexShader =
-      'uniform float breeze;\n' +
+      'uniform vec4 wake; uniform float breeze;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
@@ -176,6 +211,10 @@ export function nature(scene, hero, sun, renderer) {
       float sway=sin(position.x*1.5+position.z*1.1+breeze*2.3)+.45*sin(position.z*4.0+breeze*3.6);
       transformed.x+=position.y*position.y*(.8+sway*1.3);
       transformed.z+=position.y*sway*.18;
+      vec2 delta=(modelMatrix*vec4(position,1.)).xz-wake.xy;
+      float push=(1.-smoothstep(.25,2.3,length(delta)))*length(wake.zw);
+      transformed.xz+=position.y*push*(.8*delta+wake.zw*1.55);
+      transformed.y*=1.-.8*push;
     `,
       );
   };
@@ -264,46 +303,108 @@ export function nature(scene, hero, sun, renderer) {
   }
   mountain.setAttribute('color', new T.Float32BufferAttribute(color, 3));
   mountain.computeVertexNormals();
-  mesh(
+  const peaks = mesh(
     scene,
     mountain,
     keep(new T.MeshStandardMaterial({ vertexColors: true, flatShading: true })),
     0,
     0,
     -28,
-  ).castShadow = false;
+  );
+  peaks.castShadow = false;
+  const original = coords.array.slice();
+  const rockTint = mountain.attributes.color;
+  const tint = new T.Color();
+  let terrain = 0;
+  function biome(index) {
+    terrain = index;
+    grassMeshes.clear();
+    scene.fog.color.setHex([0xd3e1e5, 0xf3c297, 0xc9def4][index]);
+    sun.color.setHex([0xffecd0, 0xffdaab, 0xf5f9ff][index]);
+    for (let i = 0; i < coords.count; i++) {
+      const h = original[i * 3 + 1];
+      const elevation = index === 1 ? Math.floor(h / 4) * 3.15 : index === 2 ? h * 1.36 : h;
+      coords.setY(i, elevation);
+      if (!index) tint.fromArray(color, i * 3);
+      else if (index === 1)
+        tint.setHex([0x964632, 0xb76235, 0xd98852, 0x803726][Math.abs(Math.floor(h / 4)) % 4]);
+      else tint.setHex(h > 2 ? 0xf9fcff : h > -4 ? 0x8c9eb2 : 0x536177);
+      rockTint.setXYZ(i, tint.r, tint.g, tint.b);
+    }
+    rockTint.needsUpdate = coords.needsUpdate = true;
+    mountain.computeVertexNormals();
+    mountain.computeBoundingSphere();
+    leaves.color.setHex(index === 2 ? 0xbddfea : 0xffffff);
+  }
   const bark = material(0x654029);
-  const leaves = [material(0x225f3d), material(0x438343), material(0x649a45)];
-  const trunk = keep(new T.CylinderGeometry(0.09, 0.18, 2, 8));
-  const pine = keep(new T.ConeGeometry(1, 1.8, 25, 6));
-  const verts = pine.attributes.position;
-  for (let i = 0; i < verts.count; i++) {
-    const scale = 0.98 + 0.16 * sin(verts.getX(i) * 33 + verts.getZ(i) * 12);
-    verts.setXYZ(i, verts.getX(i) * scale, verts.getY(i) + scale * 0.34 - 0.28, verts.getZ(i) * scale);
-  }
-  pine.computeVertexNormals();
+  const leaves = keep(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
+  const trunk = keep(new T.CylinderGeometry(0.035, 0.157, 3.96, 10));
+  const pine = keep(evergreen());
+  const snow = material(0xf7fbff);
   function tree(parent, x, y, z) {
-    mesh(parent, trunk, bark, x, y + 1, z);
-    leaves.forEach((mat, i) =>
-      mesh(parent, pine, mat, x, y + 1.53 + i * 0.59, z).scale.setScalar(1 - i * 0.154),
-    );
+    const tree = joint(parent, x, y, z);
+    mesh(tree, trunk, bark, 0, 1.98, 0);
+    mesh(tree, pine, leaves);
+    if (terrain === 2) {
+      for (let i = 0; i < 5; i++)
+        oval(tree, snow, 0, 1.44 + i * 0.57, 0, 0.89 - i * 0.155, 0.18, 0.89 - i * 0.155);
+    }
+    tree.rotation.y = random() * PI;
+    tree.scale.setScalar(0.85 + random() * 0.32);
   }
+  const rhinoParts = [...hero.children];
+  const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
+  const mouth = joint(head, 0, -0.51, -1.4);
   return {
+    overhead(on) {
+      peaks.visible = !on;
+      scene.fog.density = on ? 0.001 : 0.026;
+    },
+    biome,
+    mouth,
+    tip: pony.tip,
+    hide() {
+      pony.horse.visible = false;
+      for (const part of rhinoParts) part.visible = false;
+    },
+    together() {
+      pony.horse.position.x = 2.35;
+      pony.horse.visible = true;
+      for (const part of rhinoParts) part.visible = true;
+    },
+    select(magic) {
+      pony.horse.position.x = 0;
+      pony.horse.visible = magic;
+      for (const part of rhinoParts) part.visible = !magic;
+    },
     grass,
     tree,
     textures,
-    animate(time, walking, air, boost, fire) {
+    animate(time, walking, air, boost, fire, dt, speed, angle, tickled) {
+      const force = boost ? speed / 16 : 0;
+      const ease = 1 - Math.exp(-dt * (boost ? 22 : 5));
+      wake.value.x = hero.position.x;
+      wake.value.y = hero.position.z;
+      wake.value.z += (force * sin(angle) - wake.value.z) * ease;
+      wake.value.w += (force * cos(angle) - wake.value.w) * ease;
+      dust(dt, hero.position, angle, air ? 0 : force * 16, terrain);
+      torso.rotation.x = boost ? -0.115 : 0;
       wind.value = time;
+      if (pony.horse.visible) pony.animate(time, walking, air);
       for (const m of grassMeshes) m.visible = Math.abs(m.position.z - hero.position.z) < 19;
-      const stride = time * (boost ? 22 : 15);
+      const stride = time * (boost ? 19 : 12);
       legs.forEach((leg, i) => {
         const phase = stride + (i === 0 || i === 3 ? 0 : PI);
-        leg.rotation.x = air ? (i % 2 ? 0.48 : -0.48) : walking ? 0.53 * sin(phase) : 0;
-        leg.position.y = 1.07 + (walking ? 0.16 * Math.max(0, cos(phase)) : 0);
+        leg.rotation.x = air ? (i % 2 ? 0.48 : -0.48) : walking ? 0.415 * sin(phase) : 0;
+        leg.position.y = 1.07 + (walking ? 0.127 * Math.max(0, cos(phase)) : 0);
       });
-      torso.position.y = walking ? 0.047 * sin(stride * 2) : 0.015 * sin(time * 2.5);
-      head.rotation.x = boost ? -0.31 : fire ? 0.24 : walking ? 0.09 * sin(stride) : 0.055 * sin(time * 1.9);
-      tail.rotation.z = 0.34 * sin(time * 3.8);
+      torso.position.y = boost
+        ? -0.09 + 0.032 * sin(stride * 2)
+        : walking
+          ? 0.047 * sin(stride * 2)
+          : 0.015 * sin(time * 2.5);
+      head.rotation.x = boost ? -0.17 : fire ? 0.24 : walking ? 0.09 * sin(stride) : 0.055 * sin(time * 1.9);
+      tail.rotation.z = tickled ? 0.95 * sin(time * 32) : 0.34 * sin(time * 3.8);
       ears[0].rotation.x = 0.16 * sin(time * 4);
       ears[1].rotation.x = 0.18 * cos(time * 3);
       sun.target.position.copy(hero.position);
