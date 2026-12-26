@@ -382,13 +382,13 @@ export default function KidsArcade() {
   }, [api, assetOrigin]);
 
   const sendLoadTelemetry = useCallback((record, outcome, extra = {}) => {
-    if (!record || guest || !session?.access_token) return;
+    if (!record || (!guest && !session?.access_token)) return;
     if (record.sentFinal) return;
     if (outcome === 'painted' || outcome === 'aborted' || outcome === 'reloaded') record.sentFinal = true;
     const visit = visitMetaRef.current;
     postLoadReport({
       api,
-      token: session.access_token,
+      token: session?.access_token,
       report: {
         launch_id: record.launchId,
         game: record.game,
@@ -415,7 +415,7 @@ export default function KidsArcade() {
 
   // If the previous visit was refreshed or closed mid-load, report it once signed-in auth is ready.
   useEffect(() => {
-    if (guest || !session?.access_token) return;
+    if (!guest && !session?.access_token) return;
     const visit = visitMetaRef.current;
     if (!visit?.interrupted || visit.reportedInterrupted) return;
     visit.reportedInterrupted = true;

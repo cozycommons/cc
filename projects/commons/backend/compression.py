@@ -8,6 +8,9 @@ Follows Joseph Lynch's modern online compression tradeoff:
 from __future__ import annotations
 
 import gzip
+import io
+from pathlib import Path
+from typing import BinaryIO
 
 try:
     import zstandard as _zstd
@@ -23,6 +26,7 @@ except ImportError:  # pragma: no cover - optional in stripped local envs
 STATIC_ORDER = ("zstd", "br", "gzip")
 DYNAMIC_ORDER = ("zstd", "gzip")
 LARGE_STATIC_BYTES = 2 * 1024 * 1024
+SIDECARS = (".gz", ".zst", ".br")
 
 
 def accepted_encodings(header: str) -> set[str]:
@@ -73,6 +77,46 @@ def compress_brotli(data: bytes, *, quality: int = 6) -> bytes | None:
 
 def compress_gzip(data: bytes, *, level: int = 9) -> bytes:
     return gzip.compress(data, compresslevel=level, mtime=0)
+
+
+class _BrotliReader(io.RawIOBase):
+    def __init__(self, source: BinaryIO) -> None:
+        self.source = source
+        self.decoder = _brotli.Decompressor()
+        self.held = b""
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, target) -> int:
+        while not self.held and not self.decoder.is_finished():
+            # Without a limit a few bytes can become gigabytes at once. The rest of the output comes first, before more input.
+            self.held = self.decoder.process(b"", output_buffer_limit=1 << 20)
+            if not self.held and not self.decoder.is_finished():
+                block = self.source.read(1 << 16)
+                if not block:
+                    raise ValueError("Truncated Brotli data")
+                self.held = self.decoder.process(block, output_buffer_limit=1 << 20)
+        if not self.held and self.source.read(1):
+            raise ValueError("Data after the Brotli stream")
+        size = min(len(target), len(self.held))
+        target[:size], self.held = self.held[:size], self.held[size:]
+        return size
+
+    def close(self) -> None:
+        self.source.close()
+        super().close()
+
+
+def open_compressed(path: Path) -> BinaryIO:
+    """The plain bytes of a .gz, .zst or .br file, decoded a piece at a time."""
+    if path.suffix == ".gz":
+        return gzip.open(path, "rb")
+    if path.suffix == ".zst" and _zstd is not None:
+        return _zstd.ZstdDecompressor().stream_reader(path.open("rb"), read_across_frames=True, closefd=True)
+    if path.suffix == ".br" and _brotli is not None:
+        return io.BufferedReader(_BrotliReader(path.open("rb")))
+    raise ValueError(f"Cannot read {path.suffix} files")
 
 
 def precompress_memory(raw: bytes) -> dict[str, bytes]:

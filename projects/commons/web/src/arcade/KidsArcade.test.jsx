@@ -135,6 +135,7 @@ describe('KidsArcade', () => {
     expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => /telemetry|perf-ticket/.test(url))).toBe(false);
   });
 
   it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {

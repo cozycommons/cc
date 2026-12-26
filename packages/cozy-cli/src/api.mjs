@@ -36,7 +36,7 @@ export function openApi(values, {env, fetch}) {
   if (/[^\x21-\x7e]/.test(token)) throw new CliError('AUTH_ERROR', 'The token holds a space or a character that a header cannot.');
 
   // null means the server has no such route or thing.
-  return async function get(path, query = {}) {
+  return async function get(path, query = {}, {waitMs = WAIT_MS, read = JSON.parse} = {}) {
     const url = new URL(base + path);
     for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null) url.searchParams.set(key, value);
     let response;
@@ -44,12 +44,12 @@ export function openApi(values, {env, fetch}) {
     try {
       response = await fetch(url, {
         redirect: 'error',
-        signal: AbortSignal.timeout(WAIT_MS),
+        signal: AbortSignal.timeout(waitMs),
         headers: {Accept: 'application/json', 'User-Agent': 'cozy-cli', ...(token ? {Authorization: `Bearer ${token}`} : {})},
       });
       body = await response.text();
     } catch (error) {
-      const why = error?.name === 'TimeoutError' ? `gave no answer in ${WAIT_MS / 1000} s` : 'could not be reached';
+      const why = error?.name === 'TimeoutError' ? `gave no answer in ${waitMs / 1000} s` : 'could not be reached';
       throw new CliError('INCONCLUSIVE', `${url.host} ${why}.`);
     }
     if (response.status === 401 || response.status === 403) {
@@ -59,9 +59,10 @@ export function openApi(values, {env, fetch}) {
     }
     if (response.status === 404) return null;
     if (response.status === 400 || response.status === 422) throw new CliError('INVALID', `${url.host} did not accept the request (HTTP ${response.status}).`);
+    if (response.status === 410) throw new CliError('INCONCLUSIVE', `${url.host} no longer has that day.`);
     if (!response.ok) throw new CliError('INCONCLUSIVE', `${url.host} answered HTTP ${response.status}.`);
     try {
-      return JSON.parse(body);
+      return read(body, response.headers);
     } catch {
       throw new CliError('INCONCLUSIVE', `${url.host} did not answer with JSON.`);
     }

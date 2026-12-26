@@ -21,6 +21,9 @@ import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
+
+from compression import SIDECARS, open_compressed
 
 from . import github_releases, practice
 from .controls import GAME_ID
@@ -63,7 +66,35 @@ UPLOAD_ID = re.compile(r"^[0-9a-f]{32}$")
 UPLOAD_LIFETIME = 3 * 60 * 60
 # The vendored player is most of a launch's bytes (Ruffle's wasm is 14 MB, 5 MB gzipped).
 COMPRESSED_PLAYER = (".wasm", ".js")
+COMPARE_BLOCK = 1 << 20
 logger = logging.getLogger(__name__)
+
+
+def _same_bytes(first: BinaryIO, second: BinaryIO) -> bool:
+    while True:
+        block = first.read(COMPARE_BLOCK)
+        if block != second.read(len(block) or 1):
+            return False
+        if not block:
+            return True
+
+
+def _is_copy_of(sidecar: Path, source: Path) -> bool:
+    """Reads no further than the first difference, so a small file cannot expand without end."""
+    try:
+        with source.open("rb") as plain, open_compressed(sidecar) as copy:
+            return _same_bytes(plain, copy)
+    except Exception:
+        return False
+
+
+def drop_false_sidecars(root: Path) -> None:
+    """A browser gets the compressed copy in place of the file, so one that says anything else must go."""
+    for folder in ("files", "player"):
+        for path in (root / folder).rglob("*"):
+            if path.suffix in SIDECARS and path.is_file() and not _is_copy_of(path, path.with_suffix("")):
+                logger.warning("Dropped a compressed copy that does not match its file in a game package")
+                path.unlink()
 
 
 def _write_sidecars(source_path: Path) -> None:
@@ -338,6 +369,7 @@ def unpack(content: bytes, destination: Path) -> Package:
         found = bundle.file(key)
         if not found or hashlib.sha256(found[0].read_bytes()).hexdigest() != digest:
             raise ValueError("Game asset is missing or damaged")
+    drop_false_sidecars(destination)
     _ = bundle.shell
     return bundle
 

@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {decodePhotoCode, suggestPhotoCodes} from '../../cozy-perf/src/photoCode.mjs';
 import {needApi, openApi, safeUrl} from './api.mjs';
+import {archive} from './archive.mjs';
 import {run} from './child.mjs';
 import {runLive} from './live.mjs';
 import {CliError, redact} from './result.mjs';
@@ -39,7 +40,8 @@ function decode(raw) {
   });
 }
 
-const looksLikeCode = (text) => /^c[z2][\s-]/i.test(text) || (!text.includes(':') && decodePhotoCode(text).ok);
+// Some issue ids of the inbox, such as PERF-1234, also have the shape and the checksum of a code.
+const looksLikeCode = (text) => /^c[z2][\s-]/i.test(text) || (!text.includes(':') && !/^perf-\d+$/i.test(text) && decodePhotoCode(text).ok);
 const describe = ({normalized, stage, errorClass, tracePrefix}) => ({photo_code: normalized, stage, error_class: errorClass, trace_prefix: tracePrefix});
 const line = (event) => [event.at, event.game, event.outcome || event.status, event.duration_ms != null && `${event.duration_ms} ms`,
   event.request_id, event.photo_code, event.build && `build ${event.build.slice(0, 7)}`, event.error || event.error_class].filter(Boolean).join('  ');
@@ -240,5 +242,6 @@ export const COMMANDS = {
   tail: {run: tailCommand, takes: [], options: {...API, limit: {type: 'string', default: '20'}}, about: 'The newest events'},
   bench: {run: bench, raw: true, takes: [], optional: '[args...]', about: 'The game bench in ../arcade-games, with its own arguments'},
   verify: {run: verify, takes: ['<id>'], options: {...API, sha: {type: 'string'}}, about: 'Whether loads on the build --sha <sha> are free of the issue'},
+  archive: {run: (parsed, deps) => archive(parsed, deps, needApi(parsed.values, deps)), takes: [], options: {...API, day: {type: 'string'}, out: {type: 'string'}, freeze: {type: 'boolean'}}, about: 'One finished UTC day of events as gzipped NDJSON, and with --freeze into Cozy Fridge'},
   query: {run: query, raw: true, takes: ['"<SQL>"'], about: 'fridge query over archived events'},
 };

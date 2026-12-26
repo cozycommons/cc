@@ -48,6 +48,7 @@ export default defineConfig(({ mode }) => {
   const supabaseKey = codespacesSandbox
     ? process.env.VITE_SUPABASE_ANON_KEY || ''
     : clientEnv('VITE_SUPABASE_ANON_KEY', '')
+  const perfIngestUrl = codespacesSandbox ? '' : clientEnv('VITE_PERF_INGEST_URL', '')
   const localHarness = codespacesSandbox
     ? process.env.VITE_DICE_LOCAL_HARNESS || ''
     : clientEnv('VITE_DICE_LOCAL_HARNESS', 'false')
@@ -98,7 +99,7 @@ export default defineConfig(({ mode }) => {
   hashSources(cozyPerf);
   for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
-  buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
+  buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness, perfIngestUrl]));
   const buildId = buildHash.digest('hex').slice(0, 16);
 
   return {
@@ -108,7 +109,7 @@ export default defineConfig(({ mode }) => {
         // Sandboxes serve same-origin placeholders (Codespaces, trips-dev --built) and need no policy;
         // the Dockerfile's COPY of dist/nginx.conf still fails loudly if a real image build lands here.
         if (codespacesSandbox || supabaseUrl === DICE_SAME_ORIGIN) return;
-        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''));
+        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''), perfIngestUrl);
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
           .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CANVAS}', policies.canvas).replaceAll('${CSP_CHEFS_COMPAT}', policies.chefsCompat).replaceAll('${CSP_DICE}', policies.dice).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
@@ -189,6 +190,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_API_URL': JSON.stringify(apiUrl),
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseKey),
+      'import.meta.env.VITE_PERF_INGEST_URL': JSON.stringify(perfIngestUrl),
       'import.meta.env.VITE_DICE_LOCAL_HARNESS': JSON.stringify(localHarness),
       'import.meta.env.VITE_DICE_CODESPACES_ORIGIN': JSON.stringify(codespacesOrigin),
       'import.meta.env.VITE_LOCAL_DICE_EMAIL': JSON.stringify(localDiceEmail),

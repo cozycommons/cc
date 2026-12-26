@@ -18,6 +18,7 @@ node packages/cozy-cli/bin/cozy.mjs perf code CZ-CJF7-A8W5
 | `tail [--limit <n>]` | The newest events |
 | `bench [args…]` | The game bench in an `arcade-games` checkout next to this one, with its own arguments |
 | `verify <id> --sha <sha>` | Whether loads on that build are free of the issue |
+| `archive --day <YYYY-MM-DD> [--out <file.ndjson.gz>] [--freeze]` | One finished UTC day of events in a file, and with `--freeze` in Cozy Fridge as table `perf_events` |
 | `query "<SQL>"` | `fridge query` over archived events |
 
 ## For agents
@@ -40,9 +41,18 @@ stderr. Nothing prompts.
 Pass `--api <url>` or set `COZY_PERF_URL`. The token of a Commons admin comes from `COZY_PERF_TOKEN` or from the file
 named by `--token-file` or `COZY_PERF_TOKEN_FILE`. It is never an argument, because other programs can read those.
 
-A server with a perf inbox answers under `/v1`. The Commons API has none, so `cozy perf` reads its load reports at
+[`cc-perf-ingest`](../../infra/apps/perf-ingest/README.md) has the perf inbox and answers under `/v1`. Its token is the read key, in
+`COZY_PERF_KEY`. Issues there have ids such as `PERF-12`. They have no owner yet, so `--mine` is refused.
+
+The Commons API has no inbox, so `cozy perf` reads its load reports at
 `GET /arcade/telemetry/load` instead. Issues there have ids such as `stuck:bath-time`, `slow:bath-time` and
 `reload:bath-time`, and no owner, so `--mine` is inconclusive.
+
+## The nightly archive
+
+The inbox keeps events for 14 days. `archive --day <yesterday> --freeze` moves one day into Cozy Fridge. Run it once a day, after
+midnight UTC, on a computer that has `fridge` and the read key. It writes nothing unless every event of the day
+arrived, and freezing the same day twice changes nothing. A missed day can be archived for as long as the inbox has it.
 
 ## The live run
 

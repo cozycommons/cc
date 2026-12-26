@@ -1,11 +1,10 @@
 import {buildSha} from './incident.js';
+import {reporter} from './perfReports.js';
 
 export function makeLaunchId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);
-  });
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte, at) => (at === 6 ? (byte & 15) | 64 : at === 8 ? (byte & 63) | 128 : byte).toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
 function connectionType() {
@@ -44,16 +43,17 @@ export const packageDigest = (version) => (/^[0-9a-f]{64}$/.test(version || '') 
 
 // Drops empty fields: the API takes a missing value, but not a null one it does not expect.
 export function postLoadReport({api, token, report}) {
-  if (!token) return;
-  const body = Object.entries({connection: connectionType(), browser: browserLabel(), build: buildSha(), ...report})
+  const facts = Object.fromEntries(Object.entries({connection: connectionType(), browser: browserLabel(), build: buildSha(), ...report})
     .filter(([, value]) => value !== null && value !== undefined)
-    .map(([key, value]) => [key, key.endsWith('_ms') ? Math.round(Math.min(300_000, Math.max(0, value))) : value]);
+    .map(([key, value]) => [key, key.endsWith('_ms') ? Math.round(Math.min(300_000, Math.max(0, value))) : value]));
+  reporter.loadReport({api, token, report: facts});
+  if (!token) return;
   try {
     void fetch(`${api}/arcade/telemetry/load`, {
       method: 'POST',
       keepalive: true,
       headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
-      body: JSON.stringify(Object.fromEntries(body)),
+      body: JSON.stringify(facts),
     }).catch(() => {});
   } catch {
     // Telemetry never disrupts gameplay.

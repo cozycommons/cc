@@ -108,7 +108,7 @@ async def lifespan(_app: FastAPI):
         _app.state.route_usage, _app.state.analytics_supabase,
         lambda: route_templates.inventory() + mcp_inventory(cc_mcp_providers),
     ))
-    perf_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_TICKET_SECRET", "")))]
+    perf_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_INGEST_SECRET", "")))]
     if MAX_LAG_MS:
         perf_tasks.append(asyncio.create_task(load_gauge.watch()))
     try:

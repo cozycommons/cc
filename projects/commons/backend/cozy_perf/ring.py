@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from collections import deque
 from contextlib import suppress
 from threading import Lock
@@ -20,6 +21,10 @@ MAX_EVENTS = 5_000
 MAX_BYTES = 2 * 1024 * 1024
 MAX_EVENT_BYTES = 4096
 BATCH_EVENTS = 500
+# The ingest Worker takes 256 KiB.
+BATCH_BYTES = 250_000
+REFUSED = {400, 413, 422}
+BUILD = re.compile(r"[0-9a-f]{7,40}")
 FLUSH_INTERVAL_SECONDS = 60.0
 UPLOAD_TIMEOUT_SECONDS = 5.0
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
@@ -65,10 +70,14 @@ class PerfRing:
             self._bytes -= len(self._events.popleft())
             self._dropped += 1
 
-    def drain(self, limit: int | None = None) -> tuple[list[bytes], int]:
+    def drain(self, limit: int = MAX_EVENTS, max_bytes: int = MAX_BYTES) -> tuple[list[bytes], int]:
         """The oldest events as JSON, and how many were dropped since the last drain."""
         with self._lock:
-            taken = [self._events.popleft() for _ in range(min(limit or len(self._events), len(self._events)))]
+            taken: list[bytes] = []
+            size = 0
+            while self._events and len(taken) < limit and size + len(self._events[0]) + 1 <= max_bytes:
+                taken.append(self._events.popleft())
+                size += len(taken[-1]) + 1
             self._bytes -= sum(map(len, taken))
             dropped, self._dropped = self._dropped, 0
             return taken, dropped
@@ -92,17 +101,32 @@ def ingest_url(environ=os.environ) -> str | None:
     return None
 
 
+def build_sha(environ=os.environ) -> str | None:
+    sha = environ.get("GIT_SHA") or environ.get("SOURCE_COMMIT") or ""
+    return sha if BUILD.fullmatch(sha) else None
+
+
 async def flush(ring: PerfRing, client: httpx.AsyncClient, url: str, secret: str = "") -> bool:
+    build = build_sha()
+    extra = b',"build":"%s"' % build.encode() if build else b""
     while True:
-        events, dropped = ring.drain(BATCH_EVENTS)
+        events, dropped = ring.drain(BATCH_EVENTS, BATCH_BYTES)
         if not events and not dropped:
             return True
-        body = b'{"v":1,"source":"api","dropped":%d,"events":[%s]}' % (dropped, b",".join(events))
+        body = b'{"v":1,"source":"api"%s,"dropped":%d,"events":[%s]}' % (extra, dropped, b",".join(events))
         headers = {"Content-Type": "application/json"}
         if secret:
             headers["X-Cozy-Perf-Signature"] = "v1=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
         try:
-            (await client.post(url, content=body, headers=headers)).raise_for_status()
+            response = await client.post(url, content=body, headers=headers)
+            if response.status_code in REFUSED:
+                # Sending the same bytes again cannot help, and would hold back every later event.
+                logger.warning("A perf batch of %d events was refused with HTTP %d", len(events), response.status_code)
+                if not events:
+                    return False
+                ring.restore([], dropped + len(events))
+                continue
+            response.raise_for_status()
         except Exception:
             ring.restore(events, dropped)
             return False

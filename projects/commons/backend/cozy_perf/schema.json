@@ -13,7 +13,7 @@
     "ready", "painted", "loaded", "stuck", "unsure",
     "session_error", "session_timeout", "shelf_error", "aborted", "reloaded"
   ],
-  "cacheStates": ["hit", "partial", "miss", "unknown"],
+  "cacheStates": ["hit", "partial", "miss", "evicted", "unknown"],
   "stageLimitsMs": { "connect": 5000, "auth": 6000, "manifest": 8000, "download": 10000, "warm": 20000 },
   "limits": { "beaconBytes": 4096, "outboxEvents": 20 },
   "photoCode": {

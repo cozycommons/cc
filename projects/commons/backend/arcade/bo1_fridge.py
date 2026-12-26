@@ -38,6 +38,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import bearer, current_user, current_user_live
+from cozy_perf.limiter import in_fridge_thread
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 from fridge.store import Store as FridgeStore
@@ -208,7 +209,7 @@ def _retry_when_store_fails(endpoint: Callable[..., Any]) -> Callable[..., Any]:
         try:
             while True:
                 try:
-                    return await fridge_routes.finished(await run_in_threadpool(endpoint, *args, request=request, **kwargs))
+                    return await fridge_routes.finished(await in_fridge_thread(endpoint, *args, request=request, **kwargs))
                 except IndexThawing as cold:
                     try:
                         await fridge_routes.wait_for(cold.fridge, cold.item_id, 0, cold.user_id)
@@ -750,7 +751,7 @@ def bo1_fridge_stream_file(
                         status_code=error.status,
                         headers={**base_headers, **error.headers},
                     )
-                if not config.item_path(item_id).is_file():
+                if not await in_fridge_thread(config.item_path(item_id).is_file):
                     record()
                     return JSONResponse(
                         {"error": {"code": "thawing"}},

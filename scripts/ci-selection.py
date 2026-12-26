@@ -115,7 +115,7 @@ def select(paths, test_files):
             elif path == ".github/workflows/deploy-workers.yml":
                 app_edge = True
             continue
-        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
+        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path) or path.startswith("projects/perf/"):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
@@ -146,6 +146,8 @@ def select(paths, test_files):
             crowdset = True
         elif path.startswith("projects/workout/"):
             workout = True
+        elif path.startswith(("infra/apps/perf-ingest/", "packages/cozy-cli/")):
+            app_edge = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
             if path == COZY_APP_MANIFEST.as_posix():

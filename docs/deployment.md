@@ -88,7 +88,8 @@ automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
-For a manual redeploy, choose `all`, `edge`, or an app slug in **Actions →
+It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md), which has its own setup steps.
+For a manual redeploy, choose `all`, `edge`, `perf-ingest`, or an app slug in **Actions →
 Deploy Cloudflare Workers**. Release the Apps manager from the same revision
 so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 
@@ -148,7 +149,8 @@ VITE_SUPABASE_ANON_KEY=your-publishable-key
 The frontend enforces a build-generated Content Security Policy. See
 [the origin inventory and credential-page policy](frontend-csp.md) before adding
 a browser origin. `VITE_CSP_CROWDSET_UPLOAD_ORIGIN` is an optional exact upload
-origin for deployments serving Crowdset through nginx.
+origin for deployments serving Crowdset through nginx. `VITE_PERF_INGEST_URL` is the optional
+address for [perf events](../infra/apps/perf-ingest/README.md#setup-in-this-order).
 
 The publishable/anon key is intentionally browser-visible. Supabase row-level
 security remains the authorization boundary. Do not substitute a secret or

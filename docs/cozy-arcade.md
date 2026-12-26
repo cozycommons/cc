@@ -1101,6 +1101,15 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
   stamp shows the bundle hash and its report leaves the build out.
 - **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.
 
+- **Second copy.** With `VITE_PERF_INGEST_URL` set, the same facts also go to the [perf inbox](../projects/perf/README.md), which groups them
+  into issues and does not need the VPS. It also gets loads of people signed out and pages whose code did not download.
+
+### Compressed package files
+
+The API makes `.gz`, `.zst` and `.br` copies of a package's scripts and wasm after it unpacks one. An archive may bring its own, named after the
+file, such as `files/<digest>.zst`. Each is expanded and compared with its file first. One that differs, or belongs to no file, is dropped, and the
+API makes its own.
+
 ### Find and fix a slow game
 
 1. Ask an agent, for example "Halo felt choppy last night". It calls `arcade_performance(game="halo-ce", days=1, only_mine=true)`.

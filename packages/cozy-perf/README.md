@@ -37,7 +37,7 @@ error logs.
 
 `createPerfClient({ endpoint, app, build, getTicket })` sends events as `text/plain`, so there is no CORS preflight, in
 beacons of at most 4096 bytes. The newest 20 that were not sent wait in `localStorage` for the next start, event or
-`online`. The ticket goes in the body and is never stored.
+`online`. The ticket goes in the body, and never into the outbox.
 
 `x-enum` in `schema.json` names the list at the top of the file that a field's value comes from.
 

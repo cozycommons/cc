@@ -451,7 +451,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app-edge == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,7 +460,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: infra/apps/edge/package-lock.json
+          cache-dependency-path: |
+            infra/apps/edge/package-lock.json
+            infra/apps/perf-ingest/package-lock.json
+            projects/perf/package-lock.json
       - name: Verify app edge Worker
         working-directory: infra/apps/edge
         run: |
@@ -468,6 +471,17 @@ jobs:
           npm run typecheck
           npm test
           npx wrangler deploy --dry-run
+      - name: Verify perf ingest Worker against the real perf app
+        run: |
+          (cd projects/perf && npm ci --ignore-scripts)
+          cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+          npx wrangler deploy --dry-run
+      - name: Test the perf library and the cozy CLI
+        run: |
+          (cd packages/cozy-perf && npm test)
+          (cd packages/cozy-cli && npm test)
 
   trips:
     needs: changes

@@ -5,6 +5,7 @@ import { lazyWithRecovery } from './lazyWithRecovery.js';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
 import { recoverChunkLoad } from './chunkRecovery.js';
 import { decodePhotoCode } from '@cozy/perf/photoCode.mjs';
+import { sender } from './perf/perfClient.js';
 
 vi.mock('./chunkRecovery.js', () => ({ recoverChunkLoad: vi.fn(() => false) }));
 afterEach(() => { vi.restoreAllMocks(); });
@@ -12,6 +13,7 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const error = new Error('Failed to fetch dynamically imported module: /assets/old.js');
   const importer = vi.fn().mockRejectedValue(error);
+  const emit = vi.spyOn(sender, 'emit');
   const Page = lazyWithRecovery(importer);
   render(<ChunkErrorBoundary><Suspense fallback={null}><Page /></Suspense></ChunkErrorBoundary>);
   expect(await screen.findByRole('alert')).toHaveTextContent('This page couldn’t load');
@@ -22,6 +24,10 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   expect(screen.getByRole('alert')).toHaveTextContent('did not download. (chunk_load)');
   expect(importer).toHaveBeenCalledOnce();
   expect(recoverChunkLoad).toHaveBeenCalledWith(error);
+  // Sent by a page that knows no session.
+  expect(emit.mock.calls).toEqual([[{
+    trace: expect.stringMatching(/^[0-9a-f]{16}$/), stage: 'chunk', status: 'error', error_class: 'chunk_load', photo_code: code, surface: 'commons',
+  }]]);
 });
 
 it('names a crash as one, makes no request, and copies the code', async () => {

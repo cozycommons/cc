@@ -67,7 +67,8 @@ def test_load_reports_and_the_contract_name_the_same_things():
         return get_args(performance.LoadReport.model_fields[field].annotation)
 
     assert choices("outcome") == schema.OUTCOMES
-    assert choices("cache") == schema.CACHE_STATES
+    # A browser says "evicted" only to the perf inbox. The load reports have a database check that does not know it.
+    assert choices("cache") == tuple(state for state in schema.CACHE_STATES if state != "evicted")
     assert set(choices("surface")) <= set(schema.SURFACES)
     assert performance.LOAD_GAME_PATTERN == schema.SCHEMA["LoadEvent"]["properties"]["game"]["pattern"]
 
@@ -199,6 +200,72 @@ def test_a_big_backlog_goes_out_in_parts():
     assert len(ingest.requests) == 3 and ingest.sent() == list(range(1100))
 
 
+def flushed(held, ingest):
+    async def run():
+        async with httpx.AsyncClient(transport=ingest.transport) as client:
+            return await ring.flush(held, client, "https://perf.example.test", SECRET)
+    return asyncio.run(run())
+
+
+def test_no_batch_is_larger_than_the_ingest_worker_takes(monkeypatch):
+    monkeypatch.setenv("GIT_SHA", "a" * 40)
+    held, ingest = PerfRing(), Ingest()
+    for n in range(400):
+        held.record({"n": n, "text": "x" * 4000})
+    assert flushed(held, ingest)
+    assert ingest.sent() == list(range(400)) and len(ingest.requests) > 1
+    assert max(len(request.content) for request in ingest.requests) <= 256 * 1024
+
+
+@pytest.mark.parametrize("code", [400, 413, 422])
+def test_a_refused_batch_is_counted_and_does_not_hold_back_the_next(code):
+    held, ingest = PerfRing(), Ingest(code)
+    for n in range(501):
+        held.record({"n": n})
+    assert flushed(held, ingest)
+    assert [json.loads(request.content)["dropped"] for request in ingest.requests] == [0, 500]
+    assert ingest.sent()[-1] == 500 and len(held) == 0 and held.dropped == 0
+
+
+def test_an_ingest_that_refuses_everything_ends_the_flush():
+    held, ingest = PerfRing(), Ingest(*[422] * 10)
+    held.record({"n": 1})
+    assert not flushed(held, ingest)
+    assert len(ingest.requests) == 2
+
+
+@pytest.mark.parametrize(("env", "build"), [
+    ({"GIT_SHA": "a" * 40, "SOURCE_COMMIT": "b" * 40}, "a" * 40), ({"SOURCE_COMMIT": "b" * 40}, "b" * 40), ({}, None), ({"GIT_SHA": "unknown"}, None),
+    ({"GIT_SHA": 'a"' + "b" * 20}, None),
+])
+def test_a_batch_names_the_build_it_came_from(monkeypatch, env, build):
+    for name in ("GIT_SHA", "SOURCE_COMMIT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    held, ingest = PerfRing(), Ingest()
+    held.record({"n": 1})
+    assert flushed(held, ingest)
+    assert json.loads(ingest.requests[0].content).get("build") == build
+
+
+def test_uploads_and_tickets_have_different_secrets():
+    main = (BACKEND / "main.py").read_text()
+    assert 'os.getenv("PERF_INGEST_SECRET", "")' in main and "PERF_TICKET_SECRET" not in main
+
+
+def test_the_ingest_worker_and_the_api_make_the_same_signatures(monkeypatch):
+    path = BACKEND.parents[2] / "infra/apps/perf-ingest/tests/vectors.json"
+    if not path.is_file():
+        pytest.skip("the image has no infra/ folder")
+    vectors = json.loads(path.read_text())
+    monkeypatch.setenv("PERF_TICKET_SECRET", vectors["ticket_secret"])
+    assert ticket.mint_ticket(vectors["user_id"], now=vectors["minted_at"])["ticket"] == vectors["ticket"]
+    assert ticket.pseudonym(vectors["ticket_secret"], vectors["user_id"]) == vectors["pseudonym"]
+    signature = ring.hmac.new(vectors["ingest_secret"].encode(), vectors["body"].encode(), "sha256").hexdigest()
+    assert vectors["signature"] == f"v1={signature}"
+
+
 def test_without_an_address_the_flusher_ends_at_once():
     asyncio.run(asyncio.wait_for(ring.run_perf_flusher(PerfRing(), None), 1))
 
@@ -247,11 +314,18 @@ def test_the_thread_limit_can_be_set_within_reason(monkeypatch, value, threads):
 
 
 def test_no_fridge_route_uses_the_shared_threads():
-    names = {node.attr if isinstance(node, ast.Attribute) else node.id
-             for node in ast.walk(ast.parse((BACKEND / "fridge/routes.py").read_text()))
-             if isinstance(node, (ast.Attribute, ast.Name))}
-    assert "in_fridge_thread" in names
-    assert not names & {"run_in_threadpool", "run_sync", "to_thread"}
+    def names(tree):
+        return {node.attr if isinstance(node, ast.Attribute) else node.id
+                for node in ast.walk(tree) if isinstance(node, (ast.Attribute, ast.Name))}
+
+    shared = {"run_in_threadpool", "run_sync", "to_thread"}
+    routes = names(ast.parse((BACKEND / "fridge/routes.py").read_text()))
+    assert "in_fridge_thread" in routes and not routes & shared
+    # Sign-in is not Fridge work, so it must not wait behind it.
+    bo1 = {node.name: names(node) for node in ast.parse((BACKEND / "arcade/bo1_fridge.py").read_text()).body
+           if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    assert "in_fridge_thread" in bo1["_retry_when_store_fails"]
+    assert {name for name, used in bo1.items() if used & shared} == {"_fridge_owner_user_id"}
 
 
 # Backpressure

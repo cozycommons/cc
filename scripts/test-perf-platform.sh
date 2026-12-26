@@ -5,7 +5,6 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 backend_dir="$repo_dir/projects/commons/backend"
 web_dir="$repo_dir/projects/commons/web"
 RUFF_VERSION="$(sed -n 's/^ruff==\([0-9.]*\).*/\1/p' "$repo_dir/requirements-ci.txt")"
-# Each is tested from the commit that adds its package.json.
 PERF_PACKAGES='packages/cozy-perf packages/cozy-cli infra/apps/perf-ingest projects/perf'
 
 usage() {
@@ -18,10 +17,10 @@ Runs every check of the perf and reliability platform, or only the named groups:
   web       Kids Arcade, Arcade, lobby and chunk-recovery tests, and eslint
   e2e       Production build, then the Kids Arcade speed run in headless Chrome
   node      The `fridge serve` Go tests (skipped without Go)
-  packages  npm test in the perf packages that exist so far
+  packages  npm test in the perf packages, after npm ci in those that have a lockfile and no node_modules
 
 It works from any worktree. A worktree without its own virtualenv or node_modules
-borrows those of the main checkout, and leaves no files behind.
+borrows those of the main checkout. Only the installs of the packages group stay, and Git ignores those.
 
 Environment:
   BACKEND_VENV_DIR      Backend virtualenv to use
@@ -131,7 +130,7 @@ start_backend() {
     tests/test_arcade_performance.py tests/test_arcade_performance_summary.py tests/test_arcade_performance_db.py \
     tests/test_arcade_kids.py tests/test_arcade_agent_tools.py tests/test_cozy_perf.py \
     tests/test_route_usage.py tests/test_route_usage_db.py tests/test_espn_public_compression.py \
-    tests/test_service_health.py tests/test_arcade_vault.py tests/test_arcade_handheld.py tests/test_supabase_jwt.py
+    tests/test_service_health.py tests/test_arcade_package.py tests/test_api_egress.py tests/test_arcade_vault.py tests/test_arcade_handheld.py tests/test_supabase_jwt.py
   start backend-fridge run_fridge_pytest
   # The slowest file, in three parts. The last runs whatever the others leave, so a new test is never missed.
   start backend-mcp-safety-1 run_pytest tests/test_cc_mcp_tool_safety.py -k 'no_token or missing_scope'
@@ -167,7 +166,8 @@ run_e2e() {
 }
 
 start_web() {
-  start web-tests-kids in_dir "$web_dir" npm test -- src/arcade/KidsArcade.test.jsx src/lazyWithRecovery.test.jsx src/chunkRecovery.test.js
+  start web-tests-kids in_dir "$web_dir" npm test -- src/arcade/KidsArcade.test.jsx src/lazyWithRecovery.test.jsx src/chunkRecovery.test.js \
+    src/perf nginx.test.js src/arcade/policy.test.js src/CspBoundary.test.jsx
   start web-tests-arcade in_dir "$web_dir" npm test -- src/arcade/Arcade.test.jsx
   start web-tests-lobbies in_dir "$web_dir" npm test -- src/arcade/Bo1Lobby.test.jsx src/arcade/OpenbfLobby.test.jsx
   start web-lint in_dir "$web_dir" npm run lint
@@ -184,13 +184,37 @@ start_node() {
 
 start_packages() {
   local package
+  # One at a time and before any test, because the ingest tests also use the install of projects/perf.
   for package in $PERF_PACKAGES; do
-    if [[ ! -f "$repo_dir/$package/package.json" ]]; then
-      printf 'SKIP  %s: not built yet\n' "$package"
-      continue
+    if [[ -f "$repo_dir/$package/package-lock.json" && ! -d "$repo_dir/$package/node_modules" ]]; then
+      if ! (cd "$repo_dir/$package" && npm ci --ignore-scripts --no-audit --no-fund) >"$work_dir/install.log" 2>&1; then
+        tail -20 "$work_dir/install.log" >&2
+        fail_setup "$package: npm ci failed."
+        return 0
+      fi
     fi
-    start "$(basename "$package")" in_dir "$repo_dir/$package" npm test
   done
+  for package in $PERF_PACKAGES; do
+    if [[ "$package" != packages/cozy-cli ]]; then start "$(basename "$package")" in_dir "$repo_dir/$package" npm test; fi
+  done
+}
+
+report() {
+  local index=0 name
+  while [[ "$index" -lt "${#pids[@]}" ]]; do
+    name="${names[$index]}"
+    if wait "${pids[$index]}"; then
+      printf 'PASS  %s\n' "$name"
+      grep -E '(passed|Tests +|"p99Ms"|^ℹ pass)' "$work_dir/$name.log" | tail -1 | sed 's/^ */      /' || true
+    else
+      failed=1
+      printf 'FAIL  %s\n' "$name"
+      tail -60 "$work_dir/$name.log" | sed 's/^/      /'
+    fi
+    index=$((index + 1))
+  done
+  names=()
+  pids=()
 }
 
 if wanted backend; then start_backend; fi
@@ -203,20 +227,10 @@ fi
 if wanted node; then start_node; fi
 if wanted packages; then start_packages; fi
 
-index=0
-while [[ "$index" -lt "${#pids[@]}" ]]; do
-  name="${names[$index]}"
-  if wait "${pids[$index]}"; then
-    printf 'PASS  %s\n' "$name"
-    grep -E '(passed|Tests +|"p99Ms")' "$work_dir/$name.log" | tail -1 | sed 's/^ */      /' || true
-  else
-    failed=1
-    printf 'FAIL  %s\n' "$name"
-    tail -60 "$work_dir/$name.log" | sed 's/^/      /'
-  fi
-  index=$((index + 1))
-done
-pids=()
+report
+# Its live tests time a real Chrome, which starves next to everything above.
+if wanted packages; then start cozy-cli in_dir "$repo_dir/packages/cozy-cli" npm test; fi
+report
 
 if [[ "$failed" -ne 0 ]]; then
   printf '\nPerf platform checks failed.\n' >&2
