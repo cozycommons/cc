@@ -101,8 +101,8 @@ change:
   two tabs waking with an expired session refresh it once.
 
 ```sh
-# From projects/commons/web, after the same build as above. Takes about 10 seconds.
-npm run test:cross-tab-auth
+# From projects/commons/web. Builds dist/ automatically if needed (~10 s once built; pass --build after edits).
+npm run test:cross-tab-auth -- --build
 ```
 
 ### Signing in
