@@ -24,7 +24,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 ### Arcade
 
-- [Lily Pairs](../projects/commons/web/src/arcade/LilyPairs.jsx) at `/arcade/lily-pairs` is a public, browser-only flower matching game.
+- [Rhino Rush](../projects/commons/web/src/arcade/CousinGame.jsx) at `/arcade/cousin-game` is a public 3D parkour game with keyboard and touch controls.
 
 - This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
   (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms

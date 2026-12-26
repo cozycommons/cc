@@ -1,0 +1,150 @@
+.rhino {
+  position: fixed;
+  inset: 0;
+  background: #99e2ff;
+  touch-action: none;
+  user-select: none;
+  color: white;
+  font: 700 15px system-ui;
+  overflow: hidden;
+}
+.rhino canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.rhino header,
+.rhino footer,
+.rhino header a,
+.rhino aside,
+.rhino section,
+.rhino button.rhino-stick {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rhino header {
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.rhino header > * {
+  pointer-events: auto;
+}
+.rhino header a,
+.rhino aside,
+.rhino section,
+.rhino footer button,
+.rhino-stick {
+  background: #182346e8;
+  box-shadow: 0 4px 0 #10173066;
+  border: 2px solid #ffffff80;
+  border-radius: 18px;
+  padding: 10px 14px;
+  color: white;
+}
+.rhino header a {
+  position: static;
+}
+.rhino section {
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.rhino b {
+  color: #ffe67a;
+}
+.rhino aside {
+  bottom: 24px;
+  left: 24px;
+  pointer-events: none;
+}
+.rhino footer {
+  bottom: 22px;
+  right: 22px;
+}
+.rhino footer button {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: 80px;
+  cursor: pointer;
+  touch-action: none;
+}
+.rhino footer button:nth-child(2) {
+  background: #d64620;
+}
+.rhino footer button:nth-child(3) {
+  background: #7245cc;
+}
+.rhino footer button:last-child {
+  background: #1476bf;
+}
+.rhino kbd {
+  font: 600 12px system-ui;
+  opacity: 0.85;
+}
+.rhino footer button:active {
+  transform: translateY(4px);
+}
+.rhino button.rhino-stick {
+  display: none;
+  bottom: 26px;
+  left: 22px;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  justify-content: center;
+  background: #18234670;
+  touch-action: none;
+}
+.rhino-stick span {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 3px 6px #18234680;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .rhino button.rhino-stick {
+    display: flex;
+  }
+  .rhino aside,
+  .rhino kbd {
+    display: none;
+  }
+  .rhino footer {
+    gap: 6px;
+    right: 10px;
+    bottom: 30px;
+  }
+  .rhino footer button {
+    font-size: 12px;
+    width: 58px;
+    padding: 10px 0;
+  }
+  .rhino footer button:first-child {
+    position: absolute;
+    right: 0;
+    bottom: 76px;
+  }
+  .rhino button.rhino-stick {
+    left: 10px;
+    width: 104px;
+    height: 104px;
+  }
+}
+@media (max-width: 620px) {
+  .rhino section {
+    top: 72px;
+    font-size: 13px;
+  }
+}
