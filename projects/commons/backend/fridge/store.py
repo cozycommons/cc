@@ -19,6 +19,7 @@ OBJECT_COLUMNS = ('sha256,kind,class,label,size,packed,wrapped_key,replicas_requ
 TASK_COLUMNS = 'id,kind,sha256,params,lease_until'
 LIBRARY_COLUMNS = 'id,owner_user_id,label,kind,entry,app,member_count,bytes,published_at'
 GRANT_COLUMNS = 'id,library_id,owner_user_id,grantee_user_id,expires_at,created_at,revoked_at'
+SHARE_HISTORY = 20
 MEMBER_COLUMNS = 'path,size,sha256,content_type'
 ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
 SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
@@ -401,6 +402,12 @@ class Store:
                 .is_('revoked_at', 'null').limit(1).execute().data)
         return rows[0]['owner_user_id'] if rows else None
 
+    def readers_of_everything(self, owner_user_id: str) -> set[str]:
+        rows = (self.client.table('commons_test_accounts').select('test_user_id')
+                .eq('owner_user_id', owner_user_id).eq('opens_everything', True)
+                .is_('revoked_at', 'null').execute().data or [])
+        return {row['test_user_id'] for row in rows}
+
     def library_grants(self, owner_user_id: str, library_id: str) -> list[dict]:
         moment = now()
         rows = (self.table('library_grants').select(GRANT_COLUMNS)
@@ -453,8 +460,46 @@ class Store:
             query = query.in_('library_id', library_ids)
         query.execute()
 
+    def share_people(self, owner_user_id: str) -> list[dict]:
+        rows = self.client.rpc('fridge_share_people', {'p_owner_user_id': owner_user_id}).execute().data or []
+        if not rows:
+            return []
+        ids = [row['grantee_user_id'] for row in rows]
+        names = self.display_names(ids)
+        usernames = self.usernames(ids)
+        return sorted(({'user_id': row['grantee_user_id'], 'username': usernames.get(row['grantee_user_id']),
+                        'name': names.get(row['grantee_user_id']), 'until': row['until']} for row in rows),
+                      key=lambda person: person['username'] or '')
+
+    def usernames(self, user_ids: list[str]) -> dict[str, str]:
+        rows = (self.client.table('commons_profiles').select('user_id,username')
+                .in_('user_id', user_ids).execute().data or [])
+        return {row['user_id']: row['username'] for row in rows if row.get('username')}
+
+    def node_share(self, owner_user_id: str, node_id: str, grantee_user_id: str, library_ids: list[str],
+                   shared: bool) -> list[str]:
+        try:
+            return self.client.rpc('fridge_node_share', {
+                'p_owner_user_id': owner_user_id, 'p_node_id': node_id, 'p_grantee_user_id': grantee_user_id,
+                'p_library_ids': library_ids, 'p_shared': shared,
+            }).execute().data or []
+        except APIError as error:
+            raise refused(error) from None
+
+    def share_history(self, owner_user_id: str) -> list[dict]:
+        columns = 'library_id,grantee_user_id,created_at,revoked_at,granted_by_node,revoked_by_node'
+        events = []
+        for shared, at, by in ((True, 'created_at', 'granted_by_node'), (False, 'revoked_at', 'revoked_by_node')):
+            query = self.table('library_grants').select(columns).eq('owner_user_id', owner_user_id)
+            if not shared:
+                query = query.not_.is_('revoked_at', 'null')
+            rows = query.order(at, desc=True).limit(SHARE_HISTORY).execute().data or []
+            events += [{'at': row[at], 'shared': shared, 'library_id': row['library_id'],
+                        'grantee_user_id': row['grantee_user_id'], 'node_id': row[by]} for row in rows]
+        return sorted(events, key=lambda event: datetime.fromisoformat(event['at']), reverse=True)[:SHARE_HISTORY]
+
     def grant_library(self, owner_user_id: str, library_id: str, grantee_user_id: str,
-                      expires_at: str | None) -> dict:
+                      expires_at: str | None, node_id: str | None = None) -> dict:
         existing = (self.table('library_grants').select(GRANT_COLUMNS)
                     .eq('library_id', library_id).eq('owner_user_id', owner_user_id)
                     .eq('grantee_user_id', grantee_user_id).is_('revoked_at', 'null')
@@ -470,6 +515,7 @@ class Store:
             'owner_user_id': owner_user_id,
             'grantee_user_id': grantee_user_id,
             'expires_at': expires_at,
+            'granted_by_node': node_id,
         }).execute().data[0]
         names = self.display_names([grantee_user_id])
         return {**created, 'grantee_name': names.get(grantee_user_id)}
