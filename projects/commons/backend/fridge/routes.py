@@ -968,6 +968,9 @@ def share_like(fridge: Store, owner_id: str, source_id: str, library_id: str, no
             fridge.grant_library(owner_id, library_id, row['grantee_user_id'], row['expires_at'], node_id)
 
 
+OPENS_EVERYTHING = 'This is a test account that opens everything you have. Turn that off in Test accounts for sharing to matter.'
+
+
 def names_open(rows: list[shares.Thing], held: set[str]) -> list[str]:
     return [row.name for row in rows if held.issuperset(row.newest)]
 
@@ -980,6 +983,7 @@ def node_shares(node=Depends(current_node), fridge: Store = Depends(store)):
     grants = fridge.owner_grants(owner_id)
     held = {person['user_id']: {row['library_id'] for row in grants if row['grantee_user_id'] == person['user_id']}
             for person in people}
+    readers = fridge.readers_of_everything(owner_id)
     named = {library_id: row.name for row in rows for library_id in row.all}
     who = {person['user_id']: person['username'] for person in people}
     machines = {machine['id']: machine['name'] for machine in fridge.nodes(owner_id)}
@@ -988,6 +992,7 @@ def node_shares(node=Depends(current_node), fridge: Store = Depends(store)):
     who |= fridge.usernames(others) if others else {}
     return {
         'people': [{'username': person['username'], 'name': person['name'], 'until': person['until'],
+                    'opens_everything': person['user_id'] in readers,
                     'can_open': names_open(rows, held[person['user_id']])} for person in people],
         'things': [{'name': row.name, 'title': row.title, 'group': row.group, 'shareable': not row.own_copy,
                     **({'note': row.note} if row.note else {})} for row in rows],
@@ -1022,12 +1027,15 @@ def change_node_shares(node=Depends(current_node), raw: bytes = Depends(raw_body
     if ids and not form.dry_run:
         ids = fridge.node_share(owner_id, node['id'], grantee_id, ids, form.shared)
     after = held | set(ids) if form.shared else held - set(ids)
+    opens_everything = grantee_id in fridge.readers_of_everything(owner_id)
     changed = [row for row in picked if not set(ids).isdisjoint(row.all)]
     return {
         'username': person['username'], 'name': person['name'], 'shared': form.shared, 'dry_run': form.dry_run,
         'changed': [row.name for row in changed], 'unchanged': [row.name for row in picked if row not in changed],
         'can_open': names_open(rows, after), 'until': person['until'],
-        'notes': sorted({row.note for row in changed if form.shared and row.note}),
+        'opens_everything': opens_everything,
+        'notes': sorted({row.note for row in changed if form.shared and row.note}
+                        | ({OPENS_EVERYTHING} if opens_everything else set())),
     }
 
 

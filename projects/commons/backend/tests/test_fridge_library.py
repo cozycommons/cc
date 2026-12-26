@@ -1721,7 +1721,7 @@ def test_machines_name_the_same_things_the_sharing_page_shows():
 
 
 @needs_database
-def test_a_machine_changes_access_only_for_people_already_added(fridge, tmp_path):
+def test_a_machine_changes_access_only_for_people_already_added(fridge, tmp_path, monkeypatch):
     client, (alice, bob), sql = fridge
     settings = config(tmp_path, max_bytes=1000)
     lib = library_for(client, alice, settings)
@@ -1775,9 +1775,17 @@ def test_a_machine_changes_access_only_for_people_already_added(fridge, tmp_path
     assert bob not in json.dumps(page) and '@' not in json.dumps(page)
     assert bob_machine.machine.get('/fridge/node/shares', headers=bob_machine.auth).json()['people'] == []
 
+    assert page['people'][0]['opens_everything'] is False
     assert ask(False, 'halo').json()['changed'] == ['halo'] and bob_sees() == {lib.library_id, pokemon}
     assert set(ask(False, everything=True).json()['changed']) == {'pokemon', 'clips'} and bob_sees() == set()
     assert ask(True, 'pokemon').json()['changed'] == ['pokemon'] and bob_sees() == {pokemon}
+
+    monkeypatch.setattr(Store, 'readers_of_everything', lambda self, owner: {bob} if owner == alice else set())
+    trial = ask(False, 'pokemon', dry_run=True).json()
+    assert trial['opens_everything'] and any('test account' in note for note in trial['notes'])
+    assert listed()['people'][0]['opens_everything']
+    monkeypatch.undo()
+    assert Store(client).readers_of_everything(alice) == set()
 
     assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
     assert ask(True, 'pokemon').status_code == 403 and bob_sees() == set()

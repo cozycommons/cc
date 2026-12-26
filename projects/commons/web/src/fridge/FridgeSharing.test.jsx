@@ -1,7 +1,9 @@
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import FridgeSharing from './FridgeSharing.jsx';
+import FridgeShares from './FridgeShares.jsx';
 
 const mocked = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('../components/commonsIdentity.js', () => ({ commonsRequest: (...args) => mocked.request(...args) }));
@@ -171,4 +173,23 @@ it('explains an unknown email, and never leaves the page empty when the list fai
   expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByLabelText('Their username or email')).toBeInTheDocument();
+});
+
+const everythingTester = async (path) => (path === '/account/test-accounts/summary'
+  ? { test_accounts: [{ user_id: 'u-tester', label: 'Agent', opens_everything: true }] } : { grants: [] });
+
+it('says a test account already opens everything instead of offering switches that cannot stick', async () => {
+  mocked.request.mockImplementation(everythingTester);
+  render(<FridgeSharing items={items} />, { wrapper: MemoryRouter });
+  expect(await screen.findByText(/Can open everything in your Fridge/)).toBeInTheDocument();
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Remove all' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'turn that off in Test accounts' })).toHaveAttribute('href', '/admin?section=testers');
+});
+
+it('names test accounts that open everything when sharing one file', async () => {
+  mocked.request.mockImplementation(everythingTester);
+  render(<FridgeShares item={items[2]} title="Battlefront" open onOpenChange={() => {}} />, { wrapper: MemoryRouter });
+  expect(await screen.findByText(/Your test accounts can open this too.*Agent/)).toBeInTheDocument();
+  expect(screen.queryByText(/Private to you/)).not.toBeInTheDocument();
 });

@@ -20,6 +20,16 @@ AGENT_KEY_PREFIX = 'cct_'
 TESTER_EMAIL_DOMAIN = 'testers.cozycommons.invalid'
 SIGNIN_CODE_TTL_SECONDS = 300
 MAX_TEST_ACCOUNTS_PER_OWNER = 10
+MAX_COMPUTERS_PER_ACCOUNT = 20
+MAX_ACCOUNTS_PER_CONNECT = 4
+COMPUTER_NAME_MAX_LENGTH = 40
+DEFAULT_LABEL = 'Agent'
+CONNECT_TTL_SECONDS = 600
+CONNECT_POLL_SECONDS = 3
+MAX_WAITING_CONNECTS = 200
+CONNECT_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+CONNECT_CODE_RE = re.compile(rf'^[{CONNECT_ALPHABET}]{{8}}$')
+CONNECT_SECRET_PREFIX = 'ccp_'
 LABEL_MAX_LENGTH = 80
 APP_SLUG_RE = re.compile(r'^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}$')
 RESERVED_TARGET_SLUGS = frozenset({
@@ -79,13 +89,20 @@ def is_test_account_in_db(client: Any, user_id: str) -> bool:
     return bool(rows)
 
 
-def normalize_label(raw: str) -> str:
+def normalize_label(raw: str, limit: int = LABEL_MAX_LENGTH) -> str:
     cleaned = ' '.join(raw.strip().split()) if isinstance(raw, str) else ''
-    if not cleaned or len(cleaned) > LABEL_MAX_LENGTH:
-        raise TestAccountError(422, f'Name must be 1–{LABEL_MAX_LENGTH} characters.')
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+    if not cleaned or len(cleaned) > limit:
+        raise TestAccountError(422, f'Name must be 1–{limit} characters.')
+    if not cleaned.isprintable():
         raise TestAccountError(422, 'Name contains unsupported characters.')
     return cleaned
+
+
+def normalize_connect_code(raw: str) -> str:
+    code = raw.replace('-', '').strip().upper()
+    if not CONNECT_CODE_RE.fullmatch(code):
+        raise TestAccountError(404, 'This request has expired. Ask your agent for a new link.')
+    return code
 
 
 def safe_next_path(raw: str | None) -> str | None:
@@ -232,7 +249,7 @@ class TestAccountStore:
     def list_for_owner(self, owner_user_id: str) -> list[dict[str, Any]]:
         rows = (
             self.client.table('commons_test_accounts')
-            .select('id,owner_user_id,test_user_id,label,created_at,last_used_at')
+            .select('id,owner_user_id,test_user_id,label,opens_everything,created_at,last_used_at')
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -243,11 +260,10 @@ class TestAccountStore:
         if not rows:
             return []
         account_ids = [row['id'] for row in rows]
-        test_user_ids = [row['test_user_id'] for row in rows]
 
         token_rows = (
             self.client.table('commons_test_account_tokens')
-            .select('test_account_id,token_prefix,created_at,last_used_at')
+            .select('id,test_account_id,name,created_at,last_used_at')
             .in_('test_account_id', account_ids)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -255,57 +271,25 @@ class TestAccountStore:
             .data
             or []
         )
-        active_tokens: dict[str, dict[str, Any]] = {}
+        computers: dict[str, list[dict[str, Any]]] = {}
         for tok in token_rows:
-            active_tokens.setdefault(tok['test_account_id'], tok)
+            computers.setdefault(tok['test_account_id'], []).append(
+                {key: tok.get(key) for key in ('id', 'name', 'created_at', 'last_used_at')})
 
-        profiles = commons_profile.shared_profiles(self.client, test_user_ids)
-
-        grant_rows = (
-            self.client.table('fridge_library_grants')
-            .select('grantee_user_id,library_id,expires_at')
-            .eq('owner_user_id', owner_user_id)
-            .in_('grantee_user_id', test_user_ids)
-            .is_('revoked_at', 'null')
-            .execute()
-            .data
-            or []
-        )
-        now = now_utc()
-        grant_counts: dict[str, int] = {}
-        for grant in grant_rows:
-            expires_at = grant.get('expires_at')
-            if expires_at:
-                try:
-                    if datetime.fromisoformat(expires_at.replace('Z', '+00:00')) <= now:
-                        continue
-                except ValueError:
-                    continue
-            uid = grant['grantee_user_id']
-            grant_counts[uid] = grant_counts.get(uid, 0) + 1
-
-        result = []
-        for row in rows:
-            tok = active_tokens.get(row['id'])
-            prof = profiles.get(row['test_user_id'], {})
-            result.append({
-                'id': row['id'],
-                'test_user_id': row['test_user_id'],
-                'label': row['label'],
-                'username': prof.get('username'),
-                'created_at': row['created_at'],
-                'last_used_at': row.get('last_used_at'),
-                'has_active_key': tok is not None,
-                'key_prefix': tok['token_prefix'] if tok else None,
-                'key_last_used_at': tok.get('last_used_at') if tok else None,
-                'shared_library_count': grant_counts.get(row['test_user_id'], 0),
-            })
-        return result
+        return [{
+            'id': row['id'],
+            'test_user_id': row['test_user_id'],
+            'label': row['label'],
+            'opens_everything': row['opens_everything'],
+            'created_at': row['created_at'],
+            'last_used_at': row.get('last_used_at'),
+            'computers': computers.get(row['id'], []),
+        } for row in rows]
 
     def list_active_brief(self, owner_user_id: str) -> list[dict[str, str]]:
         rows = (
             self.client.table('commons_test_accounts')
-            .select('test_user_id,label')
+            .select('test_user_id,label,opens_everything')
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -313,12 +297,13 @@ class TestAccountStore:
             .data
             or []
         )
-        return [{'user_id': row['test_user_id'], 'label': row['label']} for row in rows]
+        return [{'user_id': row['test_user_id'], 'label': row['label'], 'opens_everything': row['opens_everything']}
+                for row in rows]
 
     def get_owned_active(self, owner_user_id: str, account_id: str) -> dict[str, Any] | None:
         rows = (
             self.client.table('commons_test_accounts')
-            .select('id,owner_user_id,test_user_id,label,created_at,last_used_at')
+            .select('id,owner_user_id,test_user_id,label,opens_everything,created_at,last_used_at')
             .eq('id', account_id)
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
@@ -329,7 +314,7 @@ class TestAccountStore:
         )
         return rows[0] if rows else None
 
-    def create_account(self, owner_user_id: str, raw_label: str) -> tuple[dict[str, Any], str]:
+    def create_account(self, owner_user_id: str, raw_label: str, opens_everything: bool = True) -> dict[str, Any]:
         label = normalize_label(raw_label)
         existing = self.list_active_brief(owner_user_id)
         if len(existing) >= MAX_TEST_ACCOUNTS_PER_OWNER:
@@ -357,25 +342,19 @@ class TestAccountStore:
                     'owner_user_id': owner_user_id,
                     'test_user_id': test_user_id,
                     'label': label,
+                    'opens_everything': opens_everything,
                 })
                 .execute()
                 .data[0]
             )
-            profile_row = commons_profile.own_profile(self.client, created_auth)
+            commons_profile.own_profile(self.client, created_auth)
             prefixed_handle = f'tester-{secrets.token_hex(4)}'
             try:
-                profile_row = commons_profile.update_profile(
+                commons_profile.update_profile(
                     self.client, test_user_id, {'username': prefixed_handle}, user=created_auth
                 )
             except Exception:
                 logger.warning('Could not set prefixed tester username for %s', test_user_id)
-            raw_key, key_hash, key_prefix = _new_agent_key()
-            self.client.table('commons_test_account_tokens').insert({
-                'test_account_id': account_row['id'],
-                'owner_user_id': owner_user_id,
-                'token_hash': key_hash,
-                'token_prefix': key_prefix,
-            }).execute()
         except Exception:
             try:
                 self.client.auth.admin.delete_user(test_user_id)
@@ -383,55 +362,183 @@ class TestAccountStore:
                 logger.warning('Failed cleaning up orphaned test auth user %s', test_user_id)
             raise TestAccountError(503, 'Could not save the test account.') from None
 
-        summary = {
+        return {
             'id': account_row['id'],
             'test_user_id': test_user_id,
             'label': label,
-            'username': profile_row.get('username'),
+            'opens_everything': opens_everything,
             'created_at': account_row['created_at'],
             'last_used_at': None,
-            'has_active_key': True,
-            'key_prefix': key_prefix,
-            'key_last_used_at': None,
-            'shared_library_count': 0,
+            'computers': [],
         }
-        return summary, raw_key
 
-    def rotate_key(self, owner_user_id: str, account_id: str) -> dict[str, str]:
-        account = self.get_owned_active(owner_user_id, account_id)
-        if not account:
-            raise TestAccountError(404, 'Test account not found.')
-        moment = iso_utc(now_utc())
-        (
-            self.client.table('commons_test_account_tokens')
-            .update({'revoked_at': moment})
-            .eq('test_account_id', account_id)
+    def set_opens_everything(self, owner_user_id: str, account_id: str, opens_everything: bool) -> None:
+        changed = (
+            self.client.table('commons_test_accounts')
+            .update({'opens_everything': opens_everything})
+            .eq('id', account_id)
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .execute()
+            .data
         )
+        if not changed:
+            raise TestAccountError(404, 'Test account not found.')
+
+    def add_key(self, owner_user_id: str, account_id: str, raw_name: str) -> dict[str, str]:
+        name = normalize_label(raw_name, COMPUTER_NAME_MAX_LENGTH)
+        account = self.get_owned_active(owner_user_id, account_id)
+        if not account:
+            raise TestAccountError(404, 'Test account not found.')
+        live = (
+            self.client.table('commons_test_account_tokens')
+            .select('id')
+            .eq('test_account_id', account_id)
+            .is_('revoked_at', 'null')
+            .execute()
+            .data
+            or []
+        )
+        if len(live) >= MAX_COMPUTERS_PER_ACCOUNT:
+            raise TestAccountError(409, 'Too many computers are connected. Disconnect one first.')
         raw_key, key_hash, key_prefix = _new_agent_key()
         self.client.table('commons_test_account_tokens').insert({
             'test_account_id': account_id,
             'owner_user_id': owner_user_id,
             'token_hash': key_hash,
             'token_prefix': key_prefix,
+            'name': name,
         }).execute()
-        return {'agent_key': raw_key, 'key_prefix': key_prefix}
+        return {'agent_key': raw_key, 'name': name}
 
-    def revoke_keys(self, owner_user_id: str, account_id: str) -> None:
-        account = self.get_owned_active(owner_user_id, account_id)
-        if not account:
-            raise TestAccountError(404, 'Test account not found.')
-        moment = iso_utc(now_utc())
-        (
+    def disconnect(self, owner_user_id: str, account_id: str, computer_id: str) -> None:
+        revoked = (
             self.client.table('commons_test_account_tokens')
-            .update({'revoked_at': moment})
+            .update({'revoked_at': iso_utc(now_utc())})
+            .eq('id', computer_id)
             .eq('test_account_id', account_id)
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .execute()
+            .data
         )
+        if not revoked:
+            raise TestAccountError(404, 'That computer is already disconnected.')
+
+    def start_connect(self, raw_name: str, raw_accounts: list[str]) -> dict[str, Any]:
+        name = normalize_label(raw_name, COMPUTER_NAME_MAX_LENGTH)
+        accounts = [normalize_label(label) for label in raw_accounts]
+        if len({label.casefold() for label in accounts}) < len(accounts):
+            raise TestAccountError(422, 'Give each test account a different name.')
+        code = ''.join(secrets.choice(CONNECT_ALPHABET) for _ in range(8))
+        secret = CONNECT_SECRET_PREFIX + secrets.token_urlsafe(32)
+        started = self.client.rpc('commons_start_test_connect', {
+            'p_code': code, 'p_secret_hash': hash_secret(secret), 'p_name': name, 'p_accounts': accounts,
+            'p_seconds': CONNECT_TTL_SECONDS, 'p_cap': MAX_WAITING_CONNECTS,
+        }).execute().data
+        if started is not True:
+            raise TestAccountError(503, 'Too many computers are waiting. Try again in a few minutes.')
+        return {'code': f'{code[:4]}-{code[4:]}', 'secret': secret, 'name': name,
+                'expires_in_seconds': CONNECT_TTL_SECONDS, 'poll_seconds': CONNECT_POLL_SECONDS}
+
+    def claim_connect(self, raw_secret: str) -> dict[str, Any]:
+        keys = [_new_agent_key() for _ in range(MAX_ACCOUNTS_PER_CONNECT)]
+        answer = self.client.rpc('commons_claim_test_connect', {
+            'p_secret_hash': hash_secret(raw_secret), 'p_token_hashes': [key_hash for _, key_hash, _ in keys],
+            'p_token_prefixes': [prefix for _, _, prefix in keys], 'p_cap': MAX_COMPUTERS_PER_ACCOUNT,
+        }).execute().data
+        if answer['status'] != 'connected':
+            return answer
+        return {'status': 'connected', 'accounts': [
+            {'label': label, 'agent_key': raw_key} for label, (raw_key, _, _) in zip(answer['labels'], keys)]}
+
+    def find_connect(self, owner_user_id: str, raw_code: str) -> dict[str, Any]:
+        """A request that still waits, or one this owner already allowed, with the labels in `allowed`."""
+        code = normalize_connect_code(raw_code)
+        rows = (
+            self.client.table('commons_test_connects')
+            .select('id,code,name,accounts,allowed_ids,answered_at,created_at,expires_at')
+            .eq('code', code)
+            .gt('expires_at', iso_utc(now_utc()))
+            .limit(1)
+            .execute()
+            .data
+        )
+        if rows and not rows[0]['answered_at']:
+            return {**rows[0], 'allowed': None}
+        if rows and rows[0]['allowed_ids']:
+            mine = {row['id']: row['label'] for row in self._held(owner_user_id)}
+            if all(account_id in mine for account_id in rows[0]['allowed_ids']):
+                return {**rows[0], 'allowed': [mine[account_id] for account_id in rows[0]['allowed_ids']]}
+        raise TestAccountError(404, 'This request has expired or was already answered. Ask your agent for a new link.')
+
+    def _held(self, owner_user_id: str) -> list[dict[str, Any]]:
+        return (
+            self.client.table('commons_test_accounts')
+            .select('id,label,opens_everything')
+            .eq('owner_user_id', owner_user_id)
+            .is_('revoked_at', 'null')
+            .order('created_at', desc=True)
+            .execute()
+            .data
+            or []
+        )
+
+    def named_accounts(self, owner_user_id: str, names: list[str]) -> list[dict[str, Any] | None]:
+        """This owner's account for each name, the newest if two share it, or None where Allow makes a new one."""
+        by_name = {row['label'].casefold(): row for row in reversed(self._held(owner_user_id))}
+        return [by_name.get(name.casefold()) for name in names]
+
+    def answer_connect(self, owner_user_id: str, raw_code: str, allow: bool, account_id: str | None) -> list[str]:
+        ask = self.find_connect(owner_user_id, raw_code)
+        if ask['allowed']:
+            if allow:
+                return ask['allowed']
+            raise TestAccountError(409, 'You already allowed this. Disconnect it in Test accounts.')
+        accounts, made = [], []
+        if allow and account_id and not ask['accounts']:
+            account = self.get_owned_active(owner_user_id, account_id)
+            if not account:
+                raise TestAccountError(404, 'Test account not found.')
+            accounts = [account]
+        elif allow:
+            wanted = ask['accounts'] or [DEFAULT_LABEL]
+            found = self.named_accounts(owner_user_id, wanted)
+            over = len(self.list_active_brief(owner_user_id)) + found.count(None) - MAX_TEST_ACCOUNTS_PER_OWNER
+            if over > 0:
+                raise TestAccountError(409, (
+                    f'You can have {MAX_TEST_ACCOUNTS_PER_OWNER} test accounts. '
+                    f'Delete {over} in Test accounts, then open this link again.'))
+            for name, account in zip(wanted, found):
+                if not account:
+                    account = self.create_account(owner_user_id, name)
+                    made.append(account)
+                accounts.append(account)
+        answered = (
+            self.client.table('commons_test_connects')
+            .update({'answered_at': iso_utc(now_utc()), 'allowed_ids': [account['id'] for account in accounts] or None})
+            .eq('id', ask['id'])
+            .is_('answered_at', 'null')
+            .gt('expires_at', iso_utc(now_utc()))
+            .execute()
+            .data
+        )
+        if not answered:
+            return self._lost_answer(owner_user_id, raw_code, ask['id'], made)
+        return [account['label'] for account in accounts]
+
+    def _lost_answer(self, owner_user_id: str, raw_code: str, ask_id: str, made: list[dict[str, Any]]) -> list[str]:
+        """Another press answered first. It may have picked up accounts this one made, so only the rest go away."""
+        rows = self.client.table('commons_test_connects').select('allowed_ids').eq('id', ask_id).execute().data
+        kept = (rows[0]['allowed_ids'] or []) if rows else []
+        for account in made:
+            if account['id'] in kept:
+                continue
+            try:
+                self.delete_account(owner_user_id, account['id'])
+            except TestAccountError:
+                logger.warning('Could not remove spare test account %s', account['id'])
+        return self.find_connect(owner_user_id, raw_code)['allowed']
 
     def issue_signin_code(
         self,

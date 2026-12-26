@@ -1,531 +1,251 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Badge, Button, Input } from '@/components/ui';
+import { Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes } from '../fridge/fridgeContent.js';
-import { SECTIONS, rowState, shareRows } from '../fridge/sharing.js';
+import { SECTIONS, peopleOf, rowState, shareRows, withChanges } from '../fridge/sharing.js';
+import { useSaves } from '../fridge/useSaves.js';
 import { adminRequest } from './api.js';
-import { Loading, RequestError } from './AdminControls.jsx';
+import { Confirmation, Loading, RequestError, useConfirmation } from './AdminControls.jsx';
 
-const TARGETS = [
-  { id: 'sprout', label: 'Sprout (sprout.cozycommons.dev)' },
-  { id: 'commons', label: 'Cozy Commons (cozycommons.dev)' },
-  { id: 'workout', label: 'Workout (workout.cozycommons.dev)' },
-  { id: 'chefs', label: 'Cozy Chefs (chefs.cozycommons.dev)' },
-];
+const TARGETS = { sprout: 'Sprout', commons: 'Cozy Commons', workout: 'Workout', chefs: 'Cozy Chefs' };
+const ASK_AN_AGENT = 'Connect this computer to my Cozy Commons test account. In the cozy-commons repo, run '
+  + '`python3 scripts/cozy-tester.py connect`, send me the link and code it prints, and keep it running until I tap Allow.';
+const NO_GRANTS = new Map();
 
-const formatWhen = (value) => (value ? new Date(value).toLocaleString([], {
+const used = (value) => (value ? `Used ${new Date(value).toLocaleString([], {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-}) : 'Never used');
+})}` : 'Not used yet');
 
-function ReadOnlyRow({ row, grantsMap, busy, onToggle }) {
-  const { state } = rowState(row, grantsMap);
-  const titleId = useId();
-  const details = [
-    formatBytes(row.bytes),
-    row.older > 0 && `${row.older} older ${row.older === 1 ? 'copy' : 'copies'} not included`,
-  ].filter(Boolean).join(' · ');
-
-  return (
-    <li className="admin-tester-share-row">
-      <div>
-        <strong id={titleId}>{row.title}</strong>
-        <span className="admin-user-email">{details}</span>
-        {row.note && <span className="admin-user-email">{row.note}</span>}
-      </div>
-      {row.ownCopy && state === 'off' ? (
-        <Badge variant="muted">Can’t be shared</Badge>
-      ) : (
-        <Switch
-          checked={state === 'on'}
-          disabled={busy || (row.ownCopy && state !== 'on')}
-          aria-labelledby={titleId}
-          onCheckedChange={(on) => onToggle(on, on ? row.newest : row.all, row.title)}
-        />
-      )}
-    </li>
-  );
+function CopyButton({ text, children }) {
+  const [said, setSaid] = useState('');
+  useEffect(() => {
+    if (!said) return undefined;
+    const timer = setTimeout(() => setSaid(''), 2500);
+    return () => clearTimeout(timer);
+  }, [said]);
+  const copy = () => navigator.clipboard.writeText(text).then(() => setSaid('Copied'), () => setSaid('Select and copy it'));
+  return <Button variant="outline" onClick={copy}><span aria-live="polite">{said || children}</span></Button>;
 }
 
-function TesterCard({
-  account,
-  rows,
-  grantsMap,
-  fridgeReady,
-  busy,
-  onShareChange,
-  onSignInLink,
-  onRotateKey,
-  onRevokeKey,
-  onDelete,
-}) {
+function SwitchRow({ title, details, children, ...props }) {
+  const id = useId();
+  return <li className="admin-tester-row">
+    <div>
+      <strong id={id}>{title}</strong>
+      <span className="admin-user-email">{details}</span>
+    </div>
+    {children || <Switch aria-labelledby={id} {...props} />}
+  </li>;
+}
+
+function FridgeChoices({ rows, grants, onShare }) {
+  if (!rows) return null;
+  if (rows.length === 0) return <p className="admin-muted">You have not published anything to your Fridge yet.</p>;
+  return SECTIONS.map(([key, title]) => {
+    const inSection = rows.filter((row) => row.section === key && !row.ownCopy);
+    return inSection.length > 0 && <section key={key} aria-label={title}>
+      <h4>{title}</h4>
+      <ul>{inSection.map((row) => <SwitchRow key={row.id} title={row.title} details={formatBytes(row.bytes)}
+        checked={rowState(row, grants).state === 'on'}
+        onCheckedChange={(on) => onShare(on, on ? row.newest : row.all)} />)}</ul>
+    </section>;
+  });
+}
+
+function Secret({ label, value, hint, onClose }) {
+  return <div className="admin-tester-secret">
+    <p>{hint}</p>
+    <Input readOnly data-agent-secret={label} aria-label={label} value={value} onFocus={(event) => event.target.select()} />
+    <div className="admin-row-actions">
+      <CopyButton text={value}>Copy</CopyButton>
+      <Button variant="outline" onClick={onClose}>Done</Button>
+    </div>
+  </div>;
+}
+
+function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
   const [target, setTarget] = useState('sprout');
-  const [linkResult, setLinkResult] = useState(null);
-  const [linkCopied, setLinkCopied] = useState('');
-  const [confirming, setConfirming] = useState('');
+  const [secret, setSecret] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const removal = useConfirmation();
+  const path = `/test-accounts/${encodeURIComponent(account.id)}`;
 
-  const handleGetLink = async () => {
-    setLinkCopied('');
-    const issued = await onSignInLink(account.id, target);
-    if (issued) setLinkResult(issued);
+  const act = async (work, options) => {
+    setBusy(true);
+    await run(work, options);
+    setBusy(false);
   };
+  const signInLink = () => act(async () => {
+    const link = await adminRequest(`${path}/sign-in-link`, { method: 'POST', body: { target } });
+    setSecret({
+      label: 'Sign-in link', value: link.sign_in_url,
+      hint: `Works once, for ${Math.round(link.expires_in_seconds / 60)} minutes. Whoever opens it is signed in to ${TARGETS[target]} as ${account.label}.`,
+    });
+  });
+  const makeKey = () => act(async () => {
+    const made = await adminRequest(`${path}/keys`, { method: 'POST', body: { name: 'Key made by hand' } });
+    setSecret({ label: 'Key', value: made.agent_key, hint: 'Shown once. Save it on the agent’s computer as ~/.config/cozy-commons/tester.key.' });
+  }, { reload: true });
 
-  const copyLink = async () => {
-    if (!linkResult?.sign_in_url) return;
-    try {
-      await navigator.clipboard.writeText(linkResult.sign_in_url);
-      setLinkCopied('Copied');
-    } catch {
-      setLinkCopied('Select the link and copy it.');
-    }
-  };
+  return <article className="admin-panel admin-tester" aria-label={account.label} aria-busy={busy}>
+    <header>
+      <h3>{account.label}</h3>
+      <span className="admin-muted">{used(account.last_used_at)}</span>
+    </header>
 
-  const sharedCount = grantsMap.size;
+    <ul><SwitchRow title="Everything in my Fridge" details="Includes anything you add later. Read-only."
+      checked={account.opens_everything} onCheckedChange={onEverything} /></ul>
+    {!account.opens_everything && <FridgeChoices rows={rows} grants={grants} onShare={onShare} />}
 
-  return (
-    <article className="admin-panel admin-tester-card" aria-label={account.label}>
-      <header className="admin-tester-header">
-        <div>
-          <h3>{account.label}</h3>
-          <p className="admin-muted">
-            {account.username ? `@${account.username} · ` : ''}
-            ID <code>{account.test_user_id}</code>
-          </p>
-        </div>
-        <div className="admin-row-actions">
-          <Badge variant="muted">Read-only tester</Badge>
-          {account.has_active_key ? (
-            <Badge variant="accent">Key {account.key_prefix}…</Badge>
-          ) : (
-            <Badge variant="muted">No agent key</Badge>
-          )}
-        </div>
-      </header>
+    <section aria-label="Connected computers">
+      <h4>Connected computers</h4>
+      {account.computers.length === 0 ? <p className="admin-muted">None yet.</p> : <ul>
+        {account.computers.map((computer) => <SwitchRow key={computer.id} title={computer.name} details={used(computer.last_used_at)}>
+          <Button variant="outline" disabled={busy} aria-label={`Disconnect ${computer.name}`}
+            data-agent-confirm={`Disconnect ${computer.name} from ${account.label}`}
+            onClick={() => act(() => adminRequest(`${path}/keys/${encodeURIComponent(computer.id)}`, { method: 'DELETE' }), { reload: true })}>
+            Disconnect
+          </Button>
+        </SwitchRow>)}
+      </ul>}
+    </section>
 
-      <p className="admin-muted">
-        Last used: {formatWhen(account.last_used_at)} · Shared Fridge libraries: {sharedCount}
-      </p>
-
-      <div className="admin-subpanel">
-        <h4>Sign in as this test account</h4>
+    <details className="admin-disclosure">
+      <summary ref={removal.fallback}>More</summary>
+      <div className="admin-tester-more">
         <div className="admin-controls">
-          <label>
-            Destination
-            <select
-              className="admin-select"
-              value={target}
-              disabled={busy}
-              onChange={(event) => setTarget(event.target.value)}
-            >
-              {TARGETS.map((entry) => (
-                <option key={entry.id} value={entry.id}>{entry.label}</option>
-              ))}
+          <label>One-time sign-in link for
+            <select className="admin-select" value={target} disabled={busy} onChange={(event) => setTarget(event.target.value)}>
+              {Object.entries(TARGETS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
-          <Button variant="outline" disabled={busy} onClick={handleGetLink}>
-            Get one-time sign-in link
-          </Button>
+          <Button variant="outline" disabled={busy} onClick={signInLink}>Get link</Button>
         </div>
-
-        {linkResult && (
-          <div className="admin-tester-secret" role="region" aria-label="Generated sign-in link">
-            <p className="admin-muted">
-              Single-use link for <strong>{linkResult.target_host}</strong> (expires in {Math.round(linkResult.expires_in_seconds / 60)} min).
-              {linkResult.target_host === window.location.host && ' Open in a private window or agent browser so it does not replace your own sign-in.'}
-            </p>
-            <div className="admin-controls">
-              <Input
-                readOnly
-                data-agent-secret="One-time test account sign-in link"
-                aria-label="One-time sign-in link"
-                value={linkResult.sign_in_url}
-                onFocus={(event) => event.target.select()}
-              />
-              <Button variant="outline" onClick={copyLink}>
-                {linkCopied === 'Copied' ? 'Copied' : 'Copy link'}
-              </Button>
-              {linkResult.target_host !== window.location.host && (
-                <a
-                  className="admin-action-link"
-                  href={linkResult.sign_in_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Open ↗
-                </a>
-              )}
-              <Button variant="outline" onClick={() => setLinkResult(null)}>Hide</Button>
-            </div>
-            {linkCopied && linkCopied !== 'Copied' && <p role="status" className="admin-muted">{linkCopied}</p>}
-          </div>
-        )}
-      </div>
-
-      <details className="admin-disclosure" open={sharedCount === 0}>
-        <summary>Read-only Fridge access ({sharedCount} shared)</summary>
-        {!fridgeReady ? (
-          <p className="admin-muted">Loading your Fridge libraries…</p>
-        ) : rows.length === 0 ? (
-          <p className="admin-muted">You have no published Fridge libraries yet.</p>
-        ) : (
-          <div className="admin-tester-shares">
-            <p className="admin-muted">
-              Turn on what {account.label} can open. It can watch, listen and play, but can never change your files or touch your account.
-            </p>
-            {SECTIONS.map(([key, title]) => {
-              const inSection = rows.filter((row) => row.section === key);
-              if (inSection.length === 0) return null;
-              return (
-                <section key={key} aria-label={title}>
-                  <h5>{title}</h5>
-                  <ul className="admin-tester-share-list">
-                    {inSection.map((row) => (
-                      <ReadOnlyRow
-                        key={row.id}
-                        row={row}
-                        grantsMap={grantsMap}
-                        busy={busy}
-                        onToggle={(on, ids, label) => onShareChange(account, on, ids, label)}
-                      />
-                    ))}
-                  </ul>
-                </section>
-              );
-            })}
-            {sharedCount > 0 && (
-              <div className="admin-controls">
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => onShareChange(account, false, null, 'all files')}
-                >
-                  Remove all Fridge access
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-      </details>
-
-      <div className="admin-subpanel">
         <div className="admin-row-actions">
-          {confirming === 'rotate' ? (
-            <div className="admin-role-confirm" role="region" aria-label={`Rotate key for ${account.label}`}>
-              <p>Replace the agent key for <strong>{account.label}</strong>? The old key stops working immediately.</p>
-              <div className="admin-controls">
-                <Button
-                  data-agent-confirm={`Rotate agent key for ${account.label}`}
-                  disabled={busy}
-                  onClick={async () => { await onRotateKey(account); setConfirming(''); }}
-                >
-                  Confirm rotate key
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => setConfirming('')}>Cancel</Button>
-              </div>
-            </div>
-          ) : confirming === 'revoke' ? (
-            <div className="admin-role-confirm" role="region" aria-label={`Revoke key for ${account.label}`}>
-              <p>Revoke the agent key for <strong>{account.label}</strong>? Agents using it will no longer be able to sign in.</p>
-              <div className="admin-controls">
-                <Button
-                  data-agent-confirm={`Revoke agent key for ${account.label}`}
-                  disabled={busy}
-                  onClick={async () => { await onRevokeKey(account); setConfirming(''); }}
-                >
-                  Confirm revoke key
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => setConfirming('')}>Cancel</Button>
-              </div>
-            </div>
-          ) : confirming === 'delete' ? (
-            <div className="admin-role-confirm" role="region" aria-label={`Delete ${account.label}`}>
-              <p>Delete <strong>{account.label}</strong>? Its agent key, active sessions, and read-only Fridge shares will be revoked immediately.</p>
-              <div className="admin-controls">
-                <Button
-                  data-agent-confirm={`Delete test account ${account.label}`}
-                  disabled={busy}
-                  onClick={async () => { await onDelete(account); setConfirming(''); }}
-                >
-                  Confirm delete
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => setConfirming('')}>Cancel</Button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <Button variant="outline" disabled={busy} onClick={() => setConfirming('rotate')}>
-                {account.has_active_key ? 'Rotate agent key' : 'Create agent key'}
-              </Button>
-              {account.has_active_key && (
-                <Button variant="outline" disabled={busy} onClick={() => setConfirming('revoke')}>
-                  Revoke key
-                </Button>
-              )}
-              <Button variant="outline" disabled={busy} onClick={() => setConfirming('delete')}>
-                Delete test account
-              </Button>
-            </>
-          )}
+          <Button variant="outline" disabled={busy} onClick={makeKey}>Make a key by hand</Button>
+          <Button variant="outline" disabled={busy} onClick={(event) => removal.open(event, account)}>Delete account</Button>
         </div>
+        {secret && <Secret {...secret} onClose={() => setSecret(null)} />}
+        {removal.pending && <Confirmation label="Delete" busy={busy} onCancel={removal.close}
+          message={`Delete ${account.label}? Its computers and access stop working right away.`}
+          onConfirm={() => act(() => adminRequest(path, { method: 'DELETE' }), { reload: true })} />}
       </div>
-    </article>
-  );
+    </details>
+  </article>;
 }
 
 export default function TestAccounts({ onAccessLost }) {
   const [accounts, setAccounts] = useState(null);
-  const [fridgeItems, setFridgeItems] = useState(null);
-  const [grants, setGrants] = useState([]);
+  const [items, setItems] = useState(null);
   const [label, setLabel] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-  const [revealedKey, setRevealedKey] = useState(null);
-  const [copiedKey, setCopiedKey] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const [fridgeTry, setFridgeTry] = useState(0);
+  const sending = useRef(Promise.resolve());
+  const lastTap = useRef(new Map());
+  const [shared, setShared] = useState([]);
 
-  const load = useCallback(async (signal) => {
-    setError('');
-    try {
-      const [testerRes, libRes, grantsRes] = await Promise.all([
-        adminRequest('/test-accounts', { signal }),
-        commonsRequest('/fridge/library').catch(() => ({ items: [] })),
-        commonsRequest('/fridge/grants').catch(() => ({ grants: [] })),
-      ]);
-      if (signal?.aborted) return;
-      setAccounts(testerRes.test_accounts || []);
-      setFridgeItems(libRes.items || []);
-      setGrants(grantsRes.grants || []);
-    } catch (err) {
-      if (signal?.aborted || err.name === 'AbortError') return;
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-    }
+  const failed = useCallback((err) => {
+    if (err.status === 401 || err.status === 403) onAccessLost(err.status);
+    else setError(err.message);
   }, [onAccessLost]);
+  const [changes, save] = useSaves(setShared, failed);
 
   useEffect(() => {
     const controller = new AbortController();
-    load(controller.signal);
+    const { signal } = controller;
+    adminRequest('/test-accounts', { signal }).then((data) => {
+      if (!signal.aborted) setAccounts(data.test_accounts);
+    }).catch((err) => { if (!signal.aborted) failed(err); });
     return () => controller.abort();
-  }, [load, refresh]);
+  }, [failed, refresh]);
 
-  const rows = useMemo(() => shareRows(fridgeItems || []), [fridgeItems]);
-  const grantsByUser = useMemo(() => {
-    const map = new Map();
-    for (const grant of grants) {
-      let inner = map.get(grant.grantee_user_id);
-      if (!inner) {
-        inner = new Map();
-        map.set(grant.grantee_user_id, inner);
-      }
-      inner.set(grant.library_id, grant);
+  useEffect(() => {
+    let gone = false;
+    Promise.all([commonsRequest('/fridge/library'), commonsRequest('/fridge/grants')]).then(([library, answer]) => {
+      if (gone) return;
+      setItems(library.items || []);
+      setShared(answer.grants || []);
+    }).catch((err) => { if (!gone) setError(err.message); });
+    return () => { gone = true; };
+  }, [fridgeTry]);
+
+  const rows = useMemo(() => items && shareRows(items), [items]);
+  const grantsOf = useMemo(() => new Map(peopleOf(withChanges(shared, changes)).map((person) => [person.id, person.grants])), [shared, changes]);
+
+  const run = async (work, { reload = false } = {}) => {
+    setError('');
+    try {
+      await work();
+      if (reload) setRefresh((n) => n + 1);
+      return true;
+    } catch (err) {
+      failed(err);
+      return false;
     }
-    return map;
-  }, [grants]);
+  };
+
+  const setEverything = async (account, on) => {
+    const show = (value) => setAccounts((list) => list.map((entry) => (
+      entry.id === account.id ? { ...entry, opens_everything: value } : entry)));
+    show(on);
+    setError('');
+    const tap = {};
+    lastTap.current.set(account.id, tap);
+    const kept = sending.current.then(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
+      method: 'PATCH', body: { opens_everything: on },
+    })).then(() => true, (err) => { failed(err); return false; });
+    sending.current = kept;
+    if (await kept || tap !== lastTap.current.get(account.id)) return;
+    show(!on);
+    setRefresh((n) => n + 1);
+  };
+
+  const retry = () => {
+    setError('');
+    if (!accounts) setRefresh((n) => n + 1);
+    if (!items) setFridgeTry((n) => n + 1);
+  };
 
   const create = async (event) => {
     event.preventDefault();
-    const cleaned = label.trim();
-    if (!cleaned) return;
-    setBusy(true); setError(''); setNotice(''); setCopiedKey('');
-    try {
-      const created = await adminRequest('/test-accounts', {
-        method: 'POST',
-        body: { label: cleaned },
-      });
-      setLabel('');
-      setRevealedKey({ label: created.test_account.label, key: created.agent_key });
-      setNotice(`Created test account ${created.test_account.label}.`);
-      setRefresh((n) => n + 1);
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    setCreating(true);
+    if (await run(() => adminRequest('/test-accounts', { method: 'POST', body: { label: label.trim() } }), { reload: true })) setLabel('');
+    setCreating(false);
   };
 
-  const handleShareChange = async (account, shared, libraryIds, itemTitle) => {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const answer = await commonsRequest('/fridge/grants', {
-        method: 'PUT',
-        body: {
-          grantee_user_id: account.test_user_id,
-          shared,
-          ...(libraryIds ? { library_ids: libraryIds } : {}),
-        },
-      });
-      setGrants(answer.grants || []);
-      setNotice(shared
-        ? `${account.label} now has read-only access to ${itemTitle}.`
-        : `Removed ${account.label}’s access to ${itemTitle}.`);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  return <section className="admin-testers">
+    <header>
+      <h2>Test accounts</h2>
+      <p>Agents sign in as these to try your apps. They can look, listen and play. They can’t change your files or use your account.</p>
+    </header>
 
-  const handleSignInLink = async (accountId, target) => {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      return await adminRequest(`/test-accounts/${encodeURIComponent(accountId)}/sign-in-link`, {
-        method: 'POST',
-        body: { target },
-      });
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-      return null;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRotateKey = async (account) => {
-    setBusy(true); setError(''); setNotice(''); setCopiedKey('');
-    try {
-      const rotated = await adminRequest(`/test-accounts/${encodeURIComponent(account.id)}/rotate-key`, {
-        method: 'POST',
-      });
-      setRevealedKey({ label: account.label, key: rotated.agent_key });
-      setNotice(`Rotated agent key for ${account.label}.`);
-      setRefresh((n) => n + 1);
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRevokeKey = async (account) => {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await adminRequest(`/test-accounts/${encodeURIComponent(account.id)}/key`, { method: 'DELETE' });
-      setRevealedKey(null);
-      setNotice(`Revoked agent key for ${account.label}.`);
-      setRefresh((n) => n + 1);
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDelete = async (account) => {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, { method: 'DELETE' });
-      setRevealedKey(null);
-      setNotice(`Deleted ${account.label} and revoked all of its shares.`);
-      setRefresh((n) => n + 1);
-    } catch (err) {
-      if (err.status === 401 || err.status === 403) onAccessLost(err.status);
-      else setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copyAgentKey = async () => {
-    if (!revealedKey?.key) return;
-    try {
-      await navigator.clipboard.writeText(revealedKey.key);
-      setCopiedKey('Copied');
-    } catch {
-      setCopiedKey('Select the key and copy it.');
-    }
-  };
-
-  return (
-    <section className="admin-panel admin-card admin-testers" aria-busy={busy}>
-      <header>
-        <h2>Test accounts</h2>
-        <Button variant="outline" disabled={busy} onClick={() => setRefresh((n) => n + 1)}>
-          Refresh
-        </Button>
-      </header>
-      <p className="admin-muted">
-        Create isolated test accounts for agents so they can test Sprout and Commons without you signing in with Google.
-        Test accounts can never become admins, touch your linked third-party accounts, or change your Fridge files.
-      </p>
-      <p className="admin-muted">
-        To share read-only libraries with other real people too, open <Link to="/fridge?view=sharing">Fridge Sharing</Link>.
-      </p>
-
-      <form className="admin-controls" onSubmit={create}>
-        <label>
-          New test account name
-          <Input
-            type="text"
-            maxLength={80}
-            placeholder="Sprout QA"
-            value={label}
-            disabled={busy}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-        </label>
-        <Button type="submit" disabled={busy || !label.trim()}>
-          {busy ? 'Working…' : 'Create test account'}
-        </Button>
-      </form>
-
-      {error && <RequestError error={error} onRetry={!accounts ? () => setRefresh((n) => n + 1) : undefined} />}
-      {notice && <p role="status" className="admin-muted">{notice}</p>}
-
-      {revealedKey && (
-        <section className="admin-role-confirm admin-tester-secret" role="region" aria-label="New agent key">
-          <h3>Save the agent key for {revealedKey.label}</h3>
-          <p className="admin-muted">
-            Shown once. Save it in a private local file on your Mac (for example <code>~/.config/cozy-commons/tester.key</code> with <code>chmod 600</code>) and never paste it into Git or chat.
-            Agents can then run <code>python3 scripts/cozy-tester.py --target sprout</code> to mint fresh 5-minute sign-in links on demand.
-          </p>
-          <div className="admin-controls">
-            <Input
-              readOnly
-              data-agent-secret="Test account agent key"
-              aria-label="Agent key"
-              value={revealedKey.key}
-              onFocus={(event) => event.target.select()}
-            />
-            <Button variant="outline" onClick={copyAgentKey}>
-              {copiedKey === 'Copied' ? 'Copied' : 'Copy key'}
-            </Button>
-            <Button variant="outline" onClick={() => setRevealedKey(null)}>
-              Done
-            </Button>
-          </div>
-          {copiedKey && copiedKey !== 'Copied' && <p role="status" className="admin-muted">{copiedKey}</p>}
-        </section>
-      )}
-
-      {accounts === null ? (
-        !error && <Loading label="Loading test accounts" />
-      ) : accounts.length === 0 ? (
-        <p className="admin-muted">No test accounts yet. Create one above, then turn on read-only access for Sprout or any Fridge library.</p>
-      ) : (
-        <div className="admin-testers-list">
-          {accounts.map((account) => (
-            <TesterCard
-              key={account.id}
-              account={account}
-              rows={rows}
-              grantsMap={grantsByUser.get(account.test_user_id) || new Map()}
-              fridgeReady={fridgeItems !== null}
-              busy={busy}
-              onShareChange={handleShareChange}
-              onSignInLink={handleSignInLink}
-              onRotateKey={handleRotateKey}
-              onRevokeKey={handleRevokeKey}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
-      )}
+    <section className="admin-panel admin-tester-ask" aria-labelledby="connect-an-agent">
+      <h3 id="connect-an-agent">Connect an agent</h3>
+      <p>Send it this message. It answers with a link. Open the link, tap <strong>Allow</strong>, and it is connected.</p>
+      <blockquote>{ASK_AN_AGENT}</blockquote>
+      <CopyButton text={ASK_AN_AGENT}>Copy message</CopyButton>
     </section>
-  );
+
+    {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
+    <p className="admin-muted" role="status">{changes.length > 0 ? 'Saving…' : ''}</p>
+
+    {accounts === null ? !error && <Loading label="Loading test accounts" /> : accounts.map((account) => <TesterCard
+      key={account.id} account={account} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
+      onEverything={(on) => setEverything(account, on)}
+      onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
+
+    {accounts && <details className="admin-disclosure">
+      <summary>{accounts.length ? 'Add another test account' : 'Make a test account without an agent'}</summary>
+      {accounts.length === 0 && <p className="admin-muted">You can skip this. Allowing your first agent makes one for you.</p>}
+      <form className="admin-controls" onSubmit={create}>
+        <label>Name<Input maxLength={80} placeholder="Kids tester" value={label} disabled={creating} onChange={(event) => setLabel(event.target.value)} /></label>
+        <Button type="submit" disabled={creating || !label.trim()}>{creating ? 'Adding…' : 'Add'}</Button>
+      </form>
+    </details>}
+    <p className="admin-muted">Sharing with a real person? Use <Link to="/fridge?view=sharing">Fridge Sharing</Link>.</p>
+  </section>;
 }

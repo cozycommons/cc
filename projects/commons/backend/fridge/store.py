@@ -340,19 +340,23 @@ class Store:
             for row in raw_grants
             if row['library_id'] not in seen and _grant_active(row, moment)
         }
-        if not active_by_lib:
+        opened_by = self.opens_everything_of(owner_user_id)
+        opened = {row['id']: row for row in self.owned_library(opened_by, app)} if opened_by else {}
+        others = [library_id for library_id in active_by_lib if library_id not in opened]
+        if others:
+            shared_query = self.table('library').select(LIBRARY_COLUMNS).in_('id', others)
+            if app is not None:
+                shared_query = shared_query.eq('app', app)
+            opened |= {row['id']: row for row in shared_query.execute().data or []}
+        if not opened:
             return owned
 
-        shared_query = self.table('library').select(LIBRARY_COLUMNS).in_('id', list(active_by_lib))
-        if app is not None:
-            shared_query = shared_query.eq('app', app)
-        shared_rows = shared_query.order('published_at').execute().data or []
+        shared_rows = sorted(opened.values(), key=lambda row: row['published_at'])
+        everything = {row['id'] for row in shared_rows if row['owner_user_id'] == opened_by}
         names = self.display_names([row['owner_user_id'] for row in shared_rows])
         shared = []
         for row in shared_rows:
-            grant = active_by_lib.get(row['id'])
-            if not grant:
-                continue
+            grant = {} if row['id'] in everything else active_by_lib[row['id']]
             shared.append({
                 **row,
                 'shared': True,
@@ -383,7 +387,21 @@ class Store:
                   .is_('revoked_at', 'null').limit(1).execute().data or [])
         if grants and _grant_active(grants[0], now()):
             return {**entry, 'shared': True, 'grant_expires_at': grants[0].get('expires_at')}
+        if self.opens_everything_of(viewer_user_id) == entry['owner_user_id']:
+            return {**entry, 'shared': True, 'grant_expires_at': None}
         return None
+
+    def opens_everything_of(self, viewer_user_id: str) -> str | None:
+        rows = (self.client.table('commons_test_accounts').select('owner_user_id')
+                .eq('test_user_id', viewer_user_id).eq('opens_everything', True)
+                .is_('revoked_at', 'null').limit(1).execute().data)
+        return rows[0]['owner_user_id'] if rows else None
+
+    def readers_of_everything(self, owner_user_id: str) -> set[str]:
+        rows = (self.client.table('commons_test_accounts').select('test_user_id')
+                .eq('owner_user_id', owner_user_id).eq('opens_everything', True)
+                .is_('revoked_at', 'null').execute().data or [])
+        return {row['test_user_id'] for row in rows}
 
     def library_grants(self, owner_user_id: str, library_id: str) -> list[dict]:
         moment = now()

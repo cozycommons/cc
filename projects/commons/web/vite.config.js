@@ -9,7 +9,7 @@ import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
 const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
-const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
+const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)

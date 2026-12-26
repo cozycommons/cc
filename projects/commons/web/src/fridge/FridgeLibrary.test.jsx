@@ -337,6 +337,7 @@ it('grants and revokes scoped read access on owned libraries and marks shared on
     owner_name: 'Alice',
   };
   serve({
+    '/account/test-accounts/summary': () => ({ test_accounts: [] }),
     '/fridge/library': () => ({ items: [course, sharedLib] }),
     '/fridge/library/L1/grants': (options) => {
       if (options?.method === 'POST') {
