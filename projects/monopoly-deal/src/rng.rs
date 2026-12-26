@@ -47,7 +47,8 @@ impl Rng {
         if upper <= 1 {
             return 0;
         }
-        (self.next_u64() as usize) % upper
+        // Reduced as u64, so 32-bit targets such as WASM deal the same cards for a seed.
+        (self.next_u64() % upper as u64) as usize
     }
 
     #[inline]

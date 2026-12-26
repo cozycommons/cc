@@ -66,11 +66,18 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,492 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 4,150 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
+| `suphx_net.rs` | 788 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one. |
+| `coach.rs` | 1,038 | Move grades, plain-English reasons and opponent hand reads. |
+| `puzzles.rs` | 547 | Eighteen fixed puzzles, each checked against the engine. |
+| `wasm_api.rs` | 1,147 | JSON API for the browser over a small C ABI: games, coaching, review, branches and puzzles. |
 | `cli_play.rs` | 1,532 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
 | `analyzer.rs` | 2,307 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
 | `main.rs` | 1,213 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
 
 Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), and [RULES_SPEC.md](RULES_SPEC.md).
+
+Build the browser engine with `cargo build --release --lib --target wasm32-unknown-unknown`. Commands and
+buffer rules are at the top of `src/wasm_api.rs`.
 
 ### Python Tools (`python/`)
 
@@ -222,7 +229,7 @@ Every committed model checkpoint is deterministic, versioned, and directly loada
 
 ## Repository Layout
 
-- `src/`: 16 Rust library modules + `main.rs` (`md-arena` CLI).
+- `src/`: Rust library modules + `main.rs` (`md-arena` CLI).
 - `tests/rules_tests.rs`: Official Classic & No Mercy rule-edge regression tests.
 - `web/index.html`: Single-file Cozy Wabi playable table & Apex Grandmaster Coach UI (embedded via `include_str!`).
 - `python/`: C-ABI bridge (`env.py`), PyTorch GPU trainer (`ppo_selfplay.py`), and Nash EGTA analyzer (`nash_meta.py`).

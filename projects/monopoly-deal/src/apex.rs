@@ -8,7 +8,7 @@
 use crate::bots::{Bot, MlpPolicyBot};
 use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
-use crate::rl_trainer::{LinearPolicyBot, NUM_GATES};
+use crate::linear_policy::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
 use crate::search_pro::{after_counter, public_memory_sampling_multiplier, Belief, GrandmasterBot};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
@@ -3073,23 +3073,29 @@ impl<'a> Planner<'a> {
                 continue;
             }
             tried.push((kind, debt_idx));
-            let mut gifted = s.clone();
-            gifted.step(a);
-            let creditor = gifted.decision_player();
-            let mut reply = (f64::NEG_INFINITY, 0.0);
-            for r in gifted.legal_actions() {
-                let next = self.simulate(&gifted, r);
-                let mine = self.utility(&next);
-                let theirs = utility(&next, creditor, self.read);
-                if theirs - mine > reply.0 {
-                    reply = (theirs - mine, mine);
-                }
-            }
-            if best.is_none_or(|(v, _)| reply.1 > v) {
-                best = Some((reply.1, a));
+            let value = self.gift_value(s, a);
+            if best.is_none_or(|(v, _)| value > v) {
+                best = Some((value, a));
             }
         }
         best.map(|(_, a)| a)
+    }
+
+    /// Our utility after the creditor makes the best immediate use of the card handed over by `a`.
+    fn gift_value(&mut self, s: &GameState, a: Action) -> f64 {
+        let mut gifted = s.clone();
+        gifted.step(a);
+        let creditor = gifted.decision_player();
+        let mut reply = (f64::NEG_INFINITY, 0.0);
+        for r in gifted.legal_actions() {
+            let next = self.simulate(&gifted, r);
+            let mine = self.utility(&next);
+            let theirs = utility(&next, creditor, self.read);
+            if theirs - mine > reply.0 {
+                reply = (theirs - mine, mine);
+            }
+        }
+        reply.1
     }
 
     /// Values of accepting and of saying no, with the profile's reserve charged to the latter.
@@ -3387,10 +3393,7 @@ impl ApexBot {
             return ApexDecision::planned(legal[0]);
         }
         let me = state.decision_player();
-        let profile = self
-            .profile
-            .clone()
-            .unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players));
+        let profile = self.table_profile(state);
         let read = Read::new(state, me, profile, self.use_public_memory);
         let blind = blind_state(state, me);
         let mut planner = Planner::new(&read);
@@ -3436,6 +3439,151 @@ impl ApexBot {
                 ApexDecision::planned(reply_policy(&blind, legal, &read))
             }
         }
+    }
+
+    /// Rates every legal action on one utility scale, without search. The moves the planner likes and
+    /// those in `focus` get a full look, the rest a short one.
+    pub fn rate_moves(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> MoveRatings {
+        const GLANCE: usize = 8;
+        let me = state.decision_player();
+        let profile = self.table_profile(state);
+        let read = Read::new(state, me, profile, self.use_public_memory);
+        let blind = blind_state(state, me);
+        let mut planner = Planner::new(&read);
+
+        let mut classes: Vec<(EdgeKey, Vec<usize>)> = Vec::new();
+        for (i, &a) in legal.iter().enumerate() {
+            let key = twin_key(state, a);
+            match classes.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, twins)) => twins.push(i),
+                None => classes.push((key, vec![i])),
+            }
+        }
+        let mut out = MoveRatings {
+            utility: vec![utility(&blind, me, &read); legal.len()],
+            deep: vec![false; legal.len()],
+            twin: vec![0; legal.len()],
+            lethal: None,
+        };
+        for (_, twins) in &classes {
+            twins.iter().for_each(|&i| out.twin[i] = twins[0]);
+        }
+        if legal.len() < 2 {
+            out.deep.fill(true);
+            return out;
+        }
+
+        let main_turn = matches!(state.decision, PendingDecision::MainTurn);
+        let settling = main_turn && matches!(legal[0], Action::SettleDebt { .. });
+        let mut value = vec![0.0f64; classes.len()];
+        let mut deep = vec![true; classes.len()];
+        if main_turn && !settling {
+            let slice = (self.plan_budget / self.root_width.max(1)).max(GLANCE);
+            let mut rate = |a: Action, budget: usize| {
+                if a == Action::EndTurn {
+                    return planner.utility(&blind);
+                }
+                planner.limit = planner.nodes + budget;
+                planner.action_value(&blind, a, &read.belief.jsn)
+            };
+            for (v, (_, twins)) in value.iter_mut().zip(&classes) {
+                *v = rate(legal[twins[0]], GLANCE);
+            }
+            let mut order: Vec<usize> = (0..classes.len()).collect();
+            order.sort_by(|&a, &b| value[b].total_cmp(&value[a]));
+            let mut wanted = Planner::new(&read).candidates(&blind, legal, self.root_width, 3);
+            wanted.extend(order.iter().take(5).map(|&c| legal[classes[c].1[0]]));
+            wanted.extend_from_slice(focus);
+            for (c, (_, twins)) in classes.iter().enumerate() {
+                deep[c] = twins.iter().any(|&i| wanted.contains(&legal[i]));
+                if deep[c] {
+                    value[c] = rate(legal[twins[0]], slice);
+                }
+            }
+            planner.limit = usize::MAX;
+
+            out.lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
+            if let Some((action, p)) = out.lethal {
+                if let Some(c) = legal.iter().position(|&a| a == action).and_then(|i| class_of(&classes, i)) {
+                    let gamble = p + (1.0 - p) * (planner.utility(&blind) - 0.12);
+                    value[c] = value[c].max(gamble);
+                    deep[c] = true;
+                }
+            }
+            // Go Again is the last play of any turn that would otherwise just end.
+            let class = |want: fn(&Action) -> bool| classes.iter().position(|(_, t)| want(&legal[t[0]]));
+            if let (Some(again), Some(end)) =
+                (class(|a| matches!(a, Action::PlayGoAgain { .. })), class(|a| *a == Action::EndTurn))
+            {
+                value[again] = value[again].max(value[end] + 1e-3);
+                deep[again] = true;
+            }
+        } else {
+            let find = |a: Action| legal.iter().position(|&b| b == a).and_then(|i| class_of(&classes, i));
+            let first: Vec<Action> = classes.iter().map(|(_, twins)| legal[twins[0]]).collect();
+            if settling {
+                let gifts = |a: &Action| matches!(a, Action::SettleDebt { .. });
+                let mut best = f64::NEG_INFINITY;
+                for (v, &a) in value.iter_mut().zip(&first).filter(|(_, a)| gifts(a)) {
+                    *v = planner.gift_value(&blind, a);
+                    best = best.max(*v);
+                }
+                // A wild move leaves the debt to settle, so it is worth the gift plus what it changes.
+                let now = planner.utility(&blind);
+                for (v, &a) in value.iter_mut().zip(&first).filter(|(_, a)| !gifts(a)) {
+                    *v = best + planner.one_ply(&blind, a) - now - 1e-3;
+                }
+                if let Some(c) = blind.winning_flip().and_then(find) {
+                    value[c] = 1.0;
+                }
+            } else if let Some(reply) = planner.respond_jsn(&blind, legal) {
+                for (v, &a) in value.iter_mut().zip(&first) {
+                    *v = if a == Action::AcceptEffect { reply.accept } else { reply.play };
+                }
+            } else {
+                for (v, &a) in value.iter_mut().zip(&first) {
+                    *v = planner.one_ply(&blind, a);
+                }
+                // The bot answers these with a dedicated solver, so its choice leads.
+                let solved = matches!(
+                    blind.decision,
+                    PendingDecision::PayDebt { .. } | PendingDecision::ChooseTaxKeep { .. } | PendingDecision::Discard { .. }
+                );
+                if let Some(c) = solved.then(|| reply_policy(&blind, legal, &read)).and_then(find) {
+                    value[c] = value.iter().copied().fold(f64::NEG_INFINITY, f64::max) + 1e-3;
+                }
+            }
+        }
+        for (c, (_, twins)) in classes.iter().enumerate() {
+            for &i in twins {
+                out.utility[i] = value[c].clamp(-1.0, 1.0);
+                out.deep[i] = deep[c];
+            }
+        }
+        out
+    }
+
+    /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
+    /// the slope and offset per table were fitted to who won 2,800 games between champions.
+    pub fn win_logit(&self, state: &GameState, utility: f64) -> f64 {
+        const CERTAIN: f64 = 9.0;
+        if utility.abs() >= 0.9999 {
+            return CERTAIN * utility.signum();
+        }
+        let (slope, offset) = match (state.ruleset, state.num_players) {
+            (Ruleset::Classic, 2) => (1.49, -0.64),
+            (Ruleset::Classic, 3) => (1.02, -0.98),
+            (Ruleset::Classic, _) => (0.99, -1.28),
+            (Ruleset::NoMercy, 2) => (0.85, -0.67),
+            (Ruleset::NoMercy, 3) => (0.58, -1.04),
+            (Ruleset::NoMercy, _) => (0.67, -0.98),
+        };
+        let hopeful = 2.0 * (utility / 0.98).clamp(-0.9999, 0.9999).atanh();
+        slope * (hopeful - ((state.num_players - 1) as f64).ln()) + offset
+    }
+
+    fn table_profile(&self, state: &GameState) -> ApexProfile {
+        self.profile.clone().unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players))
     }
 
     fn main_turn(&self, state: &GameState, blind: &GameState, legal: &[Action], planner: &mut Planner, rng: &mut Rng) -> ApexDecision {
@@ -3753,10 +3901,7 @@ impl ApexBot {
     /// Runs `decide()` plus Bayesian `Belief` threat estimation and produces Top-3 ranked moves.
     pub fn advise(&self, state: &GameState, legal: &[Action], rng: &mut Rng) -> ApexAdvice {
         let me = state.decision_player();
-        let profile = self
-            .profile
-            .clone()
-            .unwrap_or_else(|| ApexProfile::for_table(state.ruleset, state.num_players));
+        let profile = self.table_profile(state);
         let read = Read::new(state, me, profile, self.use_public_memory);
         let blind = blind_state(state, me);
         let baseline_utility = utility(&blind, me, &read);
@@ -4169,6 +4314,40 @@ pub struct ApexAdvice {
     pub explanation: String,
 }
 
+/// Output of `ApexBot::rate_moves`, indexed like the legal actions it was given.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveRatings {
+    /// Planner utility in [-1, 1] for the player deciding.
+    pub utility: Vec<f64>,
+    /// Whether the move got a full look. Only these are precise enough to rank.
+    pub deep: Vec<bool>,
+    /// First legal move that uses an identical card in the same way.
+    pub twin: Vec<usize>,
+    /// First move of a line that may win this turn, and its odds.
+    pub lethal: Option<(Action, f64)>,
+}
+
+fn class_of(classes: &[(EdgeKey, Vec<usize>)], index: usize) -> Option<usize> {
+    classes.iter().position(|(_, twins)| twins.contains(&index))
+}
+
+/// `edge_key`, extended to cards on the table: two $1M bills in one Bank are the same payment.
+fn twin_key(s: &GameState, a: Action) -> EdgeKey {
+    let kind = |id: Option<&u16>| id.map(|&id| s.catalog[id as usize].kind);
+    let me = &s.players[s.decision_player()];
+    match a {
+        Action::PayBank { bank_idx } => (Action::PayBank { bank_idx: 0 }, kind(me.bank.get(bank_idx as usize))),
+        Action::KeepTaxBank { bank_idx } => (Action::KeepTaxBank { bank_idx: 0 }, kind(me.bank.get(bank_idx as usize))),
+        Action::PayProp { color, prop_idx } => {
+            (Action::PayProp { color, prop_idx: 0 }, kind(me.sets[color.idx()].get(prop_idx as usize)))
+        }
+        Action::KeepRepossessionProp { color, prop_idx } => {
+            (Action::KeepRepossessionProp { color, prop_idx: 0 }, kind(me.sets[color.idx()].get(prop_idx as usize)))
+        }
+        _ => edge_key(s, a),
+    }
+}
+
 fn best_planned(planned: &[(f64, Action)]) -> Option<Action> {
     let mut best: Option<(f64, Action)> = None;
     for &(v, a) in planned {
@@ -4550,7 +4729,7 @@ mod tests {
     #[test]
     fn apex_linear_prior_matches_the_policy() {
         let mut rng = Rng::from_seed(12);
-        let weights = (0..crate::rl_trainer::LINEAR_DIM).map(|_| rng.next_normal() as f32).collect();
+        let weights = (0..crate::linear_policy::LINEAR_DIM).map(|_| rng.next_normal() as f32).collect();
         let policy = LinearPolicyBot::new("linear", weights);
         walk(Ruleset::NoMercy, 3, 9, 200, |s, legal, _| {
             let me = s.decision_player();

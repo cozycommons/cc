@@ -78,4 +78,5 @@ reach the action scorer only, never the belief or win odds, and evaluation never
 | `pretrain.py` | Stage A |
 | `rollout.py`, `train_ppo.py` | Stage B: collection, league, advantages and updates |
 | `arena.py`, `evaluate.py` | Stage C: duplicate deals and the report |
+| `export_weights.py` | Packs a checkpoint into the `MDSW1` file that `src/suphx_net.rs` runs without PyTorch |
 | `smoke.py` | Synthetic dataset for `pretrain --smoke` |
