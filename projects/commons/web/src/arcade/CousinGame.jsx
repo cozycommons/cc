@@ -184,10 +184,10 @@ export default function CousinGame() {
         <section className="hunt">
           <b>Chapter Two complete · Level 6/6</b>
           <p>Bram, Lyra and Kito escaped together!</p>
-          <a className="rush-link" href="?scene=rush">
+          <a className="rush-link" href="?scene=rush" ref={(link) => link?.focus()}>
             Chapter Three · Rush Hour →
           </a>
-          <button onClick={() => game.current.replay()}>Play again (Enter)</button>
+          <button onClick={() => game.current.replay()}>Play again</button>
         </section>
       ) : hud.ending ? (
         <div className="lantern-end">

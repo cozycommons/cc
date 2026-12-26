@@ -619,11 +619,7 @@ export function startRhino(canvas, report, saved) {
     }
   }
   function down(e) {
-    if (finishedTrail) {
-      if (!e.repeat && e.code === 'Enter') replay();
-      return;
-    }
-    if (finale || loss) return;
+    if (finishedTrail || finale || loss) return;
     if (journal) {
       e.preventDefault();
       if (!e.repeat) {

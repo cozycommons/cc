@@ -449,6 +449,7 @@
 }
 
 .rhino .rush-link {
+  pointer-events: auto;
   display: block;
   border-radius: 12px;
   padding: 12px 18px;
