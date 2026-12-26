@@ -212,11 +212,11 @@ export function nature(scene, hero, sun, renderer) {
     form(0, 1.278, -0.66, 0.624, 0.704, 0.558, 0.19, -0.1);
     form(0, 1.61, -0.682, 0.36, 0.446, 0.379, 0.09, -0.12);
     form(0, 1.264, 0.703, 0.569, 0.591, 0.613, 0.165);
-    form(0, 1.141, -1.006, 0.49, 0.492, 0.469, 0.145);
-    form(0, 1.115, -1.333, 0.398, 0.469, 0.483, 0.068, 0.25);
-    form(0, 0.943, -1.659, 0.333, 0.362, 0.405, 0.09, 0.21);
-    form(0, 0.777, -1.946, 0.337, 0.291, 0.328, 0.119, 0.12);
-    form(0, 0.671, -2.114, 0.344, 0.189, 0.208, 0.079);
+    form(0, 1.141, -1.006, 0.565, 0.623, 0.54, 0.145);
+    form(0, 1.115, -1.333, 0.445, 0.55, 0.505, 0.068, 0.25);
+    form(0, 0.943, -1.659, 0.394, 0.438, 0.437, 0.09, 0.21);
+    form(0, 0.777, -1.946, 0.393, 0.347, 0.336, 0.119, 0.12);
+    form(0, 0.671, -2.114, 0.405, 0.241, 0.245, 0.079);
     for (const s of [-1, 1]) {
       form(s * 0.348, 1.147, 0.804, 0.335, 0.566, 0.505, 0.093, -0.134);
       form(s * 0.376, 0.932, 0.822, 0.282, 0.426, 0.365, 0.097, -0.072);
@@ -228,8 +228,24 @@ export function nature(scene, hero, sun, renderer) {
       form(s * 0.37, 0.446, -0.76, 0.17, 0.213, 0.173, 0.068, 0.074);
       form(s * 0.373, 0.246, -0.762, 0.159, 0.191, 0.169, 0.068, 0.13);
       for (const z of [-0.801, 0.823]) form(s * 0.373, 0.112, z, 0.202, 0.148, 0.216, 0.055, 0.21);
-      form(s * 0.192, 0.68, -2.178, 0.138, 0.14, 0.126, 0.042);
+      form(s * 0.233, 0.685, -2.186, 0.171, 0.208, 0.164, 0.042);
     }
+    form(0, 0.613, -1.692, 0.335, 0.214, 0.514, 0.11, 0.17);
+    // Rounded cuboid section across the upper lip, with a shallow chin below.
+    for (let k = 1; k < 21; k++)
+      for (let j = 8; j < 33; j++)
+        for (let i = 10; i < 39; i++) {
+          const x = Math.abs(x0 + i * unit) - 0.273;
+          const y = Math.abs(y0 + j * unit - 0.728) - 0.163;
+          const z = Math.abs(z0 + k * unit + 2.081) - 0.118;
+          const index = k * plane + j * nx + i;
+          const box =
+            Math.hypot(Math.max(0, x), Math.max(0, y), Math.max(0, z)) +
+            Math.min(0, Math.max(x, y, z)) -
+            0.134;
+          const a = field[index];
+          field[index] = Math.min(a, box) - (0.25 * Math.max(0, 0.097 - Math.abs(a - box)) ** 2) / 0.097;
+        }
     const offsets = [0, 1, nx, nx + 1, plane, plane + 1, plane + nx, plane + nx + 1];
     const axes = [1, nx, plane],
       cells = new Int32Array(field.length);
@@ -270,6 +286,8 @@ export function nature(scene, hero, sun, renderer) {
           let x = x0 + unit * (i + X / crossings),
             y = Math.max(0.006, y0 + unit * (j + Y / crossings)),
             z = z0 + unit * (k + Z / crossings);
+          // Flatten the grazing lip into a wide rounded rectangle.
+          if (z < -2.14) z += (-2.316 - z) * step(-z, 2.14, 2.35) * 0.78;
           const side = Math.abs(x),
             flank = step(side, 0.18, 0.59);
           const a = z + 1.08 + 0.145 * (y - 1.18) + 0.047 * sin(y * 6.2);
@@ -398,34 +416,34 @@ export function nature(scene, hero, sun, renderer) {
       const t = a.getY(i) / size;
       const shade = 0.25 + 1.18 * Math.sqrt(Math.max(0, t)) + 0.084 * sin(i * 0.69);
       colors.push(shade, shade * (0.87 + 0.13 * t), shade * (0.81 + 0.121 * t));
-      a.setZ(i, a.getZ(i) + size * (0.634 * t * t - 0.758 * t));
+      a.setZ(i, a.getZ(i) + size * (0.515 * t * t - 0.545 * t));
     }
     g.computeVertexNormals();
     g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     horn.vertexColors = true;
     mesh(head, g, horn, 0, y, z);
   }
-  tusk(-0.992, -0.255, 1.43);
-  tusk(-0.612, -0.022, 0.51);
+  tusk(-1.036, -0.245, 0.99);
+  tusk(-0.626, -0.007, 0.6);
   const lip = material(0x37302d);
   for (const s of [-1, 1]) {
-    oval(head, muzzle, s * 0.274, -0.516, -1.154, 0.086, 0.068, 0.099).rotation.y = -s * 0.41;
-    oval(head, lip, s * 0.315, -0.513, -1.19, 0.048, 0.049, 0.074).rotation.x = -0.24;
+    oval(head, muzzle, s * 0.372, -0.473, -1.207, 0.086, 0.068, 0.099).rotation.y = -s * 0.41;
+    oval(head, lip, s * 0.398, -0.471, -1.224, 0.048, 0.049, 0.074).rotation.x = -0.24;
     strand(
       head,
       lip,
       [
-        [0, -0.618, -1.313],
-        [s * 0.204, -0.627, -1.297],
-        [s * 0.297, -0.64, -1.232],
-        [s * 0.318, -0.632, -1.079],
-        [s * 0.297, -0.62, -0.935],
+        [0, -0.624, -1.331],
+        [s * 0.246, -0.627, -1.323],
+        [s * 0.368, -0.64, -1.262],
+        [s * 0.406, -0.632, -1.079],
+        [s * 0.381, -0.62, -0.935],
       ],
-      0.017,
+      0.012,
       0.48,
     );
-    oval(head, folds, s * 0.362, -0.097, -0.466, 0.063, 0.093, 0.132);
-    const eye = joint(head, s * 0.409, -0.099, -0.49);
+    oval(head, folds, s * 0.401, -0.097, -0.466, 0.063, 0.093, 0.132);
+    const eye = joint(head, s * 0.437, -0.099, -0.49);
     eyes.push(eye);
     oval(eye, black, 0, 0, 0, 0.035, 0.04, 0.061);
     oval(eye, eyeLight, s * 0.027, 0.013, -0.026, 0.009, 0.009, 0.009);
@@ -433,17 +451,17 @@ export function nature(scene, hero, sun, renderer) {
       head,
       hide,
       [
-        [s * 0.361, -0.118, -0.612],
-        [s * 0.405, -0.051, -0.506],
-        [s * 0.395, -0.054, -0.412],
-        [s * 0.381, -0.066, -0.359],
+        [s * 0.418, -0.118, -0.612],
+        [s * 0.442, -0.056, -0.506],
+        [s * 0.429, -0.061, -0.412],
+        [s * 0.417, -0.066, -0.359],
       ],
-      0.036,
+      0.027,
       0.29,
     );
-    const ear = joint(head, s * 0.305, 0.323, -0.173);
-    ear.rotation.z = -s * 0.572;
-    ear.scale.set(1.15, 1.28, 1.1);
+    const ear = joint(head, s * 0.328, 0.324, -0.25);
+    ear.rotation.z = -s * 0.45;
+    ear.scale.set(0.82, 0.94, 0.74);
     sculpt(
       ear,
       hide,
@@ -457,7 +475,7 @@ export function nature(scene, hero, sun, renderer) {
       ],
       true,
     );
-    oval(ear, lip, 0, 0.27, -0.038, 0.084, 0.112, 0.031).rotation.x = -0.112;
+    oval(ear, lip, 0, 0.27, -0.057, 0.073, 0.116, 0.027).rotation.x = -0.112;
     strand(
       ear,
       folds,
@@ -674,6 +692,38 @@ export function nature(scene, hero, sun, renderer) {
     tree.rotation.y = random() * PI;
     tree.scale.setScalar(0.85 + random() * 0.32);
   }
+  const shade = document.createElement('canvas');
+  shade.width = shade.height = 96;
+  const context = shade.getContext('2d');
+  const gradient = context.createRadialGradient(48, 48, 0, 48, 48, 48);
+  gradient.addColorStop(0, '#150e0acc');
+  gradient.addColorStop(0.62, '#150e0a61');
+  gradient.addColorStop(1, '#150e0a00');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 96, 96);
+  const shadeMat = keep(
+    new T.MeshBasicMaterial({
+      map: keep(new T.CanvasTexture(shade)),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+  );
+  const plane = keep(new T.PlaneGeometry(1, 1));
+  const contacts = legs.map((l) => {
+    const blob = new T.Mesh(plane, shadeMat);
+    blob.position.set(l.position.x, 0.019, l.position.z);
+    blob.rotation.x = -PI / 2;
+    blob.scale.set(0.73, 0.85, 1);
+    hero.add(blob);
+    return blob;
+  });
+  const bellyShadow = new T.Mesh(plane, shadeMat);
+  bellyShadow.rotation.x = -PI / 2;
+  bellyShadow.scale.set(1.96, 3.58, 1);
+  bellyShadow.position.set(0, 0.014, -0.15);
+  hero.add(bellyShadow);
   const rhinoParts = [...hero.children];
   const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
   const mouth = joint(head, 0, -0.608, -1.328);
@@ -745,7 +795,14 @@ export function nature(scene, hero, sun, renderer) {
         hocks[i].rotation.x = bend;
         leg.rotation.x = (i % 2 ? 0.46 : -0.53) * tuck + swing - 0.37 * bend;
         const ankle = leg.rotation.x + bend;
-        const planted = 0.585 * cos(leg.rotation.x) + 0.485 * cos(ankle) + 0.087 * Math.abs(sin(ankle));
+        const end = i % 2 ? 1 : -1;
+        contacts[i].position.z = leg.position.z - 0.585 * sin(leg.rotation.x) - 0.485 * sin(ankle);
+        shadeMat.opacity = air ? 0 : 0.75;
+        const planted =
+          0.585 * cos(leg.rotation.x) +
+          end * 0.08 * sin(leg.rotation.x) +
+          0.461 * cos(ankle) +
+          0.135 * Math.abs(sin(ankle));
         leg.position.y = T.MathUtils.lerp(planted, 1.07, tuck) + 0.121 * ground * lift;
       });
       torso.position.y =
