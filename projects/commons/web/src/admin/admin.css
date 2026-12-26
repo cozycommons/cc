@@ -157,6 +157,8 @@
 .admin-connect-rules svg { margin-block-start: .15rem; color: var(--muted-foreground); }
 .admin-connect-rules [data-allowed] svg { color: var(--primary); }
 .admin-connect-account { display: grid; gap: .3rem; }
+.admin-connect-account ul { list-style: none; margin: 0; padding: 0; }
+.admin-connect-account li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding-block: .5rem; border-block-end: 1px solid var(--border); overflow-wrap: anywhere; }
 .admin-connect-actions { display: grid; gap: .6rem; }
 .admin-connect-actions button { min-height: 52px; font-size: 1.05rem; }
 

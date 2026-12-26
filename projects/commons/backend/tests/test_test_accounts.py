@@ -195,16 +195,17 @@ class FakeDB:
             return {'status': 'expired'}
         if not ask['answered_at']:
             return {'status': 'waiting'}
-        account = next((row for row in self.tables['commons_test_accounts']
-                        if row['id'] == ask['test_account_id'] and not row['revoked_at']), None)
-        if not account or self.roles.get(account['owner_user_id']) != 'admin':
+        accounts = [next((row for row in self.tables['commons_test_accounts'] if row['id'] == account_id and not row['revoked_at']), None)
+                    for account_id in ask['allowed_ids'] or []]
+        if not accounts or not all(row and self.roles.get(row['owner_user_id']) == 'admin' for row in accounts):
             return {'status': 'denied'}
         ask['claimed_at'] = _now_iso()
-        self.table('commons_test_account_tokens').insert({
-            'test_account_id': account['id'], 'owner_user_id': account['owner_user_id'],
-            'token_hash': params['p_token_hash'], 'token_prefix': params['p_token_prefix'], 'name': ask['name'],
-        }).execute()
-        return {'status': 'connected', 'label': account['label']}
+        for account, token_hash, prefix in zip(accounts, params['p_token_hashes'], params['p_token_prefixes']):
+            self.table('commons_test_account_tokens').insert({
+                'test_account_id': account['id'], 'owner_user_id': account['owner_user_id'],
+                'token_hash': token_hash, 'token_prefix': prefix, 'name': ask['name'],
+            }).execute()
+        return {'status': 'connected', 'labels': [account['label'] for account in accounts]}
 
     def rpc(self, name, params):
         def _exec():
@@ -261,7 +262,7 @@ class FakeDB:
                 self.tables['commons_test_connects'].append({
                     'id': str(uuid4()), 'code': params['p_code'], 'secret_hash': params['p_secret_hash'],
                     'name': params['p_name'], 'created_at': _now_iso(), 'expires_at': expires.isoformat(),
-                    'test_account_id': None, 'answered_at': None, 'claimed_at': None,
+                    'accounts': params['p_accounts'], 'allowed_ids': None, 'answered_at': None, 'claimed_at': None,
                 })
                 return SimpleNamespace(data=True)
             if name == 'commons_claim_test_connect':
@@ -370,8 +371,8 @@ def test_create_share_disconnect_and_delete_lifecycle(monkeypatch):
     assert client.get('/admin/test-accounts', headers=admin_a).json()['test_accounts'] == []
 
 
-def _ask(client, name='Studio Mac'):
-    started = client.post('/account/test-accounts/connect', json={'name': name})
+def _ask(client, name='Studio Mac', accounts=()):
+    started = client.post('/account/test-accounts/connect', json={'name': name, 'accounts': list(accounts)})
     assert started.status_code == 201, started.text
     return started.json()
 
@@ -396,11 +397,16 @@ def test_one_tap_connect_hands_the_key_to_the_waiting_computer_once(monkeypatch)
     assert (shown.json()['code'], shown.json()['name']) == (code, 'Studio Mac')
     assert ask['secret'] not in shown.text
 
-    assert client.post(f'/admin/test-connects/{code}', headers=admin, json={'allow': True}).json() == {'label': 'Agent'}
-    assert client.post(f'/admin/test-connects/{code}', headers=admin, json={'allow': True}).status_code == 404
+    assert client.post(f'/admin/test-connects/{code}', headers=admin, json={'allow': True}).json() == {'labels': ['Agent']}
+    assert client.post(f'/admin/test-connects/{code}', headers=admin, json={'allow': True}).json() == {'labels': ['Agent']}
+    assert client.get(f'/admin/test-connects/{code}', headers=admin).json()['allowed'] is True
+    assert client.post(f'/admin/test-connects/{code}', headers=admin, json={'allow': False}).status_code == 409
+    assert client.get(f'/admin/test-connects/{code}', headers=auth_for(ADMIN_B)).status_code == 404
+    assert client.post(f'/admin/test-connects/{code}', headers=auth_for(ADMIN_B), json={'allow': True}).status_code == 404
     connected = _poll(client, ask)
-    assert connected['status'] == 'connected' and connected['label'] == 'Agent'
-    assert _exchange(client, connected['agent_key']).status_code == 200
+    [agent] = connected['accounts']
+    assert connected['status'] == 'connected' and agent['label'] == 'Agent'
+    assert _exchange(client, agent['agent_key']).status_code == 200
     assert _poll(client, ask) == {'status': 'expired'}
 
     [account] = client.get('/admin/test-accounts', headers=admin).json()['test_accounts']
@@ -416,6 +422,84 @@ def test_one_tap_connect_hands_the_key_to_the_waiting_computer_once(monkeypatch)
     assert len(account['computers']) == 2
 
 
+def test_one_allow_connects_several_people_and_never_makes_a_second_set(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    players = ['Battlefront 1', 'Battlefront 2']
+    ask = _ask(client, accounts=players)
+    path = f"/admin/test-connects/{ask['code']}"
+    assert client.get(path, headers=admin).json()['accounts'] == [
+        {'label': name, 'is_new': True, 'opens_everything': True} for name in players]
+
+    made = TestAccountStore.create_account
+
+    def second_fails(self, owner, label, *args):
+        if label == players[1]:
+            raise ta_routes.TestAccountError(503, 'Could not create the test account.')
+        return made(self, owner, label, *args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(TestAccountStore, 'create_account', second_fails)
+        assert client.post(path, headers=admin, json={'allow': True}).status_code == 503
+    assert _poll(client, ask) == {'status': 'waiting'}
+    for _ in range(2):
+        assert client.post(path, headers=admin, json={'allow': True}).json() == {'labels': players}
+
+    def people(connected):
+        assert [entry['label'] for entry in connected['accounts']] == players
+        return [_exchange(client, entry['agent_key']).json()['test_user_id'] for entry in connected['accounts']]
+
+    first = people(_poll(client, ask))
+    assert len(set(first)) == 2
+    again = _ask(client, 'Laptop', ['battlefront 1', 'Battlefront 2'])
+    assert client.post(f"/admin/test-connects/{again['code']}", headers=admin, json={'allow': True}).status_code == 200
+    assert people(_poll(client, again)) == first
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == 2
+
+    for n in range(MAX_TEST_ACCOUNTS_PER_OWNER - 3):
+        client.post('/admin/test-accounts', headers=admin, json={'label': f'Filler {n}'})
+    over = _ask(client, accounts=['Battlefront 1', 'New 1', 'New 2'])
+    refused = client.post(f"/admin/test-connects/{over['code']}", headers=admin, json={'allow': True})
+    assert refused.status_code == 409 and 'Delete 1 ' in refused.json()['detail']
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == MAX_TEST_ACCOUNTS_PER_OWNER - 1
+
+    for names in (['Same', 'same'], ['1', '2', '3', '4', '5'], ['']):
+        assert client.post('/account/test-accounts/connect', json={'name': 'Mac', 'accounts': names}).status_code == 422
+
+
+def test_two_presses_at_once_keep_the_accounts_that_were_allowed(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    ask = _ask(client, accounts=['P1', 'P2'])
+    path = f"/admin/test-connects/{ask['code']}"
+    made, inner = TestAccountStore.create_account, []
+
+    def second_press_lands_midway(self, owner, label, *args):
+        if label == 'P2' and not inner:
+            inner.append(None)
+            inner.append(client.post(path, headers=admin, json={'allow': True}))
+        return made(self, owner, label, *args)
+
+    monkeypatch.setattr(TestAccountStore, 'create_account', second_press_lands_midway)
+    first = client.post(path, headers=admin, json={'allow': True})
+    assert first.status_code == inner[1].status_code == 200
+    assert first.json() == inner[1].json() == {'labels': ['P1', 'P2']}
+    connected = _poll(client, ask)
+    assert {_exchange(client, entry['agent_key']).status_code for entry in connected['accounts']} == {200}
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == 2
+
+
+def test_the_question_shows_the_account_that_a_lookalike_name_would_get(monkeypatch):
+    client, _, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    client.post('/admin/test-accounts', headers=admin, json={'label': 'Kids tester', 'opens_everything': False})
+    ask = _ask(client, accounts=['Kid\u017f tester'])
+    path = f"/admin/test-connects/{ask['code']}"
+    assert client.get(path, headers=admin).json()['accounts'] == [
+        {'label': 'Kids tester', 'is_new': False, 'opens_everything': False}]
+    assert client.post(path, headers=admin, json={'allow': True}).json() == {'labels': ['Kids tester']}
+
+
 def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
     ask = _ask(client)
@@ -428,16 +512,17 @@ def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
 
     monkeypatch.setattr(TestAccountStore, 'create_account', slow)
     admin = auth_for(ADMIN_A)
-    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 409
+    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 404
     assert client.get('/admin/test-accounts', headers=admin).json() == {'test_accounts': []}
 
 
-def test_connect_starts_are_counted_per_ipv6_household(monkeypatch):
+def test_connect_starts_count_per_ipv6_household_and_ignore_headers_the_caller_writes(monkeypatch):
     client, _, _ = _make_app(monkeypatch)
+    made_up = iter(range(1, 255))
 
     def start(address):
         return client.post('/account/test-accounts/connect', json={'name': 'Mac'},
-                           headers={'cf-connecting-ip': address}).status_code
+                           headers={'x-forwarded-for': f'203.0.113.{next(made_up)}, {address}', 'cf-connecting-ip': f'198.51.100.{next(made_up)}'}).status_code
 
     assert {start(f'2001:db8:1:2::{n:x}') for n in range(ta_routes.CONNECT_STARTS)} == {201}
     assert start('2001:db8:1:2:ffff::1') == 429
@@ -448,7 +533,7 @@ def test_connect_refuses_when_denied_expired_or_demoted(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
     admin = auth_for(ADMIN_A)
     ask = _ask(client)
-    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': False}).json() == {'label': None}
+    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': False}).json() == {'labels': []}
     assert _poll(client, ask) == {'status': 'denied'}
     assert db.tables['commons_test_accounts'] == []
 
@@ -458,6 +543,7 @@ def test_connect_refuses_when_denied_expired_or_demoted(monkeypatch):
     assert _poll(client, late) == {'status': 'expired'}
 
     demoted = _ask(client)
+    assert client.get(f"/admin/test-connects/{ask['code']}", headers=admin).status_code == 404
     assert client.post(f"/admin/test-connects/{demoted['code']}", headers=admin, json={'allow': True}).status_code == 200
     db.roles[ADMIN_A] = 'member'
     assert _poll(client, demoted) == {'status': 'denied'}
@@ -726,9 +812,9 @@ def test_mint_supabase_session_verifies_user_id_and_never_leaks_tokens():
     assert exc_info.value.status == 503
 
 
-def _tester_row(sql, owner, tester, opens_everything=True):
+def _tester_row(sql, owner, tester, opens_everything=True, label='Bot'):
     return sql(f"""INSERT INTO public.commons_test_accounts(owner_user_id,test_user_id,label,opens_everything)
-        VALUES ('{owner}','{tester}','Bot',{str(opens_everything).lower()}) RETURNING id;""")
+        VALUES ('{owner}','{tester}','{label}',{str(opens_everything).lower()}) RETURNING id;""")
 
 
 def _publish(sql, owner, label):
@@ -786,24 +872,34 @@ def test_connect_functions_hand_out_one_key_and_honor_caps(fridge):  # noqa: F81
     sql(f"""UPDATE auth.users SET email='{uuid4().hex}@example.test', email_confirmed_at=now() WHERE id='{owner}';
         INSERT INTO public.commons_user_roles(user_id,role) VALUES ('{owner}','admin');""")
     try:
-        ask = accounts.start_connect('Studio Mac')
+        ask = accounts.start_connect('Studio Mac', [])
         assert accounts.claim_connect(ask['secret']) == {'status': 'waiting'}
-        assert accounts.answer_connect(owner, ask['code'], True, account) == 'Bot'
+        assert accounts.answer_connect(owner, ask['code'], True, account) == ['Bot']
         connected = accounts.claim_connect(ask['secret'])
         assert connected['status'] == 'connected'
         assert accounts.claim_connect(ask['secret']) == {'status': 'expired'}
-        assert accounts.exchange_agent_key(connected['agent_key'])['test_user_id'] == tester
+        assert accounts.exchange_agent_key(connected['accounts'][0]['agent_key'])['test_user_id'] == tester
         assert [entry['name'] for entry in accounts.list_for_owner(owner)[0]['computers']] == ['Studio Mac']
 
-        full = accounts.start_connect('Laptop')
+        other = str(uuid4())
+        sql(f"INSERT INTO auth.users(id) VALUES ('{other}');")
+        _tester_row(sql, owner, other, label='Player 2')
+        pair = accounts.start_connect('Studio Mac', ['Player 2', 'bot'])
+        assert accounts.answer_connect(owner, pair['code'], True, None) == ['Player 2', 'Bot']
+        keys = accounts.claim_connect(pair['secret'])['accounts']
+        assert [accounts.exchange_agent_key(entry['agent_key'])['test_user_id'] for entry in keys] == [other, tester]
+        assert accounts.claim_connect(pair['secret']) == {'status': 'expired'}
+        sql(f"DELETE FROM auth.users WHERE id='{other}';")
+
+        full = accounts.start_connect('Laptop', [])
         accounts.answer_connect(owner, full['code'], True, account)
-        args = {'p_secret_hash': hash_secret(full['secret']), 'p_token_hash': 'a' * 64, 'p_token_prefix': 'cct_abcdefgh'}
-        assert client.rpc('commons_claim_test_connect', {**args, 'p_cap': 1}).execute().data == {'status': 'full'}
+        args = {'p_secret_hash': hash_secret(full['secret']), 'p_token_hashes': ['a' * 64], 'p_token_prefixes': ['cct_abcdefgh']}
+        assert client.rpc('commons_claim_test_connect', {**args, 'p_cap': 1}).execute().data == {'status': 'full', 'label': 'Bot'}
         sql(f"UPDATE public.commons_user_roles SET role='member' WHERE user_id='{owner}';")
         assert client.rpc('commons_claim_test_connect', {**args, 'p_cap': 20}).execute().data == {'status': 'denied'}
 
-        waiting = accounts.start_connect('Waiting')
-        start = {'p_code': 'ABCD2345', 'p_secret_hash': 'b' * 64, 'p_name': 'Over', 'p_seconds': 600, 'p_cap': 1}
+        waiting = accounts.start_connect('Waiting', [])
+        start = {'p_code': 'ABCD2345', 'p_secret_hash': 'b' * 64, 'p_name': 'Over', 'p_accounts': [], 'p_seconds': 600, 'p_cap': 1}
         assert client.rpc('commons_start_test_connect', start).execute().data is False
         sql(f"UPDATE commons_test_connects SET created_at=now()-interval '2 hours', expires_at=now()-interval '1 second' WHERE secret_hash='{hash_secret(waiting['secret'])}';")
         assert accounts.claim_connect(waiting['secret']) == {'status': 'expired'}

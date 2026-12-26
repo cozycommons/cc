@@ -4,8 +4,8 @@ import { Button, Input } from '@/components/ui';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes } from '../fridge/fridgeContent.js';
-import { SECTIONS, peopleOf, rowState, shareRows } from '../fridge/sharing.js';
-import { useGrants } from '../fridge/useGrants.js';
+import { SECTIONS, peopleOf, rowState, shareRows, withChanges } from '../fridge/sharing.js';
+import { useSaves } from '../fridge/useSaves.js';
 import { adminRequest } from './api.js';
 import { Confirmation, Loading, RequestError, useConfirmation } from './AdminControls.jsx';
 
@@ -145,13 +145,14 @@ export default function TestAccounts({ onAccessLost }) {
   const [refresh, setRefresh] = useState(0);
   const [fridgeTry, setFridgeTry] = useState(0);
   const sending = useRef(Promise.resolve());
-  const lastTap = useRef(0);
-  const { grants, saving, load: loadGrants, change: changeGrants } = useGrants();
+  const lastTap = useRef(new Map());
+  const [shared, setShared] = useState([]);
 
   const failed = useCallback((err) => {
     if (err.status === 401 || err.status === 403) onAccessLost(err.status);
     else setError(err.message);
   }, [onAccessLost]);
+  const [changes, save] = useSaves(setShared, failed);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -164,16 +165,16 @@ export default function TestAccounts({ onAccessLost }) {
 
   useEffect(() => {
     let gone = false;
-    Promise.all([commonsRequest('/fridge/library'), commonsRequest('/fridge/grants')]).then(([library, shared]) => {
+    Promise.all([commonsRequest('/fridge/library'), commonsRequest('/fridge/grants')]).then(([library, answer]) => {
       if (gone) return;
       setItems(library.items || []);
-      loadGrants(shared.grants || []);
+      setShared(answer.grants || []);
     }).catch((err) => { if (!gone) setError(err.message); });
     return () => { gone = true; };
-  }, [loadGrants, fridgeTry]);
+  }, [fridgeTry]);
 
   const rows = useMemo(() => items && shareRows(items), [items]);
-  const grantsOf = useMemo(() => new Map(peopleOf(grants || []).map((person) => [person.id, person.grants])), [grants]);
+  const grantsOf = useMemo(() => new Map(peopleOf(withChanges(shared, changes)).map((person) => [person.id, person.grants])), [shared, changes]);
 
   const run = async (work, { reload = false } = {}) => {
     setError('');
@@ -191,13 +192,14 @@ export default function TestAccounts({ onAccessLost }) {
     const show = (value) => setAccounts((list) => list.map((entry) => (
       entry.id === account.id ? { ...entry, opens_everything: value } : entry)));
     show(on);
-    lastTap.current += 1;
-    const tap = lastTap.current;
-    const kept = sending.current.then(() => run(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
+    setError('');
+    const tap = {};
+    lastTap.current.set(account.id, tap);
+    const kept = sending.current.then(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
       method: 'PATCH', body: { opens_everything: on },
-    })));
+    })).then(() => true, (err) => { failed(err); return false; });
     sending.current = kept;
-    if (await kept || tap !== lastTap.current) return;
+    if (await kept || tap !== lastTap.current.get(account.id)) return;
     show(!on);
     setRefresh((n) => n + 1);
   };
@@ -229,12 +231,12 @@ export default function TestAccounts({ onAccessLost }) {
     </section>
 
     {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
-    <p className="admin-muted" role="status">{saving ? 'Saving…' : ''}</p>
+    <p className="admin-muted" role="status">{changes.length > 0 ? 'Saving…' : ''}</p>
 
     {accounts === null ? !error && <Loading label="Loading test accounts" /> : accounts.map((account) => <TesterCard
       key={account.id} account={account} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
       onEverything={(on) => setEverything(account, on)}
-      onShare={(on, ids) => run(() => changeGrants({ id: account.test_user_id, name: account.label }, on, ids))} />)}
+      onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
 
     {accounts && <details className="admin-disclosure">
       <summary>{accounts.length ? 'Add another test account' : 'Make a test account without an agent'}</summary>

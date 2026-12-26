@@ -7,13 +7,13 @@ from ipaddress import ip_address, ip_network
 import os
 import threading
 import time
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
 from commons_account.routes import current_user
@@ -22,6 +22,7 @@ from project_access import NO_STORE
 from .store import (
     AGENT_KEY_PREFIX,
     CONNECT_SECRET_PREFIX,
+    MAX_ACCOUNTS_PER_CONNECT,
     TestAccountError,
     TestAccountStore,
     build_sign_in_url,
@@ -77,15 +78,10 @@ def _rate_address(raw: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    cf_ip = (request.headers.get('cf-connecting-ip') or '').strip()
-    if cf_ip and len(cf_ip) <= 64 and cf_ip.isascii():
-        return _rate_address(cf_ip)
-    forwarded = (request.headers.get('x-forwarded-for') or '').strip()
-    if forwarded:
-        # Use the right-most untrusted client hop or first valid hop bounded in length.
-        hop = forwarded.split(',')[0].strip()
-        if hop and len(hop) <= 64 and hop.isascii():
-            return _rate_address(hop)
+    # Traefik adds the last address itself. No Cloudflare stands before the API, so other values are the caller's word.
+    hop = (request.headers.get('x-forwarded-for') or '').split(',')[-1].strip()
+    if hop and len(hop) <= 64 and hop.isascii():
+        return _rate_address(hop)
     return request.client.host if request.client and request.client.host else 'unknown'
 
 
@@ -144,6 +140,11 @@ class ChangeTestAccount(BaseModel):
 class ComputerName(BaseModel):
     model_config = ConfigDict(extra='forbid')
     name: str = Field(min_length=1, max_length=40)
+
+
+class ConnectStart(ComputerName):
+    accounts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=MAX_ACCOUNTS_PER_CONNECT)
 
 
 class ConnectAnswer(BaseModel):
@@ -220,9 +221,14 @@ def disconnect_computer(account_id: UUID, computer_id: UUID, request: Request, u
 def show_connect(code: str, request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
-    ask = _handle(lambda: _store(request).waiting_connect(code))
+    store = _store(request)
+    ask = _handle(lambda: store.find_connect(str(user.id), code))
+    held = store.named_accounts(str(user.id), ask['accounts']) if ask['accounts'] else []
     return {'code': f"{ask['code'][:4]}-{ask['code'][4:]}", 'name': ask['name'],
-            'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
+            'accounts': [{'label': account['label'] if account else name, 'is_new': account is None,
+                          'opens_everything': account['opens_everything'] if account else True}
+                         for name, account in zip(ask['accounts'], held)],
+            'allowed': bool(ask['allowed']), 'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
 
 
 @admin_router.post('/test-connects/{code}')
@@ -230,7 +236,7 @@ def answer_connect(code: str, payload: ConnectAnswer, request: Request, response
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
     account_id = str(payload.test_account_id) if payload.test_account_id else None
-    return {'label': _handle(lambda: _store(request).answer_connect(str(user.id), code, payload.allow, account_id))}
+    return {'labels': _handle(lambda: _store(request).answer_connect(str(user.id), code, payload.allow, account_id))}
 
 
 @admin_router.post('/test-accounts/{account_id}/sign-in-link')
@@ -280,10 +286,10 @@ def own_test_accounts_summary(request: Request, response: Response, user=Depends
 
 
 @account_router.post('/test-accounts/connect', status_code=201)
-def start_connect(payload: ComputerName, request: Request, response: Response):
+def start_connect(payload: ConnectStart, request: Request, response: Response):
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-ip:{_client_ip(request)}', limit=CONNECT_STARTS, window_s=CONNECT_WINDOW_S)
-    ask = _handle(lambda: _store(request).start_connect(payload.name))
+    ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts))
     link = f"{_commons_origin()}/admin?section=testers&connect={ask['code']}"
     return {**ask, 'approve_url': link}
 

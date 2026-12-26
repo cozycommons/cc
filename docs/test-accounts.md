@@ -18,7 +18,22 @@ The link lasts 10 minutes and works once. The first **Allow** makes a test accou
 named `Agent`. `--name` sets what the computer is called, and `--replace` saves a
 new key over the old one. The old key works until the owner disconnects it.
 
-Then sign in as often as needed. Each link lasts 5 minutes and works once:
+### Several people at once
+
+Name up to four accounts to get them all with one link and one **Allow**, for example
+for two players in one room:
+
+```bash
+python3 scripts/cozy-tester.py connect --account "Player 1" --account "Player 2"
+python3 scripts/cozy-tester.py --account "Player 1" --target commons --next /arcade
+```
+
+A name the owner already has is reused, and a new name makes a new account, so asking
+again never makes a second set. Each key is saved in `~/.config/cozy-commons/testers/`.
+
+## Sign in
+
+Sign in as often as needed. Each link lasts 5 minutes and works once:
 
 ```bash
 python3 scripts/cozy-tester.py --target sprout
@@ -31,6 +46,7 @@ python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
 **Everything in my Fridge** is on for new test accounts. It gives read-only access to
 all the owner's Fridge libraries, including ones published later. Turn it off to choose
 libraries one by one, there or in [Fridge Sharing](https://cozycommons.dev/fridge?view=sharing).
+While it is on, single libraries cannot be taken away, and both sharing pages say so.
 Test accounts made before this setting existed have it off.
 
 ## Security model

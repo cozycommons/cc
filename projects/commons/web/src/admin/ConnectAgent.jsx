@@ -30,6 +30,7 @@ export default function ConnectAgent({ code, onAccessLost }) {
       setAccounts(list);
       setAccountId(list[0]?.id || '');
       setAsk(found);
+      if (found.allowed) setAnswer('allowed');
     }).catch((err) => {
       if (signal.aborted) return;
       if (err.status === 401 || err.status === 403) onAccessLost(err.status);
@@ -43,7 +44,7 @@ export default function ConnectAgent({ code, onAccessLost }) {
     try {
       await adminRequest(`/test-connects/${encodeURIComponent(code)}`, {
         method: 'POST',
-        body: { allow, ...(allow && accountId ? { test_account_id: accountId } : {}) },
+        body: { allow, ...(allow && accountId && ask.accounts.length === 0 ? { test_account_id: accountId } : {}) },
       });
       setAnswer(allow ? 'allowed' : 'denied');
     } catch (err) {
@@ -69,25 +70,30 @@ export default function ConnectAgent({ code, onAccessLost }) {
     {error ? <><p role="alert">{error}</p>{manage}</> : <Loading label="Finding the request" />}
   </section>;
 
-  const account = accounts.find(({ id }) => id === accountId);
+  const named = ask.accounts;
+  const chosen = named.length > 0 ? named : [accounts.find(({ id }) => id === accountId)];
+  const limited = chosen.filter((account) => account && !account.opens_everything);
   return <section className="admin-connect" aria-busy={Boolean(sending)}>
     <h1>Let “{ask.name}” in?</h1>
     <p>Your agent should show this same code.</p>
     <output className="admin-connect-code" aria-label="Code">{ask.code}</output>
     <ul className="admin-connect-rules">
-      <Rule allowed>{!account || account.opens_everything
-        ? 'Open everything in your Fridge, including things you add later'
-        : 'Open only the Fridge files you chose for this account'}</Rule>
-      <Rule allowed>Use Sprout and your other apps as its own person</Rule>
+      {limited.length < chosen.length && <Rule allowed>Open everything in your Fridge, including things you add later</Rule>}
+      {limited.length > 0 && <Rule allowed>Open only the Fridge files you chose for {limited.map(({ label }) => label).join(', ')}</Rule>}
+      <Rule allowed>{named.length > 1 ? `Use your apps as ${named.length} separate people` : 'Use Sprout and your other apps as its own person'}</Rule>
       <Rule>Change your files, use your account or become an admin</Rule>
     </ul>
-    {accounts.length > 1 && <label className="admin-connect-account">
+    {named.length > 0 && <div className="admin-connect-account">
+      Signs in as
+      <ul>{named.map(({ label, is_new: isNew }) => <li key={label}><strong>{label}</strong> <span className="admin-muted">{isNew ? 'New test account' : 'Already yours'}</span></li>)}</ul>
+    </div>}
+    {named.length === 0 && accounts.length > 1 && <label className="admin-connect-account">
       Signs in as
       <select className="admin-select" value={accountId} disabled={Boolean(sending)} onChange={(event) => setAccountId(event.target.value)}>
         {accounts.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
       </select>
     </label>}
-    {error && <p className="admin-error" role="alert">{error}</p>}
+    {error && <><p className="admin-error" role="alert">{error}</p>{manage}</>}
     <div className="admin-connect-actions">
       <Button data-agent-confirm={`Let ${ask.name} sign in as a test account`} disabled={Boolean(sending)} onClick={() => respond(true)}>
         {sending === 'allow' ? 'Allowing…' : 'Allow'}
