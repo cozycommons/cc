@@ -13,6 +13,7 @@ COPY projects/commons/backend/arcade/bo1_web/zombies-options.mjs /repo/projects/
 COPY projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2 /repo/projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2
 COPY projects/commons/backend/arcade/bo1_web/quantico.woff2 /repo/projects/commons/backend/arcade/bo1_web/quantico.woff2
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
+COPY projects/commons/backend/arcade/game_web/cozy-load.css /repo/projects/commons/backend/arcade/game_web/cozy-load.css
 COPY projects/commons/backend/fridge/share_games.json /repo/projects/commons/backend/fridge/share_games.json
 ARG VITE_API_URL
 ARG VITE_SUPABASE_URL
