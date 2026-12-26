@@ -107,9 +107,10 @@ async function connect() {
   try {
     const { getClient } = await import('../supabase.js');
     client = getClient();
+    let changed = false;
+    client.auth.onAuthStateChange((_event, session) => { changed = true; accept(session); });
     const { data } = await client.auth.getSession();
-    accept(data?.session);
-    client.auth.onAuthStateChange((_event, session) => accept(session));
+    if (!changed) accept(data?.session);
   } catch {
     set(SIGNED_OUT);
   }

@@ -1,10 +1,13 @@
 import { useState } from 'react';
 import { authStorageKey, onStoredSessionMayChange } from './authHint.js';
 
-const idOf = (session) => session?.user?.id ?? null;
+const idOf = (session) => (session?.user ? `${session.user.id}:${session.user.is_anonymous ? 'anon' : ''}` : null);
 
 function storedAccount() {
-  try { return idOf(JSON.parse(window.localStorage.getItem(authStorageKey()))); } catch { return null; }
+  let raw;
+  try { raw = window.localStorage.getItem(authStorageKey()); } catch { return undefined; }
+  if (!raw) return null;
+  try { return idOf(JSON.parse(raw)); } catch { return null; }
 }
 
 // supabase-js broadcasts sign-ins and sign-outs to other open tabs, but a tab that was suspended
@@ -19,19 +22,31 @@ export function syncSessionAcrossTabs(client) {
   const listeners = new Set();
   let account; // undefined until supabase-js reports the first session
   let version = 0;
+  let running = false;
+  let queued = false;
 
   const note = (session) => { version += 1; account = idOf(session); };
 
   async function reconcile() {
-    if (account === undefined || storedAccount() === account) return;
-    const before = version;
-    const { data, error } = await auth.getSession();
-    if (before !== version) { await reconcile(); return; }
-    // A failed refresh, such as being offline, is not a sign-out.
-    if (error || idOf(data.session) === account) return;
-    note(data.session);
-    const event = data.session ? 'SIGNED_IN' : 'SIGNED_OUT';
-    for (const listener of [...listeners]) listener(event, data.session).catch((failure) => console.error(failure));
+    if (running) { queued = true; return; }
+    running = true;
+    try {
+      do {
+        queued = false;
+        const stored = storedAccount();
+        if (account === undefined || stored === undefined || stored === account) continue;
+        const before = version;
+        const { data, error } = await auth.getSession();
+        if (before !== version) { queued = true; continue; }
+        // A failed refresh, such as being offline, is not a sign-out.
+        if (error || idOf(data.session) === account) continue;
+        note(data.session);
+        const event = data.session ? 'SIGNED_IN' : 'SIGNED_OUT';
+        for (const listener of [...listeners]) listener(event, data.session).catch((failure) => console.error(failure));
+      } while (queued);
+    } finally {
+      running = false;
+    }
   }
   const check = () => { reconcile().catch((failure) => console.error(failure)); };
 

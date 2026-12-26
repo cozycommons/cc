@@ -102,11 +102,30 @@ it('stays quiet for the same account, other storage keys and ordinary page loads
 });
 
 it('reports a change once when several wake events arrive together', async () => {
-  const { heard } = fakeClient(session('ana'));
+  const { auth, heard } = fakeClient(session('ana'));
   store(null);
   pathways.forEach(([, wake]) => wake());
   await flush();
+  expect(auth.getSession).toHaveBeenCalledOnce();
   expect(heard).toHaveBeenCalledExactlyOnceWith('SIGNED_OUT', null);
+});
+
+it('stays quiet when storage cannot be read', async () => {
+  const { auth, heard } = fakeClient(session('ana'));
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError'); });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  expect(auth.getSession).not.toHaveBeenCalled();
+  expect(heard).not.toHaveBeenCalled();
+});
+
+it('reports an in-place upgrade from an anonymous session with the same id', async () => {
+  const { heard } = fakeClient(session('guest', 'token-anon', { is_anonymous: true }));
+  const upgraded = session('guest', 'token-real', { is_anonymous: false });
+  store(upgraded);
+  storage();
+  await flush();
+  expect(heard).toHaveBeenCalledExactlyOnceWith('SIGNED_IN', upgraded);
 });
 
 it('leaves the change to supabase-js when it reports one first', async () => {

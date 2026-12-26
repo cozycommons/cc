@@ -19,7 +19,7 @@ import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
 import SaveCarryOver from './SaveCarryOver.jsx';
 import SaveBoxes from './SaveBoxes.jsx';
-import {useArcadeSession} from './useArcadeSession.js';
+import {perArcadeAccount} from './perArcadeAccount.jsx';
 import './arcade.css';
 import './arcade-profile.css';
 import './arcade-saves.css';
@@ -572,9 +572,8 @@ function Saves({vault, play, installed, request, reload}) {
   </>;
 }
 
-export default function ArcadeSaves() {
+function ArcadeSaves({session}) {
   const {supabase} = useSupabase();
-  const session = useArcadeSession(supabase);
   const arcade = useArcadeRequest(supabase);
   const request = useCallback((path, options) => arcade(`/vault${path}`, options), [arcade]);
   const [theme, setTheme] = useState(savedArcadeTheme);
@@ -630,3 +629,5 @@ export default function ArcadeSaves() {
     </div>
   </main>;
 }
+
+export default perArcadeAccount(ArcadeSaves);
