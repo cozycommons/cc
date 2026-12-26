@@ -77,6 +77,7 @@ const ZOMBIES_LINK = [
 const ZOMBIES_START = ['party_readyPercentRequired 0', 'xpartygo'];
 const LET_FRIENDS_IN = ['set party_joinInProgressAllowed 1', 'set sv_timeout 60'];
 const DEAD_OPS = 'zombietron';
+const DROPPED = /host has left|lost connection|server disconnected/i;
 
 const PRESTIGE_MENU_MS = 4000;
 const PRESTIGE_WAIT_MS = 20_000;
@@ -422,6 +423,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
     let last = frames();
     let steady = 0;
     let waiting = false;
+    let restarted = false;
     ENTERING_TIMEOUTS.forEach(run);
     await until(() => {
       const now = frames();
@@ -435,6 +437,14 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       if (!waiting && score.waitingToSpawn()) say('You are in. You spawn when this round ends');
       else if (waiting && !score.waitingToSpawn()) say('in the game');
       waiting = score.waitingToSpawn();
+      const again = hosting && score.showing() && score.pressed();
+      if (again && !restarted) {
+        run('fast_restart');
+        say('starting a new game');
+      } else if (restarted && !again) {
+        say('in the game');
+      }
+      restarted = again;
       return !inGame();
     }, Infinity);
     // The page is closing or the game crashed. A panel would hide the page's own notice.
@@ -681,21 +691,25 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let before = null;
   let result = null;
   let seen = null;
+  let dropped = false;
+  const noticeDrop = () => {
+    if (match.kind === 'join' && playing && !resting) dropped ||= DROPPED.test(readDvar(game, 'com_errorMessage') || '');
+  };
   const report = () => {
     if (progress.stopped?.()) {
-      after.show(null, null, { seen, saved: NOT_SAVED });
+      after.show(null, null, { seen, dropped, saved: NOT_SAVED });
       return;
     }
-    const facts = before && latest ? matchResult(before, latest, match.gametype) : null;
+    const facts = before && latest ? matchResult(before, latest, match.gametype, dropped) : null;
     const sending = facts && result?.end(facts);
     const [ended, from, to] = [result, before, latest];
     if (progress.elsewhere?.()) {
-      after.show(from, to, { seen, saved: ELSEWHERE });
+      after.show(from, to, { seen, dropped, saved: ELSEWHERE });
       return;
     }
-    after.show(from, to, { seen, saved: sending ? undefined : false });
+    after.show(from, to, { seen, dropped, saved: sending ? undefined : false });
     sending?.then((saved) => {
-      if (resting && ended === result && to === latest) after.show(from, to, { seen, saved });
+      if (resting && ended === result && to === latest) after.show(from, to, { seen, dropped, saved });
     });
   };
   let ending = null;
@@ -715,7 +729,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   let idle = 0;
   let checks = 0;
   while (running()) {
-    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) await sleep(STEP_MS);
+    for (let waited = 0; waited < CHECK_MS && !after.skipped() && !leftFinished(); waited += STEP_MS) {
+      await sleep(STEP_MS);
+      noticeDrop();
+    }
     const saved = save();
     checks += 1;
     if (checks % UPLOAD_CHECKS === 0) progress.upload();
@@ -730,6 +747,8 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         before = latest;
         result = results.start();
         seen = null;
+        dropped = false;
+        if (readDvar(game, 'com_errorMessage')) run('set com_errorMessage ""');
         steady = 0;
         run('set cl_timeout 60');
         say('in the match');
