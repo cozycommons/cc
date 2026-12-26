@@ -183,7 +183,7 @@ export function stairs(scene, hero, camera, sound, witch, level) {
     });
     root.add(mesh);
   }
-  const glow = new T.PointLight(0xffae71, 42, 17);
+  const glow = new T.PointLight(0xffc192, 18, 17);
   root.add(glow);
   root.add(new T.HemisphereLight(0xffdeb9, 0xa393e9, 1.4));
   const obstacles = [];
@@ -291,7 +291,7 @@ export function stairs(scene, hero, camera, sound, witch, level) {
     );
     witch.rotation.y = PI - Math.atan2(lateral - witch.position.x, max(0.01, distance - chaser));
     witch.visible = !won;
-    glow.position.set(lateral, feet + 4.15, 1 - distance);
+    glow.position.set(lateral, feet + 5.35, 2 - distance);
     const portrait = camera.aspect < 0.8;
     const radius = portrait ? 10.5 : 8.7;
     const xTarget = lateral * 0.62 + center(distance + 4) * 0.38;

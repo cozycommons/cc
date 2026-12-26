@@ -118,6 +118,38 @@ export default function CousinGame() {
           </nav>
         </details>
       )}
+      <details className="rhino-credits">
+        <summary aria-label="Model credits" title="Model credits">
+          ⓘ
+        </summary>
+        <div>
+          <b>Animal models</b>
+          <p>
+            <a href="https://vinish.dev/free-3d-models/horses" target="_blank" rel="noreferrer">
+              Arabian Horse by vinish.dev
+            </a>{' '}
+            ·{' '}
+            <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
+              CC BY 4.0
+            </a>
+            . Adapted with a spiral horn, spell glow, blended animation and scale changes.
+          </p>
+          <p>
+            <a href="https://grab3d.com/models/animals/rhino/" target="_blank" rel="noreferrer">
+              Rhino by Grab3D
+            </a>
+            ,{' '}
+            <a href="https://mint.gg/free-3d-models/reticulated-giraffe" target="_blank" rel="noreferrer">
+              Reticulated Giraffe
+            </a>{' '}
+            and{' '}
+            <a href="https://mint.gg/free-3d-models/green-dragon" target="_blank" rel="noreferrer">
+              Green Dragon
+            </a>{' '}
+            by Mint · CC0. Adapted for movement and flight.
+          </p>
+        </div>
+      </details>
       <div className="damage-glow" aria-hidden="true" />
       <canvas
         ref={canvas}

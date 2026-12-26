@@ -1,3 +1,6 @@
+import { dress } from './rhinoModels';
+import { rigBram } from './rhinoBram';
+import { rigLyra } from './rhinoLyra';
 import { trail } from './rhinoTrail';
 import { unicorn } from './rhinoUnicorn';
 import { evergreen } from './rhinoEffects';
@@ -724,9 +727,24 @@ export function nature(scene, hero, sun, renderer) {
   bellyShadow.scale.set(1.96, 3.58, 1);
   bellyShadow.position.set(0, 0.014, -0.15);
   hero.add(bellyShadow);
-  const rhinoParts = [...hero.children];
+  const body = joint(hero, 0, 0, 0);
+  const fallback = joint(body, 0, 0, 0);
+  for (const part of hero.children.slice())
+    if (part !== body) (part === bellyShadow || contacts.includes(part) ? body : fallback).add(part);
+  const bram = keep(dress(body, 'bram', rigBram, [fallback]));
   const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
+  const lyra = keep(dress(pony.horse, 'lyra', rigLyra, [...pony.horse.children]));
+  const hoofShade = bellyShadow.clone();
+  hoofShade.scale.set(1.3, 2.85, 1);
+  pony.horse.add(hoofShade);
   const mouth = joint(head, 0, -0.608, -1.328);
+  function socket(wrapper, key, original) {
+    return {
+      getWorldPosition(target) {
+        return (wrapper.rig?.[key] ?? original).getWorldPosition(target);
+      },
+    };
+  }
   let stride = 0,
     run = 0,
     tuck = 0,
@@ -739,14 +757,16 @@ export function nature(scene, hero, sun, renderer) {
       scene.fog.density = on ? 0.001 : 0.026;
     },
     biome,
-    mouth,
-    tip: pony.tip,
+    mouth: socket(bram, 'mouth', mouth),
+    tip: socket(lyra, 'tip', pony.tip),
     hide() {
       pony.horse.visible = false;
-      for (const part of rhinoParts) part.visible = false;
+      body.visible = false;
     },
     flail(t) {
-      if (pony.horse.visible) pony.flail(t);
+      const rig = pony.horse.visible ? lyra.rig : bram.rig;
+      if (rig) rig.animate(t, 0, 1, 0, false, 1 / 60, t);
+      else if (pony.horse.visible) pony.flail(t);
       else
         legs.forEach((leg, i) => {
           leg.rotation.x = 0.74 * sin(17 * t + i * 2.23);
@@ -755,12 +775,12 @@ export function nature(scene, hero, sun, renderer) {
     together() {
       pony.horse.position.x = 2.35;
       pony.horse.visible = true;
-      for (const part of rhinoParts) part.visible = true;
+      body.visible = true;
     },
     select(magic) {
       pony.horse.position.x = 0;
       pony.horse.visible = magic;
-      for (const part of rhinoParts) part.visible = !magic;
+      body.visible = !magic;
     },
     grass,
     tree,
@@ -785,7 +805,9 @@ export function nature(scene, hero, sun, renderer) {
       torso.rotation.x = -0.115 * charge + 0.014 * ground * sin(stride * 2);
       torso.rotation.z = 0.029 * ground * sin(stride);
       wind.value = time;
-      if (pony.horse.visible) pony.animate(time, run, tuck, stride, blink);
+      if (body.visible) bram.rig?.animate(time, run, tuck, charge, fire, dt, 0);
+      if (pony.horse.visible && lyra.rig) lyra.rig.animate(time, run, tuck, charge, fire, dt, 0);
+      else if (pony.horse.visible) pony.animate(time, run, tuck, stride, blink);
       for (const m of grassMeshes) m.visible = Math.abs(m.position.z - hero.position.z) < 19;
       legs.forEach((leg, i) => {
         const phase = stride + (i === 0 || i === 3 ? 0 : PI) + (i % 2 ? 0.34 : 0);
