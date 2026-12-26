@@ -7,7 +7,9 @@ from time import monotonic, perf_counter
 
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
-from supabase import Client, ClientOptions, create_client
+from supabase import Client
+
+from supabase_http import create_resilient_supabase_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -19,12 +21,8 @@ _REQUIRED_SCHEMAS = ("dice_release_readiness", "trips_release_readiness", "floor
 
 
 def readiness_client(url: str, key: str) -> Client:
-    """A client of its own that gives up on a stalled connection as soon as the probe does.
-
-    The shared client keeps one HTTP/2 connection and waits up to 120 seconds on it, so a
-    single stall failed enough probes in a row for the proxy to take the whole API offline.
-    """
-    return create_client(url, key, ClientOptions(postgrest_client_timeout=_READINESS_TIMEOUT_SECONDS))
+    """A client of its own that gives up on a stalled connection as soon as the probe does."""
+    return create_resilient_supabase_client(url, key, postgrest_client_timeout=_READINESS_TIMEOUT_SECONDS)
 
 
 def _check_schema(supabase, name: str) -> None:
