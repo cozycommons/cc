@@ -314,7 +314,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["backend_projects"], selected)
                 expected = [
                     *(f"projects/commons/backend/tests/test_{p}.py" for p in selected),
-                    "projects/commons/backend/tests/test_migration_runner.py", "projects/commons/backend/tests/test_service_health.py",
+                    "projects/commons/backend/tests/test_service_health.py",
                 ]
                 if project == "api_egress":
                     expected = [
@@ -516,33 +516,50 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(small["backend_projects"], ["arcade"])
         self.assertEqual(small["backend_shards"], [1])
         self.assertEqual(small["frontend_projects"], [])
-        for name in ("bo1_web/progress.mjs", "bo1_web/zombies-options.mjs", "bo1_web/controls.mjs", "bo1_web/quantico.woff2", "bo1_web/archivo-narrow.woff2", "game_web/cozy-cs-sens.mjs"):
+        for name in ("bo1_web/progress.mjs", "bo1_web/parts.mjs", "bo1_web/zombies-options.mjs", "bo1_web/controls.mjs", "bo1_web/quantico.woff2", "bo1_web/archivo-narrow.woff2", "game_web/cozy-cs-sens.mjs"):
             game_page = ci.select([f"projects/commons/backend/arcade/{name}"], TEST_FILES)
             self.assertEqual((game_page["backend_projects"], game_page["frontend_projects"]), (["arcade"], ["arcade"]))
         self.assertEqual(ci.select(["projects/commons/backend/fridge/share_games.json"], TEST_FILES)["frontend_projects"], ["fridge"])
         many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
         large = ci.select(["projects/commons/backend/main.py"], many_files)
         self.assertEqual(large["backend_shards"], [1, 2])
-        very_many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(70))]
-        very_large = ci.select(["projects/commons/backend/main.py"], very_many_files)
-        self.assertEqual(very_large["backend_shards"], [1, 2, 3, 4])
+        larger = ci.select(
+            ["projects/commons/backend/main.py"],
+            [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(130))],
+        )
+        self.assertEqual(larger["backend_shards"], [1, 2, 3, 4])
 
-    def test_frontend_shards_scale_with_selection_size(self):
+    def test_frontend_shards_and_container_scale_with_selection(self):
         small = ci.select(["projects/commons/web/src/dice/App.jsx"], TEST_FILES)
+        self.assertTrue(small["frontend-tests"] and small["frontend-container"])
         self.assertEqual(small["frontend_shards"], [1])
-        self.assertTrue(small["frontend-container"])
-        medium_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/Extra{i}.test.jsx" for i in range(40))]
-        medium = ci.select(["projects/commons/web/src/App.jsx"], medium_files)
-        self.assertEqual(medium["frontend_shards"], [1, 2])
-        large_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/Extra{i}.test.jsx" for i in range(110))]
-        large = ci.select(["projects/commons/web/src/App.jsx"], large_files)
-        self.assertEqual(large["frontend_shards"], [1, 2, 3])
+        medium_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/part_{i}.test.jsx" for i in range(35))]
+        self.assertEqual(ci.select(["projects/commons/web/src/dice/App.jsx"], medium_files)["frontend_shards"], [1, 2])
+        large_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/part_{i}.test.jsx" for i in range(110))]
+        self.assertEqual(ci.select(["projects/commons/web/src/dice/App.jsx"], large_files)["frontend_shards"], [1, 2, 3])
 
-    def test_factory_files_skip_unrelated_app_jobs(self):
-        for path in ("factory/factory.yaml", "factory/webhooks/coolify-cozycommons.yaml", "factory/workers/worker/worker.md"):
-            with self.subTest(path=path):
-                plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
+    def test_migration_replay_tests_run_only_when_migrations_or_schema_change(self):
+        files = [
+            *TEST_FILES,
+            "projects/commons/backend/tests/test_migration_convergence.py",
+            "projects/commons/backend/tests/test_migration_upgrades.py",
+        ]
+        ordinary = ci.select(["projects/commons/backend/arcade/routes.py"], files)
+        for name in ci.MIGRATION_TESTS:
+            self.assertNotIn(f"projects/commons/backend/tests/{name}", ordinary["backend_files"])
+        for trigger in (
+            "projects/commons/backend/migrations/0110_dice_example.sql",
+            "projects/commons/backend/commons/migrations/0013_commons_example.sql",
+            "projects/commons/backend/migration_runner.py",
+            "projects/commons/backend/schema_catalog_v1.sql",
+            "projects/commons/backend/tests/test_migration_upgrades.py",
+            "scripts/check-commons-migration-contract.sh",
+            "infra/supabase/dice-local-table-grants.sql",
+        ):
+            with self.subTest(trigger=trigger):
+                plan = ci.select([trigger], files)
+                for name in ci.MIGRATION_TESTS:
+                    self.assertIn(f"projects/commons/backend/tests/{name}", plan["backend_files"])
 
     def test_ci_and_unmapped_infrastructure_skip_unrelated_media(self):
         for path in [".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py", "scripts/new-build.sh", ".dockerignore", "new-runtime/config.json"]:
@@ -601,6 +618,15 @@ class BackendShardTests(unittest.TestCase):
             self.assertEqual(ci.balanced_shard(root, ["test_c.py", "test_b.py"], 1, 2), ["test_b.py"])
             with self.assertRaisesRegex(ValueError, "exactly once"):
                 ci.balanced_shard(root, ["test_b.py", "test_b.py"], 1, 2)
+
+    def test_heavy_db_and_migration_files_receive_higher_shard_weight(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for name in ("test_a_db.py", "test_b_migration.py", "test_c.py", "test_d.py"):
+                (root / name).write_bytes(b"x" * 10)
+            first, second = (ci.balanced_shard(root, ["test_a_db.py", "test_b_migration.py", "test_c.py", "test_d.py"], s, 2) for s in (1, 2))
+            self.assertEqual(first, ["test_a_db.py", "test_c.py"])
+            self.assertEqual(second, ["test_b_migration.py", "test_d.py"])
 
     def test_empty_backend_shard_succeeds_without_starting_pytest(self):
         with tempfile.TemporaryDirectory() as work:
@@ -712,7 +738,6 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(outputs["cozy-apps"], "true")
         self.assertEqual(json.loads(outputs["cozy_app_dirs"]), ["projects/ping"])
         self.assertEqual(json.loads(outputs["frontend_files"]), ["src/dice/App.test.jsx"])
-        self.assertEqual(json.loads(outputs["frontend_shards"]), [1])
         self.assertIn("Frontend projects: dice", summary_path.read_text())
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
                                       "frontend-tests": {"result": "success"},
@@ -778,6 +803,12 @@ class GateTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
                 self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
+
+    def test_factory_files_skip_unrelated_app_jobs(self):
+        for path in ("factory/factory.yaml", "factory/webhooks/coolify-cozycommons.yaml", "factory/workers/worker/worker.md"):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
 
 
 class FrontendBuildParityTests(unittest.TestCase):

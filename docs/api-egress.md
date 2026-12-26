@@ -64,7 +64,7 @@ traffic (`projects/commons/backend/crowdset/r2.py:118`, `projects/commons/backen
 (`projects/commons/backend/crowdset/gpu_updater.py:213`, `:229`) are also outside this API.
 Browser navigation, OAuth callback URLs, image URLs returned to clients, and
 Origin/Referer strings are not API egress. The loopback frontend origins in
-`projects/commons/backend/arcade/routes.py` are player-frame parent allowlist entries used in CSP
+`projects/commons/backend/arcade/origin.py` are player-frame parent allowlist entries used in CSP
 and postMessage checks. They do not initiate API connections and are exempted
 only for that file in the source inventory. `chefs.cozycommons.dev` is an inbound
 CORS origin in `projects/commons/backend/sousvide/cors.py`, not an API

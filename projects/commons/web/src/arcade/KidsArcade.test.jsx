@@ -179,7 +179,9 @@ describe('KidsArcade', () => {
     const [, restore] = withLongShelf(20);
     try {
       const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      expect(await screen.findByText('0 of 1 friends found')).toBeInTheDocument();
+      expect(await screen.findByRole('button', {name: 'Moon party, 0 of 1 friends found'})).toBeInTheDocument();
+      expect(screen.queryByText(/friends found/)).toBeNull();
+      expect(document.querySelectorAll('.kw-face:not(.is-here)')).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', {name: 'Who is hiding?'}));
       expect(screen.getByText('Everyone is here!')).toBeInTheDocument();
       view.unmount();

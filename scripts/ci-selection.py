@@ -16,14 +16,23 @@ BACKEND_PROJECTS = ("api_egress", "arcade", "beli", "bikes", "cc_mcp", "chefs", 
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
-BACKEND_SINGLE_SHARD_LIMIT = 20
-BACKEND_TWO_SHARD_LIMIT = 60
-FRONTEND_SINGLE_SHARD_LIMIT = 30
-FRONTEND_TWO_SHARD_LIMIT = 100
+BACKEND_SHARD_LIMITS = (20, 60, 120)
+FRONTEND_SHARD_LIMITS = (30, 100)
 FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
 JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge", "arcade-relay")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
+MIGRATION_TESTS = {
+    "test_migration_convergence.py",
+    "test_migration_runner.py",
+    "test_migration_upgrades.py",
+}
+MIGRATION_INPUTS = {
+    "projects/commons/backend/migration_runner.py",
+    "projects/commons/backend/release.py",
+    "projects/commons/backend/schema_catalog_v1.sql",
+    "projects/commons/backend/tests/migration_harness.py",
+}
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
     "scripts/reset-local-dice-db.sh", "scripts/supabase-test-scaffold.sql",
@@ -59,6 +68,11 @@ SHARED_WEB_FILES = {
 }
 
 
+def shard_list(count, limits):
+    shards = 1 + sum(count > limit for limit in limits)
+    return list(range(1, shards + 1))
+
+
 def backend_test_project(path):
     name = Path(path).name
     if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_perf_mcp", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
@@ -83,7 +97,7 @@ def select(paths, test_files):
     apps = False
     workout = app_edge = False
     courtside_backend = courtside_frontend = False
-    clients = trips = mcp_providers = False
+    clients = trips = mcp_providers = migrations = False
     chat = False
     fridge = False
     arcade_relay = False
@@ -122,6 +136,15 @@ def select(paths, test_files):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
+        if (
+            path in MIGRATION_INPUTS
+            or path in SHARED_BACKEND_INPUTS
+            or path.startswith("infra/supabase/")
+            or (path.startswith("projects/commons/backend/") and "/migrations/" in path)
+            or (path.startswith("projects/commons/backend/tests/") and Path(path).name in MIGRATION_TESTS)
+            or (path.startswith("scripts/") and "migration" in Path(path).name)
+        ):
+            migrations = True
         if path.startswith("projects/courtside/"):
             relative = path.removeprefix("projects/courtside/")
             if relative in COURTSIDE_CONTRACT_INPUTS or relative.startswith("tests/fixtures/"):
@@ -243,12 +266,14 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
+                migrations = True
                 compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
+            migrations = True
             compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
             cozy_app_dirs.update(cozy_apps)
 
@@ -266,7 +291,9 @@ def select(paths, test_files):
         path for path in test_files
         if path.startswith("projects/commons/backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
         and backend and (
-            (shared_backend_tests and backend_test_project(path) is None) or backend_test_project(path) in backend
+            (shared_backend_tests and backend_test_project(path) is None and (migrations or Path(path).name not in MIGRATION_TESTS))
+            or (migrations and Path(path).name in MIGRATION_TESTS)
+            or backend_test_project(path) in backend
             or (mcp_providers and Path(path).name in MCP_PROVIDER_TESTS)
         )
     )
@@ -297,17 +324,9 @@ def select(paths, test_files):
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
-        "frontend_shards": (
-            [1] if len(frontend_tests) <= FRONTEND_SINGLE_SHARD_LIMIT
-            else [1, 2] if len(frontend_tests) <= FRONTEND_TWO_SHARD_LIMIT
-            else [1, 2, 3]
-        ),
+        "frontend_shards": shard_list(len(frontend_tests), FRONTEND_SHARD_LIMITS),
         "backend_files": backend_tests,
-        "backend_shards": (
-            [1] if len(backend_tests) <= BACKEND_SINGLE_SHARD_LIMIT
-            else [1, 2] if len(backend_tests) <= BACKEND_TWO_SHARD_LIMIT
-            else [1, 2, 3, 4]
-        ),
+        "backend_shards": shard_list(len(backend_tests), BACKEND_SHARD_LIMITS),
         "frontend_projects": sorted(frontend),
         "backend_projects": sorted(backend),
     }
@@ -353,10 +372,18 @@ def check_gate(needs, jobs, required_jobs=()):
         print(f"{job}: {actual}")
 
 
+def file_weight(root, path):
+    size = root.joinpath(path).stat().st_size
+    name = Path(path).name
+    if name.endswith("_db.py") or (name.endswith(".py") and any(tag in name for tag in ("database", "migration", "harness"))):
+        return size * 4
+    return size
+
+
 def balanced_shard(root, files, shard, shards):
     if not 1 <= shard <= shards:
         raise ValueError(f"Invalid shard {shard} of {shards}")
-    weighted_files = [(root.joinpath(path).stat().st_size, path) for path in files]
+    weighted_files = [(file_weight(root, path), path) for path in files]
     assignments = [[] for _ in range(shards)]
     loads = [0] * shards
     for size, path in sorted(weighted_files, key=lambda item: (-item[0], item[1])):
@@ -385,8 +412,8 @@ def main():
     sharding = args.shard is not None or args.shards is not None
     if sharding and (args.shard is None or args.shards is None):
         parser.error("--shard and --shards must be used together")
-    if sharding and not (args.command == "courtside-shard" or args.command == "run"):
-        parser.error("shard options only apply to frontend, backend, or courtside tests")
+    if sharding and not (args.command == "courtside-shard" or (args.command == "run" and args.target in {"frontend", "backend"})):
+        parser.error("shard options only apply to frontend or backend tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], event)

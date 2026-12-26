@@ -474,6 +474,46 @@ def test_slow_and_failed_requests_go_into_the_ring_with_their_trace(monkeypatch)
     assert "secret" not in json.dumps(event)
 
 
+def test_long_poll_and_sse_skip_slow_request_but_still_record_server_errors(monkeypatch):
+    import route_usage
+    from fastapi import Response
+    from fastapi.responses import StreamingResponse
+
+    held = PerfRing()
+    app = FastAPI()
+    app.add_middleware(RouteUsageMiddleware, usage=RouteUsage(), templates=RouteTemplates(app), perf_ring=held)
+
+    @app.post("/fridge/node/tasks/claim")
+    def claim(fail: bool = False):
+        if fail:
+            return Response(status_code=503)
+        return Response(status_code=204)
+
+    @app.get("/mcp")
+    def sse_stream():
+        return StreamingResponse(iter(["data: hi\n\n"]), media_type="text/event-stream")
+
+    @app.get("/slow")
+    def slow():
+        return {"ok": True}
+
+    # Every request appears to take 6 seconds (> SLOW_REQUEST_MS).
+    ticks = iter([0.0, 6.0, 6.0] * 4)
+    monkeypatch.setattr(route_usage, "perf_counter", lambda: next(ticks))
+
+    client = TestClient(app)
+    assert client.post("/fridge/node/tasks/claim").status_code == 204
+    assert client.get("/mcp").status_code == 200
+    assert client.get("/slow").status_code == 200
+    assert client.post("/fridge/node/tasks/claim?fail=true").status_code == 503
+
+    events = [json.loads(line) for line in held.drain()[0]]
+    assert [(e["event"], e["route"], e["status"]) for e in events] == [
+        ("slow_request", "/slow", 200),
+        ("server_error", "/fridge/node/tasks/claim", 503),
+    ]
+
+
 def test_a_slow_thaw_goes_into_the_ring_in_its_three_parts():
     held, seconds = PerfRing(), iter([0.0, 4.0, 6.0, 0.0, 0.1, 0.2])
     clock = ThawClock(lambda: next(seconds))
