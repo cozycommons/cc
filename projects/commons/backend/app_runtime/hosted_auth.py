@@ -15,7 +15,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from .core import route_for_host
@@ -37,6 +37,59 @@ BROWSER_HEADERS = {
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': "default-src 'none'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 }
+
+TESTER_LOGIN_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test Account Sign-In · Cozy Commons</title>
+</head>
+<body>
+  <main>
+    <h1>Signing in as test account</h1>
+    <p id="status" role="status">Completing sign-in…</p>
+  </main>
+  <script src="/_commons/tester-login.js"></script>
+</body>
+</html>
+"""
+
+TESTER_LOGIN_JS = """(function () {
+  var status = document.getElementById('status');
+  function fail(message) {
+    if (status) {
+      status.setAttribute('role', 'alert');
+      status.textContent = message;
+    }
+  }
+  var params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  var code = params.get('code') || '';
+  try {
+    window.history.replaceState(null, '', window.location.pathname);
+  } catch (e) {}
+  if (!code) {
+    fail('Missing sign-in code. Generate a fresh link from Cozy Commons Admin.');
+    return;
+  }
+  fetch('/_commons/tester-login', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code: code }).toString()
+  }).then(function (response) {
+    if (response.ok) {
+      window.location.replace('/');
+      return;
+    }
+    return response.json().catch(function () { return {}; }).then(function (data) {
+      fail(typeof data.detail === 'string' ? data.detail : 'This sign-in link has expired or was already used.');
+    });
+  }).catch(function () {
+    fail('Could not reach Cozy Commons to finish sign-in. Try again.');
+  });
+})();
+"""
 
 
 class Budget:
@@ -111,8 +164,10 @@ class HostedAuth:
         self.pending, self.sessions, self.tickets = Ephemeral(), Ephemeral(), Ephemeral()
         self.families = Ephemeral()
         self.login_budget, self.auth_budget = Budget(600), Budget(6000)
+        self.tester_budget = Budget(120)
         # Each slot is a blocking Supabase call; stay well under the 40-thread pool.
         self.auth_slots = threading.BoundedSemaphore(16)
+        self.tester_slots = threading.BoundedSemaphore(4)
 
     def new_session(self, host, token, family=None):
         if family is None:
@@ -232,6 +287,45 @@ class HostedAuth:
             return str(UUID(result['user_id']))
         except (KeyError, ValueError, TypeError, AttributeError):
             raise HTTPException(503, 'Commons accounts are temporarily unavailable') from None
+
+    def redeem_tester_code(self, host, code, client_ip=None):
+        unavailable = 'Test sign-in is temporarily unavailable'
+        api_base = (self.settings.api_url or f'https://api.{self.settings.domain}').rstrip('/')
+        if not self.settings.caller_secret:
+            raise HTTPException(503, unavailable)
+        self.tester_budget.take()
+        if not self.tester_slots.acquire(blocking=False):
+            raise HTTPException(503, 'Test sign-in is busy; retry shortly')
+        body = {'code': code, 'target_host': host}
+        if isinstance(client_ip, str) and client_ip.strip() and len(client_ip.strip()) <= 64 and client_ip.isascii():
+            body['client_ip'] = client_ip.strip()
+        try:
+            with httpx.Client(timeout=10, follow_redirects=False) as client:
+                result = client.post(
+                    f'{api_base}/admin/internal/tester-redeem',
+                    json=body,
+                    headers={CALLER: self.settings.caller_secret},
+                )
+        except httpx.HTTPError:
+            raise HTTPException(503, unavailable) from None
+        finally:
+            self.tester_slots.release()
+        if result.status_code in {400, 401, 403, 404}:
+            raise HTTPException(401, 'This sign-in link has expired or was already used.')
+        if result.status_code == 429:
+            raise HTTPException(429, 'Sign-in is busy; retry shortly')
+        if result.status_code != 200:
+            raise HTTPException(503, unavailable)
+        try:
+            data = result.json()
+            access_token = data['access_token']
+            expected_user = str(UUID(data['user_id']))
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(503, unavailable) from None
+        verified = self.user(access_token)
+        if not verified or verified != expected_user:
+            raise HTTPException(401, 'Test sign-in could not be verified.')
+        return access_token
 
     def require_edge(self, request):
         secret = self.settings.edge_auth_secret
@@ -412,6 +506,40 @@ class HostedAuth:
                 raise HTTPException(401, 'Sign-in expired; reopen the app')
             key = self.new_session(host, entry['token'], entry['family'])
             response = cookie(RedirectResponse('/', status_code=303, headers=BROWSER_HEADERS), SESSION, key, 3600)
+            response.delete_cookie(LOGIN, path='/', secure=True, httponly=True, samesite='lax')
+            return response
+
+        @app.get('/_commons/tester-login')
+        def tester_login_page(request: Request):
+            host = self.host(request)
+            if host == self.settings.portal:
+                raise HTTPException(400, 'Use an app host')
+            return HTMLResponse(TESTER_LOGIN_HTML, headers=BROWSER_HEADERS)
+
+        @app.get('/_commons/tester-login.js')
+        def tester_login_script(request: Request):
+            host = self.host(request)
+            if host == self.settings.portal:
+                raise HTTPException(400, 'Use an app host')
+            return Response(content=TESTER_LOGIN_JS, media_type='application/javascript', headers=BROWSER_HEADERS)
+
+        @app.post('/_commons/tester-login')
+        async def tester_login_complete(request: Request):
+            host = self.host(request)
+            if host == self.settings.portal:
+                raise HTTPException(400, 'Use an app host')
+            if request.headers.getlist('origin') != [self.settings.url(host)]:
+                raise HTTPException(403, 'Origin denied')
+            fields = await form_fields(request)
+            code = fields.get('code', '')
+            if not (16 <= len(code) <= 128) or not code.isascii():
+                raise HTTPException(401, 'This sign-in link has expired or was already used.')
+            client_ip = (request.headers.get('cf-connecting-ip') or '').strip() or (
+                request.client.host if request.client and request.client.host else None
+            )
+            token = await run_in_threadpool(self.redeem_tester_code, host, code, client_ip)
+            key = self.new_session(host, token)
+            response = cookie(JSONResponse({'ok': True, 'redirect': '/'}, headers=BROWSER_HEADERS), SESSION, key, 3600)
             response.delete_cookie(LOGIN, path='/', secure=True, httponly=True, samesite='lax')
             return response
 

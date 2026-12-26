@@ -186,7 +186,8 @@ async def restrict_portal_requests(request: Request, call_next):
             hosted_auth.require_edge(request)
         except HTTPException as exc:
             return Response(exc.detail, status_code=exc.status_code, headers=PRIVATE_HEADERS)
-    if (request.method not in {"GET", "HEAD", "OPTIONS"} and request.url.path != "/_commons/logout"
+    if (request.method not in {"GET", "HEAD", "OPTIONS"}
+            and request.url.path not in {"/_commons/logout", "/_commons/tester-login"}
             and not request.url.path.startswith("/_commons/fridge/")):
         origins = request.headers.getlist("origin")
         allowed_origins = {settings.url(settings.portal)} if settings.hosted else {

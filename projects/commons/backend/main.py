@@ -36,6 +36,11 @@ from cc_mcp.server import create_agent_app
 from cc_mcp.registry import PROVIDERS as cc_mcp_providers
 from cc_mcp.mount import mount_agent_app
 from commons_account.routes import router as account_router
+from test_accounts.routes import (
+    account_router as test_accounts_account_router,
+    admin_router as test_accounts_admin_router,
+    internal_router as test_accounts_internal_router,
+)
 from arcade.routes import router as arcade_router
 from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
@@ -206,6 +211,8 @@ app.include_router(smart_home_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
+app.include_router(test_accounts_admin_router, prefix="/admin")
+app.include_router(test_accounts_internal_router, prefix="/admin/internal")
 app.include_router(factory_admin_router, prefix="/admin")
 app.include_router(project_access_router)
 app.include_router(ig_logger_router, prefix="/ig-logger")
@@ -234,4 +241,5 @@ cc_mcp_app = create_agent_app(app.state.mcp_supabase, providers=cc_mcp_providers
 # None when agent access is unconfigured; the account connection routes then return 503.
 app.state.cc_mcp_oauth = getattr(cc_mcp_app.state, 'cc_mcp_oauth', None)
 app.include_router(account_router, prefix="/account")
+app.include_router(test_accounts_account_router, prefix="/account")
 mount_agent_app(app, cc_mcp_app)

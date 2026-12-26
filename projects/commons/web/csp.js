@@ -57,6 +57,6 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
     canvas: general.replace("frame-src " + frames.join(' '), "frame-src " + canvasFrames),
     dice: general.replace("frame-ancestors 'none'", "frame-ancestors 'self'"),
     credentials,
-    fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${api}/fridge/grants ${api}/fridge/grants/ ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,
+    fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/grants ${api}/fridge/grants/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,
   };
 }
