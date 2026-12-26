@@ -50,7 +50,7 @@
 .admin-range { grid-column: 1 / -1; justify-self: start; }
 .admin-more { grid-column: 1 / -1; display: inline-flex; align-items: center; min-height: 44px; }
 .admin-report { display: grid; gap: .75rem; }
-.admin-figures { display: flex; gap: 2.5rem; margin: 0; }
+.admin-figures { display: flex; flex-wrap: wrap; gap: .5rem clamp(1rem, 6vw, 2.5rem); margin: 0; white-space: nowrap; }
 .admin-figures dt { color: var(--muted-foreground); }
 .admin-figures dd { margin: 0; font-size: 2rem; font-weight: 650; line-height: 1.15; }
 .admin-bars p { margin: 0 0 .35rem; }

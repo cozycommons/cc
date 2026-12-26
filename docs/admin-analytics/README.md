@@ -56,6 +56,23 @@ The initial dashboard provides range active users/visits and their daily trends.
 Every query uses the same editor, execution boundary, and chart renderer. The
 schema catalog includes a minimal user directory without credentials or tokens.
 
+## People and agents
+
+`analytics.events` and `analytics.route_users` have an `actor` column, `person` or
+`agent`. The Usage tab counts people by default and lists agents separately. It is
+`agent` for:
+
+- anything a [test account](../test-accounts.md) does, including past traffic and
+  accounts deleted since (`analytics_agent_users` keeps their ids);
+- MCP tool calls, which are listed as that person's agent;
+- page events from a browser that reports it is automated (`navigator.webdriver`,
+  sent as `metadata.automated`). Older signed-out automated visits have no such
+  mark and still count as people.
+
+An agent driving someone's own signed-in browser usually looks like that person.
+`analytics.route_usage`, and so the Errors list, has no user and covers everyone.
+Saved queries count both unless they filter on `actor`.
+
 ## Route usage
 
 The shared API counts its own traffic server-side, so `/admin` can answer which

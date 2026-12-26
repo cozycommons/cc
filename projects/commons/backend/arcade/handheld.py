@@ -14,6 +14,7 @@ from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 from storage3.utils import StorageException
 
+from fridge.routes import replies_after_thaw
 from .fridge_maps import STORE_ERRORS, stream_fridge_file
 from .save_vault import SaveVault, VaultMissing, file_sha256
 from .vault_routes import (
@@ -110,6 +111,7 @@ def handheld_games(request: Request, claims: dict = Depends(launch)):
 
 
 @router.get("/games/{game_id}/rom")
+@replies_after_thaw
 def handheld_rom(game_id: int, request: Request, claims: dict = Depends(launch)):
     user_id = claims["user_id"]
     game = answer(vault(request).game, user_id, checked(game_id))
@@ -126,6 +128,7 @@ def handheld_rom(game_id: int, request: Request, claims: dict = Depends(launch))
 
 
 @router.get("/games/{game_id}/cover")
+@replies_after_thaw
 def handheld_cover(game_id: int, request: Request, claims: dict = Depends(launch)):
     return send_cover(request, claims["user_id"], game_id, HEADERS)
 

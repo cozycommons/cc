@@ -240,8 +240,9 @@ it('retries a non-auth draft run failure and propagates access loss on retry', a
 });
 
 const report = (sql) => ({
-  rows: sql.includes('UNION ALL') ? [{ project: 'all', people: 4, visits: 120 }, { project: 'arcade', people: 4, visits: 90 }, { project: 'dice', people: 1, visits: 30 }]
+  rows: sql.includes('UNION ALL') ? [{ project: 'all', people: 4, visits: 120 }, { project: 'arcade', people: 4, visits: 90 }, { project: 'dice', people: 1, visits: 30 }, { project: 'agents', people: 0, visits: 17 }]
     : sql.includes('generate_series') ? [{ day: '2026-12-24', visits: 70 }, { day: '2026-12-25', visits: 50 }]
+      : sql.includes("actor = 'agent'") ? [{ id: 'u1', surface: 'mcp', name: 'Taylor', calls: 12, last_at: new Date().toISOString() }, { id: 't1', surface: 'http', name: 'Arcade QA', calls: 1, last_at: new Date().toISOString() }]
       : sql.includes('route_users') ? [{ id: 'u1', name: 'Taylor', days: 3, last_at: new Date().toISOString() }] : [],
 });
 
@@ -260,9 +261,19 @@ it('shows one report failing without the others, and retries it', async () => {
   expect(await screen.findByText('Taylor')).toBeInTheDocument();
   const before = adminRequest.mock.calls.length;
   fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
-  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 4));
+  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 5));
   const { start_at: start, end_at: end } = adminRequest.mock.calls.at(-1)[1].body;
   expect(new Date(end) - new Date(start)).toBe(7 * 86400000);
+});
+
+it('counts agents apart from people', async () => {
+  adminRequest.mockImplementation(async (path, options) => path === '/session' ? { id: 'admin' } : report(options.body.sql));
+  render(<MemoryRouter initialEntries={['/admin?section=analytics']}><Admin /></MemoryRouter>);
+  expect((await screen.findByText('Agent visits')).nextSibling).toHaveTextContent('17');
+  const agents = within(await screen.findByRole('region', { name: 'Agents' }));
+  expect(agents.getByText('Taylor’s agent').nextSibling).toHaveTextContent('12 calls');
+  expect(agents.getByText('Arcade QA').nextSibling).toHaveTextContent('1 call ·');
+  expect(within(screen.getByRole('region', { name: 'Apps' })).queryByText('agents')).not.toBeInTheDocument();
 });
 
 const touch = (target, type, clientX, clientY = 300) => {

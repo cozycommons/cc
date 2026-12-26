@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSupabase } from '../contexts/SupabaseContext.jsx';
 import { returnHere } from '../auth/googleSignIn.js';
+import { followSession } from '../auth/sessionSync.js';
 import { tripRequest } from './api.js';
 
 export const localDemo = import.meta.env.DEV && import.meta.env.VITE_TRIPS_LOCAL_DEMO === 'true';
@@ -9,21 +10,9 @@ export function useTripsAuth() {
   const { supabase, auth } = useSupabase();
   const [state, setState] = useState({ loading: true, user: null, error: '' });
   const [identity, setIdentity] = useState({ userId: null, profile: null, error: '' });
-  useEffect(() => {
-    let active = true;
-    let version = 0;
-    const initialVersion = version;
-    supabase.auth.getSession().then(({ data, error }) => {
-      if (active && version === initialVersion) setState({ loading: false, user: data.session?.user ?? null, error: error?.message || '' });
-    }).catch((error) => {
-      if (active && version === initialVersion) setState({ loading: false, user: null, error: error.message });
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      version += 1;
-      if (active) setState({ loading: false, user: session?.user ?? null, error: '' });
-    });
-    return () => { active = false; subscription.unsubscribe(); };
-  }, [supabase]);
+  useEffect(() => followSession(supabase, (session, error) => {
+    setState({ loading: false, user: session?.user ?? null, error: error?.message || '' });
+  }), [supabase]);
   const userId = state.user?.id;
   useEffect(() => {
     let active = true;

@@ -6,6 +6,7 @@ import { CoursesView } from "../components/CoursesView";
 import { FridgeCourses } from "../components/FridgeCourses";
 import { FridgeVideo } from "../components/FridgeVideo";
 import { ScreeningLibrary } from "../components/ScreeningLibrary";
+import { loadDoneSet, writeStored } from "../courseProgress";
 import { clearFridgeDataCache } from "../fridgeData";
 import { clearScreening } from "../screening";
 import { CourseCover } from "./CourseCover";
@@ -701,9 +702,13 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
     expect(video.currentTime).toBe(52);
 
     const labelled = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
-    onToggleDone.mockRejectedValueOnce(new Error("busy"));
+    onToggleDone.mockImplementationOnce(async () => {
+      writeStored(userId, "fridge-done", ["l-dirty", "l-later"]);
+      throw new Error("busy");
+    });
     await act(async () => labelled("Mark done")?.click());
     expect(labelled("Completed")).toBeUndefined();
+    expect([...loadDoneSet(userId)]).toEqual(["l-later"]);
     await act(async () => labelled("Mark done")?.click());
     expect(onToggleDone).toHaveBeenLastCalledWith("l-dirty", "c-1", true);
 

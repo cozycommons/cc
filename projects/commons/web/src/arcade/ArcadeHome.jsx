@@ -74,7 +74,7 @@ function roomLine(room) {
   const players = room.max_players ? `${room.member_count} of ${room.max_players} players` : `${room.member_count} ${room.member_count === 1 ? 'player' : 'players'}`;
   return {
     key: `${room.game.id}-${room.code}`,
-    title: mine ? `Your ${room.game.name} room is open.` : `${host} is in a ${room.game.name} room.`,
+    title: mine ? `Your ${room.game.name} room` : `${host} is playing ${room.game.name}`,
     note: [KIND_LABELS[room.settings?.kind] || room.settings?.map_label, players].filter(Boolean).join(', '),
     to: `/arcade/${room.game.page || room.game.path}/${encodeURIComponent(room.code)}`,
     action: mine ? 'Open' : 'Join',
@@ -86,7 +86,7 @@ function LiveRooms({rooms, coopRooms, games}) {
     ...rooms.filter(room => room.is_host || !room.max_players || room.member_count < room.max_players).map(roomLine),
     ...coopRooms.map(room => ({
       key: room.room,
-      title: `${room.host_name} wants a second player.`,
+      title: `${room.host_name} wants a second player`,
       note: games.find(game => game.id === room.game_id)?.title || room.game_id,
       to: `${gameLink(room.game_id)}&coop=${encodeURIComponent(room.room)}&role=guest`,
       action: 'Join',
@@ -95,7 +95,7 @@ function LiveRooms({rooms, coopRooms, games}) {
   if (!lines.length) return null;
   return <ul className="home-rooms" aria-label="Open rooms">
     {lines.map(line => <li key={line.key}>
-      <span><strong>{line.title}</strong> {line.note}</span>
+      <span><strong>{line.title}</strong> <small>{line.note}</small></span>
       <Link to={line.to}>{line.action}</Link>
     </li>)}
   </ul>;
@@ -128,7 +128,7 @@ export function HomeCard({card, priority, brief, ...launch}) {
     <span className="portal-tag">{card.tag}</span>
     {!brief && <span className="home-card-line">{card.line}</span>}
     <span className="home-card-foot">
-      <span aria-hidden="true">{launch.opening === card.id ? 'Opening…' : card.action}</span>
+      <span aria-hidden="true" data-opening={launch.opening === card.id || undefined}>{launch.opening === card.id ? 'Opening…' : card.action}</span>
       {card.about && <Link to={card.about} aria-label={`About ${card.title}`}>Details</Link>}
     </span>
   </li>;

@@ -6,6 +6,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --include=optional
 COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
+COPY packages/cozy-perf/ /repo/packages/cozy-perf/
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
 COPY projects/commons/backend/arcade/bo1_web/parts.mjs /repo/projects/commons/backend/arcade/bo1_web/parts.mjs
 COPY projects/commons/backend/arcade/bo1_web/controls.mjs /repo/projects/commons/backend/arcade/bo1_web/controls.mjs
@@ -13,6 +14,7 @@ COPY projects/commons/backend/arcade/bo1_web/zombies-options.mjs /repo/projects/
 COPY projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2 /repo/projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2
 COPY projects/commons/backend/arcade/bo1_web/quantico.woff2 /repo/projects/commons/backend/arcade/bo1_web/quantico.woff2
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
+COPY projects/commons/backend/arcade/game_web/cozy-load.css /repo/projects/commons/backend/arcade/game_web/cozy-load.css
 COPY projects/commons/backend/fridge/share_games.json /repo/projects/commons/backend/fridge/share_games.json
 ARG VITE_API_URL
 ARG VITE_SUPABASE_URL

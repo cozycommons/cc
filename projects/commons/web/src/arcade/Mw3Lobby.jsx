@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { MW3_MAPS } from './games';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -103,12 +103,11 @@ function fitSettings(meta, maps, firstMap, saved) {
   };
 }
 
-export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
+function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
   const { id: gameId, title, base, matchKey, firstMap, lede, experimental } = GAMES[game];
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const { supabase } = useSupabase();
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, title);
   const mouse = useMouse(request, session, 'mw2');
@@ -395,3 +394,5 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
     </main>
   );
 }
+
+export default perArcadeAccount(Mw3Lobby);

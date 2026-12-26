@@ -154,6 +154,7 @@ export default function TestAccounts({ onAccessLost }) {
   const [fridgeTry, setFridgeTry] = useState(0);
   const sending = useRef(Promise.resolve());
   const lastTap = useRef(new Map());
+  const [switched, setSwitched] = useState(new Map());
   const [shared, setShared] = useState([]);
 
   const failed = useCallback((err) => {
@@ -197,9 +198,7 @@ export default function TestAccounts({ onAccessLost }) {
   };
 
   const setEverything = async (account, on) => {
-    const show = (value) => setAccounts((list) => list.map((entry) => (
-      entry.id === account.id ? { ...entry, opens_everything: value } : entry)));
-    show(on);
+    setSwitched((all) => new Map(all).set(account.id, on));
     setError('');
     const tap = {};
     lastTap.current.set(account.id, tap);
@@ -207,8 +206,11 @@ export default function TestAccounts({ onAccessLost }) {
       method: 'PATCH', body: { opens_everything: on },
     })).then(() => true, (err) => { failed(err); return false; });
     sending.current = kept;
-    if (await kept || tap !== lastTap.current.get(account.id)) return;
-    show(!on);
+    if (await kept) {
+      setAccounts((list) => list.map((entry) => (entry.id === account.id ? { ...entry, opens_everything: on } : entry)));
+    }
+    if (tap !== lastTap.current.get(account.id)) return;
+    setSwitched((all) => new Map([...all].filter(([id]) => id !== account.id)));
     setRefresh((n) => n + 1);
   };
 
@@ -227,10 +229,11 @@ export default function TestAccounts({ onAccessLost }) {
 
   return <section className="admin-testers" aria-label="Test accounts">
     {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
-    <p className="admin-muted" role="status">{changes.length > 0 ? 'Saving…' : ''}</p>
+    <p className="admin-muted" role="status">{changes.length > 0 || switched.size > 0 ? 'Saving…' : ''}</p>
 
     {accounts === null ? !error && <Loading label="Loading" /> : accounts.map((account) => <TesterCard
-      key={account.id} account={account} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
+      key={account.id} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
+      account={{ ...account, opens_everything: switched.get(account.id) ?? account.opens_everything }}
       onEverything={(on) => setEverything(account, on)}
       onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
 

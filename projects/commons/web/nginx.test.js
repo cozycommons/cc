@@ -76,6 +76,18 @@ describe('enforced CSP', () => {
     expect(separate.general).not.toMatch(/connect-src[^;]*play\.example/);
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'http://play.example.test')).toThrow();
   });
+  it('lets ordinary pages send perf events to one address, and strict pages to none', () => {
+    const ingest = 'https://perf-ingest.example.test/v1/events';
+    const withPerf = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', ingest);
+    for (const name of ['general', 'arcade', 'canvas', 'dice']) {
+      expect(withPerf[name].match(/connect-src ([^;]+)/)[1].split(' ')).toContain(ingest);
+      expect(withPerf[name].replace(` ${ingest}`, '')).toBe(policies[name]);
+    }
+    for (const name of ['credentials', 'fridge', 'chefsCompat']) expect(withPerf[name]).toBe(policies[name]);
+    for (const wrong of ['http://perf-ingest.example.test/v1/events', `${ingest}; img-src *`, `${ingest}?x=1`]) {
+      expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', wrong)).toThrow();
+    }
+  });
   it('allows both Google font artifact paths only on general pages', () => {
     expect(policies.general).toContain("font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font;");
     expect(policies.credentials).toContain("font-src 'self';");

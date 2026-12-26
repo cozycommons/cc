@@ -424,10 +424,16 @@ class HostedAuth:
         if not session:
             return None
         token = session['token']
+
+        def finished(check):
+            self.checks.pop(token, None)
+            if not check.cancelled():
+                check.exception()
+
         check = self.checks.get(token)
         if check is None:
             check = self.checks[token] = asyncio.ensure_future(run_in_threadpool(self.user, token))
-            check.add_done_callback(lambda _: self.checks.pop(token, None))
+            check.add_done_callback(finished)
         who = await asyncio.shield(check)
         return who if who and self.session(request) is session else None
 

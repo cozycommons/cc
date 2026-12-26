@@ -71,7 +71,8 @@ it('loads Supabase at once for a stored session', async () => {
 
 it.each([
   ['another tab signs in', () => window.dispatchEvent(new StorageEvent('storage'))],
-  ['the page returns from the back/forward cache', () => document.dispatchEvent(new Event('visibilitychange'))],
+  ['the tab comes back into view', () => document.dispatchEvent(new Event('visibilitychange'))],
+  ['the page returns from the back/forward cache', () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))],
 ])('follows the session when %s', async (_name, wake) => {
   home();
   await waitFor(() => expect(tracked()).toHaveLength(1));

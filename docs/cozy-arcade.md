@@ -84,6 +84,27 @@ It never runs a real game or uses a real account: `e2e/arcade-pages-api.mjs`
 answers with made-up data. New links and pages are found by themselves. When a
 page calls a new endpoint, add a reply there; the run names the missing one.
 
+### Checking open tabs
+
+Signing in, switching account or signing out in one tab changes every other open
+tab without a reload. Three checks cover this, and CI runs them on every web
+change:
+
+- `src/auth/authSyncCoverage.test.js` fails when a new file listens to
+  `onAuthStateChange` itself. Use `followSession` or a session hook, or list the
+  file there with a reason.
+- `testAccountSwitch()` runs a page with the real Supabase client and switches
+  account while answers are still on their way. For a page that shows account
+  data, add it to `src/auth/accountSwitch.test.jsx`.
+- `e2e/cross-tab-auth.mjs` uses real Chrome windows that share one profile. It
+  checks sign-in, account switch, a hidden tab that missed a sign-out, and that
+  two tabs waking with an expired session refresh it once.
+
+```sh
+# From projects/commons/web. Builds dist/ automatically if needed (~10 s once built; pass --build after edits).
+npm run test:cross-tab-auth -- --build
+```
+
 ### Signing in
 
 Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
@@ -1099,8 +1120,35 @@ reports.next();                                                   // the next ma
 - **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
   and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
 - **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
-- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour,
+  together with old `arcade.load` rows.
 - **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.
+- **Checked by:** `scripts/test-perf-platform.sh`, which runs these tests, the Fridge wait tests and the Kids Arcade load run in
+  headless Chrome.
+
+### Loads and photo codes
+
+How long a game takes to open, and what went wrong when it did not, is a second kind of report. `/arcade/kids` sends one per
+shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one per launch, to
+`POST /arcade/telemetry/load`, for signed-in players.
+
+- **One trace per load.** Every request of a load carries `X-Request-ID: cz-<trace>-<n>`, and the report names the trace
+  and the last id, so a report leads to the API's own log lines.
+- **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
+  and so does a page whose code did not download. The page makes the code itself, so it works without a network.
+  `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
+  stamp shows the bundle hash and its report leaves the build out.
+- **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.
+
+- **Second copy.** With `VITE_PERF_INGEST_URL` set, the same facts also go to the [perf inbox](../projects/perf/README.md), which groups them
+  into issues and does not need the VPS. It also gets loads of people signed out and pages whose code did not download.
+
+### Compressed package files
+
+The API makes `.gz`, `.zst` and `.br` copies of a package's scripts and wasm after it unpacks one. An archive may bring its own, named after the
+file, such as `files/<digest>.zst`. Each is expanded and compared with its file first. One that differs, or belongs to no file, is dropped, and the
+API makes its own.
 
 ### Find and fix a slow game
 
@@ -1437,7 +1485,13 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
-- **No blank kids screen:** `/arcade/kids` covers a game until its page loads. `cozy-perf-auto.mjs`, which the server adds to each web game, then posts `cozy-game-ready` to the shelf. Without a page after 20 seconds, or without that message 8 seconds after one, the shelf offers Try again.
+- **One loading screen for every game:** the game's own picture fills with colour as its files arrive, with its colours, its words, a percentage, a slow message and Try again.
+  - `game_loading.py` puts it first in each web game's page, so it shows before anything of the game has arrived. It lists the files the page starts with, and `cozy-load.js` counts them. A game needs no code for this, and the screen leaves once the game has drawn three frames.
+  - A game that loads more by itself says so: `<meta name="cozy-load" content="14">` (how much comes later, against 1 for its files), then `cozyLoad.plan({engine: 3, world: 6})`, `cozyLoad.step('engine', 0.4, 'Starting the engine')`, `cozyLoad.ready()` or `cozyLoad.fail('Why')`. `cozyLoad.again(...)` brings it back for a second load. Progress never goes back, and a step that cannot count its work moves by how long it took last time.
+  - Colours and words are in `game_web/cozy-load-themes.json`. A game without a line there still gets its picture and plain words.
+  - `/arcade/kids` and the Flash cabinet draw the same screen (`GameLoading.jsx`) from the messages `cozy-game-progress`, `cozy-game-ready` and `cozy-game-failed`. `frame.js` sends them for Flash games.
+  - Halo, Battlefront and Modern Warfare draw their own until their page has that `<meta>`. Black Ops has its own page.
+- **Kids games stay on the device:** their pages load code from `/arcade/v/{digest}/assets/`, which browsers keep, so a second visit downloads almost nothing.
 - **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**

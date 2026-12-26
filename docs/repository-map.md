@@ -24,6 +24,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 ### Arcade
 
+- [Rhino Rush](../projects/commons/web/src/arcade/CousinGame.jsx) at `/arcade/cousin-game` is a public 3D parkour game with keyboard and touch controls.
+
 - This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
   (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms
   (`rooms.py`, on by default; `ARCADE_ROOMS=off` disables it), and package registry
@@ -83,6 +85,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
+| `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md) |
@@ -94,7 +97,10 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 ## Shared packages and infrastructure
 
 - `packages/design-system/`: shared design styles and explorations. `packages/cozy-app/`: [Cozy App SDK](apps/SDK.md).
+- `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
+  and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).
+- `infra/apps/perf-ingest/`: [public Worker](../infra/apps/perf-ingest/README.md) that takes perf events and answers `cozy perf`, apart from the edge and the VPS.
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.
 - `infra/supabase/`: isolated local Supabase configuration and seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.

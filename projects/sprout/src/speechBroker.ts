@@ -89,10 +89,14 @@ export class SpeechBrokerDO extends DurableObject {
 
   private status(): Response {
     const socket = this.agent();
+    if (!socket) return json({ online: false });
     try {
-      socket?.send("wake");
-    } catch {}
-    return json({ online: socket !== undefined });
+      socket.send("wake");
+    } catch {
+      this.drop(socket);
+      return json({ online: false });
+    }
+    return json({ online: true });
   }
 
   private drop(socket: WebSocket): void {

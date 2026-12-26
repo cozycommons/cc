@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useOnReturn } from './codLobby.jsx';
 
 export default function OpenbfDaily({ request, session, busy, onPlay }) {
-  const [daily, setDaily] = useState(null);
-  const load = useCallback(async () => setDaily(await request('openbf/daily')), [request]);
+  const [daily, setDaily] = useState();
+  const [asked, setAsked] = useState(false);
+  const load = useCallback(async () => {
+    setAsked(true);
+    const next = await request('openbf/daily').catch((err) => { setDaily((last) => last || null); throw err; });
+    setDaily(next);
+  }, [request]);
   useOnReturn(session, load);
   // Some seconds late, for a clock that runs ahead, and each minute after that until the new day is there.
   const endsAt = daily?.ends_at;
@@ -19,6 +24,8 @@ export default function OpenbfDaily({ request, session, busy, onPlay }) {
     ask(Math.max(new Date(endsAt) - Date.now(), 0) + 5000);
     return () => clearTimeout(timer);
   }, [endsAt, load]);
+  // What is below waits for this: the card would push a button away from under the pointer.
+  if (daily === undefined) return <i className={asked ? 'openbf-daily-asked' : 'openbf-daily-wait'} hidden />;
   if (!daily?.play) return null;
 
   const { title, text, map_label, mode_label, minutes, scores, players, play } = daily;

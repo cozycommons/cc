@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastmcp.exceptions import ToolError
 
-from arcade import agent_tools, performance_summary
+from arcade import agent_tools, performance, performance_summary
 
 NVIDIA, APPLE = "ANGLE (NVIDIA, GeForce RTX 4090)", "ANGLE (Apple, M2)"
 ADMIN = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
@@ -120,3 +120,167 @@ def test_one_report_comes_with_its_slowest_moments(roles):
     assert ("eq", "app", "arcade") in client.filters
     with pytest.raises(ToolError, match="No performance report"):
         agent_tools.performance(Client([]), ADMIN, report_id=report_id)
+
+
+def test_load_summary_computes_percentiles_slo_cache_and_admin_guard(roles):
+    def load_row(hour, *, game="hill-bike", outcome="painted", first_frame_ms=900, session_ms=40,
+                 retries=0, cache="hit", transfer_bytes=4096, connection="4g", player="p"):
+        return {
+            "event_id": str(uuid4()),
+            "created_at": (START + timedelta(hours=hour)).isoformat(),
+            "user_id": player,
+            "label": game,
+            "metadata": {
+                "surface": "kids",
+                "outcome": outcome,
+                "session_ms": session_ms,
+                "ready_ms": first_frame_ms - 80,
+                "first_frame_ms": first_frame_ms,
+                "retries": retries,
+                "cache": cache,
+                "transfer_bytes": transfer_bytes,
+                "connection": connection,
+            },
+        }
+
+    rows = [
+        load_row(1, game="hill-bike", first_frame_ms=450, cache="hit", transfer_bytes=2048, connection="4g", player="a"),
+        load_row(2, game="hill-bike", first_frame_ms=1100, cache="partial", transfer_bytes=24576, connection="4g", player="b"),
+        load_row(3, game="bear-house", first_frame_ms=4200, retries=1, cache="miss", transfer_bytes=245760, connection="3g", player="b"),
+    ]
+    summary = performance_summary.summarize_loads(rows)
+    overall = summary["overall"]
+    assert overall["launches"] == 3
+    assert overall["players"] == 2
+    assert overall["success_rate_pct"] == 100.0
+    assert overall["p50_ms"] == 1100
+    assert overall["p99_ms"] == 4200
+    assert overall["slo_p99_target_ms"] == 10000
+    assert overall["slo_met"] is True
+    assert overall["cache_hit_pct"] == 66.7
+    assert overall["retry_rate_pct"] == 33.3
+    assert list(summary["games"]) == ["bear-house", "hill-bike"]
+    assert summary["slowest"][0]["game"] == "bear-house"
+
+    # Admin-only enforcement on arcade_load_performance MCP helper
+    member = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    with pytest.raises(ToolError):
+        agent_tools.load_performance(Client(rows), member)
+    via_tool = agent_tools.load_performance(Client(rows), ADMIN, surface="kids")
+    assert via_tool["overall"]["slo_met"] is True
+
+    # Reloads, rage refreshes (2+ reloads in 2 min) and mid-load aborts are all tracked; the rage refresh trips slo_met.
+    frustrated = [
+        *rows,
+        {
+            "event_id": str(uuid4()),
+            "created_at": (START + timedelta(hours=4)).isoformat(),
+            "user_id": "c",
+            "label": "bear-house",
+            "metadata": {
+                "surface": "kids",
+                "outcome": "reloaded",
+                "abandoned_ms": 6500,
+                "reloads": 2,
+                "nav_type": "reload",
+                "connection": "3g",
+            },
+        },
+        {
+            "event_id": str(uuid4()),
+            "created_at": (START + timedelta(hours=5)).isoformat(),
+            "user_id": "c",
+            "label": "_shelf",
+            "metadata": {
+                "surface": "kids",
+                "outcome": "aborted",
+                "abandoned_ms": 3500,
+                "reloads": 1,
+                "nav_type": "reload",
+                "connection": "3g",
+            },
+        },
+    ]
+    summary_frustrated = performance_summary.summarize_loads(frustrated)
+    with_reloads = summary_frustrated["overall"]
+    assert with_reloads["aborted_count"] == 2
+    assert with_reloads["reload_count"] == 2
+    assert with_reloads["rage_reload_count"] == 1
+    assert with_reloads["reload_rate_pct"] == 40.0
+    assert with_reloads["median_abandoned_ms"] == 5000
+    assert with_reloads["slo_met"] is False
+    assert summary_frustrated["alerts"]["needs_attention"] is True
+    assert [g["game"] for g in summary_frustrated["alerts"]["high_reload_games"]] == ["bear-house"]
+    assert "by_entry_source" in summary_frustrated
+
+
+def load(outcome="painted", *, game="hill-bike", **meta):
+    return {"event_id": str(uuid4()), "created_at": START.isoformat(), "user_id": "p", "label": game,
+            "metadata": {"surface": "kids", "outcome": outcome, **meta}}
+
+
+def test_only_loads_that_finished_have_a_load_time():
+    result = performance_summary.summarize_loads([
+        load(first_frame_ms=400), load("ready", ready_ms=500), load("loaded", html_ms=600),
+        load("aborted", abandoned_ms=90_000), load("reloaded", abandoned_ms=80_000, html_ms=70_000),
+        load("stuck", ready_ms=60_000, session_ms=50_000), load("session_timeout", session_ms=40_000),
+        load("painted", session_ms=30_000),
+    ])
+    overall = result["overall"]
+    assert (overall["p50_ms"], overall["p99_ms"]) == (500, 600)
+    assert (overall["launches"], overall["completed_launches"], overall["sample_count"]) == (8, 4, 3)
+    assert overall["median_abandoned_ms"] == 85_000, "time to giving up is still shown, on its own"
+    assert [line["duration_ms"] for line in result["slowest"]] == [600, 500, 400]
+
+
+@pytest.mark.parametrize(("rows", "met"), [
+    ([], None),
+    ([load("aborted", abandoned_ms=20_000)], None),
+    ([load(first_frame_ms=900), load("aborted", abandoned_ms=20_000)], True),
+    ([load(first_frame_ms=10_000)], True),
+    ([load(first_frame_ms=10_001)], False),
+    ([load("stuck", session_ms=40)], False),
+    ([load("session_error")], False),
+    ([load(first_frame_ms=900), load("unsure")], False),
+    ([load(first_frame_ms=900), load(first_frame_ms=900, reloads=2)], False),
+])
+def test_when_the_load_target_is_met(rows, met):
+    assert performance_summary.summarize_loads(rows)["overall"]["slo_met"] is met
+
+
+@pytest.mark.parametrize(("loads", "enough"), [(1, False), (29, False), (30, True)])
+def test_a_slow_game_needs_thirty_loads_to_raise_an_alert(loads, enough):
+    result = performance_summary.summarize_loads(
+        [load(first_frame_ms=12_000) for _ in range(loads)] + [load("aborted", abandoned_ms=5) for _ in range(40)])
+    game = result["games"]["hill-bike"]
+    assert (game["sample_count"], game["sample_sufficient"], game["low_sample_warning"]) == (loads, enough, not enough)
+    assert result["alerts"]["slo_breached_games"] == [
+        {"game": "hill-bike", "p99_ms": 12_000, "launches": loads + 40, "sample_count": loads, "low_sample_warning": not enough}]
+    assert result["alerts"]["needs_attention"] is enough
+
+
+def test_a_photo_code_or_a_build_finds_its_loads(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    client = Client([load("stuck", trace="4f3a91c07be2d568", photo_code="CZ-CJF7-A8W5", build="46c7eee", package="a" * 64)] * 20)
+    app = FastAPI()
+    app.state.analytics_supabase = app.state.mcp_supabase = client
+    app.include_router(performance.router, prefix="/arcade")
+    app.dependency_overrides[performance.current_user_live] = lambda: ADMIN
+    monkeypatch.setattr(performance, "require_live_user", lambda _user: None)
+    monkeypatch.setattr(performance, "user_role", lambda *_: "admin")
+    api = TestClient(app)
+
+    found = api.get("/arcade/telemetry/load?trace=4f3a91c&build=46c7eee&limit=15").json()
+    assert {("like", "metadata->>trace", "4f3a91c%"), ("like", "metadata->>build", "46c7eee%")} <= set(client.filters)
+    assert found["filters"] == {"game": None, "trace": "4f3a91c", "build": "46c7eee"}
+    assert len(found["newest"]) == 15
+    assert {name: found["newest"][0][name] for name in ("trace", "photo_code", "build", "package")} == {
+        "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee", "package": "a" * 64}
+
+    client.filters.clear()
+    assert len(api.get("/arcade/telemetry/load").json()["newest"]) == 8
+    assert not [entry for entry in client.filters if entry[0] == "like"]
+    for wrong in ("trace=%25", "trace=4f3a", "build=main", "build=%25%25%25%25%25%25%25", "limit=0", "limit=101"):
+        assert api.get(f"/arcade/telemetry/load?{wrong}").status_code == 422, wrong

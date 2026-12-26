@@ -39,6 +39,14 @@
       "project_dir": "projects/chefs",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "public"
+    },
+    {
+      "slug": "perf",
+      "host": "perf.cozycommons.dev",
+      "binding": "PERF",
+      "project_dir": "projects/perf",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "private"
     }
   ]
 }

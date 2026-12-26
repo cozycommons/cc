@@ -274,8 +274,10 @@ enforce:
   `since`), 200 objects a page.
 - A claim takes an optional `?wait_seconds=` (0 to 20). With it, the server
   holds an empty answer until a thaw is queued for that owner or the time is
-  up, and the lease starts at 30 seconds. `fridge serve` holds 5 seconds, so it
-  starts a thaw as soon as a reader opens a cold member.
+  up, and the lease starts at 30 seconds. `fridge serve` holds 20 seconds, so it
+  starts a thaw as soon as a reader opens a cold member. After a failed claim it
+  waits 5 seconds. A thaw requeued by `fail` or by an expired lease wakes nobody
+  and is found by the next claim, within about 20 seconds.
 - Without `wait_seconds` a claim leases a task for 300 seconds. A heartbeat resets the lease to its
   optional `lease_seconds` (15 to 300, default 300). `fridge serve` beats a
   thaw on claim and every 5 seconds with 30, so a thaw whose machine stops is
@@ -327,7 +329,7 @@ holds plaintext.
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
 | `GET /fridge/library/{library_id}/sidecar?path=` | browser | | `path`, `text` for UTF-8 `vod.json`/`.vtt` (up to 256 KiB) or `screening.json`/`catalog.json` (up to 2 MiB); emits `ETag` (member sha256) with `If-None-Match` -> `304`, `Cache-Control: private, no-cache`, `Vary: Authorization, Accept-Encoding`, and gzip compression when `Accept-Encoding: gzip` is sent; returns 503 `thawing` immediately while cold |
 | `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
-| `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`); reserves and queues thaws without opening |
+| `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`, `bytes_ready`, `size`, and `queue_position` for an unfinished thaw: 0 while a node works on it, 1 when it is next in the owner's line); reserves and queues thaws without opening |
 | `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
 | `POST /fridge/cache/{item_id}/pin`, `/unpin` | browser | | `pinned` |
 | `DELETE /fridge/cache/{item_id}` | browser | | 204 |
@@ -379,7 +381,11 @@ Rules:
   30 seconds without progress; a `Range` start beyond `bytes_ready` waits the
   same way. A `cold` member requested through a ticket is reserved and queued
   as if warmed, and the request waits the same way. When the wait ends it is
-  503 `thawing` with `Retry-After: 5`. Passing `?download=1` forces
+  503 `thawing` with `Retry-After: 5`. Waiting requests hold no worker thread.
+  A process holds at most 64; one member may take more than 16 only while more
+  than 16 places are free. Past that the answer is the same 503, at once. File and
+  database work has its own `FRIDGE_THREAD_LIMIT` threads (12), so a slow disk
+  cannot hold up other routes. Passing `?download=1` forces
   `Content-Disposition: attachment` with the UTF-8 encoded filename on both
   origins while preserving `Range` and `ETag` behavior. Owned `200 OK`
   `image/*` responses (without `?download=1`) send
@@ -387,6 +393,10 @@ Rules:
   libraries, and error responses (`403`/`404`/`410`/`416`/`503`) keep
   `Cache-Control: private, no-store`. Every answer has
   `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **Thaw timing.** `GET /fridge/metrics` has `thaw_phases`: `samples`, and the
+  `p50` and `p95` of `queue_ms` (until a node claims it), `first_byte_ms` and
+  `transfer_ms`. They add up to the thaw time and live in memory, so they start
+  empty after a restart and cover only this process.
 - **Sidecar metadata.** `GET /fridge/library/{library_id}/sidecar?path=`
   checks authorization, member presence, and the size limit before testing
   `If-None-Match` against `ETag: "<sha256>"` so conditional hits return

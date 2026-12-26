@@ -35,7 +35,7 @@ export function serviceUrl(value) {
   return url.href.replace(/\/+$/, '');
 }
 
-export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '', playerValue = '', fridgeContentValue = '') {
+export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '', playerValue = '', fridgeContentValue = '', perfValue = '') {
   const api = serviceUrl(apiValue), supabase = serviceUrl(supabaseValue);
   // The Arcade player frame, on the API until a separate player origin is configured.
   const origins = [api, ...(playerValue ? [new URL(serviceUrl(playerValue)).origin] : [])];
@@ -46,8 +46,9 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   const websocket = supabase.replace(/^http/, 'ws');
   const upload = uploadValue ? new URL(serviceUrl(uploadValue)).origin : '';
   const fridgeContent = (fridgeContentValue ? new URL(serviceUrl(fridgeContentValue)).origin : api) + '/fridge/c/';
+  const perf = perfValue ? ' ' + serviceUrl(perfValue) : '';
   const common = "default-src 'self'; script-src 'self'; script-src-attr 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'none'; worker-src 'none'; manifest-src 'self'";
-  const general = `${common.replace("frame-src 'none'", "frame-src " + generalFrames.join(' '))}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font; connect-src 'self' ${new URL(api).origin} ${supabase}/auth/v1/ ${supabase}/rest/v1/ ${supabase}/storage/v1/ ${websocket}/realtime/v1/ https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/ ${upload}; img-src 'self' https: data: blob:; media-src 'self' blob: ${upload}`;
+  const general = `${common.replace("frame-src 'none'", "frame-src " + generalFrames.join(' '))}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font; connect-src 'self' ${new URL(api).origin} ${supabase}/auth/v1/ ${supabase}/rest/v1/ ${supabase}/storage/v1/ ${websocket}/realtime/v1/ https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/ ${upload}${perf}; img-src 'self' https: data: blob:; media-src 'self' blob: ${upload}`;
   const credentials = `${common}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/nodes ${api}/fridge/nodes/ ${api}/fridge/enrollments/ ${api}/fridge/settings ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com; media-src 'none'`;
   const canvasFrames = "'self' https://vital.cozycommons.dev https://ping.cozycommons.dev https://workout.cozycommons.dev https://chefs.cozycommons.dev";
   return {

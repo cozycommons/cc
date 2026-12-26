@@ -1,4 +1,5 @@
 """Validation, security, edge-case, and PR #523/#524 interaction tests for Cozy Fridge."""
+import asyncio
 import hashlib
 import json
 import math
@@ -180,7 +181,8 @@ class SharedMetricsFakeStore:
         for path, iid in zip(paths, item_ids):
             existing = self.items.get(iid)
             if existing and existing['state'] != 'cold':
-                out.append({'path': path, 'item_id': iid, 'state': existing['state']})
+                out.append({'path': path, 'item_id': iid, 'state': existing['state'], 'bytes_ready': existing['bytes_ready'],
+                            'size': existing['size']})
                 continue
             member = self.members_map[(library_id, path)]
             if member['size'] == 0:
@@ -196,7 +198,7 @@ class SharedMetricsFakeStore:
                     'pinned': False,
                     'task_id': None,
                 }
-                out.append({'path': path, 'item_id': iid, 'state': 'hot'})
+                out.append({'path': path, 'item_id': iid, 'state': 'hot', 'bytes_ready': 0, 'size': 0})
                 continue
             task_id = str(uuid4())
             self.tasks[task_id] = {
@@ -215,7 +217,7 @@ class SharedMetricsFakeStore:
                 'pinned': False,
                 'task_id': task_id,
             }
-            out.append({'path': path, 'item_id': iid, 'state': 'queued'})
+            out.append({'path': path, 'item_id': iid, 'state': 'queued', 'bytes_ready': 0, 'size': member['size']})
         return {'items': out, 'evicted': []}
 
     def item(self, item_id: str) -> dict | None:
@@ -326,7 +328,8 @@ def test_grantee_warm_and_ticket_read_attribute_metrics_to_owner_without_pii(tmp
     # Bob warms Alice's shared library -> cold thaw attributed to Alice (owner), NOT Bob.
     warm_resp = bob_http.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['videos/lesson1.mp4']})
     assert warm_resp.status_code == 200
-    assert warm_resp.json() == {'items': [{'path': 'videos/lesson1.mp4', 'state': 'queued'}]}
+    assert warm_resp.json() == {'items': [{'path': 'videos/lesson1.mp4', 'state': 'queued', 'bytes_ready': 0,
+                                           'size': fake.members_map[(lib_id, 'videos/lesson1.mp4')]['size']}]}
 
     # Alice's node uploads decrypted bytes -> bytes_thawed + thaw_ms attributed to Alice.
     iid = cache.item_id(lib_id, 'videos/lesson1.mp4')
@@ -1115,7 +1118,8 @@ def test_metrics_failures_never_break_warm_upload_or_content_streaming(tmp_path)
 
     # 1. Warm succeeds even when record_usage throws
     warm_resp = browser.post(f'/fridge/library/{lib_id}/warm', json={'paths': ['clip.mp4']})
-    assert warm_resp.status_code == 200 and warm_resp.json() == {'items': [{'path': 'clip.mp4', 'state': 'queued'}]}
+    assert warm_resp.status_code == 200 and warm_resp.json() == {
+        'items': [{'path': 'clip.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': len(payload)}]}
 
     # 2. Node upload succeeds even when library_entry/task_created_at/record_usage throw
     iid = cache.item_id(lib_id, 'clip.mp4')
@@ -1222,7 +1226,7 @@ def test_a_waiting_reader_wakes_when_bytes_land(monkeypatch):
 
     with ThreadPoolExecutor(1) as pool:
         started = time.monotonic()
-        waiting = pool.submit(routes.wait_for, Items(), 'item', 0)
+        waiting = pool.submit(asyncio.run, routes.wait_for(Items(), 'item', 0, 'alice'))
         assert read.wait(2)
         row.update(state='filling', bytes_ready=10)
         bytes_landed.ring('item')
@@ -1299,10 +1303,14 @@ def test_stream_on_done_records_actual_bytes_on_early_abort(tmp_path, monkeypatc
     p.write_bytes(b'x' * 1024)
     recorded = []
     gen = routes.stream(None, settings, {'item_id': iid, 'state': 'hot', 'size': 1024, 'bytes_ready': 1024}, 0, 1023,
-                        on_done=recorded.append)
-    first = next(gen)
-    assert len(first) == 16
-    gen.close()
+                        'alice', on_done=recorded.append)
+
+    async def read_one_block():
+        first = await anext(gen)
+        await gen.aclose()
+        return first
+
+    assert len(asyncio.run(read_one_block())) == 16
     assert recorded == [16]
 
 

@@ -1,5 +1,9 @@
+import asyncio
+import threading
 from time import sleep
+from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -19,7 +23,6 @@ class _Query:
     def execute(self):
         if self.error:
             raise self.error
-        from types import SimpleNamespace
         return SimpleNamespace(data=True)
 
 
@@ -80,7 +83,6 @@ def test_ready_fails_when_floor_planner_schema_is_not_ready():
 def test_ready_rejects_false_schema_attestation():
     class FalseAttestation(_Supabase):
         def rpc(self, name):
-            from types import SimpleNamespace
             return SimpleNamespace(execute=lambda: SimpleNamespace(data=False))
 
     assert _client(FalseAttestation()).get("/ready").status_code == 503
@@ -106,3 +108,108 @@ def test_ready_has_a_bounded_timeout(monkeypatch):
     response = _client(_Supabase()).get("/ready")
     assert response.status_code == 503
     assert response.json() == {"status": "not_ready", "reason": "database_timeout"}
+
+
+SCHEMAS = list(service_health._REQUIRED_SCHEMAS)
+
+
+class _Clock:
+    now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(service_health, "monotonic", clock)
+    return clock
+
+
+def _probe(client, supabase):
+    supabase.tables.clear()
+    return client.get("/ready").status_code, list(supabase.tables)
+
+
+def test_ready_makes_one_check_in_turn_while_the_full_result_is_fresh(clock):
+    supabase = _Supabase()
+    client = _client(supabase)
+    assert service_health._READINESS_SCHEMA_CACHE_SECONDS == 300
+    assert _probe(client, supabase) == (200, SCHEMAS)
+    assert [_probe(client, supabase) for _ in range(6)] == [(200, [name]) for name in [*SCHEMAS, SCHEMAS[0]]]
+    clock.now += 299
+    assert _probe(client, supabase) == (200, [SCHEMAS[1]])
+    clock.now += 1
+    assert _probe(client, supabase) == (200, SCHEMAS)
+
+
+def test_an_outage_shows_on_the_next_probe_and_clears_the_result(clock):
+    supabase = _Supabase()
+    client = _client(supabase)
+    assert _probe(client, supabase) == (200, SCHEMAS)
+    supabase.error = RuntimeError("offline")
+    assert _probe(client, supabase) == (503, SCHEMAS[:1])
+    supabase.error = None
+    assert _probe(client, supabase) == (200, SCHEMAS)
+    assert _probe(client, supabase) == (200, SCHEMAS[:1])
+
+
+def test_a_schema_that_goes_bad_is_found_within_one_round(clock):
+    class Drifting(_Supabase):
+        bad = None
+
+        def rpc(self, name):
+            query = super().rpc(name)
+            if name == self.bad:
+                query.execute = lambda: SimpleNamespace(data=False)
+            return query
+
+    supabase = Drifting()
+    client = _client(supabase)
+    assert _probe(client, supabase)[0] == 200
+    supabase.bad = SCHEMAS[-1]
+    assert [_probe(client, supabase)[0] for _ in SCHEMAS] == [200, 200, 200, 200, 503]
+    assert _probe(client, supabase) == (503, SCHEMAS), "a failure is never remembered as ready"
+
+
+def test_a_slow_check_clears_the_result(clock, monkeypatch):
+    supabase = _Supabase()
+    client = _client(supabase)
+    assert _probe(client, supabase)[0] == 200
+    with monkeypatch.context() as slow:
+        slow.setattr(service_health, "_READINESS_TIMEOUT_SECONDS", 0.01)
+        slow.setattr(service_health, "_check_schema", lambda *_: sleep(0.1))
+        assert client.get("/ready").json()["reason"] == "database_timeout"
+    assert _probe(client, supabase) == (200, SCHEMAS)
+
+
+def test_a_late_success_does_not_bring_back_a_cleared_result(clock):
+    async def race():
+        state = SimpleNamespace()
+        await service_health._attest(state, _Supabase())
+        failed = threading.Event()
+
+        class Late(_Supabase):
+            def rpc(self, name):
+                assert failed.wait(2)
+                return super().rpc(name)
+
+        late = asyncio.create_task(service_health._attest(state, Late()))
+        await asyncio.sleep(0)
+        with pytest.raises(RuntimeError):
+            await service_health._attest(state, _Supabase(RuntimeError("offline")))
+        failed.set()
+        await late
+        after = _Supabase()
+        await service_health._attest(state, after)
+        return after.tables
+
+    assert asyncio.run(race()) == SCHEMAS
+
+
+def test_zero_seconds_turns_the_cache_off(clock, monkeypatch):
+    monkeypatch.setattr(service_health, "_READINESS_SCHEMA_CACHE_SECONDS", 0.0)
+    supabase = _Supabase()
+    client = _client(supabase)
+    assert [_probe(client, supabase) for _ in range(2)] == [(200, SCHEMAS)] * 2
