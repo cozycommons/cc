@@ -10,7 +10,7 @@ from functools import partial
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from supabase import Client, ClientOptions, create_client
+from supabase import Client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
@@ -67,6 +67,7 @@ from fridge.routes import STORE_TIMEOUT_SECONDS, env_cache_config, reconcile_cac
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
+from supabase_http import create_resilient_supabase_client
 from supabase_jwt import SupabaseJwtVerifier
 import mcp_validation
 import request_validation
@@ -146,16 +147,16 @@ app.add_middleware(ChefsComputeCors, commons_origins=_cors_origins())
 app.add_middleware(PlayerOriginGuard, origin=player_origin())
 app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 
-# Share one underlying service-role Supabase client (and one httpx pool) across
+# Share one underlying service-role Supabase client (and one HTTP/1.1 pool) across
 # all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
-# Bound PostgREST reads so a stalled HTTP/2 connection resets instead of hanging
-# callers for the 120-second library default.
+# HTTP/1.1 + read retry prevents concurrent Tape/API thread-pool reads from failing
+# together when Supabase drops a shared HTTP/2 connection.
 SERVICE_DB_TIMEOUT_SECONDS = float(os.getenv("SUPABASE_POSTGREST_TIMEOUT_SECONDS", "15"))
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
-_service_supabase: Client = create_client(
+_service_supabase: Client = create_resilient_supabase_client(
     SUPABASE_URL,
     SUPABASE_SERVICE_KEY,
-    ClientOptions(postgrest_client_timeout=SERVICE_DB_TIMEOUT_SECONDS),
+    postgrest_client_timeout=SERVICE_DB_TIMEOUT_SECONDS,
 )
 app.state.supabase_jwt = SupabaseJwtVerifier(SUPABASE_URL)
 _cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
@@ -225,8 +226,8 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
-app.state.fridge_supabase = create_client(
-    SUPABASE_URL, SUPABASE_SERVICE_KEY, ClientOptions(postgrest_client_timeout=STORE_TIMEOUT_SECONDS))
+app.state.fridge_supabase = create_resilient_supabase_client(
+    SUPABASE_URL, SUPABASE_SERVICE_KEY, postgrest_client_timeout=STORE_TIMEOUT_SECONDS)
 app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
