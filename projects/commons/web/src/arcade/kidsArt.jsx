@@ -490,6 +490,10 @@ export function FriendArt({kind}) {
   );
 }
 
+export function FriendFace({kind}) {
+  return <svg viewBox="0 0 100 100" aria-hidden="true"><Head kind={kind} x={0} y={0} size={100} /></svg>;
+}
+
 export function MoonPartyArt({friends, here}) {
   return (
     <svg className="km-svg" viewBox="0 0 300 150" aria-hidden="true">

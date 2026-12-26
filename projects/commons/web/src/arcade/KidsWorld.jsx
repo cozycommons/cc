@@ -1,5 +1,5 @@
 import React, {memo, useEffect, useRef, useState} from 'react';
-import {FriendArt, GameArt, MoonPartyArt, PeekersArt, WORLD_ART} from './kidsArt.jsx';
+import {FriendArt, FriendFace, GameArt, MoonPartyArt, PeekersArt, WORLD_ART} from './kidsArt.jsx';
 import {KIDS_SOUNDS} from './kidsSounds.js';
 import {keepFriends, loadFriends} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
@@ -107,7 +107,13 @@ function KidsWorld({cars, day, openingId, onPlay, onOpenFridge}) {
                 <li className="kw-spot kw-party">
                   <button type="button" className={`kw-game${here.length === friends.length ? ' is-party' : ''}`} aria-label={`Moon party, ${here.length} of ${friends.length} friends found`} onClick={(event) => party(event.currentTarget)}>
                     <MoonPartyArt friends={friends} here={here} />
-                    <span className="km-sign">{here.length === friends.length ? 'Everyone is here!' : `${here.length} of ${friends.length} friends found`}</span>
+                    <span className="km-sign">
+                      {here.length === friends.length ? 'Everyone is here!' : (
+                        <span className="kw-faces">
+                          {friends.map((kind) => <span key={kind} className={`kw-face${here.includes(kind) ? ' is-here' : ''}`}><FriendFace kind={kind} /></span>)}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 </li>
               )}
