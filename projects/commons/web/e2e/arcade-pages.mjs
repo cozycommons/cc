@@ -1,22 +1,37 @@
 // Opens every arcade page in Chrome and clicks its links, cards and buttons.
-//   npm run build && node e2e/arcade-pages.mjs                 made-up data, signed out and signed in
-//   node e2e/arcade-pages.mjs --visitor phone-signed-in     one kind of visitor, as each CI job does
-//   node e2e/arcade-pages.mjs --live https://cozycommons.dev   the live site, signed out, links only
+//   node e2e/arcade-pages.mjs                                    made-up data, signed out and signed in
+//   node e2e/arcade-pages.mjs --visitor desktop-signed-in --shard 1/3   one shard, as CI runs
+//   node e2e/arcade-pages.mjs --live https://cozycommons.dev     the live site, signed out, links only
 import {mkdir, writeFile} from 'node:fs/promises';
 import {availableParallelism} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {parseArgs} from 'node:util';
 import {USER, reply, session} from './arcade-pages-api.mjs';
-import {listen, openChrome, servePages} from './chrome.mjs';
+import {ensureBuild, listen, openChrome, servePages} from './chrome.mjs';
 
-const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}}});
+const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}, shard: {type: 'string'}, build: {type: 'boolean'}}});
 const PATIENCE = 20_000;
 const TIME_LIMIT = 10 * 60_000;
 const SIZES = {desktop: [1280, 900], phone: [390, 844]};
 const EVERYONE = Object.keys(SIZES).flatMap(size => (flags.live ? [false] : [false, true]).map(signedIn => ({name: `${size}-${signedIn ? 'signed-in' : 'signed-out'}`, size, signedIn})));
 const VISITORS = EVERYONE.filter(({name}) => !flags.visitor || name === flags.visitor);
 if (!VISITORS.length) throw new Error(`--visitor must be one of ${EVERYONE.map(({name}) => name).join(', ')}.`);
+function parseShard(raw) {
+  if (!raw) return null;
+  const match = /^(\d+)\/(\d+)$/.exec(raw);
+  const index = Number(match?.[1]);
+  const total = Number(match?.[2]);
+  if (!match || total < 1 || index < 1 || index > total) throw new Error(`--shard must be i/n with 1 <= i <= n (got ${raw}).`);
+  return {index: index - 1, total, label: raw};
+}
+const SHARD = parseShard(flags.shard);
+function inShard(key) {
+  if (!SHARD) return true;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
+  return (hash >>> 0) % SHARD.total === SHARD.index;
+}
 const TABS = Math.min(4, Math.max(1, Math.floor(availableParallelism() / VISITORS.length)));
 // Tetris Friends opens on its own mode menu, under the name its package gives it.
 const SAME_GAME = {'Blocks and Friends': 'Tetris Friends'};
@@ -235,6 +250,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
 async function visit(chrome, base, visitor) {
   const found = {problems: [], reached: new Set()};
   const clicked = new Set();
+  let clicks = 0;
   const opened = new Set(['/arcade']);
   const work = [{path: '/arcade'}];
   let busy = 0;
@@ -246,6 +262,9 @@ async function visit(chrome, base, visitor) {
       const key = target.kind === 'link' ? `${target.href.startsWith('/account') ? '/account' : target.href} ${target.card}` : `${target.shared ? '' : route} ${target.label}`;
       if (clicked.has(key)) continue;
       clicked.add(key);
+      const owner = target.shared ? 'shared' : route;
+      if (SHARD && target.kind === 'control' && !via && owner !== '/arcade' && !inShard(owner)) continue;
+      clicks += 1;
       work.push({path, target, via});
     }
   }
@@ -312,7 +331,7 @@ async function visit(chrome, base, visitor) {
     }
   }));
   if (work.length) found.problems.push(`ran out of time after ${TIME_LIMIT / 60_000} minutes with ${work.length} clicks left`);
-  return {name: visitor.name, problems: [...new Set(found.problems)].sort(), reached: [...found.reached].sort(), clicks: clicked.size};
+  return {name: SHARD ? `${visitor.name} (shard ${SHARD.label})` : visitor.name, problems: [...new Set(found.problems)].sort(), reached: [...found.reached].sort(), clicks};
 }
 
 const began = performance.now();
@@ -320,6 +339,7 @@ if (flags.shots) await mkdir(flags.shots, {recursive: true});
 const servers = [];
 let base = flags.live?.replace(/\/$/, '');
 if (!base) {
+  ensureBuild({rebuild: Boolean(flags.build)});
   servers.push(await listen((req, res) => api(req, res).catch(err => res.writeHead(500).end(String(err)))));
   servers.push(await listen(servePages(servers[0].origin)));
   base = servers[1].origin;

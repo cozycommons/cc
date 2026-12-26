@@ -1,6 +1,6 @@
 // Runs the built site in a real Chrome over its DevTools protocol, with no dependencies.
-import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {spawn, spawnSync} from 'node:child_process';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
@@ -10,13 +10,44 @@ import {fileURLToPath} from 'node:url';
 // The addresses CI builds with. The test server swaps them for its own.
 const BUILT_FOR = ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2'};
+const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
+const ASSETS = join(DIST, 'assets');
+const BUILD_ENV = {
+  VITE_API_URL: BUILT_FOR[0],
+  VITE_SUPABASE_URL: BUILT_FOR[1],
+  VITE_SUPABASE_ANON_KEY: 'sb_publishable_ci_placeholder',
+};
 const ANSWER_LIMIT = 40_000;
 const INSTALLED = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')];
 
 export const listen = handler => new Promise(resolve => {
   const server = createServer(handler).listen(0, '127.0.0.1', () => resolve({server, origin: `http://127.0.0.1:${server.address().port}`}));
 });
+
+function hasLoopbackBuild() {
+  if (!existsSync(join(DIST, 'index.html')) || !existsSync(ASSETS)) return false;
+  const remaining = new Set(BUILT_FOR);
+  for (const name of readdirSync(ASSETS)) {
+    if (!name.endsWith('.js')) continue;
+    const text = readFileSync(join(ASSETS, name), 'utf8');
+    for (const origin of remaining) if (text.includes(origin)) remaining.delete(origin);
+    if (!remaining.size) return true;
+  }
+  return false;
+}
+
+export function ensureBuild({rebuild = false} = {}) {
+  if (!rebuild && hasLoopbackBuild()) return;
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const result = spawnSync(npm, ['run', 'build'], {
+    cwd: WEB_ROOT,
+    env: {...process.env, ...BUILD_ENV},
+    stdio: 'inherit',
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`npm run build failed with exit code ${result.status}`);
+}
 
 export function servePages(apiOrigin) {
   if (!existsSync(join(DIST, 'index.html'))) throw new Error('Run npm run build first.');
