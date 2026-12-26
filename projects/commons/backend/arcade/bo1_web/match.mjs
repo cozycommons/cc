@@ -2,10 +2,11 @@ import { lastUpdate, mapName, modeName, readBoard } from './board.mjs';
 import {
   asSave, canPrestige, finishedAnother, hasPrestiged, isBlank, laterProblem, matchResult, rankOf, readProgress as readSave, recordProblem, saveProblem, saveTotals,
 } from './progress.mjs';
-import { ruleCommands, rulesFromParams } from './zombies-options.mjs';
+import { checkpointRound, ruleCommands, rulesFromParams } from './zombies-options.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
 const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
+const SOLO_RUN_KEY = 'cozy-bo1-solo-run';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
 const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
@@ -103,7 +104,29 @@ const EDITOR = [...CLASSES, 'openmenu menu_xboxlive_basictraining'];
 
 const wholeNumber = (text) => (/^\d+$/.test(text) ? Number(text) : NaN);
 
-export function matchFromParams(params) {
+export function readSoloRun(storage, map) {
+  try {
+    const text = storage?.getItem(`${SOLO_RUN_KEY}:${map}`);
+    return checkpointRound(text, map) ? text : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSoloRun(storage, map, text) {
+  try {
+    if (text) storage?.setItem(`${SOLO_RUN_KEY}:${map}`, text);
+    else storage?.removeItem(`${SOLO_RUN_KEY}:${map}`);
+  } catch { /* private mode, or full */ }
+}
+
+// `resume=1` carries on the game this browser kept for the map, or starts a new one, and keeps it from then on.
+function resumeFromParams(asked, map, storage) {
+  if (asked !== '1' && !checkpointRound(asked, map)) return {};
+  return { keepsRun: true, resume: asked === '1' ? readSoloRun(storage, map) : asked };
+}
+
+export function matchFromParams(params, storage = null) {
   const kind = params.get('match');
   if (params.get('mode') === 'zm') {
     const players = Math.min(MAX_ZOMBIES_PLAYERS, Math.trunc(Number(params.get('players'))) || 0);
@@ -113,7 +136,7 @@ export function matchFromParams(params) {
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
     if (!alone) return { zombies: true, kind, map, players };
     const rules = rulesFromParams(params, map);
-    const withRules = rules.length ? { rules } : {};
+    const withRules = rules.length ? { rules } : resumeFromParams(params.get('resume'), map, storage);
     const skipParam = params.get('skip_intro');
     if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules };
     return { solo: true, map, ...withRules };
@@ -598,7 +621,17 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     if (loading && settled > MENU_SETTLE_CHECKS) return 'The game could not load this map.';
     return waited >= SOLO_LOAD_LIMIT_MS ? 'This map takes too long to load. Check your connection, then try again.' : '';
   };
+  // The game empties its line when a map starts, so nothing is dropped before it has written one in this game.
+  let written = '';
+  const keepRun = () => {
+    if (!match.keepsRun) return;
+    const line = readDvar(game, 'bo1zm_snap') || '';
+    if (score.showing()) writeSoloRun(storage, match.map, '');
+    else if (line !== written && (!line || checkpointRound(line, match.map))) writeSoloRun(storage, match.map, line);
+    written = line;
+  };
   ruleCommands(match.rules, match.map).forEach(run);
+  if (match.resume) run(`set bo1zm_resume ${match.resume}`);
   run(`map ${match.map}`);
   bootMark('map-sent', match.map);
   say('starting your map');
@@ -627,6 +660,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     }
     if (playing === 2) say('in the game');
     if (settled > MENU_SETTLE_CHECKS) score.leave();
+    if (entered) keepRun();
     if (!score.showing()) continue;
     if (!settled) score.hold(!score.pressed());
     if (!score.pressed()) continue;

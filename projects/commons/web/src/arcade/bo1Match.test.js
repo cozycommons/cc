@@ -9,7 +9,7 @@ const params = (text) => matchFromParams(new URLSearchParams(text));
 
 function memoryStorage() {
   const kept = new Map();
-  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
 }
 
 function fakeGame({ size = 4, states = [0] } = {}) {
@@ -350,6 +350,54 @@ describe('Black Ops match start', () => {
     expect(forced.presses).toBe(0);
     markIntroSeen(storage, 'zombie_theater');
     expect(readSeenIntros(storage).has('zombie_theater')).toBe(true);
+  });
+
+  describe('a solo game that is carried on', () => {
+    const LINE = 'v1|zombie_theater|5|3250|mp40_zm:32:160,m1911_zm:8:32|0|frag_grenade_zm:3|-|specialty_armorvest|0|1|0,2|1|start_chest|7:1';
+    const KEY = 'cozy-bo1-solo-run:zombie_theater';
+    const solo = (resume, storage, extra = {}) => matchFromParams(new URLSearchParams({ mode: 'zm', match: 'host', players: '1', map: 'zombie_theater', ...(resume && { resume }), ...extra }), storage);
+    const play = async (match, storage, lines, score = fakeScore()) => {
+      const game = fakeRoom(stretch(lines.length, { state: 10, menus: 0 }));
+      let at = -1;
+      const dvar = () => (game.typed() === 'bo1zm_snap' ? lines[Math.max(0, at)] : '');
+      let text = '';
+      Object.assign(game, { _rex_bo1_dvar_query: () => (text = dvar()).length, _rex_bo1_dvar_char: (i) => text.charCodeAt(i) });
+      const kept = [];
+      await runMatch(game, match, { score, storage, sleep: async () => { if (at >= 0) kept.push(storage.getItem(KEY)); at += 1; game.next(); }, running: () => at < lines.length - 1 });
+      return { game, kept: [...kept, storage.getItem(KEY)] };
+    };
+
+    it('starts again from the line in the address or the one this browser kept, and only from a line for this map', async () => {
+      const storage = memoryStorage();
+      expect(solo(LINE, storage)).toEqual({ solo: true, map: 'zombie_theater', keepsRun: true, resume: LINE });
+      expect(solo('1', storage)).toEqual({ solo: true, map: 'zombie_theater', keepsRun: true, resume: '' });
+      storage.setItem(KEY, LINE);
+      expect(solo('1', storage).resume).toBe(LINE);
+      expect(solo('1', { getItem() { throw new Error('private window'); } }).resume).toBe('');
+      expect(solo('', storage)).toEqual({ solo: true, map: 'zombie_theater' });
+      expect(solo(LINE, storage, { rules: 'freeDoors' }).resume).toBeUndefined();
+      expect(solo(LINE, storage, { map: 'zombie_moon' })).toEqual({ solo: true, map: 'zombie_moon' });
+      for (const bad of ['v1|zombie_theater|0|1', 'v2|zombie_theater|5|1', `${LINE};quit`, `${LINE} x`, `${LINE}"`, `${LINE}\nquit`, LINE + '0'.repeat(900)]) expect(solo(bad, storage)).toEqual({ solo: true, map: 'zombie_theater' });
+
+      const { game } = await play(solo(LINE, storage), storage, ['', '']);
+      expect(withoutRules(game)).toEqual([`set bo1zm_resume ${LINE}`, 'map zombie_theater']);
+    });
+
+    it('keeps each new line, holds on to the old one until then, and forgets a finished game', async () => {
+      const next = LINE.replace('|5|', '|6|');
+      const storage = memoryStorage();
+      storage.setItem(KEY, LINE);
+      const { kept } = await play(solo('1', storage), storage, ['', '', next, next, 'v1|broken', '']);
+      expect(kept).toEqual([LINE, LINE, next, next, next, null]);
+
+      let checks = 0;
+      const over = fakeScore({ check() { checks += 1; }, showing: () => checks > 3 });
+      expect((await play(solo('1', storage), storage, Array(6).fill(next), over)).kept.slice(-2)).toEqual([null, null]);
+
+      const untouched = memoryStorage();
+      await play(solo('', untouched), untouched, [LINE, LINE, LINE]);
+      expect(untouched.getItem(KEY)).toBe(null);
+    });
   });
 
   const coop = [...stretch(5, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }), ...stretch(8, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 })];

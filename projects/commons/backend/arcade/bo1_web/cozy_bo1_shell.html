@@ -180,7 +180,7 @@
 <script>
   (function() {
     var fields = ['web_game_url', 'web_update_url', 'net_cozy_relay_url'];
-    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true, skip_intro: true, rules: true, controls: true };
+    var reserved = { autostart: true, room: true, ws: true, mode: true, web_bin_url: true, webgpu_pipeline_map: true, webgpu_shader_pack_url: true, match: true, map: true, gametype: true, bots: true, bot_difficulty: true, players: true, cs_sens: true, friends: true, skip_intro: true, rules: true, controls: true, resume: true };
     var storageKey = 'cozy-bo1-shell';
     var shaderCacheDir = 'bo1-shader-cache';
     var $ = function(id) { return document.getElementById(id); };
@@ -693,6 +693,7 @@
         if (!params.has('vsync')) args.push('--vsync=false');
       }
       if (!params.has('webgpu_prewarm_in_flight')) args.push('--webgpu_prewarm_in_flight=5');
+      if (isSoloZombiesLaunch() && params.get('resume')) args.push('--bo1zm_solo_checkpoint=true');
       args.push('--webgpu_pipeline_map=' + packMap());
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
       return args;
@@ -1140,7 +1141,7 @@
       preloadMatchModules();
       if (!matchModulePromise) return;
       var matches = await matchModulePromise;
-      var match = matches.matchFromParams(params);
+      var match = matches.matchFromParams(params, localStorage);
       if (!match) return;
       var drew = await waitForFrames(31);
       if (!drew) {

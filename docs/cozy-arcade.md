@@ -850,6 +850,11 @@ passes them as `rules=`, and the page sets all six, on or off, before every map,
 between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
 `last_round` but without `round`, so it never becomes a best round.
 
+**Carrying on a game played alone** (`resume=1` in `match.mjs`, not offered in the lobby yet) needs an engine with
+`bo1zm_solo_checkpoint`; an older one starts in round 1. The game writes one line at the start of each round, and the page
+keeps it in `localStorage` (`cozy-bo1-solo-run:<map>`) and gives it back before the map starts. The line goes when the game
+ends. It passes through the browser, so a game that was carried on is saved like one joined late: never as a best round.
+
 **Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
 the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
 mouse back and goes on. A game with friends never pauses: Esc then opens a menu over the running game. Both menus have

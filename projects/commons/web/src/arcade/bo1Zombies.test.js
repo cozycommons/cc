@@ -306,7 +306,7 @@ describe('Black Ops Zombies numbers', () => {
   });
 });
 
-function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
+function follow({ best = null, waitingFor = '', signedIn = true, resumedAt } = {}) {
   const game = fakeMemory();
   const saves = [];
   const panel = { seen: [], show: (facts, view) => panel.seen.push(['show', view]), open: (how) => panel.seen.push(['open', how]), close: () => panel.seen.push(['close']) };
@@ -324,7 +324,7 @@ function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
       return { update: send('update'), end: send('end') };
     },
   };
-  const score = followZombies({ read: game.read, matches, panel, room: 'zm-abc123', waitingFor });
+  const score = followZombies({ read: game.read, matches, panel, room: 'zm-abc123', waitingFor, resumedAt });
   const see = (state, times = 2) => { game.show(state); for (let i = 0; i < times; i += 1) score.check(); };
   return { game, saves, panel, score, see, matches };
 }
@@ -694,6 +694,21 @@ describe('Black Ops Zombies results', () => {
     expect(saves[0].sent.at(-1)[1].extras).toMatchObject({ joined_round: 9, last_round: 10 });
     expect(saves[0].sent.at(-1)[1].extras.round).toBeUndefined();
     expect(last(panel).note).toBe('You joined in round 9, so this game is not counted as a best round.');
+  });
+
+  it('does not count a game that was carried on as a best round, but counts the next one', async () => {
+    const { see, saves, panel } = follow({ best: 3, resumedAt: 9 });
+    await settled();
+    see({ time: 1000, round: 1, seats: [{}] });
+    see({ time: 2000, round: 9, seats: [{}] });
+    see({ time: 3000, over: 12, totals: true, seats: [{}] });
+    expect(saves[0].sent.at(-1)[1].extras).toMatchObject({ joined_round: 9, last_round: 12 });
+    expect(saves[0].sent.at(-1)[1].extras.round).toBeUndefined();
+    expect(last(panel).note).toBe('You carried on from round 9, so this game is not counted as a best round.');
+    see({ time: 100, restart: 4, round: 1, seats: [{}] });
+    see({ time: 200, restart: 4, over: 4, totals: true, seats: [{}] });
+    expect(saves[1].sent.at(-1)[1].extras.round).toBe(4);
+    expect(last(panel).note).toBe('Your best round on this map.');
   });
 
   it('saves the game so far when the page closes, but not one that is over', () => {

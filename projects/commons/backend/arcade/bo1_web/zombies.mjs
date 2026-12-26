@@ -1,6 +1,6 @@
 import { heapOf, memory } from './guest.mjs';
 import { zombiesLook } from './after-look.mjs';
-import { customStandingNote, readActiveRules, summarizeRules } from './zombies-options.mjs';
+import { checkpointRound, customStandingNote, readActiveRules, summarizeRules } from './zombies-options.mjs';
 
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
 const CLIENT_STATE = 0x83632df0;
@@ -166,7 +166,7 @@ function newSeat({ me, name }) {
 }
 
 // Follows the games on this page, saves each one and shows how it went.
-export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '' }) {
+export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '', resumedAt = 0 }) {
   let run = null;
   let last = null;
   let showing = false;
@@ -193,6 +193,7 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
   };
   const standing = () => {
     if (run.custom) return customStandingNote(run.rules);
+    if (run.resumed) return `You carried on from round ${run.resumed}, so this game is not counted as a best round.`;
     if (run.joined) return `You joined in round ${run.joined}, so this game is not counted as a best round.`;
     if (!bests || !run.round) return '';
     const best = bests.get(run.map) || 0;
@@ -245,8 +246,11 @@ export function followZombies({ read, readRules = () => [], matches, panel, room
     const mode = now.map === DEAD_OPS ? 'zdoa' : 'zclassic';
     const rules = now.map === DEAD_OPS ? [] : readRules(now.map);
     const custom = rules.length > 0;
-    const joined = now.watching || (!custom && now.round > 1) ? now.round : 0;
-    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
+    // The game can draw round 1 for a moment before it goes to the round it carries on from.
+    const resumed = resumedAt;
+    resumedAt = 0;
+    const joined = resumed || (now.watching || (!custom && now.round > 1) ? now.round : 0);
+    run = { map: now.map, restart: now.restart, joined, resumed, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
     close();
     sync();
   }
@@ -338,6 +342,7 @@ export function openScore(game, match, { matches, createPanel, room, onLobby }) 
     panel,
     room,
     waitingFor: guest ? 'Waiting for the host' : '',
+    resumedAt: checkpointRound(match.resume, match.map),
   });
   return { ...score, hold: (held) => holdGame(game, held) };
 }
