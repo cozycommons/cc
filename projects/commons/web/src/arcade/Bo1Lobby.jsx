@@ -318,7 +318,7 @@ function Bo1Lobby({
   const [toast, setToast] = useState('');
   usePageTitle('Black Ops');
 
-  const meta = liveMeta || DEFAULT_META;
+  const meta = { ...DEFAULT_META, ...liveMeta };
   const settings = room ? room.settings : snapSettings(meta, draft || DEFAULT_DRAFT, {});
   const canEdit = !room || room.is_host;
   const gameName = modeInfo(meta, settings.mode).label;

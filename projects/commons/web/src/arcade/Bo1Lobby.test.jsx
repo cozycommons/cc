@@ -925,6 +925,16 @@ describe('Bo1Lobby', () => {
     expect((await screen.findByRole('combobox', { name: 'Bots' })).value).toBe('4');
   });
 
+  it('shows Multiplayer when the server leaves out the bot settings', async () => {
+    signIn('u-host');
+    const { max_bots: _bots, bot_difficulties: _levels, ...older } = META;
+    vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => (url.endsWith('/arcade/bo1/meta') ? older : { rooms: [] }) })));
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Multiplayer' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play Multiplayer' }).disabled).toBe(false));
+    expect(screen.getByText('Bot difficulty')).toBeTruthy();
+  });
+
   it('disables Play and explains when no maps are available for the chosen mode', async () => {
     signIn('u-host');
     const mpOnlyMeta = { ...META, maps: META.maps.filter((m) => m.mode === 'mp') };
