@@ -943,6 +943,7 @@ fn blind_shell(state: &GameState, me: usize, catalog: Arc<Vec<CardDef>>) -> Game
         active_player: state.active_player,
         plays_left: state.plays_left,
         flips_left: state.flips_left,
+        debts_due: state.debts_due,
         turn_number: state.turn_number,
         decision: state.decision.clone(),
         continuations: state.continuations.clone(),
@@ -1612,7 +1613,7 @@ impl<'a> Tactics<'a> {
                         let k = cat[id as usize].kind;
                         (k == CardKind::Property(color)
                             && ps.sets[color.idx()].len() < color.set_size())
-                            || (k == CardKind::Shack && !ps.has_shack(color, cat))
+                            || (k == CardKind::Shack && ps.has_room_for(color, k, cat))
                     });
                 self.charge(amount, target) - cost - doubles - if grows_first { 4.0 } else { 0.0 }
             }
@@ -2027,12 +2028,12 @@ impl<'a> PaymentSolver<'a> {
             cost += premium + self.creditor_weight * (gain_on(to) + premium);
             received[to.idx()] += 1;
         }
-        // The rules take a Hotel off before the House under it.
-        let taken = |kind: CardKind| {
-            items.iter().enumerate().any(|(i, &(_, id))| mask >> i & 1 == 1 && cat[id as usize].kind == kind)
+        // A Hotel comes off before the House under it.
+        let kept = |kind: CardKind| {
+            let paid = |&(i, &(_, id)): &(usize, &(Action, u16))| mask >> i & 1 == 1 && cat[id as usize].kind == kind;
+            self.payer.count_buildings(color, kind, cat) - items.iter().enumerate().filter(paid).count()
         };
-        let has_hotel = buildings.iter().any(|&id| cat[id as usize].kind == CardKind::Hotel);
-        if has_hotel && taken(CardKind::House) && !taken(CardKind::Hotel) {
+        if kept(CardKind::Hotel) > kept(CardKind::House) {
             cost = f64::INFINITY;
         }
         let was_complete = solid && count >= size;
@@ -2040,6 +2041,8 @@ impl<'a> PaymentSolver<'a> {
         match self.s.ruleset {
             Ruleset::Classic if !complete => kept_buildings = 0,
             Ruleset::NoMercy if left == 0 => {
+                let shacks = buildings.iter().map(|&id| cat[id as usize].bank_value as usize).sum::<usize>();
+                paid += shacks * kept_buildings / buildings.len().max(1);
                 cost += self.creditor_weight * kept_buildings as f64 * building_points(self.s.ruleset);
                 kept_buildings = 0;
             }
@@ -2225,6 +2228,16 @@ pub fn best_payment(state: &GameState, payer: usize, creditor: usize, due: usize
     PaymentSolver::new(&profile, state, payer, creditor).solve(due)
 }
 
+/// Next card of a bill that takes everything. A Shack is better banked by the creditor than left on
+/// the property they receive.
+pub(crate) fn pay_everything(s: &GameState, payer: usize, due: usize, legal: &[Action]) -> Option<Action> {
+    let ps = &s.players[payer];
+    if ps.total_payable_value(&s.catalog) as usize > due {
+        return None;
+    }
+    legal.iter().copied().find(|a| matches!(a, Action::PayBuilding { .. })).or(legal.first().copied())
+}
+
 // ---------------------------------------------------------------------------
 // Reply and rollout policies
 // ---------------------------------------------------------------------------
@@ -2240,14 +2253,21 @@ fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
             best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == severe) as u8 as f64)
         }
         PendingDecision::PayDebt { payer, creditor, amount, paid } => {
-            PaymentSolver::new(p, s, *payer, *creditor)
-                .solve(amount.saturating_sub(*paid) as usize)
-                .and_then(|plan| plan.first().copied())
+            let due = amount.saturating_sub(*paid) as usize;
+            pay_everything(s, *payer, due, legal).or_else(|| {
+                PaymentSolver::new(p, s, *payer, *creditor).solve(due).and_then(|plan| plan.first().copied())
+            })
         }
         PendingDecision::ChooseMarketCrashPick { attacker, victim } => best_by(legal, |a| match a {
             Action::PickMarketCrashProp { color, prop_idx } => {
                 let id = s.players[*victim].sets[color.idx()][prop_idx as usize];
                 theft_swing(p, s, *attacker, *victim, color, id, 0.8)
+            }
+            _ => 0.0,
+        }),
+        PendingDecision::ChooseHeistPick { victim, .. } => best_by(legal, |a| match a {
+            Action::PickHeistCard { bank_idx } => {
+                cat[s.players[*victim].bank[bank_idx as usize] as usize].bank_value as f64
             }
             _ => 0.0,
         }),
@@ -2274,7 +2294,7 @@ fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
             _ => f64::NEG_INFINITY,
         }),
         PendingDecision::AssignRepossessionCard { card_id, .. } => best_by(legal, |a| match a {
-            Action::AssignToPlayer { target } => {
+            Action::AssignToPlayer { target } | Action::AssignWithoutShack { target } => {
                 let t = target as usize;
                 -standing(s, t) - 2.0 * add_value(p, &s.players[t], cat, cat[*card_id as usize].kind)
             }
@@ -3032,7 +3052,7 @@ impl ApexBot {
         let mut planner = Planner::new(&read);
         match &state.decision {
             PendingDecision::MainTurn if matches!(legal[0], Action::SettleDebt { .. }) => {
-                let gift = planner.settle_debt(&blind, legal);
+                let gift = blind.winning_flip().or_else(|| planner.settle_debt(&blind, legal));
                 ApexDecision::planned(gift.unwrap_or(legal[0]))
             }
             PendingDecision::MainTurn => self.main_turn(state, &blind, legal, &mut planner, rng),
@@ -3059,6 +3079,7 @@ impl ApexBot {
                 self.search(state, legal, choice, &planned, &read, effort, rng)
             }
             PendingDecision::ChooseMarketCrashPick { .. }
+            | PendingDecision::ChooseHeistPick { .. }
             | PendingDecision::ChooseRepossessionKeep { .. }
             | PendingDecision::AssignTaxCard { .. }
             | PendingDecision::AssignRepossessionCard { .. } => {

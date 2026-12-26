@@ -132,7 +132,9 @@ fn is_targeted_or_attack_action(action: Action) -> bool {
             | Action::PlayRepossession { .. }
             | Action::PlayToughLuck { .. }
             | Action::PickMarketCrashProp { .. }
+            | Action::PickHeistCard { .. }
             | Action::AssignToPlayer { .. }
+            | Action::AssignWithoutShack { .. }
     )
 }
 
@@ -243,6 +245,7 @@ pub fn classify_disagreement(state: &GameState, a: Action, b: Action) -> Motif {
     if matches!(
         state.decision,
         PendingDecision::ChooseMarketCrashPick { .. }
+            | PendingDecision::ChooseHeistPick { .. }
             | PendingDecision::AssignTaxCard { .. }
             | PendingDecision::AssignRepossessionCard { .. }
     ) || (is_targeted_or_attack_action(a) && is_targeted_or_attack_action(b))
@@ -368,7 +371,7 @@ pub fn describe_action(state: &GameState, action: Action) -> String {
         }
         Action::PlayYoink { target, .. } => format!("Yoink! ($10M -> P{target})"),
         Action::PlayForcedDebt { target, .. } => format!("ForcedDebt -> P{target}"),
-        Action::PlayHeist { .. } => "Heist ($2M bank vs All)".to_string(),
+        Action::PlayHeist { .. } => "Heist (1 bank card vs All)".to_string(),
         Action::PlayUnfairTrade { target, .. } => format!(
             "UnfairTrade swap banks (${}M <-> P{target} ${}M)",
             state.players[me].bank_value(cat),
@@ -453,6 +456,14 @@ pub fn describe_action(state: &GameState, action: Action) -> String {
             format!("KeepRepossession {name} ({})", color.name())
         }
         Action::AssignToPlayer { target } => format!("AssignToPlayer P{target}"),
+        Action::AssignWithoutShack { target } => format!("AssignToPlayer P{target} (keep Shack back)"),
+        Action::PickHeistCard { bank_idx } => {
+            let PendingDecision::ChooseHeistPick { victim, .. } = state.decision else {
+                return "PickHeistCard".into();
+            };
+            let def = &cat[state.players[victim].bank[bank_idx as usize] as usize];
+            format!("PickHeistCard {} (${}M)", def.kind.short_name(), def.bank_value)
+        }
         Action::DiscardCard { hand_idx } => {
             let (name, _) = card_str(hand_idx);
             format!("Discard {name}")
@@ -524,6 +535,8 @@ fn short_action_tag(state: &GameState, action: Action) -> String {
         Action::KeepTaxBank { .. } => "KeepTaxBank".into(),
         Action::KeepRepossessionProp { .. } => "KeepRepoProp".into(),
         Action::AssignToPlayer { .. } => "AssignPlayer".into(),
+        Action::AssignWithoutShack { .. } => "AssignNoShack".into(),
+        Action::PickHeistCard { .. } => "PickHeist".into(),
         Action::DiscardCard { .. } => "Discard".into(),
     }
 }
@@ -580,6 +593,7 @@ fn describe_decision_phase(state: &GameState) -> String {
             format!("PayDebt (${rem}M remaining of ${amount}M)")
         }
         PendingDecision::ChooseMarketCrashPick { .. } => "ChooseMarketCrashPick".into(),
+        PendingDecision::ChooseHeistPick { .. } => "ChooseHeistPick".into(),
         PendingDecision::ChooseTaxKeep { .. } => "ChooseTaxKeep".into(),
         PendingDecision::AssignTaxCard { .. } => "AssignTaxCard".into(),
         PendingDecision::ChooseRepossessionKeep { .. } => "ChooseRepossessionKeep".into(),

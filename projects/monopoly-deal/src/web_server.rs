@@ -1793,6 +1793,7 @@ fn build_custom_state(val: &JsonVal) -> Result<GameState, String> {
         .map(|t| (t as u32).clamp(1, 180))
         .unwrap_or(inferred_turn);
 
+    let debts_due = players[active_player].debt_owed_to.len() as u8;
     let state = GameState {
         ruleset,
         catalog: Arc::new(catalog),
@@ -1803,6 +1804,7 @@ fn build_custom_state(val: &JsonVal) -> Result<GameState, String> {
         active_player,
         plays_left,
         flips_left: MAX_FLIPS_PER_TURN,
+        debts_due,
         turn_number,
         decision,
         continuations: Vec::new(),
@@ -2470,7 +2472,7 @@ fn card_hint(kind: CardKind) -> &'static str {
         CardKind::Shack => "+$5M rent on any property set",
         CardKind::Yoink => "Charge 1 opponent $10M",
         CardKind::ForcedDebt => "Force 1 opponent to take a debt chip",
-        CardKind::Heist => "Steal the highest-value card from each opponent's bank",
+        CardKind::Heist => "Steal 1 card of your choice from each opponent's bank",
         CardKind::UnfairTrade => "Swap banks with 1 opponent",
         CardKind::TaxCollector => "Opponent keeps 1 bank card, gives rest",
         CardKind::MarketCrash => "Take 1 property from every opponent",
@@ -2759,7 +2761,7 @@ fn describe_action(state: &GameState, action: Action) -> ActionMeta {
             meta.category = "action";
             meta.card_id = id;
             meta.hand_idx = Some(hand_idx);
-            meta.label = "Heist (steal $2M bank vs All)".into();
+            meta.label = "Heist (1 bank card from each opponent)".into();
             meta.detail = "Bank raid".into();
         }
         Action::PlayUnfairTrade { hand_idx, target } => {
@@ -2920,6 +2922,23 @@ fn describe_action(state: &GameState, action: Action) -> ActionMeta {
             meta.label = format!("Take {name} ({}) from {}", color.name(), seat_label(victim));
             meta.detail = "Market Crash pick".into();
         }
+        Action::PickHeistCard { bank_idx } => {
+            if let PendingDecision::ChooseHeistPick { victim, .. } = state.decision {
+                let id = state.players[victim].bank[bank_idx as usize];
+                let def = &cat[id as usize];
+                meta.card_id = Some(id);
+                meta.label =
+                    format!("Take {} (${}M) from {}", card_display_name(def.kind), def.bank_value, seat_label(victim));
+            }
+            meta.category = "choice";
+            meta.detail = "Heist pick".into();
+        }
+        Action::AssignWithoutShack { target } => {
+            meta.category = "choice";
+            meta.target = Some(target);
+            meta.label = format!("Give card to {} without its Shack", seat_label(target as usize));
+            meta.detail = "The Shack goes with a later card of this set".into();
+        }
         Action::KeepTaxBank { bank_idx } => {
             let id = state.players[me].bank.get(bank_idx as usize).copied();
             let (name, val) = id
@@ -2982,7 +3001,7 @@ fn describe_effect(effect: &PendingEffect, cat: &[CardDef]) -> String {
         PendingEffect::DealBreaker { color } => format!("Deal Breaker on {} set", color.name()),
         PendingEffect::Yoink { amount } => format!("Yoink! (${amount}M)"),
         PendingEffect::ForcedDebt => "Forced Debt (hand over Debt Chip)".into(),
-        PendingEffect::Heist => "Heist ($2M bank raid)".into(),
+        PendingEffect::Heist => "Heist (1 bank card)".into(),
         PendingEffect::UnfairTrade => "Unfair Trade (swap banks)".into(),
         PendingEffect::TaxCollector => "Tax Collector (keep only 1 bank card)".into(),
         PendingEffect::MarketCrash => "Market Crash (lose 1 property)".into(),
@@ -3076,6 +3095,10 @@ fn describe_decision(state: &GameState) -> (&'static str, String) {
         PendingDecision::ChooseMarketCrashPick { victim, .. } => (
             "ChooseMarketCrashPick",
             format!("Market Crash: pick 1 property to take from {}.", seat_label(*victim)),
+        ),
+        PendingDecision::ChooseHeistPick { victim, .. } => (
+            "ChooseHeistPick",
+            format!("Heist: pick 1 bank card to take from {}.", seat_label(*victim)),
         ),
         PendingDecision::ChooseTaxKeep { attacker, .. } => (
             "ChooseTaxKeep",

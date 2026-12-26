@@ -719,6 +719,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
         active_player: state.active_player,
         plays_left: state.plays_left,
         flips_left: state.flips_left,
+        debts_due: state.debts_due,
         turn_number: state.turn_number,
         decision: state.decision.clone(),
         continuations: state.continuations.clone(),
@@ -1108,7 +1109,7 @@ impl<'a> Tactics<'a> {
                         let k = cat[id as usize].kind;
                         (k == CardKind::Property(color)
                             && ps.sets[color.idx()].len() < color.set_size())
-                            || (k == CardKind::Shack && !ps.has_shack(color, cat))
+                            || (k == CardKind::Shack && ps.has_room_for(color, k, cat))
                     });
                 self.charge(amount, target) - cost - doubles - if grows_first { 4.0 } else { 0.0 }
             }
@@ -1433,12 +1434,19 @@ fn reply_policy(s: &GameState, legal: &[Action], unknown_value: f64) -> Action {
             best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == severe) as u8 as f64)
         }
         PendingDecision::PayDebt { payer, creditor, amount, paid } => {
-            payment_choice(s, *payer, *creditor, amount.saturating_sub(*paid) as usize)
+            let due = amount.saturating_sub(*paid) as usize;
+            crate::apex::pay_everything(s, *payer, due, legal).or_else(|| payment_choice(s, *payer, *creditor, due))
         }
         PendingDecision::ChooseMarketCrashPick { attacker, victim } => best_by(legal, |a| match a {
             Action::PickMarketCrashProp { color, prop_idx } => {
                 let id = s.players[*victim].sets[color.idx()][prop_idx as usize];
                 theft_swing(s, *attacker, *victim, color, id, 0.8)
+            }
+            _ => 0.0,
+        }),
+        PendingDecision::ChooseHeistPick { victim, .. } => best_by(legal, |a| match a {
+            Action::PickHeistCard { bank_idx } => {
+                cat[s.players[*victim].bank[bank_idx as usize] as usize].bank_value as f64
             }
             _ => 0.0,
         }),
@@ -1465,7 +1473,7 @@ fn reply_policy(s: &GameState, legal: &[Action], unknown_value: f64) -> Action {
             _ => f64::NEG_INFINITY,
         }),
         PendingDecision::AssignRepossessionCard { card_id, .. } => best_by(legal, |a| match a {
-            Action::AssignToPlayer { target } => {
+            Action::AssignToPlayer { target } | Action::AssignWithoutShack { target } => {
                 let t = target as usize;
                 -standing(s, t) - 2.0 * add_value(&s.players[t], cat, cat[*card_id as usize].kind)
             }
@@ -2119,7 +2127,7 @@ impl GrandmasterBot {
         let mut planner = Planner::new(belief);
         let choice = match &blind.decision {
             PendingDecision::MainTurn if matches!(legal[0], Action::SettleDebt { .. }) => {
-                planner.settle_debt(&blind, legal)
+                blind.winning_flip().or_else(|| planner.settle_debt(&blind, legal))
             }
             PendingDecision::MainTurn => Some(self.main_turn(&mut planner, &blind, legal).0),
             PendingDecision::RespondJsn { attacker, defender, jsn_count, .. } => {
@@ -2128,6 +2136,7 @@ impl GrandmasterBot {
             }
             PendingDecision::DebtCardPlay { .. }
             | PendingDecision::ChooseMarketCrashPick { .. }
+            | PendingDecision::ChooseHeistPick { .. }
             | PendingDecision::ChooseRepossessionKeep { .. }
             | PendingDecision::AssignTaxCard { .. }
             | PendingDecision::AssignRepossessionCard { .. } => {
@@ -2624,6 +2633,7 @@ mod tests {
             .done();
         s.players[0].debt_chips_available = 2;
         s.players[0].debt_owed_to.push(1);
+        s.debts_due = 1;
         s
     }
 

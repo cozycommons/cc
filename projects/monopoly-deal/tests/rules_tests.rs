@@ -20,7 +20,7 @@ fn test_deck_sizes() {
 fn test_no_mercy_debt_chip_and_repayment_flow() {
     let mut s = GameState::new(Ruleset::NoMercy, 2, 1);
     // Clear both hands/tables and set up exact rulebook example:
-    // P0 has Yoink!; P1 has $2M in bank + Utility ($1M) on table -> total $3M < $10M -> goes into debt!
+    // P0 has Yoink!; P1 has $2M in bank + Utility ($2M) on table -> total $4M < $10M -> goes into debt!
     let yoink = find_card(&s, CardKind::Yoink);
     let m2 = find_card(&s, CardKind::Money(2));
     let util = find_card(&s, CardKind::Property(Color::Utility));
@@ -77,15 +77,16 @@ fn test_no_mercy_debt_chip_and_repayment_flow() {
         hand_idx: 0,
         debt_idx: 0,
     });
-    // Debt chip returned immediately; now P0 (creditor) MUST play PassGoGoGo immediately!
-    assert_eq!(s.players[1].debt_chips_available, 3);
-    assert!(s.players[1].debt_owed_to.is_empty());
+    // P0 (creditor) must play it now, and the chip comes back after that.
+    assert_eq!(s.players[1].debt_chips_available, 2);
     assert_eq!(s.decision_player(), 0);
     assert!(matches!(s.decision, PendingDecision::DebtCardPlay { .. }));
 
     // P0 plays PassGoGoGo -> draws up to 7 cards!
     s.step(Action::PlayPassGo { hand_idx: 0 });
     assert_eq!(s.players[0].hand.len(), 7);
+    assert_eq!(s.players[1].debt_chips_available, 3);
+    assert!(s.players[1].debt_owed_to.is_empty());
     // Control returns cleanly to P1 with 2 plays left!
     assert_eq!(s.active_player, 1);
     assert_eq!(s.plays_left, 2);
@@ -408,6 +409,12 @@ fn to_buildings(s: &mut GameState, p: usize, color: Color, kind: CardKind) -> u1
     id
 }
 
+fn owe(s: &mut GameState, debtor: usize, creditor: u8) {
+    s.players[debtor].debt_chips_available -= 1;
+    s.players[debtor].debt_owed_to.push(creditor);
+    s.debts_due += 1;
+}
+
 fn full_set(s: &mut GameState, p: usize, color: Color) {
     for _ in 0..color.set_size() {
         to_set(s, p, color, CardKind::Property(color));
@@ -466,7 +473,15 @@ fn test_shack_counts_toward_a_payment_that_takes_everything() {
     let shack = to_buildings(&mut s, 1, Color::Red, CardKind::Shack);
 
     s.step(Action::PlayYoink { hand_idx: 0, target: 1 });
+    let mut moved = s.clone();
+    s.step(Action::PayBuilding { color: Color::Red, bld_idx: 0 });
+    s.step(Action::PayBank { bank_idx: 0 });
+    s.step(Action::PayProp { color: Color::Red, prop_idx: 0 });
     assert!(s.players[0].bank.contains(&shack));
+    moved.step(Action::PayBank { bank_idx: 0 });
+    moved.step(Action::PayProp { color: Color::Red, prop_idx: 0 });
+    assert_eq!(moved.players[0].buildings[Color::Red.idx()], vec![shack]);
+    assert!(moved.players[1].debt_owed_to.is_empty());
     assert!(s.players[1].debt_owed_to.is_empty(), "$3M + $4M + $3M covers $10M");
     s.verify_invariants().unwrap();
 }
@@ -489,18 +504,169 @@ fn test_repossession_moves_the_shack_with_the_split_set() {
     s.verify_invariants().unwrap();
 }
 
+fn banked(s: &GameState, p: usize) -> u8 {
+    s.players[p].bank.iter().map(|&id| s.catalog[id as usize].bank_value).sum()
+}
+
+fn flips(s: &GameState) -> Vec<Color> {
+    let to = |a| match a {
+        Action::FlipWild { to_color, .. } => Some(to_color),
+        _ => None,
+    };
+    s.legal_actions().into_iter().filter_map(to).collect()
+}
+
 #[test]
-fn test_wild_under_a_shack_cannot_be_flipped_away() {
+fn test_a_shack_moves_with_the_lone_wild_under_it() {
     let mut s = empty_table(Ruleset::NoMercy, 2);
     to_set(&mut s, 0, Color::Pink, CardKind::DualWild(Color::Pink, Color::Orange));
-    let can_flip = |s: &GameState| {
-        s.legal_actions()
-            .iter()
-            .any(|a| matches!(a, Action::FlipWild { .. }))
+    let shack = to_buildings(&mut s, 0, Color::Pink, CardKind::Shack);
+    let mut full = s.clone();
+    s.step(Action::FlipWild { from_color: Color::Pink, card_idx: 0, to_color: Color::Orange });
+    assert_eq!(s.players[0].buildings[Color::Orange.idx()], vec![shack]);
+    s.verify_invariants().unwrap();
+
+    to_set(&mut full, 0, Color::Orange, CardKind::Property(Color::Orange));
+    to_buildings(&mut full, 0, Color::Orange, CardKind::Shack);
+    assert!(flips(&full).is_empty(), "one Shack per set");
+}
+
+#[test]
+fn test_a_shack_fits_any_property_group_once() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::Shack);
+    to_set(&mut s, 0, Color::Railroad, CardKind::RainbowWild);
+    let spots = |s: &GameState| {
+        let shack = |a: &&Action| matches!(a, Action::PlayShack { .. });
+        s.legal_actions().iter().filter(shack).count()
     };
-    assert!(can_flip(&s));
-    to_buildings(&mut s, 0, Color::Pink, CardKind::Shack);
-    assert!(!can_flip(&s));
+    assert_eq!(spots(&s), 1, "even a lone wild or a Railroad");
+    to_buildings(&mut s, 0, Color::Railroad, CardKind::Shack);
+    assert_eq!(spots(&s), 0);
+    for _ in 0..4 {
+        to_set(&mut s, 0, Color::Railroad, CardKind::Property(Color::Railroad));
+    }
+    assert_eq!(spots(&s), 1, "the fifth card starts a second set");
+}
+
+#[test]
+fn test_wilds_may_stand_for_any_of_their_colors() {
+    for ruleset in [Ruleset::Classic, Ruleset::NoMercy] {
+        let mut s = empty_table(ruleset, 2);
+        full_set(&mut s, 0, Color::Brown);
+        to_hand(&mut s, 0, CardKind::RainbowWild);
+        let laid = |a: &&Action| matches!(a, Action::PlayProperty { .. });
+        assert_eq!(s.legal_actions().iter().filter(laid).count(), 10);
+        s.step(Action::PlayProperty { hand_idx: 0, color: Color::Red });
+        assert_eq!(flips(&s).len(), 9);
+    }
+}
+
+#[test]
+fn test_moving_a_wild_is_allowed_before_settling_a_debt() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::PassGoGoGo);
+    to_set(&mut s, 0, Color::Pink, CardKind::DualWild(Color::Pink, Color::Orange));
+    owe(&mut s, 0, 1);
+    let legal = s.legal_actions();
+    assert_eq!(flips(&s), vec![Color::Orange]);
+    assert!(legal
+        .iter()
+        .all(|a| matches!(a, Action::SettleDebt { .. } | Action::FlipWild { .. })));
+}
+
+#[test]
+fn test_a_debt_made_on_your_own_turn_is_due_next_turn() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::Yoink);
+    to_hand(&mut s, 0, CardKind::PassGoGoGo);
+    to_hand(&mut s, 0, CardKind::Property(Color::Red));
+    owe(&mut s, 0, 1);
+    s.step(Action::SettleDebt { hand_idx: 0, debt_idx: 0 });
+    s.step(Action::PlayYoink { hand_idx: 0, target: 0 });
+    assert_eq!(s.players[0].debt_owed_to, vec![1], "one debt settled, one made");
+    assert_eq!(s.players[0].debt_chips_available, 2);
+    assert!(s.legal_actions().contains(&Action::EndTurn));
+    s.step(Action::EndTurn);
+    s.step(Action::EndTurn);
+    assert!(s.legal_actions().iter().all(|a| matches!(a, Action::SettleDebt { .. })));
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_pass_go_cannot_draw_itself() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::PassGo);
+    let pass_go = s.players[0].hand[0];
+    let drawn = s.draw_pile.pop().unwrap();
+    s.discard_pile = std::mem::take(&mut s.draw_pile);
+    s.draw_pile.push(drawn);
+    s.step(Action::PlayPassGo { hand_idx: 0 });
+    assert_eq!(s.discard_pile, vec![pass_go]);
+    assert_eq!(s.players[0].hand.len(), 2);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_heist_lets_the_player_pick_each_bank_card() {
+    let mut s = empty_table(Ruleset::NoMercy, 3);
+    to_hand(&mut s, 0, CardKind::Heist);
+    to_bank(&mut s, 1, CardKind::Money(1));
+    to_bank(&mut s, 1, CardKind::Money(10));
+    to_bank(&mut s, 2, CardKind::Money(2));
+    s.step(Action::PlayHeist { hand_idx: 0 });
+    assert_eq!(s.decision_player(), 0);
+    assert_eq!(s.legal_actions().len(), 2);
+    s.step(Action::PickHeistCard { bank_idx: 0 });
+    assert_eq!(banked(&s, 1), 10);
+    assert_eq!(banked(&s, 0), 3);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_repossession_victim_picks_which_card_carries_the_shack() {
+    let mut s = empty_table(Ruleset::NoMercy, 3);
+    to_hand(&mut s, 0, CardKind::Repossession);
+    full_set(&mut s, 1, Color::Pink);
+    let shack = to_buildings(&mut s, 1, Color::Pink, CardKind::Shack);
+    s.step(Action::PlayRepossession { hand_idx: 0, target: 1 });
+    s.step(Action::KeepRepossessionProp { color: Color::Pink, prop_idx: 0 });
+    s.step(Action::AssignWithoutShack { target: 0 });
+    assert!(s.players[0].buildings[Color::Pink.idx()].is_empty());
+    let last = s.legal_actions();
+    assert!(last.iter().all(|a| matches!(a, Action::AssignToPlayer { .. })));
+    s.step(Action::AssignToPlayer { target: 2 });
+    assert_eq!(s.players[2].buildings[Color::Pink.idx()], vec![shack]);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_super_sly_deal_carries_the_shack() {
+    let mut s = empty_table(Ruleset::NoMercy, 2);
+    to_hand(&mut s, 0, CardKind::SuperSlyDeal);
+    full_set(&mut s, 1, Color::Green);
+    let shack = to_buildings(&mut s, 1, Color::Green, CardKind::Shack);
+    s.step(Action::PlaySuperSlyDeal { hand_idx: 0, color: Color::Green });
+    assert_eq!(s.players[0].buildings[Color::Green.idx()], vec![shack]);
+    assert_eq!(s.players[0].sets[Color::Green.idx()].len(), 3);
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_a_stolen_set_keeps_its_own_house() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::DealBreaker);
+    for p in 0..2 {
+        to_set(&mut s, p, Color::Brown, CardKind::Property(Color::Brown));
+        let other = [CardKind::RainbowWild, CardKind::DualWild(Color::LightBlue, Color::Brown)][p];
+        to_set(&mut s, p, Color::Brown, other);
+        to_buildings(&mut s, p, Color::Brown, CardKind::House);
+    }
+    s.step(Action::PlayDealBreaker { hand_idx: 0, target: 1, color: Color::Brown });
+    assert_eq!(s.players[0].complete_sets_count(&s.catalog), 1, "wins need different colors");
+    assert_eq!(s.players[0].buildings[Color::Brown.idx()].len(), 2);
+    assert!(s.players[0].bank.is_empty());
+    s.verify_invariants().unwrap();
 }
 
 #[test]
@@ -538,8 +704,7 @@ fn test_cards_beyond_a_full_set_form_a_second_set() {
 
     s.step(Action::PlayDealBreaker { hand_idx: 1, target: 1, color: Color::Brown });
     assert_eq!(s.players[0].sets[Color::Brown.idx()].len(), 2);
-    assert!(s.players[0].sets[Color::Brown.idx()].contains(&wild));
-    assert_eq!(s.players[1].sets[Color::Brown.idx()].len(), 1);
+    assert_eq!(s.players[1].sets[Color::Brown.idx()], vec![wild], "a wild added later is the loose card");
     s.verify_invariants().unwrap();
 }
 
@@ -605,8 +770,7 @@ fn test_classic_win_is_immediate_on_any_turn() {
 fn test_no_mercy_win_is_immediate_on_any_turn() {
     let mut s = one_brown_from_winning(Ruleset::NoMercy);
     to_hand(&mut s, 0, CardKind::Property(Color::Brown));
-    s.players[0].debt_chips_available = 2;
-    s.players[0].debt_owed_to.push(1);
+    owe(&mut s, 0, 1);
     s.step(Action::SettleDebt { hand_idx: 0, debt_idx: 0 });
     s.step(Action::PlayProperty { hand_idx: 0, color: Color::Brown });
     assert_eq!(s.active_player, 0);
@@ -694,8 +858,7 @@ fn test_just_say_no_during_a_debt_repayment_uses_the_debtors_play() {
     to_hand(&mut s, 0, CardKind::Yoink);
     to_hand(&mut s, 0, CardKind::JustSayNo);
     to_bank(&mut s, 0, CardKind::Money(5));
-    s.players[0].debt_chips_available = 2;
-    s.players[0].debt_owed_to.push(1);
+    owe(&mut s, 0, 1);
     s.step(Action::SettleDebt { hand_idx: 0, debt_idx: 0 });
     s.step(Action::PlayYoink { hand_idx: 0, target: 0 });
     s.step(Action::PlayJsn { hand_idx: 0 });
@@ -797,5 +960,44 @@ fn test_paid_two_color_wild_completes_a_waiting_rainbow_wild() {
         s.step(pay);
     }
     assert!(s.players[0].is_complete_set(Color::DarkBlue, &s.catalog));
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_printed_set_sizes_and_rents() {
+    let printed: [(Color, &[u8]); 10] = [
+        (Color::Brown, &[1, 2]),
+        (Color::LightBlue, &[1, 2, 3]),
+        (Color::Pink, &[1, 2, 4]),
+        (Color::Orange, &[1, 3, 5]),
+        (Color::Red, &[2, 3, 6]),
+        (Color::Yellow, &[2, 4, 6]),
+        (Color::Green, &[2, 4, 7]),
+        (Color::DarkBlue, &[3, 8]),
+        (Color::Railroad, &[1, 2, 3, 4]),
+        (Color::Utility, &[1, 2]),
+    ];
+    for ruleset in [Ruleset::Classic, Ruleset::NoMercy] {
+        for (color, rents) in printed {
+            assert_eq!(color.set_size(), rents.len());
+            let mut s = empty_table(ruleset, 2);
+            for &rent in rents {
+                to_set(&mut s, 0, color, CardKind::Property(color));
+                assert_eq!(s.players[0].rent_for_color(color, ruleset, &s.catalog), rent, "{color:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn test_owing_everything_includes_the_house() {
+    let mut s = empty_table(Ruleset::Classic, 2);
+    to_hand(&mut s, 0, CardKind::DebtCollector);
+    full_set(&mut s, 1, Color::Brown);
+    let house = to_buildings(&mut s, 1, Color::Brown, CardKind::House);
+    s.step(Action::PlayDebtCollector { hand_idx: 0, target: 1 });
+    assert_eq!(s.players[0].bank, vec![house]);
+    assert_eq!(s.players[0].sets[Color::Brown.idx()].len(), 2);
+    assert_eq!(s.players[1].total_properties(), 0);
     s.verify_invariants().unwrap();
 }

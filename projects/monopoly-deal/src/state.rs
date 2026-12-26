@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 pub const MAX_PLAYERS: usize = 5;
 pub const MAX_TURNS: u32 = 200;
-pub const MAX_FLIPS_PER_TURN: u8 = 4;
+/// Wild moves allowed between two card plays. It equals the number of wilds in a deck, so every
+/// arrangement stays reachable and searches stay finite.
+pub const MAX_FLIPS_PER_TURN: u8 = 11;
 
 #[derive(Clone, Debug)]
 pub struct PlayerState {
@@ -49,24 +51,20 @@ impl PlayerState {
         self.sets[color.idx()].len() >= color.set_size() && self.has_non_rainbow_in(color, catalog)
     }
 
-    /// Cards forming the one full set of `color`; any extras belong to a separate, second set.
+    /// Cards forming the one full set of `color`: the earliest ones laid. A wild may not push a set
+    /// past its size, so later cards belong to a separate, second set.
     pub fn full_set_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
         let cards = &self.sets[color.idx()];
         let mut order: Vec<usize> = (0..cards.len()).collect();
         if cards.len() <= color.set_size() {
             return order;
         }
-        let rank = |&i: &usize| match catalog[cards[i] as usize].kind {
-            CardKind::RainbowWild => 0,
-            CardKind::DualWild(..) => 1,
-            _ => 2,
-        };
-        order.sort_by_key(rank);
-        if let Some(first) = order.iter().position(|i| rank(i) > 0) {
-            order.swap(0, first);
+        let solid = |&i: &usize| !catalog[cards[i] as usize].kind.is_rainbow_wild();
+        let late = order.split_off(color.set_size());
+        if !order.iter().any(solid) {
+            order.pop();
+            order.extend(late.into_iter().find(solid));
         }
-        order.truncate(color.set_size());
-        order.sort_unstable();
         order
     }
 
@@ -78,15 +76,42 @@ impl PlayerState {
         }
         let full = self.full_set_indices(color, catalog);
         let extra: Vec<usize> = (0..cards.len()).filter(|i| !full.contains(i)).collect();
-        let second_set_full = extra.len() >= color.set_size()
-            && extra
-                .iter()
-                .any(|&i| !catalog[cards[i] as usize].kind.is_rainbow_wild());
-        if second_set_full {
+        if self.full_sets_of(color, catalog) > 1 {
             Vec::new()
         } else {
             extra
         }
+    }
+
+    /// Full sets of one color, counting a second one built from the extra cards.
+    pub fn full_sets_of(&self, color: Color, catalog: &[CardDef]) -> usize {
+        if !self.is_complete_set(color, catalog) {
+            return 0;
+        }
+        let cards = &self.sets[color.idx()];
+        if cards.len() < 2 * color.set_size() {
+            return 1;
+        }
+        let full = self.full_set_indices(color, catalog);
+        let second = (0..cards.len())
+            .any(|i| !full.contains(&i) && !catalog[cards[i] as usize].kind.is_rainbow_wild());
+        1 + second as usize
+    }
+
+    /// How many buildings of `kind` the groups of `color` can hold, at one per set.
+    pub fn building_slots(&self, color: Color, kind: CardKind, catalog: &[CardDef]) -> usize {
+        match kind {
+            CardKind::Shack => self.sets[color.idx()].len().div_ceil(color.set_size()),
+            _ => self.full_sets_of(color, catalog),
+        }
+    }
+
+    pub fn count_buildings(&self, color: Color, kind: CardKind, catalog: &[CardDef]) -> usize {
+        self.buildings[color.idx()].iter().filter(|&&id| catalog[id as usize].kind == kind).count()
+    }
+
+    pub fn has_room_for(&self, color: Color, kind: CardKind, catalog: &[CardDef]) -> bool {
+        self.count_buildings(color, kind, catalog) < self.building_slots(color, kind, catalog)
     }
 
     pub fn complete_sets_count(&self, catalog: &[CardDef]) -> u8 {
@@ -215,6 +240,11 @@ pub enum PendingDecision {
         attacker: usize,
         victim: usize,
     },
+    /// Heist resolved against `victim`: `attacker` picks 1 bank card.
+    ChooseHeistPick {
+        attacker: usize,
+        victim: usize,
+    },
     /// Tax Collector resolved against `victim`: `victim` chooses 1 bank card to keep.
     ChooseTaxKeep {
         attacker: usize,
@@ -260,8 +290,10 @@ pub enum Continuation {
         effect: PendingEffect,
     },
     /// Return to the original active player's turn after a DebtCardPlay completes.
+    /// The debtor's chip comes back from `creditor` now that the card is resolved.
     ResumeMainTurn {
         active_player: usize,
+        creditor: usize,
         plays_left: u8,
         flips_left: u8,
     },
@@ -323,9 +355,12 @@ pub enum Action {
     PayBuilding { color: Color, bld_idx: u8 },
     // Choice sub-decisions
     PickMarketCrashProp { color: Color, prop_idx: u8 },
+    PickHeistCard { bank_idx: u8 },
     KeepTaxBank { bank_idx: u8 },
     KeepRepossessionProp { color: Color, prop_idx: u8 },
     AssignToPlayer { target: u8 },
+    /// Repossession: give the property but leave its Shack for a later card of the same set.
+    AssignWithoutShack { target: u8 },
     // Discard
     DiscardCard { hand_idx: u8 },
 }
@@ -456,6 +491,8 @@ pub struct GameState {
     pub active_player: usize,
     pub plays_left: u8,
     pub flips_left: u8,
+    /// Debts the active player already had when the turn began. Later ones wait a turn.
+    pub debts_due: u8,
     pub turn_number: u32,
     pub decision: PendingDecision,
     pub continuations: Vec<Continuation>,
@@ -514,6 +551,7 @@ impl GameState {
             active_player: 0,
             plays_left: 3,
             flips_left: MAX_FLIPS_PER_TURN,
+            debts_due: 0,
             turn_number: 1,
             decision: PendingDecision::MainTurn,
             continuations: Vec::new(),
@@ -550,6 +588,7 @@ impl GameState {
             PendingDecision::RespondJsn { whose_turn, .. } => *whose_turn,
             PendingDecision::PayDebt { payer, .. } => *payer,
             PendingDecision::ChooseMarketCrashPick { attacker, .. } => *attacker,
+            PendingDecision::ChooseHeistPick { attacker, .. } => *attacker,
             PendingDecision::ChooseTaxKeep { victim, .. } => *victim,
             PendingDecision::AssignTaxCard { victim, .. } => *victim,
             PendingDecision::ChooseRepossessionKeep { victim, .. } => *victim,

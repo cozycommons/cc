@@ -455,7 +455,7 @@ fn describe_effect(effect: &PendingEffect, cat: &[CardDef]) -> String {
         PendingEffect::DealBreaker { color } => format!("Deal Breaker on {} set", color.name()),
         PendingEffect::Yoink { amount } => format!("Yoink! (${amount}M)"),
         PendingEffect::ForcedDebt => "Forced Debt (take a Debt Chip)".into(),
-        PendingEffect::Heist => "Heist ($2M bank raid)".into(),
+        PendingEffect::Heist => "Heist (1 bank card)".into(),
         PendingEffect::UnfairTrade => "Unfair Trade (swap banks)".into(),
         PendingEffect::TaxCollector => "Tax Collector (keep 1 bank card)".into(),
         PendingEffect::MarketCrash => "Market Crash (lose 1 property)".into(),
@@ -552,6 +552,10 @@ fn describe_phase_banner(state: &GameState) -> (&'static str, String) {
         PendingDecision::ChooseMarketCrashPick { victim, .. } => (
             "MarketCrash",
             format!("Market Crash: pick 1 property to take from {}.", seat_name(*victim)),
+        ),
+        PendingDecision::ChooseHeistPick { victim, .. } => (
+            "Heist",
+            format!("Heist: pick 1 bank card to take from {}.", seat_name(*victim)),
         ),
         PendingDecision::ChooseTaxKeep { attacker, .. } => (
             "TaxCollector",
@@ -764,7 +768,7 @@ pub fn format_action(state: &GameState, action: Action) -> String {
             hand_idx + 1
         ),
         Action::PlayHeist { hand_idx } => {
-            format!("Heist ($2M bank raid vs All) [hand #{}]", hand_idx + 1)
+            format!("Heist (1 bank card from each opponent) [hand #{}]", hand_idx + 1)
         }
         Action::PlayUnfairTrade { hand_idx, target } => format!(
             "Unfair Trade: swap banks with {} (${}M <-> ${}M) [hand #{}]",
@@ -860,6 +864,16 @@ pub fn format_action(state: &GameState, action: Action) -> String {
                 color.name(),
                 seat_name(victim)
             )
+        }
+        Action::PickHeistCard { bank_idx } => {
+            let PendingDecision::ChooseHeistPick { victim, .. } = state.decision else {
+                return "Take a bank card".into();
+            };
+            let def = &cat[state.players[victim].bank[bank_idx as usize] as usize];
+            format!("Take {} (${}M) from {}", card_label(def.kind), def.bank_value, seat_name(victim))
+        }
+        Action::AssignWithoutShack { target } => {
+            format!("Give surrendered card to {} without its Shack", seat_name(target as usize))
         }
         Action::KeepTaxBank { bank_idx } => {
             let (name, val) = state.players[me]

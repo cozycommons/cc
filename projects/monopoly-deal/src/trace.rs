@@ -3,9 +3,9 @@
 use crate::apex::ApexBot;
 use crate::apex_tune::mix_seed;
 use crate::bots::Bot;
-use crate::cards::{Color, Ruleset};
+use crate::cards::{CardKind, Color, Ruleset};
 use crate::rng::Rng;
-use crate::state::GameState;
+use crate::state::{Action, GameState};
 use std::fmt::Debug;
 use std::io::{BufWriter, Write};
 
@@ -73,6 +73,88 @@ fn convert(rest: &mut &str, variant: bool, out: &mut String) {
     }
 }
 
+/// Lays most of the deck out at random, in positions the rules allow.
+fn crowd_table(s: &mut GameState, rng: &mut Rng) {
+    let catalog = s.catalog.clone();
+    let mut cards = std::mem::take(&mut s.draw_pile);
+    let keep = cards.len() / 4;
+    let is_building = |id: &u16| matches!(catalog[*id as usize].kind, CardKind::House | CardKind::Hotel | CardKind::Shack);
+    let laid = cards.split_off(keep);
+    let (buildings, others): (Vec<u16>, Vec<u16>) = laid.into_iter().partition(is_building);
+    s.draw_pile = cards;
+    for id in others.into_iter().chain(buildings) {
+        let p = rng.gen_range(s.num_players);
+        let kind = catalog[id as usize].kind;
+        let ps = &mut s.players[p];
+        let colors: Vec<Color> = Color::ALL
+            .into_iter()
+            .filter(|&c| match kind {
+                CardKind::Property(_) | CardKind::DualWild(_, _) | CardKind::RainbowWild => kind.can_sit_on_color(c),
+                CardKind::House | CardKind::Hotel => {
+                    let houses = ps.count_buildings(c, CardKind::House, &catalog);
+                    c.allows_classic_buildings()
+                        && ps.has_room_for(c, kind, &catalog)
+                        && (kind == CardKind::House || ps.count_buildings(c, kind, &catalog) < houses)
+                }
+                CardKind::Shack => ps.has_room_for(c, kind, &catalog),
+                _ => false,
+            })
+            .collect();
+        if is_building(&id) && !colors.is_empty() {
+            ps.buildings[colors[rng.gen_range(colors.len())].idx()].push(id);
+        } else if !colors.is_empty() {
+            let color = colors[rng.gen_range(colors.len())];
+            ps.sets[color.idx()].push(id);
+            if ps.complete_sets_count(&catalog) > 2 {
+                ps.sets[color.idx()].pop();
+                s.discard_pile.push(id);
+            }
+        } else if rng.gen_range(3) == 0 {
+            ps.hand.push(id);
+        } else {
+            ps.bank.push(id);
+        }
+    }
+    if s.ruleset == Ruleset::NoMercy {
+        for p in 0..s.num_players {
+            for _ in 0..rng.gen_range(4) {
+                let creditor = (p + 1 + rng.gen_range(s.num_players - 1)) % s.num_players;
+                s.players[p].debt_owed_to.push(creditor as u8);
+                s.players[p].debt_chips_available -= 1;
+            }
+        }
+        s.debts_due = s.players[s.active_player].debt_owed_to.len() as u8;
+    }
+}
+
+fn build_first(legal: &[Action], rng: &mut Rng) -> Action {
+    let rank = |a: &Action| match a {
+        Action::PlayHotel { .. } | Action::PlayHouse { .. } | Action::PlayShack { .. } => 0,
+        Action::PlayProperty { .. } | Action::PlayPassGo { .. } => 1,
+        Action::EndTurn | Action::FlipWild { .. } | Action::BankCard { .. } => 3,
+        _ => 2,
+    };
+    let first = legal.iter().map(rank).min().unwrap_or(0);
+    let pool: Vec<Action> = legal.iter().copied().filter(|a| rank(a) == first).collect();
+    let from = if rng.gen_range(5) == 0 { legal } else { &pool[..] };
+    from[rng.gen_range(from.len())]
+}
+
+/// `double_count` means Double The Rent cards, which a printed Double Rent card does not use.
+fn without_builtin_double(s: &GameState, action: Action) -> Action {
+    match action {
+        Action::PlayRent { hand_idx, color, target, .. }
+            if matches!(
+                s.catalog[s.players[s.active_player].hand.get(hand_idx as usize).map_or(0, |&id| id) as usize].kind,
+                CardKind::DualDoubleRent(_, _) | CardKind::WildDoubleRent
+            ) || s.ruleset == Ruleset::NoMercy =>
+        {
+            Action::PlayRent { hand_idx, color, target, double_count: 0 }
+        }
+        other => other,
+    }
+}
+
 fn state_json(s: &GameState) -> String {
     let players: Vec<String> = s
         .players
@@ -112,7 +194,8 @@ fn state_json(s: &GameState) -> String {
     )
 }
 
-/// Records `games` games. Odd games are uniformly random play, even games use the strong bot.
+/// Records `games` games. Games take turns between the strong bot, random play,
+/// building-first random play, and random play from a crowded table, so rare cases come up too.
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let usage = "trace <classic|no_mercy> <2..5> <games> <seed> <out.jsonl>";
     let [ruleset, players, games, seed, out] = args else {
@@ -142,24 +225,29 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
             catalog.join(",")
         )
         .map_err(fail)?;
+        if game % 4 == 3 {
+            crowd_table(&mut s, &mut rng);
+        }
         for _ in 0..1500 {
             let legal = s.legal_actions();
             if s.is_terminal() || legal.is_empty() {
                 break;
             }
-            let action = if game % 2 == 0 {
-                bot.choose_action(&s, &legal, &mut rng)
-            } else {
-                legal[rng.gen_range(legal.len())]
+            let action = match game % 4 {
+                0 => bot.choose_action(&s, &legal, &mut rng),
+                1 => legal[rng.gen_range(legal.len())],
+                _ => build_first(&legal, &mut rng),
             };
             let before = state_json(&s);
-            let offered: Vec<String> = legal.iter().map(json).collect();
+            let plain = |a: &Action| json(&without_builtin_double(&s, *a));
+            let offered: Vec<String> = legal.iter().map(plain).collect();
+            let played = plain(&action);
             s.step(action);
             writeln!(
                 file,
                 "{{\"before\":{before},\"legal\":[{}],\"action\":{},\"after\":{}}}",
                 offered.join(","),
-                json(&action),
+                played,
                 state_json(&s)
             )
             .map_err(fail)?;
@@ -171,7 +259,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Action, PendingDecision, PendingEffect};
+    use crate::state::{PendingDecision, PendingEffect};
 
     #[test]
     fn debug_values_become_json() {

@@ -403,9 +403,11 @@ impl Bot for GreedyBot {
                 Action::PayProp { .. } => -10.0 - feat[49] as f64 * 40.0 - feat[50] as f64 * 15.0,
                 Action::SettleDebt { .. } => -feat[47] as f64 * 40.0 - feat[53] as f64 * 15.0,
                 Action::PickMarketCrashProp { .. } => 20.0 + feat[35] as f64 * 35.0 + feat[37] as f64 * 25.0 + feat[36] as f64 * 500.0,
+                Action::PickHeistCard { .. } => feat[42] as f64 * 30.0,
                 Action::KeepTaxBank { .. } => feat[42] as f64 * 30.0,
                 Action::KeepRepossessionProp { .. } => feat[43] as f64 * 20.0 + feat[42] as f64 * 15.0,
                 Action::AssignToPlayer { .. } => -feat[38] as f64 * 30.0 - feat[39] as f64 * 20.0,
+                Action::AssignWithoutShack { .. } => 0.5 - feat[38] as f64 * 30.0 - feat[39] as f64 * 20.0,
                 Action::DiscardCard { .. } => -feat[53] as f64 * 30.0,
             } + rng.next_f64() * 0.01;
             if s > best_score {
@@ -623,6 +625,19 @@ impl GenomeBot {
                                 })
                                 .unwrap();
                             sim.step(best_pick);
+                        }
+                        PendingDecision::ChooseHeistPick { victim, .. } => {
+                            let bank = sim.players[*victim].bank.clone();
+                            let value = |a: &Action| match a {
+                                Action::PickHeistCard { bank_idx } => {
+                                    sim.catalog[bank[*bank_idx as usize] as usize].bank_value
+                                }
+                                _ => 0,
+                            };
+                            let Some(pick) = sim.legal_actions().into_iter().max_by_key(value) else {
+                                break;
+                            };
+                            sim.step(pick);
                         }
                         PendingDecision::ChooseTaxKeep { victim, .. } => {
                             let l = sim.legal_actions();

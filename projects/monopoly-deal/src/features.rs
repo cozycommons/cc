@@ -23,7 +23,7 @@ pub fn encode_obs(state: &GameState, player: usize, out: &mut [f32; OBS_DIM]) {
     k += 1;
     out[k] = state.plays_left as f32 / 3.0;
     k += 1;
-    out[k] = state.flips_left as f32 / 4.0;
+    out[k] = state.flips_left.min(4) as f32 / 4.0;
     k += 1;
     out[k] = state.draw_pile.len() as f32 / 115.0;
     k += 1;
@@ -37,7 +37,7 @@ pub fn encode_obs(state: &GameState, player: usize, out: &mut [f32; OBS_DIM]) {
         PendingDecision::MainTurn => 0,
         PendingDecision::RespondJsn { .. } => 1,
         PendingDecision::PayDebt { .. } => 2,
-        PendingDecision::ChooseMarketCrashPick { .. } => 3,
+        PendingDecision::ChooseMarketCrashPick { .. } | PendingDecision::ChooseHeistPick { .. } => 3,
         PendingDecision::ChooseTaxKeep { .. } | PendingDecision::AssignTaxCard { .. } => 4,
         PendingDecision::ChooseRepossessionKeep { .. }
         | PendingDecision::AssignRepossessionCard { .. } => 5,
@@ -353,10 +353,10 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::PayBank { .. } => 27,
         Action::PayProp { .. } => 28,
         Action::PayBuilding { .. } => 29,
-        Action::PickMarketCrashProp { .. } => 30,
+        Action::PickMarketCrashProp { .. } | Action::PickHeistCard { .. } => 30,
         Action::KeepTaxBank { .. } => 31,
         Action::KeepRepossessionProp { .. } => 32,
-        Action::AssignToPlayer { .. } => 33,
+        Action::AssignToPlayer { .. } | Action::AssignWithoutShack { .. } => 33,
         Action::DiscardCard { .. } => 34,
     };
     out[kind_slot] = 1.0;
@@ -812,6 +812,13 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
                 }
             }
         }
+        Action::PickHeistCard { bank_idx } => {
+            if let PendingDecision::ChooseHeistPick { victim, .. } = state.decision {
+                let val = cat[state.players[victim].bank[bank_idx as usize] as usize].bank_value;
+                out[41] = val as f32 / 15.0;
+                out[42] = val as f32 / 15.0;
+            }
+        }
         Action::KeepTaxBank { bank_idx } => {
             let val = cat[ps.bank[bank_idx as usize] as usize].bank_value;
             out[42] = val as f32 / 15.0;
@@ -830,7 +837,7 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
             out[45] = 1.0 / color.set_size() as f32;
             out[58] = color.base_rent(color.set_size()) as f32 / 8.0;
         }
-        Action::AssignToPlayer { target } => {
+        Action::AssignToPlayer { target } | Action::AssignWithoutShack { target } => {
             fill_target(out, target as usize);
         }
         Action::DiscardCard { hand_idx } => {
