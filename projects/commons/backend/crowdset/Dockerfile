@@ -25,6 +25,8 @@ ENV VITE_API_URL=${VITE_API_URL} \
 RUN npm run build -- --base=/crowdset/ && node scripts/check-bundle-size.js
 
 FROM python:3.12-slim
+LABEL org.opencontainers.image.source="https://github.com/cozycommons/cc" \
+      org.opencontainers.image.title="Crowdset"
 COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 RUN node --version
 ENV PYTHONUNBUFFERED=1 \
