@@ -1,11 +1,11 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Check, ChevronDown, Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes, problem } from './fridgeContent.js';
-import { SECTIONS, peopleOf, rowState, shareRows } from './sharing.js';
-import { useGrants } from './useGrants.js';
+import { SECTIONS, peopleOf, rowState, shareRows, withChanges } from './sharing.js';
+import { useSaves } from './useSaves.js';
 
 const SEARCH_DELAY_MS = 250;
 const usernamePart = (typed) => {
@@ -37,7 +37,7 @@ function useMatches(typed) {
   return part ? { ...found, waiting: found.part !== part } : { people: [], failed: '', waiting: false, idle: true };
 }
 
-function ShareRow({ row, person, busy, onChange }) {
+function ShareRow({ row, person, onChange }) {
   const { state, ends } = rowState(row, person.grants);
   const titleId = useId();
   const details = [
@@ -60,7 +60,7 @@ function ShareRow({ row, person, busy, onChange }) {
       {row.ownCopy && state === 'off' ? <span className="fridge-share-row__fixed">Can’t be shared</span> : (
         <Switch
           checked={state === 'on'}
-          disabled={busy || (row.ownCopy && state !== 'on')}
+          disabled={row.ownCopy && state !== 'on'}
           aria-labelledby={titleId}
           onCheckedChange={(on) => onChange(on, on ? row.newest : row.all)}
         />
@@ -69,25 +69,53 @@ function ShareRow({ row, person, busy, onChange }) {
   );
 }
 
-function KidsStatus({ rows, person }) {
-  const missing = rows.filter((row) => rowState(row, person.grants).state !== 'on').map((row) => row.title);
+const listed = (titles) => (titles.length > 4 ? `${titles.slice(0, 3).join(', ')} and ${titles.length - 3} more` : titles.join(', '));
+
+function ShareGroup({ id, title, rows, person, onChange }) {
+  const [open, setOpen] = useState(false);
+  const titleId = useId();
+  const listId = useId();
+  const kids = id === 'kids';
+  const offered = rows.filter((row) => !row.ownCopy);
+  const states = offered.map((row) => rowState(row, person.grants).state);
+  const on = states.filter((state) => state === 'on').length;
+  const full = on === offered.length;
+  const notes = [...new Set(offered.map((row) => row.note).filter(Boolean))];
+  const flip = (next) => onChange(next, next
+    ? offered.flatMap((row) => row.newest).filter((library) => !person.grants.has(library))
+    : rows.flatMap((row) => row.all).filter((library) => person.grants.has(library)));
+
   return (
-    <>
-      <p className="fridge-share-kids" data-full={missing.length === 0 || undefined} role="status">
-        {missing.length === 0
-          ? <><Check size={16} aria-hidden="true" />{nameOf(person)} has full access to the kids arcade.</>
-          : `Still needed for full access: ${missing.join(', ')}.`}
-      </p>
-      <ul className="fridge-share-list">
-        <li className="fridge-share-row">
-          <div className="fridge-share-row__text">
-            <strong>Cozy Kids games</strong>
-            <span>Open to every signed-in account. Nothing to share.</span>
-          </div>
-          <span className="fridge-share-row__fixed">Always on</span>
-        </li>
-      </ul>
-    </>
+    <section aria-label={title} className="fridge-share-section">
+      <div className="fridge-share-row fridge-share-group">
+        <div className="fridge-share-row__text">
+          <h5 id={titleId}>{title}</h5>
+          {offered.length > 0 && <span>{listed(offered.map((row) => row.title))}</span>}
+          {kids && full && (
+            <span className="fridge-share-kids"><Check size={16} aria-hidden="true" />{nameOf(person)} has full access to the kids arcade.</span>
+          )}
+          {kids && !full && <span>Every other kids game is already on for everyone.</span>}
+          {!kids && offered.length > 1 && <span>{full ? 'All on' : `${on} of ${offered.length} on`}</span>}
+          {states.includes('some') && (
+            <span className="fridge-share-row__warn">{nameOf(person)} is missing the newest files. Turn this on to add them.</span>
+          )}
+          {notes.map((note) => <span key={note} className="fridge-share-row__warn">{note}</span>)}
+        </div>
+        {offered.length > 0
+          ? <Switch checked={full} aria-labelledby={titleId} onCheckedChange={flip} />
+          : <span className="fridge-share-row__fixed">{kids ? 'Always on' : 'Can’t be shared'}</span>}
+      </div>
+      {rows.length > 1 && (
+        <button type="button" className="fridge-share-more" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
+          {open ? 'Hide the list' : 'Pick one by one'} <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      )}
+      {open && (
+        <ul id={listId} className="fridge-share-list">
+          {rows.map((row) => <ShareRow key={row.id} row={row} person={person} onChange={onChange} />)}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -100,7 +128,7 @@ function searchHint({ idle, waiting, failed, people }) {
 }
 
 export default function FridgeSharing({ items }) {
-  const { grants, saving, load: loadGrants, change: changeGrants } = useGrants();
+  const [saved, setSaved] = useState(null);
   const [testAccounts, setTestAccounts] = useState([]);
   const [added, setAdded] = useState([]);
   const [picked, setPicked] = useState(null);
@@ -108,10 +136,12 @@ export default function FridgeSharing({ items }) {
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [touched, setTouched] = useState(false);
   const hintId = useId();
   const [attempt, setAttempt] = useState(0);
   const matches = useMatches(typed);
+  const [changes, save] = useSaves(setSaved, (err) => setError(`That did not save, so it was switched back. ${problem(err)}`));
+  const grants = useMemo(() => saved && withChanges(saved, changes), [saved, changes]);
 
   useEffect(() => {
     let gone = false;
@@ -122,36 +152,36 @@ export default function FridgeSharing({ items }) {
     ]).then(
       ([answer, testers]) => {
         if (!gone) {
-          loadGrants(answer.grants || []);
+          setSaved(answer.grants || []);
           setTestAccounts(Array.isArray(testers?.test_accounts) ? testers.test_accounts : []);
         }
       },
       (err) => { if (!gone) setError(problem(err)); },
     );
     return () => { gone = true; };
-  }, [attempt, loadGrants]);
+  }, [attempt]);
 
   const rows = useMemo(() => shareRows(items), [items]);
-  const testers = useMemo(() => new Map(testAccounts.map((entry) => [entry.user_id, entry])), [testAccounts]);
+  const testIds = useMemo(() => new Set(testAccounts.map((entry) => entry.user_id)), [testAccounts]);
   const people = useMemo(() => {
-    const listed = peopleOf(grants || []).map((entry) => ({ ...entry, isTestAccount: testers.has(entry.id) }));
+    const met = new Map([...testAccounts.map((entry) => [entry.user_id, { name: entry.label }]), ...added.map((entry) => [entry.id, entry])]);
+    const listed = peopleOf(grants || []).map((entry) => ({
+      ...entry, name: entry.name || met.get(entry.id)?.name || null, username: met.get(entry.id)?.username, isTestAccount: testIds.has(entry.id),
+    }));
     const known = new Set(listed.map(({ id }) => id));
-    const unlisted = testAccounts
+    const testers = testAccounts
       .filter((entry) => !known.has(entry.user_id))
       .map((entry) => ({ id: entry.user_id, name: entry.label, grants: new Map(), isTestAccount: true }));
-    for (const entry of unlisted) known.add(entry.id);
-    return [...listed, ...unlisted, ...added.filter(({ id }) => !known.has(id))]
+    for (const entry of testers) known.add(entry.id);
+    return [...listed, ...testers, ...added.filter(({ id }) => !known.has(id))]
       .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  }, [grants, testAccounts, testers, added]);
+  }, [grants, testAccounts, testIds, added]);
   const person = people.find(({ id }) => id === picked) || people[0] || null;
-  const opensEverything = Boolean(person && testers.get(person.id)?.opens_everything);
-  const offered = rows.filter((row) => !row.ownCopy && (person?.isTestAccount || !row.note));
-  const missing = person ? offered.filter((row) => rowState(row, person.grants).state !== 'on') : [];
+  const opensEverything = testAccounts.some((entry) => entry.user_id === person?.id && entry.opens_everything);
 
   const run = async (work, explain = problem) => {
     setBusy(true);
     setError('');
-    setNotice('');
     try {
       await work();
     } catch (err) {
@@ -161,17 +191,12 @@ export default function FridgeSharing({ items }) {
     }
   };
 
-  const change = async (shared, libraryIds, said) => {
+  const change = (on, libraries) => {
+    setError('');
+    setTouched(true);
     setAdded((list) => (list.some(({ id }) => id === person.id) ? list : [...list, { ...person, grants: new Map() }]));
     setPicked(person.id);
-    setError('');
-    setNotice('');
-    try {
-      await changeGrants(person, shared, libraryIds);
-      setNotice(said);
-    } catch (err) {
-      setError(problem(err));
-    }
+    save(person.id, libraries, on);
   };
 
   const choose = (entry) => {
@@ -180,7 +205,7 @@ export default function FridgeSharing({ items }) {
     setTyped('');
     setAdding(false);
     setError('');
-    setNotice('');
+    setTouched(false);
   };
 
   const add = (event) => {
@@ -200,12 +225,11 @@ export default function FridgeSharing({ items }) {
       : <p role="status" className="cc-account-muted">Loading who you share with…</p>;
   }
 
-  const usernames = new Map(added.filter((entry) => entry.username).map((entry) => [entry.id, entry.username]));
   const showForm = adding || people.length === 0;
   return (
     <div className="fridge-sharing">
       <h3>Sharing</h3>
-      <p className="cc-account-muted">Pick a person, then turn on what they can open. They can play and watch, but never change your files.</p>
+      <p className="cc-account-muted">Pick a person, then turn on what they can open. It saves by itself. They can never change your files.</p>
 
       <div className="fridge-share-people" role="group" aria-label="People">
         {people.map((entry) => (
@@ -215,7 +239,7 @@ export default function FridgeSharing({ items }) {
             className="fridge-chip"
             aria-pressed={entry.id === person?.id}
             disabled={busy}
-            onClick={() => { setPicked(entry.id); setNotice(''); setError(''); }}
+            onClick={() => { setPicked(entry.id); setTouched(false); setError(''); }}
           >
             {nameOf(entry)}{entry.isTestAccount ? ' (Test)' : ''}
           </button>
@@ -269,68 +293,35 @@ export default function FridgeSharing({ items }) {
       )}
 
       {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
-      <p role="status" className="fridge-share-notice">{saving ? 'Saving…' : notice}</p>
 
       {person && (
         <section aria-label={`What ${nameOf(person)} can open`}>
           <div className="fridge-share-person">
             <div>
               <h4>{nameOf(person)}</h4>
-              {person.name && usernames.get(person.id) && <span className="cc-account-muted">@{usernames.get(person.id)}</span>}
+              {person.name && person.username && <span className="cc-account-muted">@{person.username}</span>}
             </div>
-            <div className="fridge-share-person__actions">
-              {!opensEverything && missing.length > 1 && (
-                <button
-                  type="button"
-                  className="cc-button"
-                  disabled={busy}
-                  onClick={() => change(true, missing.flatMap((row) => row.newest), `${nameOf(person)} can open everything you can share today.`)}
-                >
-                  Turn on all
-                </button>
-              )}
-              {!opensEverything && person.grants.size > 0 && (
-                <button
-                  type="button"
-                  className="cc-button cc-button--ghost"
-                  disabled={busy}
-                  onClick={() => change(false, null, `${nameOf(person)} can no longer open any of your files.`)}
-                >
-                  Remove all
-                </button>
-              )}
-            </div>
+            {!opensEverything && person.grants.size > 0 && (
+              <button
+                type="button"
+                className="cc-button cc-button--ghost"
+                onClick={() => change(false, [...person.grants.keys()])}
+              >
+                Remove all
+              </button>
+            )}
           </div>
+          <p role="status" className="fridge-share-notice">{changes.length > 0 ? 'Saving…' : touched && !error ? 'Saved' : ''}</p>
           {opensEverything && (
-            <p className="fridge-share-kids" data-full>
+            <p className="fridge-share-all">
               <Check size={16} aria-hidden="true" />
-              <span>Can open everything in your Fridge, including files you add later. <Link to="/admin?section=testers">Change this in Test accounts</Link></span>
+              <span>Can open everything in your Fridge, including files you add later. To pick files one by one, <Link to="/admin?section=testers">turn that off in Test accounts</Link>.</span>
             </p>
           )}
           {!opensEverything && SECTIONS.map(([key, title]) => {
             const inSection = rows.filter((row) => row.section === key);
             if (inSection.length === 0 && key !== 'kids') return null;
-            return (
-              <section key={key} aria-label={title} className="fridge-share-section">
-                <h5>{title}</h5>
-                {key === 'kids' && <KidsStatus rows={inSection} person={person} />}
-                {inSection.length > 0 && (
-                  <ul className="fridge-share-list">
-                    {inSection.map((row) => (
-                      <ShareRow
-                        key={row.id}
-                        row={row}
-                        person={person}
-                        busy={busy}
-                        onChange={(on, ids) => change(on, ids, on
-                          ? `${nameOf(person)} can open ${row.title}.`
-                          : `${nameOf(person)} can no longer open ${row.title}.`)}
-                      />
-                    ))}
-                  </ul>
-                )}
-              </section>
-            );
+            return <ShareGroup key={`${person.id}/${key}`} id={key} title={title} rows={inSection} person={person} onChange={change} />;
           })}
         </section>
       )}

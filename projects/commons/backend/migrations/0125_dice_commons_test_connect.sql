@@ -15,12 +15,13 @@ CREATE TABLE public.commons_test_connects (
  name text NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 40),
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
- test_account_id uuid REFERENCES public.commons_test_accounts(id) ON DELETE CASCADE,
+ accounts text[] NOT NULL DEFAULT '{}' CHECK (cardinality(accounts) <= 4 AND array_position(accounts, NULL) IS NULL),
+ allowed_ids uuid[] CHECK (cardinality(allowed_ids) BETWEEN 1 AND 4 AND array_position(allowed_ids, NULL) IS NULL),
  answered_at timestamptz,
  claimed_at timestamptz,
  CHECK (expires_at > created_at),
- CHECK (claimed_at IS NULL OR test_account_id IS NOT NULL),
- CHECK (test_account_id IS NULL OR answered_at IS NOT NULL)
+ CHECK (claimed_at IS NULL OR allowed_ids IS NOT NULL),
+ CHECK (allowed_ids IS NULL OR answered_at IS NOT NULL)
 );
 CREATE INDEX commons_test_connects_expiry_idx ON public.commons_test_connects (expires_at);
 
@@ -28,7 +29,7 @@ ALTER TABLE public.commons_test_connects ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.commons_test_connects FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.commons_test_connects TO service_role;
 
-CREATE FUNCTION public.commons_start_test_connect(p_code text, p_secret_hash text, p_name text, p_seconds integer, p_cap integer)
+CREATE FUNCTION public.commons_start_test_connect(p_code text, p_secret_hash text, p_name text, p_accounts text[], p_seconds integer, p_cap integer)
  RETURNS boolean LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
 BEGIN
  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('commons_test_connects'));
@@ -36,16 +37,18 @@ BEGIN
  IF (SELECT count(*) FROM public.commons_test_connects WHERE answered_at IS NULL AND expires_at > now()) >= p_cap THEN
   RETURN false;
  END IF;
- INSERT INTO public.commons_test_connects (code, secret_hash, name, expires_at)
-  VALUES (p_code, p_secret_hash, p_name, now() + make_interval(secs => p_seconds));
+ INSERT INTO public.commons_test_connects (code, secret_hash, name, accounts, expires_at)
+  VALUES (p_code, p_secret_hash, p_name, p_accounts, now() + make_interval(secs => p_seconds));
  RETURN true;
 END $$;
 
-CREATE FUNCTION public.commons_claim_test_connect(p_secret_hash text, p_token_hash text, p_token_prefix text, p_cap integer)
+CREATE FUNCTION public.commons_claim_test_connect(p_secret_hash text, p_token_hashes text[], p_token_prefixes text[], p_cap integer)
  RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = '' AS $$
 DECLARE
  v_ask public.commons_test_connects%ROWTYPE;
  v_account public.commons_test_accounts%ROWTYPE;
+ v_id uuid;
+ v_labels text[] := '{}';
 BEGIN
  SELECT * INTO v_ask FROM public.commons_test_connects WHERE secret_hash = p_secret_hash FOR UPDATE;
  IF NOT FOUND OR v_ask.claimed_at IS NOT NULL OR v_ask.expires_at <= now() THEN
@@ -54,33 +57,38 @@ BEGIN
  IF v_ask.answered_at IS NULL THEN
   RETURN jsonb_build_object('status', 'waiting');
  END IF;
- IF v_ask.test_account_id IS NULL THEN
+ IF v_ask.allowed_ids IS NULL THEN
   RETURN jsonb_build_object('status', 'denied');
  END IF;
 
- SELECT * INTO v_account FROM public.commons_test_accounts WHERE id = v_ask.test_account_id FOR UPDATE;
- IF NOT FOUND OR v_account.revoked_at IS NOT NULL
-  OR public.commons_get_role(v_account.owner_user_id) IS DISTINCT FROM 'admin' THEN
-  RETURN jsonb_build_object('status', 'denied');
- END IF;
- IF (SELECT count(*) FROM public.commons_test_account_tokens
-  WHERE test_account_id = v_account.id AND revoked_at IS NULL) >= p_cap THEN
-  RETURN jsonb_build_object('status', 'full');
- END IF;
+ PERFORM FROM public.commons_test_accounts WHERE id = ANY(v_ask.allowed_ids) ORDER BY id FOR UPDATE;
+ FOREACH v_id IN ARRAY v_ask.allowed_ids LOOP
+  SELECT * INTO v_account FROM public.commons_test_accounts WHERE id = v_id;
+  IF NOT FOUND OR v_account.revoked_at IS NOT NULL
+   OR public.commons_get_role(v_account.owner_user_id) IS DISTINCT FROM 'admin' THEN
+   RETURN jsonb_build_object('status', 'denied');
+  END IF;
+  IF (SELECT count(*) FROM public.commons_test_account_tokens
+   WHERE test_account_id = v_id AND revoked_at IS NULL) >= p_cap THEN
+   RETURN jsonb_build_object('status', 'full', 'label', v_account.label);
+  END IF;
+  v_labels := v_labels || v_account.label;
+ END LOOP;
 
  INSERT INTO public.commons_test_account_tokens (test_account_id, owner_user_id, token_hash, token_prefix, name)
-  VALUES (v_account.id, v_account.owner_user_id, p_token_hash, p_token_prefix, v_ask.name);
+  SELECT a.id, a.owner_user_id, p_token_hashes[w.n], p_token_prefixes[w.n], v_ask.name
+  FROM unnest(v_ask.allowed_ids) WITH ORDINALITY AS w(id, n) JOIN public.commons_test_accounts a ON a.id = w.id;
  UPDATE public.commons_test_connects SET claimed_at = now() WHERE id = v_ask.id;
- RETURN jsonb_build_object('status', 'connected', 'label', v_account.label);
+ RETURN jsonb_build_object('status', 'connected', 'labels', to_jsonb(v_labels));
 END $$;
 
 REVOKE ALL ON FUNCTION
- public.commons_start_test_connect(text,text,text,integer,integer),
- public.commons_claim_test_connect(text,text,text,integer)
+ public.commons_start_test_connect(text,text,text,text[],integer,integer),
+ public.commons_claim_test_connect(text,text[],text[],integer)
  FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION
- public.commons_start_test_connect(text,text,text,integer,integer),
- public.commons_claim_test_connect(text,text,text,integer)
+ public.commons_start_test_connect(text,text,text,text[],integer,integer),
+ public.commons_claim_test_connect(text,text[],text[],integer)
  TO service_role;
 
 CREATE FUNCTION public.commons_test_connect_readiness()
@@ -115,8 +123,8 @@ BEGIN
   RAISE EXCEPTION 'Test connect table contract changed';
  END IF;
  FOREACH v_rpc IN ARRAY ARRAY[
-  'public.commons_start_test_connect(text,text,text,integer,integer)'::regprocedure,
-  'public.commons_claim_test_connect(text,text,text,integer)'::regprocedure,
+  'public.commons_start_test_connect(text,text,text,text[],integer,integer)'::regprocedure,
+  'public.commons_claim_test_connect(text,text[],text[],integer)'::regprocedure,
   'public.commons_test_connect_readiness()'::regprocedure
  ] LOOP
   IF has_function_privilege('anon', v_rpc, 'EXECUTE')

@@ -21,6 +21,7 @@ TESTER_EMAIL_DOMAIN = 'testers.cozycommons.invalid'
 SIGNIN_CODE_TTL_SECONDS = 300
 MAX_TEST_ACCOUNTS_PER_OWNER = 10
 MAX_COMPUTERS_PER_ACCOUNT = 20
+MAX_ACCOUNTS_PER_CONNECT = 4
 COMPUTER_NAME_MAX_LENGTH = 40
 DEFAULT_LABEL = 'Agent'
 CONNECT_TTL_SECONDS = 600
@@ -424,12 +425,15 @@ class TestAccountStore:
         if not revoked:
             raise TestAccountError(404, 'That computer is already disconnected.')
 
-    def start_connect(self, raw_name: str) -> dict[str, Any]:
+    def start_connect(self, raw_name: str, raw_accounts: list[str]) -> dict[str, Any]:
         name = normalize_label(raw_name, COMPUTER_NAME_MAX_LENGTH)
+        accounts = [normalize_label(label) for label in raw_accounts]
+        if len({label.casefold() for label in accounts}) < len(accounts):
+            raise TestAccountError(422, 'Give each test account a different name.')
         code = ''.join(secrets.choice(CONNECT_ALPHABET) for _ in range(8))
         secret = CONNECT_SECRET_PREFIX + secrets.token_urlsafe(32)
         started = self.client.rpc('commons_start_test_connect', {
-            'p_code': code, 'p_secret_hash': hash_secret(secret), 'p_name': name,
+            'p_code': code, 'p_secret_hash': hash_secret(secret), 'p_name': name, 'p_accounts': accounts,
             'p_seconds': CONNECT_TTL_SECONDS, 'p_cap': MAX_WAITING_CONNECTS,
         }).execute().data
         if started is not True:
@@ -437,44 +441,79 @@ class TestAccountStore:
         return {'code': f'{code[:4]}-{code[4:]}', 'secret': secret, 'name': name,
                 'expires_in_seconds': CONNECT_TTL_SECONDS, 'poll_seconds': CONNECT_POLL_SECONDS}
 
-    def claim_connect(self, raw_secret: str) -> dict[str, str]:
-        raw_key, key_hash, key_prefix = _new_agent_key()
+    def claim_connect(self, raw_secret: str) -> dict[str, Any]:
+        keys = [_new_agent_key() for _ in range(MAX_ACCOUNTS_PER_CONNECT)]
         answer = self.client.rpc('commons_claim_test_connect', {
-            'p_secret_hash': hash_secret(raw_secret), 'p_token_hash': key_hash, 'p_token_prefix': key_prefix,
-            'p_cap': MAX_COMPUTERS_PER_ACCOUNT,
+            'p_secret_hash': hash_secret(raw_secret), 'p_token_hashes': [key_hash for _, key_hash, _ in keys],
+            'p_token_prefixes': [prefix for _, _, prefix in keys], 'p_cap': MAX_COMPUTERS_PER_ACCOUNT,
         }).execute().data
-        if answer['status'] == 'connected':
-            return {**answer, 'agent_key': raw_key}
-        return answer
+        if answer['status'] != 'connected':
+            return answer
+        return {'status': 'connected', 'accounts': [
+            {'label': label, 'agent_key': raw_key} for label, (raw_key, _, _) in zip(answer['labels'], keys)]}
 
-    def waiting_connect(self, raw_code: str) -> dict[str, Any]:
+    def find_connect(self, owner_user_id: str, raw_code: str) -> dict[str, Any]:
+        """A request that still waits, or one this owner already allowed, with the labels in `allowed`."""
         code = normalize_connect_code(raw_code)
         rows = (
             self.client.table('commons_test_connects')
-            .select('id,code,name,created_at,expires_at')
+            .select('id,code,name,accounts,allowed_ids,answered_at,created_at,expires_at')
             .eq('code', code)
-            .is_('answered_at', 'null')
             .gt('expires_at', iso_utc(now_utc()))
             .limit(1)
             .execute()
             .data
         )
-        if not rows:
-            raise TestAccountError(404, 'This request has expired. Ask your agent for a new link.')
-        return rows[0]
+        if rows and not rows[0]['answered_at']:
+            return {**rows[0], 'allowed': None}
+        if rows and rows[0]['allowed_ids']:
+            mine = {row['id']: row['label'] for row in self._labels(owner_user_id)}
+            if all(account_id in mine for account_id in rows[0]['allowed_ids']):
+                return {**rows[0], 'allowed': [mine[account_id] for account_id in rows[0]['allowed_ids']]}
+        raise TestAccountError(404, 'This request has expired or was already answered. Ask your agent for a new link.')
 
-    def answer_connect(self, owner_user_id: str, raw_code: str, allow: bool, account_id: str | None) -> str | None:
-        ask = self.waiting_connect(raw_code)
-        account = None
-        if allow and account_id:
+    def _labels(self, owner_user_id: str) -> list[dict[str, str]]:
+        return (
+            self.client.table('commons_test_accounts')
+            .select('id,label')
+            .eq('owner_user_id', owner_user_id)
+            .is_('revoked_at', 'null')
+            .order('created_at', desc=True)
+            .execute()
+            .data
+            or []
+        )
+
+    def answer_connect(self, owner_user_id: str, raw_code: str, allow: bool, account_id: str | None) -> list[str]:
+        ask = self.find_connect(owner_user_id, raw_code)
+        if ask['allowed']:
+            if allow:
+                return ask['allowed']
+            raise TestAccountError(409, 'You already allowed this. Disconnect it in Test accounts.')
+        accounts, made = [], []
+        if allow and account_id and not ask['accounts']:
             account = self.get_owned_active(owner_user_id, account_id)
             if not account:
                 raise TestAccountError(404, 'Test account not found.')
+            accounts = [account]
         elif allow:
-            account = self.create_account(owner_user_id, DEFAULT_LABEL)
+            held = self._labels(owner_user_id)
+            by_name = {row['label'].casefold(): row for row in reversed(held)}
+            wanted = ask['accounts'] or [DEFAULT_LABEL]
+            over = len(held) + sum(name.casefold() not in by_name for name in wanted) - MAX_TEST_ACCOUNTS_PER_OWNER
+            if over > 0:
+                raise TestAccountError(409, (
+                    f'You can have {MAX_TEST_ACCOUNTS_PER_OWNER} test accounts. '
+                    f'Delete {over} in Test accounts, then open this link again.'))
+            for name in wanted:
+                account = by_name.get(name.casefold())
+                if not account:
+                    account = self.create_account(owner_user_id, name)
+                    made.append(account)
+                accounts.append(account)
         answered = (
             self.client.table('commons_test_connects')
-            .update({'answered_at': iso_utc(now_utc()), 'test_account_id': account['id'] if account else None})
+            .update({'answered_at': iso_utc(now_utc()), 'allowed_ids': [account['id'] for account in accounts] or None})
             .eq('id', ask['id'])
             .is_('answered_at', 'null')
             .gt('expires_at', iso_utc(now_utc()))
@@ -482,10 +521,10 @@ class TestAccountStore:
             .data
         )
         if not answered:
-            if account and not account_id:
+            for account in made:
                 self.delete_account(owner_user_id, account['id'])
             raise TestAccountError(409, 'This request was already answered. Ask your agent for a new link.')
-        return account['label'] if account else None
+        return [account['label'] for account in accounts]
 
     def issue_signin_code(
         self,

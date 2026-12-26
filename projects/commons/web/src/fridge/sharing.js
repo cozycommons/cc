@@ -74,6 +74,18 @@ export const SECTIONS = [
   ['apps', 'Apps'],
 ];
 
+// What the grants will be once the changes still on their way are saved.
+export function withChanges(grants, changes) {
+  const same = (grant, change) => grant.grantee_user_id === change.person && grant.library_id === change.library;
+  return [
+    ...grants.filter((grant) => !changes.some((change) => !change.on && same(grant, change))),
+    ...changes.filter((change) => change.on && !grants.some((grant) => same(grant, change))).map(({ person, library }) => ({
+      library_id: library, grantee_user_id: person, expires_at: null,
+      grantee_name: grants.find((grant) => grant.grantee_user_id === person)?.grantee_name,
+    })),
+  ];
+}
+
 export function peopleOf(grants) {
   const people = new Map();
   for (const grant of grants) {
