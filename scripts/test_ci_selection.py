@@ -4,10 +4,12 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 
 spec = importlib.util.spec_from_file_location("ci_selection", Path(__file__).with_name("ci-selection.py"))
@@ -697,6 +699,64 @@ class GateTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
                 self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
+
+
+class FrontendBuildParityTests(unittest.TestCase):
+    VARS = ("VITE_API_URL", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY")
+
+    @staticmethod
+    def _extract_vite_values(workflow_text):
+        found = {}
+        pattern = re.compile(
+            r"(?:--build-arg\s+|^\s+)(VITE_(?:API_URL|SUPABASE_URL|SUPABASE_ANON_KEY))(?:=|:\s*)(\S+)",
+            re.MULTILINE,
+        )
+        for name, raw_value in pattern.findall(workflow_text):
+            value = raw_value.rstrip("\\").strip("'\"")
+            found.setdefault(name, []).append(value)
+        return found
+
+    def test_ci_frontend_builds_use_production_shaped_synthetic_env_vars(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        publish_text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
+        ci_values = self._extract_vite_values(ci_text)
+        publish_values = self._extract_vite_values(publish_text)
+
+        for name in self.VARS:
+            self.assertEqual(len(publish_values.get(name, [])), 1, f"expected one {name} in publish-commons-images.yml")
+            self.assertGreaterEqual(len(ci_values.get(name, [])), 3, f"expected {name} in CI frontend and crowdset builds")
+            prod_value = publish_values[name][0]
+            for value in ci_values[name]:
+                with self.subTest(var=name, value=value):
+                    self.assertGreaterEqual(
+                        len(value),
+                        len(prod_value),
+                        f"{name} in ci.yml must be at least as long as production ({len(prod_value)} chars) so gzip budgets match",
+                    )
+                    self.assertNotEqual(value, prod_value, f"{name} in ci.yml must stay synthetic")
+                    if name.endswith("_URL"):
+                        parsed = urlparse(value)
+                        self.assertEqual(parsed.scheme, "https")
+                        self.assertTrue(
+                            parsed.hostname and parsed.hostname.endswith((".invalid", ".example")),
+                            f"{name} in ci.yml must use a synthetic .invalid/.example host, got {value!r}",
+                        )
+                    else:
+                        self.assertTrue(value.startswith("sb_publishable_"))
+                        suffix = value.removeprefix("sb_publishable_")
+                        self.assertTrue(
+                            any(c.islower() for c in suffix)
+                            and any(c.isupper() for c in suffix)
+                            and any(c.isdigit() for c in suffix),
+                            f"{name} in ci.yml must have high-entropy mixed characters to avoid gzip undercounting",
+                        )
+
+    def test_bundle_budget_error_prefix_matches_arcade_staging_patch(self):
+        bundle_script = (ROOT / "projects/commons/web/scripts/check-bundle-size.js").read_text()
+        staging_script = (ROOT / "scripts/arcade-staging/stack.py").read_text()
+        match = re.search(r'PRODUCTION_PAGE_BUDGET_FAILURE\s*=\s*"([^"]+)"', staging_script)
+        self.assertIsNotNone(match)
+        self.assertIn(match.group(1), bundle_script)
 
 
 if __name__ == "__main__":

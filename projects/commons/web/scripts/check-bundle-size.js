@@ -52,7 +52,10 @@ for (const file of initialFiles) {
 // +3 KiB covers the React 19.2.9 upgrade required by @json-render/react@0.23.2,
 // and +3 KiB covers the /fridge route shell and real high-entropy production env vars,
 // and +2 KiB covers /arcade/kids and shared Arcade cover chunk metadata under production env vars.
-if (totals.js > 198 * 1024 || totals.css > 25 * 1024) {
-  throw new Error(`Anonymous Fantasy gzip budget exceeded: ${JSON.stringify(totals)}`);
+const limits = { js: 198 * 1024, css: 25 * 1024 };
+if (totals.js > limits.js || totals.css > limits.css) {
+  throw new Error(`Anonymous Fantasy gzip budget exceeded: ${JSON.stringify(totals)} (limits: ${JSON.stringify(limits)})`);
 }
-console.log(`Anonymous Fantasy static closure passed: gzip-9 JS ${totals.js} bytes; CSS ${totals.css} bytes.`);
+console.log(
+  `Anonymous Fantasy static closure passed: gzip-9 JS ${totals.js}/${limits.js} bytes (${limits.js - totals.js} B headroom); CSS ${totals.css}/${limits.css} bytes (${limits.css - totals.css} B headroom).`,
+);
