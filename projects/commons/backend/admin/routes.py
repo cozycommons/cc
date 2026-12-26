@@ -164,8 +164,10 @@ def change_role(user_id: UUID, payload: RoleChange, request: Request, user=Depen
         'p_role': payload.role, 'p_expected_role': payload.expected_role,
     })
     if role == 'member' and payload.expected_role == 'admin':
-        from test_accounts.store import TestAccountStore
-        TestAccountStore(request.app.state.analytics_supabase).revoke_all_for_owner(str(user_id))
+        client = request.app.state.analytics_supabase
+        if callable(getattr(client, 'table', None)):
+            from test_accounts.store import TestAccountStore
+            TestAccountStore(client).revoke_all_for_owner(str(user_id))
     return {'user_id': str(user_id), 'role': role}
 
 

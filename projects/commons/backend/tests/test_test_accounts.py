@@ -187,6 +187,10 @@ class FakeDB:
                 if any(row['test_user_id'] == uid for row in self.tables['commons_test_accounts']):
                     return SimpleNamespace(data='member')
                 return SimpleNamespace(data=self.roles.get(uid, 'member'))
+            if name == 'commons_set_role':
+                uid = params['p_user_id']
+                self.roles[uid] = params['p_role']
+                return SimpleNamespace(data=params['p_role'])
             if name == 'commons_exchange_test_account_token':
                 tok_hash = params['p_token_hash']
                 for tok in self.tables['commons_test_account_tokens']:
@@ -524,6 +528,29 @@ def test_current_user_live_rejects_test_accounts_directly(monkeypatch):
     # DELETE /account/connections/{id} uses current_user_live.
     res = client.delete(f'/account/connections/{uuid4()}', headers=tester_headers)
     assert res.status_code == 403
+
+
+def test_admin_demotion_revokes_and_deletes_owners_test_accounts(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin_a = auth_for(ADMIN_A)
+    admin_b = auth_for(ADMIN_B)
+    created = client.post('/admin/test-accounts', headers=admin_b, json={'label': 'Demoted Bot'}).json()
+    test_uid = created['test_account']['test_user_id']
+    key = created['agent_key']
+
+    demote = client.put(
+        f'/admin/users/{ADMIN_B}/role',
+        headers=admin_a,
+        json={'role': 'member', 'expected_role': 'admin'},
+    )
+    assert demote.status_code == 200
+    assert test_uid in db.auth.admin.deleted
+    assert db.tables['commons_test_accounts'][0]['revoked_at'] is not None
+    assert client.post(
+        '/account/test-accounts/exchange',
+        headers={'Authorization': f'Bearer {key}'},
+        json={'target': 'sprout'},
+    ).status_code == 401
 
 
 def test_mint_supabase_session_verifies_user_id_and_never_leaks_tokens():
