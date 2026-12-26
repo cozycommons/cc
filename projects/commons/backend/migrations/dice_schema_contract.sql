@@ -456,3 +456,6 @@ SELECT public.commons_test_accounts_readiness();
 
 -- 0125: One-tap approval for an agent's computer, and test accounts that open everything their owner publishes.
 SELECT public.commons_test_connect_readiness();
+
+-- 0126: Agent traffic told apart from people in the analytics views.
+SELECT public.analytics_agents_readiness();
