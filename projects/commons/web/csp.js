@@ -56,7 +56,7 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
       .replace("frame-src " + generalFrames.join(' '), "frame-src " + arcadeFrames.join(' '))
       .replace("worker-src 'none'", "worker-src 'self'"),
     chefsCompat: `${common.replace("frame-ancestors 'none'", 'frame-ancestors https://chefs.cozycommons.dev')}; connect-src ${api}/chefs/cooks ${api}/chefs/cooks/ ${api}/account ${supabase}/auth/v1/`,
-    canvas: general.replace("frame-src " + frames.join(' '), "frame-src " + canvasFrames),
+    canvas: general.replace("frame-src " + generalFrames.join(' '), "frame-src " + canvasFrames),
     dice: general.replace("frame-ancestors 'none'", "frame-ancestors 'self'"),
     credentials,
     fridge: `${common.replace("frame-src 'none'", `frame-src ${fridgeContent}`)}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/library ${api}/fridge/library/ ${api}/fridge/grants ${api}/fridge/grants/ ${api}/fridge/cache ${api}/fridge/cache/ ${api}/fridge/metrics ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com ${fridgeContent}; media-src ${fridgeContent}`,

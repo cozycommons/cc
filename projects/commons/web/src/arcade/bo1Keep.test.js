@@ -233,6 +233,24 @@ describe('Black Ops files kept from the lobby', () => {
     expect(asked.length).toBeLessThan(10);
   });
 
+  it('lets go at once when the map changes during the last look', async () => {
+    const kept = browser();
+    server();
+    const store = await caches.open();
+    const { keys } = store;
+    let changed = null;
+    const told = [];
+    store.keys = async () => {
+      const names = await keys();
+      if (!changed && kept.size === partsFor(manifests(), 'mp', 'mp_nuked').length) changed = start({ ...want, map: 'mp_villa' }, (p) => told.push(p));
+      return names;
+    };
+    await start(want, () => {});
+    await vi.waitFor(() => expect(told.at(-1)).toBe(100));
+    start({ ...want, map: 'mp_none' }, () => {});
+    await changed;
+  });
+
   it('hands over to the next map in the same room', async () => {
     const kept = browser();
     server();

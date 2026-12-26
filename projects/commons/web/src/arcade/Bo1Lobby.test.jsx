@@ -1142,6 +1142,14 @@ describe('Black Ops files in a room', () => {
     expect(localStorage.getItem('cozy-bo1-early-files')).toBeNull();
   });
 
+  it('takes the number back from the room when the player stops', async () => {
+    signIn('u-guest');
+    const fetchMock = serve(roomFor(false, 45));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop getting maps ready' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: null }))).toBe(true), { timeout: 4000 });
+  });
+
   it('says so when this browser has no room for the map', async () => {
     signIn('u-guest');
     serve(roomFor(false, null));

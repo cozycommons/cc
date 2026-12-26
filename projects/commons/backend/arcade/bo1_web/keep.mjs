@@ -9,6 +9,7 @@ export const PLAYING_LOCK = 'cozy-bo1-playing';
 export const KEEPING_LOCK = 'cozy-bo1-keeping';
 
 const wait = (ms, signal) => new Promise((done) => {
+  if (signal.aborted) { done(); return; }
   const id = setTimeout(done, ms);
   signal.addEventListener('abort', () => { clearTimeout(id); done(); }, { once: true });
 });
@@ -61,7 +62,12 @@ export async function keepFiles({ token, mode, map }, signal, tell) {
   let names = await namesIn(store);
   const drop = partsToDrop(names, parts, manifests);
   if (drop.length) {
-    await whileNobodyPlays(async () => { for (const name of drop) await store.delete(name); });
+    await whileNobodyPlays(async () => {
+      for (const name of drop) {
+        signal.throwIfAborted();
+        await store.delete(name);
+      }
+    });
     names = await namesIn(store);
   }
   const have = new Set(names);

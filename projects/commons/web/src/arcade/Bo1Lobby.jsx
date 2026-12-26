@@ -493,7 +493,7 @@ export default function Bo1Lobby({
     mode: settings.mode,
     map: settings.map,
   });
-  useShareFiles({ request, room, userId: session?.user.id, percent: files.percent });
+  useShareFiles({ request, room, userId: session?.user.id, percent: wantsFiles ? files.percent : null });
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 

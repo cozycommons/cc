@@ -45,6 +45,10 @@ def request_origin(conn: HTTPConnection) -> str:
     return f"{'https' if secure else 'http'}://{conn.url.netloc}"
 
 
+def public_origin(conn: HTTPConnection) -> str:
+    return player_origin() or request_origin(conn)
+
+
 def frame_parents(conn: HTTPConnection) -> list[str]:
     """Commons pages allowed to embed the frame and exchange messages with it."""
     origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
