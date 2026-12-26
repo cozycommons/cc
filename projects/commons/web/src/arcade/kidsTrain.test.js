@@ -43,6 +43,29 @@ describe('pickTrain', () => {
     expect(favourites).toEqual(['g1', 'g5', 'g3', 'g4']);
   });
 
+  it('migrates four saved favourites down to three when Powder Sandbox moves to the lead car', () => {
+    const shown = [...cars(12), {key: 'element-sandbox'}];
+    const train = pickTrain(
+      shown,
+      {plays: {'element-sandbox': 10, g1: 9, g2: 8, g3: 7}, day: 1, favourites: ['element-sandbox', 'g1', 'g2', 'g3']},
+      1,
+    );
+    expect(train.cars.every(Boolean)).toBe(true);
+    expect(train.favourites).toEqual(['g3', 'g1', 'g2']);
+    expect(keys(train).slice(0, 4)).toEqual(['element-sandbox', 'g3', 'g1', 'g2']);
+  });
+
+  it('heals duplicate saved favourites without leaving empty seats', () => {
+    const train = pickTrain(
+      cars(12),
+      {plays: {g1: 9, g2: 8, g3: 7, g4: 6}, day: 1, favourites: ['g1', 'g1', 'g2', 'g3']},
+      1,
+    );
+    expect(train.cars.every(Boolean)).toBe(true);
+    expect(new Set(train.favourites).size).toBe(4);
+    expect(train.favourites).toEqual(['g1', 'g4', 'g2', 'g3']);
+  });
+
   it('changes the day at local midnight', () => {
     expect(today(new Date(2026, 11, 27, 0, 1)) - today(new Date(2026, 11, 26, 23, 59))).toBe(1);
   });
