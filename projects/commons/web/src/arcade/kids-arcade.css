@@ -138,7 +138,7 @@
   align-items: center;
   gap: 6px;
   height: 44px;
-  padding: 0 14px 0 46px;
+  padding: 0 14px 0 12px;
   border-radius: 999px;
   background: #FFFDF7;
   border: 2px solid #D8C7AC;
@@ -151,19 +151,7 @@
   cursor: pointer;
 }
 
-.kids-parent-hold .kids-hold-ring {
-  position: absolute;
-  left: 4px;
-  top: 4px;
-  width: 32px;
-  height: 32px;
-}
-
-.kids-parent-glyph {
-  position: absolute;
-  left: 12px;
-  color: #75685C;
-}
+.kids-parent-glyph { color: #75685C; }
 
 .kids-notice {
   position: relative;
@@ -225,10 +213,6 @@
   max-width: calc(100% - 28px);
 }
 
-/* Most games are ready before this shows. It never takes a tap from the game under it. */
-.kids-starting { padding: 8px 18px; pointer-events: none; animation: kids-late 1s step-end; }
-@keyframes kids-late { from { opacity: 0; } }
-
 .kids-exit-btn {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));
@@ -246,16 +230,68 @@
   cursor: pointer;
 }
 
-.kids-exit-btn .kids-hold-ring {
+.kids-exit-btn::before {
+  content: '';
   position: absolute;
   inset: 3px;
-  width: 44px;
-  height: 44px;
+  border: 2.5px solid #D8C7AC;
+  border-radius: 50%;
+  background: rgba(255, 253, 247, 0.92);
 }
 
-.kids-exit-glyph {
-  position: relative;
+.kids-exit-glyph { position: relative; }
+
+.kids-exit-btn,
+.kids-parent-hold {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
 }
+
+.kids-holding {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  color: #3B322B;
+  animation: kids-holding-in 0.12s ease-out;
+}
+
+.kids-holding-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  background: #FFFDF7;
+  box-shadow: 0 12px 34px rgb(0 0 0 / 0.3);
+}
+
+.kids-holding-dial > svg:first-child { position: absolute; inset: 0; transform: rotate(-90deg); }
+.kids-holding-dial circle { fill: none; stroke: #EADFCB; stroke-width: 11; }
+.kids-holding-dial .kids-holding-fill { stroke: #D4745E; stroke-linecap: round; stroke-dasharray: 1 2; stroke-dashoffset: 1; }
+.kids-holding.is-on .kids-holding-fill { animation: kids-holding-fill var(--hold-ms) linear forwards; }
+
+.kids-holding p {
+  margin: 0;
+  padding: 9px 20px;
+  border-radius: 999px;
+  background: #FFFDF7;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  font-size: 18px;
+  font-weight: 800;
+  font-family: ui-rounded, 'Nunito', system-ui, sans-serif;
+}
+
+@keyframes kids-holding-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes kids-holding-fill { to { stroke-dashoffset: 0; } }
 
 .kids-exit-tip {
   position: absolute;

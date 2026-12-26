@@ -469,6 +469,29 @@ describe('KidsArcade', () => {
     }
   });
 
+  it('fills a ring in the middle of the screen while a button is held, and says so when it was let go too soon', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const button = await screen.findByRole('button', {name: 'Hold for Parents'});
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(button);
+      const words = screen.getByText('Keep holding for Parents');
+      expect(button).not.toContainElement(words);
+      act(() => { vi.advanceTimersByTime(600); });
+      fireEvent.pointerUp(button);
+      expect(screen.getByText('Hold a bit longer for Parents')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1200); });
+      expect(screen.queryByText(/hold.* for Parents/i, {selector: 'p'})).toBeNull();
+      expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull();
+      fireEvent.pointerDown(button);
+      act(() => { vi.advanceTimersByTime(1300); });
+      expect(screen.getByRole('dialog', {name: 'Parent Corner'})).toBeInTheDocument();
+      expect(screen.queryByText('Keep holding for Parents')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens Parent Corner via keyboard hold, focuses Close, and dismisses on Escape with focus restored', async () => {
     let now = 0;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
