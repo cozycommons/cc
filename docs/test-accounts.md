@@ -43,7 +43,7 @@ python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
 
 ## What it can open
 
-**Everything in my Fridge** is on for new test accounts. It gives read-only access to
+**All my Fridge files** is on for new test accounts. It gives read-only access to
 all the owner's Fridge libraries, including ones published later. Turn it off to choose
 libraries one by one, there or in [Fridge Sharing](https://cozycommons.dev/fridge?view=sharing).
 While it is on, single libraries cannot be taken away, and both sharing pages say so.
