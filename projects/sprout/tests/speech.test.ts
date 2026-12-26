@@ -240,6 +240,14 @@ describe("speech broker", () => {
     expect(received).toEqual(frame);
   });
 
+  test("wakes the agent when a learner is about to speak", async () => {
+    const heard: unknown[] = [];
+    const socket = await connect(answer);
+    socket.addEventListener("message", (event) => heard.push(event.data));
+    expect(await online()).toBe(true);
+    await expect.poll(() => heard).toEqual(["wake"]);
+  });
+
   test("answers coach_offline with no agent, and when the agent leaves mid-turn", async () => {
     expect(await post(frameFor(crypto.randomUUID()))).toMatchObject({ status: 503, body: { detail: "coach_offline" } });
     await connect((socket) => socket.close(1001));
