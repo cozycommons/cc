@@ -1,3 +1,10 @@
+import { captureScene } from './rhinoCinema';
+import { giraffe, zooMaze } from './rhinoMaze';
+import { quests, village } from './rhinoStory';
+import { hazards, orchard } from './rhinoChallenge';
+import { gameSound } from './rhinoSound';
+import { createEffects } from './rhinoEffects';
+import { createChase } from './rhinoChase';
 import { nature } from './rhinoNature';
 import * as T from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
@@ -8,7 +15,7 @@ const stone = 0x897766;
 const coral = 0xe05944;
 const ice = 0x70ecff;
 
-export function startRhino(canvas, report) {
+export function startRhino(canvas, report, saved) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: !matchMedia('(pointer: coarse)').matches });
   renderer.setPixelRatio(min(1.5, window.devicePixelRatio));
   const scene = new T.Scene();
@@ -33,7 +40,7 @@ export function startRhino(canvas, report) {
       shapes.set(
         key,
         type === 'round'
-          ? new RoundedBoxGeometry(w, h, d, 1, 0.13)
+          ? new RoundedBoxGeometry(w, h, d, 1, w < 1 ? 0.022 : 0.13)
           : type === 'cone'
             ? new T.ConeGeometry(0.5, 1, 8)
             : type === 'ball'
@@ -52,7 +59,7 @@ export function startRhino(canvas, report) {
   const hero = new T.Group();
   scene.add(hero, world);
   const landscape = nature(scene, hero, sun, renderer);
-  let level = 1,
+  let level = saved?.level ?? 1,
     pads,
     walls,
     gate,
@@ -73,23 +80,149 @@ export function startRhino(canvas, report) {
   const keys = new Set();
   const stick = { x: 0, y: 0 };
   const pos = hero.position;
+  const chase = createChase(scene);
+  const sound = gameSound();
+  const disaster = hazards(scene);
+  let hunt,
+    journal = false;
+  function startHunt() {
+    disaster.reset();
+    blur();
+    chase.reset(pos);
+    hunt = orchard(world, landscape, shape, level);
+    pos.set(0, 0, 0);
+    grace = boost = jump = fuel = speedY = yaw = heading = 0;
+    pitch = 0.44;
+    intro = false;
+    hero.rotation.set(0, 0, 0);
+    wake.visible = false;
+    particles.length = 0;
+    previous = '';
+  }
+  function huntAction() {
+    if (hunt.phase === 'won') continueRun(1000);
+    else if (hunt.phase === 'lost') {
+      startHunt();
+      hunt.begin();
+    } else if (hunt.phase === 'ready') hunt.begin();
+  }
+  const friend = giraffe(hero, shape);
+  friend.visible = false;
+  let finale = null,
+    maze,
+    unlocked = saved?.unlocked ?? false;
+  function selectAnimal(asMagic, asGiraffe = false) {
+    magic = asMagic;
+    landscape.select(asMagic);
+    friend.visible = asGiraffe;
+    if (asGiraffe) landscape.hide();
+  }
+  function startMaze() {
+    blur();
+    level = 11;
+    bonus = false;
+    hero.rotation.set(0, 0, 0);
+    selectAnimal(false);
+    wake.visible = false;
+    landscape.overhead(true);
+    maze = zooMaze(world, shape, landscape, hero, sound, unlocked);
+    maze.resize(camera.aspect);
+    sound.music(true);
+    previous = '';
+  }
+  function ending(dt) {
+    if (finale.step(dt)) {
+      finale.dispose();
+      finale = null;
+      startMaze();
+    } else renderer.render(scene, camera);
+  }
+  function continueRun(points, finished = false) {
+    if (bonus) {
+      bonus = false;
+      score += points;
+      previous = '';
+      blur();
+      fuel = jump = boost = 0;
+      renderer.setAnimationLoop(render);
+      return;
+    }
+    if (!finished && hunt?.phase !== 'won' && maze?.phase !== 'exit') return;
+    bonus = false;
+    hunt = null;
+    score += points;
+    if (maze) {
+      maze = null;
+      sound.music(false);
+    }
+    if (level === 20) {
+      level = 1;
+      score = 0;
+      unlocked = false;
+    } else level++;
+    blur();
+    selectAnimal(false);
+    victory = 1.45;
+    previous = '';
+    gate.geometry.dispose();
+    gate.material.dispose();
+    build();
+    renderer.setAnimationLoop(render);
+  }
+  const drift = new T.Vector2();
+  let bonus = saved?.bonus ?? false,
+    score = saved?.score ?? 0,
+    footTime = 0,
+    fireTime = 0;
+  const pools = [];
+  const wake = new T.Group();
+  hero.add(wake);
+  const air = new T.MeshBasicMaterial({ color: 0xebffff, transparent: true, depthWrite: false });
+  for (const s of [-1, 1])
+    for (let j = 0; j < 5; j++) {
+      const h = 0.84 + j * 0.23;
+      const curve = new T.CatmullRomCurve3([
+        new T.Vector3(s * 0.08, h + 0.28, -2.79),
+        new T.Vector3(s * 0.52, h + 0.37, -1.78),
+        new T.Vector3(s * (0.81 + j * 0.076), h + 0.19, -0.6),
+        new T.Vector3(s * 1.28, h - 0.11, 0.56),
+        new T.Vector3(s * (1.24 + j * 0.13), h + 0.12, 1.75 + j * 0.28),
+      ]);
+      const tube = new T.TubeGeometry(curve, 30, 0.018 + j * 0.002, 4);
+      shapes.set('wind' + s + j, tube);
+      wake.add(new T.Mesh(tube, air));
+    }
+  let gust = 0;
+  const effects = createEffects(scene, landscape.mouth, landscape.tip);
+  let magic = false;
+  landscape.select(false);
+  let heading = 0,
+    respawn = 0;
   function reset() {
+    disaster.reset();
     const p = pads[checkpoint];
     pos.set(p.x, p.y, p.z + 1);
     speedY = grace = boost = fuel = jump = yaw = 0;
     pitch = 0.39;
+    chase.reset(pos);
+    drift.set(0, 0);
+    heading = 0;
     intro = checkpoint === 0;
     hero.rotation.y = 0;
     hero.rotation.x = 0;
   }
   function build() {
+    landscape.overhead(false);
     world.clear();
+    pools.length = 0;
+    const biome = (level - 1) % 3;
+    landscape.biome(biome);
     particles.length = 0;
     walls = [];
     checkpoint = 0;
     const side = level % 2 ? 1 : -1;
     const offset = min(4, level + 1);
-    pads = [
+    const route = [
       [0, 0, 0, 9, 11],
       [0, 0.45, -10, 7, 6],
       [offset, 1, -19, 8, 8],
@@ -97,27 +230,118 @@ export function startRhino(canvas, report) {
       [0, 1, -38, 8, 8],
       [-offset, 1.5, -48, 7, 7],
       [-offset, 2, -58, 9, 9],
-    ].map(([x, y, z, w, d], i) => {
+    ];
+    const extra = level === 1 ? 0 : min(12, (level - 1) * 3) + Math.max(0, level - 5);
+    for (let n = 0; n < extra; n++) {
+      const [x, y, z, , d] = route.at(-1);
+      const launch = n % 3 === 0;
+      const depth = launch ? 7 : 6;
+      const nextX = launch ? x : Math.max(-5, min(5, x + (n % 2 ? 3.2 : -3.8)));
+      route.push([
+        nextX,
+        launch ? y : y + (n % 2 ? 0.42 : -0.42),
+        z - d / 2 - depth / 2 - (launch ? 8.45 : 3.5),
+        launch ? 7 : 5.5,
+        depth,
+      ]);
+    }
+    pads = route.map(([x, y, z, w, d], i) => {
       x *= side;
       if (level > 1 && i === 1) x -= side * 1.25;
-      shape(world, 'round', stone, x, y - 1.52, z, w - 0.3, 2.7, d - 0.3);
-      shape(world, 'round', grass, x, y - 0.23, z, w, 0.46, d);
+      shape(world, 'round', [stone, 0xae5430, 0x66748b][biome], x, y - 1.52, z, w - 0.3, 2.7, d - 0.3);
+      shape(world, 'round', [grass, 0xe3a05f, 0xf8fdff][biome], x, y - 0.23, z, w, 0.46, d);
       shape(world, 'cone', 0x53483d, x, y - 4, z, w - 0.3, 3, d - 0.3).rotation.x = PI;
       for (const s of [-1, 1]) {
-        shape(world, 'box', 0xffefad, x + s * 0.28, y + 0.095, z - d / 2 + 1, 0.23, 0.05, 0.85).rotation.y =
-          s * 0.75;
+        shape(
+          world,
+          'box',
+          biome ? 0x234c72 : 0xffefad,
+          x + s * 0.28,
+          y + 0.095,
+          z - d / 2 + 1,
+          0.23,
+          0.05,
+          0.85,
+        ).rotation.y = s * 0.75;
         if (i % 2 === 0) {
           const tx = x + s * (w / 2 - 0.5);
-          landscape.tree(world, tx, y, z + 1);
+          if (biome === 1) {
+            for (let j = 0; j < 4; j++)
+              shape(
+                world,
+                'round',
+                j % 2 ? 0xa65536 : 0xbf6942,
+                tx,
+                y + 0.29 + j * 0.56,
+                z + 1,
+                1.2 - j * 0.15,
+                0.61,
+                1.24 - j * 0.19,
+              ).rotation.y = j * 0.14;
+          } else landscape.tree(world, tx, y, z + 1);
         }
       }
-      if (i === 3) {
+      if (biome === 0 && i === 3) {
+        if (!shapes.has('log')) shapes.set('log', new T.CylinderGeometry(0.37, 0.37, 6, 12));
+        for (let j = 0; j < 8; j++) {
+          const log = shape(
+            world,
+            'log',
+            j % 2 ? 0xaf7340 : 0x8d5532,
+            x - 2.63 + j * 0.75,
+            y - 0.28,
+            z,
+            1,
+            1,
+            1,
+          );
+          log.rotation.x = PI / 2;
+        }
+      }
+      if (biome === 1 && (i === 1 || i === 3 || i === 5)) {
+        const pool = new T.Group();
+        pool.position.set(x, y + 0.015, z);
+        world.add(pool);
+        pools.push(pool);
+        if (!shapes.has('sand')) shapes.set('sand', new T.CylinderGeometry(1, 1, 0.025, 36));
+        for (let j = 0; j < 8; j++) {
+          const r = 1.82 - j * 0.22;
+          shape(pool, 'sand', j % 2 ? 0xb5601f : 0x874621, j * 0.016, j * 0.007, 0, r, 1, r);
+        }
+      }
+      if (biome === 2 && i % 2 === 1) {
+        const patch = shape(world, 'round', 0x8cdafb, x, y - 0.079, z, w - 0.45, 0.185, d - 0.2);
+        patch.material = effects.ice;
+      }
+      const launch = i >= 6 && i % 3 === 0 && i < route.length - 1;
+      if (launch) {
+        for (const offset of [0, 0.44, 0.88]) {
+          shape(world, 'box', 0xffa619, x, y + 0.08, z - d / 2 + 0.25 + offset, w - 0.55, 0.08, 0.22);
+        }
+      }
+      if (i === 3 || launch) {
         shape(world, 'box', 0xfff3cc, x + 2.4, y + 1.45, z, 0.12, 2.9, 0.12);
         shape(world, 'box', 0xff4d35, x + 1.85, y + 2.53, z, 1, 0.67, 0.1);
       }
-      landscape.grass(world, x, y, z, w, d);
-      if (i === 2 || i === 4) {
-        const frozen = (i === 4) === (level % 2 === 1);
+      if (!biome && i !== 3) landscape.grass(world, x, y, z, w, d);
+      else
+        for (let j = 0; j < 16; j++) {
+          const tx = x + (j % 2 ? 1 : -1) * (w / 2 - 0.21 - ((j * 0.79) % 1.06));
+          shape(
+            world,
+            'ball',
+            biome === 1 ? 0xb9653a : 0xe6eeff,
+            tx,
+            y,
+            z + (((j * 0.37) % 1) - 0.5) * (d - 0.4),
+            0.31 + j * 0.018,
+            biome === 1 ? 0.24 : 0.38,
+            0.44,
+          );
+        }
+      if (i === 2 || i === 4 || i === 6) {
+        const arcane = i === 6;
+        const frozen = !arcane && (i === 4) === (level % 2 === 1);
         const blocks = [];
         for (let a = -4; a <= 4; a++)
           for (let b = 0; b < 4; b++) {
@@ -135,42 +359,111 @@ export function startRhino(canvas, report) {
               ),
             );
           }
-        walls.push({ i, blocks, frozen, x, z: z - 0.6 });
+        for (const block of blocks)
+          block.material = arcane ? effects.barrier : frozen ? effects.ice : effects.brick;
+        walls.push({ i, blocks, frozen, arcane, x, z: z - 0.6 });
       }
-      return { x, y, z, w, d };
+      return { x, y, z, w, d, launch };
     });
+    if (level <= 10) village(world, shape, level, -2.42, 0, -1.66);
     const end = pads.at(-1);
     gate = new T.Mesh(new T.TorusGeometry(1.95, 0.23, 8, 32), new T.MeshBasicMaterial({ color: 0xffdb45 }));
-    gate.position.set(end.x, end.y + 2, end.z);
+    gate.position.set(end.x, end.y + 2, end.z - 2.65);
     world.add(gate);
     reset();
   }
   build();
-  function burst(x, y, z, color, fire = false) {
-    const mesh = shape(world, 'ball', color, x, y, z, 0.44, 0.44, 0.44);
+  if (saved) {
+    checkpoint = saved.checkpoint;
+    selectAnimal(saved.magic, saved.giraffe);
+    pos.fromArray(saved.position);
+    ({ heading, yaw, pitch, speedY, intro } = saved);
+    hero.rotation.y = heading;
+    chase.reset(pos, saved.hp);
+    for (const wall of walls) {
+      if (saved.cleared.includes(wall.i)) {
+        world.remove(...wall.blocks);
+        wall.blocks = [];
+      }
+    }
+  }
+  if (saved?.hunt) startHunt();
+  if (saved?.maze) startMaze();
+  function burst(block, frozen) {
+    const mesh = shape(
+      world,
+      frozen ? 'cone' : 'box',
+      frozen ? ice : coral,
+      ...block.position.toArray(),
+      1,
+      1,
+      1,
+    );
+    mesh.material = block.material;
     const rand = () => Math.random() - 0.5;
-    const v = new T.Vector3(rand() * 9, Math.random() * 8, rand() * 9);
-    if (fire)
-      v.set(rand() * 3, rand() * 3 + 2.3, -17).applyAxisAngle(new T.Vector3(0, 1, 0), hero.rotation.y);
-    particles.push({ mesh, v, fire, life: fire ? 0.36 : 0.85 });
+    const v = new T.Vector3(rand() * 8, Math.random() * 6, -3 + rand() * 7);
+    particles.push({ mesh, v, life: 0.88 });
   }
   function action(code) {
+    if (bonus || journal || finale) return;
+    if (maze && code === 'KeyR') {
+      startMaze();
+      return;
+    }
+    if (maze && code !== 'KeyQ') return;
+    if (hunt && code === 'KeyR') {
+      startHunt();
+      hunt.begin();
+      return;
+    }
+    if (code === 'KeyQ') {
+      sound.play('magic');
+      selectAnimal(!magic && !friend.visible, magic && unlocked);
+      fuel = boost = 0;
+      return;
+    }
     if (intro) {
       intro = false;
-      hero.rotation.y = 0;
+      heading = yaw;
     }
     if (code === 'Space') jump = 0.16;
-    if (code === 'ShiftLeft' && boost <= 0) boost = 0.215;
-    if (code === 'KeyF') fuel = 0.52;
+    if (code === 'ShiftLeft' && boost <= 0) {
+      boost = 0.215;
+      sound.play('charge');
+    }
+    if (code === 'KeyF' && !friend.visible) fuel = 0.52;
     if (code === 'KeyR') reset();
   }
+  function toggleJournal() {
+    if (bonus || hunt || maze || level > 10) return;
+    journal = !journal;
+    blur();
+    report((prev) => ({ ...prev, journal }));
+  }
   function down(e) {
+    if (finale) return;
+    if (maze?.phase === 'caught' && (e.code === 'Enter' || e.code === 'Space')) {
+      e.preventDefault();
+      startMaze();
+      return;
+    }
+    if (e.code === 'KeyH' && !e.repeat) toggleJournal();
+    if (journal) return;
+    if (bonus) return;
+    if (hunt && hunt.phase !== 'running') {
+      if (!e.repeat && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        huntAction();
+      }
+      return;
+    }
     if (
       ![
         'Space',
         'ShiftLeft',
         'KeyF',
         'KeyR',
+        'KeyQ',
         'KeyW',
         'KeyA',
         'KeyS',
@@ -197,53 +490,123 @@ export function startRhino(canvas, report) {
   window.addEventListener('blur', blur);
   const held = (a, b) => Number(keys.has(a) || keys.has(b));
   function step(dt) {
+    if (bonus || journal || finale) return;
     time += dt;
     let x = stick.x + held('KeyD', 'ArrowRight') - held('KeyA', 'ArrowLeft');
     let z = stick.y + held('KeyS', 'ArrowDown') - held('KeyW', 'ArrowUp');
+    if (maze) {
+      maze.step(dt, x, z, time);
+      unlocked = maze.found;
+      if (maze.phase === 'exit') {
+        continueRun(0);
+        return;
+      }
+      const token = [maze.phase, magic, friend.visible].join();
+      if (previous !== token) {
+        previous = token;
+        report({ maze: maze.phase, magic, giraffe: friend.visible, unlocked, level });
+      }
+      landscape.animate(time, !!(x || z), false, false, false, dt, 0, 0, false);
+      return;
+    }
     const mag = Math.hypot(x, z);
     const walking = mag > 0.1;
     if (walking) intro = false;
     if (intro) hero.rotation.y = -2.38;
-    if (walking && boost <= 0) hero.rotation.y = yaw + Math.atan2(-x, -z);
-    const angle = hero.rotation.y;
-    const speed = boost > 0 ? 16 : walking ? 8 * min(1, mag) : 0;
+    if (walking && boost <= 0) heading = yaw + Math.atan2(-x, -z);
+    const turn = heading - hero.rotation.y;
+    if (!intro) hero.rotation.y += Math.atan2(sin(turn), cos(turn)) * (1 - Math.exp(-16 * dt));
+    const angle = heading;
+    for (const pool of pools) pool.rotation.y = time * 1.9;
+    if (hunt) {
+      if (hunt.phase === 'running') {
+        const pace = boost > 0 ? 15 : walking ? 8 * min(1, mag) : 0;
+        pos.x -= sin(angle) * pace * dt;
+        pos.z -= cos(angle) * pace * dt;
+        if (jump > 0 && pos.y === 0) {
+          speedY = 11;
+          sound.play('jump');
+          jump = 0;
+        }
+        speedY -= 25 * dt;
+        pos.y = max(0, pos.y + speedY * dt);
+        if (!pos.y) speedY = 0;
+        if (walking && time > footTime) {
+          footTime = time + 0.26;
+          sound.play('step');
+        }
+      }
+      const stats = hunt.step(dt, pos, yaw, time, sound);
+      const msg = JSON.stringify(stats);
+      if (msg !== previous) {
+        previous = msg;
+        report({ hunt: stats, level, magic, score, giraffe: friend.visible, unlocked });
+      }
+      landscape.animate(time, walking, pos.y > 0, boost > 0, false, dt, 8, angle, false);
+      effects.animate(dt, time, false, canvas.height, hero.rotation.y, magic);
+      boost -= dt;
+      jump -= dt;
+      return;
+    }
+    const launchPad = pads.find((p) => p.launch && Math.abs(pos.z - p.z) < p.d / 2 + 0.35);
+    const sand = grace > 0 && jump <= 0 && pools.some((pool) => pool.position.distanceTo(pos) < 1.82);
+    const slick =
+      level % 3 === 0 && grace > 0 && pads.some((p, i) => i % 2 === 1 && Math.abs(p.z - pos.z) < p.d / 2);
+    const speed =
+      (sand ? 0.34 : 1) * (boost > 0 ? 16 : walking ? 8 * min(1, mag) : 0) * (chase.slowed ? 0.57 : 1);
     if (jump > 0 && grace > 0) {
-      speedY = 11;
+      sound.play('jump');
+      speedY = launchPad && boost > 0 ? 12.8 : 11;
       grace = jump = 0;
     }
     const before = pos.clone();
-    pos.x -= sin(angle) * speed * dt;
-    pos.z -= cos(angle) * speed * dt;
+    const traction = slick && boost <= 0 ? 1 - Math.exp(-dt * 6) : 1;
+    drift.x += (-sin(angle) * speed - drift.x) * traction;
+    drift.y += (-cos(angle) * speed - drift.y) * traction;
+    pos.x += drift.x * dt;
+    pos.z += drift.y * dt;
+    if (walking && grace > 0 && time > footTime) {
+      footTime = time + 0.24;
+      sound.play('step');
+    }
+    gust = boost > 0 ? 1 : max(0, gust - dt * 4);
+    wake.visible = gust > 0;
+    air.opacity = gust * 0.86;
+    wake.children.forEach((m, i) => {
+      m.rotation.z = 0.078 * sin(time * 26 + i);
+      m.position.z = 0.21 * sin(i + time * 30);
+    });
     speedY -= 25 * dt;
     pos.y += speedY * dt;
-    if (keys.has('KeyF')) fuel = 0.45;
-    if (fuel > 0) {
-      for (let j = 0; j < 2; j++)
-        burst(
-          pos.x - 2 * sin(angle),
-          pos.y + 0.97,
-          pos.z - 2 * cos(angle),
-          Math.random() > 0.5 ? 0xff5219 : 0xffd32f,
-          true,
-        );
+    if (!friend.visible && keys.has('KeyF')) fuel = 0.45;
+    if (fuel > 0 && time >= fireTime) {
+      fireTime = time + 0.34;
+      sound.play(magic ? 'magic' : 'fire');
     }
     for (const wall of walls) {
       if (!wall.blocks.length) continue;
       const gap = pos.z - wall.z;
       const hit = Math.abs(gap) < 1.6 && Math.abs(pos.x - wall.x) < 4.5;
-      const melt =
+      const rangedHit =
         fuel > 0 &&
         gap > 0 &&
         gap < 7 &&
         cos(angle) > 0.35 &&
         Math.abs(pos.x - gap * Math.tan(angle) - wall.x) < 4.4;
-      if (wall.frozen ? melt : hit && boost > 0 && cos(angle) > 0.35) {
+      if (
+        wall.arcane
+          ? magic && rangedHit
+          : wall.frozen
+            ? !magic && rangedHit
+            : !magic && !friend.visible && hit && boost > 0 && cos(angle) > 0.35
+      ) {
+        sound.play(wall.arcane ? 'magic' : wall.frozen ? 'ice' : 'break');
         for (const block of wall.blocks) {
-          burst(...block.position.toArray(), wall.frozen ? ice : coral);
+          burst(block, wall.frozen);
           world.remove(block);
         }
         wall.blocks = [];
-      } else if (hit && before.z >= wall.z) pos.z = wall.z + 1.6;
+      } else if (gap < 1.6 && before.z >= wall.z) pos.z = wall.z + 1.6;
     }
 
     for (const [i, p] of pads.entries()) {
@@ -252,20 +615,49 @@ export function startRhino(canvas, report) {
         pos.y = p.y;
         speedY = 0;
         grace = 0.11;
-        if (i === 3 && !checkpoint) {
-          checkpoint = 3;
+        if ((i === 3 || p.launch) && checkpoint < i) {
+          checkpoint = i;
           victory = 1.3;
         }
       }
     }
-    if (pos.y < -6) reset();
-    landscape.animate(time, walking || boost > 0, speedY !== 0, boost > 0, fuel > 0);
+    const previousHp = chase.hp;
+    const weather = disaster.step(dt, pos, level, walking || boost > 0, sound);
+    if (!disaster.active) chase.step(dt, pos, pads, level, walking || boost > 0);
+    if (chase.consumeHit()) {
+      bonus = true;
+      blur();
+      sound.play('catch');
+      report({ bonus, level, score });
+      return;
+    }
+    if (chase.hp < previousHp) sound.play('catch');
+    respawn -= dt;
+    if (pos.y < -6 || !chase.hp || weather === 'Swept back to checkpoint') {
+      reset();
+      respawn = 1.4;
+    }
+    landscape.animate(
+      time,
+      walking || boost > 0,
+      speedY !== 0,
+      boost > 0,
+      fuel > 0,
+      dt,
+      speed,
+      angle,
+      chase.tickled,
+    );
+    hero.rotation.z = chase.tickled ? 0.067 * sin(time * 35) : 0;
+    effects.animate(dt, time, fuel > 0, canvas.height, hero.rotation.y, magic);
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.life -= dt;
       p.mesh.position.addScaledVector(p.v, dt);
-      if (!p.fire) p.v.y -= 20 * dt;
-      p.mesh.scale.setScalar(p.fire ? min(0.85, p.life * 4) : p.life * 0.8);
+      p.v.y -= 20 * dt;
+      p.mesh.rotation.x += p.v.x * dt;
+      p.mesh.rotation.z += dt * 6;
+      p.mesh.scale.set(p.life * 0.67, p.life * 0.45, p.life * 0.28);
       if (p.life <= 0) {
         world.remove(p.mesh);
         particles.splice(i, 1);
@@ -274,14 +666,28 @@ export function startRhino(canvas, report) {
     if (
       pos.z <= gate.position.z + 0.45 &&
       Math.abs(pos.x - gate.position.x) < 2.1 &&
-      pos.y >= 2 &&
+      pos.y >= pads.at(-1).y - 0.01 &&
       walls.every((w) => !w.blocks.length)
     ) {
-      level++;
-      victory = 2;
-      gate.geometry.dispose();
-      gate.material.dispose();
-      build();
+      if (level === 10) {
+        blur();
+        hero.rotation.set(0, 0, 0);
+        wake.visible = friend.visible = false;
+        disaster.reset();
+        chase.reset(pos);
+        effects.animate(1, time, false, canvas.height, 0, false);
+        landscape.together();
+        finale = captureScene({ world, shape, landscape, sound, report, hero, camera });
+        return;
+      }
+      if (level % 3 === 0 && level !== 12) {
+        startHunt();
+        sound.play('finish');
+        return;
+      }
+      sound.play('finish');
+      continueRun(0, true);
+      return;
     }
     boost -= dt;
     grace -= dt;
@@ -289,27 +695,86 @@ export function startRhino(canvas, report) {
     fuel -= dt;
     victory -= dt;
     const next = walls.find((w) => w.blocks.length);
-    const hint =
+    const goal =
       victory > 0
         ? checkpoint
           ? 'Checkpoint reached!'
-          : 'Level cleared!'
+          : level === 12
+            ? 'Free of the zoo!'
+            : ['Meadow logs', 'Desert quicksand', 'Alpine ice'][(level - 1) % 3]
         : !next
           ? 'Reach the gold ring'
           : pos.z - next.z > 12
             ? 'Jump across the islands'
-            : next.frozen
-              ? 'Breathe fire to melt the ice'
-              : 'Charge through the bricks';
-    const msg = [level, hint, checkpoint, walls.filter((w) => !w.blocks.length).length].join();
+            : next.arcane
+              ? magic
+                ? 'Cast a spell on the violet wall'
+                : 'Switch to Unicorn for the violet wall'
+              : next.frozen
+                ? magic || friend.visible
+                  ? 'Switch to Rhino and breathe fire'
+                  : 'Breathe fire to melt the ice'
+                : magic || friend.visible
+                  ? 'Switch to Rhino for the bricks'
+                  : 'Charge through the bricks';
+    const hint =
+      respawn > 0
+        ? 'Back in action!'
+        : weather ||
+          chase.message ||
+          (launchPad && !walls.some((w) => w.blocks.length)
+            ? 'Dash + jump at the gold stripes'
+            : sand
+              ? 'Quicksand! Jump to escape'
+              : slick
+                ? 'Slippery ice! Brake early'
+                : goal);
+    const quest = quests[level - 1];
+    const complete = quest && !walls[quest.wall].blocks.length;
+    const story = complete ? quest.clue : quest?.task;
+    const msg = [
+      friend.visible,
+      bonus,
+      complete,
+      level,
+      magic,
+      hint,
+      chase.hp,
+      checkpoint,
+      walls.filter((w) => !w.blocks.length).length,
+    ].join();
     if (previous !== msg) {
       previous = msg;
-      report({ level, hint, checkpoint, broken: walls.filter((w) => !w.blocks.length).length });
+      report({
+        giraffe: friend.visible,
+        unlocked,
+        story,
+        complete,
+        bonus,
+        score,
+        level,
+        magic,
+        hp: chase.hp,
+        hint,
+        checkpoint,
+        broken: walls.filter((w) => !w.blocks.length).length,
+      });
     }
   }
   let samples = 0,
     elapsed = 0;
   function render(ms) {
+    if (finale) {
+      ending(min(0.12, (ms - last) / 1000));
+      last = ms;
+      return;
+    }
+    if (bonus) {
+      last = ms;
+      report({ bonus, score, level });
+      renderer.setAnimationLoop(null);
+      return;
+    }
     if (last && samples < 45) {
       elapsed += ms - last;
       if (++samples === 45 && elapsed > 1500) renderer.setPixelRatio(min(0.85, renderer.getPixelRatio()));
@@ -321,7 +786,11 @@ export function startRhino(canvas, report) {
       step(dt);
       delta -= dt;
     }
-    const radius = camera.aspect < 0.8 ? 9 : 7;
+    if (maze) {
+      renderer.render(scene, maze.camera);
+      return;
+    }
+    const radius = (camera.aspect < 0.8 ? 9 : 7) + (friend.visible ? 1.6 : 0);
     camera.position.set(
       pos.x + sin(yaw) * radius * cos(pitch),
       pos.y + 1.1 + radius * sin(pitch),
@@ -333,11 +802,37 @@ export function startRhino(canvas, report) {
   const observer = new ResizeObserver(() => {
     camera.aspect = canvas.clientWidth / canvas.clientHeight;
     camera.updateProjectionMatrix();
+    maze?.resize(camera.aspect);
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   });
   observer.observe(canvas);
   renderer.setAnimationLoop(render);
   return {
+    snapshot() {
+      return {
+        maze: !!maze,
+        unlocked,
+        giraffe: friend.visible,
+        hunt: !!hunt,
+        bonus,
+        score,
+        level,
+        checkpoint,
+        magic,
+        position: pos.toArray(),
+        heading,
+        yaw,
+        pitch,
+        speedY,
+        intro,
+        hp: chase.hp,
+        cleared: walls.filter((w) => !w.blocks.length).map((w) => w.i),
+      };
+    },
+    toggleJournal,
+    continueRun,
+    huntAction,
+    sound,
     action,
     stick,
     look(dx, dy) {
@@ -345,6 +840,7 @@ export function startRhino(canvas, report) {
       pitch = min(1, max(0.1, pitch + dy * 0.005));
     },
     dispose() {
+      finale?.dispose();
       observer.disconnect();
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
@@ -353,6 +849,11 @@ export function startRhino(canvas, report) {
       gate.geometry.dispose();
       gate.material.dispose();
       for (const resource of [...shapes.values(), ...paints.values()]) resource.dispose();
+      disaster.dispose();
+      air.dispose();
+      sound.dispose();
+      effects.dispose();
+      chase.dispose();
       landscape.dispose();
       renderer.dispose();
     },

@@ -1,20 +1,76 @@
+import { quests } from './rhinoStory';
+import RidgeRhythm from './RidgeRhythm';
+import { takeSnapshot, watchPreview } from './rhinoPreview';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Flame, ChevronsUp, Zap, RotateCcw } from 'lucide-react';
+import {
+  Volume2,
+  VolumeX,
+  ArrowLeft,
+  Sparkles,
+  Repeat2,
+  Flame,
+  ChevronsUp,
+  Zap,
+  RotateCcw,
+} from 'lucide-react';
 import { registerPageAgent } from '@/components/ui/agent';
 import { ArcadeAccount } from './ArcadeSignIn';
 import { startRhino } from './rhino';
 import './rhino.css';
 
+// Vite replaces the module, but Three owns a long-lived animation loop outside React.
+let startScene = startRhino;
+const previews = new Set();
+if (import.meta.hot) {
+  import.meta.hot.accept('./rhino.js', (next) => {
+    if (!next) return;
+    startScene = next.startRhino;
+    for (const restart of previews) restart();
+  });
+}
+
 export default function CousinGame() {
   const canvas = useRef(null);
   const game = useRef(null);
+  const resume = useRef(null);
   const drag = useRef(null);
+  const [muted, setMuted] = useState(false);
+  const muteRef = useRef(false);
   const [hud, setHud] = useState({ level: 1, broken: 0 });
   useEffect(() => registerPageAgent(), []);
   useEffect(() => {
-    game.current = startRhino(canvas.current, setHud);
-    return () => game.current.dispose();
+    let stop;
+    function restart() {
+      stop?.();
+      const saved = import.meta.hot ? (game.current?.snapshot?.() ?? resume.current ?? takeSnapshot()) : null;
+      game.current?.dispose();
+      game.current = startScene(canvas.current, setHud, saved);
+      game.current.sound.mute(muteRef.current);
+      if (import.meta.hot) stop = watchPreview(game);
+    }
+    restart();
+    if (import.meta.hot) previews.add(restart);
+    return () => {
+      stop?.();
+      previews.delete(restart);
+      if (import.meta.hot) resume.current = game.current.snapshot();
+      game.current.dispose();
+      game.current = null;
+    };
+  }, []);
+  function toggleSound() {
+    muteRef.current = !muteRef.current;
+    game.current.sound.mute(muteRef.current);
+    setMuted(muteRef.current);
+    if (!muteRef.current) game.current.sound.play('tap');
+  }
+  useEffect(() => {
+    function key(e) {
+      if (e.code === 'KeyM' && !e.repeat && !e.metaKey && !e.ctrlKey) toggleSound();
+    }
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
   }, []);
   function steer(e) {
     const el = e.currentTarget;
@@ -31,7 +87,7 @@ export default function CousinGame() {
     <main className="rhino">
       <canvas
         ref={canvas}
-        aria-label="Rhino parkour course"
+        aria-label="Rhino and unicorn parkour course"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           drag.current = [e.clientX, e.clientY];
@@ -43,54 +99,167 @@ export default function CousinGame() {
         }}
         onLostPointerCapture={() => (drag.current = null)}
       />
-      <header>
-        <Link to="/arcade">
-          <ArrowLeft size={18} /> Rhino Rush
-        </Link>
-        <ArcadeAccount />
-      </header>
-      <section aria-live="polite">
-        <b>
-          Level {hud.level}　{hud.broken}/2 walls
-        </b>
-        <div>{hud.hint}</div>
-      </section>
       <button
-        className="rhino-stick"
-        aria-label="Move"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          steer(e);
-        }}
-        onPointerMove={steer}
-        onLostPointerCapture={(e) => {
-          game.current.stick.x = game.current.stick.y = 0;
-          e.currentTarget.firstChild.style.transform = '';
-        }}
+        className="sound-control"
+        aria-label={muted ? 'Enable sound (M)' : 'Mute sound (M)'}
+        onClick={toggleSound}
       >
-        <span />
+        {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
       </button>
-      <aside>WASD to move　Drag to look</aside>
-      <footer>
-        {[
-          ['KeyR', 'Reset', 'R', RotateCcw],
-          ['KeyF', 'Fire', 'F', Flame],
-          ['ShiftLeft', 'Charge', 'Shift', Zap],
-          ['Space', 'Jump', 'Space', ChevronsUp],
-        ].map(([code, label, key, Icon]) => (
+      {hud.ending ? (
+        <div className="lantern-end">
+          <strong>{hud.speaker}</strong>
+          <p>{hud.line}</p>
+        </div>
+      ) : hud.bonus ? (
+        <RidgeRhythm
+          level={hud.level}
+          score={hud.score}
+          muted={muted}
+          sound={game.current.sound.play}
+          onContinue={(points) => game.current.continueRun(points)}
+        />
+      ) : (
+        <>
+          <header>
+            <Link to="/arcade">
+              <ArrowLeft size={18} /> Rhino Rush
+            </Link>
+            <ArcadeAccount />
+          </header>
+          {!hud.hunt && hud.story && (
+            <button className="quest-note" onClick={() => game.current.toggleJournal()}>
+              <b>
+                {hud.complete ? '✓ ' : ''}
+                {quests[hud.level - 1]?.name ?? 'Home'} <kbd>H</kbd>
+              </b>{' '}
+              {hud.story}
+            </button>
+          )}
+          {hud.journal && (
+            <div className="ridge-rhythm journal">
+              <h2>The Lantern Trail</h2>
+              <p>
+                Bram the rhino followed a flood downstream to rescue a calf. When the water fell, his trail
+                had vanished.
+              </p>
+              <p>
+                Lyra the unicorn chased a falling star over Snow Pass. A storm buried her hoofprints. Now the
+                two friends are looking for their orchard village.
+              </p>
+              <p>{hud.story}</p>
+              <button onClick={() => game.current.toggleJournal()}>Return to trail (H)</button>
+            </div>
+          )}
+          {hud.maze ? (
+            <section className="hunt">
+              <b>Chapter Two　Escape the Zoo</b>
+              <div>
+                {hud.maze === 'caught'
+                  ? 'Caught by the keepers!'
+                  : hud.maze === 'friend'
+                    ? 'Meet Kito! Giraffe unlocked.'
+                    : hud.unlocked
+                      ? 'Reach the green exit'
+                      : 'Find Kito and dodge the keepers'}
+              </div>
+              {hud.maze === 'caught' && (
+                <button onClick={() => game.current.action('KeyR')}>Retry (Enter)</button>
+              )}
+            </section>
+          ) : hud.hunt ? (
+            <section className="hunt">
+              <b>
+                Apple hunt　{hud.hunt.count}/{hud.hunt.required}　{hud.hunt.seconds}s
+              </b>
+              {hud.hunt.phase === 'running' ? (
+                <span style={{ fontSize: 26, transform: 'rotate(' + hud.hunt.bearing + 'rad)' }}>↑</span>
+              ) : (
+                <>
+                  <div>
+                    {hud.hunt.phase === 'won'
+                      ? [
+                          'Orin awaits at the river crossing.',
+                          'Follow the lanterns to Mae’s mill.',
+                          'Fern is waiting at the village gate.',
+                        ][hud.level / 3 - 1]
+                      : hud.hunt.phase === 'lost'
+                        ? 'Time’s up'
+                        : 'Follow the arrow and run to the apples.'}
+                  </div>
+                  <button onClick={() => game.current.huntAction()}>
+                    {hud.hunt.phase === 'won'
+                      ? 'Next level'
+                      : hud.hunt.phase === 'lost'
+                        ? 'Retry'
+                        : 'Start hunt'}{' '}
+                    (Enter)
+                  </button>
+                </>
+              )}
+            </section>
+          ) : (
+            <section aria-live="polite">
+              <small>
+                {hud.level > 10 ? 'Chapter Two　Escape the Zoo' : 'Chapter One　The Lantern Trail'}
+              </small>
+              <b>
+                Level {hud.level}/{hud.level > 10 ? 20 : 10}　{hud.broken}/3 walls
+              </b>
+              <div className="rhino-hp">
+                <span>♥ {hud.hp ?? 100} HP</span>
+                <meter min="0" max="100" value={hud.hp ?? 100} aria-label="Health" />
+              </div>
+              <div>{hud.hint}</div>
+            </section>
+          )}
           <button
-            key={code}
-            onPointerDown={() => game.current.action(code)}
-            onClick={(e) => {
-              if (!e.detail) game.current.action(code);
+            className="rhino-stick"
+            aria-label="Move"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              steer(e);
+            }}
+            onPointerMove={steer}
+            onLostPointerCapture={(e) => {
+              game.current.stick.x = game.current.stick.y = 0;
+              e.currentTarget.firstChild.style.transform = '';
             }}
           >
-            <Icon />
-            {label}
-            <kbd>{key}</kbd>
+            <span />
           </button>
-        ))}
-      </footer>
+          <aside>{hud.maze ? 'WASD to move' : 'WASD to move　Drag to look'}</aside>
+          <button className="rhino-switch" onClick={() => game.current.action('KeyQ')}>
+            <Repeat2 size={18} />{' '}
+            {hud.giraffe ? 'To Rhino' : hud.magic ? (hud.unlocked ? 'To Giraffe' : 'To Rhino') : 'To Unicorn'}{' '}
+            <kbd>Q</kbd>
+          </button>
+          <footer>
+            {[
+              ['KeyR', 'Reset', 'R', RotateCcw],
+              ['KeyF', hud.magic ? 'Spell' : 'Fire', 'F', hud.magic ? Sparkles : Flame],
+              ['ShiftLeft', hud.magic || hud.giraffe ? 'Dash' : 'Charge', 'Shift', Zap],
+              ['Space', 'Jump', 'Space', ChevronsUp],
+            ]
+              .filter(([code]) =>
+                hud.maze ? code === 'KeyR' : (!hud.hunt && !hud.giraffe) || code !== 'KeyF',
+              )
+              .map(([code, label, key, Icon]) => (
+                <button
+                  key={code}
+                  onPointerDown={() => game.current.action(code)}
+                  onClick={(e) => {
+                    if (!e.detail) game.current.action(code);
+                  }}
+                >
+                  <Icon />
+                  {label}
+                  <kbd>{key}</kbd>
+                </button>
+              ))}
+          </footer>
+        </>
+      )}
     </main>
   );
 }

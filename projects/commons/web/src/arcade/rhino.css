@@ -148,3 +148,236 @@
     font-size: 13px;
   }
 }
+.rhino-hp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.rhino-hp span {
+  color: #ffb8af;
+}
+.rhino-hp meter {
+  height: 15px;
+  width: 92px;
+  accent-color: #78e299;
+}
+.rhino-hp meter::-webkit-meter-optimum-value {
+  background: #63d98c;
+}
+.rhino .rhino-switch {
+  position: absolute;
+  bottom: 84px;
+  left: 24px;
+  background: #462583;
+  color: white;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 700;
+  padding: 10px 14px;
+  min-height: 44px;
+  border: 2px solid #ffffff88;
+  border-radius: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  .rhino .rhino-switch {
+    bottom: 108px;
+    left: auto;
+    right: 76px;
+    font-size: 13px;
+    padding: 7px;
+  }
+}
+@media (max-width: 620px) {
+  .rhino section {
+    white-space: normal;
+    text-align: center;
+    width: max-content;
+    max-width: 94%;
+  }
+}
+.rhino .sound-control {
+  position: absolute;
+  top: 68px;
+  right: 16px;
+  z-index: 6;
+  border-radius: 50%;
+  padding: 10px;
+  background: #182346;
+  color: white;
+  display: grid;
+  place-items: center;
+}
+.ridge-rhythm {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at bottom, #514486, #161631 82%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 16px;
+  padding: 16px;
+  color: #fff;
+  z-index: 4;
+}
+.ridge-rhythm h2 {
+  font: bold clamp(23px, 5vw, 44px) system-ui;
+  color: white;
+}
+.ridge-rhythm p {
+  max-width: 320px;
+  color: #e9e7fb;
+  font: 500 17px/1.6 system-ui;
+}
+.ridge-rhythm > button {
+  padding: 14px 24px;
+  background: #75edc6;
+  color: #132144;
+  border-radius: 30px;
+  font-weight: 800;
+}
+.ridge-lanes {
+  display: flex;
+  gap: 6px;
+  width: min(92vw, 460px);
+  height: min(68svh, 620px);
+  overflow: hidden;
+}
+.ridge-lanes button {
+  position: relative;
+  flex: 1;
+  background: #10162ac9;
+  border-radius: 14px;
+  touch-action: none;
+}
+.ridge-lanes span,
+.ridge-lanes i {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 86%;
+  left: 7%;
+  width: 86%;
+  height: 12%;
+  transform: translateY(-50%);
+  border: 3px solid var(--lane);
+  border-radius: 12px;
+  font: bold 24px system-ui;
+  color: white;
+}
+.ridge-lanes i {
+  background: var(--lane);
+  height: 7%;
+  box-shadow: 0 0 16px var(--lane);
+}
+.ridge-lanes button:active span {
+  background: var(--lane);
+}
+@media (max-width: 620px) {
+  .rhino .sound-control {
+    right: 8px;
+    top: 70px;
+  }
+  .rhino section {
+    max-width: 70vw;
+  }
+}
+.rhino section.hunt button {
+  pointer-events: auto;
+  background: #79f2bd;
+  color: #151932;
+  border-radius: 14px;
+  padding: 12px 18px;
+  margin-top: 8px;
+}
+.rhino button.quest-note {
+  position: absolute;
+  left: 16px;
+  top: 75px;
+  width: 202px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #172348df;
+  color: white;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.quest-note kbd {
+  margin: 0 4px;
+  opacity: 0.7;
+}
+.rhino .journal {
+  overflow: auto;
+}
+@media (max-width: 800px) {
+  .rhino button.quest-note {
+    left: 50%;
+    top: auto;
+    bottom: 168px;
+    width: min(96%, 360px);
+    transform: translateX(-50%);
+    font-size: 12px;
+    text-align: center;
+    padding: 7px 10px;
+  }
+}
+@media (max-height: 530px) {
+  .rhino button.quest-note {
+    bottom: auto;
+    top: 64px;
+    left: 10px;
+    transform: none;
+    width: 155px;
+  }
+  .rhino .journal {
+    justify-content: start;
+  }
+}
+.lantern-end {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 5px;
+  text-align: center;
+  padding: 4svh 18px;
+  background: linear-gradient(#0c152bef, transparent 38%, transparent 64%, #0c152bfb);
+  pointer-events: none;
+  text-shadow: 0 1px 3px black;
+}
+.lantern-end strong {
+  font-size: clamp(20px, 4vw, 36px);
+}
+.lantern-end b {
+  margin-top: auto;
+  font-size: clamp(16px, 2vw, 24px);
+}
+.lantern-end button {
+  background: #ffe17f;
+  color: #142140;
+  padding: 12px 18px;
+  border-radius: 20px;
+  pointer-events: auto;
+}
+.rhino .lantern-end {
+  justify-content: flex-end;
+  padding: 5svh 16px;
+  background: linear-gradient(#071221b0, transparent 18%, transparent 65%, #071221f7);
+}
+.lantern-end strong {
+  color: #ffd27e;
+  font-size: 20px;
+}
+.lantern-end p {
+  max-width: 620px;
+  font-size: clamp(16px, 2.3vw, 22px);
+  color: white;
+}
