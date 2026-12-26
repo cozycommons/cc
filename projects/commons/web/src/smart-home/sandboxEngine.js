@@ -126,14 +126,14 @@ function stepPhysics(sim, minutes) {
     let livingKw = 0;
     let bedKw = 0;
 
-    if (!livingWindowOpen && livingTempF < livingTargetF - 0.4) {
+    if (!livingWindowOpen && sim.livingHvacMode !== 'off' && livingTempF < livingTargetF - 0.4) {
       const heat = Math.min(livingTargetF - livingTempF + 0.3, 4.2 * dtHours);
       livingTempF += heat;
       livingPtacState = 'heating';
       livingKw = 1.65;
       smartKwh += livingKw * (heat / (4.2 * dtHours)) * dtHours;
     }
-    if (!bedroomWindowOpen && bedroomTempF < bedroomTargetF - 0.4) {
+    if (!bedroomWindowOpen && sim.bedroomHvacMode !== 'off' && bedroomTempF < bedroomTargetF - 0.4) {
       const heat = Math.min(bedroomTargetF - bedroomTempF + 0.3, 3.8 * dtHours);
       bedroomTempF += heat;
       bedPtacState = 'heating';
@@ -166,16 +166,30 @@ function stepPhysics(sim, minutes) {
       events = pushEvent(events, ts, 'Robot Vacuum docked', '1-bed run complete (42 min)', 'info');
     }
 
-    const purifierSpeed = pm25Ugm3 >= 35 ? 'turbo' : pm25Ugm3 >= 15 ? 'medium' : 'low';
+    const purifierSpeed = sim.purifierManual
+      ? sim.purifierManual
+      : (pm25Ugm3 >= 35 ? 'turbo' : pm25Ugm3 >= 15 ? 'medium' : 'low');
     const aqState = co2Ppm >= 1200 || pm25Ugm3 >= 35 ? 'alert' : 'good';
 
+    const livingOff = sim.livingHvacMode === 'off';
+    const bedOff = sim.bedroomHvacMode === 'off';
     devices = updateDevice(devices, 'climate.living_ptac', {
-      state: livingWindowOpen ? 'paused_window' : livingPtacState,
-      attributes: { target_f: livingTargetF, current_f: round1(livingTempF), kw: livingKw },
+      state: livingOff ? 'off' : (livingWindowOpen ? 'paused_window' : livingPtacState),
+      attributes: {
+        target_f: livingTargetF,
+        current_f: round1(livingTempF),
+        kw: livingOff ? 0 : livingKw,
+        hvac_mode: livingOff ? 'off' : 'heat',
+      },
     });
     devices = updateDevice(devices, 'climate.bedroom_ptac', {
-      state: bedroomWindowOpen ? 'paused_window' : bedPtacState,
-      attributes: { target_f: bedroomTargetF, current_f: round1(bedroomTempF), kw: bedKw },
+      state: bedOff ? 'off' : (bedroomWindowOpen ? 'paused_window' : bedPtacState),
+      attributes: {
+        target_f: bedroomTargetF,
+        current_f: round1(bedroomTempF),
+        kw: bedOff ? 0 : bedKw,
+        hvac_mode: bedOff ? 'off' : 'heat',
+      },
     });
     devices = updateDevice(devices, 'sensor.air_quality', {
       state: aqState,
@@ -343,6 +357,9 @@ export function createSandboxSim() {
     bedroomTempF: 67.6,
     livingTargetF: 70,
     bedroomTargetF: 68,
+    livingHvacMode: 'heat',
+    bedroomHvacMode: 'heat',
+    purifierManual: null,
     co2Ppm: 620,
     pm25Ugm3: 5.1,
     humidityPct: 40,
@@ -708,6 +725,8 @@ export function stepSandboxPtac(sim, entityId, deltaF) {
     ...sim,
     livingTargetF: isBed ? sim.livingTargetF : nextTarget,
     bedroomTargetF: isBed ? nextTarget : sim.bedroomTargetF,
+    livingHvacMode: isBed ? sim.livingHvacMode : 'heat',
+    bedroomHvacMode: isBed ? 'heat' : sim.bedroomHvacMode,
     events: pushEvent(
       sim.events,
       ts,
@@ -717,5 +736,124 @@ export function stepSandboxPtac(sim, entityId, deltaF) {
     ),
   };
   return stepPhysics(next, 15);
+}
+
+export function setSandboxLight(sim, entityId, { on, brightnessPct, kelvin } = {}) {
+  const dev = sim.devices.find((d) => d.entity_id === entityId);
+  if (!dev) return sim;
+  const ts = new Date(sim.clockMs).toISOString();
+  const turnOn = on === undefined ? dev.state === 'on' : Boolean(on);
+  const nextKelvin = kelvin !== undefined
+    ? clamp(Math.round(kelvin), 2200, 5000)
+    : (dev.attributes?.kelvin ?? circadianKelvin(new Date(sim.clockMs).getUTCHours()));
+  const nextBrightness = turnOn
+    ? clamp(Math.round(brightnessPct ?? (dev.attributes?.brightness > 0 ? dev.attributes.brightness : 85)), 5, 100)
+    : 0;
+  const nextAttributes = dev.category === 'light'
+    ? { brightness: nextBrightness, kelvin: nextKelvin }
+    : { watts: turnOn ? 18 : 0 };
+  return {
+    ...sim,
+    devices: updateDevice(sim.devices, entityId, {
+      state: turnOn ? 'on' : 'off',
+      attributes: nextAttributes,
+    }),
+    events: pushEvent(
+      sim.events,
+      ts,
+      `${dev.name} ${turnOn ? 'ON' : 'OFF'}`,
+      dev.category === 'light' && turnOn ? `${nextBrightness}% · ${nextKelvin}K` : 'Updated state',
+      'info',
+    ),
+  };
+}
+
+export function setSandboxRoomLights(sim, roomId, turnOn) {
+  const ts = new Date(sim.clockMs).toISOString();
+  const kelvin = circadianKelvin(new Date(sim.clockMs).getUTCHours());
+  const normalized = roomId === 'bathroom' ? 'bath' : roomId;
+  const matches = (d) => (d.room === roomId || d.room === normalized)
+    && (d.category === 'light' || (d.category === 'plug' && /\b(light|lamp)\b/i.test(d.name)));
+  const devices = sim.devices.map((d) => {
+    if (!matches(d)) return d;
+    if (d.category === 'light') {
+      return {
+        ...d,
+        state: turnOn ? 'on' : 'off',
+        attributes: {
+          ...d.attributes,
+          brightness: turnOn ? (d.attributes?.brightness > 0 ? d.attributes.brightness : 85) : 0,
+          kelvin: d.attributes?.kelvin ?? kelvin,
+        },
+      };
+    }
+    return {
+      ...d,
+      state: turnOn ? 'on' : 'off',
+      attributes: { ...d.attributes, watts: turnOn ? 18 : 0 },
+    };
+  });
+  return {
+    ...sim,
+    devices,
+    events: pushEvent(sim.events, ts, `Room lights ${turnOn ? 'ON' : 'OFF'}`, roomId.replace('_', ' '), 'info'),
+  };
+}
+
+export function setSandboxClimate(sim, entityId, { temperature, hvacMode } = {}) {
+  const ts = new Date(sim.clockMs).toISOString();
+  const isBed = entityId === 'climate.bedroom_ptac';
+  const nextTarget = temperature === undefined
+    ? (isBed ? sim.bedroomTargetF : sim.livingTargetF)
+    : clamp(Math.round(temperature), 55, 78);
+  const nextMode = hvacMode ?? (temperature !== undefined ? 'heat' : (isBed ? sim.bedroomHvacMode : sim.livingHvacMode));
+  const next = {
+    ...sim,
+    livingTargetF: isBed ? sim.livingTargetF : nextTarget,
+    bedroomTargetF: isBed ? nextTarget : sim.bedroomTargetF,
+    livingHvacMode: isBed ? sim.livingHvacMode : nextMode,
+    bedroomHvacMode: isBed ? nextMode : sim.bedroomHvacMode,
+    events: pushEvent(
+      sim.events,
+      ts,
+      `${isBed ? 'Bedroom' : 'Living'} PTAC ${nextMode === 'off' ? 'OFF' : `${nextTarget}°F`}`,
+      'Updated climate control',
+      'info',
+    ),
+  };
+  return stepPhysics(next, 15);
+}
+
+export function setSandboxMedia(sim, entityId, { playing, volume } = {}) {
+  const dev = sim.devices.find((d) => d.entity_id === entityId);
+  if (!dev) return sim;
+  const ts = new Date(sim.clockMs).toISOString();
+  const nextPlaying = playing === undefined ? dev.state === 'playing' : Boolean(playing);
+  const nextVolume = volume === undefined
+    ? (dev.attributes?.volume ?? 35)
+    : clamp(Math.round(volume), 0, 100);
+  return {
+    ...sim,
+    devices: updateDevice(sim.devices, entityId, {
+      state: nextPlaying ? 'playing' : 'idle',
+      attributes: { volume: nextVolume },
+    }),
+    events: pushEvent(sim.events, ts, `${dev.name} ${nextPlaying ? 'playing' : 'paused'}`, `Volume ${nextVolume}%`, 'info'),
+  };
+}
+
+export function setSandboxPurifier(sim, entityId, speed) {
+  const allowed = new Set(['low', 'medium', 'turbo']);
+  if (!allowed.has(speed)) return sim;
+  const ts = new Date(sim.clockMs).toISOString();
+  return {
+    ...sim,
+    purifierManual: speed,
+    devices: updateDevice(sim.devices, entityId, {
+      state: speed,
+      attributes: { speed },
+    }),
+    events: pushEvent(sim.events, ts, `Air Purifier ${speed}`, 'Updated fan speed', 'info'),
+  };
 }
 

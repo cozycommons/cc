@@ -15,8 +15,28 @@ from typing import Any
 
 TOKEN_PREFIX = "cch_"
 ALLOWED_SOURCE_MODES = {"simulated", "hybrid", "live"}
+ALLOWED_WINDOW_EDGES = {"north", "south", "east", "west"}
+ALLOWED_FURNITURE_TYPES = {
+    "sofa",
+    "coffee_table",
+    "desk",
+    "chair",
+    "bed",
+    "nightstand",
+    "kitchen_counter",
+    "island",
+    "fridge",
+    "vanity",
+    "tub",
+    "console",
+    "rug",
+    "plant",
+    "dining_table",
+}
+ALLOWED_ROTATIONS = {0, 90, 180, 270}
 MAX_DEVICES = 120
 MAX_ROOMS = 20
+MAX_FURNITURE = 60
 MAX_HISTORY = 240
 MAX_EVENTS = 100
 INGEST_RATE_LIMIT_MAX = 120
@@ -114,8 +134,64 @@ def normalize_layout(raw_layout: Any) -> dict[str, Any]:
             vals[k] = round(float(v), 2)
         if not (0 <= vals["x"] < 100 and 0 <= vals["y"] < 100 and 4 <= vals["w"] <= 100 and 4 <= vals["h"] <= 100):
             raise HomeError("room dimensions out of range")
-        cleaned.append({"id": rid, "name": name, **vals})
-    return {"rooms": cleaned}
+        item: dict[str, Any] = {"id": rid, "name": name, **vals}
+        if "windows" in room and room["windows"] is not None:
+            raw_windows = room["windows"]
+            if not isinstance(raw_windows, list) or len(raw_windows) > 4:
+                raise HomeError("room.windows must be a list of edges")
+            edges: list[str] = []
+            for edge in raw_windows:
+                if not isinstance(edge, str) or edge not in ALLOWED_WINDOW_EDGES:
+                    raise HomeError(f"invalid window edge: {edge}")
+                if edge not in edges:
+                    edges.append(edge)
+            item["windows"] = edges
+        cleaned.append(item)
+
+    result: dict[str, Any] = {"rooms": cleaned}
+
+    if raw_layout.get("version") in (1, 2):
+        result["version"] = int(raw_layout["version"])
+
+    if "furniture" in raw_layout and raw_layout["furniture"] is not None:
+        raw_furniture = raw_layout["furniture"]
+        if not isinstance(raw_furniture, list) or len(raw_furniture) > MAX_FURNITURE:
+            raise HomeError("layout.furniture must be a list of up to 60 items")
+        cleaned_furniture: list[dict[str, Any]] = []
+        seen_furn: set[str] = set()
+        for piece in raw_furniture:
+            if not isinstance(piece, dict):
+                raise HomeError("furniture item must be an object")
+            fid = str(piece.get("id") or "").strip()[:48]
+            ftype = str(piece.get("type") or "").strip()
+            if not fid or fid in seen_furn or ftype not in ALLOWED_FURNITURE_TYPES:
+                raise HomeError("invalid furniture id or type")
+            seen_furn.add(fid)
+            coords: dict[str, float] = {}
+            for k in ("x", "y", "w", "h"):
+                v = piece.get(k)
+                if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
+                    raise HomeError(f"furniture.{k} must be numeric")
+                coords[k] = round(float(v), 2)
+            if not (0 <= coords["x"] < 100 and 0 <= coords["y"] < 100 and 1 <= coords["w"] <= 100 and 1 <= coords["h"] <= 100):
+                raise HomeError("furniture dimensions out of range")
+            rot = piece.get("rotation", 0)
+            if isinstance(rot, bool) or not isinstance(rot, (int, float)) or int(rot) not in ALLOWED_ROTATIONS:
+                raise HomeError("furniture.rotation must be 0, 90, 180, or 270")
+            entry: dict[str, Any] = {
+                "id": fid,
+                "type": ftype,
+                **coords,
+                "rotation": int(rot),
+            }
+            if isinstance(piece.get("room"), str) and piece["room"].strip():
+                entry["room"] = piece["room"].strip()[:48]
+            if isinstance(piece.get("label"), str) and piece["label"].strip():
+                entry["label"] = piece["label"].strip()[:40]
+            cleaned_furniture.append(entry)
+        result["furniture"] = cleaned_furniture
+
+    return result
 
 
 def normalize_device_pins(raw_pins: Any) -> dict[str, dict[str, float]]:

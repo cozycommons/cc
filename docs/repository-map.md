@@ -18,7 +18,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Bikes | `bikes/` at `/bikes` | `/bikes` | [Cozy Bikes](cozy-bikes.md) |
 | Chefs compatibility | `chefs/` at `/chefs` | `/chefs` redirects to the standalone app | [Cozy Chefs](cozy-chefs.md) |
 | Instagram logger | `ig_logger/` at `/ig-logger` | | [Beli](beli.md) |
-| Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | |
+| Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | [Floor-plan agent guide](smart-home-floor-plan-agent-guide.md) |
 | Sous vide compute | `sousvide/` at `/sousvide` | [`chefs.cozycommons.dev/chefs/sousvide`](https://chefs.cozycommons.dev/chefs/sousvide) | [Sous vide](cozy-sous-vide.md) |
 | Tape | `coach/` | [`/tape`](https://cozycommons.dev/tape), in `web/src/coach` | [Tape](tape-architecture.md) |
 
@@ -78,6 +78,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `chefs/` | [Cozy Chefs](https://chefs.cozycommons.dev), public Worker, browser oven solver, cook storage and Canvas |
 | `chat/` | [Cozy Chat](../projects/chat/README.md) |
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
+| `cozy/` | [Cozy CLI](../projects/cozy/README.md) (`cozy`), Click CLI with OS Keychain auth for Smart Home layouts, furniture, pins, and status |
 | `courtside/` | Self-hosted fantasy basketball lab ([doc](cozy-courtside.md), [agent rules](../projects/courtside/AGENTS.md)) |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
