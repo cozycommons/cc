@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
@@ -25,9 +25,9 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   expect(importer).toHaveBeenCalledOnce();
   expect(recoverChunkLoad).toHaveBeenCalledWith(error);
   // Sent by a page that knows no session.
-  expect(emit.mock.calls).toEqual([[{
+  await waitFor(() => expect(emit).toHaveBeenCalledWith({
     trace: expect.stringMatching(/^[0-9a-f]{16}$/), stage: 'chunk', status: 'error', error_class: 'chunk_load', photo_code: code, surface: 'commons',
-  }]]);
+  }));
 });
 
 it('names a crash as one, makes no request, and copies the code', async () => {

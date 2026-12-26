@@ -5,7 +5,6 @@ import {buildSha} from './incident.js';
 // The pages with a strict connect-src. Their events wait in storage for the next page that may send.
 const SILENT = ['credentials', 'fridge'];
 
-// The entry chunk holds this file for the chunk error screen, so what only load reports need is in perfReports.js.
 export function createSender(endpoint) {
   let client = null;
   let ticketSource = null;

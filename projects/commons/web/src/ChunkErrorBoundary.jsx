@@ -1,7 +1,6 @@
 import React from 'react';
 import { recoverChunkLoad } from './chunkRecovery.js';
 import { errorClassOf, makeIncident } from './perf/incident.js';
-import { sender } from './perf/perfClient.js';
 import IncidentStamp from './perf/IncidentStamp.jsx';
 
 const WHY = {
@@ -17,12 +16,11 @@ export default class ChunkErrorBoundary extends React.Component {
     return { failed: true, incident: makeIncident('chunk', found === 'unknown' ? 'js_error' : found) };
   }
   componentDidCatch(error) {
-    // First, because the recovery may reload the page. What was not sent by then is kept for the next one.
-    if (this.state.incident) {
-      const { code, trace, errorClass } = this.state.incident;
+    if (recoverChunkLoad(error)) return;
+    const { code, trace, errorClass } = this.state.incident;
+    void import('./perf/perfClient.js').then(({ sender }) => {
       sender.emit({ trace, stage: 'chunk', status: 'error', error_class: errorClass, photo_code: code, surface: 'commons' });
-    }
-    recoverChunkLoad(error);
+    }).catch(() => {});
   }
   render() {
     if (!this.state.failed) return this.props.children;
