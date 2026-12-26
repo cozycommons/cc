@@ -53,6 +53,16 @@
   line-height: 1;
 }
 
+/* Out of the way of the games, and still there for a screen reader. */
+.kids-title.is-away {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0.01;
+}
+
 .kids-actions {
   display: flex;
   align-items: center;

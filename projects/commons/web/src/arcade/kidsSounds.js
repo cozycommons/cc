@@ -115,6 +115,7 @@ export const KIDS_SOUNDS = {
   pig: () => [0, 0.2].forEach((delay) => tone([190, 330, 170], {type: 'sawtooth', dur: 0.17, peak: 0.6, filter: [700, 1300, 700], q: 2.5, wobble: 42, delay})),
   bear: () => tone([118, 132, 96], {type: 'sawtooth', dur: 0.75, peak: 0.6, attack: 0.08, filter: [420, 560, 300], wobble: 24}),
   cat: () => tone([470, 690, 640, 400], {type: 'sawtooth', dur: 0.62, peak: 0.5, attack: 0.05, filter: [900, 1900, 1500, 800], q: 2.5}),
+  bunny: () => [0, 0.13].forEach((delay) => tone([900, 1500, 1200], {dur: 0.1, peak: 0.22, delay})),
   duck: () => [0, 0.19].forEach((delay) => tone([300, 245], {type: 'sawtooth', dur: 0.15, peak: 0.75, filter: [1250, 950], q: 3, delay})),
   frog: () => [0, 0.21].forEach((delay, i) => tone([150 + i * 40, 215 + i * 50], {type: 'square', dur: 0.17, peak: 0.4, filter: [650, 1100], q: 2, wobble: 38, delay})),
   toot: () => [0, 0.28].forEach((delay, i) => [440, 554.4].forEach((pitch) => tone([pitch, pitch], {type: 'square', dur: i ? 0.5 : 0.2, peak: 0.16, attack: 0.03, filter: [1500, 1300], delay}))),
