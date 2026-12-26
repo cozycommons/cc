@@ -22,10 +22,14 @@ const shared = vi.hoisted(() => ({
   },
 }));
 
+const authListeners = vi.hoisted(() => new Set());
 const mockSupabase = vi.hoisted(() => ({
   auth: {
     getSession: async () => ({data: {session: shared.session}}),
-    onAuthStateChange: () => ({data: {subscription: {unsubscribe() {}}}}),
+    onAuthStateChange: (callback) => {
+      authListeners.add(callback);
+      return {data: {subscription: {unsubscribe: () => authListeners.delete(callback)}}};
+    },
   },
 }));
 
@@ -103,6 +107,26 @@ describe('KidsArcade', () => {
     expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
   });
 
+  it('sorts a long shelf into labelled tabs, keeps every game reachable and remembers the tab', async () => {
+    const before = shared.bundle;
+    const ids = ['animal-band', 'dino-eggs', 'fire-truck', 'big-dig', 'pizza-oven', 'splash-pond', 'marble-run', 'brand-new-game'];
+    shared.bundle = {...before, games: ids.map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'}))};
+    try {
+      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await screen.findByRole('button', {name: 'Animals'});
+      const tabs = within(screen.getByRole('group', {name: 'Kinds of games'})).getAllByRole('button');
+      expect(tabs.map((tab) => tab.textContent)).toEqual(['Animals', 'Rides', 'Food', 'Splash', 'Toys']);
+      const found = tabs.flatMap((tab) => { fireEvent.click(tab); return shelf(); });
+      expect(found.sort()).toEqual(ids.map((id) => `Play ${id}`).sort());
+      expect(shelf()).toEqual(['Play marble-run', 'Play brand-new-game']);
+      view.unmount();
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(await screen.findByRole('button', {name: 'Toys'})).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      shared.bundle = before;
+    }
+  });
+
   it('shows games without waiting for Cozy Fridge', async () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
@@ -134,6 +158,45 @@ describe('KidsArcade', () => {
     expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+  });
+
+  const switchTo = (session) => act(async () => {
+    shared.session = session;
+    authListeners.forEach((listener) => listener(session ? 'SIGNED_IN' : 'SIGNED_OUT', session));
+  });
+
+  it('opens the member shelf when another tab signs in', async () => {
+    shared.session = null;
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
+    await switchTo({user: {id: 'alice'}, access_token: 'test-token'});
+    expect(await screen.findByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+  });
+
+  it.each([
+    ['signs out', null],
+    ['switches account', {user: {id: 'bob'}, access_token: 'bob-token'}],
+  ])('closes the open game when another tab %s, but not when the same account is reported again', async (_name, next) => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bubble Meadow'}));
+    const frame = await screen.findByTitle('Bubble Meadow game');
+    await switchTo({user: {id: 'alice'}, access_token: 'refreshed-token'});
+    expect(screen.getByTitle('Bubble Meadow game')).toBe(frame);
+    await switchTo(next);
+    expect(screen.queryByTitle('Bubble Meadow game')).toBeNull();
+  });
+
+  it.each([
+    ['signs out', null],
+    ['switches account', {user: {id: 'bob'}, access_token: 'bob-token'}],
+  ])('does not flash the previous account’s cached games when another tab %s', async (_name, next) => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    fetch.mockImplementation(() => new Promise(() => {}));
+    await switchTo(next);
+    expect(screen.queryByRole('button', {name: 'Play Bath Time'})).toBeNull();
   });
 
   it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {

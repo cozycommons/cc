@@ -271,15 +271,33 @@ export function EngineArt() {
   );
 }
 
-export function CabooseArt() {
-  return (
-    <svg className="km-svg" viewBox="0 0 170 170" aria-hidden="true">
-      <path d="M-6 138h40" stroke="#4B3A33" strokeWidth="7" />
-      <rect x="20" y="48" width="130" height="90" rx="10" fill="#E2574A" /><rect x="8" y="36" width="154" height="18" rx="9" fill="#4A4C8C" /><rect x="56" y="18" width="58" height="22" rx="7" fill="#C4412F" />
-      <circle cx="85" cy="90" r="26" fill="#FFF3DF" /><path d="M96 78 80 90l16 12z" fill="#E2574A" stroke="#E2574A" strokeWidth="7" strokeLinejoin="round" />
-      <rect x="14" y="126" width="142" height="14" rx="6" fill="#4A4C8C" /><Wheels at={[48, 122]} />
-    </svg>
-  );
+const TAB_ART = {
+  animals: () => <Head kind="cow" x={5} y={-2} size={90} />,
+  rides: () => <>
+    <path d="M8 20h52M8 32h52M16 20v12M29 20v12M42 20v12" stroke="#F2D9A8" strokeWidth="5" strokeLinecap="round" />
+    <path d="M4 38h58v32H4z" fill="#E2574A" /><path d="M62 24h18q5 0 7 5l9 21v20H62z" fill="#E2574A" />
+    <path d="M70 32h9q2 0 3 2l6 15H70z" fill="#CDEBF5" /><path d="M4 53h58v7H4z" fill="#FFF3DF" /><rect x="66" y="15" width="13" height="10" rx="4" fill="#4FA9D8" />
+    <rect x="1" y="66" width="97" height="9" rx="4" fill="#B64E57" />
+    {[24, 76].map((x) => <g key={x}><circle cx={x} cy="75" r="13" fill="#4B3A33" /><circle cx={x} cy="75" r="6" fill="#F2D9A8" /></g>)}
+  </>,
+  food: () => <>
+    <path d="M12 24Q48-2 88 22L54 84q-4 6-8 0z" fill="#F5BE41" /><path d="M8 28Q46-6 92 26" fill="none" stroke="#C9823F" strokeWidth="13" strokeLinecap="round" />
+    <circle cx="38" cy="38" r="8" fill="#D8455B" /><circle cx="62" cy="40" r="8" fill="#D8455B" /><circle cx="50" cy="62" r="7" fill="#D8455B" /><path d="M49 30l6 5M34 54l6-3M62 56l-3 6" stroke="#5FA352" strokeWidth="5" strokeLinecap="round" />
+  </>,
+  splash: () => <>
+    <path d="M14 48q-3-12 8-10 12 5 21 1-5-29 19-29 22 1 18 24 9 33-21 36H35Q16 66 14 48z" fill="#F7CB45" /><path d="M80 25l17 7-17 8z" fill="#EF8A3C" /><circle cx="68" cy="26" r="4.4" fill={INK} />
+    <path d="M30 50q14 12 28 0" fill="none" stroke="#DDA92A" strokeWidth="5" strokeLinecap="round" />
+    <path d="M2 68q12-10 24 0t24 0 24 0 24 0v12q0 8-8 8H10q-8 0-8-8z" fill="#4FA9D8" /><g fill="#D5F3F8" stroke="#fff" strokeWidth="3"><circle cx="15" cy="20" r="9" /><circle cx="33" cy="9" r="5" /></g>
+  </>,
+  toys: () => <>
+    <rect x="6" y="50" width="38" height="36" rx="6" fill="#4FA9D8" /><rect x="48" y="50" width="46" height="36" rx="6" fill="#7FB069" /><path d="M10 48 28 14q2-4 4 0l18 34z" fill="#EE6C5E" stroke="#EE6C5E" strokeWidth="4" strokeLinejoin="round" />
+    <circle cx="25" cy="68" r="8" fill="#fff" opacity="0.8" /><path d="M61 86V72a10 10 0 0 1 20 0v14z" fill="#fff" opacity="0.8" /><Ball x={74} y={31} r={18} fill="#F5BE41" />
+  </>,
+};
+
+export function TabArt({id}) {
+  const Art = TAB_ART[id];
+  return <svg className="km-svg" viewBox="0 0 100 90" aria-hidden="true"><Art /></svg>;
 }
 
 export function DuckArt() {

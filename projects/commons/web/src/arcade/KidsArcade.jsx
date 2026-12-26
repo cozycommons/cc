@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom';
 import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
-import {useArcadeSession} from './useArcadeSession.js';
+import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow from './KidsMeadow.jsx';
@@ -91,18 +91,21 @@ function saveLocalPrefs(next) {
   }
 }
 
-function loadCachedBundle() {
+function loadCachedBundle(owner) {
   try {
-    const games = JSON.parse(localStorage.getItem(CATALOG_KEY));
-    return Array.isArray(games) && games.length > 0 ? {games} : null;
+    const parsed = JSON.parse(localStorage.getItem(CATALOG_KEY));
+    if (Array.isArray(parsed)) return parsed.length > 0 ? {games: parsed} : null;
+    if (!parsed || !Array.isArray(parsed.games) || parsed.games.length === 0) return null;
+    if (owner && parsed.owner && parsed.owner !== owner) return null;
+    return {games: parsed.games};
   } catch {
     return null;
   }
 }
 
-function saveCachedBundle(games) {
+function saveCachedBundle(games, owner) {
   try {
-    if (games.length > 0) localStorage.setItem(CATALOG_KEY, JSON.stringify(games));
+    if (games.length > 0) localStorage.setItem(CATALOG_KEY, JSON.stringify(owner ? {owner, games} : games));
     else localStorage.removeItem(CATALOG_KEY);
   } catch {
     // Ignore restricted storage frames.
@@ -217,10 +220,9 @@ function useStage(launch, frameRef, frameOrigin) {
   return [stage, loaded];
 }
 
-export default function KidsArcade() {
+function KidsArcade({session}) {
   const {supabase} = useSupabase();
-  const session = useArcadeSession(supabase);
-  const [bundle, setBundle] = useState(loadCachedBundle);
+  const [bundle, setBundle] = useState(() => (session === null ? null : loadCachedBundle(session?.user?.id)));
   const [fridgeItems, setFridgeItems] = useState([]);
   const [hasPokemon, setHasPokemon] = useState(() => Boolean(bundle?.games.some(({id}) => id === POKEMON)));
   const [kidsSettings, setKidsSettings] = useState(loadLocalPrefs);
@@ -366,9 +368,10 @@ export default function KidsArcade() {
         if (cancelled) return;
         setBundle(pkg);
         const games = pkg.games || [];
-        saveCachedBundle(games.filter(isKidsGame));
+        const owner = session?.user?.id;
+        saveCachedBundle(games.filter(isKidsGame), owner);
         void fridge.then((pokemon) => {
-          if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON));
+          if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON), owner);
         });
         if (!editedRef.current && prof?.kids && typeof prof.kids === 'object') {
           const merged = {...DEFAULT_KIDS_SETTINGS, ...prof.kids};
@@ -697,3 +700,5 @@ export default function KidsArcade() {
     </div>
   );
 }
+
+export default perArcadeAccount(KidsArcade);

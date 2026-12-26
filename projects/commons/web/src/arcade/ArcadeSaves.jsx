@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ChevronDown, Moon, Search, Sun, X} from 'lucide-react';
+import {ChevronDown, House, Moon, Search, Sun, X} from 'lucide-react';
 import {Badge} from '@/components/ui/badge';
 import {Button} from '@/components/ui/button';
 import {Collapsible, CollapsiblePanel, CollapsibleTrigger} from '@/components/ui/collapsible';
@@ -19,7 +19,7 @@ import {rememberGame} from './recentGames.js';
 import {applyPatch} from './romPatch.js';
 import SaveCarryOver from './SaveCarryOver.jsx';
 import SaveBoxes from './SaveBoxes.jsx';
-import {useArcadeSession} from './useArcadeSession.js';
+import {perArcadeAccount} from './perArcadeAccount.jsx';
 import './arcade.css';
 import './arcade-profile.css';
 import './arcade-saves.css';
@@ -572,9 +572,8 @@ function Saves({vault, play, installed, request, reload}) {
   </>;
 }
 
-export default function ArcadeSaves() {
+function ArcadeSaves({session}) {
   const {supabase} = useSupabase();
-  const session = useArcadeSession(supabase);
   const arcade = useArcadeRequest(supabase);
   const request = useCallback((path, options) => arcade(`/vault${path}`, options), [arcade]);
   const [theme, setTheme] = useState(savedArcadeTheme);
@@ -612,10 +611,10 @@ export default function ArcadeSaves() {
 
   return <main className="arcade" data-theme={theme} data-portal>
     <header className="arcade-bar">
-      <a className="arcade-home" href="/">Cozy Commons</a>
+      <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
       <h1><Link to="/arcade"><PortalLogo /></Link></h1>
       <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'} onClick={toggleTheme}>
-        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
+        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" /><span className="arcade-bar-label">Light</span></> : <><Moon size={15} aria-hidden="true" /><span className="arcade-bar-label">Dark</span></>}
       </button>
       <ArcadeAccount />
     </header>
@@ -630,3 +629,5 @@ export default function ArcadeSaves() {
     </div>
   </main>;
 }
+
+export default perArcadeAccount(ArcadeSaves);

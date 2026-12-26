@@ -309,6 +309,7 @@ export default function SmartHomeApp() {
       <Page>
         <div className="sh-top-row sh-top-row-end">{modeSwitcher}</div>
         <Connect
+          key={user?.id}
           supabase={supabase}
           hasToken={live.state.profile.has_ingest_token}
           onTrySimulated={() => setMode('simulated')}
