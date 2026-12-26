@@ -8,6 +8,7 @@ COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
+COPY projects/commons/backend/fridge/share_games.json /repo/projects/commons/backend/fridge/share_games.json
 ARG VITE_API_URL
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_ANON_KEY
