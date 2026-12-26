@@ -131,8 +131,15 @@ app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 
 # Share one underlying service-role Supabase client (and one httpx pool) across
 # all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
+# Bound PostgREST reads so a stalled HTTP/2 connection resets instead of hanging
+# callers for the 120-second library default.
+SERVICE_DB_TIMEOUT_SECONDS = float(os.getenv("SUPABASE_POSTGREST_TIMEOUT_SECONDS", "15"))
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
-_service_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_service_supabase: Client = create_client(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_KEY,
+    ClientOptions(postgrest_client_timeout=SERVICE_DB_TIMEOUT_SECONDS),
+)
 app.state.supabase_jwt = SupabaseJwtVerifier(SUPABASE_URL)
 _cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
 app.state.supabase: Client = _cached_supabase
@@ -149,7 +156,7 @@ app.state.spotify_supabase: Client = _service_supabase
 app.state.smart_home_supabase: Client = _service_supabase
 
 
-_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
+_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets/|player/|b/|cozy-kids-boost\.js$)")
 _ARCADE_PUBLIC_PATHS = frozenset({"/arcade/guest/catalog"})
 
 

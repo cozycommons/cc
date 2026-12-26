@@ -301,3 +301,47 @@ def test_covers_reach_guests_for_launcher_games_and_web_bundles(tmp_path, monkey
     ]):
         with pytest.raises(ValueError, match="Invalid game cover"):
             unpack(build(covers, content_type), tmp_path / f"bad-{index}")
+
+
+def test_active_digest_refresh_never_blocks_loaded_version_and_survives_db_failure():
+    import threading
+    from unittest.mock import MagicMock
+
+    from arcade.package_store import PackageStore
+
+    raw = package_bytes(games=["sprint"])
+    digest = hashlib.sha256(raw).hexdigest()
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowFailingQuery:
+        def select(self, *_):
+            return self
+
+        def eq(self, *_):
+            return self
+
+        def limit(self, *_):
+            return self
+
+        def execute(self):
+            started.set()
+            release.wait(timeout=5)
+            raise RuntimeError("supabase stalled")
+
+    client = MagicMock()
+    client.table.return_value = SlowFailingQuery()
+    pkg_store = PackageStore(client)
+    bundle = pkg_store.prepare(raw)
+    pkg_store.keep(bundle)
+    pkg_store.active = digest
+    pkg_store.checked_at = 0.0  # force stale refresh
+
+    # Stale-while-revalidate returns last-known active digest immediately and refreshes in background.
+    assert pkg_store.active_digest() == digest
+    assert started.wait(timeout=2)
+    # While DB refresh is in flight, loaded versions still serve without waiting on the DB.
+    assert pkg_store.version(digest) is bundle
+    release.set()
+    # After background failure, active digest remains intact.
+    assert pkg_store.active_digest() == digest

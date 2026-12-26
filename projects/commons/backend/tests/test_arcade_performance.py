@@ -181,3 +181,58 @@ def test_a_database_failure_says_nothing_about_it(arcade, caplog):
     arcade.events.fail = True
     reply = put(arcade.player, report(), token(), launch())
     assert reply.status_code == 503 and "secret" not in reply.text + caplog.text
+
+
+def test_load_telemetry_records_and_upserts_per_launch_without_leaking_tokens(arcade, monkeypatch):
+    from commons_account.routes import current_user
+
+    monkeypatch.setattr(performance, "load_limits", performance.Limits(per_minute=30, per_day=1000))
+    arcade.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=ALICE)
+    launch_id = str(uuid4())
+    first = {
+        "launch_id": launch_id,
+        "game": "hill-bike",
+        "surface": "kids",
+        "outcome": "stuck",
+        "session_ms": 180,
+        "retries": 1,
+        "connection": "3g",
+        "error": f"failed https://api.cozycommons.dev/arcade/w/wl.{'A' * 30}.sig/ for a@b.test",
+    }
+    res1 = arcade.api.post("/arcade/telemetry/load", json=first)
+    assert res1.status_code == 204
+    assert len(arcade.events.rows) == 1
+    row = next(iter(arcade.events.rows.values()))
+    assert row["event_name"] == "arcade.load"
+    assert row["label"] == "hill-bike"
+    assert "wl." not in row["metadata"]["error"] and "a@b.test" not in row["metadata"]["error"]
+
+    # Painted update for the same launch_id replaces the earlier stuck row cleanly.
+    second = {
+        "launch_id": launch_id,
+        "game": "hill-bike",
+        "surface": "kids",
+        "outcome": "painted",
+        "session_ms": 180,
+        "html_ms": 620,
+        "ready_ms": 740,
+        "first_frame_ms": 890,
+        "retries": 1,
+        "cache": "hit",
+        "transfer_bytes": 12400,
+        "request_count": 2,
+        "cached_count": 55,
+        "connection": "3g",
+        "package": DIGEST,
+    }
+    res2 = arcade.api.post("/arcade/telemetry/load", json=second)
+    assert res2.status_code == 204
+    assert len(arcade.events.rows) == 1
+    updated = next(iter(arcade.events.rows.values()))
+    assert updated["metadata"]["outcome"] == "painted"
+    assert updated["metadata"]["first_frame_ms"] == 890
+    assert updated["metadata"]["cache"] == "hit"
+
+    # Rejects unknown fields or player-origin calls.
+    assert arcade.api.post("/arcade/telemetry/load", json={**second, "extra": 1}).status_code == 422
+    assert arcade.player.post("/arcade/telemetry/load", json=second).status_code == 404

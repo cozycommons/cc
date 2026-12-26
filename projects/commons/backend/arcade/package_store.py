@@ -42,7 +42,14 @@ ASPECT_RATIO = re.compile(r"^[1-9]\d{0,3}/[1-9]\d{0,3}$")
 OPTIONAL_GAME_META = ("kind", "description", "aspect", "coop", "group", "controls_hint", "thumb", "web_root", "age_band")
 AGE_BANDS = ("toddler", "older")
 COMPRESSED_WEB_TYPES = frozenset({
-    "application/wasm", "text/javascript", "text/javascript; charset=utf-8", "application/javascript",
+    "application/wasm",
+    "text/javascript",
+    "text/javascript; charset=utf-8",
+    "application/javascript",
+    "text/css",
+    "text/css; charset=utf-8",
+    "application/json",
+    "image/svg+xml",
 })
 THUMB_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -59,13 +66,34 @@ COMPRESSED_PLAYER = (".wasm", ".js")
 logger = logging.getLogger(__name__)
 
 
+def _write_sidecars(source_path: Path) -> None:
+    gz_path = source_path.with_name(source_path.name + ".gz")
+    if not gz_path.exists():
+        with source_path.open("rb") as source, gzip.GzipFile(gz_path, "wb", compresslevel=9, mtime=0) as target:
+            shutil.copyfileobj(source, target)
+    from compression import LARGE_STATIC_BYTES, compress_brotli, compress_zstd, has_brotli, has_zstd
+    zst_path = source_path.with_name(source_path.name + ".zst")
+    br_path = source_path.with_name(source_path.name + ".br")
+    need_zst = has_zstd() and not zst_path.exists()
+    need_br = has_brotli() and not br_path.exists()
+    if not need_zst and not need_br:
+        return
+    raw = source_path.read_bytes()
+    if need_zst:
+        zst_bytes = compress_zstd(raw, level=15)
+        if zst_bytes is not None:
+            zst_path.write_bytes(zst_bytes)
+    if need_br:
+        br_bytes = compress_brotli(raw, quality=9 if len(raw) <= LARGE_STATIC_BYTES else 6)
+        if br_bytes is not None:
+            br_path.write_bytes(br_bytes)
+
+
 def precompress(bundle: Package) -> None:
-    """Write a .gz beside each runtime file and large web-bundle WASM/JS blob so routes can send them compressed."""
+    """Write .gz (and .zst/.br when available) beside runtime files and compressible web-bundle blobs."""
     for path in (bundle.root / "player").iterdir():
         if path.suffix in COMPRESSED_PLAYER and path.is_file():
-            with path.open("rb") as source, gzip.GzipFile(path.with_name(path.name + ".gz"), "wb",
-                                                         compresslevel=6, mtime=0) as target:
-                shutil.copyfileobj(source, target)
+            _write_sidecars(path)
     seen_blobs: set[str] = set()
     for key, entry in bundle.manifest.get("assets", {}).items():
         if not isinstance(key, str) or not key.startswith("web/") or not isinstance(entry, dict):
@@ -77,10 +105,8 @@ def precompress(bundle: Package) -> None:
             continue
         seen_blobs.add(digest)
         blob = bundle.root / "files" / digest
-        gz_path = blob.with_name(blob.name + ".gz")
-        if blob.is_file() and not gz_path.exists():
-            with blob.open("rb") as source, gzip.GzipFile(gz_path, "wb", compresslevel=6, mtime=0) as target:
-                shutil.copyfileobj(source, target)
+        if blob.is_file():
+            _write_sidecars(blob)
 
 
 def _encode_chunk_manifest(digest: str, size: int, parts: list[dict]) -> bytes:
@@ -351,6 +377,9 @@ class PackageStore:
             self.cache = tempfile.TemporaryDirectory(prefix="cozy-arcade-")
             self._cache_root = Path(self.cache.name)
         self.lock = threading.RLock()
+        self._digest_lock = threading.Lock()
+        self._active_epoch = 0
+        self._refreshing_active = False
         self.active = None
         self.checked_at = 0.0
         self.loaded: OrderedDict[str, Package] = OrderedDict()
@@ -402,13 +431,61 @@ class PackageStore:
     def installed(self) -> bool:
         return self.active_digest() is not None
 
-    def active_digest(self) -> str | None:
-        with self.lock:
-            if time.monotonic() - self.checked_at > 5:
+    def _refresh_active_digest(self) -> str | None:
+        with self._digest_lock:
+            now = time.monotonic()
+            with self.lock:
+                if now - self.checked_at <= 5:
+                    return self.active
+                previous = self.active
+                epoch = self._active_epoch
+            try:
                 rows = self.client.table("arcade_package").select("digest").eq("singleton", True).limit(1).execute().data
-                self.active = rows[0]["digest"] if rows else None
-                self.checked_at = time.monotonic()
-            return self.active
+            except Exception:
+                if previous is not None:
+                    logger.warning("Arcade active package refresh failed; serving last known digest", exc_info=True)
+                    with self.lock:
+                        if self._active_epoch == epoch:
+                            self.checked_at = time.monotonic()
+                        return self.active
+                raise
+            digest = rows[0]["digest"] if rows else None
+            with self.lock:
+                if self._active_epoch == epoch:
+                    self.active = digest
+                    self.checked_at = time.monotonic()
+                current = self.active
+            return current
+
+    def _refresh_active_in_background(self) -> None:
+        try:
+            digest = self._refresh_active_digest()
+            if digest:
+                with self.lock:
+                    already_loaded = digest in self.loaded
+                if not already_loaded:
+                    self.version(digest)
+        except Exception:
+            logger.warning("Background arcade active package refresh failed", exc_info=True)
+        finally:
+            with self.lock:
+                self._refreshing_active = False
+
+    def active_digest(self) -> str | None:
+        now = time.monotonic()
+        with self.lock:
+            if now - self.checked_at <= 5:
+                return self.active
+            if self.active is not None:
+                if not self._refreshing_active:
+                    self._refreshing_active = True
+                    threading.Thread(
+                        target=self._refresh_active_in_background,
+                        name="arcade-active-refresh",
+                        daemon=True,
+                    ).start()
+                return self.active
+        return self._refresh_active_digest()
 
     def current(self) -> Package | None:
         digest = self.active_digest()
@@ -588,6 +665,7 @@ class PackageStore:
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
             self.keep(bundle)
+            self._active_epoch += 1
             self.active, self.checked_at = digest, time.monotonic()
             try:
                 self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
@@ -653,6 +731,7 @@ class PackageStore:
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
             self.keep(bundle)
+            self._active_epoch += 1
             self.active, self.checked_at = digest, time.monotonic()
             try:
                 self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
@@ -838,6 +917,7 @@ class PackageStore:
                 "singleton": True, "digest": digest, "installed_by": user_id,
                 "installed_at": datetime.now(timezone.utc).isoformat(),
             }).execute()
+            self._active_epoch += 1
             self.active, self.checked_at = digest, time.monotonic()
         return {"version": digest, "games": summary(bundle)}
 

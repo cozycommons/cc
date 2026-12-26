@@ -140,10 +140,13 @@
 
 .kids-notice {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   width: fit-content;
   max-width: 100%;
   margin: 10px 0;
-  pointer-events: none;
+  pointer-events: auto;
   padding: 10px 14px;
   border-radius: 14px;
   background: #FFFDF7;

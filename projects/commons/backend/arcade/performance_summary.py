@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any, Callable, Iterable
 
-from .performance import APP, EVENT_NAME, KEEP
+from .performance import APP, EVENT_NAME, KEEP, LOAD_EVENT_NAME, LOAD_SLO_P99_MS
 
 MAX_DAYS = KEEP.days
 MAX_REPORTS = 500
@@ -139,3 +139,192 @@ def summarize(rows: list[dict]) -> dict:
             "games": {name: games[name] for name in sorted(games, key=lost, reverse=True)},
             "newest": lines[:SHOWN],
             "worst": sorted(lines, key=lambda line: line["lost_ms_per_minute"] or 0, reverse=True)[:SHOWN]}
+
+
+LOAD_COLUMNS = "event_id,created_at,user_id,label,metadata"
+
+
+def load_reports(
+    client: Any,
+    *,
+    game: str | None = None,
+    surface: str | None = None,
+    user_id: str | None = None,
+    days: int = 7,
+) -> list[dict]:
+    """Newest launch load-time reports first."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    query = (
+        client.table("analytics_events")
+        .select(LOAD_COLUMNS)
+        .eq("app", APP)
+        .eq("event_name", LOAD_EVENT_NAME)
+        .gte("created_at", since)
+    )
+    for column, value in (("label", game), ("user_id", user_id), ("metadata->>surface", surface)):
+        if value is not None:
+            query = query.eq(column, value)
+    return query.order("created_at", desc=True).limit(MAX_REPORTS).execute().data
+
+
+def _percentile(values: list[float], pct: float) -> int | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, int((len(ordered) - 1) * pct + 0.999999)))
+    return round(ordered[idx])
+
+
+def _load_duration(meta: dict) -> float | None:
+    for key in ("first_frame_ms", "ready_ms", "html_ms", "abandoned_ms", "session_ms"):
+        value = meta.get(key)
+        if isinstance(value, (int, float)):
+            return float(value)
+    return None
+
+
+def _load_bucket(rows: list[dict]) -> dict:
+    metas = [row.get("metadata") or {} for row in rows]
+    durations = [d for m in metas if (d := _load_duration(m)) is not None]
+    ready_ms = [float(m["ready_ms"]) for m in metas if isinstance(m.get("ready_ms"), (int, float))]
+    first_frame_ms = [float(m["first_frame_ms"]) for m in metas if isinstance(m.get("first_frame_ms"), (int, float))]
+    session_ms = [float(m["session_ms"]) for m in metas if isinstance(m.get("session_ms"), (int, float))]
+    abandoned_ms = [float(m["abandoned_ms"]) for m in metas if isinstance(m.get("abandoned_ms"), (int, float))]
+    transfer = [float(m["transfer_bytes"]) for m in metas if isinstance(m.get("transfer_bytes"), (int, float))]
+    ok_outcomes = {"ready", "painted", "loaded"}
+    stuck_outcomes = {"stuck", "unsure"}
+    error_outcomes = {"session_error", "session_timeout", "shelf_error"}
+    abort_outcomes = {"aborted", "reloaded"}
+    ok_count = sum(1 for m in metas if m.get("outcome") in ok_outcomes)
+    stuck_count = sum(1 for m in metas if m.get("outcome") in stuck_outcomes)
+    error_count = sum(1 for m in metas if m.get("outcome") in error_outcomes)
+    aborted_count = sum(1 for m in metas if m.get("outcome") in abort_outcomes)
+    retried = sum(1 for m in metas if (m.get("retries") or 0) > 0)
+    reloaded = sum(
+        1 for m in metas
+        if m.get("outcome") == "reloaded" or m.get("nav_type") == "reload" or (m.get("reloads") or 0) > 0
+    )
+    rage_reloads = sum(1 for m in metas if (m.get("reloads") or 0) >= 2)
+    cache_known = [m for m in metas if m.get("cache") in {"hit", "partial", "miss"}]
+    cache_hits = sum(1 for m in cache_known if m.get("cache") in {"hit", "partial"})
+    p99 = _percentile(durations, 0.99)
+    return {
+        "launches": len(rows),
+        "players": len({row.get("user_id") for row in rows if row.get("user_id")}),
+        "ok_count": ok_count,
+        "stuck_count": stuck_count,
+        "error_count": error_count,
+        "aborted_count": aborted_count,
+        "reload_count": reloaded,
+        "rage_reload_count": rage_reloads,
+        "success_rate_pct": round(100 * ok_count / len(rows), 1) if rows else None,
+        "retry_rate_pct": round(100 * retried / len(rows), 1) if rows else None,
+        "reload_rate_pct": round(100 * reloaded / len(rows), 1) if rows else None,
+        "p50_ms": _percentile(durations, 0.50),
+        "p95_ms": _percentile(durations, 0.95),
+        "p99_ms": p99,
+        "first_frame_p50_ms": _percentile(first_frame_ms, 0.50),
+        "first_frame_p99_ms": _percentile(first_frame_ms, 0.99),
+        "ready_p50_ms": _percentile(ready_ms, 0.50),
+        "median_session_ms": round(median(session_ms)) if session_ms else None,
+        "median_abandoned_ms": round(median(abandoned_ms)) if abandoned_ms else None,
+        "median_transfer_kb": round(median(transfer) / 1024, 1) if transfer else None,
+        "cache_hit_pct": round(100 * cache_hits / len(cache_known), 1) if cache_known else None,
+        "slo_p99_target_ms": LOAD_SLO_P99_MS,
+        "slo_met": (
+            p99 <= LOAD_SLO_P99_MS and stuck_count == 0 and error_count == 0 and aborted_count == 0
+        ) if p99 is not None else None,
+    }
+
+
+def _load_line(row: dict) -> dict:
+    meta = row.get("metadata") or {}
+    return {
+        "launch_id": row.get("event_id"),
+        "at": row.get("created_at"),
+        "game": row.get("label"),
+        "surface": meta.get("surface"),
+        "entry_source": meta.get("entry_source"),
+        "group": meta.get("group"),
+        "outcome": meta.get("outcome"),
+        "duration_ms": round(_load_duration(meta)) if _load_duration(meta) is not None else None,
+        "session_ms": round(meta["session_ms"]) if isinstance(meta.get("session_ms"), (int, float)) else None,
+        "html_ms": round(meta["html_ms"]) if isinstance(meta.get("html_ms"), (int, float)) else None,
+        "ready_ms": round(meta["ready_ms"]) if isinstance(meta.get("ready_ms"), (int, float)) else None,
+        "first_frame_ms": round(meta["first_frame_ms"]) if isinstance(meta.get("first_frame_ms"), (int, float)) else None,
+        "abandoned_ms": round(meta["abandoned_ms"]) if isinstance(meta.get("abandoned_ms"), (int, float)) else None,
+        "retries": meta.get("retries", 0),
+        "reloads": meta.get("reloads", 0),
+        "nav_type": meta.get("nav_type"),
+        "cache": meta.get("cache"),
+        "transfer_kb": round(meta["transfer_bytes"] / 1024, 1) if isinstance(meta.get("transfer_bytes"), (int, float)) else None,
+        "connection": meta.get("connection"),
+        "browser": meta.get("browser"),
+        "request_id": meta.get("request_id"),
+        "error": meta.get("error"),
+    }
+
+
+def _load_alerts(by_game: dict[str, dict]) -> dict:
+    slo_breached = [
+        {"game": game, "p99_ms": stats["p99_ms"], "launches": stats["launches"]}
+        for game, stats in by_game.items()
+        if stats["p99_ms"] is not None and stats["p99_ms"] > LOAD_SLO_P99_MS
+    ]
+    high_reload = [
+        {
+            "game": game,
+            "reload_rate_pct": stats["reload_rate_pct"],
+            "reload_count": stats["reload_count"],
+            "rage_reload_count": stats["rage_reload_count"],
+            "launches": stats["launches"],
+        }
+        for game, stats in by_game.items()
+        if stats["rage_reload_count"] > 0
+        or (stats["launches"] >= 2 and (stats["reload_rate_pct"] or 0) >= 15.0)
+    ]
+    high_stuck = [
+        {
+            "game": game,
+            "stuck_count": stats["stuck_count"],
+            "error_count": stats["error_count"],
+            "aborted_count": stats["aborted_count"],
+            "launches": stats["launches"],
+        }
+        for game, stats in by_game.items()
+        if stats["stuck_count"] > 0 or stats["error_count"] > 0
+    ]
+    return {
+        "needs_attention": bool(slo_breached or high_reload or high_stuck),
+        "slo_breached_games": sorted(slo_breached, key=lambda item: item["p99_ms"], reverse=True),
+        "high_reload_games": sorted(high_reload, key=lambda item: (item["rage_reload_count"], item["reload_rate_pct"] or 0), reverse=True),
+        "high_stuck_games": sorted(high_stuck, key=lambda item: item["stuck_count"] + item["error_count"], reverse=True),
+    }
+
+
+def summarize_loads(rows: list[dict]) -> dict:
+    overall = _load_bucket(rows)
+    by_game = {
+        game: _load_bucket(part)
+        for game, part in _groups(rows, lambda row: row.get("label") or "unknown").items()
+    }
+    by_connection = [
+        {"connection": conn, **_load_bucket(part)}
+        for conn, part in _groups(rows, lambda row: (row.get("metadata") or {}).get("connection") or "unknown").items()
+    ]
+    by_entry_source = [
+        {"entry_source": source, **_load_bucket(part)}
+        for source, part in _groups(rows, lambda row: (row.get("metadata") or {}).get("entry_source") or "unknown").items()
+    ]
+    lines = [_load_line(row) for row in rows]
+    slowest = sorted(lines, key=lambda line: line["duration_ms"] or 0, reverse=True)[:SHOWN]
+    return {
+        "overall": overall,
+        "alerts": _load_alerts(by_game),
+        "more_reports_exist": len(rows) == MAX_REPORTS,
+        "games": dict(sorted(by_game.items(), key=lambda kv: kv[1]["p99_ms"] or 0, reverse=True)),
+        "by_connection": sorted(by_connection, key=lambda item: item["p99_ms"] or 0, reverse=True),
+        "by_entry_source": sorted(by_entry_source, key=lambda item: item["launches"], reverse=True),
+        "slowest": slowest,
+        "newest": lines[:SHOWN],
+    }

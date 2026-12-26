@@ -1,20 +1,27 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+import secrets
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import cached_property
 from threading import Lock
+from time import perf_counter
 from typing import Any, Literal
 
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Mount, WebSocketRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
+SLOW_REQUEST_MS = 1000.0
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 Surface = Literal["http", "mcp"]
 UNMATCHED_ROUTE = "(unmatched)"
@@ -247,21 +254,43 @@ class RouteUsageMiddleware:
             await self.app(scope, receive, send)
             return
         app_root_path = scope.get("root_path", "")
-        scope.setdefault("state", {})
+        state = scope.setdefault("state", {})
+        incoming_id = Headers(scope=scope).get("x-request-id", "").strip()
+        request_id = incoming_id if _SAFE_REQUEST_ID.fullmatch(incoming_id) else secrets.token_hex(6)
+        state["request_id"] = request_id
+        started = perf_counter()
         status = 500
+        error_type: str | None = None
 
         async def send_with_status(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
+                elapsed_ms = round((perf_counter() - started) * 1000, 1)
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                if "x-request-id" not in headers:
+                    headers["x-request-id"] = request_id
+                headers.append("server-timing", f"app;dur={elapsed_ms}")
             await send(message)
 
         try:
             await self.app(scope, receive, send_with_status)
+        except Exception as exc:
+            error_type = type(exc).__name__
+            raise
         finally:
-            self._record(scope, app_root_path, status)
+            duration_ms = round((perf_counter() - started) * 1000, 1)
+            self._record(scope, app_root_path, status, duration_ms, request_id, error_type)
 
-    def _record(self, scope: Scope, app_root_path: str, status: int) -> None:
+    def _record(
+        self,
+        scope: Scope,
+        app_root_path: str,
+        status: int,
+        duration_ms: float = 0.0,
+        request_id: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
         try:
             route = self.templates.template(scope, app_root_path)
             if route in SKIPPED_ROUTES:
@@ -270,8 +299,23 @@ class RouteUsageMiddleware:
                 self.usage.record("http", UNMATCHED_ROUTE, ANY_METHOD, status)
                 return
             method = scope["method"] if scope["method"] in HTTP_METHODS else ANY_METHOD
+            project = http_project(route)
             user_id = scope.get("state", {}).get("route_usage_user_id")
-            self.usage.record("http", route, method, status, user_id, http_project(route))
+            self.usage.record("http", route, method, status, user_id, project)
+            if status >= 500 or duration_ms >= SLOW_REQUEST_MS:
+                event = "server_error" if status >= 500 else "slow_request"
+                payload: dict[str, Any] = {
+                    "event": event,
+                    "request_id": request_id,
+                    "route": route,
+                    "method": method,
+                    "status": status,
+                    "duration_ms": duration_ms,
+                    "project": project,
+                }
+                if error_type:
+                    payload["error_type"] = error_type
+                logger.warning("%s", json.dumps(payload, separators=(",", ":")))
         except Exception:
             logger.warning("Route usage could not record a request", exc_info=True)
 

@@ -48,14 +48,14 @@ function Toy({className, label, onPoke, children, ...rest}) {
   );
 }
 
-function GameButton({className, game, opening, busy, onPlay, children}) {
+function GameButton({className, game, opening, busy, onPlay, onWarm, children}) {
   return (
     <button
       type="button"
       className={`${className}${opening ? ' is-opening' : ''}`}
       aria-label={`Play ${game.title}`}
       aria-disabled={busy}
-      onPointerDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => { event.stopPropagation(); onWarm?.(game); }}
       onClick={() => onPlay(game)}
     >
       {children}
@@ -64,7 +64,7 @@ function GameButton({className, game, opening, busy, onPlay, children}) {
   );
 }
 
-function PlaceButton({place, game, opening, busy, onPlay}) {
+function PlaceButton({place, game, opening, busy, onPlay, onWarm}) {
   const {Art, spot, sound, toy} = place;
   const art = <svg className="km-svg" viewBox="0 0 300 260" aria-hidden="true"><Art /></svg>;
   if (!game) {
@@ -80,14 +80,15 @@ function PlaceButton({place, game, opening, busy, onPlay}) {
       game={game}
       opening={opening}
       busy={busy}
-      onPlay={() => onPlay(game, sound)}
+      onPlay={() => onPlay(game, sound, 'meadow')}
+      onWarm={onWarm}
     >
       {art}
     </GameButton>
   );
 }
 
-function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
+function Train({cars, openingId, busy, onPlay, onWarm, onOpenFridge}) {
   const trackRef = useRef(null);
   const [longer, setLonger] = useState(false);
 
@@ -126,7 +127,7 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
         {cars.map((car, index) => (
           <li key={car.key}>
             {car.game ? (
-              <GameButton className="km-car" game={car.game} opening={openingId === car.game.id} busy={busy} onPlay={(game) => onPlay(game, 'toot')}>
+              <GameButton className="km-car" game={car.game} opening={openingId === car.game.id} busy={busy} onPlay={(game) => onPlay(game, 'toot', 'train')} onWarm={onWarm}>
                 <CarArt id={car.game.id} index={index} thumb={playerAssetUrl(car.game.thumb_url)} />
               </GameButton>
             ) : (
@@ -146,7 +147,7 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
   );
 }
 
-export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, onPlay, onOpenFridge}) {
+export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, onPlay, onWarm, onOpenFridge}) {
   const [night, setNight] = useState(isNightNow);
   const [weather, setWeather] = useState('clear');
   const [frogSpot, setFrogSpot] = useState(0);
@@ -170,11 +171,11 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
     ? [cars.slice(0, Math.ceil(cars.length / 2)), cars.slice(Math.ceil(cars.length / 2))]
     : [cars];
 
-  const play = useCallback((game, sound) => {
+  const play = useCallback((game, sound, entrySource = 'meadow') => {
     if (openingId) return;
     KIDS_SOUNDS[sound]();
     KIDS_SOUNDS.open();
-    onPlay(game);
+    onPlay(game, {entrySource});
   }, [onPlay, openingId]);
 
   const sprinkle = (event) => {
@@ -243,11 +244,11 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
       </svg>
 
       {places.map(([id, place]) => (
-        <PlaceButton key={id} place={place} game={byId.get(id)} opening={openingId === id} busy={Boolean(openingId)} onPlay={play} />
+        <PlaceButton key={id} place={place} game={byId.get(id)} opening={openingId === id} busy={Boolean(openingId)} onPlay={play} onWarm={onWarm} />
       ))}
 
       {pokemon && (
-        <GameButton className="km-balloon" game={pokemon} opening={openingId === POKEMON} busy={Boolean(openingId)} onPlay={(game) => play(game, 'pop')}>
+        <GameButton className="km-balloon" game={pokemon} opening={openingId === POKEMON} busy={Boolean(openingId)} onPlay={(game) => play(game, 'pop', 'balloon')} onWarm={onWarm}>
           <BalloonArt />
         </GameButton>
       )}
@@ -276,7 +277,7 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
 
       <div className="km-rails">
         {rows.map((row, i) => (
-          <Train key={i} cars={row} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} />
+          <Train key={i} cars={row} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onWarm={onWarm} onOpenFridge={onOpenFridge} />
         ))}
       </div>
 

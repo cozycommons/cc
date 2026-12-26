@@ -352,4 +352,169 @@ describe('KidsArcade', () => {
       cafSpy.mockRestore();
     }
   });
+
+  it('retries a transient 503 session launch automatically without failing the tap', async () => {
+    const answer = fetch.getMockImplementation();
+    let sessionCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+        if (sessionCalls === 1) return {ok: false, status: 503, json: async () => ({detail: 'Busy'})};
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
+    expect(sessionCalls).toBe(2);
+  });
+
+  it('reuses a valid launch ticket on repeat opens and mints a fresh one on Try again', async () => {
+    const answer = fetch.getMockImplementation();
+    let sessionCalls = 0;
+    const futureExp = Math.floor(Date.now() / 1000) + 12 * 3600;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            id: `sess-${sessionCalls}`,
+            game: 'bath-time',
+            kind: 'web_bundle',
+            launch_url: `http://localhost:8000/arcade/w/wl.ticket${sessionCalls}.sig/`,
+            expires_at: futureExp,
+          }),
+        };
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const first = await screen.findByTitle('Bath Time game');
+    expect(first.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+    expect(sessionCalls).toBe(1);
+
+    fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+    await waitFor(() => expect(screen.queryByTitle('Bath Time game')).toBeNull());
+
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      fireEvent.click(screen.getByRole('button', {name: 'Play Bath Time'}));
+      const second = await screen.findByTitle('Bath Time game');
+      expect(second.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+      expect(sessionCalls).toBe(1);
+
+      act(() => { vi.advanceTimersByTime(20500); });
+      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(screen.getByTitle('Bath Time game').getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket2.sig/'));
+    expect(sessionCalls).toBe(2);
+  });
+
+  it('offers Try again on the shelf when the initial catalog load fails', async () => {
+    const answer = fetch.getMockImplementation();
+    let pkgCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/package')) {
+        pkgCalls += 1;
+        if (pkgCalls <= 2) return {ok: false, status: 503, json: async () => ({detail: 'Shelf temporarily unavailable'})};
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const retryBtn = await screen.findByRole('button', {name: 'Try again'});
+    expect(screen.getByText('Shelf temporarily unavailable')).toBeInTheDocument();
+    fireEvent.click(retryBtn);
+    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+  });
+
+  it('prewarms shared blobs on the meadow, warms tickets on pointerDown, and reports painted load telemetry', async () => {
+    const originalBundle = shared.bundle;
+    shared.bundle = {
+      ...originalBundle,
+      version: 'a'.repeat(64),
+      kids_preload: ['/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js'],
+    };
+    const answer = fetch.getMockImplementation();
+    const telemetryPosts = [];
+    let sessionCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/telemetry/load') && options?.method === 'POST') {
+        telemetryPosts.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({})};
+      }
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+      }
+      return answer(url, options);
+    });
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
+      await waitFor(() => {
+        const prefetch = document.head.querySelector('link[rel="prefetch"]');
+        expect(prefetch?.getAttribute('href')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js');
+      });
+
+      // pointerDown warms the session ticket; subsequent click reuses the in-flight/cached ticket (1 POST total).
+      fireEvent.pointerDown(playBtn);
+      fireEvent.click(playBtn);
+      const frame = await screen.findByTitle('Bath Time game');
+      expect(sessionCalls).toBe(1);
+
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: 'http://localhost:8000',
+          source: frame.contentWindow,
+          data: {type: 'cozy-game-painted', game: 'bath-time', transferBytes: 4096, requestCount: 0, cachedCount: 52},
+        }));
+      });
+      await waitFor(() => expect(telemetryPosts.some((p) => p.outcome === 'painted')).toBe(true));
+      const painted = telemetryPosts.find((p) => p.outcome === 'painted');
+      expect(painted.game).toBe('bath-time');
+      expect(painted.surface).toBe('kids');
+      expect(painted.cache).toBe('hit');
+      expect(painted.cached_count).toBe(52);
+      expect(painted.transfer_bytes).toBe(4096);
+    } finally {
+      shared.bundle = originalBundle;
+    }
+  });
+
+  it('catches mid-load pagehide aborts and interrupted reloads on the next page open', async () => {
+    const answer = fetch.getMockImplementation();
+    const telemetryPosts = [];
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/telemetry/load') && options?.method === 'POST') {
+        telemetryPosts.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({})};
+      }
+      return answer(url, options);
+    });
+
+    const firstMount = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    await screen.findByTitle('Bath Time game');
+
+    // User hits browser refresh before the game finishes loading.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'aborted')).toBe(true));
+    const aborted = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'aborted');
+    expect(typeof aborted.abandoned_ms).toBe('number');
+    firstMount.unmount();
+
+    // Next mount after the refresh sees the unfinished breadcrumb and counts the reload.
+    telemetryPosts.length = 0;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'reloaded')).toBe(true));
+    const reloaded = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'reloaded');
+    expect(reloaded.launch_id).toBe(aborted.launch_id);
+    expect(reloaded.reloads).toBeGreaterThanOrEqual(1);
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === '_shelf' && p.outcome === 'ready')).toBe(true));
+    const shelfReport = telemetryPosts.find((p) => p.game === '_shelf' && p.outcome === 'ready');
+    expect(shelfReport.reloads).toBeGreaterThanOrEqual(1);
+  });
 });

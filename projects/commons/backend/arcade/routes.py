@@ -1,4 +1,5 @@
 """Commons profile APIs plus an isolated legacy movie protocol."""
+import base64
 import hashlib
 import hmac
 import json
@@ -515,7 +516,8 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     if game.get("kind") == "web_bundle":
-        display_name = state.display_name(str(user.id))
+        is_kids = str(game.get("group") or "").strip().lower() == "kids"
+        display_name = None if is_kids else state.display_name(str(user.id))
         ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
         profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
         base = public_origin(request)
@@ -688,6 +690,10 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "cores/mgba/core.wasm": "cores/mgba/core.wasm",
     "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
     "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
+    "engine/love.wasm": "engine/love.wasm",
+    "engine/love.js": "engine/love.js",
+    "g1r.love": "g1r.love",
+    "vendor/three.js": "vendor/three.js",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
@@ -700,24 +706,30 @@ def web_media_type(name: str, manifest_type: str) -> str:
     return WEB_SCRIPT_MEDIA_TYPES.get(PurePosixPath(name).suffix.lower(), manifest_type)
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
-    """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
+    """A package file, served zstd-, Brotli-, or gzip-compressed when a sidecar exists and the browser accepts it."""
+    from compression import accepted_encodings
     headers = {"X-Content-Type-Options": "nosniff", **cache}
+    zst_path = path.with_name(path.name + ".zst")
     br_path = path.with_name(path.name + ".br")
     gz_path = path.with_name(path.name + ".gz")
-    if br_path.is_file() or gz_path.is_file():
+    if zst_path.is_file() or br_path.is_file() or gz_path.is_file():
         headers["Vary"] = "Accept-Encoding"
         resolved_type = media_type or mimetypes.guess_type(path.name)[0]
-        if br_path.is_file() and "br" in accept_encoding:
+        accepted = accepted_encodings(accept_encoding)
+        if zst_path.is_file() and "zstd" in accepted:
+            return FileResponse(zst_path, media_type=resolved_type,
+                                headers={**headers, "Content-Encoding": "zstd"})
+        if br_path.is_file() and "br" in accepted:
             return FileResponse(br_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "br"})
-        if gz_path.is_file() and "gzip" in accept_encoding:
+        if gz_path.is_file() and "gzip" in accepted:
             return FileResponse(gz_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media_type, headers=headers)
 
 def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
     path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br"}:
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br", ".zst"}:
         raise HTTPException(404)
     return send_file(path, None, accept_encoding, cache)
 
@@ -741,8 +753,74 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
         return Response(player.script, media_type="text/javascript", headers=headers)
     return serve_player(bundle, name, encoding, IMMUTABLE)
 
+async def _fast_pinned(digest: str, request: Request) -> Package:
+    """Resolve a digest-pinned package without touching the threadpool when already loaded in memory."""
+    override = request.app.dependency_overrides.get(pinned)
+    if override is not None:
+        return override()
+    local = local_package()
+    if local and local.digest == digest:
+        return local
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if packages is not None and DIGEST.fullmatch(digest or ""):
+        loaded = getattr(packages, "loaded", None)
+        if isinstance(loaded, dict) and digest in loaded:
+            return loaded[digest]
+    return await run_in_threadpool(pinned, digest, request)
+
+
+_BLOB_EXT_MEDIA = {
+    "js": "text/javascript",
+    "mjs": "text/javascript",
+    "css": "text/css; charset=utf-8",
+    "wasm": "application/wasm",
+    "mp3": "audio/mpeg",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "svg": "image/svg+xml",
+    "json": "application/json",
+}
+_BOOST_SCRIPT_PATH = Path(__file__).with_name("game_web") / "cozy-kids-boost.js"
+_BOOST_SCRIPT_VARIANTS: dict[str, bytes] | None = None
+
+
+def _boost_payload() -> dict[str, bytes]:
+    global _BOOST_SCRIPT_VARIANTS
+    if _BOOST_SCRIPT_VARIANTS is None:
+        from compression import precompress_memory
+        _BOOST_SCRIPT_VARIANTS = precompress_memory(_BOOST_SCRIPT_PATH.read_bytes())
+    return _BOOST_SCRIPT_VARIANTS
+
+
+@router.get("/v/{digest}/cozy-kids-boost.js", include_in_schema=False)
+async def pinned_kids_boost(digest: str, request: Request):
+    from compression import negotiate_memory
+    await _fast_pinned(digest, request)
+    encoding, body = negotiate_memory(request.headers.get("accept-encoding", ""), _boost_payload())
+    headers = {**IMMUTABLE_WEB_ENGINE, "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    return Response(body, media_type="text/javascript; charset=utf-8", headers=headers)
+
+
+@router.get("/v/{digest}/b/{blob_sha}.{ext}", include_in_schema=False)
+async def pinned_web_blob(digest: str, blob_sha: str, ext: str, request: Request):
+    if not DIGEST.fullmatch(blob_sha) or ext not in _BLOB_EXT_MEDIA:
+        raise HTTPException(404)
+    bundle = await _fast_pinned(digest, request)
+    found = bundle.web_blobs.get(blob_sha)
+    if not found:
+        raise HTTPException(404)
+    path, content_type = found
+    media = _BLOB_EXT_MEDIA.get(ext, content_type)
+    return send_file(path, media, request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
 @router.get("/v/{digest}/assets/{key:path}")
-def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
+async def pinned_asset(key: str, request: Request, digest: str):
+    bundle = await _fast_pinned(digest, request)
     if not key.startswith("web/"):
         return serve_asset(bundle, key, IMMUTABLE_ASSET, request.headers.get("accept-encoding", ""))
     found = bundle.file(key)
@@ -934,13 +1012,20 @@ def package_avatars(bundle: Package) -> dict:
 @router.get("/package")
 def package_status(request: Request, user=Depends(current_user)):
     """The catalog: the games of the active package version."""
-    can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    try:
+        can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        can_install = False
     bundle = local_package() or package_store(request).current()
     extras = _portal_extras(request)
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
     return {"installed": True, "can_install": can_install, "version": bundle.digest,
-            "games": catalog_games(request, bundle), **catalog_covers(bundle), **package_avatars(bundle), **extras}
+            "games": catalog_games(request, bundle),
+            "kids_preload": getattr(bundle, "kids_shared_blobs", []),
+            **catalog_covers(bundle), **package_avatars(bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
@@ -1427,6 +1512,61 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
+_HEAD_TAG_RE = re.compile(rb"<head\b[^>]*>", re.IGNORECASE)
+_DOCTYPE_TAG_RE = re.compile(rb"<!doctype\b[^>]*>", re.IGNORECASE)
+
+
+def _inject_head_snippet(html_bytes: bytes, snippet: bytes) -> bytes:
+    if match := _HEAD_TAG_RE.search(html_bytes):
+        return html_bytes[:match.end()] + snippet + html_bytes[match.end():]
+    if match := _DOCTYPE_TAG_RE.search(html_bytes):
+        return html_bytes[:match.end()] + snippet + html_bytes[match.end():]
+    return snippet + html_bytes
+
+
+def _kids_head_boost(bundle: Package, web_root: str, html_bytes: bytes) -> tuple[bytes, str | None]:
+    """Attach immutable <base>, shared blob importmap/preloads, and audio boost script to Kids index.html."""
+    assets = bundle.manifest.get("assets", {})
+    base_href = f"/arcade/v/{bundle.digest}/assets/{web_root}"
+    head_parts: list[bytes] = [f'<base href="{base_href}">'.encode("ascii")]
+    importmap_hash: str | None = None
+
+    # Deduplicate leaf vendor/three.js across all 33 3D Kids games via a single content-addressed blob.
+    three_entry = assets.get(web_root + "vendor/three.js")
+    if isinstance(three_entry, dict) and three_entry.get("file") in bundle.web_blobs:
+        three_url = f"/arcade/v/{bundle.digest}/b/{three_entry['file']}.js"
+        importmap_json = json.dumps(
+            {"imports": {"./vendor/three.js": three_url, base_href + "vendor/three.js": three_url}},
+            separators=(",", ":"),
+        )
+        digest_b64 = base64.b64encode(hashlib.sha256(importmap_json.encode("utf-8")).digest()).decode("ascii")
+        importmap_hash = f"'sha256-{digest_b64}'"
+        head_parts.append(f'<script type="importmap">{importmap_json}</script>'.encode("utf-8"))
+        html_bytes = html_bytes.replace(b'href="./vendor/three.js"', f'href="{three_url}"'.encode("ascii"))
+
+    # Classic leaf scripts like words.js also deduplicate cleanly across games.
+    words_entry = assets.get(web_root + "words.js")
+    if isinstance(words_entry, dict) and words_entry.get("file") in bundle.web_blobs:
+        words_url = f"/arcade/v/{bundle.digest}/b/{words_entry['file']}.js"
+        html_bytes = html_bytes.replace(b'src="./words.js"', f'src="{words_url}"'.encode("ascii"))
+
+    audio_prefix = web_root + "audio/"
+    audio_map: dict[str, str] = {}
+    for key, entry in assets.items():
+        if isinstance(key, str) and key.startswith(audio_prefix) and key.endswith(".mp3") and isinstance(entry, dict):
+            sha = entry.get("file", "")
+            if sha in bundle.web_blobs:
+                audio_map[key[len(audio_prefix):]] = f"/arcade/v/{bundle.digest}/b/{sha}.mp3"
+    if audio_map:
+        cfg_json = json.dumps({"digest": bundle.digest, "audio": audio_map}, separators=(",", ":"))
+        head_parts.append(
+            f'<script type="application/json" id="cozy-kids-blobs">{cfg_json}</script>'
+            f'<script src="/arcade/v/{bundle.digest}/cozy-kids-boost.js"></script>'.encode("utf-8")
+        )
+
+    return _inject_head_snippet(html_bytes, b"".join(head_parts)), importmap_hash
+
+
 def _serve_web_bundle_asset(
     game_id: str,
     digest: str,
@@ -1434,6 +1574,7 @@ def _serve_web_bundle_asset(
     request: Request,
     *,
     allow_kids_frame: bool = False,
+    monitor_prefix: str = "",
 ) -> Response:
     bundle = _resolve_share_bundle(request, digest)
     if bundle is None:
@@ -1470,14 +1611,22 @@ def _serve_web_bundle_asset(
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
         embeddable = allow_kids_frame and str(game.get("group") or "").strip().lower() == "kids"
-        headers["Content-Security-Policy"] = web_bundle_csp(
+        csp = web_bundle_csp(
             request,
             frame_ancestors=frame_parents(request) if embeddable else None,
         )
         if rel == "index.html":
+            body = path.read_bytes()
+            if embeddable:
+                body, importmap_hash = _kids_head_boost(bundle, web_root, body)
+                if importmap_hash:
+                    csp = csp.replace("script-src 'self'", f"script-src 'self' {importmap_hash}", 1)
+            headers["Content-Security-Policy"] = csp
+            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if embeddable and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
             # Last, so that it comes after a game's import map and never delays the game.
-            monitor = f'<script type="module" async src="cozy-perf-auto.mjs?game={game_id}"></script>'
-            return HTMLResponse(path.read_bytes() + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
+            monitor = f'<script type="module" async src="{monitor_src}"></script>'
+            return HTMLResponse(body + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
+        headers["Content-Security-Policy"] = csp
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 
@@ -1706,12 +1855,14 @@ def member_web_launch_asset(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
+    safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return _serve_web_bundle_asset(
         claims["game"],
         claims["digest"],
         asset_path,
         request,
         allow_kids_frame=True,
+        monitor_prefix=f"/arcade/w/{safe_ticket}/",
     )
 
 

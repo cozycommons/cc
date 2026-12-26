@@ -14,6 +14,7 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   const Page = lazyWithRecovery(importer);
   render(<ChunkErrorBoundary><Suspense fallback={null}><Page /></Suspense></ChunkErrorBoundary>);
   expect(await screen.findByRole('alert')).toHaveTextContent('This page couldn’t load');
+  expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
   expect(importer).toHaveBeenCalledOnce();
   expect(recoverChunkLoad).toHaveBeenCalledWith(error);
 });
