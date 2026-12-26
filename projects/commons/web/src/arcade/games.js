@@ -101,8 +101,8 @@ export const GAME_INFO = {
   'pokemon-gen1': {
     genre: 'Handheld · Adventure', by: 'Your own game files', site: 'Gen 1 Recompilation Project', year: 2026,
     input: 'Touch or keyboard',
-    summary: 'Explore is for little ones: tap to walk, find Pokémon in twelve places and try play battles nobody loses. Whole game is the full adventure. Plays from your own copy in Cozy Fridge, and progress follows you between devices.',
-    controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
+    summary: 'Tap to walk, find Pokémon in twelve places and try play battles nobody loses. Plays from your own copy in Cozy Fridge, and progress follows you between devices.',
+    controls: {Explore: 'Tap / Click'},
   },
   handheld: {
     genre: 'Handheld · Your own games', by: 'mGBA and melonDS', site: 'Open source', year: 2026,

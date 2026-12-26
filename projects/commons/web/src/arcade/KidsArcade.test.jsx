@@ -103,6 +103,26 @@ describe('KidsArcade', () => {
     expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
   });
 
+  it('sorts a long shelf into labelled tabs, keeps every game reachable and remembers the tab', async () => {
+    const before = shared.bundle;
+    const ids = ['animal-band', 'dino-eggs', 'fire-truck', 'big-dig', 'pizza-oven', 'splash-pond', 'marble-run', 'brand-new-game'];
+    shared.bundle = {...before, games: ids.map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'}))};
+    try {
+      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await screen.findByRole('button', {name: 'Animals'});
+      const tabs = within(screen.getByRole('group', {name: 'Kinds of games'})).getAllByRole('button');
+      expect(tabs.map((tab) => tab.textContent)).toEqual(['Animals', 'Rides', 'Food', 'Splash', 'Toys']);
+      const found = tabs.flatMap((tab) => { fireEvent.click(tab); return shelf(); });
+      expect(found.sort()).toEqual(ids.map((id) => `Play ${id}`).sort());
+      expect(shelf()).toEqual(['Play marble-run', 'Play brand-new-game']);
+      view.unmount();
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(await screen.findByRole('button', {name: 'Toys'})).toHaveAttribute('aria-pressed', 'true');
+    } finally {
+      shared.bundle = before;
+    }
+  });
+
   it('shows games without waiting for Cozy Fridge', async () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
