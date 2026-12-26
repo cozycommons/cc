@@ -180,16 +180,4 @@ describe('SmartHomeSimulator', () => {
     fireEvent.click(screen.getByRole('button', { name: /confirm revoke/i }));
     await waitFor(() => expect(mockRevokeHomeToken).toHaveBeenCalledTimes(1));
   });
-
-  it('hides the last account\'s home when another tab switches account', async () => {
-    const page = () => <MemoryRouter initialEntries={['/smart-home/simulator?mode=live']}><SmartHomeSimulator /></MemoryRouter>;
-    mockUseCozyAuth.mockReturnValue({ loading: false, user: { id: 'ana' }, supabase: {}, signIn: vi.fn() });
-    mockFetchHomeState.mockResolvedValue({ profile: { name: 'Ana home', layout: { rooms: [] }, device_pins: {} }, snapshot: null });
-    const view = render(page());
-    expect(await screen.findByText('Ana home')).toBeTruthy();
-    mockFetchHomeState.mockReturnValue(new Promise(() => {}));
-    mockUseCozyAuth.mockReturnValue({ loading: false, user: { id: 'ben' }, supabase: {}, signIn: vi.fn() });
-    view.rerender(page());
-    expect(screen.queryByText('Ana home')).toBeNull();
-  });
 });

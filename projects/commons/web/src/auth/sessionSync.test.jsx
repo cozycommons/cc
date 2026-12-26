@@ -1,16 +1,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { followSession, syncSessionAcrossTabs, useAccountKey } from './sessionSync.js';
+import { SESSION_KEY as KEY, closeTab, newTab, sessionFor as session, storageEvent as storage, storeSession as store } from './testAccountSwitch.jsx';
 
-const KEY = 'sb-project-auth-token';
-const session = (id, token = `token-${id}`, user = {}) => ({
-  access_token: token, refresh_token: `refresh-${id}`, token_type: 'bearer', expires_in: 3600,
-  expires_at: Math.floor(Date.now() / 1000) + 3600,
-  user: { id, email: `${id}@example.test`, user_metadata: { full_name: id }, ...user },
-});
-// What another tab leaves behind. No supabase-js broadcast arrives, as in a suspended tab.
-const store = (value) => (value ? localStorage.setItem(KEY, JSON.stringify(value)) : localStorage.removeItem(KEY));
-const storage = (key = KEY) => window.dispatchEvent(new StorageEvent('storage', { key }));
 const pageshow = (persisted) => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted }));
 const pathways = [
   ['a storage event', () => storage()],
@@ -18,30 +10,14 @@ const pathways = [
   ['a back/forward cache restore', () => pageshow(true)],
 ];
 
-let client;
 async function open(initial) {
   store(initial);
   const { getClient } = await import('../supabase.js');
-  client = getClient();
-  return client;
+  return getClient();
 }
 
-beforeEach(() => {
-  vi.resetModules();
-  vi.stubEnv('VITE_SUPABASE_URL', 'https://project.supabase.co');
-  vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'test-anon-key');
-  vi.stubGlobal('BroadcastChannel', undefined);
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
-  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  localStorage.clear();
-});
-afterEach(async () => {
-  cleanup();
-  await client?.auth.stopAutoRefresh?.();
-  client = null;
-  vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
-  localStorage.clear();
-});
+beforeEach(newTab);
+afterEach(async () => { cleanup(); await closeTab(); });
 
 it.each(pathways)('the header identity follows sign-in, account switch and sign-out after %s', async (_name, wake) => {
   await open(null);

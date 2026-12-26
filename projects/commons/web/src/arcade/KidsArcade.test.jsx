@@ -214,17 +214,6 @@ describe('KidsArcade', () => {
     expect(screen.queryByTitle('Bubble Meadow game')).toBeNull();
   });
 
-  it.each([
-    ['signs out', null],
-    ['switches account', {user: {id: 'bob'}, access_token: 'bob-token'}],
-  ])('does not flash the previous account’s cached games when another tab %s', async (_name, next) => {
-    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
-    fetch.mockImplementation(() => new Promise(() => {}));
-    await switchTo(next);
-    expect(screen.queryByRole('button', {name: 'Play Bath Time'})).toBeNull();
-  });
-
   it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {audioSession: {type: 'auto'}}));
     const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
