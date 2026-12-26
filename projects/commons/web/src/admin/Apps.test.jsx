@@ -24,9 +24,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it('shows public access, the app link, and the locked manifest owner', async () => {
-  render(<Apps onAccessLost={vi.fn()} />);
+  render(<Apps project="ping" onAccessLost={vi.fn()} />);
   expect(await screen.findByRole('link', { name: 'Open app ↗' })).toHaveAttribute('href', ping.url);
-  expect(screen.getByText('Public — signed-in users are automatically members')).toBeInTheDocument();
+  expect(screen.getByText('Anyone signed in can use it.')).toBeInTheDocument();
   expect(screen.getByRole('combobox', { name: 'Role for Jason' })).toBeDisabled();
   expect(screen.getByRole('option', { name: 'Owner (manifest)' }).selected).toBe(true);
 });
@@ -39,7 +39,7 @@ it('adds a member, changes their role, and removes their explicit assignment', a
     const { role } = options.body;
     return { name: ping.name, owner: ping.owner, members: role === 'none' ? ping.members : { ...ping.members, friend: role } };
   });
-  render(<Apps onAccessLost={vi.fn()} />);
+  render(<Apps project="ping" onAccessLost={vi.fn()} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Add Alex' }));
 
   const table = within(screen.getByRole('table'));
@@ -65,4 +65,11 @@ it('reports lost admin access', async () => {
   adminRequest.mockRejectedValueOnce(Object.assign(new Error('Access denied'), { status: 403 }));
   render(<Apps onAccessLost={onAccessLost} />);
   await vi.waitFor(() => expect(onAccessLost).toHaveBeenCalledWith(403));
+});
+
+it('lists apps and opens one', async () => {
+  const onSelect = vi.fn();
+  render(<Apps onSelect={onSelect} onAccessLost={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Ping/ }));
+  expect(onSelect).toHaveBeenCalledWith('ping');
 });
