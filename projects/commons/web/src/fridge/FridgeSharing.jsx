@@ -4,6 +4,7 @@ import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes, problem } from './fridgeContent.js';
 import { SECTIONS, peopleOf, rowState, shareRows } from './sharing.js';
+import { useGrants } from './useGrants.js';
 
 const nameOf = (person) => person.name || person.typed || `Account ${person.id.slice(0, 8)}`;
 
@@ -68,7 +69,7 @@ function KidsStatus({ rows, person }) {
 }
 
 export default function FridgeSharing({ items }) {
-  const [grants, setGrants] = useState(null);
+  const { grants, saving, load: loadGrants, change: changeGrants } = useGrants();
   const [testAccounts, setTestAccounts] = useState([]);
   const [added, setAdded] = useState([]);
   const [picked, setPicked] = useState(null);
@@ -88,14 +89,14 @@ export default function FridgeSharing({ items }) {
     ]).then(
       ([answer, testers]) => {
         if (!gone) {
-          setGrants(answer.grants || []);
+          loadGrants(answer.grants || []);
           setTestAccounts(Array.isArray(testers?.test_accounts) ? testers.test_accounts : []);
         }
       },
       (err) => { if (!gone) setError(problem(err)); },
     );
     return () => { gone = true; };
-  }, [attempt]);
+  }, [attempt, loadGrants]);
 
   const rows = useMemo(() => shareRows(items), [items]);
   const testIds = useMemo(() => new Set(testAccounts.map((entry) => entry.user_id)), [testAccounts]);
@@ -124,16 +125,18 @@ export default function FridgeSharing({ items }) {
     }
   };
 
-  const change = (shared, libraryIds, said) => run(async () => {
-    const answer = await commonsRequest('/fridge/grants', {
-      method: 'PUT',
-      body: { grantee_user_id: person.id, shared, ...(libraryIds ? { library_ids: libraryIds } : {}) },
-    });
+  const change = async (shared, libraryIds, said) => {
     setAdded((list) => (list.some(({ id }) => id === person.id) ? list : [...list, { ...person, grants: new Map() }]));
     setPicked(person.id);
-    setGrants(answer.grants || []);
-    setNotice(said);
-  });
+    setError('');
+    setNotice('');
+    try {
+      await changeGrants(person, shared, libraryIds);
+      setNotice(said);
+    } catch (err) {
+      setError(problem(err));
+    }
+  };
 
   const add = (event) => {
     event.preventDefault();

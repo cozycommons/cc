@@ -8,6 +8,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
 import Analytics from './Analytics.jsx';
+import ConnectAgent from './ConnectAgent.jsx';
 import Projects from './Projects.jsx';
 import TestAccounts from './TestAccounts.jsx';
 import Users from './Users.jsx';
@@ -23,6 +24,7 @@ export default function Admin() {
   const requested = params.get('section');
   const section = requested === 'apps' ? 'projects' : requested === 'people' ? 'users'
     : Object.hasOwn(sections, requested) ? requested : params.has('project') ? 'projects' : 'analytics';
+  const connect = section === 'testers' ? params.get('connect') : null;
   const [access, setAccess] = useState('loading');
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
@@ -95,13 +97,13 @@ export default function Admin() {
   return <div className="commons-theme admin-workspace">
     <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
-      <header className="admin-intro">
+      {!connect && <header className="admin-intro">
         <h1>Admin</h1>
         <p>Manage Cozy Chat invites, Cozy App roles, Commons users, and analytics.</p>
         <a href="https://apps.cozycommons.dev">Open apps.cozycommons.dev ↗</a>
         <p className="admin-muted">Use apps.cozycommons.dev for your personal app launcher and self-service app-owner controls.</p>
-      </header>
-      {access === 'allowed' ? <>
+      </header>}
+      {access === 'allowed' && connect ? <ConnectAgent code={connect} onAccessLost={accessLost} /> : access === 'allowed' ? <>
         <nav className="admin-nav" aria-label="Admin sections">
           {Object.entries(sections).map(([key, label]) => <Link key={key} to={sectionLink(key)} aria-current={section === key ? 'page' : undefined}>{label}</Link>)}
         </nav>
@@ -116,7 +118,8 @@ export default function Admin() {
           else search.delete('project');
           setParams(search);
         }} />}
-      </> : <section className="admin-panel">
+      </> : <section className={connect ? 'admin-connect' : 'admin-panel'}>
+        {connect && <><h1>Connect an agent</h1><p>Sign in, then tap Allow.</p></>}
         {access === 'loading' && <Loading label="Loading admin" />}
         {access === 'signed-out' && <Button onClick={signIn}>Sign in with Google</Button>}
         {access === 'denied' && <><p>Access denied</p><Button variant="outline" onClick={signOut}>Sign out</Button></>}
