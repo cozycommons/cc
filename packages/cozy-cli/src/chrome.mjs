@@ -63,7 +63,7 @@ export async function openChrome(path) {
     });
     socket = new WebSocket(address);
     await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = () => reject(new Error('Chrome closed')); });
-    socket.onclose = () => { for (const done of [...waiting.values()]) done({error: {message: 'Chrome closed'}}); };
+    socket.onclose = () => { for (const done of Array.from(waiting.values())) done({error: {message: 'Chrome closed'}}); };
     socket.onmessage = ({data}) => {
       const message = JSON.parse(data);
       if (message.id) waiting.get(message.id)?.(message);

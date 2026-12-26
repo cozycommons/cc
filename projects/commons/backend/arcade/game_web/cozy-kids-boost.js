@@ -4,7 +4,7 @@
   var cfg;
   try {
     cfg = JSON.parse(el.textContent || '{}');
-  } catch (_) {
+  } catch {
     return;
   }
   var map = cfg.audio || {};
@@ -53,7 +53,7 @@
     try {
       var saved = localStorage.getItem('peekaboo-lang');
       if (saved === 'yue' || saved === 'en' || saved === 'zh') lang = saved;
-    } catch (_) {}
+    } catch {}
     if (lang === 'en') return 'say-';
     return lang + '-';
   }

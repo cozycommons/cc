@@ -30,7 +30,7 @@ function Palette({ issues, go }: { issues: Issue[]; go: Go }) {
   const [query, setQuery] = useState("");
   const words = query.trim().toLowerCase();
   const code = decodePhotoCode(query);
-  const codes = code.ok && code.normalized ? [code.normalized] : /^cz/.test(words) ? suggestPhotoCodes(query, 5) : [];
+  const codes = code.ok && code.normalized ? [code.normalized] : words.startsWith("cz") ? suggestPhotoCodes(query, 5) : [];
   const asked = /^(?:perf-?)?([1-9]\d{0,8})$/.exec(words)?.[1];
   const matches = (text: string) => text.toLowerCase().includes(words);
   const views = codes.length ? [] : NAV.filter(({ label }) => matches(label));
