@@ -1,5 +1,5 @@
 import { contentSecurityPolicies, credentialPage, documentKind } from './csp.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -102,6 +102,16 @@ describe('enforced CSP', () => {
     expect(directive(separate.fridge, 'frame-src')).toBe('https://fridge-content.example.test/fridge/c/');
     expect(directive(separate.fridge, 'connect-src')).not.toContain('fridge-content');
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', 'http://fridge-content.example.test')).toThrow();
+  });
+  it('lets the fridge page reach every address its own code asks for', () => {
+    const sources = policies.fridge.match(/connect-src ([^;]+)/)[1].split(' ');
+    const allowed = (url) => sources.some((source) => (source.endsWith('/') ? url.startsWith(source) : url === source));
+    const paths = readdirSync('src/fridge', { recursive: true }).map(String)
+      .filter((file) => /\.jsx?$/.test(file) && !/\.test\.jsx?$/.test(file))
+      .flatMap((file) => [...readFileSync(resolve('src/fridge', file), 'utf8').matchAll(/['"`](\/fridge\/[a-z]+[^'"`?]*)/g)])
+      .map(([, path]) => path.replace(/\$\{[^}]*\}/g, 'x'));
+    expect(paths).toEqual(expect.arrayContaining(['/fridge/library', '/fridge/grants', '/fridge/grants/person']));
+    expect([...new Set(paths)].filter((path) => !allowed(`https://api.example.test${path}`))).toEqual([]);
   });
   it('routes /fridge to its own document', () => {
     expect(config).toContain('~*^/fridge(/|$) "${CSP_FRIDGE}";');
