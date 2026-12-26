@@ -733,6 +733,43 @@ def test_edge_revalidates_route_membership_after_user_lookup(edge, monkeypatch):
     assert edge_check(c, cookie=f'{SESSION}={key}').json()['status'] == 403
 
 
+def test_requests_that_arrive_together_share_one_live_check(edge, monkeypatch):
+    import asyncio
+    import threading
+    from starlette.requests import HTTPConnection
+    _, api = edge
+    auth = api.hosted_auth
+    keys = {who: auth.new_session(TRIP_HOST, f'{who}-token') for who in ('owner', 'viewer')}
+    asked, release = [], threading.Event()
+
+    def user(token):
+        asked.append(token)
+        assert release.wait(5)
+        return {'owner-token': OWNER, 'viewer-token': VIEWER}.get(token)
+
+    monkeypatch.setattr(auth, 'user', user)
+
+    def ask(who):
+        request = HTTPConnection({'type': 'http', 'method': 'GET', 'path': '/', 'headers': [
+            (b'host', TRIP_HOST.encode()), (b'cookie', f'{SESSION}={keys[who]}'.encode())]})
+        return asyncio.ensure_future(auth.shared_browser_user(request, auth.session(request)))
+
+    async def page_load():
+        waiting = [ask('owner') for _ in range(40)] + [ask('viewer')]
+        left = ask('owner')
+        await asyncio.sleep(0)
+        left.cancel()
+        auth.sessions.get(keys['viewer'], consume=True)
+        release.set()
+        assert await asyncio.gather(*waiting) == [OWNER] * 40 + [None]
+        assert sorted(asked) == ['owner-token', 'viewer-token']
+        monkeypatch.setattr(auth, 'user', lambda token: None)
+        assert await ask('owner') is None
+
+    asyncio.run(page_load())
+    assert auth.checks == {}
+
+
 def test_edge_relay_requires_trusted_app_host(edge):
     c, _ = edge
     headers = {'X-Commons-Edge-Host': TRIP_HOST}
