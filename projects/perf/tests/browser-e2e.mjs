@@ -132,11 +132,34 @@ async function openPage(chrome, state) {
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
+  const call = async (fn, ...args) => {
+    const { result: globalObj } = await chrome.page("Runtime.evaluate", { expression: "globalThis" });
+    const { result, exceptionDetails } = await chrome.page("Runtime.callFunctionOn", {
+      objectId: globalObj.objectId,
+      functionDeclaration: fn.toString(),
+      arguments: args.map((value) => ({ value })),
+      awaitPromise: true,
+      returnByValue: true,
+      userGesture: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  const untilFn = async (what, fn, ...args) => {
+    const end = Date.now() + 15_000;
+    while (Date.now() < end) {
+      const value = await call(fn, ...args).catch(() => null);
+      if (value) return value;
+      await new Promise((done) => { setTimeout(done, 40); });
+    }
+    throw new Error(`Never saw: ${what}\nOn the page: ${await run("document.body.innerText.slice(0, 1500)")}\nProblems: ${problems.join("\n")}`);
+  };
   const until = async (expression, what = expression) => {
     const end = Date.now() + 15_000;
     while (Date.now() < end) {
-      const value = await run(`(() => { try { const value = ${expression}; return value instanceof Node ? true : value; } catch { return null; } })()`).catch(() => null);
-      if (value) return value;
+      const reply = await chrome.page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: false, userGesture: true }).catch(() => null);
+      const res = reply && !reply.exceptionDetails ? reply.result : null;
+      if (res && (res.subtype === "node" || (res.type === "object" && res.subtype !== "null") || Boolean(res.value))) return true;
       await new Promise((done) => { setTimeout(done, 40); });
     }
     throw new Error(`Never saw: ${what}\nOn the page: ${await run("document.body.innerText.slice(0, 1500)")}\nProblems: ${problems.join("\n")}`);
@@ -147,17 +170,30 @@ async function openPage(chrome, state) {
     const keyCode = { Enter: 13, Escape: 27 }[key] ?? key.toUpperCase().charCodeAt(0);
     for (const type of ["keyDown", "keyUp"]) await chrome.page("Input.dispatchKeyEvent", { type, key, code, modifiers, windowsVirtualKeyCode: keyCode, ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : type === "keyDown" && text ? { text } : {}) });
   };
-  const click = async (expression) => {
-    const box = await until(`(() => { const found = ${expression}; found.scrollIntoView({ block: "center" }); const { x, y, width, height } = found.getBoundingClientRect(); return width && height ? { x: x + width / 2, y: y + height / 2 } : null; })()`, `something to click: ${expression}`);
+  const clickBox = async (what, fn, ...args) => {
+    const box = await untilFn(what, fn, ...args);
     for (const type of ["mousePressed", "mouseReleased"]) await chrome.page("Input.dispatchMouseEvent", { type, ...box, button: "left", clickCount: 1 });
   };
-  const button = (label, within = "document") => `[...${within}.querySelectorAll("button, a")].find((each) => each.textContent.trim().startsWith(${JSON.stringify(label)}) && each.getClientRects().length)`;
+  const click = async (selector) => clickBox(`something to click: ${selector}`, (sel) => {
+    const found = document.querySelector(sel);
+    if (!found) return null;
+    found.scrollIntoView({ block: "center" });
+    const { x, y, width, height } = found.getBoundingClientRect();
+    return width && height ? { x: x + width / 2, y: y + height / 2 } : null;
+  }, selector);
+  const clickButton = async (label) => clickBox(`button: ${label}`, (wanted) => {
+    const found = [...document.querySelectorAll("button, a")].find((each) => each.textContent.trim().startsWith(wanted) && each.getClientRects().length);
+    if (!found) return null;
+    found.scrollIntoView({ block: "center" });
+    const { x, y, width, height } = found.getBoundingClientRect();
+    return width && height ? { x: x + width / 2, y: y + height / 2 } : null;
+  }, label);
   return {
-    problems, answers, run, until, press, click, button,
+    problems, answers, run, call, until, untilFn, press, click, clickButton,
     write: (text) => chrome.page("Input.insertText", { text }),
     open: async (path) => {
       await chrome.page("Page.navigate", { url: state.origin + path });
-      await until(`location.pathname === ${JSON.stringify(path)} && document.querySelector("main h1")`, `the page at ${path}`);
+      await untilFn(`the page at ${path}`, (wanted) => location.pathname === wanted && Boolean(document.querySelector("main h1")), path);
     },
     resize: ({ width, height, mobile }) => chrome.page("Emulation.setDeviceMetricsOverride", { width, height, mobile, deviceScaleFactor: mobile ? 2 : 1 }),
     shot: async (name) => {
@@ -190,7 +226,7 @@ async function everyView(page, size) {
   for (const [path, title, some] of VIEWS) {
     await step(`${size}: ${title} shows data and fits`, async () => {
       await page.open(path);
-      await page.until(`document.querySelector("h1").textContent === ${JSON.stringify(title)} && document.querySelector(${JSON.stringify(some)})`);
+      await page.untilFn(`${title} at ${size}`, (t, sel) => document.querySelector("h1")?.textContent === t && Boolean(document.querySelector(sel)), title, some);
       await page.fits(`${title} at ${size}`);
       await page.shot(`${size}-${title.split(" ")[0].toLowerCase()}`);
     });
@@ -229,7 +265,7 @@ async function desktop(page, state, perf) {
   });
   await step("desktop: Reopen puts it back", async () => {
     await page.open("/issues/PERF-1");
-    await page.click(page.button("Reopen"));
+    await page.clickButton("Reopen");
     await page.until("document.querySelector('.inspector [data-status=new]')");
     assert.equal((await perf.issue("PERF-1")).issue.status, "new");
   });
@@ -238,11 +274,11 @@ async function desktop(page, state, perf) {
     await page.press("k", process.platform === "darwin" ? 4 : 2);
     await page.until("document.activeElement.closest('.palette')");
     await page.write(CODE.toLowerCase());
-    await page.until(`document.querySelector('.palette [data-highlighted]').innerText.includes(${JSON.stringify(CODE)})`);
+    await page.untilFn("palette code", (wanted) => Boolean(document.querySelector(".palette [data-highlighted]")?.innerText.includes(wanted)), CODE);
     await page.fits("The palette");
     await page.shot("desktop-palette");
     await page.press("Enter");
-    await page.until(`location.pathname === '/codes/${CODE}' && document.querySelector('.launch [data-slot=waterfall-bar]')`);
+    await page.untilFn("code waterfall", (wanted) => location.pathname === `/codes/${wanted}` && Boolean(document.querySelector(".launch [data-slot=waterfall-bar]")), CODE);
     const rows = await page.run("[...document.querySelectorAll('.launch [data-slot=waterfall-row]')].map((each) => each.innerText.replace(/\\s+/g, ' ').trim())");
     for (const wanted of ["connect 90 ms", "download 21.4 s", "queue 5.2 s", "first byte 3.9 s", "transfer 7.2 s", "/arcade/kids/manifest"]) {
       assert.ok(rows.some((row) => row.includes(wanted)), `${wanted} in ${JSON.stringify(rows)}`);
@@ -254,11 +290,19 @@ async function desktop(page, state, perf) {
   });
   await step("desktop: a slow launch strip for few loads, a p99 bar for many", async () => {
     await page.open("/slos");
-    const card = (name) => `document.querySelector('.slo[aria-label=${JSON.stringify(name)}]')`;
-    await page.until(card("truck-wash"));
-    assert.deepEqual(await page.run(`[${card("truck-wash")}.querySelectorAll('.dot').length, Boolean(${card("truck-wash")}.querySelector('.spread')), Boolean(${card("bath-time")}.querySelector('.spread')), ${card("bath-time")}.querySelectorAll('.dot').length]`), [5, false, true, 0]);
-    assert.match(await page.run(`${card("bath-time")}.innerText`), /n=44/);
-    assert.match(await page.run(`${card("truck-wash")}.innerText`), /< 30 samples, showing raw launches/);
+    await page.untilFn("truck-wash card", (name) => Boolean(document.querySelector(`.slo[aria-label="${name}"]`)), "truck-wash");
+    const sloStats = await page.call((first, second) => {
+      const a = document.querySelector(`.slo[aria-label="${first}"]`);
+      const b = document.querySelector(`.slo[aria-label="${second}"]`);
+      return {
+        counts: [a.querySelectorAll(".dot").length, Boolean(a.querySelector(".spread")), Boolean(b.querySelector(".spread")), b.querySelectorAll(".dot").length],
+        firstText: a.innerText,
+        secondText: b.innerText,
+      };
+    }, "truck-wash", "bath-time");
+    assert.deepEqual(sloStats.counts, [5, false, true, 0]);
+    assert.match(sloStats.secondText, /n=44/);
+    assert.match(sloStats.firstText, /< 30 samples, showing raw launches/);
   });
   await step("desktop: the tail is live, stops while hidden and comes back", async () => {
     await page.open("/fridge");
@@ -267,7 +311,7 @@ async function desktop(page, state, perf) {
     await perf.ingest({ source: "api", build: NEW, lost: 0, invalid: 0, events: [{ v: 1, at: Date.now() + 1000, event: "slow_request", route: "/live/one", status: 200, duration_ms: 5100 }] });
     await page.until("document.querySelector('.tail').innerText.includes('/live/one')");
     assert.equal(await page.run("Number(document.querySelector('.counts b').textContent)"), before + 1);
-    const hide = (hidden) => page.run(`(() => { Object.defineProperty(document, "hidden", { configurable: true, value: ${hidden} }); document.dispatchEvent(new Event("visibilitychange")); })()`);
+    const hide = (hidden) => page.call((value) => { Object.defineProperty(document, "hidden", { configurable: true, value }); document.dispatchEvent(new Event("visibilitychange")); }, hidden);
     const open = async () => (await perf.sockets()).filter((socket) => socket === 1).length;
     await hide(true);
     await page.until("document.querySelector('.panel .live').dataset.state === 'hidden'");
@@ -276,15 +320,15 @@ async function desktop(page, state, perf) {
     assert.equal(await open(), 0, "the hidden page let go of its socket");
     await hide(false);
     await page.until("document.querySelector('.panel .live').dataset.state === 'live'");
-    await page.click(page.button("Pause"));
+    await page.clickButton("Pause");
     await page.until("document.querySelector('.panel .live').dataset.state === 'paused'");
-    await page.click(page.button("Resume"));
+    await page.clickButton("Resume");
     await page.until("document.querySelector('.panel .live').dataset.state === 'live'");
   });
   await step("desktop: the second look at the summary is a 304", async () => {
     state.requests.length = 0;
     await page.open("/");
-    await page.click("document.querySelector('.rail-foot .live')");
+    await page.click(".rail-foot .live");
     await page.until("document.querySelector('.rail-foot .live').dataset.answer === 'same'");
     const looks = state.requests.filter(({ path }) => path === "/api/perf/snapshot");
     assert.deepEqual(looks.map(({ status, asked }) => [status, asked !== null]), [[200, false], [304, true]]);
@@ -305,31 +349,31 @@ async function desktop(page, state, perf) {
 async function mobile(page, state) {
   await step("mobile: tap an issue, read it, go back", async () => {
     await page.open("/");
-    await page.click("document.querySelector('.issue')");
+    await page.click(".issue");
     await page.until("document.querySelector('.inspector .launch') && !document.querySelector('.list-pane').getClientRects().length");
     await page.fits("An open issue at mobile");
     await page.shot("mobile-issue");
-    await page.click(page.button("Issues"));
+    await page.clickButton("Issues");
     await page.until("document.querySelector('.list-pane').getClientRects().length");
   });
   await step("mobile: a typo gives a suggestion, and a tap on it the waterfall", async () => {
     await page.open("/codes");
-    await page.click("document.querySelector('.code-field input')");
+    await page.click(".code-field input");
     await page.write(TYPO);
     await page.until(`document.querySelector('.code-says').innerText.includes('One character is wrong')`);
-    await page.click(page.button(CODE));
+    await page.clickButton(CODE);
     await page.until("document.querySelector('.launch [data-slot=waterfall-bar]')");
     await page.fits("A waterfall at mobile");
     await page.shot("mobile-waterfall");
   });
   await step("mobile: the palette opens, and sign out asks the edge", async () => {
-    await page.click("document.querySelector('.search')");
+    await page.click(".search");
     await page.until("document.querySelector('.palette [data-slot=command-item]')");
     await page.fits("The palette at mobile");
     await page.shot("mobile-palette");
     await page.press("Escape");
     await page.until("!document.querySelector('.palette [data-slot=command-item]')?.getClientRects().length");
-    await page.click("document.querySelector('.account button')");
+    await page.click(".account button");
     await page.until("location.pathname === '/' && document.querySelector('.issue')");
     assert.equal(state.signedOut, 1);
   });

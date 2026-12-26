@@ -66,8 +66,12 @@ export async function openChrome(path) {
     socket.onclose = () => { for (const done of Array.from(waiting.values())) done({error: {message: 'Chrome closed'}}); };
     socket.onmessage = ({data}) => {
       const message = JSON.parse(data);
-      if (message.id) waiting.get(message.id)?.(message);
-      else listener(message);
+      if (typeof message.id === 'number') {
+        const done = waiting.get(message.id);
+        if (typeof done === 'function') done(message);
+      } else {
+        listener(message);
+      }
     };
     const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
     const {sessionId} = await send('Target.attachToTarget', {targetId, flatten: true});

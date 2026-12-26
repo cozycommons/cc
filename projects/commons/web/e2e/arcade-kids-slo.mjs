@@ -173,7 +173,8 @@ async function openChrome() {
   socket.onmessage = ({data}) => {
     const msg = JSON.parse(data);
     if (!msg.id) {
-      listeners.get(msg.sessionId)?.(msg);
+      const onEvent = typeof msg.sessionId === 'string' ? listeners.get(msg.sessionId) : null;
+      if (typeof onEvent === 'function') onEvent(msg);
       return;
     }
     const call = waiting.get(msg.id);

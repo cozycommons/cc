@@ -403,7 +403,8 @@ def _serve_matching(
     base_headers: dict[str, str],
 ) -> fridge_routes.Reply | None:
     def unavailable() -> Response:
-        logger.warning("arcade fridge file lookup failed for game %s", game_id, exc_info=True)
+        safe_game = game_id.replace("\r", "").replace("\n", "")
+        logger.warning("arcade fridge file lookup failed for game %s", safe_game, exc_info=True)
         return _refusal_response(StoreRefusal("unavailable"), base_headers)
 
     try:
