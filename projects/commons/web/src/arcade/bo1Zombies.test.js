@@ -130,13 +130,13 @@ describe('Black Ops Zombies numbers', () => {
   });
 
   describe('for a player alone', () => {
-    const start = ({ taken = null } = {}) => {
+    const start = ({ taken = null, pauses = true } = {}) => {
       const memory = fakeMemory();
       const doc = Object.assign(new EventTarget(), { pointerLockElement: taken, hidden: false });
       const state = { menus: 0, client: 10, busy: false, shown: false };
       const canvas = {};
       const game = { ...memory.engine, canvas, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
-      const away = pauseWhenAway({ game, doc, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
+      const away = pauseWhenAway({ game, doc, pauses, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
       const mouse = (taken) => { doc.pointerLockElement = taken ? {} : null; doc.dispatchEvent(new Event('pointerlockchange')); };
       const seen = () => [memory.paused(), state.shown];
       return { memory, doc, state, game, away, mouse, seen, click: (target = canvas) => doc.dispatchEvent(Object.defineProperty(new Event('mousedown'), 'target', { value: target })) };
@@ -152,6 +152,37 @@ describe('Black Ops Zombies numbers', () => {
       expect(seen()).toEqual([1, true]);
       mouse(true);
       expect(seen()).toEqual([0, false]);
+    });
+
+    it('shows the menu over a game with others without pausing it', async () => {
+      const { doc, game, mouse, seen, away, state } = start({ pauses: false });
+      mouse(true);
+      mouse(false);
+      expect(seen()).toEqual([0, true]);
+      away.check();
+      expect(seen()).toEqual([0, true]);
+      game.canvas.requestPointerLock = vi.fn(async () => mouse(true));
+      await away.resume();
+      expect(seen()).toEqual([0, false]);
+
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([0, false]);
+      mouse(false);
+      state.client = 0;
+      away.check();
+      expect(seen()).toEqual([0, false]);
+      Object.assign(state, { client: 10, busy: true });
+      mouse(false);
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('shows that menu in Multiplayer, whose build does not say when its menus are up', () => {
+      const { game, mouse, seen } = start({ pauses: false });
+      delete game._rex_bo1_in_menus;
+      mouse(true);
+      mouse(false);
+      expect(seen()).toEqual([0, true]);
     });
 
     it('takes the mouse from the Resume button, and goes on only once the game has it', async () => {
@@ -275,7 +306,7 @@ describe('Black Ops Zombies numbers', () => {
   });
 });
 
-function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
+function follow({ best = null, waitingFor = '', signedIn = true, resumedAt } = {}) {
   const game = fakeMemory();
   const saves = [];
   const panel = { seen: [], show: (facts, view) => panel.seen.push(['show', view]), open: (how) => panel.seen.push(['open', how]), close: () => panel.seen.push(['close']) };
@@ -293,7 +324,7 @@ function follow({ best = null, waitingFor = '', signedIn = true } = {}) {
       return { update: send('update'), end: send('end') };
     },
   };
-  const score = followZombies({ read: game.read, matches, panel, room: 'zm-abc123', waitingFor });
+  const score = followZombies({ read: game.read, matches, panel, room: 'zm-abc123', waitingFor, resumedAt });
   const see = (state, times = 2) => { game.show(state); for (let i = 0; i < times; i += 1) score.check(); };
   return { game, saves, panel, score, see, matches };
 }
@@ -413,7 +444,7 @@ describe('Messages over the game', () => {
 
 describe('Keys while a panel is open', () => {
   it('keeps new keys from the game and lets go of the ones it already holds', () => {
-    const listeners = shellCode('var panelKeys', "$('fullscreen').addEventListener");
+    const listeners = shellCode('var panelKeys', "[$('fullscreen')");
     const page = new EventTarget();
     let open = false;
     new Function('window', 'document', listeners)(page, { querySelector: () => open });
@@ -663,6 +694,21 @@ describe('Black Ops Zombies results', () => {
     expect(saves[0].sent.at(-1)[1].extras).toMatchObject({ joined_round: 9, last_round: 10 });
     expect(saves[0].sent.at(-1)[1].extras.round).toBeUndefined();
     expect(last(panel).note).toBe('You joined in round 9, so this game is not counted as a best round.');
+  });
+
+  it('does not count a game that was carried on as a best round, but counts the next one', async () => {
+    const { see, saves, panel } = follow({ best: 3, resumedAt: 9 });
+    await settled();
+    see({ time: 1000, round: 1, seats: [{}] });
+    see({ time: 2000, round: 9, seats: [{}] });
+    see({ time: 3000, over: 12, totals: true, seats: [{}] });
+    expect(saves[0].sent.at(-1)[1].extras).toMatchObject({ joined_round: 9, last_round: 12 });
+    expect(saves[0].sent.at(-1)[1].extras.round).toBeUndefined();
+    expect(last(panel).note).toBe('You carried on from round 9, so this game is not counted as a best round.');
+    see({ time: 100, restart: 4, round: 1, seats: [{}] });
+    see({ time: 200, restart: 4, over: 4, totals: true, seats: [{}] });
+    expect(saves[1].sent.at(-1)[1].extras.round).toBe(4);
+    expect(last(panel).note).toBe('Your best round on this map.');
   });
 
   it('saves the game so far when the page closes, but not one that is over', () => {

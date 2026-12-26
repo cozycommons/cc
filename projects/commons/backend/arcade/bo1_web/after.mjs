@@ -49,13 +49,13 @@ export function afterMatch(report, seen, gametype = '', dropped = false) {
   return view;
 }
 
-export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
+export function createAfterPanel({ createPanel, signedIn, onLobby }) {
   let skip = false;
   const look = matchLook();
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after, { seen = null, saved = false, dropped = false } = {}) {
+    show(before, after, { seen = null, saved = false, gametype = '', dropped = false } = {}) {
       const report = before && after ? matchReport(before, after, gametype, dropped) : null;
       const { medals, ...view } = afterMatch(report, seen, gametype, dropped);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';

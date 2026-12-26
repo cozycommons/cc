@@ -28,8 +28,6 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
-    wt_relay_descriptor,
-    wt_relay_notify_start,
 )
 from .store import Store
 
@@ -308,6 +306,9 @@ class Bo1RoomHub(BaseRoomHub):
         self.rooms: dict[str, Bo1Room] = {}
         self.relay: Bo1RelayListener | None = None
 
+    def on_wt_relay(self, room: Bo1Room) -> bool:
+        return False
+
     def serialize(self, room: Bo1Room, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         s = room.settings
         members = sorted(
@@ -477,9 +478,7 @@ class Bo1RoomHub(BaseRoomHub):
         room.alone = alone
         room.match_seq += 1
         room.touched_at = self.clock()
-        payload = self.serialize(room, viewer_user_id=user_id)
-        wt_relay_notify_start(code, {"type": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
-        return payload
+        return self.serialize(room, viewer_user_id=user_id)
 
     def peer_summary(self, code: str) -> dict[str, Any]:
         room = self._room(code)
@@ -683,49 +682,21 @@ async def get_bo1_room(
     ticket = issue_bo1_relay_ticket(code, uid)
     fridge_tok = issue_bo1_fridge_token(uid)
     fridge_base = f"{request_origin(request)}/arcade/bo1/fridge"
-    ws_url = relay_url(request, code, ticket["ticket"])
-    mode = room["mode"]
-    room_obj = hub.rooms.get(code)
-    member_obj = room_obj.members.get(uid) if room_obj is not None else None
-    wt_seat = member_obj.seat_octet if member_obj is not None else 1
-    wt_info = wt_relay_descriptor(
-        code=code,
-        user_id=uid,
-        profile="ipv4_12",
-        seat_id=max(1, min(254, wt_seat)),
-        is_host=bool(room_obj is not None and room_obj.host_user_id == uid),
-        name=name,
-        max_players=room["max_players"],
-        membership_seq=member_obj.membership_seq if member_obj is not None else 0,
-    )
-    relay_info: dict[str, Any] = {
-        "url": ws_url,
-        "base_url": relay_base_url(request, code),
-        "ticket": ticket["ticket"],
-        "expires_at": ticket["expires_at"],
-        "subnet": SUBNET_CIDR,
-        "max_players": room["max_players"],
-    }
-    if wt_info is not None:
-        relay_info["wt"] = wt_info
     return {
         **room,
-        "relay": relay_info,
+        "relay": {
+            "url": relay_url(request, code, ticket["ticket"]),
+            "base_url": relay_base_url(request, code),
+            "ticket": ticket["ticket"],
+            "expires_at": ticket["expires_at"],
+            "subnet": SUBNET_CIDR,
+            "max_players": room["max_players"],
+        },
         "fridge": {
             "token": fridge_tok["token"],
             "expires_at": fridge_tok["expires_at"],
             "game_url": f"{fridge_base}/game/",
             "update_url": f"{fridge_base}/update/",
-            "warm_url": f"{fridge_base}/warm",
-            "status_url": f"{fridge_base}/status",
-        },
-        "native_launch": {
-            "mode": mode,
-            "map": room["settings"]["map"],
-            "relay_url": ws_url,
-            "fridge_game_url": f"{fridge_base}/game/",
-            "fridge_update_url": f"{fridge_base}/update/",
-            "fridge_token": fridge_tok["token"],
         },
     }
 

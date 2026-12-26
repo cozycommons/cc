@@ -37,9 +37,14 @@ class FakeFridgeStore:
         self.files_by_lib = files_by_lib
         self.opened_calls: list[tuple[str, list[str]]] = []
         self.usage_bytes = 0
+        self.usage_owners: set[str] = set()
+        self.test_accounts: dict[str, str] = {}
 
     def library(self, owner_user_id: str, app: str) -> list[dict]:
         return [lib for lib in self.libraries if lib["app"] == app]
+
+    def test_account_owner(self, user_id: str) -> str | None:
+        return self.test_accounts.get(user_id)
 
 
 def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files_by_lib: dict[str, dict[str, bytes]]):
@@ -56,6 +61,9 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
     rows: dict[str, dict] = {}
 
     def fake_open_members(fridge, cfg, owner_id, lib_id, paths, **kwargs):
+        owner = next((lib.get("owner_user_id") for lib in libraries if lib["id"] == lib_id), None)
+        if owner is not None and owner != owner_id:
+            raise fridge_routes.StoreRefusal("not_found")
         store.opened_calls.append((lib_id, list(paths)))
         out = []
         lib_files = files_by_lib.get(lib_id, {})
@@ -80,7 +88,8 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
         data = cfg.item_path(row["item_id"]).read_bytes()
         yield data[start : end + 1]
 
-    def fake_record_usage(*args, bytes_served=0, **kwargs):
+    def fake_record_usage(_fridge, owner_id, *args, bytes_served=0, **kwargs):
+        store.usage_owners.add(owner_id)
         store.usage_bytes += bytes_served
 
     monkeypatch.setattr(fridge_routes, "cache_config", lambda req: config)
@@ -326,10 +335,10 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     assert "bo1zm" in body and "bo1mp" in body
     assert b"XEX2" not in shell.content and b"IWffu100" not in shell.content
 
-    # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
+    # 4. Allowlisted helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
     for asset in (
         "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
-        "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+        "progress.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
     ):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200
@@ -341,6 +350,7 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
         assert (res.status_code, res.headers["content-type"], res.content[:4]) == (200, "font/woff2", b"wOF2")
     assert client.get("/arcade/bo1/web/bo1zm.wasm").status_code == 404
     assert client.get("/arcade/bo1/web/secret.txt").status_code == 404
+    assert client.get("/arcade/bo1/web/xiso_browser.mjs").status_code == 404
 
     # 5. Owner's private bin/web/bo1zm.{js,wasm} streams from Fridge with proper JS / WASM Content-Types
     hdr = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
@@ -380,6 +390,62 @@ def test_streaming_a_file_in_ranges_looks_the_library_up_once(monkeypatch, tmp_p
     assert len(lookups) == 1
     assert store.opened_calls == [("lib-one", [INDEX_MEMBER_PATH]), ("lib-one", ["game/a.ff"])]
     assert store.usage_bytes == len(payload)
+
+
+def _as(user_id: str) -> dict[str, str]:
+    return {"X-Cozy-Fridge-Token": issue_bo1_fridge_token(user_id)["token"]}
+
+
+def _refused(client: TestClient, headers: dict[str, str]) -> bool:
+    status = client.get("/arcade/bo1/fridge/status", headers=headers).json()
+    answers = [
+        client.get("/arcade/bo1/fridge/game/manifest.json", headers=headers),
+        client.get("/arcade/bo1/fridge/game/a.ff", headers=headers),
+        client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm"}),
+    ]
+    return status.get("reason") == "no_bo1_library" and all(answer.status_code == 404 for answer in answers)
+
+
+def test_a_test_account_plays_from_its_owners_library(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+    cached_for = []
+    put = fridge_routes._hot_cache_put
+    monkeypatch.setattr(fridge_routes, "_hot_cache_put", lambda f, owner, *rest: cached_for.append(owner) or put(f, owner, *rest))
+
+    assert client.get("/arcade/bo1/fridge/status", headers=_as("player-1")).json()["ready"] is True
+    assert client.post("/arcade/bo1/fridge/warm", headers=_as("player-1"), json={"mode": "zm"}).status_code == 200
+    assert client.get("/arcade/bo1/fridge/game/a.ff", headers=_as("player-1")).content == b"payload"
+    opened = len(store.opened_calls)
+    assert client.get("/arcade/bo1/fridge/game/a.ff", headers=_as("player-1")).content == b"payload"
+    assert len(store.opened_calls) == opened
+    assert cached_for == ["alice"]
+    assert store.usage_owners == {"alice"}
+
+
+def test_a_library_shared_with_a_normal_member_stays_hidden(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+
+    assert _refused(client, _as("bob"))
+    assert store.opened_calls == []
+
+
+def test_a_revoked_test_account_loses_its_owners_library(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+    assert client.get("/arcade/bo1/fridge/status", headers=_as("player-1")).json()["ready"] is True
+    del store.test_accounts["player-1"]
+
+    assert _refused(client, _as("player-1"))
+
+
+def test_a_test_account_never_sees_what_others_share(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "carol"
+
+    assert _refused(client, _as("player-1"))
+    assert store.opened_calls == []
 
 
 @pytest.mark.parametrize("path", ["status", "game/manifest.json", "game/a.ff"])

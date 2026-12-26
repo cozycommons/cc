@@ -168,6 +168,28 @@ def test_bo1_stable_seat_octets_and_membership_seq_after_leave_and_rejoin():
     assert room.members["p2"].membership_seq > first_seq
 
 
+def test_black_ops_rooms_never_wait_for_the_webtransport_relay(monkeypatch):
+    secret = "admin-bridge-secret-0123456789"
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
+    now = [1000.0]
+    hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
+    code = hub.create(user_id="host", name="Host", settings=Bo1Settings())["code"]
+
+    class _State:
+        arcade_bo1_rooms = hub
+
+    answer = internal_relay_authorize(
+        RelayAuthorizeRequest(room=code, user_id="host", profile="ipv4_12", seat_id=1),
+        _fake_request([(b"authorization", f"Bearer {secret}".encode("ascii"))], app_state=_State()),
+    )
+    assert answer["allow"] is False and answer["code"] == 4401
+
+    now[0] += 181.0
+    hub.sweep()
+    assert code not in hub.rooms
+
+
 def test_wt_admin_config_allows_private_docker_hosts_and_refuses_public_hosts(monkeypatch):
     monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "admin-bridge-secret-0123456789")
     for bad in ("http://example.com:9443", "http://8.8.8.8:9443", "ftp://127.0.0.1:9443"):
@@ -228,8 +250,8 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
             _wt_peers_failures.clear()
 
         now = [1000.0]
-        hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
-        code = hub.create(user_id="host", name="Host", settings=Bo1Settings())["code"]
+        hub = openbf_rooms.OpenbfRoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
+        code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
         hub.join(code, user_id="guest", name="Guest")
         guest_seq = hub.rooms[code].members["guest"].membership_seq
 
@@ -248,11 +270,11 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
 
         # Authoritative /internal/relay/authorize checks active membership, ban, and closed rooms.
         class _State:
-            arcade_bo1_rooms = hub
+            arcade_openbf_rooms = hub
 
         auth_req = _fake_request([(b"authorization", f"Bearer {secret}".encode("ascii"))], app_state=_State())
         res_ok = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="peer16", seat_id=2, membership_seq=guest_seq),
             auth_req,
         )
         assert res_ok["allow"] is True
@@ -260,14 +282,14 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
         hub.start(code, user_id="host")
         hub.kick(code, user_id="host", target_user_id="guest", ban=True)
         res_banned = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="peer16", seat_id=2, membership_seq=guest_seq),
             auth_req,
         )
         assert res_banned["allow"] is False and res_banned["code"] == 4403
 
         hub.close(code, user_id="host")
         res_closed = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="host", profile="ipv4_12", seat_id=1, membership_seq=1),
+            RelayAuthorizeRequest(room=code, user_id="host", profile="peer16", seat_id=1, membership_seq=1),
             auth_req,
         )
         assert res_closed["allow"] is False and res_closed["code"] == 4410

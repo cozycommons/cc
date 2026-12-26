@@ -9,7 +9,7 @@ const params = (text) => matchFromParams(new URLSearchParams(text));
 
 function memoryStorage() {
   const kept = new Map();
-  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
+  return { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: (k) => kept.delete(k) };
 }
 
 function fakeGame({ size = 4, states = [0] } = {}) {
@@ -352,7 +352,94 @@ describe('Black Ops match start', () => {
     expect(readSeenIntros(storage).has('zombie_theater')).toBe(true);
   });
 
+  describe('a solo game that is carried on', () => {
+    const LINE = 'v1|zombie_theater|5|3250|mp40_zm:32:160,m1911_zm:8:32|0|frag_grenade_zm:3|-|specialty_armorvest|0|1|0,2|1|start_chest|7:1';
+    const KEY = 'cozy-bo1-solo-run:zombie_theater';
+    const solo = (resume, storage, extra = {}) => matchFromParams(new URLSearchParams({ mode: 'zm', match: 'host', players: '1', map: 'zombie_theater', ...(resume && { resume }), ...extra }), storage);
+    const play = async (match, storage, lines, score = fakeScore()) => {
+      const game = fakeRoom(stretch(lines.length, { state: 10, menus: 0 }));
+      let at = -1;
+      const dvar = () => (game.typed() === 'bo1zm_snap' ? lines[Math.max(0, at)] : '');
+      let text = '';
+      Object.assign(game, { _rex_bo1_dvar_query: () => (text = dvar()).length, _rex_bo1_dvar_char: (i) => text.charCodeAt(i) });
+      const kept = [];
+      await runMatch(game, match, { score, storage, sleep: async () => { if (at >= 0) kept.push(storage.getItem(KEY)); at += 1; game.next(); }, running: () => at < lines.length - 1 });
+      return { game, kept: [...kept, storage.getItem(KEY)] };
+    };
+
+    it('starts again from the line in the address or the one this browser kept, and only from a line for this map', async () => {
+      const storage = memoryStorage();
+      expect(solo(LINE, storage)).toEqual({ solo: true, map: 'zombie_theater', keepsRun: true, resume: LINE });
+      expect(solo('1', storage)).toEqual({ solo: true, map: 'zombie_theater', keepsRun: true, resume: '' });
+      storage.setItem(KEY, LINE);
+      expect(solo('1', storage).resume).toBe(LINE);
+      expect(solo('1', { getItem() { throw new Error('private window'); } }).resume).toBe('');
+      expect(solo('', storage)).toEqual({ solo: true, map: 'zombie_theater' });
+      expect(solo(LINE, storage, { rules: 'freeDoors' }).resume).toBeUndefined();
+      expect(solo(LINE, storage, { map: 'zombie_moon' })).toEqual({ solo: true, map: 'zombie_moon' });
+      for (const bad of ['v1|zombie_theater|0|1', 'v2|zombie_theater|5|1', `${LINE};quit`, `${LINE} x`, `${LINE}"`, `${LINE}\nquit`, LINE + '0'.repeat(900)]) expect(solo(bad, storage)).toEqual({ solo: true, map: 'zombie_theater' });
+
+      const { game } = await play(solo(LINE, storage), storage, ['', '']);
+      expect(withoutRules(game)).toEqual([`set bo1zm_resume ${LINE}`, 'map zombie_theater']);
+    });
+
+    it('keeps each new line, holds on to the old one until then, and forgets a finished game', async () => {
+      const next = LINE.replace('|5|', '|6|');
+      const storage = memoryStorage();
+      storage.setItem(KEY, LINE);
+      const { kept } = await play(solo('1', storage), storage, ['', '', next, next, 'v1|broken', '']);
+      expect(kept).toEqual([LINE, LINE, next, next, next, null]);
+
+      let checks = 0;
+      const over = fakeScore({ check() { checks += 1; }, showing: () => checks > 3 });
+      expect((await play(solo('1', storage), storage, Array(6).fill(next), over)).kept.slice(-2)).toEqual([null, null]);
+
+      const untouched = memoryStorage();
+      await play(solo('', untouched), untouched, [LINE, LINE, LINE]);
+      expect(untouched.getItem(KEY)).toBe(null);
+    });
+  });
+
   const coop = [...stretch(5, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 }), ...stretch(8, { party: 2 }), ...stretch(3, { state: 10, menus: 0, party: 2 })];
+  describe('a solo map that does not load', () => {
+    async function load(steps, { dvars = () => ({}), limit = steps.length, thawing } = {}) {
+      const game = fakeRoom(steps);
+      let text = '';
+      let at = 0;
+      Object.assign(game, {
+        _rex_bo1_dvar_query: () => { text = dvars(at)[game.typed()] || ''; return text.length; },
+        _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+      });
+      const ended = await runMatch(game, params('mode=zm&match=host&players=1&map=zombie_pentagon'), {
+        sleep: async () => { at += 1; game.next(); }, running: () => at < limit, ...(thawing && { thawing }),
+      });
+      return { ended, at };
+    }
+    const loading = { state: 6, menus: 0 };
+
+    it('ends with the notice the game shows, but not with one that was there before', async () => {
+      const { ended } = await load(stretch(40, loading), { dvars: (at) => ({ com_errorMessage: at > 5 ? 'Disc read error' : '' }) });
+      expect(ended.problem).toBe('The game could not load this map: Disc read error');
+      expect((await load(stretch(40, loading), { dvars: () => ({ com_errorMessage: 'old' }) })).ended).toBeUndefined();
+    });
+
+    it('ends when the game goes back to its menus, but not when the menus come first', async () => {
+      const dvars = (at) => ({ mapname: at < 8 ? 'frontend' : 'zombie_pentagon' });
+      const back = await load([...stretch(8, {}), ...stretch(5, loading), ...stretch(20, {})], { dvars });
+      expect(back.ended.problem).toBe('The game could not load this map.');
+      expect(back.at).toBeGreaterThan(13);
+      const fine = await load([...stretch(8, {}), ...stretch(5, loading), ...stretch(20, { menus: 0 })], { dvars });
+      expect(fine.ended).toBeUndefined();
+    });
+
+    it('ends after five minutes, unless Fridge is still thawing files', async () => {
+      const { ended, at } = await load([loading], { limit: 3000 });
+      expect(ended.problem).toMatch(/takes too long to load/);
+      expect(at).toBe(1200);
+      expect((await load([loading], { limit: 3000, thawing: () => true })).ended).toBeUndefined();
+    });
+  });
+
   it('lets the host start the next co-op game early', async () => {
     let pressed = false;
     const score = fakeScore({ showing: () => true, next() { pressed = true; }, pressed: () => pressed, close() { pressed = false; } });
@@ -623,7 +710,8 @@ describe('Black Ops match start', () => {
     const panel = { seen: [], skip: false };
     return Object.assign(panel, {
       open: (seconds) => panel.seen.push(['open', seconds]),
-      show: (before, after) => panel.seen.push(['show', before && [...before], after && [...after]]),
+      about: [],
+      show: (before, after, about) => { panel.about.push(about); panel.seen.push(['show', before && [...before], after && [...after]]); },
       close: () => { panel.skip = false; panel.seen.push(['close']); },
       skipped: () => panel.skip,
     });
@@ -714,6 +802,47 @@ describe('Black Ops match start', () => {
       expect((await play({ silentFrom: Infinity, hiccup: [20, 21.5] })).leaves).toBe(0);
     });
 
+    async function leave({ silent = false, counted = false }) {
+      const heap = new Uint8Array(1 << 20);
+      const view = new DataView(heap.buffer);
+      view.setUint32(0x82964ea0 - base, client);
+      vi.stubGlobal('HEAPU8', heap);
+      const from = savedBytes(savedGame({ losses: counted ? 1 : 0, completed: 3 }));
+      const lost = [...savedBytes(savedGame({ losses: 1, completed: 3, kills: 2 }))];
+      let now = 0;
+      const game = Object.assign(fakeGame({ size: from.length }), {
+        _rex_bo1_guest_ptr: (address) => address - base,
+        _rex_bo1_client_state: () => (now > 20 ? 0 : 10),
+      });
+      const storage = memoryStorage();
+      writeProgress(storage, from);
+      const after = fakePanel();
+      const ends = [];
+      const sleep = async (ms) => {
+        now += ms / 1000;
+        if (now < 12 || !silent) view.setInt32(updates - base, Math.round(now * 1000));
+        if (now === 8) { game.block.splice(0, lost.length, ...lost); game.version += 1; }
+      };
+      await runMatch(game, params('mode=mp&match=join'), {
+        progress: await openProgress({ storage }), after, sleep, running: () => now < 26,
+        results: { start: () => ({ end: async (facts) => { ends.push(facts); } }) },
+      });
+      vi.unstubAllGlobals();
+      return { dropped: after.about[0].dropped, ends };
+    }
+
+    it.each([[true], [false]])('saves no defeat when the host goes silent in a running match (loss counted before the first look: %s)', async (counted) => {
+      const { dropped, ends } = await leave({ silent: true, counted });
+      expect(dropped).toBe(true);
+      expect(ends).toEqual([{ kills: 2, deaths: 0, extras: { streak: 0, xp: 0 } }]);
+    });
+
+    it('still counts the loss of a friend who leaves by themselves', async () => {
+      const { dropped, ends } = await leave({});
+      expect(dropped).toBe(false);
+      expect(ends).toMatchObject([{ result: 'lost', kills: 2 }]);
+    });
+
     it('leaves a dropped connection in a running match to the game', async () => {
       expect((await play({ finishAt: Infinity })).leaves).toBe(0);
     });
@@ -747,6 +876,29 @@ describe('Black Ops match start', () => {
     it('never makes the host leave', async () => {
       expect((await play({ kind: 'host' })).leaves).toBe(0);
     });
+  });
+
+  it('names the map and mode the host is really playing, once the game follows the host', async () => {
+    const play = async (kind, typeAt) => {
+      let checks = 0;
+      let text = '';
+      const game = fakeGame();
+      Object.assign(game, {
+        _rex_bo1_client_state: () => (checks < 3 || checks > 5 ? 0 : 10),
+        _rex_bo1_dvar_query: () => { text = { mapname: 'mp_villa', g_gametype: typeAt(checks) }[game.typed()] || ''; return text.length; },
+        _rex_bo1_dvar_char: (i) => text.charCodeAt(i),
+      });
+      const after = fakePanel();
+      const start = vi.fn(() => null);
+      await runMatch(game, params(`mode=mp&match=${kind}&map=mp_nuked&gametype=tdm`), {
+        progress: await openProgress({ storage: memoryStorage() }), after, results: { start }, sleep: async () => {}, running: () => (checks += 1) < 8,
+      });
+      expect(after.about[0].gametype).toBe(start.mock.calls[0][0].gametype);
+      return start.mock.calls[0][0];
+    };
+    expect(await play('join', (checks) => (checks < 3 ? 'sd' : 'dom'))).toEqual({ map: 'mp_villa', gametype: 'dom' });
+    expect(await play('join', () => 'sd')).toEqual({ map: 'mp_villa', gametype: 'tdm' });
+    expect(await play('host', () => 'dom')).toEqual({ map: 'mp_villa', gametype: 'dom' });
   });
 
   it('knows an older copy of the game cannot do this', () => {
@@ -867,6 +1019,26 @@ describe('Black Ops match start', () => {
     progress.write(save({ xp: 5100 }));
     await progress.upload();
     expect(savedBytes(account.files)).toEqual(save({ xp: 5100 }));
+  });
+
+  it('plays on and saves to the account when the browser storage is full', async () => {
+    const storage = memoryStorage();
+    const { setItem } = storage;
+    const { progress, open, say, account } = await session({ storage });
+    storage.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+    progress.write(save({ xp: 5100 }));
+    await progress.upload();
+    progress.write(save({ xp: 5200 }));
+    await progress.upload();
+    expect(savedBytes(account.files)).toEqual(save({ xp: 5200 }));
+    expect([progress.elsewhere(), progress.stopped()]).toEqual([false, false]);
+    expect(say.mock.calls).toEqual([['This session cannot be kept in this browser, because its storage is full.']]);
+    expect((await open()).read()).toEqual(save({ xp: 5200 }));
+
+    storage.setItem = setItem;
+    progress.write(save({ xp: 5300 }));
+    await progress.upload();
+    expect((await open()).read()).toEqual(save({ xp: 5300 }));
   });
 
   describe('when a page closes or an answer gets lost', () => {
@@ -1178,7 +1350,7 @@ describe('Black Ops match start', () => {
       progress, after, results: { start: () => ({ end }) }, say, sleep: async () => {}, running: forChecks(8),
     });
     expect(say).toHaveBeenCalledWith(expect.stringMatching(/not being saved/));
-    expect(show).toHaveBeenCalledWith(null, null, { seen: null, dropped: false, saved: expect.stringMatching(/not being saved/) });
+    expect(show).toHaveBeenCalledWith(null, null, expect.objectContaining({ seen: null, dropped: false, saved: expect.stringMatching(/not being saved/) }));
     expect(end).not.toHaveBeenCalled();
   });
 

@@ -871,9 +871,15 @@ passes them as `rules=`, and the page sets all six, on or off, before every map,
 between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
 `last_round` but without `round`, so it never becomes a best round.
 
+**Carrying on a game played alone** (`resume=1` in `match.mjs`, not offered in the lobby yet) needs an engine with
+`bo1zm_solo_checkpoint`; an older one starts in round 1. The game writes one line at the start of each round, and the page
+keeps it in `localStorage` (`cozy-bo1-solo-run:<map>`) and gives it back before the map starts. The line goes when the game
+ends. It passes through the browser, so a game that was carried on is saved like one joined late: never as a best round.
+
 **Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
 the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
-mouse back and goes on. A game with friends never pauses.
+mouse back and goes on. A game with friends never pauses: Esc then opens a menu over the running game. Both menus have
+Resume, Fullscreen, Mute and Back to the lobby, and sit inside `#stage` so that they also show in fullscreen.
 
 **Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
 on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
@@ -882,6 +888,9 @@ back to 65 at every spawn and use others for camera shots, so the page only ever
 
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
+
+A map played alone that fails to load, or takes longer than five minutes without Fridge still thawing files, ends in a
+notice with **Start again**. So does a game that draws nothing new for three minutes at the start.
 
 If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
 minutes, it stops and says to reload, which leads back to the lobby.
@@ -896,13 +905,15 @@ fills it from two places, and leaves a line out when the game did not report it:
   the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
 
 **Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
+A guest's result names the map and mode the game ran, not the ones in the link.
 `after-look.mjs` holds the Multiplayer and Zombies looks and draws their backdrops and medals, so there are no image files.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved. Tabs of one browser share the `localStorage` copy: a tab
+save wins and the other says that its rank is not being saved. When the
+browser's storage is full, the page says so and rank still goes to the account. Tabs of one browser share the `localStorage` copy: a tab
 that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
 Leaving for the lobby first saves what the game wrote last and waits for the upload. A page that closes cannot wait, so the
 browser keeps the last save it sent (`:sent`) beside its own copy: while the account still holds that one, the browser's
@@ -945,7 +956,8 @@ that changes `progress.mjs` alone must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
-own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together. A [test account](test-accounts.md)
+also reads its owner's `bo1-*` libraries. A library shared with anyone else stays hidden.
 
 `bin/web/` can also hold packs that spare the game work while you play. The page fetches three for the map it starts on:
 
@@ -960,6 +972,19 @@ only helps with the shaders it was recorded with, and raise `shaderPackVersion` 
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
+
+The page's `window.__cozyPerf` adds the Black Ops engine's own numbers to the shared contract, and reports null for whatever an
+older build does not export: `viewangles` as `[pitch, yaw]`, `alive` (Zombies only) and `health`, the raw counters of
+`rex_bo1_probe` (`session`), `rex_webgpu_health` (`gpu`) and `rex_web_io_stat` (`io`). No build reports `position` yet.
+`backend/arcade/bo1_web/perf.mjs` builds it.
+
+`hitches()` lists the frames of 25 ms or more since `resetWindow()`, each with a `cause`, the map, round and view, and how long
+the page itself was busy (`loaf_ms`). `hitchSummary()` groups them by cause and adds the worst five; `snapshot()` carries it as
+`hitch_summary`. Builds that export `rex_webgpu_hitch_read` name the cause themselves. For older builds the page compares the
+engine's counters around each slow frame, which is less exact: it can miss one late picture between two refreshes, reports
+null for `textures_uploaded` and `swap_wait_ms`, and may blame shaders that compiled in the background.
+
+The lobby offers no Play while the player's Fridge has no Black Ops library. The page takes game files from Fridge only.
 
 ## Battlefront rooms
 
