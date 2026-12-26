@@ -10,7 +10,8 @@ triggers:
 ---
 A Coolify deployment or container health failure webhook fired for `cozycommons/cc`. Skip `design` and go straight to `ship` -> `verify`:
 
-1. Read the webhook payload and inspect the affected application's deployment status and container logs via the Coolify MCP (`CozyCommons Admin`).
-2. If production is currently degraded or serving errors, **roll back to the last healthy deployment/image in Coolify first** and confirm live health (`https://cozycommons.dev`, `https://api.cozycommons.dev`, or affected `<slug>.cozycommons.dev`) recovers.
-3. Diagnose the root cause, engineer a minimal fix with proportional tests, open a PR targeting `main`, monitor CI until green, merge (via the merge queue), and verify the new deployment succeeds cleanly.
-4. Only escalate to the user if blocked on missing credentials or external infrastructure access.
+1. **Deduplicate first:** Check open PRs (`gh pr list`) and recent active runs for `cozycommons/cc` before diagnosing, rolling back, or opening a PR. If another factory run or maintainer PR is already fixing or queued for the same Coolify app and failure signature, report that in one line and finish immediately—do not duplicate CI polling or live browser verification.
+2. Read the webhook payload and inspect the affected application's current container status, deployment logs, and runtime logs via the `CozyCommons Admin` MCP.
+3. **Build vs. runtime impact:** Docker build failures in Coolify do not take production down—Coolify keeps the last healthy container serving traffic. Confirm whether live endpoints (`https://cozycommons.dev`, `https://api.cozycommons.dev`, or affected `<slug>.cozycommons.dev`) are actually degraded before touching production. Only roll back to the last healthy deployment/image in `CozyCommons Admin` when production is actively serving errors or unhealthy.
+4. Diagnose the root cause, engineer a minimal fix with proportional tests, open a PR targeting `main`, monitor CI until green, merge (via the merge queue), and verify the new deployment succeeds cleanly.
+5. Only escalate to the user if blocked on missing credentials or external infrastructure access.

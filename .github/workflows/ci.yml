@@ -553,9 +553,9 @@ jobs:
       - name: Build Crowdset container
         run: >-
           docker build --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder .
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z .
       - name: Verify hosted container
         run: |
           set -euo pipefail
@@ -624,9 +624,9 @@ jobs:
       - run: npm run lint
       - run: npm run build:check
         env:
-          VITE_API_URL: http://127.0.0.1:8000
-          VITE_SUPABASE_URL: http://127.0.0.1:54321
-          VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
+          VITE_API_URL: https://api-q7x9m2v4k8.cozycommons.invalid
+          VITE_SUPABASE_URL: https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          VITE_SUPABASE_ANON_KEY: sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
       - name: Check that open tabs follow sign-in, account switch and sign-out
         run: npm run test:cross-tab-auth
       - run: docker logout >/dev/null 2>&1 || true
@@ -645,9 +645,10 @@ jobs:
           --cache-to=type=gha,scope=commons-web,mode=max
           --tag cozy-commons-frontend-ci
           -f projects/commons/web/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder
+          --build-arg SOURCE_COMMIT=ci-source-commit-smoke
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
           .
       - name: Smoke test frontend container
         run: |
@@ -673,6 +674,8 @@ jobs:
           done
 
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/ >/dev/null
+          curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/version.json \
+            | grep --fixed-strings '"git_sha":"ci-source-commit-smoke"' >/dev/null
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/dice >/dev/null
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/trips >/dev/null
           curl --fail --silent --show-error --max-time 2 \
@@ -799,6 +802,7 @@ jobs:
           docker buildx build --load
           --cache-from=type=gha,scope=commons-backend
           --cache-to=type=gha,scope=commons-backend,mode=max
+          --build-arg SOURCE_COMMIT=ci-source-commit-smoke
           -t commons-backend:ci -f projects/commons/backend/Dockerfile .
       - name: Exercise incoming release and maintenance
         run: |
@@ -857,7 +861,8 @@ jobs:
           test "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
 
           docker stop dice-ci-rest
-          curl --fail --silent http://127.0.0.1:8000/health >/dev/null
+          curl --fail --silent http://127.0.0.1:8000/health \
+            | grep --fixed-strings '"git_sha":"ci-source-commit-smoke"' >/dev/null
           ready_status=$(curl --silent --show-error --max-time 10 --output /tmp/backend-ready.json \
             --write-out '%{http_code}' http://127.0.0.1:8000/ready)
           test "$ready_status" = 503

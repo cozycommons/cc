@@ -30,6 +30,7 @@ For registration, use the confirmed Commons owner UUID with `--owner` during cre
 - Use `private` for explicitly assigned owners, contributors, and members. Use `public` for anonymous viewing and automatic `member` access for verified signed-in Commons users, including Remote MCP callers. Anonymous requests have role `public` and no user ID. Authenticated responses get private, no-store caching, same-origin isolation, and same-app browser protection on mutations and WebSockets.
 - Members can use the app and save their own data. Contributors are trusted builders and editors. Owners have full access and manage roles. Commons admins manage explicit assignments in `/admin` → **Cozy Apps**. The manifest owner retains ownership.
 - Gate `/_admin/import` and `/_admin/export` on `MIGRATION_TOKEN` (return `404` when unset/invalid) and rely on `cc-app-edge` blocking `/_admin/*` before auth.
+- When a standalone Cozy App needs public compute/data from `api.cozycommons.dev`, prefer browser-direct exact-origin CORS (following `ChefsComputeCors` in `projects/commons/backend/sousvide/cors.py`) over unverified Cloudflare Worker-to-origin subrequests, which can fail with `503` in production.
 - Use `crypto.randomUUID()`, never `Math.random()`, for IDs.
 
 ## Agent access and CI/CD

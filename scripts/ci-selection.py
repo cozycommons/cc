@@ -124,7 +124,7 @@ def select(paths, test_files):
                     cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/cozy-wabi/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
-        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
+        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
             if path == ".github/workflows/ci-images.yml":
