@@ -1,11 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
-import {Moon, Sun} from 'lucide-react';
+import {House, Moon, Settings, Sun} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
+import {followSession} from '../auth/sessionSync.js';
 import {openWaitingTab} from '../newTab';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
@@ -398,24 +399,20 @@ export default function Arcade() {
   }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, player]);
 
   useEffect(() => {
-    let cancelled = false;
     const receiveSession = authSession => {
-      if (cancelled) return;
       // A Dice guest is anonymous and cannot use the Commons account endpoints.
       const value = authSession?.user?.is_anonymous ? null : authSession;
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
         setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null);
-        setRuns([]); setBundle(null); setFinished(false);
+        setRuns([]); setBundle(null); setFinished(false); setExternalServices([]);
         setError(''); setPanel(null); setSaved(false);
       }
       setSession(value);
     };
-    if (!supabase) {receiveSession(null); return;}
-    supabase.auth.getSession().then(({data}) => receiveSession(data.session)).catch(() => receiveSession(null));
-    const {data: {subscription}} = supabase.auth.onAuthStateChange((_event, value) => receiveSession(value));
-    return () => {cancelled = true; subscription.unsubscribe();};
+    if (!supabase) {receiveSession(null); return undefined;}
+    return followSession(supabase, receiveSession);
   }, [supabase]);
   useEffect(() => {
     let cancelled = false;
@@ -852,14 +849,14 @@ export default function Arcade() {
   const unifiedCabinet = shell || classicCabinet;
   return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
     <header className="arcade-bar">
-      <a className="arcade-home" href="/">Cozy Commons</a>
+      <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
       {launch && !unifiedCabinet && <button onClick={goToCatalog} disabled={launching}>← Modes</button>}
-      {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}>Settings</button>}
+      {!shell && !unranked && !classicSelection && session && settings && <button className="arcade-panel-toggle" aria-expanded={panel === 'settings'} aria-controls="arcade-settings" onClick={event => togglePanel('settings', event)}><Settings size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Settings</span></button>}
       <button type="button" className="arcade-theme-toggle" aria-pressed={theme === 'light'}
         onMouseDown={event => event.preventDefault()} onClick={toggleTheme}
         title={theme === 'dark' ? 'Switch to light daylight skyline' : 'Switch to dark starfall skyline'}>
-        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" />Light</> : <><Moon size={15} aria-hidden="true" />Dark</>}
+        {theme === 'dark' ? <><Sun size={15} aria-hidden="true" /><span className="arcade-bar-label">Light</span></> : <><Moon size={15} aria-hidden="true" /><span className="arcade-bar-label">Dark</span></>}
       </button>
       {supabase && <ArcadeAccount />}
     </header>

@@ -1,4 +1,4 @@
-import { hasAuthHint } from '../auth/authHint.js';
+import { hasAuthHint, onStoredSessionMayChange } from '../auth/authHint.js';
 
 export { hasAuthHint };
 
@@ -35,12 +35,12 @@ export const auth = {
       if (loaded || hasAuthHint()) loadAuth().catch(() => {});
     };
     observers.add(start);
-    window.addEventListener('storage', check);
+    const stopListening = onStoredSessionMayChange(check);
     check();
     return { data: { subscription: { unsubscribe() {
       active = false;
       observers.delete(start);
-      window.removeEventListener('storage', check);
+      stopListening();
       subscription?.unsubscribe();
     } } } };
   },

@@ -1,6 +1,8 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {BalloonArt, CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, POKEMON, SunMoonArt} from './kidsArt.jsx';
 import {KIDS_SOUNDS, playNote, setKidsMuted, unlockKidsSound} from './kidsSounds.js';
+import KidsWorld from './KidsWorld.jsx';
+import {countPlay, keepFavourites, loadTrain, pickTrain, today} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
 import './kids-meadow.css';
 
@@ -39,8 +41,8 @@ function Toy({className, label, onPoke, children, ...rest}) {
       type="button"
       className={`km-toy ${className}`}
       aria-label={label}
-      onPointerDown={(event) => { event.stopPropagation(); onPoke(event.currentTarget); }}
-      onClick={(event) => { if (event.detail === 0) onPoke(event.currentTarget); }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => onPoke(event.currentTarget)}
       {...rest}
     >
       {children}
@@ -87,41 +89,18 @@ function PlaceButton({place, game, opening, busy, onPlay}) {
   );
 }
 
-function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
-  const trackRef = useRef(null);
-  const [longer, setLonger] = useState(false);
-
-  useEffect(() => {
-    const track = trackRef.current;
-    if (!track) return undefined;
-    const measure = () => {
-      const cars = [...track.querySelectorAll('li:not(.km-caboose)')];
-      setLonger(cars.reduce((width, car) => width + car.offsetWidth, 24) > track.clientWidth);
-    };
-    const roll = () => track.style.setProperty('--roll', `${-track.scrollLeft * 1.4}deg`);
-    measure();
-    track.addEventListener('scroll', roll, {passive: true});
-    window.addEventListener('resize', measure);
-    return () => {
-      track.removeEventListener('scroll', roll);
-      window.removeEventListener('resize', measure);
-    };
-  }, [cars.length]);
-
-  const drive = (left) => trackRef.current?.scrollTo?.({left, behavior: 'smooth'});
-  const toot = (element, ahead) => {
+function Train({cars, openingId, busy, onPlay, onOpenFridge, onAll}) {
+  const toot = (element) => {
     KIDS_SOUNDS.toot();
     move(element, JUMP);
-    const track = trackRef.current;
-    if (longer) drive(ahead ? track.scrollLeft + track.clientWidth * 0.7 : 0);
-    else move(track.firstElementChild, LOOP, 3600);
+    move(element.closest('ul'), LOOP, 3600);
   };
 
   return (
-    <div className="km-track" ref={trackRef} onPointerDown={(event) => { if (event.target.closest('.km-car')) event.stopPropagation(); }}>
+    <div className="km-track" onPointerDown={(event) => { if (event.target.closest('.km-car')) event.stopPropagation(); }}>
       <ul className="km-train" aria-label="Game train">
         <li className="km-engine">
-          <button type="button" className="km-car" aria-label="Toot the train" onClick={(event) => toot(event.currentTarget, true)}><EngineArt /></button>
+          <button type="button" className="km-car" aria-label="Toot the train" onClick={(event) => toot(event.currentTarget)}><EngineArt /></button>
         </li>
         {cars.map((car, index) => (
           <li key={car.key}>
@@ -136,9 +115,9 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
             )}
           </li>
         ))}
-        {longer && (
-          <li className="km-caboose">
-            <button type="button" className="km-car" aria-label="Back to the front of the train" onClick={(event) => toot(event.currentTarget, false)}><CabooseArt /></button>
+        {onAll && (
+          <li>
+            <button type="button" className="km-car" aria-label="More games" onClick={onAll}><CabooseArt /><span className="km-sign">More games</span></button>
           </li>
         )}
       </ul>
@@ -146,13 +125,22 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
   );
 }
 
-export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, onPlay, onOpenFridge}) {
+const PULL = 70;
+
+export function glide(scroller, top) {
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  scroller?.scrollTo?.({top, behavior: calm ? 'auto' : 'smooth'});
+}
+
+export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, scroller, spot, onAway, onPlay, onOpenFridge}) {
   const [night, setNight] = useState(isNightNow);
   const [weather, setWeather] = useState('clear');
   const [frogSpot, setFrogSpot] = useState(0);
   const [sprinkles, setSprinkles] = useState([]);
   const nextId = useRef(0);
   const trail = useRef(null);
+  const home = useRef(null);
+  const pull = useRef(null);
   const weatherTimer = useRef(0);
 
   useEffect(() => { setKidsMuted(muted); }, [muted]);
@@ -166,14 +154,19 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
     ...games.filter((game) => !PLACES[game.id] && game.id !== POKEMON).map((game) => ({key: game.id, game})),
     ...fridgeItems.map((item) => ({key: item.library_id, item})),
   ], [games, fridgeItems]);
-  const rows = places.length === 0 && cars.length > 3
-    ? [cars.slice(0, Math.ceil(cars.length / 2)), cars.slice(Math.ceil(cars.length / 2))]
-    : [cars];
+  const [memory] = useState(loadTrain);
+  const day = today();
+  const train = useMemo(() => pickTrain(cars, memory, day), [cars, memory, day]);
+  const more = Boolean(train.favourites);
+  const slots = train.cars.length + (more ? 2 : 1);
+
+  useEffect(() => { if (train.favourites) keepFavourites(day, train.favourites); }, [train, day]);
 
   const play = useCallback((game, sound) => {
     if (openingId) return;
     KIDS_SOUNDS[sound]();
     KIDS_SOUNDS.open();
+    countPlay(game.id);
     onPlay(game);
   }, [onPlay, openingId]);
 
@@ -214,89 +207,117 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
     }, 2600);
   };
 
+  useLayoutEffect(() => { if (more) scroller.current.scrollTop = spot.current; }, [more, scroller, spot]);
+
+  const travel = () => {
+    KIDS_SOUNDS.toot();
+    glide(scroller.current, home.current.offsetHeight);
+  };
+
+  const scrolled = ({currentTarget: {scrollTop, clientHeight}}) => {
+    spot.current = scrollTop;
+    onAway(scrollTop > clientHeight * 0.45);
+  };
+
+  const pullEnd = ({changedTouches: [touch]}) => {
+    const from = pull.current;
+    pull.current = null;
+    if (from && touch.clientY - from.y > PULL && touch.clientY - from.y > 2 * Math.abs(touch.clientX - from.x)) travel();
+  };
+
   return (
     <div
-      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${rows.length > 1 ? ' two-trains' : ''}${showToys ? ' has-note' : ''}${pokemon ? ' has-balloon' : ''}`}
-      onPointerDown={sprinkle}
-      onPointerMove={drag}
-      onPointerUp={stopDrag}
-      onPointerCancel={stopDrag}
+      className={`kw ${night ? 'is-night' : 'is-day'}${more ? ' has-more' : ''}`}
+      ref={scroller}
+      onScroll={scrolled}
+      onTouchStart={({touches}) => { pull.current = more && touches.length === 1 && scroller.current.scrollTop <= 0 ? {x: touches[0].clientX, y: touches[0].clientY} : null; }}
+      onTouchEnd={pullEnd}
+      onTouchCancel={() => { pull.current = null; }}
     >
-      <div className="km-sky-night" aria-hidden="true">
-        {Array.from({length: 22}, (_, i) => <i key={i} style={{left: `${(i * 37) % 97 + 1}%`, top: `${(i * 23) % 41 + 2}%`, animationDelay: `${(i % 7) * -0.6}s`}} />)}
-      </div>
-      <svg className="km-rainbow" viewBox="0 0 400 210" aria-hidden="true">
-        {['#EE6C5E', '#F5A83F', '#F7D154', '#73B85C', '#4FA9D8', '#A77BCB'].map((stroke, i) => <circle key={stroke} cx="200" cy="210" r={194 - i * 14} fill="none" stroke={stroke} strokeWidth="14.5" />)}
-      </svg>
-
-      <Toy className="km-sun" label={night ? 'Wake up the sun' : 'Bring out the moon'} onPoke={() => { KIDS_SOUNDS[night ? 'day' : 'night'](); setNight(!night); }}>
-        <span key={night ? 'moon' : 'sun'} className="km-rise"><SunMoonArt night={night} /></span>
-      </Toy>
-      {['a', 'b'].map((name) => (
-        <Toy key={name} className={`km-cloud km-cloud-${name}`} label="Rain cloud" onPoke={rain}><CloudArt /></Toy>
-      ))}
-
-      <svg className="km-hills" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
-        <path className="km-hill-1" d="M0 120Q140 20 330 90T680 60t320 60v480H0z" />
-        <path className="km-hill-2" d="M0 190q220-110 480-20t520-30v460H0z" />
-        <path className="km-hill-3" d="M0 380q260-60 520-10t480-20v250H0z" />
-      </svg>
-
-      {places.map(([id, place]) => (
-        <PlaceButton key={id} place={place} game={byId.get(id)} opening={openingId === id} busy={Boolean(openingId)} onPlay={play} />
-      ))}
-
-      {pokemon && (
-        <GameButton className="km-balloon" game={pokemon} opening={openingId === POKEMON} busy={Boolean(openingId)} onPlay={(game) => play(game, 'pop')}>
-          <BalloonArt />
-        </GameButton>
-      )}
-
-      <div className="km-garden">
-        {FLOWERS.map((fill, i) => (
-          <Toy key={fill} className="km-flower" label="Singing flower" style={{'--i': i}} onPoke={(element) => { playNote(i); move(element.querySelector('.km-svg'), WIGGLE); }}>
-            <FlowerArt fill={fill} />
-          </Toy>
-        ))}
-      </div>
-      <div className="km-duck-walk">
-        <Toy className="km-duck" label="Duck" onPoke={(element) => { KIDS_SOUNDS.duck(); move(element, JUMP); }}><DuckArt /></Toy>
-      </div>
-      <Toy
-        className={`km-frog km-frog-${frogSpot}`}
-        label="Frog"
-        onPoke={(element) => {
-          KIDS_SOUNDS.frog();
-          move(element.firstElementChild, JUMP, 620);
-          setFrogSpot(FROG_SPOTS[(frogSpot + 1) % FROG_SPOTS.length]);
-        }}
+      <div
+        ref={home}
+        className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${showToys ? ' has-note' : ''}${pokemon ? ' has-balloon' : ''}`}
+        style={{'--slots': Math.max(slots, 4), '--by-3': Math.ceil(slots / 3), '--by-5': Math.ceil(slots / 5)}}
+        onPointerDown={sprinkle}
+        onPointerMove={drag}
+        onPointerUp={stopDrag}
+        onPointerCancel={stopDrag}
       >
-        <FrogArt />
-      </Toy>
+        <div className="km-sky-night" aria-hidden="true">
+          {Array.from({length: 22}, (_, i) => <i key={i} style={{left: `${(i * 37) % 97 + 1}%`, top: `${(i * 23) % 41 + 2}%`, animationDelay: `${(i % 7) * -0.6}s`}} />)}
+        </div>
+        <svg className="km-rainbow" viewBox="0 0 400 210" aria-hidden="true">
+          {['#EE6C5E', '#F5A83F', '#F7D154', '#73B85C', '#4FA9D8', '#A77BCB'].map((stroke, i) => <circle key={stroke} cx="200" cy="210" r={194 - i * 14} fill="none" stroke={stroke} strokeWidth="14.5" />)}
+        </svg>
 
-      <div className="km-rails">
-        {rows.map((row, i) => (
-          <Train key={i} cars={row} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} />
+        <Toy className="km-sun" label={night ? 'Wake up the sun' : 'Bring out the moon'} onPoke={() => { KIDS_SOUNDS[night ? 'day' : 'night'](); setNight(!night); }}>
+          <span key={night ? 'moon' : 'sun'} className="km-rise"><SunMoonArt night={night} /></span>
+        </Toy>
+        {['a', 'b'].map((name) => (
+          <Toy key={name} className={`km-cloud km-cloud-${name}`} label="Rain cloud" onPoke={rain}><CloudArt /></Toy>
         ))}
-      </div>
 
-      <div className="km-rain" aria-hidden="true">
-        {weather === 'rain' && Array.from({length: 34}, (_, i) => <i key={i} style={{left: `${(i * 29) % 100}%`, animationDelay: `${((i * 7) % 10) / -14}s`}} />)}
-      </div>
-      <div className="km-sprinkles" aria-hidden="true">
-        {sprinkles.map(({id, x, y, kind, fill}) => (
-          <span
-            key={id}
-            className={`km-sprinkle km-${kind}-pop`}
-            style={{left: x, top: y}}
-            onAnimationEnd={(event) => { if (event.target === event.currentTarget) setSprinkles((now) => now.filter((item) => item.id !== id)); }}
-          >
-            {kind === 'flower' && <FlowerArt fill={fill} />}
-            {kind === 'star' && <svg viewBox="0 0 40 40"><path d="M20 3l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z" fill="#FBE59A" /></svg>}
-            {kind === 'bubble' && <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#fff" fillOpacity="0.45" stroke="#fff" strokeWidth="2.5" /><ellipse cx="14" cy="13" rx="4" ry="3" fill="#fff" /></svg>}
-          </span>
+        <svg className="km-hills" viewBox="0 0 1000 600" preserveAspectRatio="none" aria-hidden="true">
+          <path className="km-hill-1" d="M0 120Q140 20 330 90T680 60t320 60v480H0z" />
+          <path className="km-hill-2" d="M0 190q220-110 480-20t520-30v460H0z" />
+          <path className="km-hill-3" d="M0 380q260-60 520-10t480-20v250H0z" />
+        </svg>
+
+        {places.map(([id, place]) => (
+          <PlaceButton key={id} place={place} game={byId.get(id)} opening={openingId === id} busy={Boolean(openingId)} onPlay={play} />
         ))}
+
+        {pokemon && (
+          <GameButton className="km-balloon" game={pokemon} opening={openingId === POKEMON} busy={Boolean(openingId)} onPlay={(game) => play(game, 'pop')}>
+            <BalloonArt />
+          </GameButton>
+        )}
+
+        <div className="km-garden">
+          {FLOWERS.map((fill, i) => (
+            <Toy key={fill} className="km-flower" label="Singing flower" style={{'--i': i}} onPoke={(element) => { playNote(i); move(element.querySelector('.km-svg'), WIGGLE); }}>
+              <FlowerArt fill={fill} />
+            </Toy>
+          ))}
+        </div>
+        <div className="km-duck-walk">
+          <Toy className="km-duck" label="Duck" onPoke={(element) => { KIDS_SOUNDS.duck(); move(element, JUMP); }}><DuckArt /></Toy>
+        </div>
+        <Toy
+          className={`km-frog km-frog-${frogSpot}`}
+          label="Frog"
+          onPoke={(element) => {
+            KIDS_SOUNDS.frog();
+            move(element.firstElementChild, JUMP, 620);
+            setFrogSpot(FROG_SPOTS[(frogSpot + 1) % FROG_SPOTS.length]);
+          }}
+        >
+          <FrogArt />
+        </Toy>
+
+        <div className="km-rails">
+          <Train cars={train.cars} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} onAll={more && travel} />
+        </div>
+
+        <div className="km-rain" aria-hidden="true">
+          {weather === 'rain' && Array.from({length: 34}, (_, i) => <i key={i} style={{left: `${(i * 29) % 100}%`, animationDelay: `${((i * 7) % 10) / -14}s`}} />)}
+        </div>
+        <div className="km-sprinkles" aria-hidden="true">
+          {sprinkles.map(({id, x, y, kind, fill}) => (
+            <span
+              key={id}
+              className={`km-sprinkle km-${kind}-pop`}
+              style={{left: x, top: y}}
+              onAnimationEnd={(event) => { if (event.target === event.currentTarget) setSprinkles((now) => now.filter((item) => item.id !== id)); }}
+            >
+              {kind === 'flower' && <FlowerArt fill={fill} />}
+              {kind === 'star' && <svg viewBox="0 0 40 40"><path d="M20 3l5 11 12 1-9 8 3 12-11-6-11 6 3-12-9-8 12-1z" fill="#FBE59A" /></svg>}
+              {kind === 'bubble' && <svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#fff" fillOpacity="0.45" stroke="#fff" strokeWidth="2.5" /><ellipse cx="14" cy="13" rx="4" ry="3" fill="#fff" /></svg>}
+            </span>
+          ))}
+        </div>
       </div>
+      {more && <KidsWorld cars={cars} day={day} openingId={openingId} onPlay={play} onOpenFridge={onOpenFridge} />}
     </div>
   );
 }

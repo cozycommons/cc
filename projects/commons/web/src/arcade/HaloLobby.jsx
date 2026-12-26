@@ -4,7 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmente
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -97,12 +97,11 @@ const roomPath = (code, suffix = '') => `halo/rooms/${encodeURIComponent(code)}$
 const matchName = (settings) => `${settings.map_label} · ${settings.gametype_label}`;
 const people = (count) => `${count} ${count === 1 ? 'player' : 'players'}`;
 
-export default function HaloLobby({ navigateTo = openGame }) {
+function HaloLobby({ session, navigateTo = openGame }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const route = useLocation();
   const { supabase } = useSupabase();
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Halo');
   const mouse = useMouse(request, session, 'halo-ce');
@@ -518,3 +517,5 @@ export default function HaloLobby({ navigateTo = openGame }) {
     </main>
   );
 }
+
+export default perArcadeAccount(HaloLobby);

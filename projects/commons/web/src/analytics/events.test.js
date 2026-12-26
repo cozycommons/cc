@@ -17,5 +17,12 @@ describe('shared telemetry', () => {
     await trackEvent({ project: 'dice', eventType: 'pageview', eventName: 'dice.page_viewed', path: '/dice' });
     const [url, request] = fetch.mock.calls[0]; const body = JSON.parse(request.body);
     expect(url).toContain('/track/events'); expect(body.session_id).toBeTruthy(); expect(body.user_id).toBeUndefined(); expect(body.event_id).toBeTruthy();
+    expect(body.metadata).toEqual({});
+  });
+  it('marks events from a browser an agent is driving', async () => {
+    vi.stubGlobal('navigator', { webdriver: true });
+    await trackEvent({ project: 'dice', eventName: 'dice.game_created', path: '/dice', metadata: { mode: 'ranked' } });
+    expect(JSON.parse(fetch.mock.calls[0][1].body).metadata).toEqual({ mode: 'ranked', automated: true });
+    vi.unstubAllGlobals();
   });
 });

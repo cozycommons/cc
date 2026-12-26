@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -286,14 +286,14 @@ function useBestRounds(request, session) {
   return bestRounds;
 }
 
-export default function Bo1Lobby({
+function Bo1Lobby({
+  session,
   navigateTo = (url) => window.location.assign(url),
 }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const { supabase } = useSupabase();
   const api = getUrl().replace(/\/+$/, '');
-  const session = useArcadeSession(supabase);
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const mouse = useMouse(request, session, 'bo1');
   const [saved, updateSaved, savedFailed] = useSavedGame(request, 'web-profiles/bo1', session);
@@ -713,3 +713,5 @@ export default function Bo1Lobby({
     </main>
   );
 }
+
+export default perArcadeAccount(Bo1Lobby);

@@ -27,6 +27,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
+import { useAccountKey } from '../auth/sessionSync.js';
 import { useCozyAuth } from '../auth/useCozyAuth';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { SmartHomeIcon } from '../projects/ProjectIcons.jsx';
@@ -123,7 +124,11 @@ function normalizeLayoutImport(raw) {
 }
 
 export default function SmartHomeSimulator() {
-  const { loading: authLoading, user, supabase, signIn } = useCozyAuth();
+  const auth = useCozyAuth();
+  return <Simulator key={useAccountKey(auth.user?.id)} auth={auth} />;
+}
+
+function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawMode = searchParams.get('mode');

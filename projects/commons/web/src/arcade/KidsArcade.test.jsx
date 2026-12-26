@@ -22,10 +22,14 @@ const shared = vi.hoisted(() => ({
   },
 }));
 
+const authListeners = vi.hoisted(() => new Set());
 const mockSupabase = vi.hoisted(() => ({
   auth: {
     getSession: async () => ({data: {session: shared.session}}),
-    onAuthStateChange: () => ({data: {subscription: {unsubscribe() {}}}}),
+    onAuthStateChange: (callback) => {
+      authListeners.add(callback);
+      return {data: {subscription: {unsubscribe: () => authListeners.delete(callback)}}};
+    },
   },
 }));
 
@@ -103,6 +107,99 @@ describe('KidsArcade', () => {
     expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
   });
 
+  const withLongShelf = (count) => {
+    const before = shared.bundle;
+    const ids = Array.from({length: count}, (_, i) => `game-${i}`);
+    shared.bundle = {...before, games: ids.map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'}))};
+    return [ids, () => { shared.bundle = before; }];
+  };
+
+  const world = () => within(screen.getByRole('region', {name: 'Every game'}));
+
+  it('keeps the train short and puts every game further down the page', async () => {
+    const [ids, restore] = withLongShelf(20);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(await screen.findByRole('button', {name: 'More games'})).toBeInTheDocument();
+      expect(world().getAllByRole('button', {name: /^Play /}).map((el) => el.getAttribute('aria-label')).sort()).toEqual(ids.map((id) => `Play ${id}`).sort());
+      expect(within(screen.getByRole('list', {name: 'Game train'})).getAllByRole('button', {name: /^Play /})).toHaveLength(7);
+    } finally {
+      restore();
+    }
+  });
+
+  it('travels down from the train or a pull, and back up', async () => {
+    const [, restore] = withLongShelf(20);
+    const trips = [];
+    Element.prototype.scrollTo = function scrollTo({top}) { trips.push(top); };
+    try {
+      const {container} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('button', {name: 'More games'}));
+      expect(trips).toHaveLength(1);
+      const page = container.querySelector('.kw');
+      const swipe = (x, y) => {
+        fireEvent.touchStart(page, {touches: [{clientX: 100, clientY: 100}]});
+        fireEvent.touchEnd(page, {changedTouches: [{clientX: x, clientY: y}]});
+      };
+      swipe(180, 180);
+      expect(trips).toHaveLength(1);
+      swipe(104, 220);
+      expect(trips).toHaveLength(2);
+      page.scrollTop = 900;
+      fireEvent.scroll(page);
+      fireEvent.click(screen.getByRole('button', {name: 'Back to the top'}));
+      expect(trips.at(-1)).toBe(0);
+    } finally {
+      delete Element.prototype.scrollTo;
+      restore();
+    }
+  });
+
+  it('comes back to the same spot after a game, and counts the play', async () => {
+    const [, restore] = withLongShelf(20);
+    try {
+      const {container} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await screen.findByRole('button', {name: 'More games'});
+      const page = container.querySelector('.kw');
+      page.scrollTop = 640;
+      fireEvent.scroll(page);
+      fireEvent.click(world().getByRole('button', {name: 'Play game-12'}));
+      await screen.findByTitle('game-12 game');
+      fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+      await screen.findByRole('button', {name: 'More games'});
+      expect(container.querySelector('.kw').scrollTop).toBe(640);
+      expect(JSON.parse(localStorage.getItem('arcade.kids.train.v1')).plays).toEqual({'game-12': 1});
+    } finally {
+      restore();
+    }
+  });
+
+  it('remembers the hiding animals found today', async () => {
+    const [, restore] = withLongShelf(20);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(await screen.findByText('0 of 1 friends found')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', {name: 'Who is hiding?'}));
+      expect(screen.getByText('Everyone is here!')).toBeInTheDocument();
+      view.unmount();
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(await screen.findByText('Everyone is here!')).toBeInTheDocument();
+    } finally {
+      restore();
+    }
+  });
+
+  it('shows a short shelf whole, with no extra page', async () => {
+    const [ids, restore] = withLongShelf(8);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await waitFor(() => expect(shelf()).toHaveLength(ids.length));
+      expect(screen.queryByRole('button', {name: 'More games'})).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
   it('shows games without waiting for Cozy Fridge', async () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
@@ -134,6 +231,34 @@ describe('KidsArcade', () => {
     expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+  });
+
+  const switchTo = (session) => act(async () => {
+    shared.session = session;
+    authListeners.forEach((listener) => listener(session ? 'SIGNED_IN' : 'SIGNED_OUT', session));
+  });
+
+  it('opens the member shelf when another tab signs in', async () => {
+    shared.session = null;
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
+    await switchTo({user: {id: 'alice'}, access_token: 'test-token'});
+    expect(await screen.findByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+  });
+
+  it.each([
+    ['signs out', null],
+    ['switches account', {user: {id: 'bob'}, access_token: 'bob-token'}],
+  ])('closes the open game when another tab %s, but not when the same account is reported again', async (_name, next) => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bubble Meadow'}));
+    const frame = await screen.findByTitle('Bubble Meadow game');
+    await switchTo({user: {id: 'alice'}, access_token: 'refreshed-token'});
+    expect(screen.getByTitle('Bubble Meadow game')).toBe(frame);
+    await switchTo(next);
+    expect(screen.queryByTitle('Bubble Meadow game')).toBeNull();
   });
 
   it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {

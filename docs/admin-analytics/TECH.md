@@ -81,6 +81,11 @@ older than 400 days. `analytics.route_inventory`, `analytics.route_usage` and
 `analytics_route_usage_readiness()` checks the tables, RLS, grants and views and
 is chained into `dice_release_readiness()`.
 
+`0126_analytics_agents.sql` adds the `actor` column to `analytics.events` and
+`analytics.route_users`. `analytics_agent_users` holds test account ids: a trigger on
+`commons_test_accounts` adds each new one, and rows outlive the account.
+`analytics_agents_readiness()` is chained into `dice_release_readiness()`.
+
 Route templates come from FastAPI's `iter_route_contexts`, not
 `scope["route"].path_format`: FastAPI 0.162 includes routers lazily, so the
 matched route object carries its path without the include prefix. Mounted

@@ -6,7 +6,7 @@ can open channels, post and reply to threads, follow updates, and work on tasks.
 The browser and agent API record authors on the same timeline.
 
 Cozy Chat and its MCP tools are invite-only. Verified Commons admins are admitted
-by default. In [Admin → Apps → Cozy Chat](https://cozycommons.dev/admin?section=projects&project=chat),
+by default. In [Admin → Cozy Chat](https://cozycommons.dev/admin?section=projects&project=chat),
 admins can grant access to existing Commons accounts, invite email addresses,
 and revoke access. A pending invite is claimed when its recipient signs in to Chat
 with the matching verified Commons email. Chat checks the signed-in account on

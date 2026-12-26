@@ -35,6 +35,15 @@ const READY_STATES = new Set(["filling", "hot"]);
 const POLL_MS = 3500;
 const MAX_POLLS = 36;
 
+type LessonChoice = { userId: string | null; lessonId: string; done: boolean };
+
+function withChoice(ids: Iterable<string>, { lessonId, done }: LessonChoice): Set<string> {
+  const next = new Set(ids);
+  if (done) next.add(lessonId);
+  else next.delete(lessonId);
+  return next;
+}
+
 export type StudioRoute =
   | { page: "courses" }
   | { page: "roadmap"; course: string }
@@ -153,9 +162,16 @@ export function FridgeCourseStudio({
   const pdfPollsRef = useRef(0);
   const forceTicketRefreshRef = useRef(false);
   const lastVideoTimeRef = useRef(0);
+  const savingRef = useRef(new Map<string, LessonChoice>());
+  const currentUserRef = useRef(userId);
 
   useEffect(() => {
-    setDoneIds(completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId));
+    currentUserRef.current = userId;
+    let done = completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId);
+    for (const choice of savingRef.current.values()) {
+      if (choice.userId === userId) done = withChoice(done, choice);
+    }
+    setDoneIds(done);
     setManualUndone(loadManualUndone(userId));
   }, [userId, completedLessons]);
 
@@ -258,29 +274,50 @@ export function FridgeCourseStudio({
     [userId],
   );
 
+  const saveLesson = useCallback(
+    async (courseId: string, first: LessonChoice) => {
+      if (!onToggleLessonDone) return;
+      const { userId: owner, lessonId } = first;
+      const key = JSON.stringify([owner, lessonId]);
+      const saving = savingRef.current;
+      const alreadySaving = saving.has(key);
+      saving.set(key, first);
+      if (alreadySaving) return;
+
+      let saved = !first.done;
+      let choice = first;
+      do {
+        choice = saving.get(key) ?? choice;
+        try {
+          await onToggleLessonDone(lessonId, courseId, choice.done);
+          saved = choice.done;
+        } catch {
+          if (saving.get(key) === choice) break;
+        }
+      } while (currentUserRef.current === owner && saving.get(key)?.done !== saved);
+
+      const wanted = saving.get(key)?.done;
+      saving.delete(key);
+      if (wanted === saved) return;
+      const actual = { ...first, done: saved };
+      writeStored(owner, "fridge-done", [...withChoice(loadDoneSet(owner), actual)]);
+      if (currentUserRef.current === owner) setDoneIds((current) => withChoice(current, actual));
+    },
+    [onToggleLessonDone],
+  );
+
   const applyLessonDone = useCallback(
     (lessonId: string, courseId: string, nextCompleted: boolean, manual: boolean) => {
-      const next = new Set(doneIds);
-      if (nextCompleted) next.add(lessonId);
-      else next.delete(lessonId);
+      const choice = { userId, lessonId, done: nextCompleted };
+      const next = withChoice(doneIds, choice);
       writeStored(userId, "fridge-done", [...next]);
       setDoneIds(next);
       if (manual) {
         setManualUndone(recordManualLessonChoice(userId, lessonId, nextCompleted));
       }
-      if (onToggleLessonDone) {
-        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => {
-          writeStored(userId, "fridge-done", [...doneIds]);
-          setDoneIds((current) => {
-            const back = new Set(current);
-            if (nextCompleted) back.delete(lessonId);
-            else back.add(lessonId);
-            return back;
-          });
-        });
-      }
+      void saveLesson(courseId, choice);
     },
-    [doneIds, userId, onToggleLessonDone],
+    [doneIds, userId, saveLesson],
   );
 
   const toggleDone = useCallback(

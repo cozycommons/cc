@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Monitor, Moon, Shuffle, Sun, Video, VideoOff } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
+import { useAccountKey } from '../auth/sessionSync.js';
 import { commonsRequest, signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
 import FridgeCache from './FridgeCache.jsx';
 import LibraryFiles from './LibraryFiles.jsx';
@@ -203,7 +204,11 @@ function CompactRows({ title, items, selectedId, sharingId, onToggle, onShare, b
 }
 
 export default function FridgeLibrary() {
-  const { status } = useCommonsIdentity();
+  const { status, user } = useCommonsIdentity();
+  return <Library key={useAccountKey(user?.id)} status={status} />;
+}
+
+function Library({ status }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

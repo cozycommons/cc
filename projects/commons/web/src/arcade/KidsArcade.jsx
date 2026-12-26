@@ -1,12 +1,12 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
+import {ArrowUp, Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
-import {useArcadeSession} from './useArcadeSession.js';
+import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
-import KidsMeadow from './KidsMeadow.jsx';
+import KidsMeadow, {glide} from './KidsMeadow.jsx';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, webBundleHash} from './playerOrigin.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
@@ -91,18 +91,21 @@ function saveLocalPrefs(next) {
   }
 }
 
-function loadCachedBundle() {
+function loadCachedBundle(owner) {
   try {
-    const games = JSON.parse(localStorage.getItem(CATALOG_KEY));
-    return Array.isArray(games) && games.length > 0 ? {games} : null;
+    const parsed = JSON.parse(localStorage.getItem(CATALOG_KEY));
+    if (Array.isArray(parsed)) return parsed.length > 0 ? {games: parsed} : null;
+    if (!parsed || !Array.isArray(parsed.games) || parsed.games.length === 0) return null;
+    if (owner && parsed.owner && parsed.owner !== owner) return null;
+    return {games: parsed.games};
   } catch {
     return null;
   }
 }
 
-function saveCachedBundle(games) {
+function saveCachedBundle(games, owner) {
   try {
-    if (games.length > 0) localStorage.setItem(CATALOG_KEY, JSON.stringify(games));
+    if (games.length > 0) localStorage.setItem(CATALOG_KEY, JSON.stringify(owner ? {owner, games} : games));
     else localStorage.removeItem(CATALOG_KEY);
   } catch {
     // Ignore restricted storage frames.
@@ -217,16 +220,18 @@ function useStage(launch, frameRef, frameOrigin) {
   return [stage, loaded];
 }
 
-export default function KidsArcade() {
+function KidsArcade({session}) {
   const {supabase} = useSupabase();
-  const session = useArcadeSession(supabase);
-  const [bundle, setBundle] = useState(loadCachedBundle);
+  const [bundle, setBundle] = useState(() => (session === null ? null : loadCachedBundle(session?.user?.id)));
   const [fridgeItems, setFridgeItems] = useState([]);
   const [hasPokemon, setHasPokemon] = useState(() => Boolean(bundle?.games.some(({id}) => id === POKEMON)));
   const [kidsSettings, setKidsSettings] = useState(loadLocalPrefs);
   const [launch, setLaunch] = useState(null);
   const [openingId, setOpeningId] = useState(null);
   const [parentOpen, setParentOpen] = useState(false);
+  const [away, setAway] = useState(false);
+  const scrollerRef = useRef(null);
+  const spotRef = useRef(0);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [notice, setNotice] = useState('');
   const frameRef = useRef(null);
@@ -366,9 +371,10 @@ export default function KidsArcade() {
         if (cancelled) return;
         setBundle(pkg);
         const games = pkg.games || [];
-        saveCachedBundle(games.filter(isKidsGame));
+        const owner = session?.user?.id;
+        saveCachedBundle(games.filter(isKidsGame), owner);
         void fridge.then((pokemon) => {
-          if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON));
+          if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON), owner);
         });
         if (!editedRef.current && prof?.kids && typeof prof.kids === 'object') {
           const merged = {...DEFAULT_KIDS_SETTINGS, ...prof.kids};
@@ -565,13 +571,18 @@ export default function KidsArcade() {
             guest={guest}
             muted={kidsSettings.muted}
             openingId={openingId}
+            scroller={scrollerRef}
+            spot={spotRef}
+            onAway={setAway}
             onPlay={playGame}
             onOpenFridge={openFridgeItem}
           />
           <header className="kids-topbar">
             <div className="kids-brand">
-              <img src="/arcade-kids-icon.svg" alt="" width="38" height="38" className="kids-brand-icon" />
-              <h1 className="kids-title">Cozy Kids</h1>
+              {away
+                ? <button type="button" className="kids-back" aria-label="Back to the top" onClick={() => glide(scrollerRef.current, 0)}><ArrowUp size={30} strokeWidth={3.5} aria-hidden="true" /></button>
+                : <img src="/arcade-kids-icon.svg" alt="" width="38" height="38" className="kids-brand-icon" />}
+              <h1 className={`kids-title${away ? ' is-away' : ''}`}>Cozy Kids</h1>
             </div>
 
             <div className="kids-actions">
@@ -697,3 +708,5 @@ export default function KidsArcade() {
     </div>
   );
 }
+
+export default perArcadeAccount(KidsArcade);

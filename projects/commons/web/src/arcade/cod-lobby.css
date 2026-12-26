@@ -370,6 +370,9 @@
 .cod-lobby-page .cod-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .cod-lobby-page .cod-list .cod-row { padding-bottom: 8px; border-bottom: 1px solid var(--cod-line); }
 .cod-lobby-page .cod-play { min-height: 60px; font: 400 27px/1 var(--cod-title); letter-spacing: 0.08em; text-transform: uppercase; }
+.openbf-daily-wait ~ * { visibility: hidden; }
+.openbf-daily-asked ~ * { animation: openbf-daily-asked 3s step-end; }
+@keyframes openbf-daily-asked { from { visibility: hidden; } }
 .openbf-daily-scores { margin: 0; padding: 0 0 0 24px; list-style: decimal; color: var(--cod-soft); font-size: 14px; }
 .openbf-daily-scores li { padding: 5px 0; border-bottom: 1px solid var(--cod-line); }
 .openbf-daily-scores li::marker { color: var(--cod-accent); }

@@ -53,15 +53,15 @@ Commons admin login or credentials for infrastructure or the database.
    available to PR, webhook, scheduled, or other untrusted jobs. Use read scope.
 3. In that worker call `enable_project("factory-admin")`, then
    `factory_admin_connection()`. A signed-in Commons admin opens
-   [Admin → Agents → Factory requests](https://cozycommons.dev/admin?section=factory), reviews the
+   [Admin → Factory](https://cozycommons.dev/admin?section=factory), reviews the
    returned connection ID, then grants that exact connection. The client name
    and redirect host are informational, not proof of identity.
 4. The worker calls `factory_admin_prepare(operation, arguments)` and gives the
-   proposal to the admin to paste into **Review a Factory proposal**. Reviewing
+   proposal to the admin to paste into **Review proposal**. Reviewing
    does not run anything. Explicitly submitting a routine action (for example,
    `people_search`) runs it. Sensitive actions, including role changes, Chat
    invitations and access changes, and saved-query deletion, require a separate
-   **Approve and execute** click before the request expires. For a Chat invite,
+   **Approve and run** click before the request expires. For a Chat invite,
    use `project_add_member` with `project: "chat"` and a body specifying the
    exact account UUID or email and `role: "member"`.
 5. Give the receipt ID to that dedicated worker. `factory_admin_result` returns
@@ -73,7 +73,7 @@ The API reuses the existing admin handlers for Analytics, People, Cozy Apps and
 managed project access. Commons records the verified requester and approver,
 exact arguments, and outcome. The agent cannot execute or approve requests,
 and access to results is limited to the granted OAuth connection. A Commons
-admin can revoke the grant in **Admin → Agents → Factory requests**; disconnect the OAuth
+admin can revoke the grant in **Admin → Factory**; disconnect the OAuth
 installation as well to retire its underlying connection. Reauthorization makes
 a new connection and requires a new grant. Revocation blocks future requests
 and result reads; it does not undo an action already claimed for execution.

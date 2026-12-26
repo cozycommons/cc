@@ -55,37 +55,37 @@ export default function ConnectAgent({ code, onAccessLost }) {
     }
   };
 
-  const manage = <Link className="admin-action-link" to="/admin?section=testers">See test accounts</Link>;
+  const manage = <Link className="admin-action-link" to="/admin?section=testers">Test accounts</Link>;
 
   if (answer) return <section className="admin-connect" role="status">
     <h1>{answer === 'allowed' ? 'Allowed' : 'Not allowed'}</h1>
     <p>{answer === 'allowed'
-      ? `${ask.name} will finish connecting in a few seconds. You can go back to your agent.`
+      ? `${ask.name} is connecting. You can go back to your agent.`
       : `${ask.name} did not get access.`}</p>
     {manage}
   </section>;
 
   if (!ask) return <section className="admin-connect">
-    <h1>{error ? 'Nothing to allow' : 'Connect an agent'}</h1>
-    {error ? <><p role="alert">{error}</p>{manage}</> : <Loading label="Finding the request" />}
+    <h1>{error ? 'Can’t connect' : 'Connect an agent'}</h1>
+    {error ? <><p role="alert">{error}</p>{manage}</> : <Loading label="Loading" />}
   </section>;
 
   const named = ask.accounts;
   const chosen = named.length > 0 ? named : [accounts.find(({ id }) => id === accountId)];
   const limited = chosen.filter((account) => account && !account.opens_everything);
   return <section className="admin-connect" aria-busy={Boolean(sending)}>
-    <h1>Let “{ask.name}” in?</h1>
-    <p>Your agent should show this same code.</p>
+    <h1>Allow “{ask.name}”?</h1>
+    <p>Your agent should show this code.</p>
     <output className="admin-connect-code" aria-label="Code">{ask.code}</output>
     <ul className="admin-connect-rules">
-      {limited.length < chosen.length && <Rule allowed>Open everything in your Fridge, including things you add later</Rule>}
-      {limited.length > 0 && <Rule allowed>Open only the Fridge files you chose for {limited.map(({ label }) => label).join(', ')}</Rule>}
-      <Rule allowed>{named.length > 1 ? `Use your apps as ${named.length} separate people` : 'Use Sprout and your other apps as its own person'}</Rule>
+      {limited.length < chosen.length && <Rule allowed>Read all your Fridge files, including future ones</Rule>}
+      {limited.length > 0 && <Rule allowed>Read only the Fridge files you chose for {limited.map(({ label }) => label).join(', ')}</Rule>}
+      <Rule allowed>{named.length > 1 ? `Use your apps as ${named.length} test accounts` : 'Use your apps as a test account'}</Rule>
       <Rule>Change your files, use your account or become an admin</Rule>
     </ul>
     {named.length > 0 && <div className="admin-connect-account">
       Signs in as
-      <ul>{named.map(({ label, is_new: isNew }) => <li key={label}><strong>{label}</strong> <span className="admin-muted">{isNew ? 'New test account' : 'Already yours'}</span></li>)}</ul>
+      <ul>{named.map(({ label, is_new: isNew }) => <li key={label}><strong>{label}</strong> <span className="admin-muted">{isNew ? 'New' : 'Existing'}</span></li>)}</ul>
     </div>}
     {named.length === 0 && accounts.length > 1 && <label className="admin-connect-account">
       Signs in as
@@ -102,6 +102,6 @@ export default function ConnectAgent({ code, onAccessLost }) {
         {sending === 'deny' ? 'Saving…' : 'Don’t allow'}
       </Button>
     </div>
-    <p className="admin-muted">Only allow this if you just asked an agent to connect. You can disconnect it any time.</p>
+    <p className="admin-muted">Only allow this if you just asked an agent to connect. Disconnect it any time.</p>
   </section>;
 }
