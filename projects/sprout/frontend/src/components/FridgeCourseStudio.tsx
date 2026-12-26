@@ -269,7 +269,15 @@ export function FridgeCourseStudio({
         setManualUndone(recordManualLessonChoice(userId, lessonId, nextCompleted));
       }
       if (onToggleLessonDone) {
-        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => undefined);
+        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => {
+          writeStored(userId, "fridge-done", [...doneIds]);
+          setDoneIds((current) => {
+            const back = new Set(current);
+            if (nextCompleted) back.delete(lessonId);
+            else back.add(lessonId);
+            return back;
+          });
+        });
       }
     },
     [doneIds, userId, onToggleLessonDone],
@@ -616,7 +624,7 @@ export function FridgeCourseStudio({
       <section className="sf-shelf-empty">
         <span><Critter id="red-panda" mood="check" /></span>
         <h2>Your courses did not open</h2>
-        <p role="alert">Check that the computer that keeps your Fridge is on, then try again.</p>
+        <p role="alert">Try again in a moment.</p>
         <Button className="sf-btn" onClick={() => setCatalogRetryTick((n) => n + 1)}>
           Try again
         </Button>

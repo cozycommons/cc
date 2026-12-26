@@ -654,7 +654,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           if (failTicket) {
             return Response.json(
               { detail: "cache_full 503 ticket failed for videos/a1b2c3d4e5f6.mp4", code: "cache_full" },
-              { status: 503 },
+              { status: 507 },
             );
           }
           return Response.json({ base_url: "https://files.example/vid/", expires_at: "2099-01-01T00:00:00Z" });
@@ -700,8 +700,11 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
     });
     expect(video.currentTime).toBe(52);
 
-    const doneBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Mark done");
-    await act(async () => doneBtn?.click());
+    const labelled = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    onToggleDone.mockRejectedValueOnce(new Error("busy"));
+    await act(async () => labelled("Mark done")?.click());
+    expect(labelled("Completed")).toBeUndefined();
+    await act(async () => labelled("Mark done")?.click());
     expect(onToggleDone).toHaveBeenLastCalledWith("l-dirty", "c-1", true);
 
     const completedBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Completed");
@@ -734,7 +737,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           });
         }
         if (url.endsWith("/ticket")) {
-          return Response.json({ detail: "503 cache_full thawing sprout-movies-tv" }, { status: 503 });
+          return Response.json({ detail: "503 cache_full thawing sprout-movies-tv" }, { status: 507 });
         }
         return Response.json({ items: [] });
       }),

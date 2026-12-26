@@ -98,9 +98,9 @@ export function friendlyMediaError(err: unknown, subject: ErrorSubject = "video"
     case "pdf":
       return "This guide did not open. Try again in a moment.";
     case "courses":
-      return "Your courses did not open. Check that the computer that keeps your Fridge is on, then try again.";
+      return "Your courses did not open. Try again in a moment.";
     case "shows":
-      return "Your shows did not open. Check that the computer that keeps your Fridge is on, then try again.";
+      return "Your shows did not open. Try again in a moment.";
   }
 }
 

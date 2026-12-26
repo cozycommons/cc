@@ -43,7 +43,7 @@ export class SpeechBrokerDO extends DurableObject {
   async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url);
     if (pathname === speechAgentPath) return this.accept();
-    if (pathname === "/status") return json({ online: this.agent() !== undefined });
+    if (pathname === "/status") return this.status();
     if (pathname === "/score" && request.method === "POST") return this.score(request);
     return json({ detail: "Not Found" }, 404);
   }
@@ -85,6 +85,14 @@ export class SpeechBrokerDO extends DurableObject {
       const lastPing = this.ctx.getWebSocketAutoResponseTimestamp(socket);
       return agentIsLive(socket.deserializeAttachment(), lastPing, Date.now());
     });
+  }
+
+  private status(): Response {
+    const socket = this.agent();
+    try {
+      socket?.send("wake");
+    } catch {}
+    return json({ online: socket !== undefined });
   }
 
   private drop(socket: WebSocket): void {
