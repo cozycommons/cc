@@ -62,6 +62,12 @@ const HEADS = {
     <path d="M24 60 8 57M24 66 9 70M76 60l16-3M76 66l15 4" stroke="#697180" strokeWidth="2" strokeLinecap="round" />
     <g fill="none" stroke={INK} strokeWidth="2.8" strokeLinecap="round"><path d="M29 48q6 6 12 0M59 48q6 6 12 0" /></g>
   </>,
+  bunny: () => <>
+    <ellipse cx="34" cy="14" rx="11" ry="29" fill="#EDE4DA" transform="rotate(-8 34 14)" /><ellipse cx="66" cy="14" rx="11" ry="29" fill="#EDE4DA" transform="rotate(8 66 14)" />
+    <ellipse cx="34" cy="15" rx="5" ry="20" fill="#F6B7AD" transform="rotate(-8 34 15)" /><ellipse cx="66" cy="15" rx="5" ry="20" fill="#F6B7AD" transform="rotate(8 66 15)" />
+    <circle cx="50" cy="58" r="33" fill="#EDE4DA" /><Cheeks x={50} y={66} gap={21} /><Eyes x={50} y={52} gap={13} />
+    <path d="M45 62h10l-5 6z" fill="#E98B92" stroke="#E98B92" strokeWidth="2" strokeLinejoin="round" /><path d="M41 72q5 5 9-1 4 6 9 1" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" />
+  </>,
 };
 
 function Head({kind, x, y, size, className}) {
@@ -413,7 +419,7 @@ export function CabooseArt() {
     <svg className="km-svg" viewBox="0 0 200 170" aria-hidden="true">
       <path d="M-6 138h60" stroke="#4B3A33" strokeWidth="7" />
       <rect x="22" y="38" width="156" height="104" rx="10" fill="#4A4C8C" /><rect x="8" y="24" width="184" height="19" rx="9.5" fill="#E2574A" /><rect x="70" y="8" width="60" height="20" rx="7" fill="#C4412F" />
-      {[['#EE6C5E', 42], ['#F5BE41', 82], ['#73B85C', 122]].map(([fill, x]) => <rect key={x} x={x} y="54" width="36" height="32" rx="8" fill={fill} stroke="#FFF3DF" strokeWidth="4" />)}
+      <g className="km-bob"><path d="M89 48h22v20h17l-28 27-28-27h17z" fill="#F7CB45" stroke="#F7CB45" strokeWidth="7" strokeLinejoin="round" /></g>
       <rect x="14" y="128" width="172" height="14" rx="6" fill="#E2574A" /><Wheels at={[52, 148]} />
     </svg>
   );
@@ -461,3 +467,80 @@ export function SunMoonArt({night}) {
     ? <svg className="km-svg" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52" fill="#FFF1BF" opacity="0.18" /><circle cx="60" cy="60" r="38" fill="#FBE59A" /><circle cx="76" cy="44" r="6" fill="#EBCB72" /><circle cx="46" cy="82" r="5" fill="#EBCB72" /><path d="M42 58q5 5 10 0M66 58q5 5 10 0M52 70q7 6 14 0" fill="none" stroke="#8A6A34" strokeWidth="3" strokeLinecap="round" /></svg>
     : <svg className="km-svg" viewBox="0 0 120 120" aria-hidden="true"><g className="km-rays" stroke="#FBC94A" strokeWidth="8" strokeLinecap="round"><circle cx="60" cy="60" r="56" fill="none" stroke="none" />{[0, 45, 90, 135, 180, 225, 270, 315].map((turn) => <path key={turn} d="M60 4v11" transform={`rotate(${turn} 60 60)`} />)}</g><circle cx="60" cy="60" r="35" fill="#FDD35B" /><circle cx="48" cy="56" r="4.4" fill="#8A5A24" /><circle cx="72" cy="56" r="4.4" fill="#8A5A24" /><path d="M49 68q11 10 22 0" fill="none" stroke="#8A5A24" strokeWidth="3.6" strokeLinecap="round" /><circle cx="39" cy="66" r="5" fill="#F79C5A" opacity="0.6" /><circle cx="81" cy="66" r="5" fill="#F79C5A" opacity="0.6" /></svg>;
 }
+
+export function PeekersArt() {
+  return <svg className="km-svg" viewBox="0 0 178 62" aria-hidden="true"><Head kind="pig" x={0} y={2} size={58} className="kw-peer" /><Head kind="bear" x={60} y={0} size={58} className="kw-peer" /><Head kind="cat" x={120} y={2} size={58} className="kw-peer" /></svg>;
+}
+
+const HIDING = {
+  cow: () => <><path d="M34 98q-22-2-20-20 2-14 18-14 2-17 20-15 8-14 25-9 14-10 27 2 17-4 22 11 20-3 22 14 14 4 11 18-3 13-18 13z" fill="#4E8B47" /><g fill="#69A852"><circle cx="50" cy="70" r="9" /><circle cx="86" cy="62" r="10" /><circle cx="122" cy="74" r="9" /></g><g fill="#EE6C5E"><circle cx="66" cy="84" r="4" /><circle cx="104" cy="82" r="4" /><circle cx="36" cy="82" r="4" /></g></>,
+  bear: () => <><path d="M32 56h112l-9 36q-1 6-8 6H49q-7 0-8-6z" fill="#C9823F" /><path d="M38 70h100M42 84h92M60 58l5 38M88 58v38M116 58l-5 38" stroke="#A6652C" strokeWidth="4" /><path d="M26 50h124v13q-15 12-31 0-15 12-31 0-15 12-31 0-15 12-31 0z" fill="#EE6C5E" /></>,
+  pig: () => <><ellipse cx="88" cy="78" rx="66" ry="21" fill="#EE6C5E" /><path d="M36 65q10-6 24-8l6 41q-19-2-30-8zM140 65q-10-6-24-8l-6 41q19-2 30-8z" fill="#FFF8EB" /></>,
+  cat: () => <><rect x="38" y="58" width="100" height="40" rx="6" fill="#4FA9D8" /><rect x="30" y="48" width="116" height="17" rx="6" fill="#3787B4" /><path d="M79 48h18v50H79z" fill="#F7CB45" /></>,
+  bunny: () => <><path d="M16 98q-4-26 18-31 8-16 26-10 26-12 48-1 21-5 28 11 24 4 22 31z" fill="#6B6470" /><path d="M36 72q8-6 18-5M112 66q12 0 18 8" fill="none" stroke="#918997" strokeWidth="6" strokeLinecap="round" /></>,
+};
+
+export function FriendArt({kind}) {
+  const Prop = HIDING[kind];
+  return (
+    <svg className="km-svg" viewBox="-4 -14 184 112" aria-hidden="true">
+      <g className="kw-hider"><Head kind={kind} x={54} y={kind === 'bunny' ? 2 : -10} size={68} className="kw-peer" /></g>
+      <Prop />
+    </svg>
+  );
+}
+
+export function MoonPartyArt({friends, here}) {
+  return (
+    <svg className="km-svg" viewBox="0 0 300 150" aria-hidden="true">
+      <path d="M-10 150Q30 58 150 58t160 92z" fill="#F7E3A1" /><g fill="#E8CB7C"><ellipse cx="74" cy="126" rx="19" ry="8" /><ellipse cx="226" cy="122" rx="22" ry="9" /><ellipse cx="150" cy="134" rx="14" ry="6" /></g>
+      {friends.map((friend, i) => {
+        const size = 54;
+        const x = 150 + (i - (friends.length - 1) / 2) * 57 - size / 2;
+        const y = 26 + Math.abs(i - (friends.length - 1) / 2) ** 2 * 9;
+        return here.includes(friend)
+          ? <g key={friend} className="kw-guest"><Head kind={friend} x={x} y={y} size={size} /></g>
+          : <g key={friend}><circle cx={x + size / 2} cy={y + size / 2} r="21" fill="#4A4C8C" stroke="#8F90C9" strokeWidth="3" strokeDasharray="6 6" /><path d={`M${x + 21} ${y + 22}q0-7 7-7t6 7q0 4-7 7v4m0 7v.5`} fill="none" stroke="#C9CAF0" strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" /></g>;
+      })}
+    </svg>
+  );
+}
+
+const BITS = {
+  tree: () => <><path d="M43 60h14v38H43z" fill="#8C5B3A" /><circle cx="50" cy="38" r="31" fill="#5C9A48" /><circle cx="33" cy="52" r="19" fill="#5C9A48" /><circle cx="68" cy="52" r="19" fill="#5C9A48" /><circle cx="40" cy="28" r="9" fill="#73B85C" /></>,
+  sunflower: () => <><path d="M50 98V52" stroke="#5C9A48" strokeWidth="7" strokeLinecap="round" /><path d="M50 82q-20 2-22-14 18-2 22 14z" fill="#5C9A48" />{[0, 45, 90, 135, 180, 225, 270, 315].map((turn) => <ellipse key={turn} cx="50" cy="13" rx="9" ry="15" fill="#F5A83F" transform={`rotate(${turn} 50 34)`} />)}<circle cx="50" cy="34" r="14" fill="#8C5B3A" /></>,
+  lily: () => <><path d="M50 74 92 56a44 22 0 1 0 4 20z" fill="#5C9A48" /><g fill="#F292B4"><ellipse cx="42" cy="52" rx="7" ry="15" /><ellipse cx="29" cy="56" rx="6" ry="13" transform="rotate(-36 29 56)" /><ellipse cx="55" cy="56" rx="6" ry="13" transform="rotate(36 55 56)" /></g></>,
+  crystal: () => <><path d="M20 98 30 42l14-14 10 16 2 54z" fill="#8FD3F0" /><path d="M30 42l14-14 2 70H20z" fill="#BFE8F8" /><path d="M54 98l6-32 13-12 12 14-2 30z" fill="#C9A3E8" /><path d="M60 66l13-12-2 44H54z" fill="#DFC6F4" /></>,
+  planet: () => <><circle cx="50" cy="50" r="27" fill="#EE8A6C" /><path d="M26 40q22 10 48 0M24 56q26 12 52 0" stroke="#F6B08F" strokeWidth="6" fill="none" /><ellipse cx="50" cy="50" rx="46" ry="11" fill="none" stroke="#F7E3A1" strokeWidth="5" transform="rotate(-18 50 50)" /></>,
+};
+
+function Bit({kind, left, right, top, turn = 0}) {
+  const Shape = BITS[kind];
+  return <svg className="kw-bit" viewBox="0 0 100 100" style={{left, right, top, transform: `rotate(${turn}deg)`}} aria-hidden="true"><Shape /></svg>;
+}
+
+export const WORLD_ART = {
+  road: () => <>
+    <svg className="kw-scene" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+      {['M-60 190H760q190 0 190 170T760 530H240Q50 530 50 700t190 170h820', 'M-60 330H780q160 0 160 215T780 760H-60'].map((d, i) => <g key={d} className={`kw-lanes-${3 - i}`} fill="none"><path className="kw-tarmac" d={d} stroke="#7B8794" /><path className="kw-dashes" d={d} stroke="#FFF3DF" /></g>)}
+    </svg>
+    <Bit kind="tree" left="-5%" top="38%" /><Bit kind="tree" right="-5%" top="60%" />
+  </>,
+  garden: () => <>
+    <svg className="kw-scene" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M-20 300Q250 180 500 300t520 0v220Q750 640 500 520T-20 520z" fill="#B7D77A" opacity="0.7" /><path d="M-20 760q260-90 520 0t520 0v260H-20z" fill="#B7D77A" opacity="0.7" /></svg>
+    <Bit kind="sunflower" left="-4%" top="30%" /><Bit kind="sunflower" right="-4%" top="28%" />
+  </>,
+  pond: () => <>
+    <svg className="kw-scene" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><g fill="none" stroke="#fff" strokeOpacity="0.45" strokeWidth="5" strokeLinecap="round">{[[60, 120], [560, 90], [780, 330], [130, 420], [470, 520], [820, 690], [90, 760], [420, 910]].map(([x, y]) => <path key={x} d={`M${x} ${y}q35-26 70 0t70 0`} />)}</g></svg>
+    <Bit kind="lily" left="-4%" top="36%" /><Bit kind="lily" right="-3%" top="34%" />
+  </>,
+  fair: () => <>
+    <svg className="kw-scene" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">{[0, 2, 4, 6, 8].map((i) => <path key={i} d={`M500 1000 ${i * 200 - 400} -20h200z`} fill="#fff" opacity="0.2" />)}</svg>
+    <svg className="kw-bunting" viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 6q250 44 500 0q250 44 500 0" fill="none" stroke="#8A5A44" strokeWidth="3" />{Array.from({length: 20}, (_, i) => <path key={i} d={`M${i * 50 + 6} ${9 + Math.abs(Math.sin((i + 0.5) / 10 * Math.PI)) * 20}h38l-19 28z`} fill={['#EE6C5E', '#F5BE41', '#73B85C', '#4FA9D8', '#A77BCB'][i % 5]} />)}</svg>
+  </>,
+  cave: () => <><Bit kind="crystal" left="-3%" top="38%" /><Bit kind="crystal" right="-3%" top="36%" turn={-8} /><Bit kind="crystal" left="5%" top="80%" turn={6} /></>,
+  space: () => <>
+    {Array.from({length: 26}, (_, i) => <i key={i} className="kw-star" style={{position: 'absolute', left: `${(i * 37) % 97 + 1}%`, top: `${(i * 29) % 94 + 3}%`, width: 4 + i % 3 * 2, height: 4 + i % 3 * 2, borderRadius: '50%', background: '#FFF6D2'}} />)}
+    <Bit kind="planet" left="4%" top="16%" /><Bit kind="planet" right="5%" top="34%" turn={30} />
+  </>,
+};

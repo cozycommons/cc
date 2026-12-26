@@ -1,4 +1,5 @@
 const KEY = 'arcade.kids.train.v1';
+const FRIENDS_KEY = 'arcade.kids.friends.v1';
 const FAVOURITES = 4;
 const NEW_TODAY = 3;
 const STARTERS = ['fire-truck', 'bubble-meadow', 'pizza-oven', 'dino-eggs'];
@@ -12,7 +13,7 @@ const ORDER = [
 
 const place = (list, key) => (list.includes(key) ? list.indexOf(key) : list.length);
 
-export function inOrder(cars) {
+function inOrder(cars) {
   return [...cars].sort((a, b) => place(ORDER, a.key) - place(ORDER, b.key));
 }
 
@@ -40,6 +41,20 @@ export function keepFavourites(day, favourites) {
 export function countPlay(key) {
   const train = loadTrain();
   save({...train, plays: {...train.plays, [key]: (Number(train.plays[key]) || 0) + 1}});
+}
+
+// The animals hide again each day.
+export function loadFriends(day) {
+  try {
+    const {day: when, found} = JSON.parse(localStorage.getItem(FRIENDS_KEY)) || {};
+    return when === day && Array.isArray(found) ? found : [];
+  } catch {
+    return [];
+  }
+}
+
+export function keepFriends(day, found) {
+  try { localStorage.setItem(FRIENDS_KEY, JSON.stringify({day, found})); } catch { /* Private browsing: nothing is remembered. */ }
 }
 
 // Favourites change at most once a day and keep their seats, because small children find a game by where it is.

@@ -1,12 +1,12 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Link} from 'react-router-dom';
-import {ArrowLeft, Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
+import {ArrowUp, Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
 import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
-import KidsMeadow from './KidsMeadow.jsx';
+import KidsMeadow, {glide} from './KidsMeadow.jsx';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, webBundleHash} from './playerOrigin.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
@@ -229,7 +229,9 @@ function KidsArcade({session}) {
   const [launch, setLaunch] = useState(null);
   const [openingId, setOpeningId] = useState(null);
   const [parentOpen, setParentOpen] = useState(false);
-  const [allOpen, setAllOpen] = useState(false);
+  const [away, setAway] = useState(false);
+  const scrollerRef = useRef(null);
+  const spotRef = useRef(0);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [notice, setNotice] = useState('');
   const frameRef = useRef(null);
@@ -569,20 +571,19 @@ function KidsArcade({session}) {
             guest={guest}
             muted={kidsSettings.muted}
             openingId={openingId}
-            allOpen={allOpen}
-            onAll={() => setAllOpen(true)}
+            scroller={scrollerRef}
+            spot={spotRef}
+            onAway={setAway}
             onPlay={playGame}
             onOpenFridge={openFridgeItem}
           />
           <header className="kids-topbar">
-            {allOpen ? (
-              <button type="button" className="kids-back" aria-label="Back to the meadow" onClick={() => setAllOpen(false)}><ArrowLeft size={30} strokeWidth={3.5} aria-hidden="true" /></button>
-            ) : (
-              <div className="kids-brand">
-                <img src="/arcade-kids-icon.svg" alt="" width="38" height="38" className="kids-brand-icon" />
-                <h1 className="kids-title">Cozy Kids</h1>
-              </div>
-            )}
+            <div className="kids-brand">
+              {away
+                ? <button type="button" className="kids-back" aria-label="Back to the top" onClick={() => glide(scrollerRef.current, 0)}><ArrowUp size={30} strokeWidth={3.5} aria-hidden="true" /></button>
+                : <img src="/arcade-kids-icon.svg" alt="" width="38" height="38" className="kids-brand-icon" />}
+              <h1 className={`kids-title${away ? ' is-away' : ''}`}>Cozy Kids</h1>
+            </div>
 
             <div className="kids-actions">
               <button
