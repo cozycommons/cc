@@ -1,0 +1,106 @@
+.lily-page {
+  min-height: 100svh;
+  padding: 12px 16px 24px;
+  background: radial-gradient(ellipse at center, #dcf3e7, var(--background) 75%);
+}
+
+.lily-page > header, .lily-controls, .lily-page > header a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.lily-page > header {
+  justify-content: space-between;
+  max-width: 1080px;
+  margin: auto;
+}
+
+.lily-page > header a {
+  color: var(--accent-foreground);
+  min-height: 44px;
+}
+
+.lily-page main {
+  width: min(100%, 78svh, 680px);
+  margin: 3svh auto 0;
+  text-align: center;
+}
+
+.lily-page main h1 {
+  color: var(--accent-foreground);
+  font-size: clamp(36px, 6svh, 60px);
+  letter-spacing: -.055em;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.lily-page main p {
+  margin: 8px 0 24px;
+  color: var(--muted-foreground);
+}
+
+.lily-pond {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 4%;
+  gap: 6px;
+  border-radius: 10% 14% 10% 14%;
+  background:
+    radial-gradient(ellipse at center, #edffffaa 0 5%, transparent 6%) 0 0 / 83px 49px,
+    radial-gradient(ellipse at center, transparent 14%, #bafff84d 15% 17%, transparent 18%) 12px 4px / 157px 71px,
+    radial-gradient(ellipse at 18% 8%, #70dacc, transparent 65%),
+    linear-gradient(145deg, #33b7b2, #116576);
+  box-shadow: inset 0 6px 20px #00445055, 0 5px 0 white, 0 18px 36px #14594220;
+}
+
+.lily-pad {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  cursor: pointer;
+  touch-action: manipulation;
+  background: radial-gradient(ellipse, transparent 66%, #dafff982 67%, transparent 70%);
+}
+
+.lily-pad svg {
+  width: 100%;
+  filter: drop-shadow(0 4px 0 #267454) drop-shadow(0 6px 4px #003b4055);
+}
+
+.lily-pad:focus-visible { outline: 3px solid white; }
+.lily-pad[aria-disabled=true] { cursor: default; }
+.lily-flower { filter: drop-shadow(0 3px 2px #28522d66); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .lily-flower { transform-origin: center; animation: lily-bloom .24s ease-out; }
+  .lily-pad:active { transform: scale(.94); }
+}
+
+@keyframes lily-bloom {
+  from { transform: rotate(-24deg) scale(.2); }
+}
+
+@media (hover: hover) {
+  .lily-pad[aria-disabled=false]:hover { filter: brightness(1.1); }
+}
+
+.lily-controls {
+  margin: 26px 0 0;
+  font-variant-numeric: tabular-nums;
+  gap: clamp(10px, 4vw, 26px);
+}
+
+.lily-controls button { margin-left: auto; min-height: 44px; }
+
+@media (max-aspect-ratio: 3/4) {
+  .lily-pond { grid-template-columns: repeat(3, 1fr); }
+  .lily-page main { width: min(100%, 48svh); }
+  .lily-controls { font-size: 14px; }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .lily-page main { width: min(92%, 640px); margin-top: 0; }
+  .lily-pond { grid-template-columns: repeat(6, 1fr); padding: 2%; }
+  .lily-page main p, .lily-controls { margin: 8px 0; }
+}

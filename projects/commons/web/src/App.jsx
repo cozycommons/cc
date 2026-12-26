@@ -54,6 +54,7 @@ const LegacyChefsSignIn = lazyWithRecovery(() => import('./chefs/LegacyChefsSign
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
+const LilyPairs = lazyWithRecovery(() => import('./arcade/LilyPairs.jsx'));
 const LauncherPage = lazyWithRecovery(() => import('./arcade/LauncherPage.jsx'));
 const ArcadeProfile = lazyWithRecovery(loadArcadeProfile);
 const ArcadeSaves = lazyWithRecovery(loadArcadeSaves);
@@ -130,6 +131,7 @@ export default function App() {
         <Routes>
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/lobbies" element={<Navigate replace to="/arcade?show=friends" />} />
+          <Route path="/arcade/lily-pairs" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LilyPairs /></React.Suspense>} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/profile/:handle?" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeProfile}><ArcadeProfile /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/saves" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeSaves}><ArcadeSaves /></PreloadedSupabaseRoute></React.Suspense>} />

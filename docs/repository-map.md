@@ -24,6 +24,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 ### Arcade
 
+- [Lily Pairs](../projects/commons/web/src/arcade/LilyPairs.jsx) at `/arcade/lily-pairs` is a public, browser-only flower matching game.
+
 - This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
   (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms
   (`rooms.py`, on by default; `ARCADE_ROOMS=off` disables it), and package registry
