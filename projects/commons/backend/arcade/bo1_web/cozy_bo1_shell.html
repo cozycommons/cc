@@ -468,6 +468,10 @@
       }
       if (!event.repeat) panelKeys.add(event.code);
       event.stopImmediatePropagation();
+      if (event.code === 'Escape' && !event.repeat && !$('paused').hidden) {
+        event.preventDefault();
+        $('paused-on').click();
+      }
     }, true);
     window.addEventListener('keyup', function(event) {
       if (panelKeys.delete(event.code)) event.stopImmediatePropagation();
@@ -817,8 +821,15 @@
       return false;
     }
     window.__cozyPerf = { game: 'bo1', resetWindow: resetBo1PerfWindow, reset: resetBo1PerfWindow, snapshot: buildBo1PerfSnapshot };
+    var fastPerfGetters = {
+      viewangles: function() { var y = engineRead('rex_bo1_mouse_stat', 2); return y === null ? null : [engineRead('rex_bo1_mouse_stat', 3), y]; },
+      position: function() { return null; },
+      alive: playerAlive,
+    };
     Object.keys(buildBo1PerfSnapshot()).forEach(function(name) {
-      if (name !== 'game') Object.defineProperty(window.__cozyPerf, name, { enumerable: true, get: function() { return buildBo1PerfSnapshot()[name]; } });
+      if (name === 'game') return;
+      var getter = fastPerfGetters[name] || function() { return buildBo1PerfSnapshot()[name]; };
+      Object.defineProperty(window.__cozyPerf, name, { enumerable: true, get: getter });
     });
 
     var precompiledWasmUrl = null;
@@ -1106,6 +1117,7 @@
           }
           if (now !== drawn) movedAt = performance.now();
           drawn = now;
+          pollThawing();
           if (performance.now() - Math.max(movedAt, thawedAt) > 180000) {
             done(false);
             return;
@@ -1116,6 +1128,16 @@
       });
     }
     var thawedAt = -Infinity;
+    var lastIoRetries = 0;
+    function pollThawing() {
+      var mod = window.Module;
+      var retries = mod && typeof mod._rex_web_io_stat === 'function' ? Number(mod._rex_web_io_stat(2)) : null;
+      if (retries !== null && Number.isFinite(retries) && retries > lastIoRetries) {
+        lastIoRetries = retries;
+        thawedAt = performance.now();
+      }
+      return performance.now() - thawedAt < 60000;
+    }
 
     function openDeferredZombiesScore(modulesPromise, game, match, toLobby) {
       var real = null;
@@ -1175,6 +1197,7 @@
       $('paused-on').textContent = pauses ? 'Resume carnage' : 'Resume game';
       // A controller presses the button without a click, and cannot give the game the mouse.
       $('paused-on').addEventListener('click', function(event) { if (event.isTrusted) away.resume(); else away.back(); });
+      $('paused-lobby').hidden = !lobbyUrl();
       $('paused-lobby').addEventListener('click', onLobby);
       setInterval(away.check, 1000);
     }
@@ -1218,7 +1241,7 @@
           storage: localStorage,
           pressSkip: pressSkipKey,
           bootMark: bootMark,
-          thawing: function() { return performance.now() - thawedAt < 60000; },
+          thawing: pollThawing,
         });
         if (played && played.problem) stopLoading(played.problem);
         return;
