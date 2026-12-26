@@ -39,6 +39,7 @@ Run from the repository root.
 | Backend tests | `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v` |
 | Python lint | `ruff check .` |
 | Historical Commons migration check | `scripts/check-commons-migration-contract.sh` |
+| Install or update `cozy` CLI | `uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli` (or `cozy update`) |
 
 Standalone projects list theirs in `projects/<slug>/README.md`. Details: [Dice sandbox](docs/dice-sandbox.md),
 [Dice data model testing](docs/dice-data-model-testing.md).
@@ -49,6 +50,9 @@ shared app through Coolify ([deployment](docs/deployment.md)). Read
 
 ## Where things live
 
+- `projects/cozy/`: the **`cozy` CLI** (`cozy home ...`), Click-based with OS Keychain auth.
+  Install anywhere with `uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli`
+  (or `uv tool install --editable projects/cozy` in a checkout), and update with `cozy update`. See [projects/cozy/README.md](projects/cozy/README.md).
 - `projects/commons/web/`: shared Vite + React app. Add new apps to
   `src/projects/projectCatalog.js`, which feeds the home shelves and projects menu.
 - `projects/commons/backend/`: shared FastAPI API, one package per feature.

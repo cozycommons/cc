@@ -20,7 +20,17 @@ A monorepo for community projects amongst our friends.
 - **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
 - **[Workout](projects/workout/README.md)** — personal lifting, run, and Muay Thai tracker built as a [Cozy App](docs/apps/COZY-APP.md) (Cloudflare Workers + SQLite Durable Objects).
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab: backtest data, forecasts and a guarded autopilot.
-- **[Workout](projects/workout/README.md)** — workout planning, active sessions, and exercise history.
+- **[Smart Home](docs/smart-home-floor-plan-agent-guide.md)** — interactive apartment control surface, layout studio, and [Cozy CLI](projects/cozy/README.md).
+
+## Cozy CLI
+
+Install `cozy` on any machine with [`uv`](https://docs.astral.sh/uv/) (no PyPI publishing):
+
+```bash
+uv tool install --from "git+https://github.com/cozycommons/cc.git#subdirectory=projects/cozy" cozy-cli
+```
+
+Then run `cozy home login` (stores a revocable key in your OS Keychain) and `cozy update` to stay current. See [projects/cozy/README.md](projects/cozy/README.md).
 
 ## Layout
 
