@@ -547,7 +547,7 @@ export default function Account({ navigate = defaultNavigate } = {}) {
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></>}
+          : <React.Fragment key={profile.user_id}><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></React.Fragment>}
     </main>
   </div>;
 }

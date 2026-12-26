@@ -3,7 +3,7 @@ import {Link} from 'react-router-dom';
 import {Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
-import {useArcadeSession} from './useArcadeSession.js';
+import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow from './KidsMeadow.jsx';
@@ -217,9 +217,8 @@ function useStage(launch, frameRef, frameOrigin) {
   return [stage, loaded];
 }
 
-export default function KidsArcade() {
+function KidsArcade({session}) {
   const {supabase} = useSupabase();
-  const session = useArcadeSession(supabase);
   const [bundle, setBundle] = useState(loadCachedBundle);
   const [fridgeItems, setFridgeItems] = useState([]);
   const [hasPokemon, setHasPokemon] = useState(() => Boolean(bundle?.games.some(({id}) => id === POKEMON)));
@@ -697,3 +696,5 @@ export default function KidsArcade() {
     </div>
   );
 }
+
+export default perArcadeAccount(KidsArcade);

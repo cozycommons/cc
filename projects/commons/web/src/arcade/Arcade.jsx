@@ -6,6 +6,7 @@ import {useSupabase} from '../contexts/SupabaseContext';
 import {useCommonsIdentity} from '../components/commonsIdentity.js';
 import {ArcadeAccount, SignInGate} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
+import {followSession} from '../auth/sessionSync.js';
 import {openWaitingTab} from '../newTab';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
@@ -398,24 +399,20 @@ export default function Arcade() {
   }, [validLinkShare, linkWebShare, linkWebGame, linkWebRoom, session, signInHref, request, player]);
 
   useEffect(() => {
-    let cancelled = false;
     const receiveSession = authSession => {
-      if (cancelled) return;
       // A Dice guest is anonymous and cannot use the Commons account endpoints.
       const value = authSession?.user?.is_anonymous ? null : authSession;
       const nextOwner = value?.user.id ?? null;
       if (owner.current !== nextOwner) {
         owner.current = nextOwner;
         setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null);
-        setRuns([]); setBundle(null); setFinished(false);
+        setRuns([]); setBundle(null); setFinished(false); setExternalServices([]);
         setError(''); setPanel(null); setSaved(false);
       }
       setSession(value);
     };
-    if (!supabase) {receiveSession(null); return;}
-    supabase.auth.getSession().then(({data}) => receiveSession(data.session)).catch(() => receiveSession(null));
-    const {data: {subscription}} = supabase.auth.onAuthStateChange((_event, value) => receiveSession(value));
-    return () => {cancelled = true; subscription.unsubscribe();};
+    if (!supabase) {receiveSession(null); return undefined;}
+    return followSession(supabase, receiveSession);
   }, [supabase]);
   useEffect(() => {
     let cancelled = false;
