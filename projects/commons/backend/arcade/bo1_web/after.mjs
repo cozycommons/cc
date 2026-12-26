@@ -14,14 +14,14 @@ function nemesisLine({ name, killedYou, kills }) {
 }
 
 // What the panel says about a match. `seen` is the last scoreboard read, `report` comes from the player's save.
-export function afterMatch(report, seen, gametype = '') {
+export function afterMatch(report, seen, gametype = '', hostLeft = false) {
   const board = seen ? scoreboard(seen, gametype) : null;
   const mine = seen?.seats.find((seat) => seat.me);
   const { result = null, finished = false, streak = 0, headshots = 0 } = report || {};
   const shown = finished || !mine ? report || {} : mine;
   const { xp = 0, bonus = 0, points = 0, nemesis = null, weapon = null, medals = [], unlocks = [], before, after } = report || {};
   const view = {
-    title: TITLES[result] || 'Match over',
+    title: TITLES[result] || (hostLeft && !finished ? 'The host left' : 'Match over'),
     news: [board?.news, modeName(gametype)].filter(Boolean).join(' · '),
     highlights: [
       typeof shown.score === 'number' && { label: 'Score', value: number(shown.score) },
@@ -47,15 +47,15 @@ export function afterMatch(report, seen, gametype = '') {
   return view;
 }
 
-export function createAfterPanel({ createPanel, gametype, signedIn, onLobby }) {
+export function createAfterPanel({ createPanel, signedIn, onLobby }) {
   let skip = false;
   const look = matchLook();
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
   return {
     skipped: () => skip,
-    show(before, after, { seen = null, saved = false } = {}) {
-      const report = before && after ? matchReport(before, after, gametype) : null;
-      const { medals, ...view } = afterMatch(report, seen, gametype);
+    show(before, after, { seen = null, saved = false, gametype = '', hostLeft = false } = {}) {
+      const report = before && after ? matchReport(before, after, gametype, hostLeft) : null;
+      const { medals, ...view } = afterMatch(report, seen, gametype, hostLeft);
       const result = report?.result === 'tied' ? 'draw' : report?.result || '';
       panel.show({ result }, { ...view, saved, feature: medals.length ? medalRow(medals) : null });
     },

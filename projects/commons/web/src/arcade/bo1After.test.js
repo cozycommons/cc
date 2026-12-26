@@ -56,6 +56,19 @@ describe('Black Ops after the match', () => {
     expect(matchResult(finished, load({ ...played, losses: 1 }), 'tdm')).toMatchObject({ result: 'lost' });
   });
 
+  it('gives no defeat when the host left, whether the game counted the loss before or after the first look', () => {
+    const mine = seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]);
+    const left = load({ ...played, losses: 1, kills: 60, deaths: 39 });
+    for (const first of [load(played), load({ ...played, losses: 1 })]) {
+      expect(afterMatch(matchReport(first, left, 'tdm', true), mine, 'tdm', true).title).toBe('The host left');
+      expect(matchResult(first, left, 'tdm', true)).toEqual({ kills: 3, deaths: 1, extras: { streak: 0, xp: 0 } });
+      expect(matchResult(first, load({ ...played, losses: 1 }), 'tdm', true)).toBeNull();
+    }
+    const won = matchReport(before, load(played), 'tdm', true);
+    expect(afterMatch(won, mine, 'tdm', true).title).toBe('Victory');
+    expect(afterMatch(null, mine, 'tdm', true).title).toBe('The host left');
+  });
+
   it('knows the wager modes, and someone who is on no team in a team mode', () => {
     const everyone = [seat('Matt', { me: true, team: 0, score: 500 }), seat('Woods', { team: 0, score: 900 })];
     expect(scoreboard(seen(everyone), 'gun')).toMatchObject({ news: 'You finished 2nd of 2', teams: [{ name: 'Gun Game' }] });
@@ -119,10 +132,10 @@ describe('Black Ops after the match', () => {
   it('fills the shared panel, counts down, and starts early on Play now', () => {
     vi.useFakeTimers();
     const onLobby = vi.fn();
-    const panel = createAfterPanel({ createPanel: createAfterMatch, gametype: 'tdm', signedIn: true, onLobby });
+    const panel = createAfterPanel({ createPanel: createAfterMatch, signedIn: true, onLobby });
     const shown = document.querySelector('.cozy-after');
     const button = (name) => [...shown.querySelectorAll('button')].find((node) => node.textContent === name);
-    panel.show(before, load(played), { seen: seen([seat('Matt', { me: true })]), saved: {} });
+    panel.show(before, load(played), { seen: seen([seat('Matt', { me: true })]), saved: {}, gametype: 'tdm' });
     panel.open(30);
     expect(shown.dataset.result).toBe('won');
     expect(shown.textContent).toContain('Victory');

@@ -31,6 +31,8 @@
   #paused { position: absolute; z-index: 1; pointer-events: none; }
   #paused[hidden] { display: none; }
   #paused button { pointer-events: auto; }
+  /* A game with others goes on behind its menu. */
+  #paused.live { background: rgba(0, 0, 0, 0.6); }
   .splash-card { display: grid; gap: 10px; padding: 0 6vw 7vh; color: #fff; font: 600 clamp(15px, 2vh, 21px)/1.3 'BO Narrow', 'Arial Narrow', 'Roboto Condensed', sans-serif; }
   .splash-title { font: 400 clamp(28px, 6vh, 64px)/1 'BO Wide', 'BO Narrow', sans-serif; text-transform: uppercase; }
   .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 4px 0 0; color: #d8ccc6; }
@@ -77,9 +79,11 @@
   <div id="match-note" role="status" hidden></div>
   <div id="paused" role="status" hidden>
     <div class="menu-card">
-      <div class="menu-title">Paused</div>
+      <div class="menu-title" id="paused-title">Paused</div>
       <div class="menu-list">
         <button type="button" class="primary" id="paused-on">Resume carnage</button>
+        <button type="button" id="paused-fullscreen">Fullscreen</button>
+        <button type="button" id="paused-mute" aria-pressed="false">Mute</button>
         <button type="button" id="paused-lobby">Back to the lobby</button>
       </div>
     </div>
@@ -167,7 +171,7 @@
         <dt>Room</dt><dd id="room">–</dd>
         <dt>This console</dt><dd id="peer"><span class="pill">offline</span></dd>
       </dl>
-      <div class="row"><input id="room-input" placeholder="room code" style="flex:1"><button type="button" id="room-copy">Copy invite</button></div>
+      <div class="row"><button type="button" id="room-copy" hidden>Copy invite</button></div>
     </section>
 
     <details><summary>Log</summary><pre id="log"></pre></details>
@@ -276,6 +280,7 @@
 
     globalThis.rexWebIoStatus = function(kind, url, attempt) {
       if (kind === 'thawing') {
+        thawedAt = performance.now();
         var leaf = String(url || '').split('/').pop() || 'file';
         setStatus('thawing ' + leaf + ' (' + attempt + ')', 'loading');
       }
@@ -413,7 +418,6 @@
     var room = paramOf('room') || '';
     if (room && !form.elements.net_cozy_relay_url.value) form.elements.net_cozy_relay_url.value = relayForRoom(room);
     $('room').textContent = room || (form.elements.net_cozy_relay_url.value ? form.elements.net_cozy_relay_url.value.replace(/^.*\/relay\//, '').split('?')[0] : '–');
-    $('room-input').value = room;
     updateBinaryPills();
     $('game-source').textContent = haveGame() ? 'Game files: Cozy Fridge (' + form.elements.web_game_url.value + ')' : '';
 
@@ -474,21 +478,28 @@
         setInterval(menu.createPadMenu({ panel: panel, pads: menu.keepPadsFromGame(panel) }), 30);
       }).catch(function() {});
     }, { once: true });
-    $('fullscreen').addEventListener('click', function() {
-      var stage = $('stage');
-      if (document.fullscreenElement) document.exitFullscreen();
-      else if (stage.requestFullscreen) stage.requestFullscreen().catch(function() {});
+    [$('fullscreen'), $('paused-fullscreen')].forEach(function(button) {
+      button.addEventListener('click', function() {
+        var stage = $('stage');
+        if (document.fullscreenElement) document.exitFullscreen();
+        else if (stage.requestFullscreen) stage.requestFullscreen().catch(function() {});
+      });
+      document.addEventListener('fullscreenchange', function() { button.textContent = document.fullscreenElement ? 'Leave fullscreen' : 'Fullscreen'; });
     });
-    muteButton.addEventListener('click', function() {
+    var muteButtons = [muteButton, $('paused-mute')];
+    function toggleMute() {
       var muted = muteButton.getAttribute('aria-pressed') !== 'true';
-      muteButton.setAttribute('aria-pressed', String(muted));
-      muteButton.textContent = muted ? 'Unmute' : 'Mute';
+      muteButtons.forEach(function(button) {
+        button.setAttribute('aria-pressed', String(muted));
+        button.textContent = muted ? 'Unmute' : 'Mute';
+      });
       if (window.Module) Module.rexAudioMuted = muted;
       var audio = window.Module && Module.rexAudio;
       if (!audio) return;
       audio.muted = muted;
       (muted ? audio.context.suspend() : audio.context.resume()).catch(function() {});
-    });
+    }
+    muteButtons.forEach(function(button) { button.addEventListener('click', toggleMute); });
     $('audio-unlock').addEventListener('click', function() {
       var audio = window.Module && Module.rexAudio;
       if (audio && !audio.muted) audio.context.resume().catch(function() {});
@@ -563,21 +574,14 @@
     sensitivity.addEventListener('input', function() { mouse.set(sensitivity.value); applyInputPrefs(); });
     applyInputPrefs();
 
-    var roomPattern = /^[\w-]+$/;
-    $('room-input').addEventListener('input', function() { $('room-input').setCustomValidity(''); });
-    $('room-copy').addEventListener('click', function() {
-      var name = $('room-input').value.trim() || room || 'lan';
-      if (!roomPattern.test(name)) {
-        $('room-input').setCustomValidity('Room names use letters, digits, _ and - only.');
-        $('room-input').reportValidity();
-        return;
-      }
-      var invite = new URL('/arcade/bo1/' + encodeURIComponent(name), location.origin);
-      $('room').textContent = name;
-      if (navigator.clipboard) navigator.clipboard.writeText(invite.toString()).catch(function() {});
-      $('room-copy').textContent = 'Copied';
-      setTimeout(function() { $('room-copy').textContent = 'Copy invite'; }, 1500);
-    });
+    if (params.get('room') && lobbyUrl().endsWith('/' + params.get('room'))) {
+      $('room-copy').hidden = false;
+      $('room-copy').addEventListener('click', function() {
+        var copied = navigator.clipboard ? navigator.clipboard.writeText(lobbyUrl()) : Promise.reject(new Error('no clipboard'));
+        copied.then(function() { $('room-copy').textContent = 'Copied'; }, function() { $('room-copy').textContent = 'Could not copy'; });
+        setTimeout(function() { $('room-copy').textContent = 'Copy invite'; }, 1500);
+      });
+    }
 
     function opfsRoot() { return navigator.storage && navigator.storage.getDirectory ? navigator.storage.getDirectory() : Promise.reject(new Error('OPFS unavailable')); }
 
@@ -962,9 +966,8 @@
     }
     function startSoloFilePrefetch() {
       if (crashed || soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
-      var gameUrl = form.elements.web_game_url.value.trim();
-      var updateUrl = form.elements.web_update_url.value.trim();
-      if (!gameUrl || !isSameOriginFridgeUrl(gameUrl) || (updateUrl && !isSameOriginFridgeUrl(updateUrl))) return;
+      var urls = fridgeFileUrls();
+      if (!urls) return;
       var map = packMap();
       if (!/^zombie[a-z0-9_]{1,25}$/.test(map)) return;
       var skipIntro = params.get('skip_intro') === '1';
@@ -983,14 +986,28 @@
             token: fridgeToken,
             map: map,
             skipIntro: skipIntro,
-            gameUrl: gameUrl,
-            updateUrl: updateUrl || gameUrl.replace(/\/game\/?$/, '/update/'),
+            gameUrl: urls.gameUrl,
+            updateUrl: urls.updateUrl,
           }, signal);
         })
         .then(function(res) {
           if (res && res.fetched > 0) bootMark('prefetch', map + ' fetched=' + res.fetched + '/' + res.total);
         })
         .catch(function() {});
+    }
+    function fridgeFileUrls() {
+      var gameUrl = form.elements.web_game_url.value.trim();
+      var updateUrl = form.elements.web_update_url.value.trim() || gameUrl.replace(/\/game\/?$/, '/update/');
+      return gameUrl && isSameOriginFridgeUrl(gameUrl) && isSameOriginFridgeUrl(updateUrl) ? { gameUrl: gameUrl, updateUrl: updateUrl } : null;
+    }
+    function pruneOldParts() {
+      var urls = fridgeFileUrls();
+      if (crashed || !fridgeToken || !urls) return;
+      import('./parts.mjs').then(function(parts) {
+        return parts.pruneParts({ token: fridgeToken, gameUrl: urls.gameUrl, updateUrl: urls.updateUrl });
+      }).then(function(removed) {
+        if (removed) appendLog('[cozy] removed ' + removed + ' old file parts');
+      }).catch(function() {});
     }
     function stopSoloFilePrefetch() {
       if (soloPrefetchStop) {
@@ -1071,12 +1088,26 @@
       else setDrawer(true);
     }
 
+    function stopLoading(why) {
+      if (crashed) return;
+      crashed = true;
+      showStopped(why, true);
+    }
     // Sooner, a slow computer has not read the player's rank yet, and a Zombies map once froze while it loaded.
     function waitForFrames(count) {
       return new Promise(function(done) {
+        var drawn = 0;
+        var movedAt = performance.now();
         function check() {
-          if (crashed || (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() >= count)) {
-            done();
+          var now = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
+          if (crashed || now >= count) {
+            done(!crashed);
+            return;
+          }
+          if (now !== drawn) movedAt = performance.now();
+          drawn = now;
+          if (performance.now() - Math.max(movedAt, thawedAt) > 180000) {
+            done(false);
             return;
           }
           setTimeout(check, 50);
@@ -1084,6 +1115,7 @@
         check();
       });
     }
+    var thawedAt = -Infinity;
 
     function openDeferredZombiesScore(modulesPromise, game, match, toLobby) {
       var real = null;
@@ -1131,13 +1163,33 @@
       });
     }
 
+    function startMenu(menu, pauses, onLobby) {
+      var away = menu.pauseWhenAway({
+        game: Module,
+        pauses: pauses,
+        busy: function() { return crashed || Boolean(document.querySelector('.cozy-after:not([hidden])')) || (!pauses && !hud.classList.contains('collapsed')); },
+        show: function(on) { $('paused').hidden = !on; },
+      });
+      $('paused').classList.toggle('live', !pauses);
+      $('paused-title').textContent = pauses ? 'Paused' : 'Menu';
+      $('paused-on').textContent = pauses ? 'Resume carnage' : 'Resume game';
+      // A controller presses the button without a click, and cannot give the game the mouse.
+      $('paused-on').addEventListener('click', function(event) { if (event.isTrusted) away.resume(); else away.back(); });
+      $('paused-lobby').addEventListener('click', onLobby);
+      setInterval(away.check, 1000);
+    }
+
     async function startMatch() {
       var matches = await (matchModulePromise || import('./match.mjs'));
       var match = matches.matchFromParams(params);
       if (!match) return;
-      await waitForFrames(31);
-      if (crashed) return;
+      var drew = await waitForFrames(31);
+      if (!drew) {
+        stopLoading(NOT_LOADED);
+        return;
+      }
       bootMark('match-ready', match.map || '');
+      setTimeout(pruneOldParts, 60000);
       var note = $('match-note');
       var noteTimer = 0;
       var running = function() { return !crashed; };
@@ -1158,27 +1210,17 @@
       if (params.get('mode') === 'zm') {
         var modulesPromise = zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
         var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby);
-        if (match.solo) {
-          modulesPromise.then(function(modules) {
-            var away = modules[0].pauseWhenAway({
-              game: Module,
-              busy: function() { return crashed || score.showing(); },
-              show: function(on) { $('paused').hidden = !on; },
-            });
-            // A controller presses the button without a click, and cannot give the game the mouse.
-            $('paused-on').addEventListener('click', function(event) { if (event.isTrusted) away.resume(); else away.back(); });
-            $('paused-lobby').addEventListener('click', toLobby);
-            setInterval(away.check, 1000);
-          }).catch(function() {});
-        }
-        await matches.runMatch(Module, match, {
+        modulesPromise.then(function(modules) { startMenu(modules[0], Boolean(match.solo), toLobby); }).catch(function() {});
+        var played = await matches.runMatch(Module, match, {
           score: score,
           say: say,
           running: running,
           storage: localStorage,
           pressSkip: pressSkipKey,
           bootMark: bootMark,
+          thawing: function() { return performance.now() - thawedAt < 60000; },
         });
+        if (played && played.problem) stopLoading(played.problem);
         return;
       }
       var progress = await matches.openProgress({
@@ -1209,6 +1251,10 @@
         if (!ended.problem) setTimeout(toLobby, 2500);
         return;
       }
+      var leaveMatch = async function() {
+        await progress.upload();
+        toLobby();
+      };
       var after;
       var results;
       if (match.kind !== 'classes') {
@@ -1217,20 +1263,17 @@
           var saver = (await import('/arcade/cozy-match.mjs')).createMatches({ game: 'bo1', token: profileToken });
           saver.flush();
           signedIn = saver.signedIn;
-          results = { start: function() { return saver.start({ mode: match.gametype, map: match.map, room: params.get('room') || '' }); } };
+          results = { start: function(played) { return saver.start({ mode: played.gametype, map: played.map, room: params.get('room') || '' }); } };
         } catch (err) {
           appendLog('[cozy] results will not be saved: ' + err);
         }
         var panels = await Promise.all([import('./after.mjs'), import('/arcade/cozy-after-match.mjs')]);
         after = panels[0].createAfterPanel({
           createPanel: panels[1].createAfterMatch,
-          gametype: match.gametype,
           signedIn: signedIn,
-          onLobby: async function() {
-            await progress.upload();
-            toLobby();
-          },
+          onLobby: leaveMatch,
         });
+        import('./zombies.mjs').then(function(menu) { startMenu(menu, false, leaveMatch); }).catch(function() {});
       }
       await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
     }

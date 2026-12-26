@@ -91,27 +91,29 @@ function isHeld(game, heap) {
 }
 
 // In a browser, Esc only frees the mouse and another tab only hides the game, so the zombies would carry on. A game played
-// alone waits until the player is back. The game's own pause menu is left to the player.
-export function pauseWhenAway({ game, show, busy = () => false, doc = document, heap = heapOf }) {
+// alone waits until the player is back. The game's own pause menu is left to the player. A game with others goes on, so
+// with `pauses` off this only shows the page's menu while the mouse is free.
+export function pauseWhenAway({ game, show, busy = () => false, pauses = true, doc = document, heap = heapOf }) {
   let away = false;
   let takesMouse = Boolean(doc.pointerLockElement);
-  const playing = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= ACTIVE && !busy();
+  const inMap = () => (pauses ? game._rex_bo1_in_menus?.() === 0 : game._rex_bo1_in_menus?.() !== 1);
+  const playing = () => inMap() && game._rex_bo1_client_state() >= ACTIVE && !busy();
   const set = (next) => {
     away = next;
     show(next);
   };
   const leave = () => {
-    if (away || !playing() || isHeld(game, heap)) return;
-    if (holdGame(game, true, heap)) set(true);
+    if (away || !playing()) return;
+    if (!pauses || (!isHeld(game, heap) && holdGame(game, true, heap))) set(true);
   };
   const back = () => {
     if (!away) return;
-    if (playing()) holdGame(game, false, heap);
+    if (pauses && playing()) holdGame(game, false, heap);
     set(false);
   };
   // A browser slows the timer behind check() down in a hidden tab.
   doc.addEventListener('visibilitychange', () => {
-    if (doc.hidden) leave();
+    if (pauses && doc.hidden) leave();
   });
   doc.addEventListener('pointerlockchange', () => {
     if (!doc.pointerLockElement) { leave(); return; }
@@ -138,6 +140,7 @@ export function pauseWhenAway({ game, show, busy = () => false, doc = document, 
     resume,
     check() {
       if (away && !playing()) set(false);
+      else if (!pauses) return;
       else if (away) holdGame(game, true, heap);
       else if (doc.hidden) leave();
     },

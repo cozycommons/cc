@@ -130,13 +130,13 @@ describe('Black Ops Zombies numbers', () => {
   });
 
   describe('for a player alone', () => {
-    const start = ({ taken = null } = {}) => {
+    const start = ({ taken = null, pauses = true } = {}) => {
       const memory = fakeMemory();
       const doc = Object.assign(new EventTarget(), { pointerLockElement: taken, hidden: false });
       const state = { menus: 0, client: 10, busy: false, shown: false };
       const canvas = {};
       const game = { ...memory.engine, canvas, _rex_bo1_in_menus: () => state.menus, _rex_bo1_client_state: () => state.client };
-      const away = pauseWhenAway({ game, doc, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
+      const away = pauseWhenAway({ game, doc, pauses, heap: () => memory.bytes, busy: () => state.busy, show: (on) => { state.shown = on; } });
       const mouse = (taken) => { doc.pointerLockElement = taken ? {} : null; doc.dispatchEvent(new Event('pointerlockchange')); };
       const seen = () => [memory.paused(), state.shown];
       return { memory, doc, state, game, away, mouse, seen, click: (target = canvas) => doc.dispatchEvent(Object.defineProperty(new Event('mousedown'), 'target', { value: target })) };
@@ -152,6 +152,37 @@ describe('Black Ops Zombies numbers', () => {
       expect(seen()).toEqual([1, true]);
       mouse(true);
       expect(seen()).toEqual([0, false]);
+    });
+
+    it('shows the menu over a game with others without pausing it', async () => {
+      const { doc, game, mouse, seen, away, state } = start({ pauses: false });
+      mouse(true);
+      mouse(false);
+      expect(seen()).toEqual([0, true]);
+      away.check();
+      expect(seen()).toEqual([0, true]);
+      game.canvas.requestPointerLock = vi.fn(async () => mouse(true));
+      await away.resume();
+      expect(seen()).toEqual([0, false]);
+
+      doc.hidden = true;
+      doc.dispatchEvent(new Event('visibilitychange'));
+      expect(seen()).toEqual([0, false]);
+      mouse(false);
+      state.client = 0;
+      away.check();
+      expect(seen()).toEqual([0, false]);
+      Object.assign(state, { client: 10, busy: true });
+      mouse(false);
+      expect(seen()).toEqual([0, false]);
+    });
+
+    it('shows that menu in Multiplayer, whose build does not say when its menus are up', () => {
+      const { game, mouse, seen } = start({ pauses: false });
+      delete game._rex_bo1_in_menus;
+      mouse(true);
+      mouse(false);
+      expect(seen()).toEqual([0, true]);
     });
 
     it('takes the mouse from the Resume button, and goes on only once the game has it', async () => {
@@ -413,7 +444,7 @@ describe('Messages over the game', () => {
 
 describe('Keys while a panel is open', () => {
   it('keeps new keys from the game and lets go of the ones it already holds', () => {
-    const listeners = shellCode('var panelKeys', "$('fullscreen').addEventListener");
+    const listeners = shellCode('var panelKeys', "[$('fullscreen')");
     const page = new EventTarget();
     let open = false;
     new Function('window', 'document', listeners)(page, { querySelector: () => open });

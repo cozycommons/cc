@@ -851,7 +851,8 @@ between matches. The page reads them back from the running game: a custom game i
 
 **Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
 the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
-mouse back and goes on. A game with friends never pauses.
+mouse back and goes on. A game with friends never pauses: Esc then opens a menu over the running game. Both menus have
+Resume, Fullscreen, Mute and Back to the lobby, and sit inside `#stage` so that they also show in fullscreen.
 
 **Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
 on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
@@ -860,6 +861,9 @@ back to 65 at every spawn and use others for camera shots, so the page only ever
 
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
+
+A map played alone that fails to load, or takes longer than five minutes without Fridge still thawing files, ends in a
+notice with **Start again**. So does a game that draws nothing new for three minutes at the start.
 
 If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
 minutes, it stops and says to reload, which leads back to the lobby.
@@ -874,13 +878,16 @@ fills it from two places, and leaves a line out when the game did not report it:
   the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
 
 **Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
+When the host goes away before the match is over, a guest sees "The host left", and the arcade profile gets no defeat. The
+game's own record still counts the loss. A guest's result names the map and mode the game ran, not the ones in the link.
 `after-look.mjs` holds the Multiplayer and Zombies looks and draws their backdrops and medals, so there are no image files.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved. Tabs of one browser share the `localStorage` copy: a tab
+save wins and the other says that its rank is not being saved. When the
+browser's storage is full, the page says so and rank still goes to the account. Tabs of one browser share the `localStorage` copy: a tab
 that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
 Leaving for the lobby first saves what the game wrote last and waits for the upload. A page that closes cannot wait, so the
 browser keeps the last save it sent (`:sent`) beside its own copy: while the account still holds that one, the browser's
