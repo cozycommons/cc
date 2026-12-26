@@ -404,13 +404,10 @@ class TestAccountStore:
     def share_fridge(self, account_id: str) -> int:
         """Add the owner's newer libraries to an account that reads everything. Signing in must not wait on Fridge."""
         try:
-            return self._share_fridge(account_id)
+            added = self.client.rpc('commons_share_fridge_with_test_account', {'p_test_account_id': account_id}).execute().data
         except (httpx.HTTPError, APIError):
             logger.warning('Could not share Fridge with test account %s', account_id, exc_info=True)
             return 0
-
-    def _share_fridge(self, account_id: str) -> int:
-        added = self.client.rpc('commons_share_fridge_with_test_account', {'p_test_account_id': account_id}).execute().data
         return int(added or 0)
 
     def set_fridge_access(self, owner_user_id: str, account_id: str, everything: bool) -> dict[str, str]:
@@ -425,7 +422,7 @@ class TestAccountStore:
             .execute()
         )
         if everything:
-            self._share_fridge(account_id)
+            self.share_fridge(account_id)
         return {'fridge_access': access}
 
     def rotate_key(self, owner_user_id: str, account_id: str) -> dict[str, str]:

@@ -1593,7 +1593,7 @@ def test_a_test_account_reads_every_library_until_its_owner_takes_one_away(fridg
     lib = library_for(client, alice, settings)
     sql(f"UPDATE auth.users SET email = '{alice}@example.test', email_confirmed_at = now() WHERE id = '{alice}';")
     sql(f"INSERT INTO public.commons_user_roles(user_id, role) VALUES ('{alice}', 'admin') ON CONFLICT (user_id) DO UPDATE SET role = 'admin';")
-    account = sql(f"INSERT INTO public.commons_test_accounts(owner_user_id, test_user_id, label) VALUES ('{alice}', '{tester}', 'QA') RETURNING id;")
+    account = sql(f"INSERT INTO public.commons_test_accounts(owner_user_id, test_user_id, label, fridge_access) VALUES ('{alice}', '{tester}', 'QA', 'all') RETURNING id;")
     browser = http(client, settings, tester)
 
     def sync():

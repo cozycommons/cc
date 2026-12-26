@@ -116,6 +116,9 @@ class FakeFridgeStore:
     def test_account_owner(self, user_id: str) -> str | None:
         return self.testers.get(user_id)
 
+    def accessible_library(self, viewer_user_id: str, library_id: str) -> dict | None:
+        return next((row for row in self.library(viewer_user_id) if row["id"] == library_id), None)
+
     def members(self, library_id: str, cursor: str | None, limit: int) -> list[dict]:
         rows = self.members_by_lib.get(library_id, [])
         if cursor is not None:

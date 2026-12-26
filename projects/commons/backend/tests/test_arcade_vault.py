@@ -536,6 +536,9 @@ def test_a_test_account_plays_its_owners_games_and_nobody_elses(world):
     assert phone.get(f"/roms/{radical['id']}/content/x.gba").content == ROM
     assert radical["id"] != world.rom
     assert phone.push(radical["id"], gen3(5)).status_code == 200
+    for library in world.fridge.libraries:
+        world.fridge.grants[library["id"]] = set()
+    assert phone.get(f"/roms/{radical['id']}/content/x.gba").status_code == 404
     world.who.id = world.alice
     assert [game["saved_at"] for game in world.http.get("/arcade/vault").json()["games"]] == [None]
 

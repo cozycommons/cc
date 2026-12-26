@@ -324,6 +324,12 @@ def stream_fridge_file(
     fridge = _fridge_store(request)
     if fridge is None:
         return _refusal_response(StoreRefusal("unavailable"), base_headers)
+    if asset.library_owner_id not in ("", owner_user_id):
+        try:
+            if not fridge.accessible_library(owner_user_id, asset.library_id):
+                return _refusal_response(StoreRefusal("not_found"), base_headers)
+        except STORE_ERRORS:
+            return _refusal_response(StoreRefusal("unavailable"), base_headers)
     return _stream_asset(request, fridge, owner_user_id, asset, base_headers)
 
 

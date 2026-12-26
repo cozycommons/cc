@@ -75,6 +75,7 @@ it('creates a test account, reveals key once, toggles read-only Fridge access, a
   expect(screen.getByLabelText('Agent key')).toHaveAttribute('data-agent-secret');
 
   // Toggle read-only access for Sprout.
+  fireEvent.click(await screen.findByText('Choose one by one'));
   const sproutSwitch = await screen.findByRole('switch', { name: 'Sprout' });
   fireEvent.click(sproutSwitch);
   await waitFor(() => expect(commonsRequest).toHaveBeenCalledWith('/fridge/grants', {
@@ -127,7 +128,8 @@ it('moves each switch at once, sends in order, and turns off reading everything'
   });
   render(<MemoryRouter><TestAccounts onAccessLost={vi.fn()} /></MemoryRouter>);
 
-  const names = await screen.findAllByRole('switch', { hidden: true });
+  fireEvent.click(await screen.findByText('Choose one by one'));
+  const names = await screen.findAllByRole('switch');
   const [everything, first, second] = names;
   expect(everything).toBeChecked();
   await waitFor(() => expect(second).toBeChecked());

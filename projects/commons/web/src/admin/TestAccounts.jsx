@@ -303,15 +303,17 @@ export default function TestAccounts({ onAccessLost }) {
   const [copiedKey, setCopiedKey] = useState('');
   const [refresh, setRefresh] = useState(0);
 
+  // Switches move at once and their requests go out in order, so a slow answer never blocks or undoes the next click.
+  const sending = useRef({ last: Promise.resolve(), waiting: 0 });
+
   const load = useCallback(async (signal) => {
-    setError('');
     try {
       const [testerRes, libRes, grantsRes] = await Promise.all([
         adminRequest('/test-accounts', { signal }),
         commonsRequest('/fridge/library').catch(() => ({ items: [] })),
         commonsRequest('/fridge/grants').catch(() => ({ grants: [] })),
       ]);
-      if (signal?.aborted) return;
+      if (signal?.aborted || sending.current.waiting > 0) return;
       setAccounts(testerRes.test_accounts || []);
       setFridgeItems(libRes.items || []);
       setGrants(grantsRes.grants || []);
@@ -364,20 +366,18 @@ export default function TestAccounts({ onAccessLost }) {
     }
   };
 
-  // Switches move at once and their requests go out in order, so a slow answer never blocks or undoes the next click.
-  const sending = useRef({ last: Promise.resolve(), waiting: 0 });
   const send = (request, done) => {
     const line = sending.current;
     setError(''); setNotice('');
     line.waiting += 1;
     line.last = line.last.then(request).then(
-      (answer) => { line.waiting -= 1; if (line.waiting === 0) done(answer); },
+      () => { line.waiting -= 1; if (line.waiting === 0) setNotice(done); },
       (err) => {
         line.waiting -= 1;
-        if (err.status === 401) onAccessLost(err.status);
-        else { setError(err.message); setRefresh((n) => n + 1); }
+        if (err.status === 401 || err.status === 403) onAccessLost(err.status);
+        else setError(err.message);
       },
-    );
+    ).then(() => { if (line.waiting === 0) setRefresh((n) => n + 1); });
   };
   const showAccess = (account, access) => setAccounts((list) => list?.map(
     (entry) => (entry.id === account.id ? { ...entry, fridge_access: access } : entry),
@@ -388,12 +388,9 @@ export default function TestAccounts({ onAccessLost }) {
     send(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}/fridge-access`, {
       method: 'PUT',
       body: { everything },
-    }), () => {
-      setNotice(everything
-        ? `${account.label} can read everything in your Fridge.`
-        : `${account.label} keeps what it has. New libraries stay off.`);
-      setRefresh((n) => n + 1);
-    });
+    }), everything
+      ? `${account.label} can read everything in your Fridge.`
+      : `${account.label} keeps what it has. New libraries stay off.`);
   };
 
   const handleShareChange = (account, shared, libraryIds, itemTitle) => {
@@ -406,12 +403,9 @@ export default function TestAccounts({ onAccessLost }) {
     send(() => commonsRequest('/fridge/grants', {
       method: 'PUT',
       body: { grantee_user_id: grantee, shared, ...(libraryIds ? { library_ids: libraryIds } : {}) },
-    }), (answer) => {
-      setGrants(answer.grants || []);
-      setNotice(shared
-        ? `${account.label} now has read-only access to ${itemTitle}.`
-        : `Removed ${account.label}’s access to ${itemTitle}.`);
-    });
+    }), shared
+      ? `${account.label} now has read-only access to ${itemTitle}.`
+      : `Removed ${account.label}’s access to ${itemTitle}.`);
   };
 
   const handleSignInLink = async (accountId, target) => {
@@ -491,7 +485,7 @@ export default function TestAccounts({ onAccessLost }) {
     <section className="admin-panel admin-card admin-testers" aria-busy={busy}>
       <header>
         <h2>Test accounts</h2>
-        <Button variant="outline" disabled={busy} onClick={() => setRefresh((n) => n + 1)}>
+        <Button variant="outline" disabled={busy} onClick={() => { setError(''); setRefresh((n) => n + 1); }}>
           Refresh
         </Button>
       </header>
@@ -520,7 +514,7 @@ export default function TestAccounts({ onAccessLost }) {
         </Button>
       </form>
 
-      {error && <RequestError error={error} onRetry={!accounts ? () => setRefresh((n) => n + 1) : undefined} />}
+      {error && <RequestError error={error} onRetry={!accounts ? () => { setError(''); setRefresh((n) => n + 1); } : undefined} />}
       {notice && <p role="status" className="admin-muted">{notice}</p>}
 
       {revealedKey && (
