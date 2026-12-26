@@ -1,19 +1,11 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {BalloonArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, POKEMON, SunMoonArt, TabArt} from './kidsArt.jsx';
+import {BalloonArt, CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, GameArt, PLACES, POKEMON, SunMoonArt} from './kidsArt.jsx';
 import {KIDS_SOUNDS, playNote, setKidsMuted, unlockKidsSound} from './kidsSounds.js';
+import {countPlay, inOrder, keepFavourites, loadTrain, pickTrain, today} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
 import './kids-meadow.css';
 
 const FLOWERS = ['#EE6C5E', '#F5A83F', '#F7D154', '#B78BD8', '#6FA8E8', '#F292B4'];
-const TAB_KEY = 'arcade.kids.tab.v1';
-const TABS = {
-  animals: {label: 'Animals', ids: ['animal-band', 'animal-walk', 'bear-house', 'dino-eggs', 'duckling-dash', 'fluff-salon', 'snow-friends']},
-  rides: {label: 'Rides', ids: ['fire-truck', 'choo-choo', 'big-dig', 'bus-ride', 'rocket-ride', 'hill-bike', 'river-ferry']},
-  food: {label: 'Food', ids: ['pizza-oven', 'cake-party', 'squish-slice', 'orchard-drop', 'gobble-town', 'giant-garden']},
-  splash: {label: 'Splash', ids: ['splash-pond', 'bubble-meadow', 'car-wash', 'fish-stack', 'wash-day', 'brush-brush', 'pebble-swap']},
-  toys: {label: 'Toys', ids: []},
-};
-const ONE_TRAIN = 7;
 const FROG_SPOTS = [0, 1, 2];
 const MAX_SPRINKLES = 18;
 const JUMP = [
@@ -96,19 +88,7 @@ function PlaceButton({place, game, opening, busy, onPlay}) {
   );
 }
 
-function savedTab() {
-  try { return localStorage.getItem(TAB_KEY); } catch { return null; }
-}
-
-function sortIntoTabs(cars) {
-  if (cars.length <= ONE_TRAIN) return [];
-  const tabs = Object.entries(TABS).map(([id, {label, ids}]) => ({id, label, cars: ids.map((key) => cars.find((car) => car.key === key)).filter(Boolean)}));
-  const placed = new Set(tabs.flatMap((tab) => tab.cars));
-  tabs.at(-1).cars = cars.filter((car) => !placed.has(car));
-  return tabs.filter((tab) => tab.cars.length);
-}
-
-function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
+function Train({cars, openingId, busy, onPlay, onOpenFridge, onAll}) {
   const toot = (element) => {
     KIDS_SOUNDS.toot();
     move(element, JUMP);
@@ -134,12 +114,39 @@ function Train({cars, openingId, busy, onPlay, onOpenFridge}) {
             )}
           </li>
         ))}
+        {onAll && (
+          <li>
+            <button type="button" className="km-car" aria-label="All games" onClick={onAll}><CabooseArt /><span className="km-sign">All games</span></button>
+          </li>
+        )}
       </ul>
     </div>
   );
 }
 
-export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, onPlay, onOpenFridge}) {
+function AllGames({entries, openingId, busy, onPlay, onOpenFridge}) {
+  return (
+    <div className="km-all" onPointerDown={(event) => event.stopPropagation()}>
+      <ul aria-label="Every game">
+        {entries.map(({key, game, item}) => (
+          <li key={key}>
+            {game ? (
+              <GameButton className="km-card" game={game} opening={openingId === game.id} busy={busy} onPlay={(each) => onPlay(each, PLACES[each.id]?.sound || 'pop')}>
+                <GameArt id={game.id} thumb={playerAssetUrl(game.thumb_url)} />
+              </GameButton>
+            ) : (
+              <button type="button" className="km-card" aria-label={item.label} onClick={() => onOpenFridge(item)}>
+                <GameArt /><span className="km-sign">{item.label}</span>
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export default function KidsMeadow({games, fridgeItems, ready, guest, muted, openingId, allOpen, onAll, onPlay, onOpenFridge}) {
   const [night, setNight] = useState(isNightNow);
   const [weather, setWeather] = useState('clear');
   const [frogSpot, setFrogSpot] = useState(0);
@@ -159,26 +166,18 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
     ...games.filter((game) => !PLACES[game.id] && game.id !== POKEMON).map((game) => ({key: game.id, game})),
     ...fridgeItems.map((item) => ({key: item.library_id, item})),
   ], [games, fridgeItems]);
-  const tabs = useMemo(() => sortIntoTabs(cars), [cars]);
-  const [tabId, setTabId] = useState(savedTab);
-  const tab = tabs.find(({id}) => id === tabId) || tabs[0];
-  const longest = Math.max(3, ...(tabs.length ? tabs.map((each) => each.cars.length) : [cars.length]));
+  const [memory] = useState(loadTrain);
+  const day = today();
+  const train = useMemo(() => pickTrain(cars, memory, day), [cars, memory, day]);
+  const slots = train.cars.length + (train.favourites ? 2 : 1);
 
-  useEffect(() => {
-    for (const {game} of cars) if (game?.thumb_url) new Image().src = playerAssetUrl(game.thumb_url);
-  }, [cars]);
-
-  const openTab = (id, element) => {
-    KIDS_SOUNDS.pop();
-    move(element.firstElementChild, JUMP);
-    setTabId(id);
-    try { localStorage.setItem(TAB_KEY, id); } catch { /* Private browsing: the tab is only remembered while the page is open. */ }
-  };
+  useEffect(() => { if (train.favourites) keepFavourites(day, train.favourites); }, [train, day]);
 
   const play = useCallback((game, sound) => {
     if (openingId) return;
     KIDS_SOUNDS[sound]();
     KIDS_SOUNDS.open();
+    countPlay(game.id);
     onPlay(game);
   }, [onPlay, openingId]);
 
@@ -219,10 +218,20 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
     }, 2600);
   };
 
+  if (allOpen) {
+    const entries = inOrder([...games.map((game) => ({key: game.id, game})), ...fridgeItems.map((item) => ({key: item.library_id, item}))]);
+    return (
+      <div className={`km ${night ? 'is-night' : 'is-day'}`}>
+        <div className="km-sky-night" aria-hidden="true" />
+        <AllGames entries={entries} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} />
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${tabs.length ? ' has-tabs' : ''}${showToys ? ' has-note' : ''}${pokemon ? ' has-balloon' : ''}`}
-      style={{'--cars': longest, '--across': Math.max(4, Math.ceil((longest + 1) / 2)), '--down': longest > 3 ? 2 : 1}}
+      className={`km ${night ? 'is-night' : 'is-day'} is-${weather}${places.length ? '' : ' no-places'}${showToys ? ' has-note' : ''}${pokemon ? ' has-balloon' : ''}`}
+      style={{'--slots': Math.max(slots, 4), '--by-3': Math.ceil(slots / 3), '--by-5': Math.ceil(slots / 5)}}
       onPointerDown={sprinkle}
       onPointerMove={drag}
       onPointerUp={stopDrag}
@@ -280,24 +289,8 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
         <FrogArt />
       </Toy>
 
-      <div className={`km-rails${tab ? ` km-in-${tab.id}` : ''}`}>
-        {tabs.length > 0 && (
-          <div className="km-tabs" role="group" aria-label="Kinds of games">
-            {tabs.map(({id, label}) => (
-              <button
-                key={id}
-                type="button"
-                className={`km-tab km-tab-${id}`}
-                aria-pressed={id === tab.id}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => openTab(id, event.currentTarget)}
-              >
-                <TabArt id={id} /><span>{label}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        <Train key={tab?.id} cars={tab ? tab.cars : cars} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} />
+      <div className="km-rails">
+        <Train cars={train.cars} openingId={openingId} busy={Boolean(openingId)} onPlay={play} onOpenFridge={onOpenFridge} onAll={train.favourites && (() => { KIDS_SOUNDS.toot(); onAll(); })} />
       </div>
 
       <div className="km-rain" aria-hidden="true">

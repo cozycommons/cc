@@ -190,6 +190,29 @@ function Jar({x, layers}) {
   </g>;
 }
 
+function Star({x, y, size, fill = '#F7CB45'}) {
+  return <path transform={`translate(${x} ${y}) scale(${size / 40})`} d="M0-20 6-7l14 2L10 5l3 14L0 12l-13 7 3-14-10-10 14-2z" fill={fill} stroke={fill} strokeWidth="3" strokeLinejoin="round" />;
+}
+
+function Wheel({x, y, r}) {
+  return <><circle cx={x} cy={y} r={r} fill="#4B3A33" /><circle cx={x} cy={y} r={r * 0.48} fill="#F2D9A8" /></>;
+}
+
+function Fish({x, y, fill, fin, turn = 0}) {
+  return <g transform={`translate(${x} ${y}) rotate(${turn})`}><path d="M32 0 56-15q4 15 0 30z" fill={fin} /><ellipse rx="40" ry="16" fill={fill} /><path d="M2-15q10 15 0 30" fill="none" stroke={fin} strokeWidth="5" /><circle cx="-23" cy="-4" r="4.6" fill={INK} /><path d="M-34 5q5 4 9 0" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" /></g>;
+}
+
+function Duckling({x, y, size}) {
+  return <g transform={`translate(${x} ${y}) scale(${size / 100})`}>
+    <path d="M12 56Q8 44 20 46q16 6 26 0Q36 8 66 8q28 2 23 32 11 44-27 48H40Q14 84 12 56z" fill="#F7CB45" /><path d="M86 30l22 9-22 10z" fill="#EF8A3C" /><circle cx="72" cy="32" r="5.6" fill={INK} />
+    <path d="M34 62q18 16 34 0" fill="none" stroke="#DDA92A" strokeWidth="6" strokeLinecap="round" /><path d="M46 88v9M62 88v9" stroke="#EF8A3C" strokeWidth="6" strokeLinecap="round" />
+  </g>;
+}
+
+function Suds({at}) {
+  return at.map(([x, y, r]) => <g key={`${x}-${y}`}><circle cx={x} cy={y} r={r} fill="#fff" /><circle cx={x - r * 0.3} cy={y - r * 0.3} r={r * 0.28} fill="#CDEBF5" /></g>);
+}
+
 const TOYS = {
   'bubble-meadow': () => <><Ball x={42} y={72} r={23} fill="#EE6C5E" /><Ball x={88} y={72} r={23} fill="#F5BE41" /><Ball x={134} y={72} r={23} fill="#4FA9D8" /><Ball x={65} y={33} r={23} fill="#73B85C" /><Ball x={111} y={33} r={23} fill="#A77BCB" /></>,
   'orchard-drop': () => <>
@@ -205,6 +228,116 @@ const TOYS = {
     <g className="km-wheel"><circle cx="128" cy="70" r="24" fill="none" stroke="#4B3A33" strokeWidth="8" /><path d="M128 48v44M106 70h44" stroke="#C9B79E" strokeWidth="3" /></g>
     <path d="M48 70 68 36h42L82 70zM68 36l14 34M110 36l18 34M110 36l-4-16h16" fill="none" stroke="#EE6C5E" strokeWidth="8" strokeLinecap="round" strokeLinejoin="round" /><path d="M56 28h24" stroke="#8C5B3A" strokeWidth="10" strokeLinecap="round" />
   </>,
+  'animal-band': () => <>
+    <path d="M44 38v44q0 14 44 14t44-14V38z" fill="#E2574A" /><path d="M46 44l15 46 15-42 12 46 12-46 15 42 15-46" fill="none" stroke="#F7CB45" strokeWidth="5" strokeLinejoin="round" />
+    <ellipse cx="88" cy="38" rx="46" ry="15" fill="#F2B84B" /><ellipse cx="88" cy="36" rx="39" ry="11" fill="#FFF8EB" />
+    <path d="M78 34 34 8M100 33 142 6" stroke="#8C5B3A" strokeWidth="7" strokeLinecap="round" /><circle cx="80" cy="34" r="7" fill="#C9823F" /><circle cx="98" cy="33" r="7" fill="#C9823F" />
+  </>,
+  'animal-walk': () => <g fill="#A56F45">
+    <path d="M88 42q18 0 30 22 12 24-8 30-11 2-22-3-11 5-22 3-20-6-8-30 12-22 30-22z" /><ellipse cx="42" cy="44" rx="13" ry="17" transform="rotate(-24 42 44)" /><ellipse cx="70" cy="20" rx="14" ry="19" transform="rotate(-7 70 20)" /><ellipse cx="106" cy="20" rx="14" ry="19" transform="rotate(7 106 20)" /><ellipse cx="134" cy="44" rx="13" ry="17" transform="rotate(24 134 44)" />
+    <path d="M88 56q11 0 18 13 6 13-6 15-6 0-12-3-6 3-12 3-12-2-6-15 7-13 18-13z" fill="#EBC79C" />
+  </g>,
+  'balloon-parade': () => <>
+    <path d="M44 58q4 20 38 38M88 70q3 16-2 26M134 54q-4 24-42 42" fill="none" stroke="#8C5B3A" strokeWidth="3.5" strokeLinecap="round" />
+    <Ball x={40} y={36} r={24} fill="#4FA9D8" /><Ball x={136} y={34} r={24} fill="#F5BE41" />
+    <path d="M88 74Q46 48 52 22 60 0 80 8q6 3 8 9 2-6 8-9 20-8 28 14 6 26-36 52z" fill="#E4503F" /><path d="M64 20q3-7 11-6" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" opacity="0.8" /><Eyes x={88} y={34} gap={13} r={4.4} /><path d="M80 46q8 7 16 0" fill="none" stroke={INK} strokeWidth="3" strokeLinecap="round" />
+  </>,
+  'bear-house': () => <>
+    <path d="M40 42h96v54H40z" fill="#F7D79A" /><path d="M30 46 88 4l58 42z" fill="#8A7CC4" stroke="#8A7CC4" strokeWidth="7" strokeLinejoin="round" />
+    <rect x="57" y="40" width="62" height="56" rx="10" fill="#6B4034" /><Head kind="bear" x={60} y={41} size={56} />
+  </>,
+  'big-dig': () => <>
+    <path d="M66 48 104 10l40 26" fill="none" stroke="#E5A520" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" /><path d="M130 36h30q-1 30-18 30-14-2-18-16z" fill="#7B6A78" /><path d="M132 64l-3 9M143 67v9M153 62l3 8" stroke="#7B6A78" strokeWidth="6" strokeLinecap="round" />
+    <path d="M22 30q0-8 8-8h28q6 0 8 6l10 26v20H22z" fill="#F7C331" /><path d="M32 32h22l8 20H32z" fill="#CDEBF5" /><rect x="12" y="72" width="82" height="24" rx="12" fill="#4B3A33" /><circle cx="26" cy="84" r="6" fill="#F2D9A8" /><circle cx="53" cy="84" r="6" fill="#F2D9A8" /><circle cx="80" cy="84" r="6" fill="#F2D9A8" />
+  </>,
+  'brush-brush': () => <>
+    <path d="M30 24q4-20 24-14 9 4 18 0 21-6 25 14 2 14-5 29-4 38-13 38-9-1-9-22-1-8-7-8t-7 8q0 21-9 22-9 0-13-38-6-15-4-29z" fill="#fff" stroke="#CFE0EA" strokeWidth="3" /><Eyes x={63} y={33} gap={14} r={5} /><path d="M54 45q9 9 18 0" fill="none" stroke={INK} strokeWidth="3.4" strokeLinecap="round" />
+    <g transform="rotate(38 128 50)"><rect x="121" y="4" width="14" height="96" rx="7" fill="#E2574A" /><path d="M107 6h15v32h-15z" fill="#8FD3F0" /><path d="M107 14h15M107 22h15M107 30h15" stroke="#fff" strokeWidth="2.5" /></g><Suds at={[[106, 36, 11], [92, 22, 8], [112, 54, 7]]} />
+  </>,
+  'bus-ride': () => <>
+    <path d="M20 26q0-14 14-14h112q12 0 14 14l3 56H20z" fill="#F5A83F" /><path d="M20 58h142v10H20z" fill="#FFF3DF" />
+    {[30, 66, 102].map((x) => <rect key={x} x={x} y="20" width="31" height="32" rx="6" fill="#CDEBF5" />)}<path d="M139 20h9q5 0 6 6l3 26h-18z" fill="#CDEBF5" />
+    <Head kind="pig" x={31} y={23} size={29} /><Head kind="cow" x={67} y={23} size={29} /><Head kind="cat" x={103} y={23} size={29} /><Wheel x={52} y={81} r={15} /><Wheel x={128} y={81} r={15} />
+  </>,
+  'cake-party': () => <>
+    <path d="M66 26V12M88 26V10M110 26V12" stroke="#4FA9D8" strokeWidth="7" strokeLinecap="round" />{[[66, 5], [88, 3], [110, 5]].map(([x, y]) => <path key={x} d={`M${x} ${y - 7}q8 9 0 14-8-5 0-14z`} fill="#F5A83F" />)}
+    <rect x="50" y="24" width="76" height="34" rx="9" fill="#F292B4" /><path d="M50 36q10 14 19 0 10 14 19 0 10 14 19 0 10 14 19 0V30q0-6-7-6H57q-7 0-7 6z" fill="#FFF8EB" />
+    <rect x="32" y="54" width="112" height="38" rx="9" fill="#8A5A44" /><path d="M32 66q11 15 22 0 11 15 23 0 11 15 22 0 11 15 23 0 11 15 22 0v-5q0-7-8-7H40q-8 0-8 7z" fill="#F292B4" /><ellipse cx="88" cy="93" rx="70" ry="5" fill="#fff" />
+  </>,
+  'car-wash': () => <>
+    <path d="M18 78V60q0-9 10-11l20-5 16-20q4-5 11-5h30q8 0 13 6l16 20 16 5q9 3 9 12v16z" fill="#4FA9D8" /><path d="M59 44l12-15q2-3 6-3h7v18zM91 26h14q4 0 7 4l12 14H91z" fill="#E3F5FB" /><circle cx="152" cy="60" r="5" fill="#F7D154" />
+    <Wheel x={50} y={80} r={16} /><Wheel x={126} y={80} r={16} /><Suds at={[[62, 22, 12], [80, 13, 15], [101, 14, 13], [118, 24, 10], [30, 46, 10], [146, 42, 9]]} />
+  </>,
+  'choo-choo': () => <>
+    <g fill="#fff"><circle cx="122" cy="10" r="9" /><circle cx="104" cy="4" r="7" /></g><path d="M118 42V22h17v20z" fill="#4B3A33" /><rect x="112" y="16" width="29" height="9" rx="4.5" fill="#F2B84B" />
+    <rect x="60" y="38" width="96" height="40" rx="18" fill="#5FA352" /><circle cx="142" cy="58" r="17" fill="#FFF3DF" /><Eyes x={143} y={55} gap={6} r={3.4} /><path d="M137 63q6 5 11 0" fill="none" stroke={INK} strokeWidth="2.6" strokeLinecap="round" /><path d="M92 38h9v40h-9z" fill="#F2B84B" />
+    <path d="M24 16h48v64H24z" fill="#4E8B47" /><rect x="16" y="8" width="64" height="12" rx="6" fill="#E2574A" /><rect x="33" y="27" width="30" height="24" rx="5" fill="#CDEBF5" /><path d="M20 74h136l10 14h-16l-6-6H20z" fill="#E2574A" /><Wheel x={44} y={79} r={17} /><Wheel x={92} y={84} r={12} /><Wheel x={124} y={84} r={12} />
+  </>,
+  'dino-eggs': () => <>
+    <path d="M62 26l6-15 9 11 11-15 11 15 9-11 6 15z" fill="#F5A83F" stroke="#F5A83F" strokeWidth="4" strokeLinejoin="round" /><circle cx="88" cy="44" r="29" fill="#7FC45F" /><Eyes x={88} y={36} gap={13} r={5.4} /><path d="M78 48q10 8 20 0" fill="none" stroke="#3F7231" strokeWidth="3.4" strokeLinecap="round" /><Cheeks x={88} y={46} gap={20} />
+    <path d="M44 58l12-9 11 10 11-10 10 10 11-10 10 10 11-10 12 9q2 38-44 38T44 58z" fill="#FFF3DF" /><g fill="#F0A78A"><circle cx="62" cy="75" r="7" /><circle cx="90" cy="81" r="8" /><circle cx="114" cy="71" r="6" /></g>
+  </>,
+  'duckling-dash': () => <><Duckling x={66} y={-4} size={100} /><Duckling x={25} y={43} size={54} /><Duckling x={-11} y={51} size={46} /></>,
+  'fire-truck': () => <>
+    <path d="M18 12h84M18 28h84M32 12v16M54 12v16M76 12v16" stroke="#F2D9A8" strokeWidth="7" strokeLinecap="round" /><path d="M14 36h90v44H14z" fill="#E2574A" /><path d="M104 18h28q8 0 11 7l15 32v23h-54z" fill="#E2574A" />
+    <path d="M114 29h16q4 0 5 3l10 24h-31z" fill="#CDEBF5" /><path d="M14 56h90v10H14z" fill="#FFF3DF" /><rect x="112" y="5" width="20" height="14" rx="6" fill="#4FA9D8" /><rect x="8" y="74" width="156" height="10" rx="5" fill="#B64E57" /><Wheel x={46} y={80} r={16} /><Wheel x={128} y={80} r={16} />
+  </>,
+  'fish-stack': () => <><Fish x={82} y={80} fill="#F28C3A" fin="#D46E20" /><Fish x={92} y={49} fill="#4FA9D8" fin="#3787B4" turn={-5} /><Fish x={80} y={18} fill="#F5BE41" fin="#D99B1E" turn={5} /></>,
+  'fluff-salon': () => <>
+    <g fill="#fff"><circle cx="46" cy="38" r="22" /><circle cx="70" cy="20" r="21" /><circle cx="98" cy="22" r="20" /><circle cx="116" cy="42" r="20" /><circle cx="112" cy="70" r="20" /><circle cx="50" cy="70" r="21" /><circle cx="80" cy="50" r="34" /></g><path d="M44 48q-15-4-17 7 5 9 18 4zM116 48q15-4 17 7-5 9-18 4z" fill="#6E5A52" />
+    <path d="M56 46q0-14 24-14t24 14q2 42-24 46-26-4-24-46z" fill="#6E5A52" /><g fill="#fff"><circle cx="71" cy="54" r="7" /><circle cx="90" cy="54" r="7" /></g><circle cx="72" cy="55" r="4" fill={INK} /><circle cx="89" cy="55" r="4" fill={INK} /><path d="M73 74q7 6 14 0" fill="none" stroke="#F6B7AD" strokeWidth="3.4" strokeLinecap="round" />
+    <g transform="translate(148 40)"><path d="M-9-36 7 14M9-36-7 14" stroke="#AEBBC6" strokeWidth="7" strokeLinecap="round" /><g fill="none" stroke="#E2574A" strokeWidth="6"><circle cx="-10" cy="24" r="9" /><circle cx="10" cy="24" r="9" /></g></g>
+  </>,
+  'giant-garden': () => <>
+    <path d="M50 40h54l5 50q0 6-6 6H51q-6 0-6-6z" fill="#4FA9B8" /><path d="M54 40q0-28 23-28t23 28" fill="none" stroke="#3B8896" strokeWidth="8" /><path d="M48 60q-30 2-28 18t28 6" fill="none" stroke="#3B8896" strokeWidth="8" /><path d="M104 82l32-46" stroke="#4FA9B8" strokeWidth="13" /><path d="M126 28l24 17" stroke="#3B8896" strokeWidth="11" strokeLinecap="round" />
+    <g fill="#5AAEE0"><path d="M146 52q8 12 0 15-8-3 0-15zM162 54q8 12 0 15-8-3 0-15z" /></g><path d="M153 96V80" stroke="#4E8B47" strokeWidth="5" strokeLinecap="round" /><path d="M153 84q-16 2-18-12 15-1 18 12zM153 84q15 0 17-10-14-2-17 10z" fill="#73B85C" />
+  </>,
+  'gobble-town': () => <>
+    <ellipse cx="88" cy="64" rx="70" ry="32" fill="#8A7CC4" /><ellipse cx="88" cy="67" rx="57" ry="24" fill="#3A2A5C" />
+    <g transform="translate(62 40) rotate(-14)"><path d="M22 44q-24 0-24-23Q-1 4 13 4q5 0 9 3 4-3 9-3 14 0 15 17 0 23-24 23z" fill="#E2473C" /><path d="M22 7q0-9 5-13" stroke="#7A4A2D" strokeWidth="4" strokeLinecap="round" fill="none" /></g><path d="M31 67a57 24 0 0 0 114 0q-20 16-57 16T31 67z" fill="#2B1E48" />
+    {[56, 120].map((x) => <g key={x}><circle cx={x} cy="24" r="17" fill="#fff" stroke="#8A7CC4" strokeWidth="4" /><circle cx={x + (88 - x) * 0.12} cy="29" r="8" fill={INK} /></g>)}
+  </>,
+  'marble-run': () => <>
+    <path d="M12 20Q48 86 88 88" fill="none" stroke="#F5BE41" strokeWidth="12" strokeLinecap="round" /><circle cx="94" cy="50" r="37" fill="none" stroke="#EE6C5E" strokeWidth="12" /><path d="M88 88q44 2 76-12" fill="none" stroke="#4FA9D8" strokeWidth="12" strokeLinecap="round" />
+    <Ball x={34} y={26} r={15} fill="#A77BCB" /><Ball x={150} y={60} r={13} fill="#73B85C" />
+  </>,
+  'pin-rescue': () => <>
+    <path d="M34 0v90q0 6 6 6h78q6 0 6-6V0" fill="#FFF3DF" stroke="#C9823F" strokeWidth="9" strokeLinejoin="round" /><Ball x={56} y={33} r={13} fill="#EE6C5E" /><Ball x={81} y={33} r={13} fill="#4FA9D8" /><Ball x={105} y={33} r={12} fill="#F5BE41" /><Ball x={68} y={12} r={12} fill="#73B85C" /><Ball x={93} y={12} r={12} fill="#A77BCB" />
+    <path d="M42 53h92" stroke="#D86A72" strokeWidth="9" strokeLinecap="round" /><circle cx="148" cy="53" r="13" fill="none" stroke="#D86A72" strokeWidth="9" /><Head kind="pig" x={61} y={59} size={37} />
+  </>,
+  'pizza-oven': () => <>
+    <path d="M30 20Q88-10 146 20L96 90q-8 8-16 0z" fill="#F7C64B" /><path d="M24 24Q88-10 152 24" fill="none" stroke="#C9823F" strokeWidth="15" strokeLinecap="round" /><path d="M66 74q2 14 8 6M112 66q-1 18-9 12" fill="none" stroke="#F7C64B" strokeWidth="8" strokeLinecap="round" />
+    <g fill="#D8455B"><circle cx="66" cy="36" r="11" /><circle cx="108" cy="36" r="11" /><circle cx="87" cy="64" r="10" /></g><path d="M85 28l8 7M82 48l-9 5M103 54l-4 8" stroke="#5FA352" strokeWidth="6" strokeLinecap="round" />
+  </>,
+  'river-ferry': () => <>
+    <path d="M88 50V6" stroke="#8C5B3A" strokeWidth="6" strokeLinecap="round" /><path d="M91 7l36 11-36 12z" fill="#EE6C5E" /><Head kind="bear" x={48} y={20} size={36} /><Head kind="cat" x={94} y={28} size={30} />
+    <path d="M26 52h124q-4 38-34 40H60q-30-2-34-40z" fill="#F5A83F" /><rect x="20" y="47" width="136" height="13" rx="6.5" fill="#FFF3DF" /><path d="M8 82q13-10 27 0t27 0 27 0 27 0 27 0 25 0v14H8z" fill="#4FA9D8" />
+  </>,
+  'rocket-ride': () => <>
+    <Star x={36} y={28} size={26} /><Star x={146} y={64} size={22} />
+    <g transform="rotate(28 88 50)"><path d="M78 80q10 24 20 0z" fill="#F5A83F" stroke="#F5A83F" strokeWidth="6" strokeLinejoin="round" /><path d="M68 52 50 80l20-3zM108 52l18 28-20-3z" fill="#8A7CC4" stroke="#8A7CC4" strokeWidth="5" strokeLinejoin="round" /><path d="M88-4q27 26 22 84H66Q61 22 88-4z" fill="#FFF8EB" /><path d="M88-4q15 14 20 38H68q5-24 20-38z" fill="#E2574A" /><circle cx="88" cy="50" r="13" fill="#8FD3F0" stroke="#4A4C8C" strokeWidth="5" /></g>
+  </>,
+  'snow-friends': () => <>
+    <path d="M58 62 26 40M118 62l32-22" stroke="#8C5B3A" strokeWidth="6" strokeLinecap="round" /><circle cx="88" cy="70" r="32" fill="#fff" /><circle cx="88" cy="34" r="23" fill="#fff" /><path d="M66 72a32 32 0 0 0 50 12q-24 8-50-12z" fill="#DCEAF2" />
+    <path d="M68 48q20 12 40 0l3 9q-23 14-46 0z" fill="#EE6C5E" /><path d="M100 54l9 20-11 3-7-20z" fill="#D9503F" /><path d="M66 16h44" stroke="#4A4C8C" strokeWidth="7" strokeLinecap="round" /><path d="M73-4h30v20H73z" fill="#4A4C8C" /><Eyes x={88} y={29} gap={9} r={3.8} /><path d="M87 34l19 5-19 4z" fill="#EF8A3C" />
+  </>,
+  'splash-pond': () => <>
+    <ellipse cx="88" cy="82" rx="76" ry="14" fill="#4FA9D8" /><ellipse cx="80" cy="79" rx="56" ry="12" fill="#5C9A48" /><path d="M80 79l58-9-4 12z" fill="#4FA9D8" />
+    <path d="M52 76Q38 60 56 54M108 76q14-16-4-22" fill="none" stroke="#69A852" strokeWidth="12" strokeLinecap="round" /><ellipse cx="80" cy="58" rx="33" ry="23" fill="#8ACB6B" /><circle cx="63" cy="29" r="13" fill="#8ACB6B" /><circle cx="97" cy="29" r="13" fill="#8ACB6B" /><circle cx="63" cy="28" r="9" fill="#fff" /><circle cx="97" cy="28" r="9" fill="#fff" /><Eyes x={80} y={29} gap={17} r={5} />
+    <path d="M62 50q18 14 36 0" fill="none" stroke="#3F7231" strokeWidth="3.6" strokeLinecap="round" /><g fill="#F292B4"><ellipse cx="140" cy="66" rx="7" ry="13" /><ellipse cx="129" cy="69" rx="6" ry="12" transform="rotate(-34 129 69)" /><ellipse cx="151" cy="69" rx="6" ry="12" transform="rotate(34 151 69)" /></g>
+  </>,
+  'squish-slice': () => <>
+    <path d="M12 26h152q-4 68-76 68T12 26z" fill="#4E9A4B" /><path d="M20 26h136q-6 58-68 58T20 26z" fill="#E9F3C4" /><path d="M28 26h120q-6 50-60 50T28 26z" fill="#EE5D5A" />
+    <Eyes x={88} y={42} gap={17} r={5} /><path d="M78 54q10 9 20 0" fill="none" stroke={INK} strokeWidth="3.4" strokeLinecap="round" /><g fill="#4B2A25">{[[46, 38], [54, 56], [122, 56], [130, 38], [88, 68]].map(([x, y]) => <ellipse key={x} cx={x} cy={y} rx="3.4" ry="5" />)}</g>
+  </>,
+  'toy-claw': () => <>
+    <path d="M88 0v14" stroke="#7B8794" strokeWidth="8" /><rect x="68" y="10" width="40" height="18" rx="8" fill="#4FA9B8" /><path d="M72 28Q42 40 46 66l14 10M104 28q30 12 26 38l-14 10" fill="none" stroke="#7B8794" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" />
+    <Star x={88} y={60} size={62} /><Eyes x={88} y={58} gap={8} r={4} /><path d="M82 67q6 5 12 0" fill="none" stroke={INK} strokeWidth="3" strokeLinecap="round" />
+  </>,
+  'wash-day': () => <>
+    <path d="M44 42h88l-9 48q-1 6-8 6H61q-7 0-8-6z" fill="#EE6C5E" /><path d="M47 56h82l-2 11H49z" fill="#FFF3DF" /><path d="M46 42Q50-2 88-2t42 44" fill="none" stroke="#AEBBC6" strokeWidth="6" />
+    <Suds at={[[54, 38, 13], [74, 31, 16], [97, 30, 17], [120, 38, 13], [146, 18, 9], [30, 20, 7]]} /><g transform="rotate(-14 142 80)"><rect x="124" y="66" width="42" height="28" rx="8" fill="#F7CB45" /><g fill="#D9A62B"><circle cx="135" cy="75" r="3.4" /><circle cx="150" cy="82" r="4" /><circle cx="154" cy="72" r="2.6" /></g></g>
+  </>,
   'element-sandbox': () => <>
     <path d="M36 96 70 44h36l34 52z" fill="#7B6A78" stroke="#7B6A78" strokeWidth="6" strokeLinejoin="round" /><path d="M68 46h40l-5 16q-6 8-11-1-5 16-12 2-5 6-9-2z" fill="#F26B2E" />
     <g className="km-lava" fill="#F5BE41"><circle cx="88" cy="28" r="8" /><circle cx="68" cy="18" r="6" fill="#F26B2E" /><circle cx="110" cy="16" r="6" fill="#EE6C5E" /><circle cx="54" cy="36" r="5" /><circle cx="124" cy="36" r="5" /></g>
@@ -217,17 +350,19 @@ function Wheels({at, r = 17}) {
   return at.map((x) => <g key={x} className="km-roll"><circle cx={x} cy={166 - r} r={r} fill="#4B3A33" /><circle cx={x} cy={166 - r} r={r * 0.55} fill="#F2D9A8" /><path d={`M${x} ${166 - r * 1.8}v${r * 1.6}M${x - r * 0.8} ${166 - r}h${r * 1.6}`} stroke="#4B3A33" strokeWidth="3" /></g>);
 }
 
+function Cargo({id, thumb, clip}) {
+  const Toy = TOYS[id];
+  if (Toy) return <g transform="translate(12 2)"><Toy /></g>;
+  if (!thumb) return <><rect x="56" y="30" width="88" height="70" rx="9" fill="#D9A05B" /><path d="M56 54h88M100 30v24" stroke="#B57D3D" strokeWidth="6" /></>;
+  return <><clipPath id={clip}><rect x="32" y="8" width="136" height="92" rx="14" /></clipPath><image href={thumb} x="32" y="8" width="136" height="92" preserveAspectRatio="xMidYMid slice" clipPath={`url(#${clip})`} /></>;
+}
+
 export function CarArt({id, index, thumb}) {
   const [body, shade] = CAR_COLORS[index % CAR_COLORS.length];
-  const Toy = TOYS[id];
   return (
     <svg className="km-svg" viewBox="0 0 200 170" aria-hidden="true">
       <path d="M-6 138h212" stroke="#4B3A33" strokeWidth="7" />
-      <g className="km-cargo">
-        {Toy ? <g transform="translate(12 2)"><Toy /></g> : thumb
-          ? <><clipPath id={`km-car-${index}`}><rect x="32" y="8" width="136" height="92" rx="14" /></clipPath><image href={thumb} x="32" y="8" width="136" height="92" preserveAspectRatio="xMidYMid slice" clipPath={`url(#km-car-${index})`} /></>
-          : <><rect x="56" y="30" width="88" height="70" rx="9" fill="#D9A05B" /><path d="M56 54h88M100 30v24" stroke="#B57D3D" strokeWidth="6" /></>}
-      </g>
+      <g className="km-cargo"><Cargo id={id} thumb={thumb} clip={`km-car-${index}`} /></g>
       <path d="M12 92h176l-7 44q-1 8-9 8H28q-8 0-9-8z" fill={body} /><path d="M18 128h164l-1 8q-1 8-9 8H28q-8 0-9-8z" fill={shade} /><rect x="6" y="86" width="188" height="13" rx="6.5" fill={shade} />
       <Wheels at={[52, 148]} />
     </svg>
@@ -249,7 +384,9 @@ export function BalloonArt() {
 export function GameArt({id, thumb}) {
   if (id === POKEMON) return <BalloonArt />;
   const Place = PLACES[id]?.Art;
-  return Place ? <svg className="km-svg" viewBox="0 0 300 260" aria-hidden="true"><Place /></svg> : <CarArt id={id} index={0} thumb={thumb} />;
+  return Place
+    ? <svg className="km-svg" viewBox="0 0 300 260" aria-hidden="true"><Place /></svg>
+    : <svg className="km-svg" viewBox="8 -8 184 112" aria-hidden="true"><Cargo id={id} thumb={thumb} clip={`km-art-${id || 'box'}`} /></svg>;
 }
 
 export function EngineArt() {
@@ -271,33 +408,15 @@ export function EngineArt() {
   );
 }
 
-const TAB_ART = {
-  animals: () => <Head kind="cow" x={5} y={-2} size={90} />,
-  rides: () => <>
-    <path d="M8 20h52M8 32h52M16 20v12M29 20v12M42 20v12" stroke="#F2D9A8" strokeWidth="5" strokeLinecap="round" />
-    <path d="M4 38h58v32H4z" fill="#E2574A" /><path d="M62 24h18q5 0 7 5l9 21v20H62z" fill="#E2574A" />
-    <path d="M70 32h9q2 0 3 2l6 15H70z" fill="#CDEBF5" /><path d="M4 53h58v7H4z" fill="#FFF3DF" /><rect x="66" y="15" width="13" height="10" rx="4" fill="#4FA9D8" />
-    <rect x="1" y="66" width="97" height="9" rx="4" fill="#B64E57" />
-    {[24, 76].map((x) => <g key={x}><circle cx={x} cy="75" r="13" fill="#4B3A33" /><circle cx={x} cy="75" r="6" fill="#F2D9A8" /></g>)}
-  </>,
-  food: () => <>
-    <path d="M12 24Q48-2 88 22L54 84q-4 6-8 0z" fill="#F5BE41" /><path d="M8 28Q46-6 92 26" fill="none" stroke="#C9823F" strokeWidth="13" strokeLinecap="round" />
-    <circle cx="38" cy="38" r="8" fill="#D8455B" /><circle cx="62" cy="40" r="8" fill="#D8455B" /><circle cx="50" cy="62" r="7" fill="#D8455B" /><path d="M49 30l6 5M34 54l6-3M62 56l-3 6" stroke="#5FA352" strokeWidth="5" strokeLinecap="round" />
-  </>,
-  splash: () => <>
-    <path d="M14 48q-3-12 8-10 12 5 21 1-5-29 19-29 22 1 18 24 9 33-21 36H35Q16 66 14 48z" fill="#F7CB45" /><path d="M80 25l17 7-17 8z" fill="#EF8A3C" /><circle cx="68" cy="26" r="4.4" fill={INK} />
-    <path d="M30 50q14 12 28 0" fill="none" stroke="#DDA92A" strokeWidth="5" strokeLinecap="round" />
-    <path d="M2 68q12-10 24 0t24 0 24 0 24 0v12q0 8-8 8H10q-8 0-8-8z" fill="#4FA9D8" /><g fill="#D5F3F8" stroke="#fff" strokeWidth="3"><circle cx="15" cy="20" r="9" /><circle cx="33" cy="9" r="5" /></g>
-  </>,
-  toys: () => <>
-    <rect x="6" y="50" width="38" height="36" rx="6" fill="#4FA9D8" /><rect x="48" y="50" width="46" height="36" rx="6" fill="#7FB069" /><path d="M10 48 28 14q2-4 4 0l18 34z" fill="#EE6C5E" stroke="#EE6C5E" strokeWidth="4" strokeLinejoin="round" />
-    <circle cx="25" cy="68" r="8" fill="#fff" opacity="0.8" /><path d="M61 86V72a10 10 0 0 1 20 0v14z" fill="#fff" opacity="0.8" /><Ball x={74} y={31} r={18} fill="#F5BE41" />
-  </>,
-};
-
-export function TabArt({id}) {
-  const Art = TAB_ART[id];
-  return <svg className="km-svg" viewBox="0 0 100 90" aria-hidden="true"><Art /></svg>;
+export function CabooseArt() {
+  return (
+    <svg className="km-svg" viewBox="0 0 200 170" aria-hidden="true">
+      <path d="M-6 138h60" stroke="#4B3A33" strokeWidth="7" />
+      <rect x="22" y="38" width="156" height="104" rx="10" fill="#4A4C8C" /><rect x="8" y="24" width="184" height="19" rx="9.5" fill="#E2574A" /><rect x="70" y="8" width="60" height="20" rx="7" fill="#C4412F" />
+      {[['#EE6C5E', 42], ['#F5BE41', 82], ['#73B85C', 122]].map(([fill, x]) => <rect key={x} x={x} y="54" width="36" height="32" rx="8" fill={fill} stroke="#FFF3DF" strokeWidth="4" />)}
+      <rect x="14" y="128" width="172" height="14" rx="6" fill="#E2574A" /><Wheels at={[52, 148]} />
+    </svg>
+  );
 }
 
 export function DuckArt() {

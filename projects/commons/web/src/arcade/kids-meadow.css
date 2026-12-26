@@ -1,10 +1,9 @@
 .km {
   --high: 100vh;
   --rows: 1;
-  --tabs: 0px;
-  --w: min(var(--high) * 0.2, (100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)) / (var(--cars) + 1.1));
+  --w: min(var(--high) * 0.2, (100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)) / (var(--slots) + 0.1));
   --row: calc(var(--w) * 0.85 + 8px);
-  --floor: calc(var(--row) * var(--rows) + 16px + var(--tabs) + env(safe-area-inset-bottom));
+  --floor: calc(var(--row) * var(--rows) + 16px + env(safe-area-inset-bottom));
   --meadow: calc(var(--high) - var(--floor));
   --place: min(23.5vw, 40vh, var(--meadow) * 0.6);
   position: absolute;
@@ -17,8 +16,6 @@
 @supports (height: 100dvh) {
   .km { --high: 100dvh; }
 }
-
-.km.has-tabs { --tabs: clamp(64px, 11vh, 96px); }
 
 .km button {
   padding: 0;
@@ -271,51 +268,16 @@
 .km-frog-1 { transform: translateX(55vw); }
 .km-frog-2 { transform: translateX(62vw); }
 
-/* TABS AND TRAIN */
+/* TRAIN */
 .km-rails {
-  --tint: #C9DDB4;
   position: absolute;
   inset: auto 0 0;
   padding-bottom: env(safe-area-inset-bottom);
   background: linear-gradient(#C9A877, #C9A877) bottom / 100% env(safe-area-inset-bottom) no-repeat;
 }
 
-.km-tabs {
-  display: flex;
-  align-items: flex-end;
-  gap: min(1vw, 10px);
-  height: var(--tabs);
-  padding: 0 max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
-}
-
-.km-tab-animals, .km-in-animals { --tint: #BFE0A2; }
-.km-tab-rides, .km-in-rides { --tint: #F7B7AC; }
-.km-tab-food, .km-in-food { --tint: #FBDC8E; }
-.km-tab-splash, .km-in-splash { --tint: #A9DDF2; }
-.km-tab-toys, .km-in-toys { --tint: #D3C5F0; }
-
-.km .km-tab {
-  flex: 1 1 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-width: 0;
-  height: 84%;
-  padding: 4px 8px;
-  border-radius: 20px 20px 0 0;
-  background: linear-gradient(rgba(255, 253, 247, 0.5), rgba(255, 253, 247, 0.5)), var(--tint);
-  font-size: clamp(15px, 2vw, 22px);
-  font-weight: 800;
-  touch-action: none;
-  transition: height 0.2s ease;
-}
-
-.km .km-tab[aria-pressed='true'] { height: 100%; background: var(--tint); }
-.km-tab .km-svg { width: auto; height: 82%; max-width: 50%; }
-.km .km-tab:focus-visible { outline-offset: -4px; }
-
 .km-track {
+  padding-top: 16px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -323,21 +285,19 @@
   scrollbar-width: none;
 }
 
-.has-tabs .km-track { background: var(--tint); }
 .km-track::-webkit-scrollbar { display: none; }
 
 .km-train {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  height: calc(var(--row) * var(--rows) + 16px);
+  height: calc(var(--row) * var(--rows));
   margin: 0;
-  padding: 16px max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
+  padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   background:
-    linear-gradient(#8E7A6B, #6D5C50 7px, #C9A877 7px) 0 calc(16px + var(--row) - 11px) / 100% 11px no-repeat,
-    linear-gradient(#8E7A6B, #6D5C50 7px, #C9A877 7px) 0 bottom / 100% 11px no-repeat;
+    linear-gradient(transparent calc(100% - 11px), #8E7A6B calc(100% - 11px), #6D5C50 calc(100% - 4px), #C9A877 calc(100% - 4px)) 0 0 / 100% var(--row);
   list-style: none;
-  animation: km-train-in 0.8s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  animation: km-train-in 1.4s cubic-bezier(0.2, 0.8, 0.3, 1) both;
 }
 
 .km-train li { position: relative; flex: none; width: var(--w); height: var(--row); }
@@ -349,7 +309,7 @@
 .km-car .km-sign {
   position: absolute;
   left: 50%;
-  bottom: 21%;
+  top: 60%;
   max-width: 104%;
   margin: 0;
   padding-inline: 0.55em;
@@ -358,7 +318,7 @@
   text-align: center;
   white-space: normal;
   text-wrap: balance;
-  font-size: clamp(9px, 1.75vmin, 15px);
+  font-size: clamp(9px, 1.55vmin, 14px);
 }
 
 .km-roll { transform-origin: center; transform: rotate(var(--roll, 0deg)); }
@@ -370,6 +330,36 @@
 
 .no-places .km-hills { top: 24%; height: 76%; }
 
+/* EVERY GAME */
+.km-all {
+  position: absolute;
+  inset: 0;
+  padding: calc(max(14px, env(safe-area-inset-top)) + 58px) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+.km-all ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(76px, 11.2vw, 150px), 1fr));
+  gap: 10px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.km .km-card { display: block; width: 100%; touch-action: pan-y; }
+.km-card > .km-svg { box-sizing: border-box; height: auto; aspect-ratio: 1.3; padding: 7%; border-radius: 20px; background: #FFFDF7; box-shadow: 0 3px 0 rgba(59, 50, 43, 0.16); transition: transform 0.16s ease; }
+.km-card:active > .km-svg { transform: scale(0.95); }
+.km-all li:nth-child(5n + 1) .km-svg { background: #DDF0F6; }
+.km-all li:nth-child(5n + 2) .km-svg { background: #FCE9BE; }
+.km-all li:nth-child(5n + 3) .km-svg { background: #DCEFCB; }
+.km-all li:nth-child(5n + 4) .km-svg { background: #FADAD6; }
+.km-all li:nth-child(5n) .km-svg { background: #E6DFF6; }
+.km-card .km-sign { max-width: 100%; margin-top: -0.7em; border-radius: 1em; font-size: clamp(10px, 1.55vmin, 14px); text-align: center; text-wrap: balance; white-space: normal; line-height: 1.05; }
+
 /* TAPS */
 .km-sprinkles { position: absolute; inset: 0; pointer-events: none; }
 .km-sprinkle { position: absolute; width: min(8vh, 11vw); }
@@ -379,18 +369,18 @@
 
 @media (orientation: portrait) {
   .km {
-    --rows: var(--down);
+    --rows: var(--by-3);
     --sky: max(14vh, 122px);
     --beds: 7.5vh;
     --stroll: 12vw;
-    --w: min(var(--high) * 0.17, (100vw - 16px) / (var(--across) + 0.1));
+    --w: min(var(--high) * 0.15, (100vw - 16px) / 3.1);
+    --side: 3.1;
     --place: min(43vw, (var(--meadow) - var(--sky) - var(--beds)) / 2);
   }
-  .km.has-tabs { --tabs: clamp(66px, 9vh, 112px); }
   .km.has-note { --sky: max(23vh, 194px); }
   .km .km-tab { flex-direction: column; gap: 1px; padding: 5px 2px; border-radius: 16px 16px 0 0; font-size: clamp(12.5px, 2.4vw, 20px); }
   .km-tab .km-svg { height: auto; min-height: 0; flex: 0 1 auto; max-width: none; max-height: 70%; }
-  .km-train { padding-inline: 8px; }
+  .km-train { padding-inline: calc((100vw - var(--w) * var(--side)) / 2 - 1px); }
   .km-hills { inset: 26% 0 0; height: 74%; }
   .km-rainbow { bottom: 66%; width: 88vw; }
   .km-sun { top: 9%; left: 41%; width: 18vw; }
@@ -413,6 +403,10 @@
   .km-frog-2 { transform: translateX(50vw); }
 }
 
+@media (orientation: portrait) and (min-width: 600px) {
+  .km { --rows: var(--by-5); --w: min(var(--high) * 0.17, (100vw - 16px) / 5.1); --side: 5.1; }
+}
+
 @media (orientation: portrait) and (max-height: 760px) {
   .km { --beds: 0px; }
   .km-garden { display: none; }
@@ -420,10 +414,9 @@
 
 @media (max-height: 480px) and (orientation: landscape) {
   .km-train { justify-content: center; }
-  .km { --w: min(var(--high) * 0.27, (100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)) / (var(--cars) + 1.1)); }
-  .km.has-tabs { --tabs: 44px; }
-  .km .km-tab { border-radius: 14px 14px 0 0; font-size: 14px; }
+  .km { --w: min(var(--high) * 0.27, (100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)) / (var(--slots) + 0.1)); }
   .km .km-balloon { left: 47%; top: 6px; width: 18vh; }
+  .has-balloon .km-sun { left: 39%; top: 6px; }
   .km-spot-barn, .km-spot-house { top: calc(var(--meadow) * 0.28); }
   .km-spot-tub, .km-spot-picnic { top: calc(var(--meadow) * 0.3); }
   .km-garden { display: none; }
