@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import time
 from pathlib import Path
@@ -24,6 +25,9 @@ def pick_device(name: str) -> torch.device:
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA was requested but this PyTorch build cannot see a GPU")
         torch.set_float32_matmul_precision("high")
+        vram_frac = os.environ.get("MD_VRAM_FRACTION")
+        if vram_frac:
+            torch.cuda.set_per_process_memory_fraction(float(vram_frac), device)
     return device
 
 
