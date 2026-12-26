@@ -78,7 +78,7 @@ fn main() {
             eprintln!("  train-linear <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-genome <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out_dir> [tag]");
             eprintln!("  train-apex <classic|no_mercy> <2..5> <gens> <pop> <games> <threads> <out.json> [ppo.mdn1] [eval_games]");
-            eprintln!("  study <format|rules|challenge|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--without Kind,...] [--only name,...]");
+            eprintln!("  study <format|rules|challenge|salvage-challenge|situations|matrix|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--budget plays] [--rollouts n] [--seed n] [--without Kind,...] [--only name,... | p.json,... | name=p.json,...]");
             eprintln!("  trace <classic|no_mercy> <2..5> <games> <seed> <out.jsonl>   Record games for an outside rules check");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
