@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from admin.routes import router as admin_router
+from arcade.fridge_maps import _matching_libraries
 from commons_account.routes import require_live_user, router as commons_account_router
 from test_accounts import routes as ta_routes
 from fridge.store import Store as FridgeStore
@@ -845,6 +846,22 @@ def test_everything_covers_files_published_later_until_it_is_turned_off(fridge):
     sql(f"UPDATE public.commons_test_accounts SET revoked_at=now() WHERE id='{account}'; UPDATE fridge_library_grants SET revoked_at=now() WHERE grantee_user_id='{tester}';")
     assert store.library(tester) == [] and store.accessible_library(tester, later) is None
     assert {row['id'] for row in store.library(owner)} == {first, later}
+
+
+@needs_database
+def test_the_arcade_shows_a_tester_its_owners_games_only_while_everything_is_on(fridge):  # noqa: F811
+    client, (owner, tester), sql = fridge
+    store = FridgeStore(client)
+    account = _tester_row(sql, owner, tester)
+    _publish(sql, owner, 'roms-pokemon')
+    sql("UPDATE public.fridge_library SET app='arcade' WHERE label='roms-pokemon';")
+
+    def labels(viewer):
+        return [row['label'] for row in _matching_libraries(store, viewer, 'roms', include_shared=False)]
+
+    assert labels(tester) == labels(owner) == ['roms-pokemon']
+    TestAccountStore(client).set_opens_everything(owner, account, False)
+    assert labels(tester) == []
 
 
 @needs_database

@@ -517,6 +517,33 @@ def test_a_picture_in_fridge_shows_on_the_page_and_on_the_phone(world):
 
 
 @real_database
+def test_a_test_account_plays_its_owners_games_and_nobody_elses(world):
+    for library in world.fridge.libraries:
+        world.fridge.grants[library["id"]] = {world.bob}
+    carol = str(uuid4())
+    world.fridge.add_library(carol, "roms", "arcade", [("Carols.gba", b"CAROL", "application/octet-stream")], shared_with=[world.bob])
+    world.who.id = world.bob
+
+    def names():
+        world.http.app.state.arcade_fridge_listings = None
+        return sorted(game["name"] for game in world.http.get("/arcade/vault").json()["games"] if game["available"])
+
+    assert names() == ["Crystal"]
+    world.fridge.testers[world.bob] = world.alice
+    assert names() == ["Crystal", "Radical Red (v4.1)"]
+    phone = another_phone(world)
+    radical = next(rom for rom in phone.get("/roms").json()["items"] if rom["fs_name"].startswith("Radical"))
+    assert phone.get(f"/roms/{radical['id']}/content/x.gba").content == ROM
+    assert radical["id"] != world.rom
+    assert phone.push(radical["id"], gen3(5)).status_code == 200
+    for library in world.fridge.libraries:
+        world.fridge.grants[library["id"]] = set()
+    assert phone.get(f"/roms/{radical['id']}/content/x.gba").status_code == 404
+    world.who.id = world.alice
+    assert [game["saved_at"] for game in world.http.get("/arcade/vault").json()["games"]] == [None]
+
+
+@real_database
 def test_saves_outlive_the_rom_and_a_fridge_outage(world, monkeypatch):
     phone, rom = world.phone, world.rom
     phone.push(rom, gen3(5))

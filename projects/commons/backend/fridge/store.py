@@ -390,6 +390,11 @@ class Store:
             return {**entry, 'shared': True, 'grant_expires_at': None}
         return None
 
+    def test_account_owner(self, user_id: str) -> str | None:
+        rows = (self.client.table('commons_test_accounts').select('owner_user_id')
+                .eq('test_user_id', user_id).is_('revoked_at', 'null').limit(1).execute().data)
+        return rows[0]['owner_user_id'] if rows else None
+
     def opens_everything_of(self, viewer_user_id: str) -> str | None:
         rows = (self.client.table('commons_test_accounts').select('owner_user_id')
                 .eq('test_user_id', viewer_user_id).eq('opens_everything', True)

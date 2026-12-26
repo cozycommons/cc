@@ -1202,7 +1202,7 @@ routes, `handheld.py` the browser player's routes, `pokemon_saves.py` the [Poké
   header. It takes `.gba`, `.gbc`, `.gb` and `.nds`. Limits are 32 MB a game, because the bucket takes files up to 40 MiB, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
   upload. Game files are in Storage for now, with Matthew's approval, because Fridge cannot take a browser upload yet. They
   are not end-to-end encrypted, only the player can download them, and nothing shares them.
-- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc`,
+- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them, except that a [test account](test-accounts.md) sees its owner's. Publish `.gba`, `.gbc`,
   `.gb` or `.nds` files with `--app arcade --label roms` (or `roms-...`). Files can be up to 64 MiB, or 512 MiB for
   Nintendo DS, so a larger DS game plays from here. A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
