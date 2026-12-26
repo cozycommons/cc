@@ -950,6 +950,13 @@ if the game writes its numbers late. A match that ended before anyone scored is 
 The page's `window.__cozyPerf` adds the Black Ops engine's own numbers to the shared contract, and reports null for whatever an
 older build does not export: `viewangles` as `[pitch, yaw]`, `alive` (Zombies only) and `health`, the raw counters of
 `rex_bo1_probe` (`session`), `rex_webgpu_health` (`gpu`) and `rex_web_io_stat` (`io`). No build reports `position` yet.
+`backend/arcade/bo1_web/perf.mjs` builds it.
+
+`hitches()` lists the frames of 25 ms or more since `resetWindow()`, each with a `cause`, the map, round and view, and how long
+the page itself was busy (`loaf_ms`). `hitchSummary()` groups them by cause and adds the worst five; `snapshot()` carries it as
+`hitch_summary`. Builds that export `rex_webgpu_hitch_read` name the cause themselves. For older builds the page compares the
+engine's counters around each slow frame, which is less exact: it can miss one late picture between two refreshes, reports
+null for `textures_uploaded` and `swap_wait_ms`, and may blame shaders that compiled in the background.
 
 The lobby offers no Play while the player's Fridge has no Black Ops library. The page takes game files from Fridge only.
 

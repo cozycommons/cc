@@ -60,8 +60,8 @@
   .grid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
   .grid dt { color: var(--dim); }
   .grid dd { margin: 0; font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
-  button, a.btn { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: #1c2030; color: var(--text); font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
-  button:hover:not(:disabled), a.btn:hover { background: #262b40; }
+  button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: #1c2030; color: var(--text); font: inherit; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+  button:hover:not(:disabled) { background: #262b40; }
   button:disabled { opacity: 0.5; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); }
   .pill { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #2a2e38; color: var(--dim); white-space: nowrap; }
@@ -280,11 +280,30 @@
 
     globalThis.rexWebIoStatus = function(kind, url, attempt) {
       if (kind === 'thawing') {
+        boot.thaws += 1;
         thawedAt = performance.now();
         var leaf = String(url || '').split('/').pop() || 'file';
         setStatus('thawing ' + leaf + ' (' + attempt + ')', 'loading');
       }
     };
+
+    // Shared with perf.mjs. The page fills it in from the start, before that file has loaded.
+    var boot = { startedAt: performance.now(), firstFrameMs: null, wasmFetchMs: null, wasmCompileMs: null, thaws: 0, errors: [] };
+    function recordPerfError(msg) {
+      boot.errors.push(String(msg || 'unknown error'));
+      if (boot.errors.length > 50) boot.errors.shift();
+    }
+    window.addEventListener('error', function(e) { recordPerfError(e.message || (e.error && e.error.message)); });
+    window.addEventListener('unhandledrejection', function(e) { recordPerfError(e.reason && (e.reason.message || e.reason)); });
+    var zombiesModule = null;
+    window.__cozyPerf = { game: 'bo1', ready: false };
+    import('./perf.mjs').then(function(perf) {
+      window.__cozyPerf = perf.createPerf({
+        boot: boot,
+        zombies: function() { return zombiesModule && window.Module ? zombiesModule.readZombies(Module) : null; },
+        map: initialMode === 'zm' ? paramOf('map') || null : null,
+      });
+    }).catch(function(err) { appendLog('[cozy] speed numbers unavailable: ' + err); });
 
     var blockers = [];
     var started = false;
@@ -304,9 +323,6 @@
     var splashRaf = 0;
     var splashStartedAt = 0;
     var splashLastDraw = 0;
-    var bootFirstFrameMs = null;
-    var wasmFetchMs = null;
-    var wasmCompileMs = null;
     function stopBootSplash() {
       if (splashRaf) {
         cancelAnimationFrame(splashRaf);
@@ -327,7 +343,7 @@
       el.hidden = false;
       function frame(now) {
         if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
-          bootFirstFrameMs = Math.round(now - splashStartedAt);
+          boot.firstFrameMs = Math.round(now - splashStartedAt);
           keepPackMarks();
           bootMark('first-frame');
           stopBootSplash();
@@ -618,10 +634,7 @@
     window.addEventListener('pagehide', flushShaderCache);
     document.addEventListener('visibilitychange', function() { if (document.hidden) flushShaderCache(); });
 
-    var lastPresents = null;
-    var lastTick = performance.now();
     function tick() {
-      var now = performance.now();
       var pads = navigator.getGamepads ? navigator.getGamepads() : [];
       var pills = $('pads').children;
       for (var i = 0; i < 4; ++i) {
@@ -642,17 +655,7 @@
         $('fps-01pct').textContent = '0.1% low: ' + low01.toFixed(0) + ' fps';
         $('frame-max').textContent = 'max: ' + maxMs.toFixed(1) + ' ms';
         $('corner-text').textContent = 'BO1 · ' + avgFps.toFixed(0) + ' fps (1% ' + low1.toFixed(0) + ')';
-      } else if (window.Module && Module._rex_webgpu_presented_frames) {
-        var presents = Module._rex_webgpu_presented_frames();
-        if (lastPresents !== null && now > lastTick) {
-          var fps = (presents - lastPresents) * 1000 / (now - lastTick);
-          $('fps').textContent = fps.toFixed(0) + ' fps';
-          $('frametime').textContent = fps > 0 ? (1000 / fps).toFixed(1) + ' ms' : '– ms';
-          $('corner-text').textContent = 'BO1 · ' + fps.toFixed(0) + ' fps';
-        }
-        lastPresents = presents;
       }
-      lastTick = now;
       if (shaderStat(0) !== null) {
         $('cache-stats').textContent = shaderStat(0) ? shaderStat(1) + ' hits, ' + shaderStat(2) + ' misses, ' + shaderStat(3) + ' Tint compiles, ' + shaderStat(4) + ' stored' : 'off (no OPFS)';
         $('cache-ms').textContent = shaderStat(5).toFixed(1) + ' ms total';
@@ -736,101 +739,13 @@
       }
     }
 
-    var pageStartMs = performance.now();
     function bootMark(stage, detail) {
-      var ms = Math.round(performance.now() - pageStartMs);
+      var ms = Math.round(performance.now() - boot.startedAt);
       var line = '[cozy-boot] +' + ms + 'ms ' + stage + (detail ? ' ' + detail : '');
       appendLog(line);
       console.log(line);
       if (stage === 'in-game') stopSoloFilePrefetch();
     }
-    var zombiesModule = null;
-    var perfErrors = [];
-    function recordPerfError(msg) {
-      var text = String(msg || 'unknown error');
-      if (perfErrors.length >= 50) perfErrors.shift();
-      perfErrors.push(text);
-    }
-    window.addEventListener('error', function(e) { recordPerfError(e && (e.message || (e.error && e.error.message)) || 'window error'); });
-    window.addEventListener('unhandledrejection', function(e) { recordPerfError(e && e.reason ? (e.reason.message || String(e.reason)) : 'unhandled rejection'); });
-
-    // Older builds lack some of these exports, and then the page reports null.
-    function engineRead(name, index) {
-      var read = window.Module && Module['_' + name];
-      return read ? read(index) : null;
-    }
-    function engineReadAll(name, count) {
-      return window.Module && Module['_' + name] ? Array.from({ length: count }, function(_, i) {
-        var value = engineRead(name, i);
-        return value === -1 ? null : value;
-      }) : null;
-    }
-    function round(value, digits) { return value === null ? null : Number(value.toFixed(digits)); }
-    function playerAlive() {
-      var now = zombiesModule && window.Module ? zombiesModule.readZombies(Module) : null;
-      return now ? !now.watching && !now.over : null;
-    }
-    function buildBo1PerfSnapshot() {
-      var samples = Math.round(engineRead('rex_webgpu_perf_stat', 5) || 0);
-      var newer = (engineRead('rex_webgpu_perf_version') || 1) >= 2;
-      var stat = function(index, needed) { return samples >= (needed || 1) ? engineRead('rex_webgpu_perf_stat', index) : null; };
-      var newerStat = function(index, needed) { return newer ? stat(index, needed) : null; };
-      var frames = engineRead('rex_webgpu_presented_frames') || 0;
-      var yaw = engineRead('rex_bo1_mouse_stat', 2);
-      return {
-        game: 'bo1',
-        engine: 'bo1-webgpu',
-        source: 'engine',
-        ready: frames > 0,
-        bootMs: bootFirstFrameMs != null ? bootFirstFrameMs : Math.round(performance.now() - pageStartMs),
-        opfsMountMs: null,
-        wasmFetchMs: wasmFetchMs,
-        wasmCompileMs: wasmCompileMs,
-        playableMs: bootFirstFrameMs,
-        coldBytes: null,
-        fetchedPaks: null,
-        frames: frames,
-        samples: samples,
-        windowMs: round(newerStat(13), 0),
-        avgFps: round(stat(0), 1) || 0,
-        avgMs: round(stat(4), 2),
-        p50Ms: round(newerStat(6), 2),
-        p95Ms: round(newerStat(7, 20), 2),
-        p99Ms: round(newerStat(8, 100), 2),
-        onePctLowFps: round(stat(1, 100), 1),
-        pointOnePctLowFps: round(stat(2, 1000), 1),
-        maxMs: round(stat(3), 2),
-        hitchesOver16: round(newerStat(9), 0),
-        hitchesOver33: round(newerStat(10), 0),
-        hitchesOver50: round(newerStat(11), 0),
-        freezesOver100: round(newerStat(12), 0),
-        errors: perfErrors.slice(-20),
-        viewangles: yaw === null ? null : [engineRead('rex_bo1_mouse_stat', 3), yaw],
-        position: null,
-        alive: playerAlive(),
-        health: { session: engineReadAll('rex_bo1_probe', 6), gpu: engineReadAll('rex_webgpu_health', 4), io: engineReadAll('rex_web_io_stat', 5) },
-        shader_cache: shaderStat(0) !== null ? { enabled: shaderStat(0), hits: shaderStat(1), misses: shaderStat(2), tint_compiles: shaderStat(3), stored: shaderStat(4), compile_ms: Number(shaderStat(5).toFixed(1)), file_bytes: shaderStat(6), flushes: shaderStat(10), seeded: shaderStat(12), flush_ms: Number((shaderStat(13) || 0).toFixed(1)) } : null,
-        pipelines: window.Module && Module._rex_webgpu_pipeline_prewarm_stat ? { saved: Module._rex_webgpu_pipeline_prewarm_stat(0), queued: Module._rex_webgpu_pipeline_prewarm_stat(1), ready: Module._rex_webgpu_pipeline_prewarm_stat(3), used: Module._rex_webgpu_pipeline_prewarm_stat(4) } : null,
-      };
-    }
-    function resetBo1PerfWindow() {
-      if (window.Module && Module._rex_webgpu_perf_reset) {
-        Module._rex_webgpu_perf_reset();
-        return true;
-      }
-      return false;
-    }
-    window.__cozyPerf = { game: 'bo1', resetWindow: resetBo1PerfWindow, reset: resetBo1PerfWindow, snapshot: buildBo1PerfSnapshot };
-    var fastPerfGetters = {
-      viewangles: function() { var y = engineRead('rex_bo1_mouse_stat', 2); return y === null ? null : [engineRead('rex_bo1_mouse_stat', 3), y]; },
-      position: function() { return null; },
-      alive: playerAlive,
-    };
-    Object.keys(buildBo1PerfSnapshot()).forEach(function(name) {
-      if (name === 'game') return;
-      var getter = fastPerfGetters[name] || function() { return buildBo1PerfSnapshot()[name]; };
-      Object.defineProperty(window.__cozyPerf, name, { enumerable: true, get: getter });
-    });
 
     var precompiledWasmUrl = null;
     var precompiledWasmPromise = null;
@@ -840,7 +755,7 @@
       var fetchStart = performance.now();
       precompiledWasmPromise = fetchFridgeAsset(wasmUrl, label, deadlineMs)
         .then(function(resp) {
-          wasmFetchMs = Math.round(performance.now() - fetchStart);
+          boot.wasmFetchMs = Math.round(performance.now() - fetchStart);
           var compileStart = performance.now();
           var compilePromise;
           if (typeof WebAssembly.compileStreaming === 'function') {
@@ -859,9 +774,9 @@
             });
           }
           return compilePromise.then(function(mod) {
-            wasmCompileMs = Math.round(performance.now() - compileStart);
-            appendLog('[cozy] fetched ' + label + ' in ' + wasmFetchMs + ' ms, compiled in ' + wasmCompileMs + ' ms');
-            bootMark('wasm', 'fetch=' + wasmFetchMs + 'ms compile=' + wasmCompileMs + 'ms');
+            boot.wasmCompileMs = Math.round(performance.now() - compileStart);
+            appendLog('[cozy] fetched ' + label + ' in ' + boot.wasmFetchMs + ' ms, compiled in ' + boot.wasmCompileMs + ' ms');
+            bootMark('wasm', 'fetch=' + boot.wasmFetchMs + 'ms compile=' + boot.wasmCompileMs + 'ms');
             return mod;
           });
         })
@@ -1203,7 +1118,9 @@
     }
 
     async function startMatch() {
-      var matches = await (matchModulePromise || import('./match.mjs'));
+      preloadMatchModules();
+      if (!matchModulePromise) return;
+      var matches = await matchModulePromise;
       var match = matches.matchFromParams(params);
       if (!match) return;
       var drew = await waitForFrames(31);
@@ -1231,9 +1148,8 @@
       }
       var toLobby = function() { if (lobbyUrl()) window.location.assign(lobbyUrl()); };
       if (params.get('mode') === 'zm') {
-        var modulesPromise = zmModulesPromise || Promise.all([import('./zombies.mjs'), import('/arcade/cozy-match.mjs'), import('/arcade/cozy-after-match.mjs')]);
-        var score = openDeferredZombiesScore(modulesPromise, Module, match, toLobby);
-        modulesPromise.then(function(modules) { startMenu(modules[0], Boolean(match.solo), toLobby); }).catch(function() {});
+        var score = openDeferredZombiesScore(zmModulesPromise, Module, match, toLobby);
+        zmModulesPromise.then(function(modules) { startMenu(modules[0], Boolean(match.solo), toLobby); }).catch(function() {});
         var played = await matches.runMatch(Module, match, {
           score: score,
           say: say,
