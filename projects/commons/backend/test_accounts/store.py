@@ -467,15 +467,15 @@ class TestAccountStore:
         if rows and not rows[0]['answered_at']:
             return {**rows[0], 'allowed': None}
         if rows and rows[0]['allowed_ids']:
-            mine = {row['id']: row['label'] for row in self._labels(owner_user_id)}
+            mine = {row['id']: row['label'] for row in self._held(owner_user_id)}
             if all(account_id in mine for account_id in rows[0]['allowed_ids']):
                 return {**rows[0], 'allowed': [mine[account_id] for account_id in rows[0]['allowed_ids']]}
         raise TestAccountError(404, 'This request has expired or was already answered. Ask your agent for a new link.')
 
-    def _labels(self, owner_user_id: str) -> list[dict[str, str]]:
+    def _held(self, owner_user_id: str) -> list[dict[str, Any]]:
         return (
             self.client.table('commons_test_accounts')
-            .select('id,label')
+            .select('id,label,opens_everything')
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -483,6 +483,11 @@ class TestAccountStore:
             .data
             or []
         )
+
+    def named_accounts(self, owner_user_id: str, names: list[str]) -> list[dict[str, Any] | None]:
+        """This owner's account for each name, the newest if two share it, or None where Allow makes a new one."""
+        by_name = {row['label'].casefold(): row for row in reversed(self._held(owner_user_id))}
+        return [by_name.get(name.casefold()) for name in names]
 
     def answer_connect(self, owner_user_id: str, raw_code: str, allow: bool, account_id: str | None) -> list[str]:
         ask = self.find_connect(owner_user_id, raw_code)
@@ -497,16 +502,14 @@ class TestAccountStore:
                 raise TestAccountError(404, 'Test account not found.')
             accounts = [account]
         elif allow:
-            held = self._labels(owner_user_id)
-            by_name = {row['label'].casefold(): row for row in reversed(held)}
             wanted = ask['accounts'] or [DEFAULT_LABEL]
-            over = len(held) + sum(name.casefold() not in by_name for name in wanted) - MAX_TEST_ACCOUNTS_PER_OWNER
+            found = self.named_accounts(owner_user_id, wanted)
+            over = len(self.list_active_brief(owner_user_id)) + found.count(None) - MAX_TEST_ACCOUNTS_PER_OWNER
             if over > 0:
                 raise TestAccountError(409, (
                     f'You can have {MAX_TEST_ACCOUNTS_PER_OWNER} test accounts. '
                     f'Delete {over} in Test accounts, then open this link again.'))
-            for name in wanted:
-                account = by_name.get(name.casefold())
+            for name, account in zip(wanted, found):
                 if not account:
                     account = self.create_account(owner_user_id, name)
                     made.append(account)
@@ -521,10 +524,21 @@ class TestAccountStore:
             .data
         )
         if not answered:
-            for account in made:
-                self.delete_account(owner_user_id, account['id'])
-            raise TestAccountError(409, 'This request was already answered. Ask your agent for a new link.')
+            return self._lost_answer(owner_user_id, raw_code, ask['id'], made)
         return [account['label'] for account in accounts]
+
+    def _lost_answer(self, owner_user_id: str, raw_code: str, ask_id: str, made: list[dict[str, Any]]) -> list[str]:
+        """Another press answered first. It may have picked up accounts this one made, so only the rest go away."""
+        rows = self.client.table('commons_test_connects').select('allowed_ids').eq('id', ask_id).execute().data
+        kept = (rows[0]['allowed_ids'] or []) if rows else []
+        for account in made:
+            if account['id'] in kept:
+                continue
+            try:
+                self.delete_account(owner_user_id, account['id'])
+            except TestAccountError:
+                logger.warning('Could not remove spare test account %s', account['id'])
+        return self.find_connect(owner_user_id, raw_code)['allowed']
 
     def issue_signin_code(
         self,

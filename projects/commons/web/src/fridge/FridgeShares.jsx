@@ -14,7 +14,7 @@ import { displayTitle, problem } from './fridgeContent.js';
 
 export default function FridgeShares({ item, title, open, onOpenChange }) {
   const [grants, setGrants] = useState(null);
-  const [readers, setReaders] = useState([]);
+  const [readers, setReaders] = useState(null);
   const [grantee, setGrantee] = useState('');
   const [days, setDays] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,10 +40,11 @@ export default function FridgeShares({ item, title, open, onOpenChange }) {
     setNotice('');
     setError('');
     load();
+    setReaders(null);
     let gone = false;
     commonsRequest('/account/test-accounts/summary').then((answer) => {
       if (!gone) setReaders((answer?.test_accounts || []).filter((entry) => entry.opens_everything).map((entry) => entry.label));
-    }, () => { if (!gone) setReaders([]); });
+    }, () => {});
     return () => { gone = true; };
   }, [open, item, load]);
 
@@ -136,13 +137,13 @@ export default function FridgeShares({ item, title, open, onOpenChange }) {
           </form>
           {notice && <p role="status" className="cc-notice">{notice}</p>}
           {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
-          {readers.length > 0 && (
+          {readers?.length > 0 && (
             <p className="cc-account-muted">
               Your test accounts can open this too, because they open everything in your Fridge: {readers.join(', ')}. Change that in <Link to="/admin?section=testers">Test accounts</Link>.
             </p>
           )}
           {grants === null ? !error && <p role="status" className="cc-account-muted">Loading grants…</p>
-            : grants.length === 0 ? <p className="cc-account-muted">{readers.length > 0 ? 'Not shared with any other members.' : 'Private to you — no other members have access.'}</p>
+            : grants.length === 0 ? <p className="cc-account-muted">{readers?.length === 0 ? 'Private to you — no other members have access.' : 'Not shared with any other members.'}</p>
               : <ul className="cc-account-connections">
                 {grants.map((grant) => <li key={grant.grant_id} className="cc-account-connection">
                   <div>

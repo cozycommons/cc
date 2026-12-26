@@ -145,7 +145,7 @@ export default function TestAccounts({ onAccessLost }) {
   const [refresh, setRefresh] = useState(0);
   const [fridgeTry, setFridgeTry] = useState(0);
   const sending = useRef(Promise.resolve());
-  const lastTap = useRef(0);
+  const lastTap = useRef(new Map());
   const [shared, setShared] = useState([]);
 
   const failed = useCallback((err) => {
@@ -192,13 +192,14 @@ export default function TestAccounts({ onAccessLost }) {
     const show = (value) => setAccounts((list) => list.map((entry) => (
       entry.id === account.id ? { ...entry, opens_everything: value } : entry)));
     show(on);
-    lastTap.current += 1;
-    const tap = lastTap.current;
-    const kept = sending.current.then(() => run(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
+    setError('');
+    const tap = {};
+    lastTap.current.set(account.id, tap);
+    const kept = sending.current.then(() => adminRequest(`/test-accounts/${encodeURIComponent(account.id)}`, {
       method: 'PATCH', body: { opens_everything: on },
-    })));
+    })).then(() => true, (err) => { failed(err); return false; });
     sending.current = kept;
-    if (await kept || tap !== lastTap.current) return;
+    if (await kept || tap !== lastTap.current.get(account.id)) return;
     show(!on);
     setRefresh((n) => n + 1);
   };

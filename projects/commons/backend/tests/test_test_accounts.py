@@ -427,7 +427,8 @@ def test_one_allow_connects_several_people_and_never_makes_a_second_set(monkeypa
     players = ['Battlefront 1', 'Battlefront 2']
     ask = _ask(client, accounts=players)
     path = f"/admin/test-connects/{ask['code']}"
-    assert client.get(path, headers=admin).json()['accounts'] == players
+    assert client.get(path, headers=admin).json()['accounts'] == [
+        {'label': name, 'is_new': True, 'opens_everything': True} for name in players]
 
     made = TestAccountStore.create_account
 
@@ -465,6 +466,39 @@ def test_one_allow_connects_several_people_and_never_makes_a_second_set(monkeypa
         assert client.post('/account/test-accounts/connect', json={'name': 'Mac', 'accounts': names}).status_code == 422
 
 
+def test_two_presses_at_once_keep_the_accounts_that_were_allowed(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    ask = _ask(client, accounts=['P1', 'P2'])
+    path = f"/admin/test-connects/{ask['code']}"
+    made, inner = TestAccountStore.create_account, []
+
+    def second_press_lands_midway(self, owner, label, *args):
+        if label == 'P2' and not inner:
+            inner.append(None)
+            inner.append(client.post(path, headers=admin, json={'allow': True}))
+        return made(self, owner, label, *args)
+
+    monkeypatch.setattr(TestAccountStore, 'create_account', second_press_lands_midway)
+    first = client.post(path, headers=admin, json={'allow': True})
+    assert first.status_code == inner[1].status_code == 200
+    assert first.json() == inner[1].json() == {'labels': ['P1', 'P2']}
+    connected = _poll(client, ask)
+    assert {_exchange(client, entry['agent_key']).status_code for entry in connected['accounts']} == {200}
+    assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == 2
+
+
+def test_the_question_shows_the_account_that_a_lookalike_name_would_get(monkeypatch):
+    client, _, auth_for = _make_app(monkeypatch)
+    admin = auth_for(ADMIN_A)
+    client.post('/admin/test-accounts', headers=admin, json={'label': 'Kids tester', 'opens_everything': False})
+    ask = _ask(client, accounts=['Kid\u017f tester'])
+    path = f"/admin/test-connects/{ask['code']}"
+    assert client.get(path, headers=admin).json()['accounts'] == [
+        {'label': 'Kids tester', 'is_new': False, 'opens_everything': False}]
+    assert client.post(path, headers=admin, json={'allow': True}).json() == {'labels': ['Kids tester']}
+
+
 def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
     ask = _ask(client)
@@ -477,7 +511,7 @@ def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
 
     monkeypatch.setattr(TestAccountStore, 'create_account', slow)
     admin = auth_for(ADMIN_A)
-    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 409
+    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 404
     assert client.get('/admin/test-accounts', headers=admin).json() == {'test_accounts': []}
 
 

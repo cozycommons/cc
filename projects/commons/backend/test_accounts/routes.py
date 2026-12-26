@@ -221,9 +221,14 @@ def disconnect_computer(account_id: UUID, computer_id: UUID, request: Request, u
 def show_connect(code: str, request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
-    ask = _handle(lambda: _store(request).find_connect(str(user.id), code))
+    store = _store(request)
+    ask = _handle(lambda: store.find_connect(str(user.id), code))
+    held = store.named_accounts(str(user.id), ask['accounts']) if ask['accounts'] else []
     return {'code': f"{ask['code'][:4]}-{ask['code'][4:]}", 'name': ask['name'],
-            'accounts': ask['accounts'], 'allowed': bool(ask['allowed']), 'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
+            'accounts': [{'label': account['label'] if account else name, 'is_new': account is None,
+                          'opens_everything': account['opens_everything'] if account else True}
+                         for name, account in zip(ask['accounts'], held)],
+            'allowed': bool(ask['allowed']), 'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
 
 
 @admin_router.post('/test-connects/{code}')

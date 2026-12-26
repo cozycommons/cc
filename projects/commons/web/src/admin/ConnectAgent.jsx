@@ -70,10 +70,8 @@ export default function ConnectAgent({ code, onAccessLost }) {
     {error ? <><p role="alert">{error}</p>{manage}</> : <Loading label="Finding the request" />}
   </section>;
 
-  const named = ask.accounts.map((label) => ({
-    label, held: accounts.find((entry) => entry.label.toLowerCase() === label.toLowerCase()),
-  }));
-  const chosen = named.length > 0 ? named.map(({ held }) => held) : [accounts.find(({ id }) => id === accountId)];
+  const named = ask.accounts;
+  const chosen = named.length > 0 ? named : [accounts.find(({ id }) => id === accountId)];
   const limited = chosen.filter((account) => account && !account.opens_everything);
   return <section className="admin-connect" aria-busy={Boolean(sending)}>
     <h1>Let “{ask.name}” in?</h1>
@@ -87,7 +85,7 @@ export default function ConnectAgent({ code, onAccessLost }) {
     </ul>
     {named.length > 0 && <div className="admin-connect-account">
       Signs in as
-      <ul>{named.map(({ label, held }) => <li key={label}><strong>{label}</strong> <span className="admin-muted">{held ? 'Already yours' : 'New test account'}</span></li>)}</ul>
+      <ul>{named.map(({ label, is_new: isNew }) => <li key={label}><strong>{label}</strong> <span className="admin-muted">{isNew ? 'New test account' : 'Already yours'}</span></li>)}</ul>
     </div>}
     {named.length === 0 && accounts.length > 1 && <label className="admin-connect-account">
       Signs in as

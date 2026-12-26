@@ -25,7 +25,7 @@ beforeEach(() => {
   adminRequest.mockImplementation(async (path, options) => {
     if (path === '/test-accounts' && !options?.method) return { test_accounts: structuredClone(accounts) };
     sent.push([options.method, path, options.body]);
-    if (options.method === 'PATCH') accounts[0].opens_everything = options.body.opens_everything;
+    if (options.method === 'PATCH') accounts.find(({ id }) => path.endsWith(id)).opens_everything = options.body.opens_everything;
     if (path === '/test-accounts/acc-1/keys/pc-1') accounts[0].computers = [];
     if (path === '/test-accounts/acc-1/keys') return { agent_key: 'cct_made-by-hand', name: options.body.name };
     if (path.endsWith('/sign-in-link')) return { sign_in_url: 'https://sprout.example/#code=once', expires_in_seconds: 300 };
@@ -107,4 +107,18 @@ it('saves quick taps in order so the last one wins', async () => {
     waiting[index].resolve(null);
   }
   expect(everything).not.toBeChecked();
+});
+
+it('keeps one account’s failure visible when another is changed right after', async () => {
+  accounts.push({ ...accounts[0], id: 'acc-2', test_user_id: 'u-2', label: 'Player', computers: [] });
+  open();
+  const [first, second] = await screen.findAllByRole('switch', { name: 'Everything in my Fridge' });
+  const answer = adminRequest.getMockImplementation();
+  adminRequest.mockImplementation((path, options) => (path === '/test-accounts/acc-1' ? Promise.reject(new Error('Offline')) : answer(path, options)));
+  fireEvent.click(first);
+  fireEvent.click(second);
+  expect(await screen.findByText('Offline')).toBeInTheDocument();
+  await waitFor(() => expect(sent.at(-1)[1]).toBe('/test-accounts/acc-2'));
+  expect(first).toBeChecked();
+  expect(screen.getByText('Offline')).toBeInTheDocument();
 });

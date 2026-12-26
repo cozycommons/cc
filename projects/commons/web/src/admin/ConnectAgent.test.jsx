@@ -68,17 +68,16 @@ it('stays put when the phone switches to the agent and back', async () => {
   fireEvent.change(await screen.findByLabelText('Signs in as'), { target: { value: 'b' } });
   act(() => auth.changed('SIGNED_IN', { user: { id: 'me' } }));
   expect(screen.getByLabelText('Signs in as')).toHaveValue('b');
-  act(() => auth.changed('SIGNED_IN', { user: { id: 'someone-else' } }));
+  act(() => auth.changed('TOKEN_REFRESHED', { user: { id: 'someone-else' } }));
   expect(screen.queryByLabelText('Signs in as')).not.toBeInTheDocument();
   await screen.findByLabelText('Signs in as');
 });
 
 it('connects several people at once, by name', async () => {
-  accounts = [{ id: 'b', label: 'player 1', opens_everything: false }];
-  named = ['Player 1', 'Player 2'];
+  named = [{ label: 'Player 1', is_new: false, opens_everything: false }, { label: 'Player 2', is_new: true, opens_everything: true }];
   visit('ABCD-2345');
   expect((await screen.findAllByRole('listitem')).map((item) => item.textContent)).toEqual(expect.arrayContaining(['Player 1 Already yours', 'Player 2 New test account']));
-  expect(screen.getByText('Open only the Fridge files you chose for player 1')).toBeInTheDocument();
+  expect(screen.getByText('Open only the Fridge files you chose for Player 1')).toBeInTheDocument();
   expect(screen.getByText('Open everything in your Fridge, including things you add later')).toBeInTheDocument();
   expect(screen.getByText('Use your apps as 2 separate people')).toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();

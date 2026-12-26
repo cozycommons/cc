@@ -62,7 +62,7 @@ export default function Admin() {
         person = session?.user?.id;
         if (event === 'INITIAL_SESSION') return;
         // Supabase repeats SIGNED_IN whenever this tab comes back into view.
-        if (event !== 'TOKEN_REFRESHED' && !samePerson) setAccess('loading');
+        if (!samePerson) setAccess('loading');
         clearTimeout(timer);
         timer = setTimeout(recheck, 0);
       }).data.subscription;
