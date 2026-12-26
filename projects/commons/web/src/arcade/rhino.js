@@ -1,3 +1,5 @@
+import { zooCourse, habitats } from './rhinoZoo';
+import { destination } from './rhinoExit';
 import { captureScene } from './rhinoCinema';
 import { giraffe, zooMaze } from './rhinoMaze';
 import { conversation, quests, village, resumeStage } from './rhinoStory';
@@ -61,7 +63,7 @@ export function startRhino(canvas, report, saved) {
   const landscape = nature(scene, hero, sun, renderer);
   let level = resumeStage(saved);
   if (saved && saved.level !== level) saved = null;
-  let pads, walls, gate, checkpoint, jump, boost, fuel, grace, yaw, pitch;
+  let zoo, pads, walls, gate, checkpoint, jump, boost, fuel, grace, yaw, pitch;
   let intro,
     speedY,
     time = 0,
@@ -111,7 +113,7 @@ export function startRhino(canvas, report, saved) {
   friend.visible = false;
   let finale = null,
     maze,
-    unlocked = saved?.unlocked ?? level >= 7;
+    unlocked = saved?.unlocked ?? level >= 9;
   function selectAnimal(asMagic, asGiraffe = false) {
     magic = asMagic;
     landscape.select(asMagic);
@@ -120,7 +122,7 @@ export function startRhino(canvas, report, saved) {
   }
   function startMaze() {
     blur();
-    level = 6;
+    level = 8;
     bonus = false;
     hero.rotation.set(0, 0, 0);
     selectAnimal(false);
@@ -135,7 +137,7 @@ export function startRhino(canvas, report, saved) {
     if (finale.step(dt)) {
       finale.dispose();
       finale = null;
-      startMaze();
+      continueRun(0, true);
     } else renderer.render(scene, camera);
   }
   function continueRun(points, finished = false) {
@@ -162,9 +164,9 @@ export function startRhino(canvas, report, saved) {
     selectAnimal(false);
     victory = 1.45;
     previous = '';
-    gate.geometry.dispose();
-    gate.material.dispose();
+    gate.dispose();
     build();
+    if (level === 8) startMaze();
     renderer.setAnimationLoop(render);
   }
   const drift = new T.Vector2();
@@ -197,6 +199,7 @@ export function startRhino(canvas, report, saved) {
   let heading = 0,
     respawn = 0;
   function reset() {
+    zoo?.reset();
     disaster.reset();
     const p = pads[checkpoint];
     pos.set(p.x, p.y, p.z + 1);
@@ -210,6 +213,8 @@ export function startRhino(canvas, report, saved) {
     hero.rotation.x = 0;
   }
   function build() {
+    zoo?.dispose();
+    zoo = null;
     landscape.overhead(false);
     world.clear();
     pools.length = 0;
@@ -373,9 +378,8 @@ export function startRhino(canvas, report, saved) {
       arm = villager.children.at(-4);
     }
     const end = pads.at(-1);
-    gate = new T.Mesh(new T.TorusGeometry(1.95, 0.23, 8, 32), new T.MeshBasicMaterial({ color: 0xffdb45 }));
-    gate.position.set(end.x, end.y + 2, end.z - 2.65);
-    world.add(gate);
+    gate = destination(world, shape, end, level === 5);
+    if (habitats[level]) zoo = zooCourse(world, shape, pads, level, sound);
     reset();
   }
   build();
@@ -395,7 +399,7 @@ export function startRhino(canvas, report, saved) {
     }
   }
   if (level === 3 && saved?.hunt) startHunt();
-  if (level === 6) startMaze();
+  if (level === 8) startMaze();
   function burst(block, frozen) {
     const mesh = shape(
       world,
@@ -607,7 +611,9 @@ export function startRhino(canvas, report, saved) {
     const slick =
       level % 3 === 0 && grace > 0 && pads.some((p, i) => i % 2 === 1 && Math.abs(p.z - pos.z) < p.d / 2);
     const speed =
-      (sand ? 0.34 : 1) * (boost > 0 ? 16 : walking ? 8 * min(1, mag) : 0) * (chase.slowed ? 0.57 : 1);
+      (sand ? 0.34 : 1) *
+      (boost > 0 ? 16 : walking ? 8 * min(1, mag) : 0) *
+      (chase.slowed || (zoo?.slowed && grace > 0 && boost <= 0) ? 0.57 : 1);
     if (jump > 0 && grace > 0) {
       sound.play('jump');
       speedY = launchPad && boost > 0 ? 12.8 : 11;
@@ -675,6 +681,7 @@ export function startRhino(canvas, report, saved) {
         }
       }
     }
+    const zooHint = zoo?.step(dt, pos);
     const previousHp = chase.hp;
     const weather = disaster.step(dt, pos, level, walking || boost > 0, sound);
     if (!disaster.active) chase.step(dt, pos, pads, level, walking || boost > 0);
@@ -717,12 +724,8 @@ export function startRhino(canvas, report, saved) {
         particles.splice(i, 1);
       }
     }
-    if (
-      pos.z <= gate.position.z + 0.45 &&
-      Math.abs(pos.x - gate.position.x) < 2.1 &&
-      pos.y >= pads.at(-1).y - 0.01 &&
-      walls.every((w) => !w.blocks.length)
-    ) {
+    gate.animate(time);
+    if (walls.every((w) => !w.blocks.length) && gate.cross(pos, before, gate.frame.position)) {
       if (level === 5) {
         blur();
         hero.rotation.set(0, 0, 0);
@@ -731,7 +734,7 @@ export function startRhino(canvas, report, saved) {
         chase.reset(pos);
         effects.animate(1, time, false, canvas.height, 0, false);
         landscape.together();
-        finale = captureScene({ world, shape, landscape, sound, report, hero, camera });
+        finale = captureScene({ exit: gate, world, shape, landscape, sound, report, hero, camera });
         return;
       }
       if (level === 3) {
@@ -759,11 +762,13 @@ export function startRhino(canvas, report, saved) {
       victory > 0
         ? checkpoint
           ? 'Checkpoint reached!'
-          : level === 7
-            ? 'Free of the zoo!'
+          : habitats[level]
+            ? habitats[level]
             : ['Meadow logs', 'Desert quicksand', 'Alpine ice'][(level - 1) % 3]
         : !next
-          ? 'Reach the gold ring'
+          ? level === 5
+            ? 'Walk inside to the last lantern'
+            : 'Walk through the glowing doorway'
           : pos.z - next.z > 12
             ? 'Jump across the islands'
             : next.arcane
@@ -781,6 +786,7 @@ export function startRhino(canvas, report, saved) {
       respawn > 0
         ? 'Back in action!'
         : weather ||
+          zooHint ||
           chase.message ||
           (launchPad && !walls.some((w) => w.blocks.length)
             ? 'Dash + jump at the gold stripes'
@@ -926,8 +932,8 @@ export function startRhino(canvas, report, saved) {
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
       renderer.setAnimationLoop(null);
-      gate.geometry.dispose();
-      gate.material.dispose();
+      zoo?.dispose();
+      gate.dispose();
       for (const resource of [...shapes.values(), ...paints.values()]) resource.dispose();
       disaster.dispose();
       air.dispose();

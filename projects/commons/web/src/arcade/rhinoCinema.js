@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { finalLantern, village } from './rhinoStory';
+import { village } from './rhinoStory';
 
 export function sign(parent, text, x, y, z, width, height) {
   const sheet = document.createElement('canvas');
@@ -24,13 +24,12 @@ export function sign(parent, text, x, y, z, width, height) {
   };
 }
 
-export function captureScene({ world, shape, landscape, sound, report, hero, camera }) {
-  const cage = new T.Group();
-  const bars = finalLantern(cage, shape);
+export function captureScene({ exit, world, shape, landscape, sound, report, hero, camera }) {
+  const { frame: cage, bars } = exit;
   world.clear();
+  cage.position.set(0, 0, 0);
   world.add(cage);
-  const floor = cage.children[0];
-  world.attach(floor);
+  shape(world, 'round', 0x6e8341, 0, -0.3, 0, 28, 0.6, 28);
   const terrain = shape(world, 'round', 0x586b40, 0, -0.71, -28, 62, 1, 119);
   const sunset = new T.PointLight(0xffb13b, 23, 8);
   sunset.position.set(0, 2.62, -3);
@@ -93,8 +92,8 @@ export function captureScene({ world, shape, landscape, sound, report, hero, cam
     gate.push({ wing, side });
   }
   const captions = [
-    [0, 'Neri', 'Bram! Lyra! Follow the lantern inside. Your families are waiting.', 'step'],
-    [3.15, 'Lyra', 'The gate! Neri, let us out!', 'lock'],
+    [0, 'Neri', 'Bram, Lyra… stay right there.', 'step'],
+    [0.94, 'Lyra', 'The gate! Neri, let us out!', 'lock'],
     [5.4, 'Lark', 'We work for the zoo. Those lanterns were bait.', 'catch'],
     [8.55, 'Neri', 'Both animals secured. Take them to the zoo.', 'engine'],
     [12.55, 'Bram', 'Lyra, stay close. We’re getting out together.', 'gate'],
@@ -113,14 +112,14 @@ export function captureScene({ world, shape, landscape, sound, report, hero, cam
         sound.play(cue);
         last = index;
       }
-      const walk = smooth(t / 2.87),
-        drop = smooth((t - 2.79) / 0.44);
+      const walk = smooth(t / 0.72),
+        drop = smooth((t - 0.21) / 0.75);
       const driving = t >= 8.55;
       const distance = driving ? 64 * smooth((t - 8.55) / 9.7) : 0;
       truck.visible = driving;
       truck.position.z = cage.position.z = -distance;
       cage.position.y = driving ? 1.29 + 0.034 * Math.sin(t * 21) : 0;
-      hero.position.set(-1.175, cage.position.y, 6.1 - 6 * walk - distance);
+      hero.position.set(-1.175, cage.position.y, 0.18 - 0.08 * walk - distance);
       for (const { mesh, y } of bars) mesh.position.y = y + 4 * (1 - drop);
       for (const mesh of rear) mesh.position.y = 2 + 4 * (1 - drop);
       latch.visible = drop === 1;
@@ -134,8 +133,8 @@ export function captureScene({ world, shape, landscape, sound, report, hero, cam
       landscape.animate(t, walk < 1, false, false, false, dt, 0, 0, false);
       const narrow = camera.aspect < 0.86;
       if (t < 5.4) {
-        camera.position.set(2.5 * (1 - walk), 2.35, -(narrow ? 13 : 9.8) + 1.25 * walk);
-        camera.lookAt(0, 1.65, 0.8);
+        camera.position.set(2.5 * (1 - walk), 2.35, (narrow ? 13 : 9.8) - 1.25 * walk);
+        camera.lookAt(0, 1.65, 0);
       } else if (!driving) {
         camera.position.set(-3.76 + 0.21 * (t - 5.4), 1.66, -(narrow ? 7.8 : 6.3));
         camera.lookAt(-3.4, 1.37, -3.2);

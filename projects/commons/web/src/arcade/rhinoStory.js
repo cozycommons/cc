@@ -30,7 +30,7 @@ export const quests = [
   {
     name: 'Suri',
     task: 'Lyra, lift the violet spell on my compass.',
-    clue: 'Five lights! Follow the needle through the gold ring to your village.',
+    clue: 'Five lights! Follow the needle to the last lantern inside the shelter.',
     wall: 2,
     coat: 0x8544ad,
   },
@@ -67,7 +67,7 @@ export function village(world, shape, level, x, y, z) {
 
 export function finalLantern(world, shape) {
   world.clear();
-  shape(world, 'round', 0x6e8341, 0, -0.3, 0, 28, 0.6, 28);
+
   shape(world, 'round', 0x8c6940, 0, -0.12, 0, 6, 0.28, 8);
   const bars = [];
   for (let i = -5; i <= 5; i++) {
@@ -109,7 +109,7 @@ const exchanges = [
     'The river leads home! Does the ferry still run?',
     'Lyra',
     'I can light the beacon if you show me the seal.',
-    'Brake early on the ice. The violet seal is the third wall. Bring some apples for the ferryman beyond the ring.',
+    'Brake early on the ice. The violet seal is the third wall. Bring some apples for the ferryman beyond the portal.',
   ],
   [
     'Apples from the pass! My crew will love these. I’d give you a lift, but the landing is blocked.',
@@ -125,7 +125,7 @@ const exchanges = [
     'I can smell the apple blossoms! Is the bell just past those dunes?',
     'Bram',
     'One more lantern, Lyra. We’ll walk the last stretch together.',
-    'Jump out of the sand and head left to the third wall. Free my compass there, then follow the gold ring home.',
+    'Jump out of the sand and head left to the third wall. Free my compass there, then walk inside the shelter to the last lantern.',
   ],
 ];
 
@@ -140,7 +140,7 @@ export function conversation(level, complete) {
     : [
         [name, greeting],
         [first, reply],
-        [second, answer, directions],
+        [second, answer],
         [name, directions + ' ' + task],
       ];
 }
@@ -148,8 +148,9 @@ export function conversation(level, complete) {
 // Older previews had ten lantern levels or extra hunts after the maze and alpine trail.
 export function resumeStage(saved) {
   if (!saved) return 1;
+  if (saved.maze) return 8;
   if (!saved.chapterSize && saved.level > 5)
-    return saved.level <= 10 ? 5 : saved.level === 11 ? 6 : Math.min(10, saved.level - 5);
+    return saved.level <= 10 ? 5 : saved.level === 11 ? 8 : Math.min(10, saved.level - 5);
   if (saved.hunt && saved.level !== 3) return Math.min(10, saved.level + 1);
   return saved.level;
 }

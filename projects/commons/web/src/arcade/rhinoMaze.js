@@ -154,7 +154,7 @@ export function zooMaze(world, shape, landscape, hero, sound, alreadyFound) {
           message = 2.8;
           sound.play('magic');
         }
-        if (grid[z][x] === 'E') {
+        if (found && grid[z][x] === 'E') {
           phase = 'exit';
           sound.play('finish');
           return;

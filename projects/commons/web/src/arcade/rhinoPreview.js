@@ -24,7 +24,8 @@ export function watchPreview(game) {
     'rhinoStory.js',
     'rhinoMaze.js',
     'rhinoCinema.js',
-
+    'rhinoExit.js',
+    'rhinoZoo.js',
     'rhinoSound.js',
     'RidgeRhythm.jsx',
   ];

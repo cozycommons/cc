@@ -161,7 +161,7 @@ export default function CousinGame() {
           )}
           {hud.maze ? (
             <section className="hunt">
-              <b>Chapter Two　Escape the Zoo · Level 6/10</b>
+              <b>Chapter Two　Escape the Zoo · Level 8/10</b>
               <div>
                 {hud.maze === 'caught'
                   ? 'Caught by the keepers!'

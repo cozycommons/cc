@@ -20,8 +20,8 @@ it.each([
 ])('restores or retires the hunt at level %i', (level, next) => {
   expect(resumeStage({ chapterSize: 5, hunt: true, level })).toBe(next);
 });
-it('moves old maze saves to the opening of chapter two', () => {
-  expect(resumeStage({ level: 11, maze: true })).toBe(6);
+it('moves old maze saves to level eight', () => {
+  expect(resumeStage({ level: 11, maze: true })).toBe(8);
 });
 it('gives players 30 seconds to gather ten apples', () => {
   const required = 10,
@@ -33,4 +33,9 @@ it('gives players 30 seconds to gather ten apples', () => {
   hunt.begin();
   expect(advance(seconds - 1 / 60).phase).toBe('running');
   expect(advance(1 / 60)).toMatchObject({ seconds: 0, phase: 'lost' });
+});
+
+it('moves the earlier five-stage preview maze from six to eight', () => {
+  expect(resumeStage({ chapterSize: 5, level: 6, maze: true })).toBe(8);
+  expect(resumeStage({ chapterSize: 5, level: 6 })).toBe(6);
 });
