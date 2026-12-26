@@ -4106,6 +4106,12 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
   margin-top: 12px;
 }
 
+.fridge-share-person__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .fridge-share-person h4 {
   margin: 0;
   font-size: 20px;

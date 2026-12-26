@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Check, Plus } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Switch } from '@/components/ui/switch';
 import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes, problem } from './fridgeContent.js';
@@ -131,18 +132,21 @@ export default function FridgeSharing({ items }) {
   }, [attempt, loadGrants]);
 
   const rows = useMemo(() => shareRows(items), [items]);
-  const testIds = useMemo(() => new Set(testAccounts.map((entry) => entry.user_id)), [testAccounts]);
+  const testers = useMemo(() => new Map(testAccounts.map((entry) => [entry.user_id, entry])), [testAccounts]);
   const people = useMemo(() => {
-    const listed = peopleOf(grants || []).map((entry) => ({ ...entry, isTestAccount: testIds.has(entry.id) }));
+    const listed = peopleOf(grants || []).map((entry) => ({ ...entry, isTestAccount: testers.has(entry.id) }));
     const known = new Set(listed.map(({ id }) => id));
-    const testers = testAccounts
+    const unlisted = testAccounts
       .filter((entry) => !known.has(entry.user_id))
       .map((entry) => ({ id: entry.user_id, name: entry.label, grants: new Map(), isTestAccount: true }));
-    for (const entry of testers) known.add(entry.id);
-    return [...listed, ...testers, ...added.filter(({ id }) => !known.has(id))]
+    for (const entry of unlisted) known.add(entry.id);
+    return [...listed, ...unlisted, ...added.filter(({ id }) => !known.has(id))]
       .sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  }, [grants, testAccounts, testIds, added]);
+  }, [grants, testAccounts, testers, added]);
   const person = people.find(({ id }) => id === picked) || people[0] || null;
+  const opensEverything = Boolean(person && testers.get(person.id)?.opens_everything);
+  const offered = rows.filter((row) => !row.ownCopy && (person?.isTestAccount || !row.note));
+  const missing = person ? offered.filter((row) => rowState(row, person.grants).state !== 'on') : [];
 
   const run = async (work, explain = problem) => {
     setBusy(true);
@@ -265,7 +269,7 @@ export default function FridgeSharing({ items }) {
       )}
 
       {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
-      <p role="status" className="fridge-share-notice">{notice}</p>
+      <p role="status" className="fridge-share-notice">{saving ? 'Saving…' : notice}</p>
 
       {person && (
         <section aria-label={`What ${nameOf(person)} can open`}>
@@ -274,18 +278,36 @@ export default function FridgeSharing({ items }) {
               <h4>{nameOf(person)}</h4>
               {person.name && usernames.get(person.id) && <span className="cc-account-muted">@{usernames.get(person.id)}</span>}
             </div>
-            {person.grants.size > 0 && (
-              <button
-                type="button"
-                className="cc-button cc-button--ghost"
-                disabled={busy}
-                onClick={() => change(false, null, `${nameOf(person)} can no longer open any of your files.`)}
-              >
-                Remove all
-              </button>
-            )}
+            <div className="fridge-share-person__actions">
+              {!opensEverything && missing.length > 1 && (
+                <button
+                  type="button"
+                  className="cc-button"
+                  disabled={busy}
+                  onClick={() => change(true, missing.flatMap((row) => row.newest), `${nameOf(person)} can open everything you can share today.`)}
+                >
+                  Turn on all
+                </button>
+              )}
+              {!opensEverything && person.grants.size > 0 && (
+                <button
+                  type="button"
+                  className="cc-button cc-button--ghost"
+                  disabled={busy}
+                  onClick={() => change(false, null, `${nameOf(person)} can no longer open any of your files.`)}
+                >
+                  Remove all
+                </button>
+              )}
+            </div>
           </div>
-          {SECTIONS.map(([key, title]) => {
+          {opensEverything && (
+            <p className="fridge-share-kids" data-full>
+              <Check size={16} aria-hidden="true" />
+              <span>Can open everything in your Fridge, including files you add later. <Link to="/admin?section=testers">Change this in Test accounts</Link></span>
+            </p>
+          )}
+          {!opensEverything && SECTIONS.map(([key, title]) => {
             const inSection = rows.filter((row) => row.section === key);
             if (inSection.length === 0 && key !== 'kids') return null;
             return (

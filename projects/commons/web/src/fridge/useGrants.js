@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { commonsRequest } from '../components/commonsIdentity.js';
 
+const MOST_AT_ONCE = 100;
+
 function changed(grants, person, shared, libraryIds) {
   const ids = libraryIds && new Set(libraryIds);
   const kept = grants.filter((grant) => grant.grantee_user_id !== person.id || (ids && !ids.has(grant.library_id)));
@@ -26,11 +28,18 @@ export function useGrants() {
     setSaving(true);
     setGrants((list) => changed(list, person, shared, libraryIds));
     const sent = queue.current.then(async () => {
-      const answer = await commonsRequest('/fridge/grants', {
-        method: 'PUT',
-        body: { grantee_user_id: person.id, shared, ...(libraryIds ? { library_ids: libraryIds } : {}) },
-      });
-      saved.current = answer.grants || [];
+      let start = 0;
+      do {
+        const answer = await commonsRequest('/fridge/grants', {
+          method: 'PUT',
+          body: {
+            grantee_user_id: person.id, shared,
+            ...(libraryIds ? { library_ids: libraryIds.slice(start, start + MOST_AT_ONCE) } : {}),
+          },
+        });
+        saved.current = answer.grants || [];
+        start += MOST_AT_ONCE;
+      } while (libraryIds && start < libraryIds.length);
     });
     queue.current = sent.catch(() => {}).then(() => {
       waiting.current -= 1;

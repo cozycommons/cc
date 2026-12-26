@@ -99,9 +99,11 @@ export default function Admin() {
     <main className="admin-main">
       {!connect && <header className="admin-intro">
         <h1>Admin</h1>
-        <p>Manage Cozy Chat invites, Cozy App roles, Commons users, and analytics.</p>
-        <a href="https://apps.cozycommons.dev">Open apps.cozycommons.dev ↗</a>
-        <p className="admin-muted">Use apps.cozycommons.dev for your personal app launcher and self-service app-owner controls.</p>
+        {section !== 'testers' && <>
+          <p>Manage Cozy Chat invites, Cozy App roles, Commons users, and analytics.</p>
+          <a href="https://apps.cozycommons.dev">Open apps.cozycommons.dev ↗</a>
+          <p className="admin-muted">Use apps.cozycommons.dev for your personal app launcher and self-service app-owner controls.</p>
+        </>}
       </header>}
       {access === 'allowed' && connect ? <ConnectAgent code={connect} onAccessLost={accessLost} /> : access === 'allowed' ? <>
         <nav className="admin-nav" aria-label="Admin sections">
