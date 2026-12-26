@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       frontend-tests: ${{ steps.select.outputs.frontend-tests }}
+      frontend-container: ${{ steps.select.outputs.frontend-container }}
       arcade-pages: ${{ steps.select.outputs.arcade-pages }}
       backend-tests: ${{ steps.select.outputs.backend-tests }}
       backend-container: ${{ steps.select.outputs.backend-container }}
@@ -38,6 +39,7 @@ jobs:
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
+      frontend_shards: ${{ steps.select.outputs.frontend_shards }}
       backend_files: ${{ steps.select.outputs.backend_files }}
       backend_shards: ${{ steps.select.outputs.backend_shards }}
     steps:
@@ -575,6 +577,36 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend-tests == 'true'
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.frontend_shards) }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projects/commons/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: projects/commons/web/package-lock.json
+      - run: npm ci
+      - name: Test affected frontend projects
+        working-directory: .
+        run: python3 scripts/ci-selection.py run frontend --shard "$CI_SHARD" --shards "$CI_SHARDS"
+        env:
+          CI_SHARD: ${{ matrix.shard }}
+          CI_SHARDS: ${{ strategy.job-total }}
+          CI_TEST_FILES: ${{ needs.changes.outputs.frontend_files }}
+
+  frontend-container:
+    needs: changes
+    if: needs.changes.outputs.frontend-container == 'true'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -590,11 +622,6 @@ jobs:
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - name: Test affected frontend projects
-        working-directory: .
-        run: python3 scripts/ci-selection.py run frontend
-        env:
-          CI_TEST_FILES: ${{ needs.changes.outputs.frontend_files }}
       - run: npm run build:check
         env:
           VITE_API_URL: http://127.0.0.1:8000
@@ -913,7 +940,7 @@ jobs:
           SHARD: ${{ matrix.shard || '' }}
 
   frontend:
-    needs: [changes, frontend-tests, arcade-pages]
+    needs: [changes, frontend-tests, frontend-container, arcade-pages]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -626,6 +626,7 @@ def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(mon
         monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321")
         monkeypatch.setenv("SUPABASE_SERVICE_KEY", "test-service-key")
         monkeypatch.setattr("supabase.create_client", lambda *_a, **_kw: MagicMock())
+        monkeypatch.setattr("supabase_http.create_resilient_supabase_client", lambda *_a, **_kw: MagicMock())
     try:
         commons_main = importlib.import_module("main")
 
