@@ -269,7 +269,15 @@ export function FridgeCourseStudio({
         setManualUndone(recordManualLessonChoice(userId, lessonId, nextCompleted));
       }
       if (onToggleLessonDone) {
-        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => undefined);
+        void Promise.resolve(onToggleLessonDone(lessonId, courseId, nextCompleted)).catch(() => {
+          writeStored(userId, "fridge-done", [...doneIds]);
+          setDoneIds((current) => {
+            const back = new Set(current);
+            if (nextCompleted) back.delete(lessonId);
+            else back.add(lessonId);
+            return back;
+          });
+        });
       }
     },
     [doneIds, userId, onToggleLessonDone],

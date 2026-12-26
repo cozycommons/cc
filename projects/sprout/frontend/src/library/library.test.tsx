@@ -700,8 +700,11 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
     });
     expect(video.currentTime).toBe(52);
 
-    const doneBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Mark done");
-    await act(async () => doneBtn?.click());
+    const labelled = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    onToggleDone.mockRejectedValueOnce(new Error("busy"));
+    await act(async () => labelled("Mark done")?.click());
+    expect(labelled("Completed")).toBeUndefined();
+    await act(async () => labelled("Mark done")?.click());
     expect(onToggleDone).toHaveBeenLastCalledWith("l-dirty", "c-1", true);
 
     const completedBtn = [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Completed");

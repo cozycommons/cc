@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api, fridgeApi } from "./api";
+import { api, fridgeApi, sproutApi } from "./api";
 import { reloadForNewVersion, SIGNED_OUT_EVENT, steadyFetch } from "./steady";
 
 beforeEach(() => {
@@ -52,6 +52,12 @@ test("writes are sent once", async () => {
 test("a busy server does not stop a Fridge library from opening", async () => {
   const fetch = answers(503, 200);
   await settle(fridgeApi.ticket("library"));
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("finishing a lesson survives a busy server", async () => {
+  const fetch = answers(503, 200);
+  await settle(sproutApi.setCourseProgress("lesson", "course", true));
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
