@@ -107,23 +107,49 @@ describe('KidsArcade', () => {
     expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
   });
 
-  it('sorts a long shelf into labelled tabs, keeps every game reachable and remembers the tab', async () => {
+  const withLongShelf = (count) => {
     const before = shared.bundle;
-    const ids = ['animal-band', 'dino-eggs', 'fire-truck', 'big-dig', 'pizza-oven', 'splash-pond', 'marble-run', 'brand-new-game'];
+    const ids = Array.from({length: count}, (_, i) => `game-${i}`);
     shared.bundle = {...before, games: ids.map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'}))};
+    return [ids, () => { shared.bundle = before; }];
+  };
+
+  it('keeps the train short and every game one page away', async () => {
+    const [ids, restore] = withLongShelf(20);
     try {
-      const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      await screen.findByRole('button', {name: 'Animals'});
-      const tabs = within(screen.getByRole('group', {name: 'Kinds of games'})).getAllByRole('button');
-      expect(tabs.map((tab) => tab.textContent)).toEqual(['Animals', 'Rides', 'Food', 'Splash', 'Toys']);
-      const found = tabs.flatMap((tab) => { fireEvent.click(tab); return shelf(); });
-      expect(found.sort()).toEqual(ids.map((id) => `Play ${id}`).sort());
-      expect(shelf()).toEqual(['Play marble-run', 'Play brand-new-game']);
-      view.unmount();
       render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      expect(await screen.findByRole('button', {name: 'Toys'})).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(await screen.findByRole('button', {name: 'All games'}));
+      expect(shelf().sort()).toEqual(ids.map((id) => `Play ${id}`).sort());
+      fireEvent.click(screen.getByRole('button', {name: 'Back to the meadow'}));
+      expect(within(screen.getByRole('list', {name: 'Game train'})).getAllByRole('button', {name: /^Play /})).toHaveLength(7);
     } finally {
-      shared.bundle = before;
+      restore();
+    }
+  });
+
+  it('comes back to every game after playing one from there, and counts the play', async () => {
+    const [, restore] = withLongShelf(20);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('button', {name: 'All games'}));
+      fireEvent.click(screen.getByRole('button', {name: 'Play game-12'}));
+      await screen.findByTitle('game-12 game');
+      fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+      expect(await screen.findByRole('list', {name: 'Every game'})).toBeInTheDocument();
+      expect(JSON.parse(localStorage.getItem('arcade.kids.train.v1')).plays).toEqual({'game-12': 1});
+    } finally {
+      restore();
+    }
+  });
+
+  it('shows a short shelf whole, with no extra page', async () => {
+    const [ids, restore] = withLongShelf(8);
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      await waitFor(() => expect(shelf()).toHaveLength(ids.length));
+      expect(screen.queryByRole('button', {name: 'All games'})).toBeNull();
+    } finally {
+      restore();
     }
   });
 
