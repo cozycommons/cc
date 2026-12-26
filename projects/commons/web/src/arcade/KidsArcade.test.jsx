@@ -281,16 +281,19 @@ describe('KidsArcade', () => {
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
   });
 
+  const cover = () => screen.queryByRole('progressbar', {name: 'Loading Bath Time'});
+
   it('covers a game until it opens, and offers another go when it does not', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
     const frame = await screen.findByTitle('Bath Time game');
     vi.useFakeTimers();
     try {
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      expect(cover()).toBeInTheDocument();
       fireEvent.load(frame);
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      expect(cover()).toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(8000); });
+      expect(cover()).toBeNull();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
       act(() => {
         window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-ready'}}));
@@ -357,11 +360,11 @@ describe('KidsArcade', () => {
     try {
       fireEvent.click(game);
       act(() => { vi.advanceTimersByTime(1300); });
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
-      act(() => { vi.advanceTimersByTime(7000); });
+      expect(cover()).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(9000); });
       expect(screen.getByText(/Still loading/)).toBeInTheDocument();
-      await act(async () => { await vi.advanceTimersByTimeAsync(23000); });
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(21000); });
+      expect(cover()).toBeNull();
       expect(screen.getByText('Bath Time is taking too long. Tap it to try again.')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -376,8 +379,7 @@ describe('KidsArcade', () => {
       await screen.findByTitle('Bath Time game');
       expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
       act(() => { vi.advanceTimersByTime(20500); });
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
-      expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+      expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

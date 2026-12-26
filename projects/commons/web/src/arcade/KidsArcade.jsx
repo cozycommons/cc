@@ -7,8 +7,9 @@ import {perArcadeAccount} from './perArcadeAccount.jsx';
 import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow, {glide} from './KidsMeadow.jsx';
+import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {GameArt, POKEMON} from './kidsArt.jsx';
-import {playerAssetUrl, webBundleHash} from './playerOrigin.js';
+import {webBundleHash} from './playerOrigin.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import './kids-arcade.css';
@@ -22,10 +23,7 @@ const DEFAULT_KIDS_SETTINGS = {
   preset: 'all',
 };
 const OPENING_MS = 550;
-const OPEN_LIMIT_MS = 20000;
-const READY_LIMIT_MS = 8000;
 const SLOW_MS = 1200;
-const SLOWER_MS = 7000;
 const SESSION_LIMIT_MS = 30000;
 
 export function isKidsGame(game) {
@@ -46,25 +44,6 @@ function isKidsFridgeLibrary(item) {
 
 function isPokemonLibrary({app, label} = {}) {
   return app === 'arcade' && (label === POKEMON || String(label).startsWith(`${POKEMON}-`));
-}
-
-function KidsLoading({game, children}) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setSlow(true), SLOWER_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <div className="kids-cover">
-      <div className="kids-cover-art"><GameArt id={game.id} thumb={playerAssetUrl(game.thumb_url)} /></div>
-      <div role="status">
-        <p>{`Opening ${game.title}…`}</p>
-        {slow && <p className="kids-cover-slow">Still loading. Slow internet can make this take a minute.</p>}
-      </div>
-      <div className="kids-cover-bar" aria-hidden="true"><i /></div>
-      {children}
-    </div>
-  );
 }
 
 function loadLocalPrefs() {
@@ -197,29 +176,6 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
   );
 }
 
-// Covers the stage until the game's page is there. A page that loads but never says it is ready may still be
-// playing, so that only offers a retry below it.
-function useStage(launch, frameRef, frameOrigin) {
-  const [stage, setStage] = useState('opening');
-  useLayoutEffect(() => {
-    setStage('opening');
-    if (!launch) return undefined;
-    const receive = (event) => {
-      if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      if (['cozy-game-ready', 'arcade-ready'].includes(event.data?.type)) setStage('ready');
-    };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [launch, frameRef, frameOrigin]);
-  useEffect(() => {
-    if (!launch || !['opening', 'loaded'].includes(stage)) return undefined;
-    const timer = setTimeout(() => setStage(stage === 'opening' ? 'stuck' : 'unsure'), stage === 'opening' ? OPEN_LIMIT_MS : READY_LIMIT_MS);
-    return () => clearTimeout(timer);
-  }, [launch, stage]);
-  const loaded = useCallback(() => setStage((now) => (now === 'ready' ? now : 'loaded')), []);
-  return [stage, loaded];
-}
-
 function KidsArcade({session}) {
   const {supabase} = useSupabase();
   const [bundle, setBundle] = useState(() => (session === null ? null : loadCachedBundle(session?.user?.id)));
@@ -307,7 +263,8 @@ function KidsArcade({session}) {
     };
   }, []);
 
-  const [stage, stageLoaded] = useStage(launch, frameRef, frameOrigin);
+  const [loading, stageLoaded] = useGameLoading(launch, frameRef, frameOrigin);
+  const {stage} = loading;
   const [slowId, setSlowId] = useState(null);
   useEffect(() => {
     if (!openingId) return undefined;
@@ -524,9 +481,7 @@ function KidsArcade({session}) {
   }
 
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
-  const retry = launch && (
-    <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={() => { exitGame(); void playGame(launch.source); }}>Try again</button>
-  );
+  const again = () => { exitGame(); void playGame(launch.source); };
 
   return (
     <div className="kids-shell">
@@ -542,12 +497,15 @@ function KidsArcade({session}) {
             onLoad={() => { stageLoaded(); sendMute(); }}
             allow="autoplay; fullscreen; gamepad"
           />
-          {(stage === 'opening' || stage === 'stuck') && (
-            <KidsLoading game={launch.source}>
-              {stage === 'stuck' && retry}
-            </KidsLoading>
+          {!['ready', 'unsure'].includes(stage) && (
+            <GameLoading game={launch.source} loading={loading} art={<GameArt id={launch.source.id} />} onRetry={again} />
           )}
-          {stage === 'unsure' && <div className="kids-retry" role="status"><span>Can’t see the game?</span>{retry}</div>}
+          {stage === 'unsure' && (
+            <div className="kids-retry" role="status">
+              <span>Can’t see the game?</span>
+              <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={again}>Try again</button>
+            </div>
+          )}
           <HoldButton
             durationMs={1800}
             requireHold={kidsSettings.hold_to_exit}
@@ -614,7 +572,7 @@ function KidsArcade({session}) {
         </main>
       )}
 
-      {waiting && <div className="kids-stage"><KidsLoading game={waiting} /></div>}
+      {waiting && <div className="kids-stage"><GameLoading game={waiting} art={<GameArt id={waiting.id} />} /></div>}
 
       {/* PARENT CORNER MODAL (ONLY REACHABLE VIA HOLD) */}
       {parentOpen && (
