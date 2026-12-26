@@ -102,7 +102,11 @@ export function createChase(scene) {
     throws = 0;
   const origin = new T.Vector3();
   let hp, elapsed, invulnerable, slow, flight, cooldown, hurt;
+  let stalled, progress, impact, turnCooldown;
   function reset(pos, health = 100) {
+    stalled = turnCooldown = 0;
+    progress = pos.z;
+    impact = '';
     elapsed = slow = flight = hurt = 0;
     hp = health;
     invulnerable = 3;
@@ -115,13 +119,18 @@ export function createChase(scene) {
       model.visible = false;
     }
   }
-  function step(dt, pos, pads, level, moving) {
+  function step(dt, pos, pads, level, moving, facing) {
     if (!elapsed && !moving) return;
     elapsed += dt;
     slow -= dt;
     invulnerable -= dt;
     cooldown -= dt;
     hurt -= dt;
+    turnCooldown -= dt;
+    if (pos.z < progress - 0.65) {
+      progress = pos.z;
+      stalled = 0;
+    } else stalled += dt;
     let closest = Infinity,
       thrower;
     for (const hunter of hunters) {
@@ -173,9 +182,19 @@ export function createChase(scene) {
         thrower = model;
       }
     }
-    if (closest < 1.85 && invulnerable <= 0) {
+    const wrongWay = facing !== undefined && cos(facing) <= 1e-8;
+    const stall = facing !== undefined && stalled > 2.4;
+    if ((wrongWay || stall) && turnCooldown <= 0) {
+      const amount = wrongWay ? 25 : 15;
+      hp = max(0, hp - amount);
+      impact = wrongWay ? 'Hunter strike! Face forward · −25 HP' : 'Keep moving! Hunter strike · −15 HP';
+      invulnerable = turnCooldown = 2.6;
+      hurt = 0.85;
+    } else if (closest < 1.85 && invulnerable <= 0) {
       hp = max(0, hp - 10);
+      impact = 'Tickled! −10 HP';
       invulnerable = 1.55;
+      turnCooldown = max(turnCooldown, 1.55);
       hurt = 0.62;
     }
     if (cooldown <= 0 && closest < 14 && Math.abs(pos.y - thrower.position.y) < 1.6) {
@@ -222,9 +241,13 @@ export function createChase(scene) {
     consumeHit() {
       if (!musicHit) return false;
       musicHit = false;
-      invulnerable = 3;
+      turnCooldown = invulnerable = 3;
       cooldown = 10;
       return true;
+    },
+    protect() {
+      turnCooldown = invulnerable = 2.5;
+      stalled = 0;
     },
     get hp() {
       return hp;
@@ -236,17 +259,16 @@ export function createChase(scene) {
       return hurt > 0;
     },
     get message() {
+      if (hurt > 0) return impact;
       return flight > 0
         ? throwKeys
           ? 'Dodge the keyboard!'
           : 'Dodge the net!'
         : slow > 0
           ? 'Netted! Movement slowed'
-          : hurt > 0
-            ? 'Tickled! −10 HP'
-            : elapsed > 0 && invulnerable > 1.6
-              ? 'Hunters in pursuit!'
-              : '';
+          : elapsed > 0 && invulnerable > 1.6
+            ? 'Hunters in pursuit!'
+            : '';
     },
     dispose() {
       for (const r of resources) r.dispose();

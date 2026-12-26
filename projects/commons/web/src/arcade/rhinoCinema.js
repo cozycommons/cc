@@ -93,22 +93,24 @@ export function captureScene({ exit, world, shape, landscape, sound, report, her
   }
   const captions = [
     [0, 'Neri', 'Bram, Lyra… stay right there.', 'step'],
-    [0.94, 'Lyra', 'The gate! Neri, let us out!', 'lock'],
+    [2.46, 'Lyra', 'The gate! Neri, let us out!', 'step'],
     [5.4, 'Lark', 'We work for the zoo. Those lanterns were bait.', 'catch'],
-    [8.55, 'Neri', 'Both animals secured. Take them to the zoo.', 'engine'],
+    [8.72, 'Neri', 'Both animals secured. Take them to the zoo.', 'engine'],
     [12.55, 'Bram', 'Lyra, stay close. We’re getting out together.', 'gate'],
-    [15.6, 'Chapter Two', 'Escape the Zoo', 'birds'],
+    [15.78, 'Chapter Two', 'Escape the Zoo', 'birds'],
   ];
   let last = -1,
     t = 0;
   const smooth = (v) => T.MathUtils.smoothstep(v, 0, 1);
   return {
     step(dt) {
+      if (t < 0.94 && t + dt >= 0.94) sound.play('lock');
       t += dt;
       const index = captions.findLastIndex(([at]) => at <= t);
       if (index !== last) {
         const [, speaker, line, cue] = captions[index];
         report({ ending: true, speaker, line });
+        sound.say(speaker, line);
         sound.play(cue);
         last = index;
       }

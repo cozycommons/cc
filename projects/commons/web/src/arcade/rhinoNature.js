@@ -35,6 +35,8 @@ export function nature(scene, hero, sun, renderer) {
     );
   }
   const hide = material(0x958f87, 0.96, 0.012);
+  // Bake ambient shading into the lofts once, keeping shared eyes and ears independent.
+  const coatMaterials = new Map();
   const eyeLight = keep(new T.MeshBasicMaterial({ color: 0xffffed }));
   const folds = material(0x716c69);
   const muzzle = material(0x696360);
@@ -63,6 +65,7 @@ export function nature(scene, hero, sun, renderer) {
   // Loft profiles in anatomical order. Limb profiles run from hip to hoof.
   function sculpt(parent, mat, sections, vertical = false) {
     const points = [],
+      shading = [],
       uv = [],
       indices = [],
       count = 32;
@@ -79,6 +82,11 @@ export function nature(scene, hero, sun, renderer) {
         if (vertical) points.push(x, -depth, y);
         else points.push(x, y, depth);
         uv.push(i / count, t);
+        const light = vertical ? 1 - t : (1 + sin(a)) * 0.5;
+        const pattern = sin(11 * a + 17 * t) * sin(7 * a - 36 * t);
+        const value = 0.52 + 0.61 * light + (mat === hide ? 0.09 : 0.034) * pattern;
+        // Cool reflected light under the belly, warm along the crest.
+        shading.push(value * (0.9 + 0.18 * light), value, value * (1.2 - 0.23 * light));
         if (!row || !i) continue;
         const b = row * (count + 1) + i,
           c = b - count - 1;
@@ -87,10 +95,16 @@ export function nature(scene, hero, sun, renderer) {
     }
     const g = keep(new T.BufferGeometry());
     g.setAttribute('position', new T.Float32BufferAttribute(points, 3));
+    g.setAttribute('color', new T.Float32BufferAttribute(shading, 3));
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     g.setIndex(indices);
     g.computeVertexNormals();
-    return mesh(parent, g, mat);
+    if (!coatMaterials.has(mat)) {
+      const coat = keep(mat.clone());
+      coat.vertexColors = true;
+      coatMaterials.set(mat, coat);
+    }
+    return mesh(parent, g, coatMaterials.get(mat));
   }
   const torso = joint(hero, 0, 0, 0);
   sculpt(torso, hide, [
@@ -142,24 +156,32 @@ export function nature(scene, hero, sun, renderer) {
       ),
     );
     const a = g.attributes.position;
+    const patina = [];
     for (let i = 0; i < a.count; i++) {
       const t = a.getY(i) / size;
+      const shade = 0.36 + 0.92 * Math.sqrt(t);
+      patina.push(shade, shade * (0.8 + 0.3 * t), shade * (0.64 + 0.5 * t));
       a.setZ(i, a.getZ(i) + size * (0.47 * t * t - 0.68 * t));
     }
     g.computeVertexNormals();
+    g.setAttribute('color', new T.Float32BufferAttribute(patina, 3));
+    horn.vertexColors = true;
     mesh(head, g, horn, 0, y, z);
   }
   tusk(-1.01, -0.18, 1.1);
   tusk(-0.65, 0.07, 0.56);
   const legs = [],
-    ears = [];
+    ears = [],
+    eyes = [];
   for (const s of [-1, 1]) {
     oval(head, muzzle, s * 0.31, -0.39, -1.29, 0.105, 0.08, 0.097);
     oval(head, black, s * 0.33, -0.384, -1.34, 0.075, 0.049, 0.062);
     oval(head, folds, s * 0.406, -0.008, -0.456, 0.066, 0.1, 0.126);
-    oval(head, black, s * 0.441, 0.01, -0.48, 0.054, 0.055, 0.077);
+    const eye = joint(head, s * 0.441, 0.01, -0.48);
+    eyes.push(eye);
+    oval(eye, black, 0, 0, 0, 0.054, 0.055, 0.077);
     oval(head, hide, s * 0.395, 0.099, -0.458, 0.081, 0.063, 0.18).rotation.x = 0.32;
-    oval(head, eyeLight, s * 0.477, 0.033, -0.524, 0.012, 0.012, 0.012);
+    oval(eye, eyeLight, s * 0.036, 0.023, -0.044, 0.012, 0.012, 0.012);
     const ear = joint(head, s * 0.28, 0.33, -0.16);
     ear.rotation.z = -s * 0.49;
     oval(ear, hide, 0, 0.16, 0, 0.118, 0.236, 0.075);
@@ -355,6 +377,11 @@ export function nature(scene, hero, sun, renderer) {
   const rhinoParts = [...hero.children];
   const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
   const mouth = joint(head, 0, -0.51, -1.4);
+  let stride = 0,
+    run = 0,
+    tuck = 0,
+    charge = 0;
+  const sunOffset = new T.Vector3(-8, 13, -5);
   return {
     overhead(on) {
       peaks.visible = !on;
@@ -366,6 +393,13 @@ export function nature(scene, hero, sun, renderer) {
     hide() {
       pony.horse.visible = false;
       for (const part of rhinoParts) part.visible = false;
+    },
+    flail(t) {
+      if (pony.horse.visible) pony.flail(t);
+      else
+        legs.forEach((leg, i) => {
+          leg.rotation.x = 0.74 * sin(17 * t + i * 2.23);
+        });
     },
     together() {
       pony.horse.position.x = 2.35;
@@ -388,27 +422,39 @@ export function nature(scene, hero, sun, renderer) {
       wake.value.z += (force * sin(angle) - wake.value.z) * ease;
       wake.value.w += (force * cos(angle) - wake.value.w) * ease;
       dust(dt, hero.position, angle, air ? 0 : force * 16, terrain);
-      torso.rotation.x = boost ? -0.115 : 0;
+      // Integrate cadence so acceleration never jumps to a different step.
+      const response = 1 - Math.exp(-17 * dt);
+      run += (Number(!!(walking || boost)) - run) * response;
+      tuck += (Number(!!air) - tuck) * response;
+      charge += (Number(!!boost) - charge) * response;
+      stride += dt * (12 + 7 * charge) * (0.45 + 0.55 * run);
+      const ground = run * (1 - tuck);
+      const blink = 1 - 0.92 * Math.pow(Math.max(0, cos(time * 1.73 + 0.51 * sin(time))), 128);
+      for (const eye of eyes) eye.scale.y = blink;
+      torso.rotation.x = -0.115 * charge + 0.014 * ground * sin(stride * 2);
+      torso.rotation.z = 0.029 * ground * sin(stride);
       wind.value = time;
-      if (pony.horse.visible) pony.animate(time, walking, air);
+      if (pony.horse.visible) pony.animate(time, run, tuck, stride, blink);
       for (const m of grassMeshes) m.visible = Math.abs(m.position.z - hero.position.z) < 19;
-      const stride = time * (boost ? 19 : 12);
       legs.forEach((leg, i) => {
         const phase = stride + (i === 0 || i === 3 ? 0 : PI);
-        leg.rotation.x = air ? (i % 2 ? 0.48 : -0.48) : walking ? 0.415 * sin(phase) : 0;
-        leg.position.y = 1.07 + (walking ? 0.127 * Math.max(0, cos(phase)) : 0);
+        const swing = 0.415 * ground * sin(phase);
+        leg.rotation.x = (i % 2 ? 0.48 : -0.48) * tuck + swing;
+        leg.position.y = 1.07 * cos(swing) + 0.14 * ground * Math.max(0, cos(phase));
       });
-      torso.position.y = boost
-        ? -0.09 + 0.032 * sin(stride * 2)
-        : walking
-          ? 0.047 * sin(stride * 2)
-          : 0.015 * sin(time * 2.5);
-      head.rotation.x = boost ? -0.17 : fire ? 0.24 : walking ? 0.09 * sin(stride) : 0.055 * sin(time * 1.9);
+      torso.position.y =
+        -0.09 * charge + 0.043 * ground * sin(stride * 2) + 0.015 * (1 - run) * sin(time * 2.5);
+      head.rotation.x = boost
+        ? -0.17
+        : fire
+          ? 0.24
+          : 0.09 * ground * sin(stride) + 0.055 * (1 - run) * sin(time * 1.9);
+      head.rotation.y = 0.057 * (1 - run) * (fire ? 0 : sin(time * 1.2));
       tail.rotation.z = tickled ? 0.95 * sin(time * 32) : 0.34 * sin(time * 3.8);
-      ears[0].rotation.x = 0.16 * sin(time * 4);
-      ears[1].rotation.x = 0.18 * cos(time * 3);
+      ears[0].rotation.x = 0.16 * sin(time * 4) - 0.38 * charge;
+      ears[1].rotation.x = 0.18 * cos(time * 3) - 0.38 * charge;
       sun.target.position.copy(hero.position);
-      sun.position.copy(hero.position).add(new T.Vector3(-8, 13, -5));
+      sun.position.copy(hero.position).add(sunOffset);
       dome.position.copy(hero.position);
     },
     dispose() {

@@ -1,5 +1,5 @@
 // Only imported by the local Vite preview. A suspended webview can miss a socket event.
-const key = 'cousin-game:preview';
+const key = 'cousin-game:preview' + (new URLSearchParams(location.search).get('scene') || '');
 export function takeSnapshot() {
   try {
     const data = JSON.parse(sessionStorage.getItem(key));
@@ -27,6 +27,10 @@ export function watchPreview(game) {
     'rhinoExit.js',
     'rhinoZoo.js',
     'rhinoSound.js',
+    'rhinoVoices.js',
+    'rhinoRush.js',
+    'rhinoVehicle.js',
+    'rhinoHighway.js',
     'RidgeRhythm.jsx',
   ];
   if (import.meta.url.includes('/expedition')) files.length = 1;

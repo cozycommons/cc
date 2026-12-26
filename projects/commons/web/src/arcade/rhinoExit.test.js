@@ -3,8 +3,8 @@ import { expect, it } from 'vitest';
 import { exitPassage } from './rhinoExit';
 import { habitats } from './rhinoZoo';
 
-it('reserves stage eight for the maze', () => {
-  expect(Object.keys(habitats).map(Number)).toEqual([6, 7, 9, 10]);
+it('reserves stage five for the maze', () => {
+  expect(Object.keys(habitats).map(Number)).toEqual([4, 6]);
 });
 it.each([true, false])('requires entering from the front and allows retreat (cage %s)', (cage) => {
   const cross = exitPassage(cage);

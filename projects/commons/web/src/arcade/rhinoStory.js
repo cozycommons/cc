@@ -16,41 +16,16 @@ export const quests = [
   {
     name: 'Lark',
     task: 'Lyra, cast your spell on the violet seal.',
-    clue: 'Three lights! Pick apples for Orin at the river crossing.',
+    clue: 'Three lights! The orchard is just beyond the snowy crossing.',
+
     wall: 2,
     coat: 0xc53632,
-  },
-  {
-    name: 'Orin',
-    task: 'Bram, break the bricks blocking my ferry.',
-    clue: 'Four lights! My ferry carries you to Suri at the dunes.',
-    wall: 1,
-    coat: 0x117974,
-  },
-  {
-    name: 'Suri',
-    task: 'Lyra, lift the violet spell on my compass.',
-    clue: 'Five lights! Follow the needle to the last lantern inside the shelter.',
-    wall: 2,
-    coat: 0x8544ad,
   },
 ];
 
 export function village(world, shape, level, x, y, z) {
   const task = quests[level - 1];
   const at = (type, color, a, b, c, w, h, d) => shape(world, type, color, x + a, y + b, z + c, w, h, d);
-  if (level === 5) {
-    x -= 2.7;
-    z -= 2;
-    at('box', 0xffdb99, 0, 1, 0, 3, 2, 2);
-    at('cone', 0xb03423, 0, 2.6, 0, 4.3, 1.6, 3.3);
-    at('box', 0x563827, 0, 0.64, 1.01, 0.68, 1.28, 0.12);
-    for (const s of [-1, 1]) at('box', 0xffe176, s * 0.92, 1.2, 1.03, 0.63, 0.74, 0.1);
-  }
-  if (level === 5) {
-    x += 2.7;
-    z += 2;
-  }
   at('round', task.coat, 0, 1, 0, 0.64, 0.77, 0.49);
   at('ball', level === 2 ? 0x995c39 : 0xdd9d75, 0, 1.7, 0, 0.67, 0.7, 0.64);
   at('cone', 0xd39a44, 0, 2.1, 0, 1.13, 0.48, 1.13);
@@ -109,23 +84,7 @@ const exchanges = [
     'The river leads home! Does the ferry still run?',
     'Lyra',
     'I can light the beacon if you show me the seal.',
-    'Brake early on the ice. The violet seal is the third wall. Bring some apples for the ferryman beyond the portal.',
-  ],
-  [
-    'Apples from the pass! My crew will love these. I’d give you a lift, but the landing is blocked.',
-    'Bram',
-    'I hear the old orchard bell across the water. How can we help?',
-    'Lyra',
-    'I’ll guide you over the logs, Bram. You clear the landing.',
-    'Follow the logs to the ice, then return to the middle for the second wall. Beyond it, dash and jump from the gold stripes.',
-  ],
-  [
-    'I’m Suri. Neri and Lark went ahead to light the way for you. My compass points to your orchard.',
-    'Lyra',
-    'I can smell the apple blossoms! Is the bell just past those dunes?',
-    'Bram',
-    'One more lantern, Lyra. We’ll walk the last stretch together.',
-    'Jump out of the sand and head left to the third wall. Free my compass there, then walk inside the shelter to the last lantern.',
+    'Brake early on the ice. The violet seal is the third wall.',
   ],
 ];
 
@@ -135,7 +94,10 @@ export function conversation(level, complete) {
   return complete
     ? [
         [name, clue],
-        [second, level === 5 ? 'Together, all the way to the door.' : 'We’ll follow the light. Stay safe.'],
+        [
+          level === 3 ? 'Bram' : second,
+          level === 3 ? 'Together, all the way to the door.' : 'We’ll follow the light. Stay safe.',
+        ],
       ]
     : [
         [name, greeting],
@@ -145,12 +107,12 @@ export function conversation(level, complete) {
       ];
 }
 
-// Older previews had ten lantern levels or extra hunts after the maze and alpine trail.
+// Remap older routes without restoring an invalid checkpoint or a retired hunt.
 export function resumeStage(saved) {
   if (!saved) return 1;
-  if (saved.maze) return 8;
-  if (!saved.chapterSize && saved.level > 5)
-    return saved.level <= 10 ? 5 : saved.level === 11 ? 8 : Math.min(10, saved.level - 5);
-  if (saved.hunt && saved.level !== 3) return Math.min(10, saved.level + 1);
-  return saved.level;
+  if (saved.maze) return 5;
+  if (saved.chapterSize === 3) return Math.max(1, Math.min(6, saved.level));
+  if (!saved.chapterSize) return saved.level <= 10 ? Math.min(saved.level, 3) : saved.level === 11 ? 5 : 6;
+  if (saved.level <= 5) return Math.min(3, saved.level);
+  return saved.level <= 7 ? 4 : saved.level === 8 ? 5 : 6;
 }

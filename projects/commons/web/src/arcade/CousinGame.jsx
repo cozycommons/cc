@@ -85,6 +85,22 @@ export default function CousinGame() {
   }
   return (
     <main className="rhino">
+      {import.meta.env.DEV && (
+        <details className="test-levels">
+          <summary>Levels</summary>
+          <nav aria-label="Test levels">
+            {[1, 2, 3, 4, 5, 6, 7].map((n) => (
+              <a key={n} href={n === 7 ? '?scene=rush' : n === 5 ? '?scene=kito' : '?level=' + n}>
+                {n}
+                {n === 5 ? ' Maze' : n === 7 ? ' Rush' : ''}
+              </a>
+            ))}
+            <a href="?scene=apples">Apples</a>
+            <a href="?scene=cage">Cage</a>
+          </nav>
+        </details>
+      )}
+      <div className="damage-glow" aria-hidden="true" />
       <canvas
         ref={canvas}
         aria-label="Rhino and unicorn parkour course"
@@ -108,8 +124,11 @@ export default function CousinGame() {
       </button>
       {hud.finishedTrail ? (
         <section className="hunt">
-          <b>Chapter Two complete · Level 10/10</b>
+          <b>Chapter Two complete · Level 6/6</b>
           <p>Bram, Lyra and Kito escaped together!</p>
+          <a className="rush-link" href="?scene=rush">
+            Chapter Three · Rush Hour →
+          </a>
           <button onClick={() => game.current.replay()}>Play again (Enter)</button>
         </section>
       ) : hud.ending ? (
@@ -170,9 +189,16 @@ export default function CousinGame() {
               </div>
             </div>
           )}
-          {hud.maze ? (
+          {hud.rush ? (
+            <section>
+              <small>CHAPTER THREE　 /　 07</small>
+              <b>Rush Hour　{hud.progress}%</b>
+              <div>{hud.hint}</div>
+              {hud.caption && <b>{hud.caption}</b>}
+            </section>
+          ) : hud.maze ? (
             <section className="hunt">
-              <b>Chapter Two　Escape the Zoo · Level 8/10</b>
+              <b>Chapter Two　Escape the Zoo · Level 5/6</b>
               <div>{hud.unlocked ? 'Reach the green exit' : 'Find Kito and dodge the keepers'}</div>
             </section>
           ) : hud.hunt ? (
@@ -186,14 +212,14 @@ export default function CousinGame() {
                 <>
                   <div>
                     {hud.hunt.phase === 'won'
-                      ? 'Orin awaits at the river crossing.'
+                      ? 'Ten apples! Lark is waiting at Snow Pass.'
                       : hud.hunt.phase === 'lost'
                         ? 'Time’s up · 10 apples in 30 seconds'
                         : 'Follow the arrow · 10 apples in 30 seconds'}
                   </div>
                   <button onClick={() => game.current.huntAction()}>
                     {hud.hunt.phase === 'won'
-                      ? 'Next level'
+                      ? 'Continue to Snow Pass'
                       : hud.hunt.phase === 'lost'
                         ? 'Retry'
                         : 'Start hunt'}{' '}
@@ -205,10 +231,10 @@ export default function CousinGame() {
           ) : (
             <section aria-live="polite">
               <small>
-                {hud.level > 5 ? 'Chapter Two　Escape the Zoo' : 'Chapter One　The Lantern Trail'}
+                {hud.level > 3 ? 'Chapter Two　Escape the Zoo' : 'Chapter One　The Lantern Trail'}
               </small>
               <b>
-                Level {hud.level}/{hud.level > 5 ? 10 : 5}　{hud.broken}/3 walls
+                Level {hud.level}/{hud.level > 3 ? 6 : 3}　{hud.broken}/3 walls
               </b>
               <div className="rhino-hp">
                 <span>♥ {hud.hp ?? 100} HP</span>
@@ -241,7 +267,12 @@ export default function CousinGame() {
           <footer>
             {[
               ['KeyR', 'Reset', 'R', RotateCcw],
-              ['KeyF', hud.magic ? 'Spell' : 'Fire', 'F', hud.magic ? Sparkles : Flame],
+              [
+                'KeyF',
+                hud.magic ? (hud.rush ? 'Bridge' : 'Spell') : 'Fire',
+                'F',
+                hud.magic ? Sparkles : Flame,
+              ],
               ['ShiftLeft', hud.magic || hud.giraffe ? 'Dash' : 'Charge', 'Shift', Zap],
               ['Space', 'Jump', 'Space', ChevronsUp],
             ]

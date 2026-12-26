@@ -3,8 +3,8 @@ import { expect, it } from 'vitest';
 import { orchard } from './rhinoChallenge';
 import { conversation, quests, resumeStage } from './rhinoStory';
 
-it('gives all five trail stages a conversation and a clue after the quest', () => {
-  expect(quests).toHaveLength(5);
+it('gives all three trail stages a conversation and a clue after the quest', () => {
+  expect(quests).toHaveLength(3);
   quests.forEach(({ name, task, clue }, i) => {
     const lines = conversation(i + 1, false);
     expect(lines[0][0]).toBe(name);
@@ -15,13 +15,13 @@ it('gives all five trail stages a conversation and a clue after the quest', () =
 
 it.each([
   [3, 3],
-  [6, 7],
-  [9, 10],
+  [6, 4],
+  [9, 6],
 ])('restores or retires the hunt at level %i', (level, next) => {
   expect(resumeStage({ chapterSize: 5, hunt: true, level })).toBe(next);
 });
-it('moves old maze saves to level eight', () => {
-  expect(resumeStage({ level: 11, maze: true })).toBe(8);
+it('moves old maze saves to level five', () => {
+  expect(resumeStage({ level: 11, maze: true })).toBe(5);
 });
 it('gives players 30 seconds to gather ten apples', () => {
   const required = 10,
@@ -35,7 +35,7 @@ it('gives players 30 seconds to gather ten apples', () => {
   expect(advance(1 / 60)).toMatchObject({ seconds: 0, phase: 'lost' });
 });
 
-it('moves the earlier five-stage preview maze from six to eight', () => {
-  expect(resumeStage({ chapterSize: 5, level: 6, maze: true })).toBe(8);
-  expect(resumeStage({ chapterSize: 5, level: 6 })).toBe(6);
+it('moves the earlier five-stage preview maze from six to five', () => {
+  expect(resumeStage({ chapterSize: 5, level: 6, maze: true })).toBe(5);
+  expect(resumeStage({ chapterSize: 5, level: 6 })).toBe(4);
 });
