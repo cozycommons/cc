@@ -56,6 +56,17 @@ describe('Black Ops after the match', () => {
     expect(matchResult(finished, load({ ...played, losses: 1 }), 'tdm')).toMatchObject({ result: 'lost' });
   });
 
+  it('gives no defeat when the host left, but keeps a result the game had already counted', () => {
+    const finished = load(played);
+    const left = load({ ...played, losses: 1, kills: 60, deaths: 39 });
+    const board = seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]);
+    expect(afterMatch(matchReport(finished, left, 'tdm', true), board, 'tdm', true)).toMatchObject({ title: 'Match over', note: expect.stringContaining('no result') });
+    expect(matchResult(finished, left, 'tdm', true)).toEqual({ kills: 3, deaths: 1, extras: { streak: 0, xp: 0 } });
+    const lost = matchReport(finished, load({ ...played, losses: 1, completed: played.completed + 1 }), 'tdm', true);
+    expect(lost.result).toBe('lost');
+    expect(afterMatch(lost, board, 'tdm', true)).not.toHaveProperty('note');
+  });
+
   it('knows the wager modes, and someone who is on no team in a team mode', () => {
     const everyone = [seat('Matt', { me: true, team: 0, score: 500 }), seat('Woods', { team: 0, score: 900 })];
     expect(scoreboard(seen(everyone), 'gun')).toMatchObject({ news: 'You finished 2nd of 2', teams: [{ name: 'Gun Game' }] });
