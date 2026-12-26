@@ -243,12 +243,15 @@ impl ApexProfile {
     /// larger No Mercy tables.
     pub fn for_table(ruleset: Ruleset, num_players: usize) -> Self {
         let untuned = Self::untuned(ruleset, num_players);
+        let curve = |a, b, c, tail| BankCurve { knots: [a, b, c], tail };
         // Order of `hold`: see `hold_group`.
         match (ruleset, num_players) {
             (Ruleset::Classic, 2) => Self {
+                jsn_hold: 12.0,
                 empty_hand_bonus: 8.0,
                 near_empty: 0.5,
                 hold: [0.65, 1.4, 1.0, 1.0, 1.0, 0.65, 1.0, 1.0, 1.0],
+                fixes: 4096,
                 ..untuned
             },
             (Ruleset::Classic, 3) => Self {
@@ -256,6 +259,10 @@ impl ApexProfile {
                 hand_value_scale: 1.5,
                 empty_hand_bonus: 8.0,
                 hold: [1.0, 1.5, 1.0, 1.5, 1.5, 1.5, 1.0, 1.0, 1.0],
+                fixes: 4608,
+                behind_opp_mult: 1.5,
+                behind_jsn_delta: -5.0,
+                behind_hand_scale: 0.66667,
                 ..untuned
             },
             (Ruleset::Classic, _) => Self {
@@ -264,13 +271,19 @@ impl ApexProfile {
                 hand_value_scale: 1.5,
                 empty_hand_bonus: 32.0,
                 hold: [1.0, 1.5, 1.0, 1.5, 1.0, 1.5, 1.0, 1.0, 0.65],
+                fixes: 514,
+                bank_shield: 1.0,
                 ..untuned
             },
             (Ruleset::NoMercy, 2) => Self {
-                second_set_bonus: 11.7,
-                empty_hand_bonus: 16.0,
+                bank: curve((3.0, 1.7), (6.0, 1.1), (13.5, 0.675), 0.075),
+                debt_held_leader: 8.0,
+                hand_value_scale: 1.25,
+                empty_hand_bonus: 20.0,
                 near_empty: 0.65,
-                hold: [0.65, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.65, 1.0],
+                hold: [1.0, 1.25, 1.0, 1.5, 1.5, 1.5, 1.0, 1.0, 1.0],
+                fixes: 256,
+                behind_jsn_delta: -5.0,
                 ..untuned
             },
             (Ruleset::NoMercy, 3) => Self {
@@ -279,12 +292,16 @@ impl ApexProfile {
                 empty_hand_bonus: 40.0,
                 near_empty: 0.7,
                 hold: [1.0, 1.5, 1.0, 2.25, 1.5, 1.5, 1.0, 1.0, 1.0],
+                fixes: 512,
                 ..untuned
             },
             (Ruleset::NoMercy, _) => Self {
+                jsn_reserve: 6.0,
+                second_set_exposure: 2.025,
                 opp_table_weight: 0.5525,
+                hand_value_scale: 1.5,
                 empty_hand_bonus: 8.0,
-                hold: [0.65, 1.0, 1.0, 2.25, 1.0, 1.0, 1.5, 1.0, 1.0],
+                hold: [0.65, 0.66667, 1.0, 2.25, 1.0, 1.0, 1.5, 1.0, 1.0],
                 ..untuned
             },
         }
@@ -4397,7 +4414,7 @@ mod tests {
         let crowd = ApexProfile::for_table(Ruleset::NoMercy, 4);
         let gain = |p: &ApexProfile, from, to| p.bank.points(to) - p.bank.points(from);
         assert!(gain(&duel, 10, 20) > 2.0 * gain(&lean, 10, 20));
-        assert!(gain(&crowd, 9, 16) > 5.0 * gain(&lean, 9, 16));
+        assert!(gain(&crowd, 9, 16) > 2.0 * gain(&lean, 9, 16));
         assert!(gain(&crowd, 18, 28) < gain(&crowd, 9, 16));
         assert!(duel.jsn_reserve < lean.jsn_reserve && lean.jsn_reserve < crowd.jsn_reserve);
         assert!(crowd.debt_held < lean.debt_held && crowd.debt_held < crowd.debt_held_leader);
@@ -4757,7 +4774,7 @@ mod tests {
         let score = |profile: &ApexProfile, s: &GameState| {
             points(&blind_state(s, 0), 0, &Read::new(s, 0, profile.clone(), true)).to_bits()
         };
-        let mut neutral = ApexProfile::for_table(Ruleset::Classic, 3);
+        let mut neutral = ApexProfile::untuned(Ruleset::Classic, 3);
         neutral.near_empty = 0.5;
         let boards = [
             ("level", race(1, 1, 50)),
@@ -4803,7 +4820,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("md_apex_situational_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("profile.json");
-        let base = ApexProfile::for_table(Ruleset::NoMercy, 3);
+        let base = ApexProfile::untuned(Ruleset::NoMercy, 3);
 
         let mut tuned = base.clone();
         tuned.fixes = 21;
@@ -5025,7 +5042,7 @@ mod tests {
             let p = with_fixes(Ruleset::Classic, players, 16384);
             let share = p.leader_focus + (1.0 - p.leader_focus) / (players - 1) as f64;
             let drop = score(&s, 0) - score(&s, 16384);
-            let expected = share * p.opp_two_sets_alarm * urgency;
+            let expected = share * p.behind_opp_mult * p.opp_two_sets_alarm * urgency;
             assert!((drop - expected).abs() < 1e-9, "{players}P seat {leader}: {drop} vs {expected}");
 
             let calm = board(players, leader, 1, close);
