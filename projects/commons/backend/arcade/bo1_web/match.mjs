@@ -759,7 +759,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       }
       drawn = frames();
       if (state >= IN_MATCH) seen = readBoard(game) || seen;
-      if (match.kind === 'join' && finishedAnother(before, latest)) ending ??= { heard: 0, quiet: 0 };
+      if (match.kind === 'join' && playing && finishedAnother(before, latest)) ending ??= { heard: 0, quiet: 0 };
       continue;
     }
     ending = null;
