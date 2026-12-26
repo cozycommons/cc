@@ -328,7 +328,9 @@ function MapFiles({ room, userId, files, onWant }) {
       )}
       {files.full && <p>This browser has no room to get {map} ready. You can still press Play.</p>}
       {files.on && (
-        <button type="button" className="halo-btn" onClick={() => onWant(false)}>Stop getting maps ready</button>
+        <div className="halo-lobby-actions">
+          <button type="button" className="halo-btn" onClick={() => onWant(false)}>Stop getting maps ready</button>
+        </div>
       )}
     </>
   );
