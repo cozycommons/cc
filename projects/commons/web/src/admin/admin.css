@@ -72,7 +72,7 @@
 .admin-row:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
 .admin-list .admin-role-confirm { margin-block-end: .75rem; }
 .admin-back-link { display: inline-flex; margin-block: .5rem .25rem; align-items: center; gap: .25rem; min-height: 44px; }
-.admin-users, .admin-people, .admin-picker { display: grid; gap: .5rem; }
+.admin-users, .admin-people, .admin-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 .admin-access { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; gap: 1rem; }
 .admin-access[hidden] { display: none; }
 .admin-access-side { display: grid; gap: 1rem; }
