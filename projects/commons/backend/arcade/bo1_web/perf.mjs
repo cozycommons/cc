@@ -77,7 +77,7 @@ export function createPerf({ boot, zombies = () => null, map = null, page = wind
       if (!Number.isFinite(entry.seq)) { dropped += 1; continue; }
       // The engine counts from its own start, which is no later than any hitch was seen.
       engineBoot = Math.min(engineBoot, performance.now() - entry.t_ms);
-      keep(entry, engineBoot + entry.t_ms, entry.cause_id === 0);
+      keep(entry, engineBoot + entry.t_ms, entry.cause_id === 0 || entry.cause_id === 7);
     }
   }
 
