@@ -194,6 +194,7 @@
     var toggle = $('hud-toggle');
     var modeSelect = $('mode');
     var logElement = $('log');
+    var logDetails = logElement.parentElement;
     var params = new URLSearchParams(window.location.search);
     var hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
     var paramOf = function(key) { return hashParams.get(key) || params.get(key) || ''; };
@@ -399,11 +400,17 @@
     modeSelect.addEventListener('change', updateBinaryPills);
 
     var cozyPattern = /\[cozy\] (\S+) assigned (10\.36\.0\.\d+)/;
+    // Each write lays the page out while the engine waits for its print call, so a closed log only keeps its lines.
+    function showLog() {
+      if (!logDetails.open) return;
+      logElement.textContent = logLines.join('\n');
+      logElement.scrollTop = logElement.scrollHeight;
+    }
+    logDetails.addEventListener('toggle', showLog);
     function appendLog(text) {
       logLines.push(text);
       if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
-      logElement.textContent = logLines.join('\n');
-      logElement.scrollTop = logElement.scrollHeight;
+      showLog();
       var cozy = cozyPattern.exec(text);
       if (cozy) {
         var octet = Number(cozy[2].split('.')[3]);

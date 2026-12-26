@@ -114,6 +114,38 @@ describe('Black Ops shell boot', () => {
     expect(await play('100000')).toBe('waiting');
   });
 
+  it('writes the log to the page only while it is open', () => {
+    const page = new DOMParser().parseFromString(shell(), 'text/html');
+    expect(page.getElementById('log').parentElement.tagName).toBe('DETAILS');
+    let writes = 0;
+    let layouts = 0;
+    let shown = '';
+    let onToggle = null;
+    const logElement = {
+      set textContent(text) { writes += 1; shown = text; },
+      get scrollHeight() { layouts += 1; return 900; },
+      scrollTop: 0,
+    };
+    const logDetails = { open: false, addEventListener: (type, listener) => { if (type === 'toggle') onToggle = listener; } };
+    const appendLog = new Function('logElement', 'logDetails', '$', `var logLines = []; ${shellSlice('var cozyPattern', 'var saved = {};')}; return appendLog;`)(logElement, logDetails, () => null);
+    for (let i = 0; i < 500; i += 1) appendLog(`line ${i}`);
+    expect([writes, layouts]).toEqual([0, 0]);
+
+    logDetails.open = true;
+    onToggle();
+    expect([writes, layouts, logElement.scrollTop]).toEqual([1, 1, 900]);
+    expect(shown.split('\n')).toHaveLength(400);
+    expect(shown.endsWith('line 499')).toBe(true);
+    appendLog('while open');
+    expect(writes).toBe(2);
+    expect(shown.endsWith('while open')).toBe(true);
+
+    logDetails.open = false;
+    onToggle();
+    appendLog('closed again');
+    expect([writes, layouts]).toEqual([2, 2]);
+  });
+
   it('keeps the menu inside the stage, so that it shows in fullscreen', () => {
     const page = new DOMParser().parseFromString(shell(), 'text/html');
     const names = [...page.querySelectorAll('#stage #paused button')].map((button) => button.textContent);

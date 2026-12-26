@@ -1009,10 +1009,11 @@ older build does not export: `viewangles` as `[pitch, yaw]`, `alive` (Zombies on
 `backend/arcade/bo1_web/perf.mjs` builds it.
 
 `hitches()` lists the frames of 25 ms or more since `resetWindow()`, each with a `cause`, the map, round and view, and how long
-the page itself was busy (`loaf_ms`). `hitchSummary()` groups them by cause and adds the worst five; `snapshot()` carries it as
+the page itself was busy (`loaf_ms`), with the script that took longest (`loaf_script`; the engine shows as `blob`). Time that a
+long animation frame spent waiting for the GPU does not count. `hitchSummary()` groups them by cause and adds the worst five; `snapshot()` carries it as
 `hitch_summary`. Builds that export `rex_webgpu_hitch_read` name the cause themselves. For older builds the page compares the
 engine's counters around each slow frame, which is less exact: it can miss one late picture between two refreshes, reports
-null for `textures_uploaded` and `swap_wait_ms`, and may blame shaders that compiled in the background.
+null for `textures_uploaded`, `swap_wait_ms` and the fields from `worker_busy_ms` on, and may blame shaders that compiled in the background.
 
 The lobby offers no Play while the player's Fridge has no Black Ops library. The page takes game files from Fridge only.
 
