@@ -17,7 +17,10 @@ DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat mod
 BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SINGLE_SHARD_LIMIT = 20
-FRONTEND_JOBS = ("frontend-tests", "arcade-pages")
+BACKEND_TWO_SHARD_LIMIT = 60
+FRONTEND_SINGLE_SHARD_LIMIT = 30
+FRONTEND_TWO_SHARD_LIMIT = 100
+FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
 JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge", "arcade-relay")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
@@ -107,7 +110,7 @@ def select(paths, test_files):
                     cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/cozy-wabi/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
-        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
+        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
             if path == ".github/workflows/ci-images.yml":
@@ -272,6 +275,7 @@ def select(paths, test_files):
             raise ValueError(f"Selected {label} projects have no test files")
     return {
         "frontend-tests": bool(frontend),
+        "frontend-container": bool(frontend),
         "arcade-pages": "arcade" in frontend,
         "backend-tests": bool(backend),
         "backend-container": bool(backend),
@@ -293,8 +297,17 @@ def select(paths, test_files):
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
+        "frontend_shards": (
+            [1] if len(frontend_tests) <= FRONTEND_SINGLE_SHARD_LIMIT
+            else [1, 2] if len(frontend_tests) <= FRONTEND_TWO_SHARD_LIMIT
+            else [1, 2, 3]
+        ),
         "backend_files": backend_tests,
-        "backend_shards": [1] if len(backend_tests) <= BACKEND_SINGLE_SHARD_LIMIT else [1, 2],
+        "backend_shards": (
+            [1] if len(backend_tests) <= BACKEND_SINGLE_SHARD_LIMIT
+            else [1, 2] if len(backend_tests) <= BACKEND_TWO_SHARD_LIMIT
+            else [1, 2, 3, 4]
+        ),
         "frontend_projects": sorted(frontend),
         "backend_projects": sorted(backend),
     }
@@ -372,8 +385,8 @@ def main():
     sharding = args.shard is not None or args.shards is not None
     if sharding and (args.shard is None or args.shards is None):
         parser.error("--shard and --shards must be used together")
-    if sharding and not (args.command == "courtside-shard" or (args.command, args.target) == ("run", "backend")):
-        parser.error("shard options only apply to backend tests")
+    if sharding and not (args.command == "courtside-shard" or args.command == "run"):
+        parser.error("shard options only apply to frontend, backend, or courtside tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], event)
@@ -394,6 +407,11 @@ def main():
         if not isinstance(files, list) or not files or not all(isinstance(p, str) and not p.startswith("-") for p in files):
             raise ValueError("Expected a nonempty list of selected test paths")
         if args.target == "frontend":
+            if sharding:
+                files = balanced_shard(Path("projects/commons/web"), files, args.shard, args.shards)
+                if not files:
+                    print(f"No tests selected for frontend shard {args.shard} of {args.shards}")
+                    return
             subprocess.run(["npm", "test", "--", *files], cwd="projects/commons/web", check=True)
         elif args.target == "backend":
             if sharding:

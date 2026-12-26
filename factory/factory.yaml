@@ -17,7 +17,7 @@ workerDefaults:
     - COZYCOMMONS_TEST_EMAIL
     - COZYCOMMONS_TEST_PASSWORD
   mcpServers:
-    Coolify:
+    CozyCommons Admin:
       warpId: 01a2abe5-744a-7ace-bb29-4b07b25de2b5
 scorerDefaults:
   model: auto
@@ -75,9 +75,9 @@ blueprint:
         5. As soon as required checks pass, merge (or enable auto-merge and confirm it lands) into `main` without asking the user. Never bypass branch protections.
       to:
         - stage: end
-          when: No code change was needed (pure question answered or nothing to ship).
+          when: No code change was needed, or the merged PR only touched non-deployed files (docs, tests, CI workflows, dev scripts, or factory config) with no deployed Worker, Commons web/API, or Coolify service affected.
         - stage: verify
-          when: The PR has merged into main.
+          when: The PR has merged into main and touched a deployed Worker, Commons web/API, or Coolify service.
     verify:
       description: Validate changed live E2E / WebMCP flows after deployment lands and fix regressions immediately.
       worker: worker

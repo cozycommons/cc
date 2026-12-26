@@ -4,12 +4,14 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 
 spec = importlib.util.spec_from_file_location("ci_selection", Path(__file__).with_name("ci-selection.py"))
@@ -521,6 +523,26 @@ class SelectionTests(unittest.TestCase):
         many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
         large = ci.select(["projects/commons/backend/main.py"], many_files)
         self.assertEqual(large["backend_shards"], [1, 2])
+        very_many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(70))]
+        very_large = ci.select(["projects/commons/backend/main.py"], very_many_files)
+        self.assertEqual(very_large["backend_shards"], [1, 2, 3, 4])
+
+    def test_frontend_shards_scale_with_selection_size(self):
+        small = ci.select(["projects/commons/web/src/dice/App.jsx"], TEST_FILES)
+        self.assertEqual(small["frontend_shards"], [1])
+        self.assertTrue(small["frontend-container"])
+        medium_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/Extra{i}.test.jsx" for i in range(40))]
+        medium = ci.select(["projects/commons/web/src/App.jsx"], medium_files)
+        self.assertEqual(medium["frontend_shards"], [1, 2])
+        large_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/Extra{i}.test.jsx" for i in range(110))]
+        large = ci.select(["projects/commons/web/src/App.jsx"], large_files)
+        self.assertEqual(large["frontend_shards"], [1, 2, 3])
+
+    def test_factory_files_skip_unrelated_app_jobs(self):
+        for path in ("factory/factory.yaml", "factory/webhooks/coolify-cozycommons.yaml", "factory/workers/worker/worker.md"):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
 
     def test_ci_and_unmapped_infrastructure_skip_unrelated_media(self):
         for path in [".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py", "scripts/new-build.sh", ".dockerignore", "new-runtime/config.json"]:
@@ -685,13 +707,17 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
         self.assertEqual(outputs["frontend-tests"], "true")
+        self.assertEqual(outputs["frontend-container"], "true")
         self.assertEqual(outputs["backend-tests"], "false")
         self.assertEqual(outputs["cozy-apps"], "true")
         self.assertEqual(json.loads(outputs["cozy_app_dirs"]), ["projects/ping"])
         self.assertEqual(json.loads(outputs["frontend_files"]), ["src/dice/App.test.jsx"])
+        self.assertEqual(json.loads(outputs["frontend_shards"]), [1])
         self.assertIn("Frontend projects: dice", summary_path.read_text())
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
-                                      "frontend-tests": {"result": "success"}, "arcade-pages": {"result": "skipped"}})
+                                      "frontend-tests": {"result": "success"},
+                                      "frontend-container": {"result": "success"},
+                                      "arcade-pages": {"result": "skipped"}})
         result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -752,6 +778,72 @@ class GateTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
                 self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
+
+
+class FrontendBuildParityTests(unittest.TestCase):
+    VARS = ("VITE_API_URL", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY")
+
+    @staticmethod
+    def _extract_vite_values(text):
+        found = {}
+        pattern = re.compile(
+            r"(?:--build-arg\s+|^\s+)(VITE_(?:API_URL|SUPABASE_URL|SUPABASE_ANON_KEY))(?:=|:\s*)(\S+)",
+            re.MULTILINE,
+        )
+        for name, raw_value in pattern.findall(text):
+            value = raw_value.rstrip("\\").strip("'\"")
+            found.setdefault(name, []).append(value)
+        return found
+
+    @staticmethod
+    def _job_block(workflow_text, job_name):
+        match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", workflow_text, re.MULTILINE | re.DOTALL)
+        if not match:
+            raise AssertionError(f"Job {job_name!r} not found in workflow")
+        return match.group(1)
+
+    def test_ci_production_frontend_builds_use_production_shaped_synthetic_env_vars(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        publish_text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
+        prod_build_jobs = "\n".join(self._job_block(ci_text, j) for j in ("crowdset-container", "frontend-container"))
+        ci_values = self._extract_vite_values(prod_build_jobs)
+        publish_values = self._extract_vite_values(publish_text)
+
+        for name in self.VARS:
+            self.assertEqual(len(publish_values.get(name, [])), 1, f"expected one {name} in publish-commons-images.yml")
+            self.assertGreaterEqual(len(ci_values.get(name, [])), 3, f"expected {name} in CI frontend and crowdset builds")
+            prod_value = publish_values[name][0]
+            for value in ci_values[name]:
+                with self.subTest(var=name, value=value):
+                    self.assertGreaterEqual(
+                        len(value),
+                        len(prod_value),
+                        f"{name} in ci.yml must be at least as long as production ({len(prod_value)} chars) so gzip budgets match",
+                    )
+                    self.assertNotEqual(value, prod_value, f"{name} in ci.yml must stay synthetic")
+                    if name.endswith("_URL"):
+                        parsed = urlparse(value)
+                        self.assertEqual(parsed.scheme, "https")
+                        self.assertTrue(
+                            parsed.hostname and parsed.hostname.endswith((".invalid", ".example")),
+                            f"{name} in ci.yml must use a synthetic .invalid/.example host, got {value!r}",
+                        )
+                    else:
+                        self.assertTrue(value.startswith("sb_publishable_"))
+                        suffix = value.removeprefix("sb_publishable_")
+                        self.assertTrue(
+                            any(c.islower() for c in suffix)
+                            and any(c.isupper() for c in suffix)
+                            and any(c.isdigit() for c in suffix),
+                            f"{name} in ci.yml must have high-entropy mixed characters to avoid gzip undercounting",
+                        )
+
+    def test_bundle_budget_error_prefix_matches_arcade_staging_patch(self):
+        bundle_script = (ROOT / "projects/commons/web/scripts/check-bundle-size.js").read_text()
+        staging_script = (ROOT / "scripts/arcade-staging/stack.py").read_text()
+        match = re.search(r'PRODUCTION_PAGE_BUDGET_FAILURE\s*=\s*"([^"]+)"', staging_script)
+        self.assertIsNotNone(match)
+        self.assertIn(match.group(1), bundle_script)
 
 
 if __name__ == "__main__":

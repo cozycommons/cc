@@ -13,7 +13,8 @@ COPY packages/design-system/cozy-wabi/tokens.css /repo/packages/design-system/co
 RUN npm run build:mcp-app
 
 FROM python:3.12-slim
-ARG GIT_SHA=unknown
+ARG GIT_SHA=
+ARG SOURCE_COMMIT=
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -21,7 +22,8 @@ ENV PYTHONUNBUFFERED=1 \
     MALLOC_TRIM_THRESHOLD_=65536 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1 \
-    GIT_SHA=${GIT_SHA}
+    GIT_SHA=${GIT_SHA} \
+    SOURCE_COMMIT=${SOURCE_COMMIT}
 
 WORKDIR /app
 
