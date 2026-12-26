@@ -208,6 +208,21 @@ describe('Black Ops files kept from the lobby', () => {
     expect([kept.size, asked.length]).toEqual([1425, 0]);
   });
 
+  it('stops dropping as soon as a game starts', async () => {
+    const busy = [];
+    const kept = browser({ busy });
+    fill(kept, 1600);
+    server();
+    const { request } = navigator.locks;
+    let asked = 0;
+    navigator.locks.request = async (...args) => {
+      if (args[0] === PLAYING_LOCK && ++asked === 4) busy.push(PLAYING_LOCK);
+      return request(...args);
+    };
+    await expect(keepFiles(want, signal(), () => {})).rejects.toThrow('a game is open');
+    expect(kept.size).toBe(1597);
+  });
+
   it('still downloads while a game is open when there is room under the limit', async () => {
     browser({ busy: [PLAYING_LOCK] });
     server();

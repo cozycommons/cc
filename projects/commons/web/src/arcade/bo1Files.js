@@ -77,6 +77,7 @@ export function useBo1Files({ api, enabled, wants, token, mode, map }) {
   useEffect(() => {
     tries.current = 0;
     if (on) send.current();
+    return () => setKept({});
   }, [on, mode, map]);
 
   const known = on && kept.map === map;

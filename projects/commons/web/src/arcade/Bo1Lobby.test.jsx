@@ -1158,6 +1158,21 @@ describe('Black Ops files in a room', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: null }))).toBe(true), { timeout: 4000 });
   });
 
+  it('does not call a map ready from an earlier download after a stop and a new start', async () => {
+    signIn('u-guest');
+    serve(roomFor(false, null));
+    renderAt('/arcade/bo1/mp-1a2b3c');
+    await waitFor(() => expect(frame()).toBeTruthy());
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop getting maps ready' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Get maps ready while I wait' }));
+    await waitFor(() => expect(frame()).toBeTruthy());
+    expect(screen.queryByText('Nuketown is ready on this computer.')).toBeNull();
+    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
+  });
+
   it('says so when this browser has no room for the map', async () => {
     signIn('u-guest');
     serve(roomFor(false, null));

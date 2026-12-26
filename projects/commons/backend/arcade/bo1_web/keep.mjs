@@ -62,12 +62,11 @@ export async function keepFiles({ token, mode, map }, signal, tell) {
   let names = await namesIn(store);
   const drop = partsToDrop(names, parts, manifests);
   if (drop.length) {
-    await whileNobodyPlays(async () => {
-      for (const name of drop) {
-        signal.throwIfAborted();
-        await store.delete(name);
-      }
-    });
+    // One lock for each part, so a game that starts now waits for one part at most.
+    for (const name of drop) {
+      signal.throwIfAborted();
+      if (!await whileNobodyPlays(async () => { await store.delete(name); return true; })) break;
+    }
     names = await namesIn(store);
   }
   const have = new Set(names);
