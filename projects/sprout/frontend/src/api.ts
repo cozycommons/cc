@@ -311,7 +311,7 @@ async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" });
+  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" }, true);
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code =

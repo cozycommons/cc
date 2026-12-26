@@ -654,7 +654,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           if (failTicket) {
             return Response.json(
               { detail: "cache_full 503 ticket failed for videos/a1b2c3d4e5f6.mp4", code: "cache_full" },
-              { status: 503 },
+              { status: 507 },
             );
           }
           return Response.json({ base_url: "https://files.example/vid/", expires_at: "2099-01-01T00:00:00Z" });
@@ -734,7 +734,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           });
         }
         if (url.endsWith("/ticket")) {
-          return Response.json({ detail: "503 cache_full thawing sprout-movies-tv" }, { status: 503 });
+          return Response.json({ detail: "503 cache_full thawing sprout-movies-tv" }, { status: 507 });
         }
         return Response.json({ items: [] });
       }),
