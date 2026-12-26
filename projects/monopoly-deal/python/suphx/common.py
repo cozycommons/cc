@@ -27,7 +27,7 @@ def pick_device(name: str) -> torch.device:
         torch.set_float32_matmul_precision("high")
         vram_frac = os.environ.get("MD_VRAM_FRACTION")
         if vram_frac:
-            torch.cuda.set_per_process_memory_fraction(float(vram_frac), device)
+            torch.cuda.set_per_process_memory_fraction(float(vram_frac), device.index or 0)
     return device
 
 
