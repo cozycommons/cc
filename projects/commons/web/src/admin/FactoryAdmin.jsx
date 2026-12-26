@@ -116,7 +116,7 @@ export default function FactoryAdmin({ onAccessLost }) {
           })}>{data.operations[proposal.operation].sensitive ? 'Queue for approval' : 'Run now'}</Button>
         </div>}
       </>}
-      {active.length > 0 && <details className="admin-disclosure"><summary>New request</summary><form className="flex flex-col gap-3" onSubmit={submit}>
+      {active.length > 0 && <details className="admin-disclosure my-3"><summary>New request</summary><form className="flex flex-col gap-3" onSubmit={submit}>
         <Select value={selected.id} onValueChange={setGrant}>
           <SelectTrigger aria-label="Factory grant"><SelectValue /></SelectTrigger>
           <SelectContent>{active.map((item) => <SelectItem key={item.id} value={item.id}>{item.connection_id}</SelectItem>)}</SelectContent>
