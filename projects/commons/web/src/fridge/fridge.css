@@ -4048,6 +4048,50 @@ body.cc-account-body.fridge-body[data-fridge-theme="dark"] {
   height: 44px;
 }
 
+.fridge-share-matches ul {
+  margin: 0 0 8px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--yt-raised);
+  list-style: none;
+}
+
+.fridge-share-matches button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 0;
+  background: none;
+  color: var(--yt-text);
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.fridge-share-matches button:hover {
+  background: var(--yt-soft-hover);
+}
+
+.fridge-vod-surface .fridge-share-matches button:focus-visible {
+  outline-offset: -2px;
+}
+
+.fridge-share-matches button span {
+  color: var(--yt-muted);
+  font-size: 14px;
+}
+
+.fridge-share-matches p {
+  margin: 0 0 16px;
+  font-size: 13px;
+}
+
 .fridge-sharing .fridge-share-notice {
   min-height: 20px;
   color: var(--yt-muted);
