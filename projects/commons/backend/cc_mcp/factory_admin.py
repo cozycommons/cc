@@ -48,7 +48,7 @@ def register_tools(mcp, context):
 
     @mcp.tool(annotations={'readOnlyHint': True, 'openWorldHint': False})
     async def factory_admin_prepare(operation: str, arguments: dict[str, Any]) -> dict:
-        """Prepare a proposal for a Commons admin to import in Admin → Agents → Factory requests. No action runs. Use exact IDs and no secrets. For a Chat invite use project_add_member with arguments {project: 'chat', body: {email: '…', role: 'member'}}; the admin must confirm it separately."""
+        """Prepare a proposal for a Commons admin to import in Admin → Factory. No action runs. Use exact IDs and no secrets. For a Chat invite use project_add_member with arguments {project: 'chat', body: {email: '…', role: 'member'}}; the admin must confirm it separately."""
         access = context.need_scope(READ_SCOPE)
         user = await context.signed_in_user(access)
         grant = await run_in_threadpool(granted_connection, context.service_client, user, access)

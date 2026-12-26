@@ -6,7 +6,7 @@ A Commons `admin` can access analytics, manage roles, moderate Dice and Fantasy,
 use Trips account linking (still requiring trip membership), and administer hosted
 Crowdset. These are global privileges; there are no project-specific roles yet.
 
-Open `/admin`, choose **People**, find the account, tap it, and choose **Make
+Open `/admin`, find the account under **People**, tap it, and choose **Make
 admin** or **Make member**. Only verified accounts can be promoted.
 Recent role changes shows the actor, target, old/new roles, and timestamp. The
 last verified admin cannot be demoted. A stale edit returns a refresh instruction.
