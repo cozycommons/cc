@@ -45,21 +45,22 @@ async function addRobin() {
 it('adds a person, gives full kids access with one switch, and takes it all back', async () => {
   render(<FridgeSharing items={items} />);
   const panel = await addRobin();
-  expect(within(panel).getByText('Still needed for full access: Pokémon.')).toBeInTheDocument();
-  expect(within(panel).getByText('Always on')).toBeInTheDocument();
+  expect(within(panel).getByText('Every other kids game is already on for everyone.')).toBeInTheDocument();
+  expect(within(panel).getAllByRole('switch')).toHaveLength(2);
+  fireEvent.click(within(panel).getByRole('button', { name: 'Pick one by one' }));
   expect(within(panel).getByText('Can’t be shared')).toBeInTheDocument();
   expect(within(panel).getByText(/Only share this with an account of your own/)).toBeInTheDocument();
 
-  fireEvent.click(within(panel).getByRole('switch', { name: 'Pokémon' }));
-  expect(await screen.findByText('Robin has full access to the kids arcade.')).toBeInTheDocument();
+  fireEvent.click(within(panel).getByRole('switch', { name: 'Kids arcade' }));
+  expect(screen.getByText('Robin has full access to the kids arcade.')).toBeInTheDocument();
+  expect(await screen.findByText('Saved')).toBeInTheDocument();
   expect(mocked.request).toHaveBeenLastCalledWith('/fridge/grants', {
     method: 'PUT', body: { grantee_user_id: 'u1', shared: true, library_ids: ['new'] },
   });
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove all' }));
-  expect(await screen.findByText('Robin can no longer open any of your files.')).toBeInTheDocument();
-  expect(shared.size).toBe(0);
-  expect(screen.getByRole('switch', { name: 'Pokémon' })).not.toBeChecked();
+  await waitFor(() => expect(shared.size).toBe(0));
+  expect(screen.getByRole('switch', { name: 'Kids arcade' })).not.toBeChecked();
 });
 
 it('suggests usernames while typing and adds the one that is tapped', async () => {
@@ -72,7 +73,7 @@ it('suggests usernames while typing and adds the one that is tapped', async () =
   const panel = await screen.findByRole('region', { name: 'What Robin can open' });
   expect(within(panel).getByText('@robin-lee')).toBeInTheDocument();
   expect(mocked.request).toHaveBeenCalledWith('/fridge/grants/search', { method: 'POST', body: { username: 'rob' } });
-  fireEvent.click(within(panel).getByRole('switch', { name: 'Pokémon' }));
+  fireEvent.click(within(panel).getByRole('switch', { name: 'Kids arcade' }));
   expect(await screen.findByText('Robin has full access to the kids arcade.')).toBeInTheDocument();
   expect(within(panel).getByText('@robin-lee')).toBeInTheDocument();
 });
@@ -91,10 +92,48 @@ it('offers the newest files to someone who holds only an older copy, and removes
   shared.set('old', { library_id: 'old', grantee_user_id: 'u1', grantee_name: 'Robin', expires_at: null });
   render(<FridgeSharing items={items} />);
   expect(await screen.findByText(/Robin is missing the newest files/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('switch', { name: 'Pokémon' }));
-  await waitFor(() => expect(screen.getByRole('switch', { name: 'Pokémon' })).toBeChecked());
-  fireEvent.click(screen.getByRole('switch', { name: 'Pokémon' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Kids arcade' }));
+  await waitFor(() => expect(screen.getByRole('switch', { name: 'Kids arcade' })).toBeChecked());
+  fireEvent.click(screen.getByRole('switch', { name: 'Kids arcade' }));
   await waitFor(() => expect(shared.size).toBe(0));
+});
+
+it('flips at once, sends quick taps together, and keeps only the last answer', async () => {
+  const many = [...items, lib('h', 'halo-ce', '2026-12-24T00:00:00Z'), lib('m', 'mw2', '2026-12-24T00:00:00Z')];
+  render(<FridgeSharing items={many} />);
+  const panel = await addRobin();
+  const answer = mocked.request.getMockImplementation();
+  const puts = [];
+  let release;
+  mocked.request.mockImplementation((path, options) => {
+    puts.push(options.body);
+    return puts.length > 1 ? answer(path, options) : new Promise((done) => { release = () => done(answer(path, options)); });
+  });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Pick one by one' }));
+  const tap = (name) => fireEvent.click(within(panel).getByRole('switch', { name }));
+  tap('Kids arcade');
+  tap('Halo: Combat Evolved');
+  tap('Modern Warfare 2');
+  tap('Star Wars Battlefront');
+  expect(within(panel).getByRole('switch', { name: 'Games' })).toBeChecked();
+  tap('Halo: Combat Evolved');
+  expect(within(panel).getByRole('switch', { name: 'Games' })).not.toBeChecked();
+  expect(within(panel).getByText('Saving…')).toBeInTheDocument();
+  release();
+  expect(await within(panel).findByText('Saved')).toBeInTheDocument();
+  expect(puts).toHaveLength(3);
+  expect([...shared.keys()].sort()).toEqual(['bf', 'm', 'new']);
+  expect(within(panel).getByRole('switch', { name: 'Halo: Combat Evolved' })).not.toBeChecked();
+});
+
+it('switches back and says so when a change does not save', async () => {
+  render(<FridgeSharing items={items} />);
+  const panel = await addRobin();
+  mocked.request.mockRejectedValueOnce(new TypeError('Load failed'));
+  fireEvent.click(within(panel).getByRole('switch', { name: 'Games' }));
+  expect(within(panel).getByRole('switch', { name: 'Games' })).toBeChecked();
+  expect(await screen.findByRole('alert')).toHaveTextContent('That did not save, so it was switched back.');
+  expect(within(panel).getByRole('switch', { name: 'Games' })).not.toBeChecked();
 });
 
 it('shows active test accounts as quick-pick chips for one-click read-only sharing', async () => {
@@ -113,7 +152,7 @@ it('shows active test accounts as quick-pick chips for one-click read-only shari
   });
   render(<FridgeSharing items={items} />);
   expect(await screen.findByRole('button', { name: 'Sprout QA (Test)' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('switch', { name: 'Star Wars Battlefront' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Games' }));
   await waitFor(() => expect(mocked.request).toHaveBeenCalledWith('/fridge/grants', {
     method: 'PUT',
     body: { grantee_user_id: 'u-tester', shared: true, library_ids: ['bf'] },
