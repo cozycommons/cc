@@ -36,6 +36,8 @@ ENROLL_WINDOW_S = 3600
 ENROLL_PER_ADDRESS = 10
 GRANT_LOOKUP_WINDOW_S = 3600
 GRANT_LOOKUP_PER_USER = 60
+MEMBER_SEARCH_WINDOW_S = 60
+MEMBER_SEARCH_PER_USER = 40
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
 HELD_CLAIM_LEASE_SECONDS = 30
@@ -242,6 +244,7 @@ def visible_state(enrollment: dict) -> str:
 
 _enroll_attempts: dict[str, list[float]] = {}
 _grant_lookup_attempts: dict[str, list[float]] = {}
+_member_searches: dict[str, list[float]] = {}
 
 
 def enroll_allowed(address: str) -> bool:
@@ -262,6 +265,14 @@ def grant_lookup_allowed(user_id: str) -> bool:
         return False
     _grant_lookup_attempts[user_id] = recent + [moment]
     return True
+
+
+def member_search_allowed(user_id: str) -> bool:
+    moment = time.monotonic()
+    recent = [t for t in _member_searches.get(user_id, []) if moment - t < MEMBER_SEARCH_WINDOW_S]
+    allowed = len(recent) < MEMBER_SEARCH_PER_USER
+    _member_searches[user_id] = recent + [moment] if allowed else recent
+    return allowed
 
 
 def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
@@ -572,6 +583,10 @@ MAX_SHARE_CHANGE = 100
 class GrantCreate(Strict):
     grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class MemberSearch(Strict):
+    username: Annotated[str, StringConstraints(min_length=2, max_length=31)]
 
 
 class PersonLookup(Strict):
@@ -1173,6 +1188,17 @@ def find_grantee(request: Request, user=Depends(current_user_live),
     refuse_app_callers(request)
     member_id = looked_up_member(fridge, str(user.id), parsed(raw, PersonLookup).grantee)
     return {'grantee_user_id': member_id, 'grantee_name': fridge.display_names([member_id]).get(member_id)}
+
+
+@router.post('/grants/search')
+def search_grantees(request: Request, user=Depends(current_user_live),
+                    raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, MemberSearch)
+    if not member_search_allowed(str(user.id)):
+        raise FridgeError(429, 'rate_limited')
+    return {'people': fridge.search_members(form.username, str(user.id))}
 
 
 @router.put('/grants')

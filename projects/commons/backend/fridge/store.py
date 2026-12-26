@@ -7,6 +7,8 @@ import threading
 from postgrest.exceptions import APIError
 from supabase import Client
 
+from commons_account.profile import suggest_username
+
 logger = logging.getLogger(__name__)
 
 NODE_COLUMNS = ('id,owner_user_id,name,platform,age_public_key,fingerprint,has_drive,approved_at,last_seen_at,'
@@ -21,6 +23,22 @@ MEMBER_COLUMNS = 'path,size,sha256,content_type'
 ITEM_COLUMNS = 'item_id,library_id,path,size,sha256,state,bytes_ready,pinned,task_id,last_access_at,expires_at'
 SETTINGS_DEFAULTS = {'auto_approve_tailnet': True, 'cache_ttl_hours': 168}
 USERNAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{1,30}$')
+USERNAME_PART_RE = re.compile(r'[a-z0-9_-]{2,30}')
+EMAIL_RE = re.compile(r'[^\s@]+@[^\s@]+\.[^\s@]+')
+MEMBER_SEARCH_LIMIT = 6
+MEMBER_SEARCH_SCAN = 60
+
+
+def _made_from(username: str, text: str) -> bool:
+    base = suggest_username(text)
+    return re.fullmatch(rf'{base}(-[0-9]{{1,2}})?|{base[:22]}-[0-9a-f]{{6}}', username) is not None
+
+
+def _shows_email(username: str, name: str, email: str) -> bool:
+    mailbox = email.split('@')[0]
+    if not mailbox or not _made_from(username, mailbox):
+        return False
+    return name.lower() == mailbox.lower() or not _made_from(username, name)
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -256,10 +274,34 @@ class Store:
             return {}
         out: dict[str, str] = {}
         for row in rows:
-            name = (row.get('display_name') or row.get('username') or '').strip()
+            name = (row.get('display_name') or '').strip()
+            if not name or EMAIL_RE.search(name):
+                name = row.get('username')
             if name and row.get('user_id'):
                 out[row['user_id']] = name
         return out
+
+    def search_members(self, query: str, searcher_id: str) -> list[dict]:
+        part = query.strip().removeprefix('@').lower()
+        if not USERNAME_PART_RE.fullmatch(part):
+            return []
+        rows = (self.client.table('commons_profiles').select('user_id,display_name,username')
+                .like('username', '%' + part.replace('_', r'\_') + '%').neq('user_id', searcher_id)
+                .order('username').limit(MEMBER_SEARCH_SCAN).execute().data or [])
+        if not rows:
+            return []
+        emails = {row['user_id']: row.get('email') or '' for row in
+                  (self.client.table('commons_accounts').select('user_id,email')
+                   .in_('user_id', [row['user_id'] for row in rows]).execute().data or [])}
+        people = []
+        for row in rows:
+            user_id, username, name = row['user_id'], row['username'], (row.get('display_name') or '').strip()
+            if user_id not in emails or _shows_email(username, name, emails[user_id]):
+                continue
+            hidden = EMAIL_RE.search(name) or name.lower() == emails[user_id].split('@')[0].lower()
+            people.append({'user_id': user_id, 'username': username, 'name': None if hidden else name or None})
+        people.sort(key=lambda person: (not person['username'].startswith(part), person['username']))
+        return people[:MEMBER_SEARCH_LIMIT]
 
     def find_member(self, identifier: str) -> str | None:
         cleaned = identifier.strip()

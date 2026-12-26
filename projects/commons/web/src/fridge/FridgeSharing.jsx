@@ -5,12 +5,34 @@ import { commonsRequest } from '../components/commonsIdentity.js';
 import { formatBytes, problem } from './fridgeContent.js';
 import { SECTIONS, peopleOf, rowState, shareRows } from './sharing.js';
 
-const nameOf = (person) => person.name || person.typed || `Account ${person.id.slice(0, 8)}`;
+const SEARCH_DELAY_MS = 250;
+const usernamePart = (typed) => {
+  const part = typed.trim().replace(/^@/, '').toLowerCase();
+  return /^[a-z0-9_-]{2,30}$/.test(part) ? part : '';
+};
+const nameOf = (person) => person.name || (person.username && `@${person.username}`) || `Account ${person.id.slice(0, 8)}`;
 
 function lookupProblem(err) {
   if (err?.code === 'not_found') return 'No account matches that. They need to sign in to Cozy Commons once first.';
   if (err?.code === 'invalid_request') return 'That is your own account. Enter a different one.';
   return problem(err);
+}
+
+function useMatches(typed) {
+  const part = usernamePart(typed);
+  const [found, setFound] = useState({ part: '', people: [], failed: '' });
+  useEffect(() => {
+    if (!part) return undefined;
+    let gone = false;
+    const timer = setTimeout(() => {
+      commonsRequest('/fridge/grants/search', { method: 'POST', body: { username: part } }).then(
+        (answer) => { if (!gone) setFound({ part, people: answer.people || [], failed: '' }); },
+        (err) => { if (!gone) setFound({ part, people: [], failed: problem(err) }); },
+      );
+    }, SEARCH_DELAY_MS);
+    return () => { gone = true; clearTimeout(timer); };
+  }, [part]);
+  return part ? { ...found, waiting: found.part !== part } : { people: [], failed: '', waiting: false, idle: true };
 }
 
 function ShareRow({ row, person, busy, onChange }) {
@@ -67,6 +89,14 @@ function KidsStatus({ rows, person }) {
   );
 }
 
+function searchHint({ idle, waiting, failed, people }) {
+  if (idle) return 'Type at least 2 letters of a username, or a full email.';
+  if (waiting) return 'Looking…';
+  if (failed) return failed;
+  if (people.length > 0) return 'Tap the right person.';
+  return 'No matches. Check the spelling, or type their full email and tap Add.';
+}
+
 export default function FridgeSharing({ items }) {
   const [grants, setGrants] = useState(null);
   const [testAccounts, setTestAccounts] = useState([]);
@@ -77,7 +107,9 @@ export default function FridgeSharing({ items }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const hintId = useId();
   const [attempt, setAttempt] = useState(0);
+  const matches = useMatches(typed);
 
   useEffect(() => {
     let gone = false;
@@ -135,19 +167,22 @@ export default function FridgeSharing({ items }) {
     setNotice(said);
   });
 
+  const choose = (entry) => {
+    setAdded((list) => [...list.filter(({ id }) => id !== entry.id), { ...entry, grants: new Map() }]);
+    setPicked(entry.id);
+    setTyped('');
+    setAdding(false);
+    setError('');
+    setNotice('');
+  };
+
   const add = (event) => {
     event.preventDefault();
     const grantee = typed.trim();
     if (!grantee) return;
     run(async () => {
       const found = await commonsRequest('/fridge/grants/person', { method: 'POST', body: { grantee } });
-      setAdded((list) => [
-        ...list.filter(({ id }) => id !== found.grantee_user_id),
-        { id: found.grantee_user_id, name: found.grantee_name || null, typed: grantee, grants: new Map() },
-      ]);
-      setPicked(found.grantee_user_id);
-      setTyped('');
-      setAdding(false);
+      choose({ id: found.grantee_user_id, name: found.grantee_name || null, username: usernamePart(grantee) || null });
     }, lookupProblem);
   };
 
@@ -158,6 +193,7 @@ export default function FridgeSharing({ items }) {
       : <p role="status" className="cc-account-muted">Loading who you share with…</p>;
   }
 
+  const usernames = new Map(added.filter((entry) => entry.username).map((entry) => [entry.id, entry.username]));
   const showForm = adding || people.length === 0;
   return (
     <div className="fridge-sharing">
@@ -187,10 +223,11 @@ export default function FridgeSharing({ items }) {
       {showForm && (
         <form className="cc-fridge-share-form fridge-share-add" onSubmit={add}>
           <label>
-            <span>Their email or username</span>
+            <span>Their username or email</span>
             <input
               type="text"
-              inputMode="email"
+              placeholder="Start typing a username"
+              aria-describedby={hintId}
               autoComplete="off"
               autoCapitalize="none"
               spellCheck="false"
@@ -206,6 +243,23 @@ export default function FridgeSharing({ items }) {
           </button>
         </form>
       )}
+      {showForm && (
+        <div className="fridge-share-matches">
+          {matches.people.length > 0 && (
+            <ul aria-label="Matching usernames" aria-busy={matches.waiting}>
+              {matches.people.map((match) => (
+                <li key={match.user_id}>
+                  <button type="button" disabled={busy} onClick={() => choose({ id: match.user_id, name: match.name, username: match.username })}>
+                    <strong>@{match.username}</strong>
+                    {match.name && <span>{match.name}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p id={hintId} role="status" className="cc-account-muted">{searchHint(matches)}</p>
+        </div>
+      )}
 
       {error && <p role="alert" className="cc-notice cc-notice--error">{error}</p>}
       <p role="status" className="fridge-share-notice">{notice}</p>
@@ -215,7 +269,7 @@ export default function FridgeSharing({ items }) {
           <div className="fridge-share-person">
             <div>
               <h4>{nameOf(person)}</h4>
-              {person.typed && person.typed !== person.name && <span className="cc-account-muted">{person.typed}</span>}
+              {person.name && usernames.get(person.id) && <span className="cc-account-muted">@{usernames.get(person.id)}</span>}
             </div>
             {person.grants.size > 0 && (
               <button
