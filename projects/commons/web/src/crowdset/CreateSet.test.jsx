@@ -7,11 +7,11 @@ import { matchesSearch } from './setDetails';
 afterEach(cleanup);
 const event = { id: 'event', name: 'Artist', artist: 'Artist', venue: 'Brooklyn', starts_at: '2026-10-20T03:00:00Z', ends_at: '2026-10-20T05:00:00Z', timezone: 'America/New_York' };
 function fill() {
-  for (const [label, value] of Object.entries({ Artist: ' Artist ', Venue: ' Brooklyn ', Start: '2026-10-19T23:00', End: '2026-10-20T01:00', 'Time zone': 'America/New_York' })) {
-    const input = screen.getByLabelText(label);
-    if (label === 'Start' || label === 'End') fireEvent.input(input, { target: { value } });
-    else fireEvent.change(input, { target: { value } });
+  for (const [label, value] of Object.entries({ Artist: ' Artist ', Venue: ' Brooklyn ', Start: '2026-10-19T23:00', End: '2026-10-20T01:00' })) {
+    fireEvent.input(screen.getByLabelText(label), { target: { value } });
   }
+  fireEvent.click(screen.getByRole('combobox', { name: 'Time zone' }));
+  fireEvent.click(screen.getByRole('option', { name: 'America/New York' }));
   fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
 }
 
@@ -40,7 +40,7 @@ it('rejects a range whose end equals its start', () => {
   render(<CreateSet sets={[]} structured onCreate={onCreate} />);
   fill();
   onCreate.mockClear();
-  fireEvent.change(screen.getByLabelText('End'), { target: { value: '2026-10-19T23:00' } });
+  fireEvent.input(screen.getByLabelText('End'), { target: { value: '2026-10-19T23:00' } });
   fireEvent.click(screen.getByRole('button', { name: 'Create set' }));
   expect(screen.getByRole('alert')).toHaveTextContent('End must be after start.');
   expect(onCreate).not.toHaveBeenCalled();

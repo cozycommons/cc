@@ -59,7 +59,7 @@ function BackButton({ home, fallback, disabled }) {
 // in-app page, defaulting to the product home. It is disabled with the product link.
 export default function SiteHeader({
   product, to, icon, children, onProductClick, productDisabled = false, back = true, backFallback,
-  accountItems, onSignIn, returnTo,
+  accountItems, onSignIn, returnTo, reloadHome = false,
 }) {
   const chefsApp = window.location.hostname === 'chefs.cozycommons.dev';
   const HomeLink = chefsApp ? 'a' : Link;
@@ -68,7 +68,7 @@ export default function SiteHeader({
       {/* One lockup: the mascot, then the product's sticker and name. */}
       <div className="cc-sitebar-lockup">
         {product && to && back && <BackButton home={to} fallback={backFallback} disabled={productDisabled} />}
-        <HomeLink {...(chefsApp ? { href: 'https://cozycommons.dev/' } : { to: '/' })} className="cc-sitebar-home" aria-label="Cozy Commons home">
+        <HomeLink {...(chefsApp ? { href: 'https://cozycommons.dev/' } : { to: '/', reloadDocument: reloadHome })} className="cc-sitebar-home" aria-label="Cozy Commons home">
           {/* The site has no dark theme, so the header keeps the light palette in every colour scheme. */}
           <CozyMascot size={32} tone="light" animated className="cc-sitebar-mascot" />
           {!product && <span className="cc-sitebar-site">Cozy Commons</span>}

@@ -1,5 +1,9 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
+import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
 import { request } from './api';
+import Disclosure from './Disclosure';
 
 export default function YouTubeImport({ set, disabled, onUpdate }) {
   const [url, setUrl] = React.useState('');
@@ -21,20 +25,21 @@ export default function YouTubeImport({ set, disabled, onUpdate }) {
 
   return <div className="cs-youtube">
     <form onSubmit={submit}>
-      <label htmlFor="youtube-url">Or add from YouTube</label>
+      <Field name="youtube-url" disabled={disabled || submitting}>
+      <FieldLabel>Or add from YouTube</FieldLabel>
       <div className="cs-youtube-fields">
-        <input id="youtube-url" type="url" placeholder="https://youtu.be/…" value={url} maxLength={2048}
-          disabled={disabled || submitting} onChange={(event) => setUrl(event.target.value)} required />
-        <button type="submit" disabled={disabled || submitting || !url.trim()}>{submitting ? 'Adding…' : 'Add video'}</button>
+        <Input className="min-h-11" type="url" placeholder="https://youtu.be/…" value={url} maxLength={2048}
+          disabled={disabled || submitting} onValueChange={setUrl} required />
+        <Button type="submit" size="lg" variant="outline" disabled={disabled || submitting || !url.trim()}>{submitting ? 'Adding…' : 'Add video'}</Button>
       </div>
+      </Field>
     </form>
-    {!error && job?.state === 'failed' && set.clips?.length > 0 ? <details className="cs-meta">
-      <summary>Previous YouTube import failed</summary>
+    {!error && job?.state === 'failed' && set.clips?.length > 0 ? <Disclosure className="cs-meta" label="Previous YouTube import failed">
       <p>{job.error}</p>
-      <button disabled={disabled || submitting} onClick={() => setUrl(job.url)}>Use link again</button>
-    </details> : (error || job?.state === 'failed') && <div role="alert" className="cs-error">
+      <Button variant="outline" disabled={disabled || submitting} onClick={() => setUrl(job.url)}>Use link again</Button>
+    </Disclosure> : (error || job?.state === 'failed') && <div role="alert" className="cs-error">
       {error || job.error}
-      {!error && <button disabled={disabled || submitting} onClick={() => { setUrl(job.url); setError(''); }}>Use link again</button>}
+      {!error && <Button variant="outline" disabled={disabled || submitting} onClick={() => { setUrl(job.url); setError(''); }}>Use link again</Button>}
     </div>}
   </div>;
 }

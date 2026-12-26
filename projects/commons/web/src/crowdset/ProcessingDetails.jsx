@@ -1,10 +1,10 @@
 import React from 'react';
+import Disclosure from './Disclosure';
 
 export default function ProcessingDetails({ set }) {
   const progress = set.processing;
   const events = set.processing_events || [];
-  return <details className="cs-processing-details">
-    <summary>Processing details</summary>
+  return <Disclosure className="cs-processing-details" label="Processing details">
     <dl>
       <dt>Status</dt><dd>{set.stage || set.status}</dd>
       {progress?.engine && <><dt>Renderer</dt><dd>{progress.engine === 'h264_nvenc' ? 'PC · NVIDIA GPU' : 'PC · CPU'}</dd></>}
@@ -15,5 +15,5 @@ export default function ProcessingDetails({ set }) {
     {events.length ? <ol aria-label="Processing events">{events.map((event, index) => <li key={`${event.at}-${index}`}>
       <time dateTime={new Date(event.at * 1000).toISOString()}>{new Date(event.at * 1000).toLocaleTimeString()}</time> {event.message}
     </li>)}</ol> : <p className="cs-meta">Events will appear as the worker reports progress.</p>}
-  </details>;
+  </Disclosure>;
 }
