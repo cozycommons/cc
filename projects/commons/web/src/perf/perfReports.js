@@ -13,6 +13,8 @@ const OUTCOMES = {
   aborted: ['loading', 'download'], reloaded: ['retry', 'download'],
 };
 
+const stageFacts = (stages) => Object.fromEntries(Object.entries(stages ?? {}).map(([name, ms]) => [name, Math.round(Math.min(300_000, Math.max(0, ms)))]));
+
 function recall(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
@@ -72,7 +74,7 @@ export function createReporter(to) {
 
   to.useTickets(getTicket);
   return {
-    loadReport({api, token, report}) {
+    loadReport({api, token, report, stages}) {
       if (!to.on) return;
       auth = {api, token};
       const [status, stage, errorClass] = OUTCOMES[report.outcome] || [];
@@ -82,7 +84,7 @@ export function createReporter(to) {
       const event = {
         trace, status, outcome: report.outcome, stage: code.stage || stage, error_class: code.errorClass || errorClass, photo_code: report.photo_code,
         surface: report.surface, game: report.game, request_id: report.request_id, ready_ms: report.ready_ms, first_frame_ms: report.first_frame_ms,
-        cache: cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
+        ...stageFacts(stages), cache: cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
       };
       to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));
     },

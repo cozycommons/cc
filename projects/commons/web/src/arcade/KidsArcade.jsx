@@ -389,6 +389,7 @@ export default function KidsArcade() {
     postLoadReport({
       api,
       token: session?.access_token,
+      stages: record.stageTimes?.(),
       report: {
         launch_id: record.launchId,
         game: record.game,
@@ -666,6 +667,7 @@ export default function KidsArcade() {
     const shelfRecord = !guest && !visitMetaRef.current?.shelfReported
       ? {
         launchId: makeLaunchId(),
+        stageTimes: tracker.stageTimes,
         game: '_shelf',
         entrySource: 'shelf',
         group: 'kids',
@@ -868,6 +870,7 @@ export default function KidsArcade() {
     const group = game.id === POKEMON ? 'handheld' : 'kids';
     const record = {
       launchId: makeLaunchId(),
+      stageTimes: tracker.stageTimes,
       game: game.id,
       entrySource,
       group,

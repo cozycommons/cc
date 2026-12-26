@@ -44,7 +44,8 @@ export const SCHEMA = `
     affected_pseudonyms TEXT NOT NULL,
     event_count INTEGER NOT NULL,
     impact_score INTEGER NOT NULL,
-    sample_traces TEXT NOT NULL
+    sample_traces TEXT NOT NULL,
+    recent TEXT NOT NULL
   );
   CREATE TABLE rollups_hourly (
     hour INTEGER NOT NULL,

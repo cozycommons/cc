@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
@@ -21,7 +22,8 @@ from fastapi.testclient import TestClient
 from arcade import performance
 from cozy_perf import limiter, ring, schema, ticket
 from cozy_perf.limiter import BackpressureMiddleware, LoadGauge
-from cozy_perf.ring import PerfRing
+from cozy_perf.ring import PerfRing, record_thaw
+from fridge.metrics import ThawClock
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -470,6 +472,20 @@ def test_slow_and_failed_requests_go_into_the_ring_with_their_trace(monkeypatch)
     assert (event["event"], event["route"], event["request_id"], event["error_type"]) == (
         "server_error", "/arcade/w/{ticket}/fail", "cz-4f3a91c07be2d568-1", "RuntimeError")
     assert "secret" not in json.dumps(event)
+
+
+def test_a_slow_thaw_goes_into_the_ring_in_its_three_parts():
+    held, seconds = PerfRing(), iter([0.0, 4.0, 6.0, 0.0, 0.1, 0.2])
+    clock = ThawClock(lambda: next(seconds))
+    clock.on_timed = partial(record_thaw, held)
+    for total in (9000, 200):
+        clock.claimed("task")
+        clock.first_byte("task")
+        clock.finished("task", "owner", total)
+    [event] = [json.loads(line) for line in held.drain()[0]]
+    assert follows_schema(event)
+    assert [event[name] for name in ("event", "duration_ms", "queue_ms", "first_byte_ms", "transfer_ms")] == ["fridge_thaw", 9000, 3000, 4000, 2000]
+    assert "owner" not in json.dumps(event)
 
 
 WIRED = '''

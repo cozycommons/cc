@@ -11,6 +11,7 @@ import re
 from collections import deque
 from contextlib import suppress
 from threading import Lock
+from time import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -27,6 +28,7 @@ REFUSED = {400, 413, 422}
 BUILD = re.compile(r"[0-9a-f]{7,40}")
 FLUSH_INTERVAL_SECONDS = 60.0
 UPLOAD_TIMEOUT_SECONDS = 5.0
+SLOW_THAW_MS = 3000
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -88,6 +90,13 @@ class PerfRing:
             self._bytes += sum(map(len, events))
             self._dropped += dropped
             self._trim()
+
+
+def record_thaw(ring: PerfRing, queue_ms: int, first_byte_ms: int, transfer_ms: int) -> None:
+    total = queue_ms + first_byte_ms + transfer_ms
+    if total >= SLOW_THAW_MS:
+        ring.record({"v": 1, "at": round(time() * 1000), "event": "fridge_thaw", "route": "fridge thaw", "status": 200, "duration_ms": total,
+                     "queue_ms": queue_ms, "first_byte_ms": first_byte_ms, "transfer_ms": transfer_ms})
 
 
 def ingest_url(environ=os.environ) -> str | None:

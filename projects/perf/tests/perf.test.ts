@@ -427,6 +427,63 @@ describe("reading", () => {
     expect((await perf.snapshot()).etag).toBe(second.etag);
   });
 
+  test("the summary has what the workbench shows", async () => {
+    const summary = async () => JSON.parse((await perf.snapshot()).body);
+    const thaw = (ms: number) => failure({ event: "fridge_thaw", route: "fridge thaw", status: 200, duration_ms: ms, queue_ms: 100, first_byte_ms: 200, transfer_ms: ms - 300 });
+    await browser([load({ first_frame_ms: 12_000 }), load({ cache: "hit", ready_ms: 700, first_frame_ms: undefined }), stuck({ app: "arcade", surface: "bo1", game: "zombies" })]);
+    await api([thaw(3000), thaw(9000), failure(), failure({ event: "slow_request", status: 200, duration_ms: 6000, route: "/trips" }), failure({ event: "shed_request", status: 503 })], { build: NEW });
+    expect(await summary()).toMatchObject({
+      statuses: { new: 1 }, closed: [], partial: false,
+      apps: [{ app: "arcade", surface: null, name: null, stuck: 1, raw_ms: [] }, { app: "commons", surface: null, name: null, launches: 2, samples: 2, raw_ms: [12_000, 700] }],
+      surfaces: [{ app: "arcade", surface: "bo1", name: null }, { app: "commons", surface: "kids", name: null, cache: { hit: 1, partial: 0, miss: 1, evicted: 0 } }],
+      last_day: [{ name: "zombies" }, { name: "bath-time" }],
+      api: {
+        slow_request: 1, server_error: 1, shed_request: 1,
+        routes: [{ route: "/arcade/package", server_error: 1, shed_request: 1, slow_request: 0 }, { route: "/trips", slow_request: 1, worst_ms: 6000 }],
+      },
+      fridge: { thaws: 2, phases: { queue: { p50_ms: 100 }, first_byte: { p95_ms: 200 } } },
+      builds: [{ sha: NEW }, { sha: OLD, first_seen_at: new Date(NOW).toISOString() }],
+    });
+    await perf.setStatus("PERF-1", "muted", null);
+    expect(await summary()).toMatchObject({ issues: [], closed: [{ id: "PERF-1", status: "muted" }] });
+  });
+
+  test("a game with enough loads has percentiles in the place of single times", async () => {
+    await perf.setLimits({ verified: { burst: 1e6, perMinute: 30 } });
+    await browser(Array.from({ length: 30 }, () => load()));
+    const [game] = JSON.parse((await perf.snapshot()).body).last_day;
+    expect([game.samples, game.low_sample, game.p99_ms, "raw_ms" in game]).toEqual([30, false, 1000, false]);
+  });
+
+  test("an issue counts its events by the hour, for one day", async () => {
+    await browser([stuck(), stuck()]);
+    await perf.setClock(NOW + 2 * 60 * MINUTE);
+    await browser([stuck({ at: NOW + 2 * 60 * MINUTE })]);
+    const recent = async () => (await inbox())[0].recent;
+    expect([(await recent()).length, (await recent()).slice(-3)]).toEqual([24, [2, 0, 1]]);
+    await perf.setClock(NOW + 25 * 60 * MINUTE);
+    expect((await recent()).slice(0, 2)).toEqual([1, 0]);
+  });
+
+  test("a slow thaw is kept with its phases and never opens an issue", async () => {
+    await api(Array.from({ length: 5 }, (_, n) => failure({ event: "fridge_thaw", route: "/fridge/file", status: 200, duration_ms: 90_000 + n, queue_ms: 80_000, first_byte_ms: 4.6, transfer_ms: 9000 })));
+    expect(await inbox()).toEqual([]);
+    expect((await perf.events(1)).events[0]).toMatchObject({ stage: "fridge_thaw", error_class: null, phases_ms: { queue: 80_000, first_byte: 5, transfer: 9000 } });
+  });
+
+  test("a code finds the whole load: its report, its good end and its slow requests", async () => {
+    await browser([stuck({ trace: TRACE, photo_code: CODE, connect_ms: 90, download_ms: 20_000.4 })]);
+    await perf.setClock(NOW + MINUTE);
+    await browser([load({ trace: TRACE, at: NOW + MINUTE, first_frame_ms: 40_000 })]);
+    await api([
+      failure({ event: "slow_request", status: 200, duration_ms: 4000, request_id: `cz-${TRACE}-3`, at: NOW + 2 * MINUTE }),
+      failure({ event: "slow_request", status: 200, duration_ms: 4000, request_id: "cz-ffffffffffffffff-1" }),
+    ]);
+    const found = await perf.code(CODE);
+    expect(found?.events.map(({ surface, outcome, request_id: id }) => [surface, outcome, id])).toEqual([["kids", "painted", null], ["kids", "stuck", null], ["api", null, `cz-${TRACE}-3`]]);
+    expect(found?.events[1].stages_ms).toEqual({ connect: 90, download: 20_000 });
+  });
+
   test("the summary stays small in a day full of trouble", async () => {
     await perf.setLimits({ verified: { burst: 1e6, perMinute: 30 } });
     const name = (n: number) => `${"long-name-".repeat(3)}${n}`;

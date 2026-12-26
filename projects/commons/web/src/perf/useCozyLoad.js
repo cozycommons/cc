@@ -2,6 +2,16 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createLoadTracker} from '@cozy/perf/progress.mjs';
 import {makeIncident} from './incident.js';
 
+// How long a load spent in each stage it went through, up to now for the one it is in.
+function stageClock() {
+  const marks = [];
+  return {
+    see(stage) { if (marks.at(-1)?.stage !== stage) marks.push({stage, at: performance.now()}); },
+    read: () => Object.fromEntries(marks.filter(({stage}) => stage !== 'ready')
+      .map(({stage, at}, index) => [`${stage}_ms`, (marks[index + 1]?.at ?? performance.now()) - at])),
+  };
+}
+
 export function useCozyLoad(limits) {
   const [load, setLoad] = useState(null);
   const tracker = useRef(null);
@@ -20,8 +30,12 @@ export function useCozyLoad(limits) {
   const begin = useCallback((options) => {
     drop();
     const mine = run.current;
-    const onChange = (state) => { if (mine === run.current) setLoad(state); };
-    tracker.current = createLoadTracker({limits: limitsRef.current, ...options, onChange});
+    const times = stageClock();
+    const onChange = (state) => {
+      times.see(state.stage);
+      if (mine === run.current) setLoad(state);
+    };
+    tracker.current = {...createLoadTracker({limits: limitsRef.current, ...options, onChange}), stageTimes: times.read};
     return tracker.current;
   }, [drop]);
   // A crash during play has no load left to fail, so it gets a code of its own on the same trace.

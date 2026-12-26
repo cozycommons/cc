@@ -1,7 +1,7 @@
 import { sqliteObject } from "@cozy/app/worker";
 import { decodePhotoCode } from "../../../packages/cozy-perf/src/photoCode.mjs";
 import {
-  ISSUE_ID, SEVERITIES, SLO_MS, dayStart, type ArchivePage, type Batch, type IngestResult, type IssueStatus, type Severity,
+  ISSUE_ID, SEVERITIES, dayStart, type ArchivePage, type Batch, type IngestResult, type IssueStatus, type Severity,
 } from "./contract";
 import { detail, fingerprintOf, newIssue, summarize, touch, type Issue } from "./issues";
 import {
@@ -9,6 +9,7 @@ import {
   type Priority, type Row, type Shown,
 } from "./rows";
 import { SCHEMA } from "./schema";
+import { SLO_MS, THAW_PHASES } from "./stages";
 
 export const LIMITS = {
   rowWritesPerDay: 40_000,
@@ -43,6 +44,11 @@ const SERVER_ERRORS = { count: 3, windowMs: 10 * MINUTE };
 /** An outbox or a ring can hold events for a while, so older ones may still come in beside a new one. */
 const LATE_MS = HOUR;
 const GOOD_LOADS_READ = 5_000;
+/** The most events that one summary reads. A read of the whole day each minute could use up the free plan. */
+const SUMMARY_EVENTS = 5_000;
+const SUMMARY_BUILDS = 8;
+const SUMMARY_ROUTES = 12;
+const CLOSED_ISSUES = 10;
 const RESOLVED_GRACE_MS = DAY;
 
 type Counts = Record<string, number>;
@@ -58,6 +64,30 @@ interface Snapshot { etag: string; built_at: number; through_seq: number; body: 
 const total = (counts: Counts) => Object.values(counts).reduce((sum, count) => sum + count, 0);
 const seqAt = (at: number) => at * 1000;
 const parsed = <T>(rows: { body: string }[]): T[] => rows.map(({ body }) => JSON.parse(body));
+
+interface Group { app: string; surface: string | null; name: string | null }
+
+function apiSummary(events: Shown[]) {
+  const count = (list: Shown[], stage: string) => list.filter((event) => event.stage === stage).length;
+  const tally = (list: Shown[]) => ({
+    slow_request: count(list, "slow_request"), server_error: count(list, "server_error"), shed_request: count(list, "shed_request"),
+  });
+  const requests = events.filter(({ stage }) => stage !== "fridge_thaw");
+  const routes = [...Map.groupBy(requests, ({ route }) => route ?? "")].map(([route, list]) => ({
+    route, ...tally(list), worst_ms: Math.max(...list.map(({ duration_ms: ms }) => ms ?? 0)), last_at: list[0].at,
+  }));
+  const failures = (each: (typeof routes)[number]) => each.server_error + each.shed_request;
+  return { ...tally(requests), routes: routes.sort((a, b) => failures(b) - failures(a) || b.worst_ms - a.worst_ms).slice(0, SUMMARY_ROUTES) };
+}
+
+function thawSummary(events: Shown[]) {
+  const thaws = events.filter(({ stage }) => stage === "fridge_thaw");
+  const spread = (values: number[]) => ({ p50_ms: percentile(values, 0.5), p95_ms: percentile(values, 0.95) });
+  return {
+    thaws: thaws.length, total: spread(thaws.flatMap(({ duration_ms: ms }) => ms ?? [])),
+    phases: Object.fromEntries(THAW_PHASES.map((phase) => [phase, spread(thaws.flatMap(({ phases_ms: ms }) => ms?.[phase] ?? []))])),
+  };
+}
 
 export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
   protected limits: Limits = LIMITS;
@@ -375,7 +405,7 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
       SELECT * FROM issues WHERE status NOT IN ('resolved', 'muted') AND last_seen_at >= ? AND severity IN (${wanted.map(() => "?").join(", ")})
       ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, impact_score DESC, n LIMIT ?
     `, this.now() - days * DAY, ...wanted, limit).toArray();
-    return { issues: issues.map(summarize) };
+    return { issues: issues.map((issue) => summarize(issue, this.now())) };
   }
 
   private find(id: string) {
@@ -385,7 +415,7 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
 
   issue(id: string) {
     const issue = this.find(id);
-    return issue && { issue: detail(issue) };
+    return issue && { issue: detail(issue, this.now()) };
   }
 
   setStatus(id: string, status: IssueStatus, sha: string | null): Record<string, unknown> | "busy" | null {
@@ -406,9 +436,16 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
   code(code: string) {
     const found = decodePhotoCode(code);
     if (!found.ok || !found.tracePrefix) return null;
-    const incidents = this.db.query<{ body: string }>("SELECT body FROM incidents WHERE trace_prefix = ? ORDER BY seq DESC LIMIT 20", found.tracePrefix).toArray();
+    const prefix = found.tracePrefix;
+    const incidents = this.db.query<{ body: string }>("SELECT body FROM incidents WHERE trace_prefix = ? ORDER BY seq DESC LIMIT 20", prefix).toArray();
+    // A load that got stuck and then opened after all has its good end only here. "g" sorts after every hex digit.
+    const loads = ["", "anonymous:"].flatMap((sender) => this.db.query<{ body: string }>(
+      "SELECT body FROM events WHERE key >= ? AND key < ? LIMIT 20", sender + prefix, `${sender}${prefix}g`).toArray());
+    const events = parsed<Shown>([...new Set([...incidents, ...loads].map(({ body }) => body))].map((body) => ({ body })));
     return {
-      photo_code: found.normalized, stage: found.stage, error_class: found.errorClass, trace_prefix: found.tracePrefix, events: parsed<Shown>(incidents),
+      photo_code: found.normalized, stage: found.stage, error_class: found.errorClass, trace_prefix: prefix,
+      // What the page said comes first, because only that names the game.
+      events: events.sort((a, b) => Number(a.surface === "api") - Number(b.surface === "api") || b.at.localeCompare(a.at)),
     };
   }
 
@@ -481,6 +518,26 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
     return next;
   }
 
+  /** The newest events of a day in one read: how long each load took, the slow ones, and what the API reported. */
+  private newest(from: number) {
+    const rows = this.db.query<{ seq: number; verified: number; app: string; surface: string; name: string; duration: number | null; launch: string; body: string | null }>(`
+      SELECT seq, verified, app, surface, name, duration, substr(key, 1, 16) AS launch, CASE WHEN surface = 'api' THEN body END AS body
+      FROM events WHERE seq >= ? ORDER BY seq DESC LIMIT ?
+    `, from, SUMMARY_EVENTS).toArray();
+    const known = rows.filter(({ verified }) => verified);
+    // "ready" and the first frame are one load, and the newer of them has the better time.
+    const launches = new Map<string, { app: string; surface: string; name: string; ms: number }>();
+    for (const { launch, app, surface, name, duration } of known) {
+      if (duration !== null && !launches.has(launch)) launches.set(launch, { app, surface, name, ms: duration });
+    }
+    const slow = known.filter(({ duration }) => duration !== null && duration > SLO_MS).slice(0, 20)
+      .flatMap(({ seq }) => this.db.query<{ body: string }>("SELECT body FROM events WHERE seq = ?", seq).toArray());
+    return {
+      times: [...launches.values()].reverse(), slow: parsed<Shown>(slow), partial: rows.length === SUMMARY_EVENTS,
+      server: parsed<Shown>(known.flatMap(({ body }) => (body === null ? [] : [{ body }]))),
+    };
+  }
+
   private summary(now: number) {
     const today = this.today(now);
     const hour = Math.floor(now / HOUR);
@@ -500,12 +557,17 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
     };
     const known = rollups.filter(({ verified }) => verified);
     const lastDay = rollups.filter((rollup) => rollup.hour > hour - 24);
-    const targets = [...Map.groupBy(lastDay.filter(({ verified }) => verified), ({ app, surface, name }) => JSON.stringify([app, surface, name])).values()]
-      .map((group) => ({ app: group[0].app, surface: group[0].surface, name: group[0].name, ...add(group) }))
-      .sort((a, b) => b.stuck + b.errors - (a.stuck + a.errors) || b.launches - a.launches);
-    const slow = this.db.query<{ body: string }>(
-      "SELECT body FROM events WHERE seq >= ? AND verified = 1 AND duration > ? ORDER BY seq DESC LIMIT 20", seqAt(now - DAY), SLO_MS,
-    ).toArray();
+    const pages = lastDay.filter(({ verified, surface }) => verified && surface !== "api");
+    const { times, slow, server, partial } = this.newest(seqAt((hour - 23) * HOUR));
+    const group = (by: (each: Group) => Group) => {
+      const keyOf = (each: Group) => JSON.stringify(by(each));
+      const raw = Map.groupBy(times, keyOf);
+      return [...Map.groupBy(pages, keyOf)].map(([key, rows]) => {
+        const numbers = add(rows);
+        // Too few for a percentile, so each load is shown as it was.
+        return { ...by(rows[0]), ...numbers, ...(numbers.low_sample && { raw_ms: (raw.get(key) ?? []).slice(-SAMPLES_FOR_P99).map(({ ms }) => ms) }) };
+      }).sort((x, y) => y.stuck + y.errors - (x.stuck + x.errors) || y.launches - x.launches);
+    };
     const summary = {
       slo_ms: SLO_MS,
       today: {
@@ -515,13 +577,24 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
       statuses: Object.fromEntries(this.db.query<{ status: string; count: number }>("SELECT status, COUNT(*) AS count FROM issues GROUP BY status ORDER BY status").toArray()
         .map(({ status, count }) => [status, count])),
       issues: this.inbox({ severity: null, days: 30, limit: 25 }).issues,
-      last_day: targets.slice(0, 40),
+      closed: this.db.query<Issue>(
+        "SELECT * FROM issues WHERE status IN ('resolved', 'muted') ORDER BY COALESCE(resolved_at, last_seen_at) DESC LIMIT ?", CLOSED_ISSUES,
+      ).toArray().map((issue) => summarize(issue, now)),
+      apps: group(({ app }) => ({ app, surface: null, name: null })),
+      surfaces: group(({ app, surface }) => ({ app, surface, name: null })),
+      last_day: group(({ app, surface, name }) => ({ app, surface, name })).slice(0, 40),
+      api: apiSummary(server),
+      fridge: thawSummary(server),
+      // Whether the day had more events than one summary reads. The API and Fridge numbers are then of the newest ones.
+      partial,
+      builds: this.db.query<{ sha: string; first_seen_at: number }>("SELECT sha, first_seen_at FROM builds ORDER BY n DESC LIMIT ?", SUMMARY_BUILDS).toArray()
+        .map(({ sha, first_seen_at: at }) => ({ sha, first_seen_at: iso(at) })),
       hours: [...Map.groupBy(known, (rollup) => rollup.hour)].sort(([a], [b]) => a - b).map(([at, group]) => ({ at: iso(at * HOUR), ...add(group) })),
       anonymous_last_day: add(lastDay.filter(({ verified }) => !verified)),
-      slow_launches: parsed<Shown>(slow),
+      slow_launches: slow,
       incidents: parsed<Shown>(this.db.query<{ body: string }>("SELECT body FROM incidents ORDER BY seq DESC LIMIT 10").toArray()),
     };
-    for (const list of [summary.slow_launches, summary.last_day, summary.issues, summary.incidents, summary.hours]) {
+    for (const list of [summary.slow_launches, summary.last_day, summary.issues, summary.incidents, summary.hours, summary.closed]) {
       while (JSON.stringify(summary).length > SNAPSHOT_BYTES && list.length > 5) list.length = Math.ceil(list.length / 2);
     }
     return summary;

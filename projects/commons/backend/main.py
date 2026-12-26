@@ -6,6 +6,7 @@ import re
 import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
+from functools import partial
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
@@ -50,7 +51,7 @@ from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
 from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
-from cozy_perf.ring import PerfRing, ingest_url, run_perf_flusher
+from cozy_perf.ring import PerfRing, ingest_url, record_thaw, run_perf_flusher
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware, mcp_inventory, run_route_usage
@@ -60,6 +61,7 @@ from bikes.routes import router as bikes_router
 from sousvide.cors import ChefsComputeCors
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
+from fridge.metrics import thaw_clock
 from fridge.origin import ContentOriginGuard
 from fridge.routes import STORE_TIMEOUT_SECONDS, env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
@@ -130,6 +132,7 @@ app.state.route_usage = RouteUsage()
 route_templates = RouteTemplates(app)
 PERF_INGEST_URL = ingest_url()
 app.state.perf_ring = PerfRing(enabled=PERF_INGEST_URL is not None)
+thaw_clock.on_timed = partial(record_thaw, app.state.perf_ring)
 app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates, perf_ring=app.state.perf_ring)
 # Both limits are off until they are set. Inside CORS, so a browser can read the 503.
 load_gauge = LoadGauge()

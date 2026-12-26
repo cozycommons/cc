@@ -49,6 +49,7 @@ class ThawClock:
         self._lock = threading.Lock()
         self._running: OrderedDict[str, tuple[float, float | None]] = OrderedDict()
         self._timed: deque[tuple[str, int, int, int]] = deque(maxlen=MAX_TIMED_THAWS)
+        self.on_timed: Callable[[int, int, int], None] | None = None
 
     def claimed(self, task_id: str) -> None:
         with self._lock:
@@ -72,6 +73,8 @@ class ThawClock:
             transfer_ms = round((self._now() - first_byte_at) * 1000)
             queue_ms = max(0, total_ms - first_byte_ms - transfer_ms)
             self._timed.append((owner_user_id, queue_ms, first_byte_ms, transfer_ms))
+        if self.on_timed is not None:
+            self.on_timed(queue_ms, first_byte_ms, transfer_ms)
 
     def summary(self, owner_user_id: str) -> dict:
         with self._lock:

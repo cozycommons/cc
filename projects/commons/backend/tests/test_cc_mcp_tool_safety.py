@@ -197,6 +197,11 @@ FIXTURES = {
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
     ),
+    'perf': Fixture(
+        args=lambda db: {'perf_inbox': {}, 'perf_issue': {'issue_id': 'PERF-1'}, 'perf_code': {'code': 'CZ-CJF7-A8W5'}, 'perf_slo': {}},
+        no_resource=dict.fromkeys(('perf_inbox', 'perf_issue', 'perf_code', 'perf_slo'),
+                                  'One shared inbox without names of players. The Apps edge lets in only members of the Perf app.'),
+    ),
     'sprout': Fixture(
         args=lambda db: {
             'sprout_overview': {},

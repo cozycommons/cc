@@ -1,7 +1,6 @@
 // What the public ingest Worker and this app agree on. It needs no install, because both Workers bundle it.
 import schema from "../../../packages/cozy-perf/schema.json";
 
-export const SLO_MS = 10_000;
 export const ISSUE_STATUSES = [
   "new", "triaged", "reproduced", "fix_pr", "deployed", "verifying", "resolved", "muted", "needs_human",
 ] as const;
@@ -31,6 +30,11 @@ export interface LoadEvent {
   request_id?: string;
   ready_ms?: number;
   first_frame_ms?: number;
+  connect_ms?: number;
+  auth_ms?: number;
+  manifest_ms?: number;
+  download_ms?: number;
+  warm_ms?: number;
   transfer_bytes?: number;
   request_count?: number;
   cached_count?: number;
@@ -39,12 +43,15 @@ export interface LoadEvent {
 export interface ServerEvent {
   v: 1;
   at: number;
-  event: "slow_request" | "server_error" | "shed_request";
+  event: "slow_request" | "server_error" | "shed_request" | "fridge_thaw";
   route: string;
   status: number;
   request_id?: string;
   method?: string;
   duration_ms?: number;
+  queue_ms?: number;
+  first_byte_ms?: number;
+  transfer_ms?: number;
   project?: string | null;
   error_type?: string;
   reason?: string;

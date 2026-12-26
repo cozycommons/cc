@@ -17,7 +17,8 @@ Runs every check of the perf and reliability platform, or only the named groups:
   web       Kids Arcade, Arcade, lobby and chunk-recovery tests, and eslint
   e2e       Production build, then the Kids Arcade speed run in headless Chrome
   node      The `fridge serve` Go tests (skipped without Go)
-  packages  npm test in the perf packages, after npm ci in those that have a lockfile and no node_modules
+  packages  npm test in the perf packages, after npm ci in those that have a lockfile and no node_modules,
+            and the built perf page in headless Chrome on the real Worker
 
 It works from any worktree. A worktree without its own virtualenv or node_modules
 borrows those of the main checkout. Only the installs of the packages group stay, and Git ignores those.
@@ -25,7 +26,7 @@ borrows those of the main checkout. Only the installs of the packages group stay
 Environment:
   BACKEND_VENV_DIR      Backend virtualenv to use
   WEB_NODE_MODULES_DIR  Commons web node_modules to use
-  CHROME_PATH           Chrome for the e2e group
+  CHROME_PATH           Chrome for the e2e and packages groups
   GO                    Go command for the node group
 
 Exit status: 0 when every check passed, 1 when one failed, 2 for a wrong argument.
@@ -128,7 +129,7 @@ start_backend() {
   fi
   start backend-telemetry run_pytest \
     tests/test_arcade_performance.py tests/test_arcade_performance_summary.py tests/test_arcade_performance_db.py \
-    tests/test_arcade_kids.py tests/test_arcade_agent_tools.py tests/test_cozy_perf.py \
+    tests/test_arcade_kids.py tests/test_arcade_agent_tools.py tests/test_cozy_perf.py tests/test_perf_mcp.py \
     tests/test_route_usage.py tests/test_route_usage_db.py tests/test_espn_public_compression.py \
     tests/test_service_health.py tests/test_arcade_package.py tests/test_api_egress.py tests/test_arcade_vault.py tests/test_arcade_handheld.py tests/test_supabase_jwt.py
   start backend-fridge run_fridge_pytest
@@ -182,6 +183,13 @@ start_node() {
   start fridge-node in_dir "$repo_dir/projects/fridge" "$go_command" test ./internal/node/
 }
 
+run_perf_browser() {
+  cd "$repo_dir/projects/perf"
+  npm run typecheck
+  npm run build:frontend -- --outDir "$work_dir/perf-dist" --emptyOutDir
+  npm run test:e2e -- --dist "$work_dir/perf-dist"
+}
+
 start_packages() {
   local package
   # One at a time and before any test, because the ingest tests also use the install of projects/perf.
@@ -197,6 +205,7 @@ start_packages() {
   for package in $PERF_PACKAGES; do
     if [[ "$package" != packages/cozy-cli ]]; then start "$(basename "$package")" in_dir "$repo_dir/$package" npm test; fi
   done
+  start perf-browser run_perf_browser
 }
 
 report() {

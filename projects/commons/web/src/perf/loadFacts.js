@@ -41,12 +41,12 @@ export function navigationType() {
 
 export const packageDigest = (version) => (/^[0-9a-f]{64}$/.test(version || '') ? version : null);
 
-// Drops empty fields: the API takes a missing value, but not a null one it does not expect.
-export function postLoadReport({api, token, report}) {
+// Drops empty fields: the API takes a missing value, but not a null one it does not expect. It does not know `stages`.
+export function postLoadReport({api, token, report, stages}) {
   const facts = Object.fromEntries(Object.entries({connection: connectionType(), browser: browserLabel(), build: buildSha(), ...report})
     .filter(([, value]) => value !== null && value !== undefined)
     .map(([key, value]) => [key, key.endsWith('_ms') ? Math.round(Math.min(300_000, Math.max(0, value))) : value]));
-  reporter.loadReport({api, token, report: facts});
+  reporter.loadReport({api, token, report: facts, stages});
   if (!token) return;
   try {
     void fetch(`${api}/arcade/telemetry/load`, {

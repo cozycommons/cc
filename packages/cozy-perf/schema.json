@@ -57,6 +57,11 @@
       "request_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{4,64}$" },
       "ready_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
       "first_frame_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "connect_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "auth_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "manifest_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "download_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "warm_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
       "transfer_bytes": { "type": "integer", "minimum": 0 },
       "request_count": { "type": "integer", "minimum": 0 },
       "cached_count": { "type": "integer", "minimum": 0 }
@@ -69,12 +74,15 @@
     "properties": {
       "v": { "const": 1 },
       "at": { "type": "integer", "minimum": 0 },
-      "event": { "enum": ["slow_request", "server_error", "shed_request"] },
+      "event": { "enum": ["slow_request", "server_error", "shed_request", "fridge_thaw"] },
       "request_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{4,64}$" },
       "route": { "type": "string" },
       "method": { "type": "string" },
       "status": { "type": "integer", "minimum": 100, "maximum": 599 },
       "duration_ms": { "type": "number", "minimum": 0 },
+      "queue_ms": { "type": "number", "minimum": 0 },
+      "first_byte_ms": { "type": "number", "minimum": 0 },
+      "transfer_ms": { "type": "number", "minimum": 0 },
       "project": { "type": ["string", "null"] },
       "error_type": { "type": "string" },
       "reason": { "enum": ["bulk", "lag"] }

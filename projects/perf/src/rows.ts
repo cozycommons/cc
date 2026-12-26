@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { SLO_MS, type Batch, type LoadEvent, type ServerEvent } from "./contract";
+import type { Batch, LoadEvent, ServerEvent } from "./contract";
+import { SLO_MS, THAW_PHASES, TIMED_STAGES } from "./stages";
 
 export type Kind = "stuck" | "chunk" | "integrity" | "reload" | "server" | "stall" | "slow";
 /** Lowest goes first when the day's writes run short. */
@@ -27,6 +28,11 @@ export interface Shown {
   method?: string;
   error_type?: string;
   transfer_bytes?: number;
+  /** Set when the player saw the first frame later than the page was ready. */
+  ready_ms?: number;
+  /** How long the launch spent in each stage. A stage it skipped, or a page that does not measure them, has none. */
+  stages_ms?: Partial<Record<(typeof TIMED_STAGES)[number], number>>;
+  phases_ms?: Partial<Record<(typeof THAW_PHASES)[number], number>>;
 }
 
 export interface Row {
@@ -64,6 +70,16 @@ const TRACE_OF_REQUEST = /^cz-([0-9a-f]{16})-\d{1,6}$/;
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 export const iso = (at: number) => new Date(at).toISOString();
 
+/** The `<name>_ms` fields an event has, under their plain names. */
+function timesOf<Name extends string>(event: { [K in `${Name}_ms`]?: number }, names: readonly Name[]) {
+  const times: Partial<Record<Name, number>> = {};
+  for (const name of names) {
+    const ms = event[`${name}_ms`];
+    if (ms !== undefined) times[name] = Math.round(ms);
+  }
+  return Object.keys(times).length ? times : null;
+}
+
 function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue"] {
   const errorClass = event.error_class ?? "unknown";
   const { stage } = event;
@@ -82,6 +98,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
   const rounded = duration === null ? null : Math.round(duration);
   const [stuck, failed] = [STUCK.has(outcome), FAILED.has(outcome)];
   const [app, surface, name, build] = [event.app ?? "unknown", event.surface ?? "commons", event.game ?? "", event.build ?? null];
+  const stages = timesOf(event, TIMED_STAGES);
   const success = COMPLETED.has(outcome) || outcome === "loading";
   return {
     // One launch has at most one of each outcome in each stage, so a beacon sent twice counts once.
@@ -97,14 +114,18 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
       error_class: event.error_class ?? null, duration_ms: rounded, cache: event.cache ?? null,
       photo_code: event.photo_code ?? null, request_id: event.request_id ?? null, build, verified,
       ...(event.transfer_bytes === undefined ? {} : { transfer_bytes: event.transfer_bytes }),
+      ...(event.ready_ms === undefined || event.first_frame_ms === undefined ? {} : { ready_ms: Math.round(event.ready_ms) }),
+      ...(stages && { stages_ms: stages }),
     },
   };
 }
 
 function serverRow(event: ServerEvent, build: string | null): Row {
   const failed = event.status >= 500;
-  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx" : "stalled";
-  const stalled = !failed && (event.duration_ms ?? 0) > STALL_MS && FRIDGE_ROUTE.test(event.route);
+  const thaw = event.event === "fridge_thaw";
+  const phases = timesOf(event, THAW_PHASES);
+  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx" : thaw ? null : "stalled";
+  const stalled = !failed && !thaw && (event.duration_ms ?? 0) > STALL_MS && FRIDGE_ROUTE.test(event.route);
   const trace = TRACE_OF_REQUEST.exec(event.request_id ?? "")?.[1] ?? null;
   const kind = failed ? "server" : stalled ? "stall" : null;
   return {
@@ -113,14 +134,16 @@ function serverRow(event: ServerEvent, build: string | null): Row {
     at: event.at, verified: true, player: null, app: "commons-api", surface: "api", name: event.route, build, trace,
     outcome: event.event, duration: null, stuck: false, failed,
     priority: failed || stalled ? "fatal" : "notable",
-    issue: kind && { kind, stage: event.event, errorClass },
-    incident: trace !== null && (failed || stalled),
+    issue: kind && { kind, stage: event.event, errorClass: errorClass ?? "unknown" },
+    // So that a photo code also finds the slow requests of its load.
+    incident: trace !== null,
     shown: {
       at: iso(event.at), app: "commons-api", surface: "api", game: null, route: event.route, trace, parent_trace: null,
       stage: event.event, status: event.status, outcome: null, error_class: errorClass, duration_ms: event.duration_ms ?? null,
       cache: null, photo_code: null, request_id: event.request_id ?? null, build, verified: true,
       ...(event.method === undefined ? {} : { method: event.method }),
       ...(event.error_type === undefined ? {} : { error_type: event.error_type }),
+      ...(phases && { phases_ms: phases }),
     },
   };
 }

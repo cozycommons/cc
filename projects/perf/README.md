@@ -24,10 +24,35 @@ Cloudflare's free plan.
 
 | Route | Answers |
 | --- | --- |
-| `GET /api/perf/snapshot` | The summary, at most 50 KB, with an `ETag` |
+| `GET /api/perf/snapshot` | The summary, at most 50 KB, with an `ETag`. A view of the page needs no other request until someone opens an issue or a code |
 | `GET /api/perf/inbox`, `issues/:id`, `code/:code`, `events` | Issues, one issue with its evidence, the loads behind a photo code, the newest events |
 | `GET /api/perf/tail` | A WebSocket with each event as it comes. It closes after an hour, so that access is checked again |
 | `POST /api/perf/issues/:id/status` | `{"status": "resolved", "sha": "<commit>"}` |
+
+Agents read the same things with `perf_inbox`, `perf_issue`, `perf_code` and `perf_slo` on the
+[Cozy Commons MCP](../../docs/mcp/README.md), after `enable_project("perf")`. None of them can change an issue.
+
+## The page
+
+| View | Path | Shows |
+| --- | --- | --- |
+| Inbox | `/`, `/issues/PERF-n` | Issues by impact, and the evidence of one. `J` `K` move, `E` resolves, `M` mutes, `R` copies `cozy perf repro`, `Esc` closes |
+| Codes | `/codes/CZ-XXXX-XXXX` | What a photo code says, with no network, then the load behind it on one timeline |
+| SLOs | `/slos` | Load times, what became of each launch, and the day's writes, for each app, page or game |
+| Fridge & Compute | `/fridge` | The live tail, API trouble, builds and slow Fridge thaws |
+
+`Cmd-K` or `Ctrl-K` goes to a view, an issue or a code. A code pasted anywhere opens its load.
+
+- **The summary** is asked for once a minute, with its `ETag`, and never while the page is hidden. The tail closes its
+  socket then too.
+- **Percentiles are upper limits**, because they come from hourly counts. Under 30 loads there is no p99: each load is a dot.
+- **A timeline has the stages of a load only if its page times them.** Kids Arcade does. Others show one bar.
+- **The phases of a Fridge thaw** (3 seconds or more) are measured in the API, which does not know the load that asked. So
+  they are in Fridge & Compute, and not in the timeline of a code.
+- **Page and API times** come from two clocks, so their bars can be a little apart. Requests over a minute away are listed
+  under the timeline.
+- **"Files already on the device"** is what pages report about their own cache. How often the Fridge cache on the VPS was
+  hit is on the Commons Fridge page, because this app never calls Supabase.
 
 ## What is kept
 
@@ -76,14 +101,19 @@ twentieth or a minute behind.
 
 ## Look
 
-The page here is a placeholder. The real one will be a dark workbench, an approved exception to the Quiet style that new
-apps use: it is a dense tool that stays open beside a terminal.
+A dark workbench: an approved exception to the Quiet style that new apps use, because it is a dense tool that stays open
+beside a terminal. It has no light theme and does not load `commons-theme.css`. Its colours are at the top of
+`frontend/src/style.css`. Chart colours were checked for colour blindness on `--panel`, so check again before changing one.
+Status is never shown by colour alone. The 10 second target is the dashed amber line, in the same place on every scale.
+
+The account control is the shared one of Cozy Apps: `POST /_commons/logout` on the edge.
 
 ## Commands
 
 ```sh
 npm ci --ignore-scripts
-npm test              # The real Worker and object, in Miniflare
+npm test              # The real Worker and object in Miniflare, and the page in jsdom
+npm run build:frontend && npm run test:e2e    # The built page in Chrome, on the real Worker. --shots <dir> keeps screenshots
 npm run deploy:check
 npm run build         # Frontend and a Wrangler dry run
 ```

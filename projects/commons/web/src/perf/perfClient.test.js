@@ -70,6 +70,13 @@ describe('the second copy of a load report', () => {
     expect(JSON.stringify(calls(INGEST))).not.toMatch(/private text|Bearer/);
   });
 
+  it('says how long each stage took, to the inbox only', async () => {
+    const reporter = make();
+    reporter.loadReport({api: API, token: null, report: report(), stages: {connect_ms: 120.4, download_ms: 900_000, warm_ms: -1}});
+    await settle();
+    expect(events()).toMatchObject([{connect_ms: 120, download_ms: 300_000, warm_ms: 0}]);
+  });
+
   it('takes the stage and the error from the photo code', async () => {
     make().loadReport({api: API, token: null, report: report({outcome: 'stuck', photo_code: 'CZ-CJF7-A8W5'})});
     await settle();

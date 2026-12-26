@@ -27,6 +27,7 @@ TEST_FILES = [
     "projects/commons/web/e2e/dice-regressions.spec.js",
     *(f"projects/commons/backend/tests/test_{p}.py" for p in ci.BACKEND_PROJECTS),
     "projects/commons/backend/tests/test_api_egress_entrypoint.py",
+    "projects/commons/backend/tests/test_perf_mcp.py",
     "projects/commons/backend/tests/test_sprout_mcp.py",
     "projects/commons/backend/tests/test_vital_mcp.py",
     "projects/commons/backend/tests/test_workout_mcp.py",
@@ -312,6 +313,7 @@ class SelectionTests(unittest.TestCase):
                     ]
                 if "cc_mcp" in selected:
                     expected.extend([
+                        "projects/commons/backend/tests/test_perf_mcp.py",
                         "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
                         "projects/commons/backend/tests/test_workout_mcp.py",
@@ -442,7 +444,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("projects/commons/backend/tests/test_dice.py", plan["backend_files"])
 
     def test_vital_mcp_changes_run_mcp_tests(self):
-        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py"]:
+        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py", "perf_mcp/agent_tools.py", "tests/test_perf_mcp.py"]:
             with self.subTest(path=path):
                 plan = ci.select(["projects/commons/backend/" + path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container"])
