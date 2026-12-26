@@ -9,6 +9,7 @@ import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
 const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
+const cozyPerf = path.resolve(__dirname, '../../../packages/cozy-perf/src')
 const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
 
 export default defineConfig(({ mode }) => {
@@ -94,6 +95,7 @@ export default defineConfig(({ mode }) => {
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
   hashSources(cozyCanvas);
+  hashSources(cozyPerf);
   for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
   for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
@@ -120,6 +122,7 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
         "@cozy/canvas": cozyCanvas,
+        "@cozy/perf": cozyPerf,
         "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
       },
     },
@@ -152,7 +155,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem, ...sharedFiles] },
+      fs: { allow: [__dirname, designSystem, cozyPerf, ...sharedFiles] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox

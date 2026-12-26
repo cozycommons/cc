@@ -18,17 +18,16 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, BinaryIO, Callable, Literal
 from uuid import UUID
 
-import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi import Query
-from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from commons_account.routes import current_user, current_user_live, require_live_user
+from cozy_perf.limiter import in_fridge_thread
 
 from . import cache, metrics, shares
 from .bell import bytes_landed, thaw_queued
@@ -488,7 +487,7 @@ async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MA
     with thaw_queued.listening(node['owner_user_id'], lambda: loop.call_soon_threadsafe(queued.set)):
         while not await request.is_disconnected():
             queued.clear()
-            task = await anyio.to_thread.run_sync(
+            task = await in_fridge_thread(
                 fridge.claim, node['id'], node['owner_user_id'], kinds, lease_seconds)
             if task:
                 break
@@ -528,7 +527,10 @@ def task_complete(task_id: UUID, node=Depends(current_node),
 def task_fail(task_id: UUID, node=Depends(current_node),
               raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
     form = parsed(raw, Fail)
-    return settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
+    outcome = settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
+    if outcome['state'] == 'queued':
+        thaw_queued.ring(node['owner_user_id'])
+    return outcome
 
 
 ItemId = Annotated[str, PathParam(pattern=r'^[0-9a-f]{32}$')]
@@ -1471,13 +1473,13 @@ def close_at(handle) -> None:
 @router.put('/node/cache/{item_id}')
 async def upload(item_id: ItemId, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
     config = cache_config(request)
-    item, start, last = await anyio.to_thread.run_sync(
+    item, start, last = await in_fridge_thread(
         admit_chunk, fridge, config, node, item_id, request.headers.get('content-range'))
     path = config.item_path(item_id)
     length = last - start + 1
     received = 0
     hasher = _checkout_upload_hasher(item_id, item['task_id'], start)
-    handle = await anyio.to_thread.run_sync(open_at, path, start)
+    handle = await in_fridge_thread(open_at, path, start)
     try:
         async for chunk in request.stream():
             if not received and chunk:
@@ -1487,16 +1489,16 @@ async def upload(item_id: ItemId, request: Request, node=Depends(current_node), 
                 break
             if hasher is not None:
                 hasher.update(chunk)
-            await anyio.to_thread.run_sync(handle.write, chunk)
+            await in_fridge_thread(handle.write, chunk)
     except Exception:
         _drop_upload_hasher(item_id, item['task_id'])
         raise
     finally:
-        await anyio.to_thread.run_sync(close_at, handle)
+        await in_fridge_thread(close_at, handle)
     if received != length:
         _drop_upload_hasher(item_id, item['task_id'])
         raise FridgeError(422, 'invalid_request')
-    return await anyio.to_thread.run_sync(accept_chunk, fridge, config, node, item, start, last + 1, hasher)
+    return await in_fridge_thread(accept_chunk, fridge, config, node, item, start, last + 1, hasher)
 
 
 def admit_chunk(fridge: Store, config: CacheConfig, node: dict, item_id: str,
@@ -1591,7 +1593,7 @@ def replies_after_thaw(endpoint: Callable[..., Reply]) -> Callable[..., Awaitabl
     """
     @wraps(endpoint)
     async def route(*args, **kwargs) -> Response:
-        return await finished(await run_in_threadpool(endpoint, *args, **kwargs))
+        return await finished(await in_fridge_thread(endpoint, *args, **kwargs))
 
     return route
 
@@ -1636,7 +1638,7 @@ def ready_row(row: dict | None, position: int) -> dict | None:
 
 
 async def wait_for(fridge: Store, item_id: str, position: int, user_id: str) -> dict:
-    row = ready_row(await run_in_threadpool(fridge.item, item_id), position)
+    row = ready_row(await in_fridge_thread(fridge.item, item_id), position)
     if row is not None:
         return row
     with waiters.slot(user_id):
@@ -1656,7 +1658,7 @@ async def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
     with bytes_landed.listening(item_id, lambda: loop.call_soon_threadsafe(landed.set)):
         while True:
             landed.clear()
-            row = await run_in_threadpool(fridge.item, item_id)
+            row = await in_fridge_thread(fridge.item, item_id)
             if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
@@ -1692,14 +1694,14 @@ async def stream(
     sent = 0
     handle = None
     try:
-        handle = await run_in_threadpool(config.item_path(row['item_id']).open, 'rb')
+        handle = await in_fridge_thread(config.item_path(row['item_id']).open, 'rb')
         while position <= end:
             if position >= ready:
                 try:
                     ready = ready_bytes(await wait_for(fridge, row['item_id'], position, user_id))
                 except FridgeError:
                     return
-            block = await run_in_threadpool(read_at, handle, position, min(READ_BLOCK, min(ready, end + 1) - position))
+            block = await in_fridge_thread(read_at, handle, position, min(READ_BLOCK, min(ready, end + 1) - position))
             if not block:
                 return
             sent += len(block)
@@ -1906,7 +1908,7 @@ def content_options(ticket: str, member_path: str, request: Request):
 @router.api_route('/c/{ticket}/{member_path:path}', methods=['GET', 'HEAD'])
 async def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
     try:
-        return await finished(await run_in_threadpool(content_response, ticket, member_path, request, fridge))
+        return await finished(await in_fridge_thread(content_response, ticket, member_path, request, fridge))
     except FridgeError as error:
         error.headers = {**CONTENT_HEADERS, **error.headers}
         raise

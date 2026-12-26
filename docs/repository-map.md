@@ -94,6 +94,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 ## Shared packages and infrastructure
 
 - `packages/design-system/`: shared design styles and explorations. `packages/cozy-app/`: [Cozy App SDK](apps/SDK.md).
+- `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
+  and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.
 - `infra/supabase/`: isolated local Supabase configuration and seed data.

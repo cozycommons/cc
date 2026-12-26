@@ -11,7 +11,9 @@
 //   3. Game #2 plays the same clips from CacheStorage, with no audio request reaching the server.
 //   4. Transient 503 on POST /arcade/sessions auto-recovers without stranding the player.
 //   5. Mid-load browser reload emits reloaded/aborted load telemetry.
-//   6. No request got a 404, so a mock that has drifted from the real page fails the run.
+//   6. The id a report names is one the server saw on that launch, on the report's own trace.
+//   7. A launch that keeps failing shows a photo code that decodes to the trace it reported, and Try again works.
+//   8. No request got a 404, so a mock that has drifted from the real page fails the run.
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
@@ -23,6 +25,8 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {gzipSync} from 'node:zlib';
+import {decodePhotoCode} from '../../../../packages/cozy-perf/src/photoCode.mjs';
+import {parseTraceFromRequestId} from '../../../../packages/cozy-perf/src/trace.mjs';
 import {USER, session} from './arcade-pages-api.mjs';
 
 const {values: flags} = parseArgs({
@@ -217,6 +221,8 @@ async function run() {
   const telemetry = [];
   const audioFetches = [];
   const notFound = [];
+  const seenIds = new Map();
+  let failSessions = 0;
   let failNextSessionFor = null;
   let stallGameHtml = null;
   let reqCounter = 0;
@@ -227,7 +233,10 @@ async function run() {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     reqCounter += 1;
-    const reqId = `slo-${reqCounter.toString(16).padStart(6, '0')}`;
+    // Like the real API: keep a well-formed id from the page, make one otherwise.
+    const sent = String(req.headers['x-request-id'] || '');
+    const reqId = /^[A-Za-z0-9._-]{4,64}$/.test(sent) ? sent : `slo-${reqCounter.toString(16).padStart(6, '0')}`;
+    if (sent) seenIds.set(sent, `${req.method} ${url.pathname}`);
     const cors = {
       'Access-Control-Allow-Origin': appOrigin || '*',
       'Access-Control-Allow-Headers': '*, Authorization, Content-Type',
@@ -282,6 +291,10 @@ async function run() {
     }
     if (url.pathname === '/arcade/sessions' && req.method === 'POST') {
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      if (failSessions > 0) {
+        failSessions -= 1;
+        return json({detail: 'Simulated outage'}, 503);
+      }
       if (failNextSessionFor && body.game === failNextSessionFor) {
         failNextSessionFor = null;
         return json({detail: 'Simulated transient 503'}, 503);
@@ -426,6 +439,12 @@ async function run() {
       request_id: shelfEvent.request_id,
     });
 
+    const traced = (event, route) => parseTraceFromRequestId(event.request_id)?.trace === event.trace
+      && seenIds.get(event.request_id) === route;
+    assertCheck('shelf-request-trace', traced(shelfEvent, 'GET /arcade/package'), {
+      request_id: shelfEvent.request_id, trace: shelfEvent.trace, seen: seenIds.get(shelfEvent.request_id),
+    });
+
     const coldStart = Date.now();
     await evalJs(`document.querySelector('button[aria-label="Play Bath Time"]').click()`);
     const bathPainted = await waitFor(
@@ -440,6 +459,9 @@ async function run() {
       entry_source: bathPainted.entry_source,
       group: bathPainted.group,
       request_id: bathPainted.request_id,
+    });
+    assertCheck('game-request-trace', traced(bathPainted, 'POST /arcade/sessions') && bathPainted.trace !== shelfEvent.trace && !bathPainted.photo_code, {
+      request_id: bathPainted.request_id, trace: bathPainted.trace, seen: seenIds.get(bathPainted.request_id),
     });
     const coldSound = await gameSound('bath-time');
     const coldAudioFetches = audioFetches.length;
@@ -499,7 +521,42 @@ async function run() {
       outcome: bubblePainted.outcome,
     });
 
-    // Scenario 4: Mid-load browser reload emits reloaded/aborted telemetry
+    // Scenario 4: An outage longer than the automatic retry shows a photo code, and Try again opens the game
+    await exitToShelf();
+    await waitFor(
+      () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Bubble Pop"]'))`),
+      'return to shelf for the outage check',
+    );
+    failSessions = 2;
+    const paintedBefore = telemetry.filter((ev) => ev.game === 'bubble-pop' && ev.outcome === 'painted').length;
+    // The last launch's ticket is still good, so only a reload makes the page ask for a new one.
+    await cdp('Page.reload', {ignoreCache: false});
+    await waitFor(
+      () => evalJs(`document.querySelector('button[aria-label="Play Bubble Pop"]') && document.querySelector('.kids-launcher') ? true : null`),
+      'shelf after reload',
+    );
+    await sleep(300);
+    await evalJs(`document.querySelector('button[aria-label="Play Bubble Pop"]').click()`);
+    const stamp = await waitFor(() => evalJs(`document.querySelector('.kids-notice .cozy-stamp code')?.textContent || null`), 'photo code on the notice');
+    const outage = await waitFor(
+      () => telemetry.find((ev) => ev.game === 'bubble-pop' && ev.outcome === 'session_error'),
+      'Bubble Pop session_error telemetry',
+    );
+    const decoded = decodePhotoCode(stamp.slice(0, 12));
+    assertCheck(
+      'photo-code-matches-report',
+      decoded.ok && decoded.stage === 'connect' && decoded.errorClass === 'overloaded' && outage.photo_code === decoded.normalized
+        && outage.trace.startsWith(decoded.tracePrefix) && traced(outage, 'POST /arcade/sessions')
+        && /^CZ-\w{4}-\w{4} · \d\d:\d\d UTC · build [0-9a-f]{7}$/.test(stamp),
+      {stamp, decoded, trace: outage.trace, request_id: outage.request_id},
+    );
+    await evalJs(`[...document.querySelectorAll('.kids-notice button')].find((button) => button.textContent === 'Try again').click()`);
+    await waitFor(
+      () => telemetry.filter((ev) => ev.game === 'bubble-pop' && ev.outcome === 'painted').length > paintedBefore,
+      'Bubble Pop painted after Try again',
+    );
+
+    // Scenario 5: Mid-load browser reload emits reloaded/aborted telemetry
     await exitToShelf();
     await waitFor(
       () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Sleepy Train"]'))`),

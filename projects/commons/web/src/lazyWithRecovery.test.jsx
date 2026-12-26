@@ -1,9 +1,10 @@
 import React, { Suspense } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
 import { recoverChunkLoad } from './chunkRecovery.js';
+import { decodePhotoCode } from '@cozy/perf/photoCode.mjs';
 
 vi.mock('./chunkRecovery.js', () => ({ recoverChunkLoad: vi.fn(() => false) }));
 afterEach(() => { vi.restoreAllMocks(); });
@@ -15,6 +16,34 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   render(<ChunkErrorBoundary><Suspense fallback={null}><Page /></Suspense></ChunkErrorBoundary>);
   expect(await screen.findByRole('alert')).toHaveTextContent('This page couldn’t load');
   expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+  const [code] = /CZ-\w{4}-\w{4}/.exec(screen.getByRole('alert').textContent);
+  expect(decodePhotoCode(code)).toMatchObject({ ok: true, stage: 'chunk', errorClass: 'chunk_load' });
+  expect(screen.getByRole('alert')).toHaveTextContent(/ · \d\d:\d\d UTC · build [0-9a-f]{7}/);
+  expect(screen.getByRole('alert')).toHaveTextContent('did not download. (chunk_load)');
   expect(importer).toHaveBeenCalledOnce();
   expect(recoverChunkLoad).toHaveBeenCalledWith(error);
+});
+
+it('names a crash as one, makes no request, and copies the code', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const fetchSpy = vi.fn();
+  vi.stubGlobal('fetch', fetchSpy);
+  const writeText = vi.fn().mockResolvedValue();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  document.head.insertAdjacentHTML('beforeend', '<meta name="cozy-build" content="5a7d1c7653f0">');
+  const Broken = () => { throw new TypeError('x is not a function'); };
+  try {
+    render(<ChunkErrorBoundary><Broken /></ChunkErrorBoundary>);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('This page hit an error. (js_error)');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy photo code' }));
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
+    expect(writeText.mock.calls[0][0]).toMatch(/^CZ-\w{4}-\w{4} · \d\d:\d\d UTC · build 5a7d1c7$/);
+    expect(alert).toHaveTextContent(writeText.mock.calls[0][0]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    document.head.querySelector('meta[name="cozy-build"]').remove();
+    delete navigator.clipboard;
+    vi.unstubAllGlobals();
+  }
 });

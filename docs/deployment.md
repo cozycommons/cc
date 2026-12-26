@@ -168,7 +168,7 @@ smoke test succeed. When enabled, use Coolify watch paths for each service and i
   - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
   - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
   - `packages/design-system/cozy-wabi/**`
-- Frontend: `projects/commons/web/**`, `packages/design-system/**`
+- Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/cozy-perf/**`
 
 ## GitHub Actions
 

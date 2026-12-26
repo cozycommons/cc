@@ -5,8 +5,8 @@ repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 backend_dir="$repo_dir/projects/commons/backend"
 web_dir="$repo_dir/projects/commons/web"
 RUFF_VERSION="$(sed -n 's/^ruff==\([0-9.]*\).*/\1/p' "$repo_dir/requirements-ci.txt")"
-# Later milestones of the perf platform. Each is tested from the commit that adds its package.json.
-LATER_PACKAGES='packages/cozy-perf packages/cozy-cli infra/apps/perf-ingest projects/perf'
+# Each is tested from the commit that adds its package.json.
+PERF_PACKAGES='packages/cozy-perf packages/cozy-cli infra/apps/perf-ingest projects/perf'
 
 usage() {
   cat <<'USAGE'
@@ -15,7 +15,7 @@ Usage: scripts/test-perf-platform.sh [backend] [web] [e2e] [node] [packages]
 Runs every check of the perf and reliability platform, or only the named groups:
 
   backend   Load telemetry, compression, route usage, Fridge and readiness tests, and ruff
-  web       Kids Arcade and chunk-recovery tests, and eslint
+  web       Kids Arcade, Arcade, lobby and chunk-recovery tests, and eslint
   e2e       Production build, then the Kids Arcade speed run in headless Chrome
   node      The `fridge serve` Go tests (skipped without Go)
   packages  npm test in the perf packages that exist so far
@@ -129,7 +129,7 @@ start_backend() {
   fi
   start backend-telemetry run_pytest \
     tests/test_arcade_performance.py tests/test_arcade_performance_summary.py tests/test_arcade_performance_db.py \
-    tests/test_arcade_kids.py tests/test_arcade_agent_tools.py \
+    tests/test_arcade_kids.py tests/test_arcade_agent_tools.py tests/test_cozy_perf.py \
     tests/test_route_usage.py tests/test_route_usage_db.py tests/test_espn_public_compression.py \
     tests/test_service_health.py tests/test_arcade_vault.py tests/test_arcade_handheld.py tests/test_supabase_jwt.py
   start backend-fridge run_fridge_pytest
@@ -167,7 +167,9 @@ run_e2e() {
 }
 
 start_web() {
-  start web-tests in_dir "$web_dir" npm test -- src/arcade/KidsArcade.test.jsx src/lazyWithRecovery.test.jsx
+  start web-tests-kids in_dir "$web_dir" npm test -- src/arcade/KidsArcade.test.jsx src/lazyWithRecovery.test.jsx src/chunkRecovery.test.js
+  start web-tests-arcade in_dir "$web_dir" npm test -- src/arcade/Arcade.test.jsx
+  start web-tests-lobbies in_dir "$web_dir" npm test -- src/arcade/Bo1Lobby.test.jsx src/arcade/OpenbfLobby.test.jsx
   start web-lint in_dir "$web_dir" npm run lint
 }
 
@@ -182,7 +184,7 @@ start_node() {
 
 start_packages() {
   local package
-  for package in $LATER_PACKAGES; do
+  for package in $PERF_PACKAGES; do
     if [[ ! -f "$repo_dir/$package/package.json" ]]; then
       printf 'SKIP  %s: not built yet\n' "$package"
       continue

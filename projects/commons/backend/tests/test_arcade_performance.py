@@ -260,3 +260,22 @@ def test_load_telemetry_records_and_upserts_per_launch_without_leaking_tokens(ar
     # Rejects unknown fields or player-origin calls.
     assert arcade.api.post("/arcade/telemetry/load", json={**second, "extra": 1}).status_code == 422
     assert arcade.player.post("/arcade/telemetry/load", json=second).status_code == 404
+
+
+def test_a_load_report_may_carry_its_trace_and_photo_code(arcade, monkeypatch):
+    from commons_account.routes import current_user
+
+    monkeypatch.setattr(performance, "load_limits", performance.Limits(per_minute=30, per_day=1000))
+    arcade.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=ALICE)
+    old = {"launch_id": str(uuid4()), "game": "hill-bike", "outcome": "stuck"}
+    traced = {**old, "launch_id": str(uuid4()), "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee",
+              "request_id": "cz-4f3a91c07be2d568-1"}
+    send = lambda body: arcade.api.post("/arcade/telemetry/load", json=body).status_code  # noqa: E731
+    assert (send(old), send(traced)) == (204, 204)
+    without, with_trace = (row["metadata"] for row in arcade.events.rows.values())
+    assert not {"trace", "photo_code", "build"} & without.keys()
+    assert {name: with_trace[name] for name in ("trace", "photo_code", "build")} == {
+        "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee"}
+    for wrong in ({"trace": "4F3A91C07BE2D568"}, {"trace": "4f3a"}, {"photo_code": "CZ-CJF7-A8W6"}, {"photo_code": "my name"},
+                  {"photo_code": "cz-cjf7-a8w5"}, {"build": "main"}, {"build": "g" * 7}):
+        assert send({**traced, **wrong}) == 422, wrong

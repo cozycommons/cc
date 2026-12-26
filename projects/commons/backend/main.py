@@ -49,6 +49,8 @@ from arcade.web_profiles import shared_web_profiles
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
+from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
+from cozy_perf.ring import PerfRing, ingest_url, run_perf_flusher
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware, mcp_inventory, run_route_usage
@@ -106,12 +108,16 @@ async def lifespan(_app: FastAPI):
         _app.state.route_usage, _app.state.analytics_supabase,
         lambda: route_templates.inventory() + mcp_inventory(cc_mcp_providers),
     ))
+    perf_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_TICKET_SECRET", "")))]
+    if MAX_LAG_MS:
+        perf_tasks.append(asyncio.create_task(load_gauge.watch()))
     try:
         async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
             yield
     finally:
-        usage_task.cancel()
-        await asyncio.gather(usage_task, return_exceptions=True)
+        for task in (usage_task, *perf_tasks):
+            task.cancel()
+        await asyncio.gather(usage_task, *perf_tasks, return_exceptions=True)
 
 
 app = FastAPI(title="Cozy Commons Dice API", lifespan=lifespan)
@@ -122,7 +128,15 @@ mcp_validation.install_log_filter()
 app.state.runtime_policy = RUNTIME_POLICY
 app.state.route_usage = RouteUsage()
 route_templates = RouteTemplates(app)
-app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates)
+PERF_INGEST_URL = ingest_url()
+app.state.perf_ring = PerfRing(enabled=PERF_INGEST_URL is not None)
+app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates, perf_ring=app.state.perf_ring)
+# Both limits are off until they are set. Inside CORS, so a browser can read the 503.
+load_gauge = LoadGauge()
+MAX_BULK = env_int("BACKPRESSURE_MAX_BULK", 0, 0, 10_000)
+MAX_LAG_MS = env_int("BACKPRESSURE_MAX_LAG_MS", 0, 0, 60_000)
+if MAX_BULK or MAX_LAG_MS:
+    app.add_middleware(BackpressureMiddleware, gauge=load_gauge, max_bulk=MAX_BULK, max_lag_ms=MAX_LAG_MS, ring=app.state.perf_ring)
 app.add_middleware(PublicPredictionsCompression)
 app.add_middleware(ChefsComputeCors, commons_origins=_cors_origins())
 # The Arcade player host answers only player routes, and carries no credentials.

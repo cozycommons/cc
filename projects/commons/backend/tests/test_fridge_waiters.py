@@ -289,3 +289,48 @@ def test_approving_a_computer_wakes_a_held_claim_for_its_handoff(by_node):
     with thaw_queued.listening(owner, lambda: rung.append(owner)):
         assert asyncio.run(approve()).json() == {"state": "approved"}
     assert rung == [owner]
+
+
+@pytest.mark.parametrize(("state", "rings"), [("queued", 1), ("failed", 0)])
+def test_a_failed_thaw_that_goes_back_in_the_queue_wakes_a_held_claim(state, rings):
+    owner, rung = str(uuid4()), []
+    app = FastAPI()
+    app.include_router(fridge_routes.router, prefix="/fridge")
+    app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
+        settle=lambda *_args, **_kwargs: {"state": state, "lease_until": None})
+    app.dependency_overrides[fridge_routes.current_node] = lambda: {"id": "node", "owner_user_id": owner}
+
+    async def fail():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://testserver") as client:
+            return await client.post(f"/fridge/node/tasks/{uuid4()}/fail", json={"code": "drive_unreachable"})
+
+    with thaw_queued.listening(owner, lambda: rung.append(owner)):
+        assert asyncio.run(fail()).json() == {"state": state, "lease_until": None}
+    assert rung == [owner] * rings
+
+
+def test_an_idle_computer_gets_a_requeued_thaw_at_once():
+    owner = str(uuid4())
+    task = {"id": str(uuid4()), "kind": "thaw", "sha256": "a" * 64, "lease_until": "soon", "params": {}}
+    queue = []
+    app = FastAPI()
+    app.include_router(fridge_routes.router, prefix="/fridge")
+
+    def settle(*_args, **_kwargs):
+        queue.append(task)
+        return {"state": "queued", "lease_until": None}
+
+    app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
+        settle=settle, claim=lambda *_: queue.pop() if queue else None)
+    app.dependency_overrides[fridge_routes.current_node] = lambda: {"id": "node", "owner_user_id": owner}
+
+    async def hand_over():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://testserver") as client:
+            idle = asyncio.create_task(client.post("/fridge/node/tasks/claim?wait_seconds=20", json={"kinds": ["thaw"]}))
+            await until(lambda: owner in thaw_queued._listeners)
+            await asyncio.sleep(0.1)
+            assert not idle.done()
+            await client.post(f"/fridge/node/tasks/{task['id']}/fail", json={"code": "drive_unreachable"})
+            return await asyncio.wait_for(idle, 2)
+
+    assert asyncio.run(hand_over()).json()["task_id"] == task["id"]

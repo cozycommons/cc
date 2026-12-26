@@ -151,6 +151,8 @@ def load_reports(
     surface: str | None = None,
     user_id: str | None = None,
     days: int = 7,
+    trace: str | None = None,
+    build: str | None = None,
 ) -> list[dict]:
     """Newest launch load-time reports first."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -164,6 +166,10 @@ def load_reports(
     for column, value in (("label", game), ("user_id", user_id), ("metadata->>surface", surface)):
         if value is not None:
             query = query.eq(column, value)
+    # A photo code holds only the start of a trace, and people shorten a build to 7 characters.
+    for column, start in (("metadata->>trace", trace), ("metadata->>build", build)):
+        if start is not None:
+            query = query.like(column, f"{start}%")
     return query.order("created_at", desc=True).limit(MAX_REPORTS).execute().data
 
 
@@ -272,7 +278,11 @@ def _load_line(row: dict) -> dict:
         "transfer_kb": round(meta["transfer_bytes"] / 1024, 1) if isinstance(meta.get("transfer_bytes"), (int, float)) else None,
         "connection": meta.get("connection"),
         "browser": meta.get("browser"),
+        "package": meta.get("package"),
         "request_id": meta.get("request_id"),
+        "trace": meta.get("trace"),
+        "photo_code": meta.get("photo_code"),
+        "build": meta.get("build"),
         "error": meta.get("error"),
     }
 
@@ -316,7 +326,7 @@ def _load_alerts(by_game: dict[str, dict]) -> dict:
     }
 
 
-def summarize_loads(rows: list[dict]) -> dict:
+def summarize_loads(rows: list[dict], shown: int = SHOWN) -> dict:
     overall = _load_bucket(rows)
     by_game = {
         game: _load_bucket(part)
@@ -341,5 +351,5 @@ def summarize_loads(rows: list[dict]) -> dict:
         "by_connection": sorted(by_connection, key=lambda item: item["p99_ms"] or 0, reverse=True),
         "by_entry_source": sorted(by_entry_source, key=lambda item: item["launches"], reverse=True),
         "slowest": slowest,
-        "newest": lines[:SHOWN],
+        "newest": lines[:shown],
     }

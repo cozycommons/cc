@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import cached_property
 from threading import Lock
-from time import perf_counter
+from time import perf_counter, time
 from typing import Any, Literal
 
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -18,6 +18,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Mount, WebSocketRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from cozy_perf.ring import PerfRing
 
 logger = logging.getLogger(__name__)
 SLOW_REQUEST_MS = 1000.0
@@ -244,10 +246,11 @@ class RouteTemplates:
 
 
 class RouteUsageMiddleware:
-    def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates):
+    def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates, perf_ring: PerfRing | None = None):
         self.app = app
         self.usage = usage
         self.templates = templates
+        self.perf_ring = perf_ring
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -316,6 +319,8 @@ class RouteUsageMiddleware:
                 if error_type:
                     payload["error_type"] = error_type
                 logger.warning("%s", json.dumps(payload, separators=(",", ":")))
+                if self.perf_ring is not None:
+                    self.perf_ring.record({"v": 1, "at": round(time() * 1000), **payload})
         except Exception:
             logger.warning("Route usage could not record a request", exc_info=True)
 

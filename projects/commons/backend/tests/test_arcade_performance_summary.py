@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from fastmcp.exceptions import ToolError
 
-from arcade import agent_tools, performance_summary
+from arcade import agent_tools, performance, performance_summary
 
 NVIDIA, APPLE = "ANGLE (NVIDIA, GeForce RTX 4090)", "ANGLE (Apple, M2)"
 ADMIN = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
@@ -257,3 +257,30 @@ def test_a_slow_game_needs_thirty_loads_to_raise_an_alert(loads, enough):
     assert result["alerts"]["slo_breached_games"] == [
         {"game": "hill-bike", "p99_ms": 12_000, "launches": loads + 40, "sample_count": loads, "low_sample_warning": not enough}]
     assert result["alerts"]["needs_attention"] is enough
+
+
+def test_a_photo_code_or_a_build_finds_its_loads(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    client = Client([load("stuck", trace="4f3a91c07be2d568", photo_code="CZ-CJF7-A8W5", build="46c7eee", package="a" * 64)] * 20)
+    app = FastAPI()
+    app.state.analytics_supabase = app.state.mcp_supabase = client
+    app.include_router(performance.router, prefix="/arcade")
+    app.dependency_overrides[performance.current_user_live] = lambda: ADMIN
+    monkeypatch.setattr(performance, "require_live_user", lambda _user: None)
+    monkeypatch.setattr(performance, "user_role", lambda *_: "admin")
+    api = TestClient(app)
+
+    found = api.get("/arcade/telemetry/load?trace=4f3a91c&build=46c7eee&limit=15").json()
+    assert {("like", "metadata->>trace", "4f3a91c%"), ("like", "metadata->>build", "46c7eee%")} <= set(client.filters)
+    assert found["filters"] == {"game": None, "trace": "4f3a91c", "build": "46c7eee"}
+    assert len(found["newest"]) == 15
+    assert {name: found["newest"][0][name] for name in ("trace", "photo_code", "build", "package")} == {
+        "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee", "package": "a" * 64}
+
+    client.filters.clear()
+    assert len(api.get("/arcade/telemetry/load").json()["newest"]) == 8
+    assert not [entry for entry in client.filters if entry[0] == "like"]
+    for wrong in ("trace=%25", "trace=4f3a", "build=main", "build=%25%25%25%25%25%25%25", "limit=0", "limit=101"):
+        assert api.get(f"/arcade/telemetry/load?{wrong}").status_code == 422, wrong

@@ -1044,6 +1044,10 @@ def test_sensitive_routes_are_wired_to_current_user_live():
     }
     assert live_routes == expected_live_routes
 
+    signed_in_routes = {(method, path) for path, route in _iter_api_routes(app.routes)
+                        if _has_dep(route.dependant, current_user) for method in route.methods}
+    assert {("POST", "/arcade/perf-ticket"), ("POST", "/arcade/telemetry/load")} <= signed_in_routes
+
 
 # ---------------------------------------------------------------------------
 # FastAPI route-level integration: current_user & current_user_live

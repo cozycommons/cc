@@ -1086,6 +1086,21 @@ reports.next();                                                   // the next ma
 - **Checked by:** `scripts/test-perf-platform.sh`, which runs these tests, the Fridge wait tests and the Kids Arcade load run in
   headless Chrome.
 
+### Loads and photo codes
+
+How long a game takes to open, and what went wrong when it did not, is a second kind of report. `/arcade/kids` sends one per
+shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one per launch, to
+`POST /arcade/telemetry/load`, for signed-in players.
+
+- **One trace per load.** Every request of a load carries `X-Request-ID: cz-<trace>-<n>`, and the report names the trace
+  and the last id, so a report leads to the API's own log lines.
+- **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
+  and so does a page whose code did not download. The page makes the code itself, so it works without a network.
+  `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
+  stamp shows the bundle hash and its report leaves the build out.
+- **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.
+
 ### Find and fix a slow game
 
 1. Ask an agent, for example "Halo felt choppy last night". It calls `arcade_performance(game="halo-ce", days=1, only_mine=true)`.
@@ -1421,7 +1436,7 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
-- **No blank kids screen:** `/arcade/kids` covers a game until its page loads. `cozy-perf-auto.mjs`, which the server adds to each web game, then posts `cozy-game-ready` to the shelf. Without a page after 20 seconds, or without that message 8 seconds after one, the shelf offers Try again.
+- **No blank kids screen:** `/arcade/kids` covers a game until its page loads. `cozy-perf-auto.mjs`, which the server adds to each web game, then posts `cozy-game-ready` to the shelf. It says Connecting, Opening and Starting as each one begins. Without a page after 20 seconds, or without that message 8 seconds after one, the shelf offers Try again with a [photo code](#loads-and-photo-codes).
 - **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**

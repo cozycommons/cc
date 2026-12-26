@@ -20,6 +20,7 @@ COPY projects/commons/web/ ./
 # Keep that path available in the build image as new systems are added.
 COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
+COPY packages/cozy-perf/src/ /repo/packages/cozy-perf/src/
 # The Black Ops page and the game page share these save rules.
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs
 COPY projects/commons/backend/arcade/bo1_web/controls.mjs /repo/projects/commons/backend/arcade/bo1_web/controls.mjs
@@ -56,7 +57,9 @@ COPY --from=build /repo/projects/commons/web/dist /usr/share/nginx/html
 COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/templates/default.conf.template
 RUN rm /usr/share/nginx/html/nginx.conf \
     && sha="${GIT_SHA:-${SOURCE_COMMIT:-unknown}}" \
-    && printf '{"status":"ok","git_sha":"%s"}\n' "$sha" > /usr/share/nginx/html/version.json
+    && printf '{"status":"ok","git_sha":"%s"}\n' "$sha" > /usr/share/nginx/html/version.json \
+    && sed -i "s/name=\"cozy-build\" content=\"\"/name=\"cozy-build\" content=\"$sha\"/" /usr/share/nginx/html/index.html \
+    && grep -q "name=\"cozy-build\" content=\"$sha\"" /usr/share/nginx/html/index.html
 EXPOSE ${PORT}
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${PORT}/healthz\""]

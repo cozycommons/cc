@@ -383,7 +383,9 @@ Rules:
   as if warmed, and the request waits the same way. When the wait ends it is
   503 `thawing` with `Retry-After: 5`. Waiting requests hold no worker thread.
   A process holds at most 64; one member may take more than 16 only while more
-  than 16 places are free. Past that the answer is the same 503, at once. Passing `?download=1` forces
+  than 16 places are free. Past that the answer is the same 503, at once. File and
+  database work has its own `FRIDGE_THREAD_LIMIT` threads (12), so a slow disk
+  cannot hold up other routes. Passing `?download=1` forces
   `Content-Disposition: attachment` with the UTF-8 encoded filename on both
   origins while preserving `Range` and `ETag` behavior. Owned `200 OK`
   `image/*` responses (without `?download=1`) send

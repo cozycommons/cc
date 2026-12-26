@@ -1,12 +1,24 @@
 import React from 'react';
 import { recoverChunkLoad } from './chunkRecovery.js';
+import { errorClassOf, makeIncident } from './perf/incident.js';
+import IncidentStamp from './perf/IncidentStamp.jsx';
+
+const WHY = {
+  chunk_load: 'A part of this page did not download.',
+  offline: 'This device is offline.',
+  network: 'The network dropped a request.',
+};
 
 export default class ChunkErrorBoundary extends React.Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
+  state = { failed: false, incident: null };
+  static getDerivedStateFromError(error) {
+    const found = errorClassOf(error);
+    return { failed: true, incident: makeIncident('chunk', found === 'unknown' ? 'js_error' : found) };
+  }
   componentDidCatch(error) { recoverChunkLoad(error); }
   render() {
     if (!this.state.failed) return this.props.children;
+    const { incident } = this.state;
     return (
       <div role="alert" style={{ padding: '2rem 1rem', textAlign: 'center', fontFamily: 'system-ui, sans-serif' }}>
         <p style={{ marginBottom: '0.75rem' }}>This page couldn’t load. Please try again later.</p>
@@ -25,6 +37,8 @@ export default class ChunkErrorBoundary extends React.Component {
         >
           Reload page
         </button>
+        <p style={{ marginTop: '1rem' }}><IncidentStamp code={incident.code} at={incident.at} /></p>
+        <p style={{ marginTop: '0.35rem', fontSize: '0.8125rem' }}>{WHY[incident.errorClass] || 'This page hit an error.'} ({incident.errorClass})</p>
       </div>
     );
   }

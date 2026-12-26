@@ -11,6 +11,11 @@ import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
+import CozyLoad, {isIncident} from '../perf/CozyLoad.jsx';
+import IncidentStamp from '../perf/IncidentStamp.jsx';
+import {errorClassOf, traceIds} from '../perf/incident.js';
+import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
+import {useCozyLoad} from '../perf/useCozyLoad.js';
 import './kids-arcade.css';
 
 const LOCAL_PREFS_KEY = 'arcade.kids.settings.v1';
@@ -26,11 +31,11 @@ const DEFAULT_KIDS_SETTINGS = {
   preset: 'all',
 };
 const OPENING_MS = 250;
-const OPEN_LIMIT_MS = 20000;
-const READY_LIMIT_MS = 8000;
 const SLOW_MS = 1200;
-const SLOWER_MS = 7000;
 const SESSION_LIMIT_MS = 30000;
+// [say it is slow, offer another go]. The launch request has its own limit, so connect only reaches the first.
+const LAUNCH_LIMITS = {connect: [7000, SESSION_LIMIT_MS + 1000], download: [7000, 20000], warm: [4000, 8000]};
+const SHELF_LIMITS = {auth: [7000, 20000], manifest: [7000, 20000]};
 const ATTEMPT_LIMIT_MS = 12000;
 const SESSION_CHECK_LIMIT_MS = 6000;
 const RETRY_DELAY_MS = 400;
@@ -51,51 +56,10 @@ function freshJwtToken(token) {
   return null;
 }
 
-function makeLaunchId() {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);
-  });
-}
-
-function connectionType() {
-  try {
-    const type = navigator?.connection?.effectiveType;
-    return ['4g', '3g', '2g', 'slow-2g'].includes(type) ? type : 'unknown';
-  } catch {
-    return 'unknown';
-  }
-}
-
-function browserLabel() {
-  try {
-    const ua = navigator?.userAgent || '';
-    const match = /(Edg|OPR|Firefox)\/(\d+)/.exec(ua) || /(Chrome|CriOS|FxiOS)\/(\d+)/.exec(ua)
-      || /(Version)\/(\d+).*Safari/.exec(ua);
-    if (!match) return undefined;
-    const names = {Edg: 'Edge', OPR: 'Opera', CriOS: 'Chrome iOS', FxiOS: 'Firefox iOS', Version: 'Safari'};
-    return `${names[match[1]] ?? match[1]} ${match[2]}`;
-  } catch {
-    return undefined;
-  }
-}
-
 function classifyCache(requestCount, cachedCount) {
   if (cachedCount > 0 && requestCount === 0) return 'hit';
   if (cachedCount > 0 && requestCount > 0) return 'partial';
   if (requestCount > 0) return 'miss';
-  return 'unknown';
-}
-
-function navigationType() {
-  try {
-    const entry = performance?.getEntriesByType?.('navigation')?.[0];
-    const type = entry?.type;
-    if (['navigate', 'reload', 'back_forward', 'prerender'].includes(type)) return type;
-  } catch {
-    // Ignore restricted performance APIs.
-  }
   return 'unknown';
 }
 
@@ -157,21 +121,11 @@ function isPokemonLibrary({app, label} = {}) {
   return app === 'arcade' && (label === POKEMON || String(label).startsWith(`${POKEMON}-`));
 }
 
-function KidsLoading({game, children}) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setSlow(true), SLOWER_MS);
-    return () => clearTimeout(timer);
-  }, []);
+function KidsLoading({game, load, children}) {
   return (
     <div className="kids-cover">
       <div className="kids-cover-art"><GameArt id={game.id} thumb={playerAssetUrl(game.thumb_url)} /></div>
-      <div role="status">
-        <p>{`Opening ${game.title}…`}</p>
-        {slow && <p className="kids-cover-slow">Still loading. Slow internet can make this take a minute.</p>}
-      </div>
-      <div className="kids-cover-bar" aria-hidden="true"><i /></div>
-      {children}
+      <CozyLoad load={load}>{children}</CozyLoad>
     </div>
   );
 }
@@ -303,43 +257,6 @@ function HoldButton({durationMs, requireHold = true, onComplete, className, aria
   );
 }
 
-// Covers the stage until the game's page is there. A page that loads but never says it is ready may still be
-// playing, so that only offers a retry below it.
-function useStage(launch, frameRef, frameOrigin, onTelemetry) {
-  const [stage, setStage] = useState('opening');
-  useLayoutEffect(() => {
-    setStage('opening');
-    if (!launch) return undefined;
-    const receive = (event) => {
-      if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      const {type} = event.data || {};
-      if (['cozy-game-ready', 'arcade-ready'].includes(type)) {
-        setStage('ready');
-        onTelemetry?.('ready', event.data);
-      } else if (type === 'cozy-game-painted') {
-        setStage('ready');
-        onTelemetry?.('painted', event.data);
-      }
-    };
-    window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, [launch, frameRef, frameOrigin, onTelemetry]);
-  useEffect(() => {
-    if (!launch || !['opening', 'loaded'].includes(stage)) return undefined;
-    const next = stage === 'opening' ? 'stuck' : 'unsure';
-    const timer = setTimeout(() => {
-      setStage(next);
-      onTelemetry?.(next);
-    }, stage === 'opening' ? OPEN_LIMIT_MS : READY_LIMIT_MS);
-    return () => clearTimeout(timer);
-  }, [launch, stage, onTelemetry]);
-  const loaded = useCallback(() => {
-    setStage((now) => (now === 'ready' ? now : 'loaded'));
-    onTelemetry?.('loaded');
-  }, [onTelemetry]);
-  return [stage, loaded];
-}
-
 export default function KidsArcade() {
   const {supabase} = useSupabase();
   const session = useArcadeSession(supabase);
@@ -352,13 +269,19 @@ export default function KidsArcade() {
   const [openingId, setOpeningId] = useState(null);
   const [parentOpen, setParentOpen] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
-  const [notice, setNotice] = useState('');
+  // {text, incident, retry}: a failure keeps its photo code and its own way to try again.
+  const [notice, setNotice] = useState(null);
+  const {load, begin: beginLaunch, end: endLaunch, fail: failLaunch} = useCozyLoad(LAUNCH_LIMITS);
+  const {load: shelfLoad, begin: beginShelf, fail: failShelf} = useCozyLoad(SHELF_LIMITS);
   const [shelfRetry, setShelfRetry] = useState(0);
   const frameRef = useRef(null);
   const openingRef = useRef(false);
   const editedRef = useRef(false);
   const launchCacheRef = useRef(new Map());
   const warmingRef = useRef(new Map());
+  // Tickets asked for before the tap. The first launch that uses one also takes over its trace.
+  const warmedRef = useRef(new Map());
+  const retryGameRef = useRef(null);
   const telemetryRef = useRef(null);
   const shelfTelemetryRef = useRef(null);
   const visitMetaRef = useRef(null);
@@ -463,40 +386,31 @@ export default function KidsArcade() {
     if (record.sentFinal) return;
     if (outcome === 'painted' || outcome === 'aborted' || outcome === 'reloaded') record.sentFinal = true;
     const visit = visitMetaRef.current;
-    const payload = {
-      launch_id: record.launchId,
-      game: record.game,
-      surface: 'kids',
-      entry_source: record.entrySource || 'unknown',
-      group: record.group || 'unknown',
-      outcome,
-      retries: record.retries || 0,
-      reloads: record.reloads ?? visit?.reloads ?? 0,
-      nav_type: record.navType ?? visit?.navType ?? 'unknown',
-      connection: connectionType(),
-      ...(record.sessionMs !== null && record.sessionMs !== undefined ? {session_ms: Math.round(record.sessionMs)} : {}),
-      ...(record.htmlMs !== null && record.htmlMs !== undefined ? {html_ms: Math.round(record.htmlMs)} : {}),
-      ...(record.readyMs !== null && record.readyMs !== undefined ? {ready_ms: Math.round(record.readyMs)} : {}),
-      ...(record.firstFrameMs !== null && record.firstFrameMs !== undefined ? {first_frame_ms: Math.round(record.firstFrameMs)} : {}),
-      ...(record.abandonedMs !== null && record.abandonedMs !== undefined ? {abandoned_ms: Math.round(record.abandonedMs)} : {}),
-      ...(record.packageDigest ? {package: record.packageDigest} : {}),
-      ...(record.requestId ? {request_id: record.requestId} : {}),
-      ...(browserLabel() ? {browser: browserLabel()} : {}),
-      ...extra,
-    };
-    try {
-      void fetch(`${api}/arcade/telemetry/load`, {
-        method: 'POST',
-        keepalive: true,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + session.access_token,
-        },
-        body: JSON.stringify(payload),
-      }).catch(() => {});
-    } catch {
-      // Telemetry never disrupts gameplay.
-    }
+    postLoadReport({
+      api,
+      token: session.access_token,
+      report: {
+        launch_id: record.launchId,
+        game: record.game,
+        surface: 'kids',
+        entry_source: record.entrySource || 'unknown',
+        group: record.group || 'unknown',
+        outcome,
+        retries: record.retries || 0,
+        reloads: record.reloads ?? visit?.reloads ?? 0,
+        nav_type: record.navType ?? visit?.navType ?? 'unknown',
+        session_ms: record.sessionMs,
+        html_ms: record.htmlMs,
+        ready_ms: record.readyMs,
+        first_frame_ms: record.firstFrameMs,
+        abandoned_ms: record.abandonedMs,
+        package: record.packageDigest,
+        request_id: record.requestId,
+        trace: record.trace,
+        photo_code: record.photoCode,
+        ...extra,
+      },
+    });
   }, [api, guest, session?.access_token]);
 
   // If the previous visit was refreshed or closed mid-load, report it once signed-in auth is ready.
@@ -514,6 +428,8 @@ export default function KidsArcade() {
         entrySource: prev.entrySource || 'unknown',
         group: prev.group || 'kids',
         packageDigest: prev.packageDigest || null,
+        trace: prev.trace,
+        photoCode: prev.photoCode,
         retries: prev.retries || 0,
         reloads: Math.max(1, visit.reloads),
         navType: visit.navType,
@@ -576,11 +492,36 @@ export default function KidsArcade() {
       return;
     }
     if (event === 'stuck' || event === 'unsure') {
+      if (rec.photoCode === data.code) return;
+      rec.photoCode = data.code;
+      const pending = readPendingLoad();
+      if (pending?.launchId === rec.launchId) writePendingLoad({...pending, photoCode: data.code});
       sendLoadTelemetry(rec, event);
     }
   }, [sendLoadTelemetry]);
 
-  const [stage, stageLoaded] = useStage(launch, frameRef, frameOrigin, handleStageTelemetry);
+  const trackerRef = useRef(null);
+  // Listen in the same commit as the iframe: a cached game can say it is ready before the next paint.
+  useLayoutEffect(() => {
+    if (!launch) return undefined;
+    const receive = (event) => {
+      if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
+      const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[event.data?.type];
+      if (!outcome) return;
+      trackerRef.current?.ready();
+      handleStageTelemetry(outcome, event.data);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [launch, frameOrigin, handleStageTelemetry]);
+  // A page that loads but never says it is ready may still be playing, so that only offers a retry below it.
+  useEffect(() => {
+    if (launch && load?.status === 'stuck') handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
+  }, [launch, load, handleStageTelemetry]);
+  const stageLoaded = useCallback(() => {
+    trackerRef.current?.stage('warm');
+    handleStageTelemetry('loaded');
+  }, [handleStageTelemetry]);
   const [slowId, setSlowId] = useState(null);
   useEffect(() => {
     if (!openingId) {
@@ -596,6 +537,7 @@ export default function KidsArcade() {
   useEffect(() => {
     launchCacheRef.current.clear();
     warmingRef.current.clear();
+    warmedRef.current.clear();
   }, [session?.user?.id, bundle?.version]);
 
   // Quietly prewarm shared immutable blobs (such as three.js and cozy-kids-boost.js) while the child is in the meadow.
@@ -635,16 +577,18 @@ export default function KidsArcade() {
       ]);
       const token = result?.data?.session?.access_token;
       if (token) return token;
-      throw new Error('Sign in to open member games.');
+      throw Object.assign(new Error('Sign in to open member games.'), {errorClass: 'auth_expired'});
     } catch (err) {
       if (err?.message === 'timeout' && session?.access_token) return session.access_token;
-      throw err?.message === 'timeout' ? new Error('Sign in check is taking too long. Tap to try again.') : err;
+      throw err?.message === 'timeout'
+        ? Object.assign(new Error('Sign in check is taking too long. Tap to try again.'), {errorClass: 'timeout'})
+        : err;
     } finally {
       if (timer) clearTimeout(timer);
     }
   }, [session, supabase]);
 
-  const request = useCallback(async (path, method = 'GET', body, {retries = 0, timeoutMs = ATTEMPT_LIMIT_MS, onMeta} = {}) => {
+  const request = useCallback(async (path, method = 'GET', body, {retries = 0, timeoutMs = ATTEMPT_LIMIT_MS, ids, onMeta} = {}) => {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
     const isGuestPath = path.startsWith('guest/');
     if (!isGuestPath) {
@@ -657,11 +601,13 @@ export default function KidsArcade() {
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       let timer = null;
+      const sentId = ids?.next();
+      if (sentId) onMeta?.({requestId: sentId});
       try {
         const response = await Promise.race([
           fetch(url, {
             method,
-            headers,
+            headers: sentId ? {...headers, 'X-Request-ID': sentId} : headers,
             ...(payload === undefined ? {} : {body: payload}),
             ...(controller ? {signal: controller.signal} : {}),
           }),
@@ -702,10 +648,21 @@ export default function KidsArcade() {
     throw lastError;
   }, [accessToken, api]);
 
+  const retryShelf = useCallback(() => {
+    setNotice(null);
+    setShelfRetry((n) => n + 1);
+  }, []);
+
   // Load Kids games catalog + profile-level kids settings + optional Kids Fridge items
   useEffect(() => {
-    if (session === undefined) return;
+    const tracker = beginShelf();
+    if (session === undefined) {
+      tracker.stage('auth');
+      return;
+    }
     let cancelled = false;
+    tracker.stage('manifest', {label: 'Loading the games…'});
+    const ids = traceIds(tracker.trace);
     const shelfRecord = !guest && !visitMetaRef.current?.shelfReported
       ? {
         launchId: makeLaunchId(),
@@ -713,6 +670,8 @@ export default function KidsArcade() {
         entrySource: 'shelf',
         group: 'kids',
         requestId: null,
+        trace: ids.trace,
+        photoCode: null,
         tapAt: 0,
         retries: shelfRetry,
         completed: false,
@@ -722,7 +681,7 @@ export default function KidsArcade() {
     if (shelfRecord) {
       shelfTelemetryRef.current = shelfRecord;
       if (!hadCachedBundleRef.current) {
-        writePendingLoad({launchId: shelfRecord.launchId, game: '_shelf', entrySource: 'shelf', group: 'kids', startedAt: Date.now(), retries: shelfRetry});
+        writePendingLoad({launchId: shelfRecord.launchId, game: '_shelf', entrySource: 'shelf', group: 'kids', startedAt: Date.now(), retries: shelfRetry, trace: ids.trace});
       }
     }
     (async () => {
@@ -730,15 +689,16 @@ export default function KidsArcade() {
         if (guest) {
           const cat = await request('guest/catalog', 'GET', undefined, {retries: 1});
           if (!cancelled) {
+            tracker.ready();
             setBundle(cat);
-            setNotice('');
+            setNotice(null);
             setFridgeItems([]);
             setHasPokemon(false);
             saveCachedBundle([]);
           }
           return;
         }
-        const fridge = request('/fridge/library').then((library) => {
+        const fridge = request('/fridge/library', 'GET', undefined, {ids}).then((library) => {
           const items = library?.items || [];
           const pokemon = items.some(isPokemonLibrary);
           if (!cancelled) {
@@ -750,19 +710,19 @@ export default function KidsArcade() {
         const [pkg, prof] = await Promise.all([
           request('package', 'GET', undefined, {
             retries: 1,
+            ids,
             onMeta: ({requestId}) => { if (shelfRecord) shelfRecord.requestId = requestId; },
           }),
-          request('profile').catch(() => null),
+          request('profile', 'GET', undefined, {ids}).catch(() => null),
         ]);
         if (cancelled) return;
+        tracker.ready();
         setBundle(pkg);
-        setNotice('');
+        setNotice(null);
         if (shelfRecord) {
           shelfRecord.completed = true;
           shelfRecord.readyMs = Math.max(0, performance.now());
-          if (typeof pkg?.version === 'string' && /^[0-9a-f]{64}$/.test(pkg.version)) {
-            shelfRecord.packageDigest = pkg.version;
-          }
+          shelfRecord.packageDigest = packageDigest(pkg?.version);
           if (!telemetryRef.current || telemetryRef.current.completed) writePendingLoad(null);
           visitMetaRef.current.shelfReported = true;
           sendLoadTelemetry(shelfRecord, 'ready', {cache: hadCachedBundleRef.current ? 'hit' : 'miss'});
@@ -779,20 +739,24 @@ export default function KidsArcade() {
         }
       } catch (err) {
         if (!cancelled) {
+          const incident = failShelf(errorClassOf(err));
           if (shelfRecord && !shelfRecord.sentFinal) {
             shelfRecord.completed = true;
             shelfRecord.readyMs = Math.max(0, performance.now());
+            shelfRecord.photoCode = incident.code;
             if (err?.requestId) shelfRecord.requestId = err.requestId;
             sendLoadTelemetry(shelfRecord, 'shelf_error', {
               error: String(err?.message || 'shelf failed').slice(0, 160),
             });
           }
-          setNotice((prev) => prev || err?.message || 'Could not load Cozy Kids shelf.');
+          setNotice((prev) => prev || {
+            text: err?.message || 'Could not load Cozy Kids shelf.', incident, retry: retryShelf,
+          });
         }
       }
     })();
     return () => { cancelled = true; };
-  }, [session, guest, request, sendLoadTelemetry, shelfRetry]);
+  }, [session, guest, request, sendLoadTelemetry, shelfRetry, retryShelf, beginShelf, failShelf]);
 
   // Listen in the same commit as the iframe: a cached player can say it is ready before the next paint.
   useLayoutEffect(() => {
@@ -805,13 +769,25 @@ export default function KidsArcade() {
         send({type: 'arcade-launch', launch, settings: {sound: !kidsSettings.muted}});
       }
       if (type === 'arcade-error') {
-        setNotice('This game paused unexpectedly. Tap another game to continue.');
+        const incident = failLaunch('game_error');
+        const rec = telemetryRef.current;
+        if (rec && !rec.completed) {
+          rec.completed = true;
+          rec.photoCode = incident.code;
+          writePendingLoad(null);
+          sendLoadTelemetry(rec, 'stuck', {error: 'game_error'});
+        }
+        setNotice({
+          text: 'This game paused unexpectedly. Try it again, or tap another game.',
+          incident,
+          retry: () => retryGameRef.current(launch.source),
+        });
         setLaunch(null);
       }
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [launch, frameOrigin, kidsSettings.muted]);
+  }, [launch, frameOrigin, kidsSettings.muted, failLaunch, sendLoadTelemetry]);
 
   const allKidsGames = useMemo(() => {
     const games = bundle?.games || [];
@@ -841,7 +817,7 @@ export default function KidsArcade() {
         saveLocalPrefs({...DEFAULT_KIDS_SETTINGS, ...saved});
       }
     } catch (err) {
-      setNotice(err?.message || 'Saved locally (profile sync failed).');
+      setNotice({text: err?.message || 'Saved locally (profile sync failed).'});
     } finally {
       setSavingPrefs(false);
     }
@@ -853,18 +829,25 @@ export default function KidsArcade() {
     const existing = launchCacheRef.current.get(cacheKey);
     if (existing && (!existing.expires_at || existing.expires_at * 1000 - Date.now() > TICKET_BUFFER_MS)) return;
     if (warmingRef.current.has(cacheKey)) return;
-    const pending = request('sessions', 'POST', {game: game.id}, {retries: 1})
+    const ids = traceIds();
+    const entry = {ids, requestId: null};
+    entry.pending = request('sessions', 'POST', {game: game.id}, {
+      retries: 1,
+      ids,
+      onMeta: ({requestId}) => { entry.requestId = requestId; },
+    })
       .then((next) => {
         if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
           launchCacheRef.current.set(cacheKey, next);
+          warmedRef.current.set(cacheKey, entry);
         }
         return next;
       })
       .finally(() => {
         warmingRef.current.delete(cacheKey);
       });
-    pending.catch(() => {});
-    warmingRef.current.set(cacheKey, pending);
+    entry.pending.catch(() => {});
+    warmingRef.current.set(cacheKey, entry);
   }, [bundle?.version, guest, request, session?.user?.id]);
 
   const playGame = useCallback(async (game, {fresh = false, immediateCover = false, retries = 0, entrySource = 'direct'} = {}) => {
@@ -872,7 +855,15 @@ export default function KidsArcade() {
     openingRef.current = true;
     setOpeningId(game.id);
     if (immediateCover) setSlowId(game.id);
-    setNotice('');
+    setNotice(null);
+    const cacheKey = `${session?.user?.id || 'guest'}:${bundle?.version || ''}:${game.id}`;
+    if (fresh) for (const cache of [launchCacheRef, warmingRef, warmedRef]) cache.current.delete(cacheKey);
+    const warming = guest ? null : warmingRef.current.get(cacheKey);
+    const early = [warming, warmedRef.current.get(cacheKey)].find((entry) => entry && !entry.taken);
+    if (early) early.taken = true;
+    const ids = early?.ids || traceIds();
+    const tracker = beginLaunch({trace: ids.trace});
+    trackerRef.current = tracker;
     const tapAt = performance.now();
     const group = game.id === POKEMON ? 'handheld' : 'kids';
     const record = {
@@ -880,8 +871,10 @@ export default function KidsArcade() {
       game: game.id,
       entrySource,
       group,
-      requestId: null,
-      packageDigest: typeof bundle?.version === 'string' && /^[0-9a-f]{64}$/.test(bundle.version) ? bundle.version : null,
+      requestId: early?.requestId || null,
+      trace: ids.trace,
+      photoCode: null,
+      packageDigest: packageDigest(bundle?.version),
       tapAt,
       sessionMs: null,
       htmlMs: null,
@@ -900,19 +893,15 @@ export default function KidsArcade() {
       packageDigest: record.packageDigest,
       startedAt: Date.now(),
       retries,
+      trace: record.trace,
     });
     try {
-      const cacheKey = `${session?.user?.id || 'guest'}:${bundle?.version || ''}:${game.id}`;
-      if (fresh) {
-        launchCacheRef.current.delete(cacheKey);
-        warmingRef.current.delete(cacheKey);
-      }
       const cached = !guest && !fresh ? launchCacheRef.current.get(cacheKey) : null;
       const validCached = cached && cached.kind === 'web_bundle' && typeof cached.launch_url === 'string'
         && (!cached.expires_at || cached.expires_at * 1000 - Date.now() > TICKET_BUFFER_MS)
         ? cached
         : null;
-      const warmed = !guest && !fresh && !validCached ? warmingRef.current.get(cacheKey) : null;
+      const warmed = validCached ? null : warming;
       const endpoint = guest ? 'guest/sessions' : 'sessions';
       const delayMs = immediateCover ? 0 : OPENING_MS;
       let limitTimer = null;
@@ -920,8 +909,9 @@ export default function KidsArcade() {
       const sessionPromise = validCached
         ? Promise.resolve(validCached)
         : Promise.race([
-          warmed || request(endpoint, 'POST', {game: game.id}, {
+          warmed?.pending || request(endpoint, 'POST', {game: game.id}, {
             retries: 1,
+            ids,
             onMeta: ({requestId}) => { record.requestId = requestId; },
           }),
           new Promise((_, reject) => {
@@ -935,6 +925,7 @@ export default function KidsArcade() {
       const [next] = await Promise.all([
         sessionPromise.then((res) => {
           record.sessionMs = validCached ? 0 : Math.max(0, performance.now() - sessionStart);
+          if (warmed) record.requestId = warmed.requestId;
           return res;
         }),
         delayMs > 0 ? new Promise((resolve) => { setTimeout(resolve, delayMs); }) : Promise.resolve(),
@@ -945,6 +936,7 @@ export default function KidsArcade() {
       attemptRef.current += 1;
       const attempt = attemptRef.current;
       quietKidsSound();
+      tracker.stage('download', {label: `Opening ${game.title}…`});
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
         setLaunch({
@@ -962,30 +954,38 @@ export default function KidsArcade() {
       writePendingLoad(null);
       record.sessionMs = Math.max(0, performance.now() - tapAt);
       const isTimeout = err?.code === 'timeout' || err?.name === 'AbortError';
-      if (err?.requestId) record.requestId = err.requestId;
+      record.requestId = err?.requestId || warming?.requestId || record.requestId;
+      const incident = failLaunch(isTimeout ? 'timeout' : errorClassOf(err));
+      record.photoCode = incident.code;
       sendLoadTelemetry(record, isTimeout ? 'session_timeout' : 'session_error', {
         error: String(err?.message || 'launch failed').slice(0, 160),
       });
-      if (isTimeout) {
-        setNotice(`${game.title} is taking too long. Tap it to try again.`);
-      } else {
-        setNotice(err?.message || 'Could not start this game right now.');
-      }
+      setNotice({
+        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : err?.message || 'Could not start this game right now.',
+        incident,
+        retry: () => retryGameRef.current(game),
+      });
     } finally {
       openingRef.current = false;
       setOpeningId(null);
       setSlowId(null);
     }
-  }, [bundle?.version, guest, request, sendLoadTelemetry, session?.user?.id]);
+  }, [bundle?.version, guest, beginLaunch, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
+
+  const retryGame = useCallback((game) => {
+    const retries = (telemetryRef.current?.retries || 0) + 1;
+    void playGame(game, {fresh: true, immediateCover: true, retries, entrySource: 'retry'});
+  }, [playGame]);
+  retryGameRef.current = retryGame;
 
   const openFridgeItem = useCallback(async (item) => {
-    setNotice('');
+    setNotice(null);
     const ticket = (libraryId) => request(`/fridge/library/${encodeURIComponent(libraryId)}/ticket`, 'POST', {})
       .then((answer) => answer.base_url);
     try {
-      if (!(await openEntry(ticket, item))) setNotice(NO_CONTENT_ORIGIN);
+      if (!(await openEntry(ticket, item))) setNotice({text: NO_CONTENT_ORIGIN});
     } catch (err) {
-      setNotice(err?.message || 'Could not open this Fridge pack.');
+      setNotice({text: err?.message || 'Could not open this Fridge pack.'});
     }
   }, [request]);
 
@@ -995,9 +995,10 @@ export default function KidsArcade() {
       sendLoadTelemetry(telemetryRef.current, 'aborted');
     }
     writePendingLoad(null);
+    endLaunch();
     setLaunch(null);
-    setNotice('');
-  }, [sendLoadTelemetry]);
+    setNotice(null);
+  }, [endLaunch, sendLoadTelemetry]);
 
   useEffect(() => {
     playInSilentMode(!kidsSettings.muted);
@@ -1023,7 +1024,13 @@ export default function KidsArcade() {
     void persistKidsSettings({...kidsSettings, hidden_ids: Array.from(current)});
   }, [kidsSettings, persistKidsSettings]);
 
-  let message = notice;
+  const shelfStuck = !bundle && shelfLoad?.status === 'stuck' && {
+    text: 'The games are taking a while.',
+    incident: shelfLoad,
+    retry: session === undefined ? () => window.location.reload() : retryShelf,
+  };
+  const trouble = notice || shelfStuck;
+  let message = trouble ? trouble.text : '';
   if (!message && !bundle) message = 'Loading the games…';
   if (!message && bundle && visibleGames.length === 0) {
     if (guest) message = 'Grown-ups: hold Parents to open the games.';
@@ -1034,11 +1041,9 @@ export default function KidsArcade() {
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
   const retryLaunch = useCallback(() => {
     if (!launch || openingRef.current) return;
-    const source = launch.source;
-    const nextRetries = (telemetryRef.current?.retries || 0) + 1;
     exitGame();
-    void playGame(source, {fresh: true, immediateCover: true, retries: nextRetries, entrySource: 'retry'});
-  }, [exitGame, launch, playGame]);
+    retryGame(launch.source);
+  }, [exitGame, launch, retryGame]);
   const retry = launch && (
     <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
   );
@@ -1057,12 +1062,13 @@ export default function KidsArcade() {
             onLoad={() => { stageLoaded(); sendMute(); }}
             allow="autoplay; fullscreen; gamepad"
           />
-          {(stage === 'opening' || stage === 'stuck') && (
-            <KidsLoading game={launch.source}>
-              {stage === 'stuck' && retry}
-            </KidsLoading>
+          {load?.stage === 'download' && <KidsLoading game={launch.source} load={load}>{isIncident(load) && retry}</KidsLoading>}
+          {load?.stage === 'warm' && !isIncident(load) && <div className="kids-retry kids-starting" role="status">{load.text}</div>}
+          {load?.stage === 'warm' && isIncident(load) && (
+            <div className="kids-retry" role="status">
+              <span>Can’t see the game?</span>{retry}<IncidentStamp code={load.code} at={load.at} />
+            </div>
           )}
-          {stage === 'unsure' && <div className="kids-retry" role="status"><span>Can’t see the game?</span>{retry}</div>}
           <HoldButton
             durationMs={1800}
             requireHold={kidsSettings.hold_to_exit}
@@ -1124,21 +1130,14 @@ export default function KidsArcade() {
           {message && (
             <div className="kids-notice" role="status">
               <span>{message}</span>
-              {!bundle && notice && (
-                <button
-                  type="button"
-                  className="kids-pill"
-                  onClick={() => { setNotice(''); setShelfRetry((n) => n + 1); }}
-                >
-                  Try again
-                </button>
-              )}
+              {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
+              {trouble?.incident && <IncidentStamp code={trouble.incident.code} at={trouble.incident.at} />}
             </div>
           )}
         </main>
       )}
 
-      {waiting && <div className="kids-stage"><KidsLoading game={waiting} /></div>}
+      {waiting && load && <div className="kids-stage"><KidsLoading game={waiting} load={load} /></div>}
 
       {/* PARENT CORNER MODAL (ONLY REACHABLE VIA HOLD) */}
       {parentOpen && (

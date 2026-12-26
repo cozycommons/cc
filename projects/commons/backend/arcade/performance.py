@@ -14,12 +14,14 @@ from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
+from cozy_perf import ticket as perf_ticket
+from cozy_perf.schema import BUILD_PATTERN, TRACE_PATTERN, decode_photo_code
 from .matches import HEADERS, ID_PATTERN, share_player, share_store, ticket_player, token_user
 from .web_profiles import verify_launch_ticket
 
@@ -135,7 +137,17 @@ class LoadReport(Strict):
     browser: str | None = Field(default=None, pattern=HARDWARE)
     package: str | None = Field(default=None, pattern=DIGEST_PATTERN)
     request_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{4,64}$")
+    trace: str | None = Field(default=None, pattern=TRACE_PATTERN)
+    photo_code: str | None = None
+    build: str | None = Field(default=None, pattern=BUILD_PATTERN)
     error: str | None = Field(default=None, max_length=200)
+
+    @field_validator("photo_code")
+    @classmethod
+    def real_code(cls, value: str | None) -> str | None:
+        if value is not None and decode_photo_code(value) is None:
+            raise ValueError("Not a photo code")
+        return value
 
     @field_validator("error")
     @classmethod
@@ -292,6 +304,9 @@ async def get_load_telemetry(
     game: str | None = None,
     surface: Literal["kids", "arcade"] | None = None,
     days: int = 7,
+    trace: Annotated[str | None, Query(pattern=r"^[0-9a-f]{7,16}$")] = None,
+    build: Annotated[str | None, Query(pattern=BUILD_PATTERN)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 8,
     user=Depends(current_user_live),
 ):
     """Admin-only p50/p95/p99 load-time SLO summary across Arcade/Kids launches."""
@@ -305,9 +320,19 @@ async def get_load_telemetry(
     rows = await run_in_threadpool(
         performance_summary.load_reports,
         request.app.state.analytics_supabase,
-        game=game, surface=surface, user_id=None, days=clamped_days,
+        game=game, surface=surface, user_id=None, days=clamped_days, trace=trace, build=build,
     )
-    return performance_summary.summarize_loads(rows)
+    # The filters are said back, so a caller can tell a real answer from an older server that ignored them.
+    return {**performance_summary.summarize_loads(rows, shown=limit), "filters": {"game": game, "trace": trace, "build": build}}
+
+
+@router.post("/perf-ticket")
+def issue_perf_ticket(user=Depends(current_user)) -> dict:
+    """A 24-hour pass for sending perf events. It holds a hash of the user id and nothing else about them."""
+    try:
+        return perf_ticket.mint_ticket(str(user.id))
+    except perf_ticket.TicketsUnavailable:
+        raise HTTPException(503, "Perf tickets are not configured") from None
 
 
 @router.put("/s/{code}/performance/{report_id}", status_code=204)

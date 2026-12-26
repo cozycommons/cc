@@ -883,7 +883,7 @@ describe('OpenbfLobby rooms', () => {
     server.room = guestRoom();
     await nextPoll();
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
-    expect(calls.slice(-3)).toEqual(['POST sessions', `POST ${ROOM}/launch`, 'navigate']);
+    expect(calls.slice(-4)).toEqual(['POST sessions', `POST ${ROOM}/launch`, 'POST telemetry/load', 'navigate']);
   });
 
   it('brings a guest who came back to the lobby into the next match, once', async () => {
