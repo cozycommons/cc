@@ -202,13 +202,24 @@ describe('cozy-load.js in a game page', () => {
   });
 
   it('never uncovers a game whose code did not arrive', async () => {
-    const shadow = open();
+    const shadow = open({files: {'game.js': 10}});
     const lost = document.body.appendChild(document.createElement('script'));
+    lost.setAttribute('src', '/v/game.js');
     lost.dispatchEvent(new Event('error'));
     window.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(2000);
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', text: expect.stringContaining('did not arrive')});
     expect(shadow.querySelector('button').hidden).toBe(false);
     expect(document.getElementById('cozy-load')).not.toBeNull();
+  });
+
+  it('opens a game when only a helper of the page did not arrive', async () => {
+    open({files: {'game.js': 10}});
+    const helper = document.body.appendChild(document.createElement('script'));
+    helper.setAttribute('src', '/arcade/w/ticket/cozy-perf-auto.mjs');
+    helper.dispatchEvent(new Event('error'));
+    window.dispatchEvent(new Event('load'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
   });
 });

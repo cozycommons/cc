@@ -209,13 +209,15 @@
 
   const base = new URL('.', location.href).href;
   const versioned = tag.dataset.root ? new URL(tag.dataset.root, location.href).href : base;
-  function note(url) {
+  function fileOf(url = '') {
     const shared = blobs[/\/b\/([0-9a-f]{64})\./.exec(url)?.[1]];
-    if (shared) got.add(shared);
-    for (const root of [base, versioned]) {
-      const name = url.startsWith(root) ? url.slice(root.length).split(/[?#]/)[0] : '';
-      if (name in files) got.add(name);
-    }
+    const root = [versioned, base].find((each) => url.startsWith(each));
+    const name = shared || (root ? url.slice(root.length).split(/[?#]/)[0] : '');
+    return name in files ? name : '';
+  }
+  function note(url) {
+    const name = fileOf(url);
+    if (name) got.add(name);
     reached.page = Math.max(reached.page, pageAt());
   }
   performance.getEntriesByType('resource').forEach(({ name }) => note(name));
@@ -228,8 +230,9 @@
   addEventListener('error', (event) => {
     if (done) return;
     const { target } = event;
-    if (target?.tagName === 'SCRIPT' && !target.dataset.optional) broken = 'Part of the game did not arrive. Check your internet, then try again.';
-    else if (event instanceof ErrorEvent && !broken) broken = 'The game could not start on this device.';
+    if (target?.tagName === 'SCRIPT') {
+      if (fileOf(target.src)) broken = 'Part of the game did not arrive. Check your internet, then try again.';
+    } else if (event instanceof ErrorEvent && !broken && fileOf(event.filename)) broken = 'The game could not start on this device.';
   }, true);
   addEventListener('load', async () => {
     if (held || done) return;
