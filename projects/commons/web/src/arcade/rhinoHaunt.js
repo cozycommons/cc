@@ -29,7 +29,7 @@ export function haunt(
     stick = sharedStick ?? { x: 0, y: 0 },
     sound = sharedSound ?? gameSound();
   sound.music(false);
-  landscape.overhead(true);
+  landscape.overhead(true, true);
   scene.background = new T.Color(0x1a1333);
   scene.fog = new T.FogExp2(0x261736, 0.032);
   const house = new T.Group();
@@ -190,7 +190,7 @@ export function haunt(
     air -= dt;
     const state = active.step(dt, x, forward, jump, character === 3, character === 2, spit);
     spit = false;
-    if (character === 3) drake.animate(elapsed, state.flying || air > 0);
+    if (character === 3) drake.animate(elapsed, state.flying || air > 0, Math.hypot(x, forward) > 0.1);
     jump = false;
     landscape.animate(elapsed, Math.hypot(x, forward) > 0.1, air > 0, false, false, dt, 7, 0, false);
     if (kito.visible) kito.userData.flail(Math.hypot(x, forward) > 0.1 ? elapsed * 0.55 : 0);

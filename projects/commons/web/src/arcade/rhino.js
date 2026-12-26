@@ -733,6 +733,7 @@ export function startRhino(canvas, report, saved) {
         previous = token;
         report({ maze: maze.phase, magic, giraffe: friend.visible, unlocked, level });
       }
+      if (friend.visible) friend.userData.flail(x || z ? time * 0.55 : 0);
       landscape.animate(time, !!(x || z), false, false, false, dt, 0, 0, false);
       return;
     }
@@ -881,6 +882,7 @@ export function startRhino(canvas, report, saved) {
     }
 
     respawn -= dt;
+    if (friend.visible) friend.userData.flail(walking ? time * 0.55 : 0);
     landscape.animate(
       time,
       walking || boost > 0,

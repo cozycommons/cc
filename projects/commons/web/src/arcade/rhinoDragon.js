@@ -53,46 +53,178 @@ function atelier(parent) {
   return { root, keep, group, part, bake, dispose, ball, spike, rod, cube };
 }
 
+// A continuous dorsal line from muzzle to tail. Each section describes
+// distance, height, half-width and half-depth, with smaller ventral plates.
+function hide(keep, torso) {
+  const n = 256,
+    canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const c = canvas.getContext('2d');
+  c.fillStyle = '#0b2226';
+  c.fillRect(0, 0, n, n);
+  let seed = 217;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  for (let j = -1; j <= 16; j++)
+    for (let i = -1; i <= 16; i++) {
+      const x = i * 16 + (j % 2 ? 8 : 0),
+        y = j * 16,
+        highlight = rand();
+      const ramp = c.createLinearGradient(x - 4, y - 7, x + 6, y + 8);
+      ramp.addColorStop(0, '#173a39');
+      ramp.addColorStop(0.47, highlight > 0.9 ? '#caaf64' : '#6c9b75');
+      ramp.addColorStop(0.78, '#276561');
+      ramp.addColorStop(1, '#bcd5a1');
+      c.fillStyle = ramp;
+      c.beginPath();
+      c.moveTo(x - 7.8, y - 7);
+      c.quadraticCurveTo(x, y - 12, x + 7.8, y - 7);
+      c.quadraticCurveTo(x + 8, y + 4, x, y + 10);
+      c.quadraticCurveTo(x - 8, y + 4, x - 7.8, y - 7);
+      c.fill();
+    }
+  const map = keep(new T.CanvasTexture(canvas));
+  map.wrapT = map.wrapS = T.RepeatWrapping;
+  map.colorSpace = T.SRGBColorSpace;
+  const skin = keep(
+    new T.MeshStandardMaterial({
+      map,
+      bumpMap: map,
+      bumpScale: 0.014,
+      roughness: 0.55,
+      vertexColors: true,
+      side: T.DoubleSide,
+    }),
+  );
+  const profile = [
+    [-1.66, 0.345, 0.06, 0.055],
+    [-1.58, 0.39, 0.21, 0.11],
+    [-1.32, 0.41, 0.225, 0.16],
+    [-1.14, 0.555, 0.3, 0.24],
+    [-0.98, 0.58, 0.302, 0.235],
+    [-0.84, 0.44, 0.22, 0.224],
+    [-0.68, 0.25, 0.265, 0.33],
+    [-0.48, 0.08, 0.408, 0.46],
+    [-0.28, 0.045, 0.454, 0.495],
+    [0, 0, 0.38, 0.4],
+    [0.28, -0.04, 0.313, 0.33],
+    [0.5, -0.015, 0.35, 0.35],
+    [0.72, -0.05, 0.25, 0.23],
+    [1, -0.16, 0.18, 0.146],
+    [1.32, -0.32, 0.119, 0.1],
+    [1.63, -0.43, 0.073, 0.06],
+    [1.88, -0.445, 0.049, 0.05],
+    [2.13, -0.372, 0.005, 0.009],
+  ];
+  const path = new T.CatmullRomCurve3(profile.map(([z, y, w]) => new T.Vector3(z, y, w)));
+  const depth = new T.CatmullRomCurve3(profile.map(([z, y, , h]) => new T.Vector3(z, y, h)));
+  const geo = keep(new T.BufferGeometry()),
+    p = [],
+    uv = [],
+    colors = [],
+    indices = [];
+  for (let j = 0; j <= 112; j++) {
+    const t = j / 112,
+      { x: z, y, z: w } = path.getPoint(t),
+      h = depth.getPoint(t).z;
+    for (let i = 0; i <= 36; i++) {
+      const a = (i * PI) / 18,
+        ridge = 1 + 0.03 * cos(8 * a) * sin(PI * t) + 0.011 * cos(76 * z);
+      const x = sin(a) * w * ridge;
+      p.push(x, y + h * cos(a) * ridge, z);
+      uv.push((i / 36) * 2.1, 3 * t);
+      const stripe = 0.5 + 0.5 * cos(z * 19 + sin(a) * 1.2);
+      const tint = new T.Color(0xb8eddd).lerp(new T.Color(0x406c75), stripe * 0.7);
+      if (cos(a) < -0.6) tint.setRGB(2.8, 1.52, 0.6);
+      colors.push(tint.r, tint.g, tint.b);
+      const k = j * 37 + i;
+      if (i < 36 && j < 112) indices.push(k, k + 37, k + 1, k + 1, k + 37, k + 38);
+    }
+  }
+  const attr = (key, array, size) => geo.setAttribute(key, new T.Float32BufferAttribute(array, size));
+  attr('position', p, 3);
+  attr('uv', uv, 2);
+  attr('color', colors, 3);
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const body = new T.Mesh(geo, skin);
+  body.castShadow = body.receiveShadow = true;
+  torso.add(body);
+  return (time, flight) => {
+    const positions = geo.attributes.position;
+    for (let i = 0; i < positions.count; i++) {
+      const z = p[3 * i + 2];
+      if (z < 0.47) continue;
+      const u = (z - 0.47) / 1.66;
+      positions.setXY(
+        i,
+        p[3 * i] + u * u * 0.45 * sin(time * 3.3 - u * 3.7),
+        p[3 * i + 1] + u * (flight ? 0.38 : 0.1) * cos(time * 3 - u),
+      );
+    }
+    positions.needsUpdate = true;
+  };
+}
+
 export function dragon(parent) {
   const { root: model, keep, group, part, bake, dispose, ball, spike } = atelier(parent);
-  const teal = 0x197975,
-    scales = 0x2ab69d,
+  const teal = 0x18433e,
+    scales = 0x315d4b,
     belly = 0xffc668,
     ink = 0x142848,
-    amber = 0xff963a;
+    amber = 0xc89c51;
   const torso = group(model, 0, 0.79, 0);
-  const neck = group(torso, 0, 0.29, -0.49);
+  const moveTail = hide(keep, torso);
+  const head = group(torso, 0, 0.55, -1.135);
   const oval = (holder, color, ...args) => part(holder, ball, color, ...args);
-  oval(torso, teal, 0, 0, 0, 0.43, 0.46, 0.78);
-  oval(torso, belly, 0, -0.135, -0.185, 0.362, 0.37, 0.626);
-  oval(torso, scales, 0, 0.186, -0.4, 0.404, 0.535, 0.424, -0.38);
-  oval(neck, teal, 0, 0.089, -0.092, 0.338, 0.433, 0.389, -0.49);
-  oval(neck, belly, 0, 0.024, -0.218, 0.286, 0.349, 0.298, -0.49);
-  const head = group(neck, 0, 0.396, -0.257);
-  oval(head, scales, 0, 0, 0, 0.416, 0.377, 0.453);
-  oval(head, belly, 0, -0.179, -0.33, 0.308, 0.136, 0.339);
-  oval(head, ink, 0, -0.112, -0.361, 0.32, 0.048, 0.325);
-  oval(head, teal, 0, -0.026, -0.373, 0.324, 0.147, 0.322);
+  oval(head, ink, 0, -0.198, -0.288, 0.211, 0.015, 0.2);
+  oval(head, teal, 0, -0.232, -0.273, 0.206, 0.056, 0.21);
   const wings = [],
     legs = [];
-  const membrane = keep(new T.MeshStandardMaterial({ color: 0x1f888b, side: T.DoubleSide, roughness: 0.48 }));
+  const membrane = keep(new T.MeshStandardMaterial({ color: 0x82512b, side: T.DoubleSide, roughness: 0.48 }));
   for (const s of [-1, 1]) {
-    oval(head, ink, s * 0.301, 0.056, -0.255, 0.119, 0.144, 0.118);
-    oval(head, belly, s * 0.331, 0.057, -0.282, 0.107, 0.122, 0.108);
-    oval(head, ink, s * 0.365, 0.055, -0.337, 0.067, 0.096, 0.061);
-    oval(head, 0xfffff5, s * 0.39, 0.1, -0.379, 0.024, 0.029, 0.021, 0, 0, 0, true);
-    oval(head, ink, s * 0.145, 0.059, -0.618, 0.041, 0.035, 0.055);
-    oval(head, teal, s * 0.271, 0.195, -0.201, 0.181, 0.061, 0.11, -0.22, 0, s * 0.14);
-    part(head, spike, belly, s * 0.281, 0.346, 0.17, 0.098, 0.584, 0.105, 0.75, 0, -s * 0.39);
-    part(head, spike, teal, s * 0.487, 0.14, 0.139, 0.104, 0.437, 0.176, 0.31, 0, -s * 1.12);
-    part(head, spike, 0xfff1bf, s * 0.249, -0.134, -0.546, 0.034, 0.114, 0.034, PI);
-    for (let i = 0; i < 6; i++)
-      oval(torso, scales, s * 0.373, 0.13 * sin(i * 0.62), -0.39 + i * 0.142, 0.064, 0.083, 0.122);
+    oval(head, ink, s * 0.233, 0.024, -0.09, 0.08, 0.087, 0.094);
+    oval(head, amber, s * 0.259, 0.027, -0.099, 0.066, 0.064, 0.074);
+    oval(head, ink, s * 0.31, 0.025, -0.13, 0.013, 0.052, 0.011);
+    oval(head, 0xffffcf, s * 0.314, 0.052, -0.147, 0.008, 0.009, 0.011);
+    oval(head, ink, s * 0.134, -0.123, -0.43, 0.031, 0.034, 0.046);
+    oval(head, teal, s * 0.21, 0.11, -0.037, 0.12, 0.048, 0.169, -0.34, 0, s * 0.22);
+    for (let j = 0; j < 7; j++)
+      part(
+        head,
+        spike,
+        j % 2 ? 0xb39c74 : 0xdbc699,
+        s * (0.192 + j * 0.027),
+        0.18 + j * 0.052,
+        0.15 + j * 0.066,
+        0.112 - j * 0.014,
+        0.234 - j * 0.012,
+        0.098 - j * 0.012,
+        0.85,
+        0,
+        -s * 0.36,
+      );
+    for (let j = 0; j < 4; j++)
+      part(
+        head,
+        spike,
+        0xd5bd89,
+        s * 0.226,
+        -0.026 + j * 0.045,
+        0.15,
+        0.054,
+        0.28,
+        0.056,
+        1.4 - j * 0.11,
+        0,
+        -s * 0.86,
+      );
+    for (let j = 0; j < 3; j++)
+      part(head, spike, 0xede1bf, s * 0.193, -0.21, -0.27 - j * 0.04, 0.015, 0.085, 0.018, PI);
     for (const t of [-1, 1]) {
-      const leg = group(model, s * 0.278, 0.74, t * 0.426);
-      oval(leg, teal, 0, -0.155, 0.032 * t, 0.161, 0.298, 0.194, -0.19 * t);
-      oval(leg, scales, 0, -0.453, 0.047 * t, 0.114, 0.251, 0.111, 0.19 * t);
-      oval(leg, teal, 0, -0.64, -0.071, 0.154, 0.105, 0.22);
+      const leg = group(model, s * 0.305, 0.74, t * 0.426);
+      oval(leg, teal, 0, -0.155, 0.032 * t, 0.19, 0.315, 0.194, -0.19 * t);
+      oval(leg, scales, 0, -0.453, 0.047 * t, 0.094, 0.245, 0.111, 0.19 * t);
+      oval(leg, teal, 0, -0.64, -0.071, 0.134, 0.076, 0.195);
       for (let j = -1; j <= 1; j++)
         part(leg, spike, belly, j * 0.078, -0.667, -0.259, 0.042, 0.15, 0.041, -PI / 2);
       legs.push(leg);
@@ -110,11 +242,39 @@ export function dragon(parent) {
       [0.296, 0.045, 0.806],
       [0.033, -0.034, 0.732],
       [0, 0, 0],
-    ].map(([x, y, z]) => new T.Vector3(s * x, y, z));
-    const vertices = [];
-    for (let i = 1; i < tips.length; i++)
-      for (const v of [elbow, tips[i - 1], tips[i]]) vertices.push(v.x, v.y, v.z);
+    ].map(([x, y, z]) => new T.Vector3(s * x * 1.32, y, z * 1.25));
+    const vertices = [],
+      tints = [];
+    // Cambered, translucent membranes stretch between six finger bones.
+    for (let j = 1; j < tips.length; j++) {
+      function sample(u, v) {
+        const pt = elbow.clone().lerp(tips[j - 1].clone().lerp(tips[j], v), u);
+        const wave = sin(PI * u) * sin(PI * v);
+        pt.y -= 0.085 * wave + 0.009 * sin(v * 19) * u;
+        vertices.push(pt.x, pt.y, pt.z);
+        const color = new T.Color(0x314133).lerp(
+          new T.Color(0xe39b52),
+          0.2 + 0.7 * wave + 0.08 * sin(v * 45 + u * 8),
+        );
+        tints.push(color.r, color.g, color.b);
+      }
+      for (let a = 0; a < 8; a++)
+        for (let b = 0; b < 10; b++) {
+          for (const [dx, dy] of [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 0],
+            [1, 1],
+            [0, 1],
+          ])
+            sample((a + dx) / 8, (b + dy) / 10);
+        }
+    }
+    membrane.vertexColors = true;
+    membrane.color.set(0xffffff);
     const web = keep(new T.BufferGeometry());
+    web.setAttribute('color', new T.Float32BufferAttribute(tints, 3));
     web.setAttribute('position', new T.Float32BufferAttribute(vertices, 3));
     web.computeVertexNormals();
     wing.add(new T.Mesh(web, membrane));
@@ -145,34 +305,27 @@ export function dragon(parent) {
     part(wing, spike, belly, elbow.x, elbow.y + 0.075, elbow.z, 0.063, 0.264, 0.06, 0.15, 0, -s * 0.49);
     wings.push({ wing, s });
   }
-  for (let i = 0; i < 6; i++)
-    part(torso, spike, amber, 0, 0.728 - i * 0.073, -0.342 + i * 0.18, 0.112, 0.335 - i * 0.023, 0.123, 0.46);
-  const tail = [];
-  let base = group(torso, 0, 0.019, 0.507);
-  for (let i = 0; i < 6; i++) {
-    const r = 0.217 - i * 0.031;
-    oval(base, teal, 0, 0, 0.113, r, r, 0.219);
-    part(base, spike, amber, 0, r, 0.103, 0.068, 0.19 - i * 0.018, 0.076, 0.67);
-    tail.push(base);
-    if (i < 5) base = group(base, 0, 0, 0.205);
+  for (let i = 0; i < 14; i++) {
+    const z = -0.86 + i * 0.127;
+    const y = z < -0.48 ? 0.75 - i * 0.072 : 0.51 - 0.28 * (z + 0.48);
+    part(torso, spike, 0xb58c52, 0, y, z, 0.047, 0.24 - i * 0.008, 0.104, 0.57);
   }
-  oval(base, amber, 0, 0.1, 0.283, 0.121, 0.052, 0.265, -0.49);
   bake();
-  function animate(t, flying) {
+  function animate(t, flying, walking = false) {
     const beat = sin(t * 8.2);
     torso.position.y = 0.79 + (flying ? 0.064 * beat : 0.021 * sin(t * 2.67));
-    neck.rotation.x = 0.071 * sin(t * 2.31) + (flying ? -0.087 : 0);
-    head.rotation.y = 0.16 * sin(t * 1.49);
+    moveTail(t, flying);
+    head.rotation.y = 0.045 * sin(t * 1.49);
     for (const { wing, s } of wings) {
-      wing.rotation.z = s * (flying ? -0.25 + 0.68 * beat : 0.57 + 0.052 * sin(t * 2.65));
-      wing.rotation.y = -s * (flying ? 0.07 : 0.63);
+      wing.rotation.z = s * (flying ? -0.25 + 0.68 * beat : 0.21 + 0.052 * sin(t * 2.65));
+      wing.rotation.y = -s * (flying ? 0.07 : 1.14);
     }
     legs.forEach((limb, i) => {
-      limb.rotation.x = flying ? -0.59 + 0.19 * sin(t * 6 + i * 2.13) : 0;
-    });
-    tail.forEach((joint, i) => {
-      joint.rotation.y = 0.174 * sin(t * 3.3 - i * 0.61);
-      joint.rotation.x = 0.154 * cos(t * 2.53 - i * 0.35);
+      limb.rotation.x = flying
+        ? -0.59 + 0.19 * sin(t * 6 + i * 2.13)
+        : walking
+          ? 0.48 * sin(t * 13 + (i === 0 || i === 3 ? 0 : PI))
+          : 0;
     });
   }
   animate(0, false);

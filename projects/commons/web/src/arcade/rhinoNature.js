@@ -34,15 +34,15 @@ export function nature(scene, hero, sun, renderer) {
       new T.MeshStandardMaterial({ color, roughness, map: textures, bumpMap: textures, bumpScale }),
     );
   }
-  const hide = material(0x958f87, 0.96, 0.012);
+  const hide = material(0xa79e8d, 0.96, 0.012);
   // Bake ambient shading into the lofts once, keeping shared eyes and ears independent.
   const coatMaterials = new Map();
   const eyeLight = keep(new T.MeshBasicMaterial({ color: 0xffffed }));
   const folds = material(0x716c69);
   const muzzle = material(0x696360);
-  const horn = material(0xe4c898, 0.62, 0.012);
+  const horn = material(0xc1ad8d, 0.62, 0.012);
   const black = material(0x241e1a, 0.22, 0);
-  const nail = material(0xbeb09c);
+  const nail = material(0x9f9587);
   const sphere = keep(new T.SphereGeometry(1, 16, 12));
   function mesh(parent, geometry, mat, x = 0, y = 0, z = 0) {
     const m = new T.Mesh(geometry, mat);
@@ -106,116 +106,416 @@ export function nature(scene, hero, sun, renderer) {
     }
     return mesh(parent, g, coatMaterials.get(mat));
   }
-  const torso = joint(hero, 0, 0, 0);
-  sculpt(torso, hide, [
-    [-1.32, 1.12, 0.01, 0.01],
-    [-1.2, 1.15, 0.42, 0.43],
-    [-0.99, 1.21, 0.55, 0.55],
-    [-0.94, 1.21, 0.52, 0.52],
-    [-0.88, 1.21, 0.58, 0.59],
-    [-0.69, 1.22, 0.69, 0.75],
-    [-0.45, 1.18, 0.7, 0.69],
-    [-0.28, 1.14, 0.69, 0.66],
-    [-0.23, 1.14, 0.66, 0.63],
-    [-0.16, 1.13, 0.7, 0.67],
-    [0.17, 1.08, 0.73, 0.68],
-    [0.49, 1.1, 0.68, 0.62],
-    [0.78, 1.12, 0.665, 0.628],
-    [1, 1.12, 0.52, 0.52],
-    [1.15, 1.13, 0.35, 0.36],
-    [1.23, 1.12, 0.01, 0.01],
-  ]);
-  const head = joint(torso, 0, 1.23, -1);
-  sculpt(head, hide, [
-    [-1.33, -0.45, 0.03, 0.03],
-    [-1.29, -0.44, 0.29, 0.19],
-    [-1.15, -0.42, 0.39, 0.29],
-    [-0.95, -0.39, 0.38, 0.32],
-    [-0.73, -0.3, 0.34, 0.34],
-    [-0.55, -0.15, 0.38, 0.41],
-    [-0.34, -0.03, 0.46, 0.48],
-    [-0.08, 0.01, 0.45, 0.49],
-    [0.14, 0.02, 0.1, 0.12],
-  ]);
-  oval(head, muzzle, 0, -0.56, -1.1, 0.385, 0.17, 0.29);
-  oval(head, folds, 0, -0.425, -1.14, 0.407, 0.19, 0.295);
+  // Sample a fused anatomical volume once, then skin its surface to the jaw,
+  // shoulder girdle, hips and lower limbs. There are no rigid seams at the joints.
+  function skinMap() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    let seed = 57091;
+    const rng = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    ctx.fillStyle = '#d9d7d4';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = rng() > 0.51 ? '#fff8e817' : '#37291914';
+      ctx.beginPath();
+      ctx.ellipse(rng() * 512, rng() * 512, rng() * 14, 1 + 8 * rng(), rng() * PI, 0, 2 * PI);
+      ctx.fill();
+    }
+    // Small irregular skin plates broken up by long, forked folds.
+    for (let i = 0; i < 22000; i++) {
+      const x = 512 * rng(),
+        y = 512 * rng(),
+        r = 0.58 + 2.9 * rng();
+      ctx.fillStyle = rng() > 0.3 ? '#fdf5e64f' : '#78686140';
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * (0.37 + 0.58 * rng()), rng() * PI, 0, 2 * PI);
+      ctx.fill();
+      ctx.strokeStyle = '#2a263036';
+      ctx.lineWidth = 0.55;
+      ctx.stroke();
+    }
+    for (let j = 0; j < 370; j++) {
+      const x = 512 * rng(),
+        y = 512 * rng(),
+        w = 7 + 27 * rng(),
+        dy = (rng() - 0.5) * 0.54;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      for (let k = 1; k <= 8; k++) ctx.lineTo(x + (w * k) / 8, y + k * dy + sin(k * 0.5) + rng());
+      ctx.strokeStyle = '#30252039';
+      ctx.lineWidth = 0.33 + rng();
+      ctx.stroke();
+    }
+    const map = keep(new T.CanvasTexture(canvas));
+    map.wrapS = map.wrapT = T.RepeatWrapping;
+    map.anisotropy = 2;
+    return map;
+  }
+  const leather = skinMap();
+  hide.map = hide.bumpMap = leather;
+  hide.bumpScale = 0.026;
+  const legs = [],
+    hocks = [],
+    ears = [],
+    eyes = [];
+  function bone(parent, x, y, z) {
+    const b = new T.Bone();
+    b.position.set(x, y, z);
+    parent.add(b);
+    return b;
+  }
+  const torso = bone(hero, 0, 0, 0);
+  const head = bone(torso, 0, 1.23, -1);
+  for (const s of [-1, 1])
+    for (const end of [-1, 1]) {
+      const pivot = bone(hero, 0.373 * s, 1.07, end * 0.785);
+      legs.push(pivot);
+      hocks.push(bone(pivot, 0, -0.585, end * 0.08));
+    }
+  function anatomy() {
+    const unit = 0.039;
+    const nx = 48,
+      ny = 60,
+      nz = 103,
+      plane = nx * ny;
+    const x0 = -0.936,
+      y0 = -0.117,
+      z0 = -2.496;
+    const field = new Float32Array(plane * nz).fill(1);
+    function form(x, y, z, w, h, d, blend = 0.094, shear = 0) {
+      const rx = (x - x0) / unit,
+        ry = (y - y0) / unit,
+        rz = (z - z0) / unit;
+      const extent = (r) => Math.ceil((r + 0.14) / unit);
+      const xMin = Math.max(0, Math.floor(rx) - extent(w)),
+        xMax = Math.min(nx - 1, Math.ceil(rx) + extent(w));
+      const yMin = Math.max(0, Math.floor(ry) - extent(h)),
+        yMax = Math.min(ny - 1, Math.ceil(ry) + extent(h));
+      const zMin = Math.max(0, Math.floor(rz) - extent(d + h * Math.abs(shear))),
+        zMax = Math.min(nz - 1, Math.ceil(rz) + extent(d + h * Math.abs(shear)));
+      const r = Math.min(w, h, d);
+      for (let k = zMin; k <= zMax; k++)
+        for (let j = yMin; j <= yMax; j++) {
+          const side = (((j - ry) * unit) / h) ** 2 + (((k - rz - (j - ry) * shear) * unit) / d) ** 2;
+          for (let i = xMin; i <= xMax; i++) {
+            const index = k * plane + j * nx + i;
+            const a = field[index],
+              b = (Math.sqrt(side + (((i - rx) * unit) / w) ** 2) - 1) * r;
+            const overlap = Math.max(0, blend - Math.abs(a - b));
+            field[index] = Math.min(a, b) - (0.25 * overlap * overlap) / blend;
+          }
+        }
+    }
+    // Heavy barrel, sloping spine, withers, pelvic girdle, neck and square snout.
+    form(0, 1.124, -0.05, 0.681, 0.65, 1.092);
+    form(0, 1.278, -0.66, 0.624, 0.704, 0.558, 0.19, -0.1);
+    form(0, 1.61, -0.682, 0.36, 0.446, 0.379, 0.09, -0.12);
+    form(0, 1.264, 0.703, 0.569, 0.591, 0.613, 0.165);
+    form(0, 1.141, -1.006, 0.49, 0.492, 0.469, 0.145);
+    form(0, 1.115, -1.333, 0.398, 0.469, 0.483, 0.068, 0.25);
+    form(0, 0.943, -1.659, 0.333, 0.362, 0.405, 0.09, 0.21);
+    form(0, 0.777, -1.946, 0.337, 0.291, 0.328, 0.119, 0.12);
+    form(0, 0.671, -2.114, 0.344, 0.189, 0.208, 0.079);
+    for (const s of [-1, 1]) {
+      form(s * 0.348, 1.147, 0.804, 0.335, 0.566, 0.505, 0.093, -0.134);
+      form(s * 0.376, 0.932, 0.822, 0.282, 0.426, 0.365, 0.097, -0.072);
+      form(s * 0.373, 0.616, 0.829, 0.194, 0.309, 0.202, 0.088, -0.49);
+      form(s * 0.369, 0.395, 0.901, 0.151, 0.199, 0.16, 0.068, 0.24);
+      form(s * 0.371, 0.227, 0.851, 0.156, 0.178, 0.167, 0.064, 0.246);
+      form(s * 0.368, 1.122, -0.693, 0.298, 0.513, 0.398, 0.109, 0.16);
+      form(s * 0.366, 0.733, -0.681, 0.231, 0.342, 0.22, 0.085, 0.24);
+      form(s * 0.37, 0.446, -0.76, 0.17, 0.213, 0.173, 0.068, 0.074);
+      form(s * 0.373, 0.246, -0.762, 0.159, 0.191, 0.169, 0.068, 0.13);
+      for (const z of [-0.801, 0.823]) form(s * 0.373, 0.112, z, 0.202, 0.148, 0.216, 0.055, 0.21);
+      form(s * 0.192, 0.68, -2.178, 0.138, 0.14, 0.126, 0.042);
+    }
+    const offsets = [0, 1, nx, nx + 1, plane, plane + 1, plane + nx, plane + nx + 1];
+    const axes = [1, nx, plane],
+      cells = new Int32Array(field.length);
+    const xyz = [],
+      uv = [],
+      shading = [],
+      triangles = [],
+      joints = [],
+      weights = [];
+    const step = T.MathUtils.smoothstep;
+    const groove = (x, w) => Math.exp(-(x * x) / (w * w));
+    for (let k = 0; k < nz - 1; k++)
+      for (let j = 0; j < ny - 1; j++)
+        for (let i = 0; i < nx - 1; i++) {
+          const n = i + j * nx + k * plane;
+          let mask = 0;
+          for (let a = 0; a < 8; a++) if (field[n + offsets[a]] < 0) mask |= 1 << a;
+          if (mask === 0 || mask === 255) continue;
+          let X = 0,
+            Y = 0,
+            Z = 0,
+            crossings = 0;
+          for (let a = 0; a < 7; a++)
+            for (let axis = 0; axis < 3; axis++) {
+              const bit = 1 << axis;
+              if (a & bit) continue;
+              const b = a | bit;
+              const va = field[n + offsets[a]],
+                vb = field[n + offsets[b]];
+              const inward = va < 0;
+              if (inward ? vb < 0 : vb >= 0) continue;
+              const f = va / (va - vb);
+              X += (a & 1) + (axis === 0 ? f : 0);
+              Y += ((a >> 1) & 1) + (axis === 1 ? f : 0);
+              Z += (a >> 2) + (axis === 2 ? f : 0);
+              crossings++;
+            }
+          let x = x0 + unit * (i + X / crossings),
+            y = Math.max(0.006, y0 + unit * (j + Y / crossings)),
+            z = z0 + unit * (k + Z / crossings);
+          const side = Math.abs(x),
+            flank = step(side, 0.18, 0.59);
+          const a = z + 1.08 + 0.145 * (y - 1.18) + 0.047 * sin(y * 6.2);
+          const b = z - 0.496 - 0.19 * cos(y * 4.26);
+          const crease =
+            groove(a, 0.039) +
+            0.43 * groove(a - 0.084, 0.023) +
+            0.66 * groove(b, 0.036) * step(y, 0.62, 1.2) +
+            0.62 * groove(z + 0.41 - 0.12 * cos(y * 4), 0.037);
+          const wrinkle = sin(81 * y + 6 * sin(z * 6 + x) + 1.1 * cos(x * 18)) * (1 - step(y, 0.54, 0.97));
+          x *= 1 - 0.063 * crease + 0.006 * wrinkle;
+          y -= 0.042 * crease * step(y, 1.56, 1.96);
+          const scar =
+            groove(y - 1.331 + 0.44 * (z - 0.6) + 0.011 * sin(z * 38), 0.019) *
+            groove(z - 0.63, 0.154) *
+            flank;
+          const hockWrinkles =
+            groove(y - 0.527 - 0.073 * cos(x * 12), 0.174) *
+            (0.57 + 0.43 * sin(72 * y + 4 * sin(z * 6) + cos(17 * x)));
+          const neckWrinkles = groove(a, 0.204) * (0.53 + 0.47 * sin(92 * a + 1.3 * cos(9 * y)));
+          const haunch =
+            step(z, 0.775, 1.12) *
+            (1 - step(y, 0.731, 1.24)) *
+            (0.48 + 0.52 * sin(74 * y + 4 * cos(x * 8.73) + sin(13 * z)));
+          const occlusion = step(side, 0.086, 0.355) * (1 - step(y, 0.42, 1.133));
+          let brightness = 0.429 + 0.814 * step(y, 0.16, 1.82) + 0.09 * occlusion;
+          brightness *=
+            1 -
+            0.5 * crease -
+            0.217 * neckWrinkles -
+            0.132 * hockWrinkles -
+            0.14 * haunch +
+            0.052 * wrinkle +
+            0.6 * scar +
+            0.045 * sin(18 * x + 4 * cos(y * 9)) * sin(16 * z + 5 * x);
+          brightness *= 1 - 0.5 * (1 - step(side, 0, 0.33)) * (1 - step(y, 0.54, 1.26));
+          brightness *= 1 - 0.56 * groove(x, 0.086) * step(z, 1.07, 1.25);
+          const mud = 1 - step(y + 0.05 * sin(19 * z), 0.08, 0.473);
+          shading.push(
+            brightness * (0.98 + 0.13 * mud),
+            brightness * (1 - 0.11 * mud),
+            brightness * (1.04 - 0.24 * mud),
+          );
+          const leg = (x > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
+          const toe = 1 - step(y, 0.363, 0.629);
+          const limb =
+            (1 - step(y, 0.66, 1.515)) *
+            step(side, 0.088, 0.274) *
+            step(Math.abs(z), 0.29, 0.639) *
+            (1 - step(-z, 1.04, 1.27));
+          const skull = step(-z, 0.953, 1.312);
+          joints.push(0, 1, leg + 2, leg + 6);
+          weights.push((1 - limb) * (1 - skull), (1 - limb) * skull, limb * (1 - toe), limb * toe);
+          const id = xyz.length / 3;
+          cells[n] = id;
+          xyz.push(x, y, z);
+          uv.push((Math.atan2(x, z * 0.59) + PI) * 0.326, y * 0.56 + z * 0.099);
+          for (let axis = 0; axis < 3; axis++) {
+            const neighbor = field[n + axes[axis]];
+            if (field[n] < 0 ? neighbor < 0 : neighbor >= 0) continue;
+            const u = axes[(axis + 1) % 3],
+              v = axes[(axis + 2) % 3];
+            const A = cells[n - u],
+              B = cells[n - u - v],
+              C = cells[n - v];
+            if (field[n] < 0) triangles.push(id, A, B, id, B, C);
+            else triangles.push(id, C, B, id, B, A);
+          }
+        }
+    const skin = keep(new T.BufferGeometry());
+    skin.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
+    skin.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    skin.setAttribute('color', new T.Float32BufferAttribute(shading, 3));
+    skin.setAttribute('skinIndex', new T.Uint16BufferAttribute(joints, 4));
+    skin.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4));
+    skin.setIndex(triangles);
+    skin.computeVertexNormals();
+    const skinMat = keep(hide.clone());
+    skinMat.vertexColors = true;
+    const shell = new T.SkinnedMesh(skin, skinMat);
+    hero.add(shell);
+    shell.castShadow = shell.receiveShadow = true;
+    hero.updateMatrixWorld(true);
+    const rig = keep(new T.Skeleton([torso, head, ...legs, ...hocks]));
+    shell.bind(rig);
+    shell.boundingSphere = new T.Sphere(new T.Vector3(0, 1, -0.3), 3.2);
+  }
+  anatomy();
+  function strand(parent, mat, path, radius, taper = 0.86) {
+    const curve = new T.CatmullRomCurve3(path.map((point) => new T.Vector3(...point)));
+    const g = keep(new T.TubeGeometry(curve, 14, radius, 7));
+    const a = g.attributes.position,
+      v = new T.Vector3();
+    for (let i = 0; i <= 14; i++) {
+      const t = i / 14,
+        c = curve.getPointAt(t);
+      for (let j = 0; j < 8; j++) {
+        const n = i * 8 + j;
+        v.fromBufferAttribute(a, n).lerp(c, t * taper);
+        a.setXYZ(n, v.x, v.y, v.z);
+      }
+    }
+    return mesh(parent, g, mat);
+  }
   function tusk(z, y, size) {
     const profile = [
-      [0.24, 0],
-      [0.245, 0.05],
-      [0.195, 0.14],
-      [0.134, 0.32],
-      [0.081, 0.51],
-      [0.039, 0.68],
-      [0.005, 0.81],
+      [0.212, -0.058],
+      [0.244, 0.022],
+      [0.218, 0.06],
+      [0.201, 0.138],
+      [0.132, 0.32],
+      [0.077, 0.51],
+      [0.041, 0.668],
+      [0.014, 0.79],
+      [0.002, 0.825],
     ];
     const g = keep(
       new T.LatheGeometry(
-        profile.map(([r, h]) => new T.Vector2(r * size, h * size)),
-        24,
+        profile.map(([r, h]) => new T.Vector2(r * Math.min(1.09, size), h * size)),
+        32,
       ),
     );
-    const a = g.attributes.position;
-    const patina = [];
+    const a = g.attributes.position,
+      colors = [];
     for (let i = 0; i < a.count; i++) {
       const t = a.getY(i) / size;
-      const shade = 0.36 + 0.92 * Math.sqrt(t);
-      patina.push(shade, shade * (0.8 + 0.3 * t), shade * (0.64 + 0.5 * t));
-      a.setZ(i, a.getZ(i) + size * (0.47 * t * t - 0.68 * t));
+      const shade = 0.25 + 1.18 * Math.sqrt(Math.max(0, t)) + 0.084 * sin(i * 0.69);
+      colors.push(shade, shade * (0.87 + 0.13 * t), shade * (0.81 + 0.121 * t));
+      a.setZ(i, a.getZ(i) + size * (0.634 * t * t - 0.758 * t));
     }
     g.computeVertexNormals();
-    g.setAttribute('color', new T.Float32BufferAttribute(patina, 3));
+    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
     horn.vertexColors = true;
     mesh(head, g, horn, 0, y, z);
   }
-  tusk(-1.01, -0.18, 1.1);
-  tusk(-0.65, 0.07, 0.56);
-  const legs = [],
-    ears = [],
-    eyes = [];
+  tusk(-0.992, -0.255, 1.43);
+  tusk(-0.612, -0.022, 0.51);
+  const lip = material(0x37302d);
   for (const s of [-1, 1]) {
-    oval(head, muzzle, s * 0.31, -0.39, -1.29, 0.105, 0.08, 0.097);
-    oval(head, black, s * 0.33, -0.384, -1.34, 0.075, 0.049, 0.062);
-    oval(head, folds, s * 0.406, -0.008, -0.456, 0.066, 0.1, 0.126);
-    const eye = joint(head, s * 0.441, 0.01, -0.48);
+    oval(head, muzzle, s * 0.274, -0.516, -1.154, 0.086, 0.068, 0.099).rotation.y = -s * 0.41;
+    oval(head, lip, s * 0.315, -0.513, -1.19, 0.048, 0.049, 0.074).rotation.x = -0.24;
+    strand(
+      head,
+      lip,
+      [
+        [0, -0.618, -1.313],
+        [s * 0.204, -0.627, -1.297],
+        [s * 0.297, -0.64, -1.232],
+        [s * 0.318, -0.632, -1.079],
+        [s * 0.297, -0.62, -0.935],
+      ],
+      0.017,
+      0.48,
+    );
+    oval(head, folds, s * 0.362, -0.097, -0.466, 0.063, 0.093, 0.132);
+    const eye = joint(head, s * 0.409, -0.099, -0.49);
     eyes.push(eye);
-    oval(eye, black, 0, 0, 0, 0.054, 0.055, 0.077);
-    oval(head, hide, s * 0.395, 0.099, -0.458, 0.081, 0.063, 0.18).rotation.x = 0.32;
-    oval(eye, eyeLight, s * 0.036, 0.023, -0.044, 0.012, 0.012, 0.012);
-    const ear = joint(head, s * 0.28, 0.33, -0.16);
-    ear.rotation.z = -s * 0.49;
-    oval(ear, hide, 0, 0.16, 0, 0.118, 0.236, 0.075);
-    oval(ear, muzzle, 0, 0.19, -0.041, 0.084, 0.166, 0.046);
+    oval(eye, black, 0, 0, 0, 0.035, 0.04, 0.061);
+    oval(eye, eyeLight, s * 0.027, 0.013, -0.026, 0.009, 0.009, 0.009);
+    strand(
+      head,
+      hide,
+      [
+        [s * 0.361, -0.118, -0.612],
+        [s * 0.405, -0.051, -0.506],
+        [s * 0.395, -0.054, -0.412],
+        [s * 0.381, -0.066, -0.359],
+      ],
+      0.036,
+      0.29,
+    );
+    const ear = joint(head, s * 0.305, 0.323, -0.173);
+    ear.rotation.z = -s * 0.572;
+    ear.scale.set(1.15, 1.28, 1.1);
+    sculpt(
+      ear,
+      hide,
+      [
+        [-0.423, 0.015, 0.009, 0.008],
+        [-0.381, 0.012, 0.072, 0.044],
+        [-0.293, 0.028, 0.124, 0.081],
+        [-0.171, 0.043, 0.108, 0.08],
+        [-0.075, 0.021, 0.056, 0.053],
+        [0.02, 0, 0.062, 0.054],
+      ],
+      true,
+    );
+    oval(ear, lip, 0, 0.27, -0.038, 0.084, 0.112, 0.031).rotation.x = -0.112;
+    strand(
+      ear,
+      folds,
+      [
+        [s * 0.02, 0.124, -0.006],
+        [s * 0.103, 0.24, -0.009],
+        [s * 0.085, 0.353, -0.005],
+        [0, 0.411, 0.003],
+      ],
+      0.016,
+      0.24,
+    );
     ears.push(ear);
-    for (const t of [-1, 1]) {
-      const leg = joint(hero, s * 0.415, 1.07, t * 0.73);
-      sculpt(
-        leg,
-        hide,
-        [
-          [-0.38, 0, 0.048, 0.06],
-          [-0.19, 0, 0.2, 0.27],
-          [0.02, 0, 0.259, 0.335],
-          [0.24, 0.014 * t, 0.238, 0.32],
-          [0.44, 0.06 * t, 0.187, 0.215],
-          [0.55, 0.087 * t, 0.169, 0.187],
-          [0.61, 0.085 * t, 0.181, 0.19],
-          [0.78, 0.051 * t, 0.159, 0.16],
-          [0.87, 0.02, 0.188, 0.196],
-          [0.97, -0.02, 0.219, 0.242],
-          [1.045, -0.035, 0.218, 0.237],
-          [1.058, -0.035, 0.01, 0.01],
-        ],
-        true,
+  }
+  for (let i = 0; i < hocks.length; i++) {
+    const foot = hocks[i],
+      rear = i % 2;
+    for (let j = -1; j <= 1; j++) {
+      const toe = oval(
+        foot,
+        nail,
+        j * 0.114,
+        -0.401,
+        (rear ? -0.211 : -0.117) + Math.abs(j) * 0.042,
+        0.079,
+        0.077,
+        0.065,
       );
-      for (let j = -1; j <= 1; j++)
-        oval(leg, nail, j * 0.119, -0.99, -0.176 + Math.abs(j) * 0.045, 0.081, 0.077, 0.095);
-      legs.push(leg);
+      toe.rotation.set(-0.17, -0.51 * j, 0);
     }
   }
-  const tail = joint(torso, 0, 1.41, 1.125);
-  oval(tail, folds, 0, -0.36, 0.13, 0.042, 0.41, 0.045).rotation.x = -0.23;
-  oval(tail, muzzle, 0, -0.74, 0.22, 0.068, 0.121, 0.06);
+  const tail = joint(torso, 0, 1.51, 1.201);
+  strand(
+    tail,
+    folds,
+    [
+      [0, 0, 0],
+      [0, -0.145, 0.105],
+      [0.01, -0.37, 0.122],
+      [0.011, -0.658, 0.118],
+      [-0.026, -0.826, 0.15],
+    ],
+    0.071,
+    0.721,
+  );
+  for (let i = 0; i < 6; i++)
+    strand(
+      tail,
+      lip,
+      [
+        [-0.011, -0.716, 0.123],
+        [0.013 * cos(i * 3) - 0.022, -0.827, 0.15],
+        [0.035 * sin(i) - 0.039, -0.911, 0.171],
+        [-0.065 + 0.061 * cos(i), -0.987 + 0.033 * sin(i), 0.168 + 0.072 * sin(i)],
+      ],
+      0.017,
+      0.968,
+    );
   const grassMeshes = new Set();
   const dust = trail(scene, keep);
   const wake = { value: new T.Vector4() };
@@ -376,14 +676,15 @@ export function nature(scene, hero, sun, renderer) {
   }
   const rhinoParts = [...hero.children];
   const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
-  const mouth = joint(head, 0, -0.51, -1.4);
+  const mouth = joint(head, 0, -0.608, -1.328);
   let stride = 0,
     run = 0,
     tuck = 0,
     charge = 0;
   const sunOffset = new T.Vector3(-8, 13, -5);
   return {
-    overhead(on) {
+    overhead(on, indoors = false) {
+      dome.visible = !indoors;
       peaks.visible = !on;
       scene.fog.density = on ? 0.001 : 0.026;
     },
@@ -437,10 +738,15 @@ export function nature(scene, hero, sun, renderer) {
       if (pony.horse.visible) pony.animate(time, run, tuck, stride, blink);
       for (const m of grassMeshes) m.visible = Math.abs(m.position.z - hero.position.z) < 19;
       legs.forEach((leg, i) => {
-        const phase = stride + (i === 0 || i === 3 ? 0 : PI);
-        const swing = 0.415 * ground * sin(phase);
-        leg.rotation.x = (i % 2 ? 0.48 : -0.48) * tuck + swing;
-        leg.position.y = 1.07 * cos(swing) + 0.14 * ground * Math.max(0, cos(phase));
+        const phase = stride + (i === 0 || i === 3 ? 0 : PI) + (i % 2 ? 0.34 : 0);
+        const swing = 0.425 * ground * sin(phase);
+        const lift = Math.max(0, cos(phase));
+        const bend = (i % 2 ? -0.41 : 0.486) * ground * lift + 0.41 * tuck;
+        hocks[i].rotation.x = bend;
+        leg.rotation.x = (i % 2 ? 0.46 : -0.53) * tuck + swing - 0.37 * bend;
+        const ankle = leg.rotation.x + bend;
+        const planted = 0.585 * cos(leg.rotation.x) + 0.485 * cos(ankle) + 0.087 * Math.abs(sin(ankle));
+        leg.position.y = T.MathUtils.lerp(planted, 1.07, tuck) + 0.121 * ground * lift;
       });
       torso.position.y =
         -0.09 * charge + 0.043 * ground * sin(stride * 2) + 0.015 * (1 - run) * sin(time * 2.5);
@@ -450,9 +756,11 @@ export function nature(scene, hero, sun, renderer) {
           ? 0.24
           : 0.09 * ground * sin(stride) + 0.055 * (1 - run) * sin(time * 1.9);
       head.rotation.y = 0.057 * (1 - run) * (fire ? 0 : sin(time * 1.2));
-      tail.rotation.z = tickled ? 0.95 * sin(time * 32) : 0.34 * sin(time * 3.8);
-      ears[0].rotation.x = 0.16 * sin(time * 4) - 0.38 * charge;
-      ears[1].rotation.x = 0.18 * cos(time * 3) - 0.38 * charge;
+      tail.rotation.z = tickled
+        ? 0.95 * sin(time * 32)
+        : 0.195 * sin(time * 3.8) + 0.23 * Math.pow(Math.max(0, sin(time * 1.724)), 6);
+      ears[0].rotation.x = 0.27 * sin(time * 4) - 0.38 * charge;
+      ears[1].rotation.x = 0.24 * cos(time * 3) - 0.38 * charge;
       sun.target.position.copy(hero.position);
       sun.position.copy(hero.position).add(sunOffset);
       dome.position.copy(hero.position);
