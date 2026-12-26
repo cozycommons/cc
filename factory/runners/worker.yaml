@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=https://app.warp.dev/api/v1/factory-files/schemas/v1alpha1/runner.schema.json
+description: Linux worker runner for Cozy Commons with pre-installed Node and Python dependencies.
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: warpdotdev/dev-base:latest
+setupCommands:
+  - |
+    set -eu
+    REPO="$(pwd)"
+    if [ ! -f "$REPO/package.json" ] && [ -f "$REPO/cc/package.json" ]; then
+      REPO="$REPO/cc"
+    elif [ ! -f "$REPO/package.json" ] && [ -f /workspace/cc/package.json ]; then
+      REPO="/workspace/cc"
+    fi
+    cd "$REPO"
+    npm ci --ignore-scripts --no-audit --no-fund
+    npm ci --prefix projects/commons/web --ignore-scripts --no-audit --no-fund
+  - |
+    set -u
+    REPO="$(pwd)"
+    if [ ! -f "$REPO/package.json" ] && [ -f "$REPO/cc/package.json" ]; then
+      REPO="$REPO/cc"
+    elif [ ! -f "$REPO/package.json" ] && [ -f /workspace/cc/package.json ]; then
+      REPO="/workspace/cc"
+    fi
+    cd "$REPO" || exit 0
+    if command -v uv >/dev/null 2>&1; then
+      uv venv projects/commons/backend/.venv && uv pip install --python projects/commons/backend/.venv/bin/python -q -r requirements-ci.txt -r projects/commons/backend/requirements.txt || echo "warn: backend venv setup skipped"
+    elif command -v python3 >/dev/null 2>&1; then
+      python3 -m venv projects/commons/backend/.venv && projects/commons/backend/.venv/bin/pip install --no-cache-dir -q -r requirements-ci.txt -r projects/commons/backend/requirements.txt || echo "warn: backend venv setup skipped"
+    fi
