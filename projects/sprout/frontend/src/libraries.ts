@@ -3,9 +3,10 @@ import type { FridgeLibraryItem } from "./api";
 export const WATCH_FEED_LABEL = "sprout-watch-feed";
 export const SCREENING_LABEL = "sprout-movies-tv";
 export const DICT_LABEL = "sprout-dict";
+export const CURRICULUM_LABEL = "sprout-curriculum";
 
 const dataLabels = new Set([
-  "sprout-packs", "sprout-corpus", "sprout-show-units", "course-layout", SCREENING_LABEL, WATCH_FEED_LABEL, DICT_LABEL,
+  "sprout-packs", "sprout-corpus", "sprout-show-units", "course-layout", SCREENING_LABEL, WATCH_FEED_LABEL, DICT_LABEL, CURRICULUM_LABEL,
 ]);
 
 const filled = (value: unknown) => typeof value === "string" && value.trim() !== "";

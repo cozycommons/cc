@@ -251,6 +251,12 @@ export const familyWeek: Record<LaneType, Pool> = {
           ["這個麵包大得好像枕頭！", "zhè ge miàn bāo dà de hǎo xiàng zhěn tou", "This bread is as big as a pillow!"],
         ],
       }),
+      learn({ lane: cmn, id: "shoes-off", title: "First, then · 先…再", intro: "先 comes first and 再 comes next.",
+        lines: [["先脫鞋", "xiān tuō xié", "Take your shoes off first"], ["先脫鞋，再進來。", "xiān tuō xié zài jìn lái", "Take your shoes off before you come in."]] }),
+      learn({ lane: cmn, id: "secret-cake", title: "Don't · 不要", intro: "不要 plus a verb asks someone not to.",
+        lines: [["不要說出來", "bú yào shuō chū lái", "Don't say it out loud"], ["奶奶的蛋糕是驚喜，不要說出來！", "nǎi nai de dàn gāo shì jīng xǐ bú yào shuō chū lái", "Grandma's cake is a surprise, so don't say a word!"]] }),
+      learn({ lane: cmn, id: "bus-is-coming", title: "Hurry up · 快點", intro: "快點 hurries anyone along.",
+        lines: [["快點穿鞋", "kuài diǎn chuān xié", "Hurry and put your shoes on"], ["快點穿鞋，公車快來了！", "kuài diǎn chuān xié gōng chē kuài lái le", "Hurry and put your shoes on, the bus is almost here!"]] }),
     ],
     [
       learn({
@@ -285,6 +291,12 @@ export const familyWeek: Record<LaneType, Pool> = {
           ["因為貓睡在我的鞋子上，所以我遲到了。", "yīn wèi māo shuì zài wǒ de xié zi shàng suǒ yǐ wǒ chí dào le", "The cat fell asleep on my shoes, so I'm late."],
         ],
       }),
+      learn({ lane: cmn, id: "dinner-with-grandpa", title: "Ask someone · 叫", intro: "叫 asks someone to do something.",
+        lines: [["叫爺爺吃飯", "jiào yé ye chī fàn", "Call Grandpa to dinner"], ["去叫爺爺吃飯，菜要涼了。", "qù jiào yé ye chī fàn cài yào liáng le", "Go call Grandpa to dinner, the food is getting cold."]] }),
+      learn({ lane: cmn, id: "soup-needs-salt", title: "Almost done · 差不多", intro: "差不多 says it is nearly there.",
+        patterns: ["dan4-shi4"], lines: [["差不多煮好了", "chà bu duō zhǔ hǎo le", "Almost done cooking"], ["湯差不多煮好了，但是還沒放鹽。", "tāng chà bu duō zhǔ hǎo le dàn shì hái méi fàng yán", "The soup is almost done, but I haven't added salt yet."]] }),
+      learn({ lane: cmn, id: "too-sleepy-to-stop", title: "Even though · 雖然…但是", intro: "雖然 admits it, 但是 stays up anyway.",
+        patterns: ["sui1-ran2", "dan4-shi4"], lines: [["還想再玩一下", "hái xiǎng zài wán yí xià", "Want to play a bit longer"], ["雖然很睏，但是我還想再玩一下。", "suī rán hěn kùn dàn shì wǒ hái xiǎng zài wán yí xià", "I'm sleepy, but I want to play a bit longer."]] }),
     ],
     [
       reply({
@@ -319,6 +331,12 @@ export const familyWeek: Record<LaneType, Pool> = {
           ["我一下車就打給你。", "wǒ yí xià chē jiù dǎ gěi nǐ", "I'll call you as soon as I get off the bus."],
         ],
       }),
+      reply({ lane: cmn, id: "sorry-im-late", title: "No worries · 沒關係", intro: "Put a late friend at ease.",
+        lines: [["不好意思，我遲到了。", "bù hǎo yì si wǒ chí dào le", "Sorry, I'm late."], ["沒關係，我也剛到。", "méi guān xi wǒ yě gāng dào", "No worries, I just got here too."]] }),
+      reply({ lane: cmn, id: "taller-already", title: "Seems like · 好像", intro: "好像 keeps a comparison friendly.",
+        patterns: ["hao3-xiang4"], lines: [["他長高了好多！", "tā zhǎng gāo le hǎo duō", "They've gotten so tall!"], ["對啊，好像比我高了。", "duì a hǎo xiàng bǐ wǒ gāo le", "Yeah, they seem taller than me now."]] }),
+      reply({ lane: cmn, id: "can-you-follow", title: "Can you follow? · 聽得懂", intro: "得 between a verb and its result says it is possible: 聽得懂, can understand. It is a light de.",
+        lines: [["你聽得懂我說的話嗎？", "nǐ tīng de dǒng wǒ shuō de huà ma", "Can you understand what I'm saying?"], ["聽得懂，可是你說得有點快。", "tīng de dǒng kě shì nǐ shuō de yǒu diǎn kuài", "I can, but you speak a little fast."]] }),
     ],
   ],
 };
@@ -330,8 +348,12 @@ export const openPool = [0, 1, 2].map((slot) => [
 const DAY_MS = 86_400_000;
 const FIRST_MONDAY = 4;
 
-export function dishOfDay(slot: number, lane: LaneType, day: string): BiteItem {
+/** The slot's starter bites, in order from the day's own. */
+export function dishesFrom(slot: number, lane: LaneType, day: string): BiteItem[] {
   const dishes = familyWeek[lane][slot - 1];
   const count = Math.floor(Date.parse(day) / DAY_MS) - FIRST_MONDAY;
-  return dishes[((count % dishes.length) + dishes.length) % dishes.length];
+  const first = ((count % dishes.length) + dishes.length) % dishes.length;
+  return [...dishes.slice(first), ...dishes.slice(0, first)];
 }
+
+export const dishOfDay = (slot: number, lane: LaneType, day: string): BiteItem => dishesFrom(slot, lane, day)[0];

@@ -129,7 +129,7 @@ export function useSpeechLoop(
   useEffect(() => {
     const controller = new AbortController();
     life.current = controller;
-    audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal) : Promise.resolve(null);
+    audio.current = request.audio ? loadLineAudio(request.audio.ref, controller.signal, request.audio.libraryId) : Promise.resolve(null);
     setHasLine(false);
     void audio.current.then((file) => {
       if (!controller.signal.aborted) setHasLine(file !== null);

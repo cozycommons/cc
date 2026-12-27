@@ -13,7 +13,9 @@
     "build": "npm run build:frontend && npx wrangler deploy --dry-run",
     "dev": "npm run build:frontend && wrangler dev",
     "contracts": "node scripts/contracts.ts",
-    "cold-load": "node scripts/cold-load.ts"
+    "cold-load": "node scripts/cold-load.ts",
+    "playtest": "node scripts/agent-playtest.ts",
+    "proofread": "node scripts/proofread-curriculum.ts"
   },
   "cozy": {
     "api": "http"

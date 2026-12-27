@@ -4,6 +4,7 @@ import phrasePacksData from "./data/phrase-packs.json";
 import { acceptsDirectSql, directSqlInput, directSqlPath, type DirectSqlRunner } from "./direct-sql";
 import { failureResponse } from "./failures";
 import { parseBody, type RouteContext, type SproutServices } from "./routes/context";
+import { biteRoutes, recentBites } from "./routes/bites";
 import { graphRoutes } from "./routes/graph";
 import { speechRoutes } from "./routes/speech";
 import { tableRoutes } from "./routes/table";
@@ -85,7 +86,7 @@ interface TutorSessionRow extends TutorSessionSummary {
   raw_notes: string;
 }
 
-const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes];
+const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes, biteRoutes];
 
 const BOOT_CARDS = 40;
 const MAX_STATE_CARDS = 60;
@@ -353,6 +354,7 @@ export class SproutApp {
       ear_cards: this.firstCards(cards),
       tutor_sessions: sessions,
       completed_lessons: completedLessons,
+      recent_bites: recentBites(this.storage),
       stats: {
         total_cards: this.count("ear_cards"),
         due_cards: this.count(`ear_cards WHERE ${DUE}`, this.now()),

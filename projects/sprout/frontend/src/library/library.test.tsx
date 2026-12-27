@@ -531,6 +531,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
     await act(async () => {
       root.render(
         <LibraryHub
+          curriculum={null}
           section="courses"
           onSectionChange={onSectionChange}
           state={{

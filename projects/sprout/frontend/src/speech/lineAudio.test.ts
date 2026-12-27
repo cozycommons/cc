@@ -29,6 +29,12 @@ test("reads from the newest library and renews an expired ticket", async () => {
   expect(calls.at(-1)).toBe("https://files.example/t/clips/a/line-l1.m4a");
 });
 
+test("reads from the library it is told to, even when a newer one has the label", async () => {
+  replies = [new Response("sound")];
+  expect(await loadLineAudio(ref, new AbortController().signal, "old")).not.toBeNull();
+  expect(calls.filter((url) => url.endsWith("/ticket"))).toEqual([expect.stringContaining("/old/")]);
+});
+
 test("gives up quietly when the clip or library is missing", async () => {
   replies = [];
   expect(await loadLineAudio(ref, new AbortController().signal)).toBeNull();

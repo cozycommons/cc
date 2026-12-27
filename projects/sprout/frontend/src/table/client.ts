@@ -1,4 +1,4 @@
-import type { TableBiteSlot, TableDetail } from "../../../src/contracts/table.ts";
+import type { SeenBiteInput, TableBiteSlot, TableDetail } from "../../../src/contracts/table.ts";
 import { api } from "../api";
 import { within } from "../steady";
 
@@ -12,3 +12,6 @@ export const lockBites = (tableId: string, day: string, bites: TableBiteSlot[]) 
       signal,
     }),
   );
+
+export const recordBite = (seen: SeenBiteInput) =>
+  api<unknown>("/api/sprout/bites/seen", { method: "POST", body: JSON.stringify(seen) });

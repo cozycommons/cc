@@ -25,6 +25,11 @@ export interface Env {
 export class SproutAppDO extends DurableObject<Env> {
   private app?: SproutApp;
 
+  /** The playtest overrides this to move through days. */
+  protected now(): number {
+    return Date.now();
+  }
+
   private start(): SproutApp {
     const { ctx, env } = this;
     const { storage } = ctx;
@@ -40,7 +45,7 @@ export class SproutAppDO extends DurableObject<Env> {
     return new SproutApp(
       db,
       env.MIGRATION_TOKEN,
-      Date.now,
+      () => this.now(),
       directSqlExecutor(ctx),
       { tables: env.TABLES, speech: env.SPEECH },
     );

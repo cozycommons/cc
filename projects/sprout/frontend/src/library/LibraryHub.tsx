@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { FridgeLibraryItem, OpenBank, SproutState } from "../api";
 import { CorpusView } from "../components/CorpusView";
@@ -9,7 +9,10 @@ import { librarySections, type LibrarySection } from "../navigation";
 import type { CourseModel, Lesson } from "../original/courses";
 import { findCatalogLibrary } from "../roadmapModel";
 import type { CourseTarget, ShellProps } from "../shell";
+import { LazyBoundary } from "../LazyBoundary";
 import { sectionNames } from "./sections";
+
+const CurriculumShelf = lazy(() => import("../curriculum/CurriculumShelf").then((m) => ({ default: m.CurriculumShelf })));
 
 export interface LibraryHubProps {
   section: LibrarySection;
@@ -18,6 +21,7 @@ export interface LibraryHubProps {
   userId: string | null;
   openBank: OpenBank | null;
   courseItems: FridgeLibraryItem[];
+  curriculum: FridgeLibraryItem | null;
   screening: FridgeLibraryItem | null;
   corpusLibrary: FridgeLibraryItem | null;
   courseTarget: CourseTarget | null;
@@ -36,6 +40,7 @@ export function LibraryHub({
   userId,
   openBank,
   courseItems,
+  curriculum,
   screening,
   corpusLibrary,
   courseTarget,
@@ -101,7 +106,12 @@ export function LibraryHub({
       </TabsList>
       <div className="sp-page sf-legacy">
         <TabsPanel value="courses">
-          <CoursesView
+          {curriculum && (
+            <LazyBoundary>
+              <CurriculumShelf library={curriculum} userId={userId} completedLessons={state.completed_lessons ?? []} onToggleLessonDone={onToggleLessonDone} onShadow={onShadow} />
+            </LazyBoundary>
+          )}
+          {(!curriculum || courseItems.length > 0) && <CoursesView
             lane={state.prefs.primary_lane}
             libraries={courseItems}
             userId={userId}
@@ -114,7 +124,7 @@ export function LibraryHub({
             onShadow={onShadow}
             onJumpSpeak={() => onSectionChange("practice")}
             onJumpReview={onOpenWords}
-          />
+          />}
         </TabsPanel>
         <TabsPanel value="movies">
           {screening ? (

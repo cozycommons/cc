@@ -63,6 +63,25 @@ describe("table bites", () => {
     expect(readings.some((line) => line.includes("垃lè 圾sè"))).toBe(true);
   });
 
+  test("played bites wait their turn: unseen first, then the oldest, and never because of today", () => {
+    const starters = { ...diner, feed: feedPool([]), prefer: ["syun3-laa1"] };
+    const played = (days: Record<string, string>) => proposeDishes({ ...starters, seen: new Map(Object.entries(days)) })[0].biteId;
+    const [first, ...rest] = open[0].filter((bite) => bite.lane === "cantonese").map((bite) => bite.id);
+    const all = Object.fromEntries([first, ...rest].map((id, i) => [id, `2026-12-${String(10 + i)}`]));
+    expect(played({ "family-beach-tomorrow": "2026-12-23" })).not.toBe("family-beach-tomorrow");
+    expect(played({ "family-beach-tomorrow": "2026-12-24" })).toBe("family-beach-tomorrow");
+    expect(played(all)).toBe(first);
+    const clip = proposeDishes(diner)[0].biteId;
+    expect(proposeDishes({ ...diner, seen: new Map([[clip, "2026-12-23"]]) })[0].biteId).not.toBe(clip);
+  });
+
+  test("no exercise comes twice in a row inside a bite", () => {
+    for (const bite of [...open.flat(), ...fixture.bites]) {
+      const asks = stepsFor(bite, bite.kind === "clip" ? [] : bite.phrases, open).map((step) => (step.type === "choose" ? step.ask : step.type));
+      asks.forEach((ask, i) => expect(ask, `${bite.id} ${i}`).not.toBe(asks[i - 1]));
+    }
+  });
+
   test("a member without the family's clips gets an open dish for the same slot", () => {
     const [clip] = proposeDishes(diner);
     expect(dishFor(clip, diner)).toMatchObject({ substituted: false, bite: { kind: "clip" } });

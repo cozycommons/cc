@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, ChevronLeft, Mic, Volume2, VolumeX, X } from "lucide-react";
-import type { AvatarId } from "../../../src/contracts/table.ts";
+import type { AvatarId, BiteFeedback } from "../../../src/contracts/table.ts";
 import type { BiteAudio, BiteItem } from "../../../src/contracts/watch.ts";
 import type { FridgeLibraryItem } from "../api";
 import type { ShellProps } from "../shell";
@@ -23,6 +23,7 @@ interface BitePlayerProps extends Pick<ShellProps, "prefs" | "onShadow" | "onOpe
   companion: AvatarId;
   onProgress: () => void;
   onFinish: (score: number | null) => void;
+  onFeedback: (feedback: BiteFeedback) => Promise<unknown>;
   onUnavailable: () => void;
   onClose: () => void;
 }
@@ -39,6 +40,7 @@ export function BitePlayer({
   onOpenCourseLesson,
   onProgress,
   onFinish,
+  onFeedback,
   onUnavailable,
   onClose,
 }: BitePlayerProps) {
@@ -177,7 +179,7 @@ export function BitePlayer({
       {problem && <p className="tb-problem" role="alert">{problem}</p>}
       {loading && <p role="status">Loading the clip</p>}
 
-      {!loading && finished && <Receipt text={receiptText} companion={companion} onClose={onClose}>{course}</Receipt>}
+      {!loading && finished && <Receipt text={receiptText} companion={companion} onFeedback={onFeedback} onClose={onClose}>{course}</Receipt>}
 
       {!loading && !finished && step && (
         <div className="tb-step" key={index}>
@@ -272,14 +274,36 @@ export function BitePlayer({
   );
 }
 
+const feedbackNames: Record<BiteFeedback, string> = { again: "I'd play it again", boring: "Boring", too_hard: "Too hard" };
+
+function Feedback({ onFeedback }: Pick<BitePlayerProps, "onFeedback">) {
+  const [sent, setSent] = useState<"none" | "sending" | "saved" | "failed">("none");
+  const send = (value: BiteFeedback) => {
+    setSent("sending");
+    onFeedback(value).then(() => setSent("saved"), () => setSent("failed"));
+  };
+  if (sent === "saved") return <p role="status">Thanks, noted.</p>;
+  return (
+    <div className="tb-row" role="group" aria-label="How was it?">
+      <span>How was it?</span>
+      {(Object.keys(feedbackNames) as BiteFeedback[]).map((value) => (
+        <Button key={value} className="tb-ghost" disabled={sent === "sending"} onClick={() => send(value)}>{feedbackNames[value]}</Button>
+      ))}
+      {sent === "failed" && <p role="status">That did not save. Try again.</p>}
+    </div>
+  );
+}
+
 function Receipt({
   text,
   companion,
   children,
+  onFeedback,
   onClose,
 }: {
   text: string;
   companion: AvatarId;
+  onFeedback: BitePlayerProps["onFeedback"];
   children: React.ReactNode;
   onClose: () => void;
 }) {
@@ -292,6 +316,7 @@ function Receipt({
       <Avatar id={companion} mood="cheer" size={96} />
       <p className="tb-eyebrow">Nicely done</p>
       <pre>{text}</pre>
+      <Feedback onFeedback={onFeedback} />
       <Button className="sf-btn" onClick={share}>
         Share with family
       </Button>

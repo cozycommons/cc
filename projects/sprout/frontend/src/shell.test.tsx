@@ -282,7 +282,8 @@ describe("shell", () => {
   test("opening the app never writes course progress", async () => {
     await render();
     expect(requests.filter((request) => request.path.includes("course-progress"))).toEqual([]);
-    expect(requests.filter((request) => request.method !== "GET" && request.path.includes("/api/sprout/"))).toEqual([]);
+    const writes = requests.filter((request) => request.method !== "GET" && request.path.includes("/api/sprout/"));
+    expect(writes.map(({ path }) => path)).toEqual(["/api/sprout/bites/day"]);
   });
 
   test("display settings save only the changed option and roll back when saving fails", async () => {

@@ -3,7 +3,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
 import type { NodeMastery } from "../../../src/contracts/graph.ts";
+import type { RecentBite } from "../../../src/contracts/table.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
+import bitesJson from "../../../tests/fixtures/bites.json";
 import feedJson from "../../../tests/fixtures/feed.json";
 import graphJson from "../../../tests/fixtures/graph.json";
 import type { FridgeLibraryItem } from "../api";
@@ -69,12 +71,17 @@ describe("JourneyView", () => {
   let requests: { url: string; method: string; body: unknown }[];
   let inviteStatus: number;
   let seated: boolean;
+  let saveFeedback = false;
+  let slowBites: Promise<Response> | null = null;
+  let [mastered, lockedDay]: [string[], unknown] = [[], null];
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
   const onOpenGraph = vi.fn();
   const onOpenCourse = vi.fn();
   const onPrefsChange = vi.fn();
   const noLessons: string[] = [];
+  const noBites: RecentBite[] = [];
+  const onBitePlayed = vi.fn();
   let courseItems: FridgeLibraryItem[];
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
@@ -101,6 +108,8 @@ describe("JourneyView", () => {
         completedLessons={noLessons}
         cards={[]}
         reviews={0}
+        recentBites={noBites}
+        onBitePlayed={onBitePlayed}
         onOpenCourse={onOpenCourse}
         onOpenLibrary={() => {}}
         onOpenShow={() => {}}
@@ -141,12 +150,14 @@ describe("JourneyView", () => {
     requests = [];
     inviteStatus = 200;
     seated = true;
+    [mastered, lockedDay] = [[], null];
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (url.endsWith("/api/sprout/graph/progress")) return Response.json({ nodes: [], due_node_ids: [] });
+      if (url.endsWith("/api/sprout/graph/progress")) return Response.json({ nodes: mastered.map((node_id) => ({ node_id, mastery: 3, updated_at: now })), due_node_ids: [] });
+      if (url.endsWith("/bites/day")) return Response.json({ bites: (lockedDay ??= JSON.parse(String(init?.body)).bites) });
       if (url.endsWith("/api/sprout/tables")) {
         return Response.json({ tables: table && seated ? [{ id: TABLE, name: table.name, tz: "UTC", joinedAt: now }] : [] });
       }
@@ -154,6 +165,7 @@ describe("JourneyView", () => {
         return Response.json({ detail: "You are not at this table" }, { status: 403 });
       }
       if (url.endsWith(`/tables/${TABLE}`)) return Response.json(table);
+      if (saveFeedback && url.endsWith("/bites/seen")) return Response.json({});
       if (url.endsWith("/invite")) {
         return inviteStatus === 200
           ? Response.json({ token: `${TABLE}.${"A".repeat(43)}` })
@@ -161,6 +173,7 @@ describe("JourneyView", () => {
       }
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/t/", expires_at: "2099-01-01T00:00:00Z" });
       if (url.endsWith("/feed.json")) return Response.json(feedJson);
+      if (slowBites && url.endsWith("/bites.json")) return slowBites;
       if (url.endsWith("/catalog.json")) {
         return Response.json({
           version: 2,
@@ -329,6 +342,25 @@ describe("JourneyView", () => {
     expect(requests.some(({ method, body }) => method === "POST" && JSON.stringify(body).includes("pattern:jyun4-loi4"))).toBe(true);
   });
 
+  test("playing a bite records it, and one tap says how it was", async () => {
+    await render();
+    await click(container.querySelector<HTMLElement>("button.jn-bite"));
+    const seen = () => requests.filter(({ url }) => url.endsWith("/bites/seen")).map(({ body }) => body as Record<string, string>);
+    expect(seen()).toEqual([{ bite_id: expect.stringMatching(/^family-/), lane: "cantonese", day: soloDay() }]);
+    expect(onBitePlayed).toHaveBeenCalledWith({ id: seen()[0].bite_id, day: soloDay() });
+    for (let step = 0; step < 12 && !button("Too hard"); step += 1) {
+      const option = container.querySelector<HTMLElement>(".tb-option:not([disabled])");
+      if (option) await click(option);
+      await click(button("Continue") ?? button("Finish bite"));
+    }
+    await click(button("Too hard"));
+    expect(container.textContent).toContain("That did not save");
+    saveFeedback = true;
+    await click(button("Too hard"));
+    expect(seen().at(-1)).toEqual({ ...seen()[0], feedback: "too_hard" });
+    expect(container.textContent).toContain("Thanks, noted.");
+  });
+
   test("a solo learner's finished bites come back after a reload", async () => {
     await render();
     const saved = JSON.parse(window.localStorage.getItem("sprout:u1:bites:cantonese")!);
@@ -340,5 +372,37 @@ describe("JourneyView", () => {
     expect(container.querySelectorAll('.jn-bite[data-done="true"]')).toHaveLength(3);
     expect(container.querySelector(".jn-today")?.textContent).toContain("Done for today");
     expect(container.querySelector(".jn-traveler .sf-avatar")?.getAttribute("data-mood")).toBe("cheer");
+  });
+
+  test("a slow Fridge locks the day with its own bites, not the starters shown first", async () => {
+    let arrive = (_response: Response) => {};
+    slowBites = new Promise((resolve) => { arrive = resolve; });
+    await render(true);
+    await vi.waitFor(async () => {
+      await settle();
+      expect(container.querySelector(".jn-bites")?.textContent).not.toContain("Loading");
+    }, 3_000);
+    const locks = () => requests.filter(({ url }) => url.endsWith("/bites/day")).map(({ body }) => (body as { bites: { biteId: string }[] }).bites[0].biteId);
+    expect(locks()).toEqual([]);
+    await act(async () => arrive(Response.json(bitesJson)));
+    slowBites = null;
+    await settle();
+    expect(locks()).toEqual(["the-last-egg-waffle"]);
+  });
+
+  test("a second device shows the same solo bites after the learner's mastery changes", async () => {
+    const bites = () => JSON.parse(window.localStorage.getItem("sprout:u1:bites:cantonese")!).bites;
+    const openOnNewDevice = async () => {
+      act(() => root.unmount());
+      window.localStorage.clear();
+      root = createRoot(container);
+      await render(true);
+      return bites();
+    };
+    const first = await openOnNewDevice();
+    mastered = stops.slice(0, 6).flatMap((stop) => stop.cantonese.nodes);
+    expect(await openOnNewDevice()).toEqual(first);
+    lockedDay = null;
+    expect(await openOnNewDevice()).not.toEqual(first);
   });
 });
