@@ -184,14 +184,43 @@ describe("edge ingress", () => {
     const response = await request();
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(timeout).toHaveBeenCalledWith(12_000);
+    expect(timeout).toHaveBeenCalledWith(8_000);
     expect(binding).not.toHaveBeenCalled();
+  });
+
+  it("asks a slow manager once, so the whole check stays inside one time limit", async () => {
+    const clock = vi.spyOn(Date, "now");
+    let now = 0;
+    clock.mockImplementation(() => now);
+    managerFetch.mockImplementation(async () => {
+      now += 5_000;
+      return new Response("Sign-in could not be checked", { status: 503 });
+    });
+    const response = await request("/api/data");
+    clock.mockRestore();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ ...allow, test_account: true }, "1"],
+    [allow, null],
+    [{ ...allow, test_account: false }, null],
+    [{ ...allow, role: "public", user_id: null, public_route: true, test_account: true }, null],
+  ])("marks a test account only on the manager's word: %o", async (decision, mark) => {
+    managerFetch.mockResolvedValue(Response.json(decision));
+    binding.mockResolvedValue(new Response("app"));
+    await request("/api/data", { headers: { "X-Commons-App-Test-Account": "1" } });
+    expect(binding.mock.calls[0]?.[0].headers.get("x-commons-app-test-account")).toBe(mark);
   });
 
   it("fails closed when the Commons relay receives a manager error", async () => {
     managerFetch.mockResolvedValue(new Response("internal error", { status: 502 }));
     const response = await request("/_commons/login");
     expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("1");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(binding).not.toHaveBeenCalled();
   });

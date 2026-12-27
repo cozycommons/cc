@@ -43,6 +43,34 @@ test("reads stop after three tries and never repeat a definite answer", async ()
   expect(missing).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ["a server that already repeated the work", "5", 1],
+  ["a server that restarts", "1", 3],
+])("%s sets how often a read is tried", async (_, retryAfter, tries) => {
+  const fetch = vi.fn(async () => Response.json({}, { status: 503, headers: { "Retry-After": retryAfter } }));
+  vi.stubGlobal("fetch", fetch);
+  expect((await settle(steadyFetch("/x"))).status).toBe(503);
+  expect(fetch).toHaveBeenCalledTimes(tries);
+});
+
+test("a slow failure is not repeated, and a read that never answers ends in 10 seconds", async () => {
+  const slow = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    return Response.json({}, { status: 503 });
+  });
+  vi.stubGlobal("fetch", slow);
+  await expect(settle(api("/x"))).rejects.toMatchObject({ status: 503 });
+  expect(slow).toHaveBeenCalledTimes(1);
+
+  vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+  const ended = vi.fn();
+  api("/x").catch(ended);
+  await vi.advanceTimersByTimeAsync(9_900);
+  expect(ended).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(ended).toHaveBeenCalledOnce();
+});
+
 test("writes are sent once", async () => {
   const fetch = answers(503);
   expect((await settle(steadyFetch("/x", { method: "POST" }))).status).toBe(503);

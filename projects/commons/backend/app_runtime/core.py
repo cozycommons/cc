@@ -57,16 +57,17 @@ def digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-class Store:
+class Database:
+    tables: tuple[str, ...] = ()
+
     def __init__(self, path: Path):
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
         self.db.execute("PRAGMA busy_timeout=5000")
         self._enable_wal()
         with self.write_transaction():
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, body TEXT NOT NULL)"
-            )
+            for table in self.tables:
+                self.db.execute(table)
 
     def _enable_wal(self):
         deadline = time.monotonic() + 5
@@ -92,6 +93,10 @@ class Store:
             except BaseException:
                 self.db.rollback()
                 raise
+
+
+class Store(Database):
+    tables = ("CREATE TABLE IF NOT EXISTS apps (name TEXT PRIMARY KEY, body TEXT NOT NULL)",)
 
     def all(self, *, include_archived=False):
         with self.lock:

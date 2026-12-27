@@ -301,6 +301,32 @@ describe("time limits", () => {
 });
 
 describe("boot", () => {
+  test.each([
+    ["a sign-in that cannot be checked", () => new Response("Service Unavailable", { status: 503, headers: { "Retry-After": "5" } })],
+    ["no answer at all", hang],
+    ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("%s keeps everything saved, says so, and recovers on its own", async (_, answer) => {
+    keepLibraries(USER, [library(WATCH_FEED_LABEL)]);
+    await keptJson(WATCH_FEED_LABEL, "feed.json", async () => feedFixture);
+    answers["/api/sprout/state"] = answer;
+    await open();
+    await pass(10_100);
+    expect(container.textContent).toContain("Sprout is taking a moment");
+    expect(container.textContent).not.toContain("Sign in");
+    expect(keptLibraries(USER)).toHaveLength(1);
+    expect(kept.size).toBe(1);
+    answers["/api/sprout/state"] = () => Response.json(state);
+    await pass(30_000);
+    expect(container.textContent).toContain("Today's 3 bites");
+  });
+
+  test("only a confirmed sign-out forgets what is saved", async () => {
+    keepLibraries(USER, [library(WATCH_FEED_LABEL)]);
+    answers["/api/sprout/state"] = () => Response.json({ detail: "Authentication required" }, { status: 401 });
+    await open();
+    expect(keptLibraries(USER)).toBeNull();
+  });
+
   test("Home opens from state alone, and nothing else can blank it", async () => {
     await open();
     expect(container.textContent).toContain("Today's 3 bites");

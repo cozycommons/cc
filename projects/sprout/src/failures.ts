@@ -4,7 +4,7 @@ const ROUTE_WORDS = new Set([
   "api", "_admin", "sprout", "blobs", "release", "speech", "brief", "cards", "corpus", "course-progress", "graph", "health",
   "known-words", "level-set", "lines", "open-bank", "phrase-packs", "prefs", "review", "saved-lines", "sql", "state",
   "tables", "tutor", "user-prefs", "words", "agent", "bites", "completions", "event", "export", "import", "ingest",
-  "invite", "join", "known", "live", "membership", "progress", "save", "score", "status",
+  "invite", "join", "known", "live", "membership", "progress", "reset", "save", "score", "status", "test",
 ]);
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
 const ERROR_NAMES = new Set([
@@ -46,6 +46,9 @@ function errorName(error: unknown): string {
   return typeof name === "string" && ERROR_NAMES.has(name) ? name : "Other";
 }
 
+/** Longer than the browser keeps repeating a read, for work that was already repeated here. */
+export const READ_AGAIN_S = 5;
+
 type Outcome = { status: number } | { retrying: true };
 
 /** Every value logged is a fixed word, a number or a flag, so nothing a learner wrote can reach the log. */
@@ -64,9 +67,10 @@ export function logFailure(event: "request" | "startup" | "object", error: unkno
   );
 }
 
-export function unavailable(): Response {
+/** A browser repeats a read only when it may do so soon, so a longer wait means "this was already repeated". */
+export function unavailable(retryAfterS = 1): Response {
   const response = json({ detail: "Sprout is restarting. Try again in a moment." }, 503);
-  response.headers.set("Retry-After", "1");
+  response.headers.set("Retry-After", String(retryAfterS));
   return response;
 }
 
@@ -94,12 +98,12 @@ export async function askObject(stub: () => Pick<Fetcher, "fetch">, request: Req
   } catch (error) {
     const repeat = readOnly && !isOverloaded(error);
     logFailure("object", error, repeat ? { retrying: true } : { status: 503 }, request);
-    if (!repeat) return unavailable();
+    if (!repeat) return unavailable(readOnly ? READ_AGAIN_S : 1);
   }
   try {
     return await stub().fetch(request);
   } catch (error) {
     logFailure("object", error, { status: 503 }, request);
-    return unavailable();
+    return unavailable(READ_AGAIN_S);
   }
 }

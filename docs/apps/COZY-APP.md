@@ -53,6 +53,7 @@ cc-app-edge (infra/apps/edge)
         3. Injects trusted headers from the manager decision:
            - X-Commons-App-User:   <uuid> (verified browser sessions and Remote MCP callers)
            - X-Commons-App-Role:   owner | contributor | member | public
+           - X-Commons-App-Test-Account: 1 (only for a confirmed test account)
            - X-Commons-App-Caller: mcp    (only when manager returns caller="mcp")
         4. Dispatches over a private Cloudflare Service Binding to the app Worker
   ▼
