@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::eval::{evaluate, Earned, EvalBreakdown};
+use crate::eval::{evaluate_with, Earned, EvalBreakdown, Weights, WEIGHTS};
 use crate::piece::Piece;
 use crate::reach::{branches, lock, placements, Move, Placement, Reach};
 use crate::state::GameState;
@@ -78,7 +78,17 @@ pub struct Choice {
 /// not even one depth was finished or that there is nothing to place. Nothing hidden is used:
 /// neither unrevealed pieces nor the generator that will draw the garbage holes.
 pub fn search(state: &GameState, config: &SearchConfig, stop: Stop) -> Option<Report> {
-    let mut search = Search::new(state, config, placements(state));
+    search_with(state, config, &WEIGHTS, stop)
+}
+
+/// `search` with other weights, which must be `Weights::within_limits`.
+pub fn search_with(
+    state: &GameState,
+    config: &SearchConfig,
+    weights: &Weights,
+    stop: Stop,
+) -> Option<Report> {
+    let mut search = Search { weights, ..Search::new(state, config, placements(state)) };
     let mut report = None;
     while search.grow(stop).is_some() {
         let extra = if search.is_unstable() { search.spare() } else { 0 };
@@ -190,6 +200,7 @@ const STYLES: [fn(&EvalBreakdown) -> i32; 4] = [
 /// for all of them.
 struct Search<'a> {
     config: &'a SearchConfig,
+    weights: &'a Weights,
     start: GameState,
     roots: Vec<Placement>,
     layer: Vec<Node>,
@@ -204,8 +215,8 @@ impl<'a> Search<'a> {
     fn new(state: &GameState, config: &'a SearchConfig, roots: Vec<Placement>) -> Self {
         // Holding into an empty slot uses up one more preview.
         let visible = (state.queue.len() + usize::from(state.hold.is_some())).max(1);
-        let (layer, edges) = (Vec::new(), Vec::new());
-        Self { config, start: concealed(state), roots, layer, edges, visible, nodes: 0 }
+        let (weights, layer, edges) = (&WEIGHTS, Vec::new(), Vec::new());
+        Self { config, weights, start: concealed(state), roots, layer, edges, visible, nodes: 0 }
     }
 
     fn is_unstable(&self) -> bool {
@@ -232,12 +243,13 @@ impl<'a> Search<'a> {
             }
             self.nodes += 1;
             let mut next = state.clone();
-            next.garbage.guess_holes(guess, guesses);
+            next.garbage.guess_holes(guess, guesses, &state.rules);
             let outcome = lock(&mut next, choice.piece, self.config.ms_per_piece)?;
-            next.garbage.forget_guesses(&state.garbage);
+            next.garbage.forget_guesses(&state.garbage, outcome.garbage_risen, &state.rules);
             let gained = Earned::default().plus(&outcome).breakdown();
+            let gained = EvalBreakdown::scored(gained.counts, self.weights);
             let earned = earned.plus(&outcome);
-            let eval = evaluate(&next, earned);
+            let eval = evaluate_with(&next, earned, self.weights);
             worlds.push(Node { state: next, gained, earned, eval, needed: false, id: 0 });
             if !state.garbage.is_unknown(outcome.garbage_risen) {
                 break;
@@ -255,7 +267,7 @@ impl<'a> Search<'a> {
     ) -> Option<Vec<Candidate>> {
         let mut found = Vec::with_capacity(64);
         for (hold, state, active) in branches(from.0) {
-            for piece in Reach::landings_from(&state.board, active) {
+            for piece in Reach::landings_with(&state.rules, &state.board, active) {
                 found.push(self.place((&state, from.1), (parent, Move { hold, piece }), stop)?);
             }
         }
@@ -280,7 +292,7 @@ impl<'a> Search<'a> {
         }
         for (parent, mut node) in layer.into_iter().enumerate() {
             if node.state.top_out.is_some() {
-                node.gained = EvalBreakdown::lost_earlier();
+                node.gained = EvalBreakdown::lost_earlier(self.weights);
                 node.eval = node.eval.plus(&node.gained);
                 let eval = node.eval;
                 found.push(Candidate { parent, choice: None, worlds: vec![node], eval });
@@ -297,10 +309,9 @@ impl<'a> Search<'a> {
     /// Scores a state after exactly `extra` more placements, taking the best-looking one each time.
     fn play_on(&mut self, state: &GameState, extra: usize, stop: Stop) -> Option<EvalBreakdown> {
         if extra == 0 || state.top_out.is_some() {
-            let eval = evaluate(state, Earned::default());
-            return Some(
-                (0..extra).fold(eval, |eval, _| eval.plus(&EvalBreakdown::lost_earlier())),
-            );
+            let eval = evaluate_with(state, Earned::default(), self.weights);
+            let lost = EvalBreakdown::lost_earlier(self.weights);
+            return Some((0..extra).fold(eval, |eval, _| eval.plus(&lost)));
         }
         let next = self.expand((state, Earned::default()), 0, stop)?;
         let best = next.into_iter().min_by_key(|next| Reverse(next.eval.score))?;
@@ -413,6 +424,7 @@ fn select(mut found: Vec<Candidate>, needed: &[bool], width: usize) -> (Vec<Node
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::eval::evaluate;
     use crate::{Action, Rules};
 
     #[test]

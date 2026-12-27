@@ -14,7 +14,7 @@ use crate::explain::{explain_move, RankTier};
 use crate::garbage::{GarbageQueue, PendingBatch};
 use crate::piece::Piece;
 use crate::reach::Move;
-use crate::ruleset::{Rules, Ruleset};
+use crate::ruleset::{league_surge, Rules, Ruleset};
 use crate::search::{analyze_choice, search, SearchConfig};
 use crate::state::GameState;
 
@@ -24,6 +24,8 @@ use crate::state::GameState;
 #[serde(deny_unknown_fields)]
 struct Position {
     ruleset: Ruleset,
+    /// Needed for `tetrio_league`, whose rules change with the season: 2 for Season 2.
+    ruleset_version: Option<u16>,
     speed_milli: Option<NonZeroU32>,
     /// Rows from the top, `#` for filled and `.` for empty. Empty rows above may be left out.
     board: Vec<String>,
@@ -38,12 +40,19 @@ struct Position {
     garbage: Vec<PendingBatch>,
     /// The hole column of the last garbage that rose, counting from zero.
     last_hole: Option<u8>,
+    /// League only, for the opener: pieces placed and lines sent so far.
+    pieces_placed: Option<u16>,
+    lines_sent: Option<u16>,
 }
 
 impl Position {
     /// Refuses whatever the kernel could never reach and might not survive.
     fn state(&self) -> Result<GameState, String> {
-        let mut rules = Rules::tetris_friends();
+        let league = self.ruleset == Ruleset::TetrioLeague;
+        let mut rules = Rules::of(self.ruleset);
+        rules.ruleset_version =
+            self.ruleset_version.unwrap_or(if league { 0 } else { rules.ruleset_version });
+        rules.check_supported().map_err(|_| "unsupported ruleset or ruleset_version")?;
         rules.speed_milli = self.speed_milli.unwrap_or(rules.speed_milli);
         let mut columns = [0u64; WIDTH];
         for (y, row) in self.board.iter().rev().take(40).enumerate() {
@@ -58,11 +67,15 @@ impl Position {
         state.board = Board::from_columns(columns);
         let mut holes = self.garbage.iter().filter_map(|b| b.hole_hint).chain(self.last_hole);
         let garbage_rows = self.garbage_rows.unwrap_or(0);
+        let most_garbage = self.board.len().min(rules.spawn_row() as usize);
+        let opener = self.pieces_placed.is_some() || self.lines_sent.is_some();
         let problems = [
-            (self.ruleset != Ruleset::TetrisFriends, "unsupported ruleset"),
+            (league && self.speed_milli.is_some(), "speed_milli is for tetris_friends"),
+            (league && self.b2b.max(self.combo.map(|n| n.max(0) as u16)) > Some(1000), "too high"),
+            (!league && opener, "pieces_placed and lines_sent are for tetrio_league"),
             (self.board.len() > 40, "the board has more than 40 rows"),
             (state.board.clear_full_rows() != 0, "the board has a full row"),
-            (garbage_rows as usize > self.board.len().min(20), "garbage_rows is too high"),
+            (garbage_rows as usize > most_garbage, "garbage_rows is too high"),
             (holes.any(|hole| hole as usize >= WIDTH), "a garbage hole is outside the well"),
             (self.garbage.iter().any(|batch| batch.lines == 0), "a garbage batch is empty"),
             (self.combo.is_some_and(|combo| combo < -1), "combo is below -1"),
@@ -77,6 +90,13 @@ impl Position {
         state.combo = self.combo.unwrap_or(-1);
         state.b2b = self.b2b.unwrap_or(0);
         state.garbage = GarbageQueue::seen(self.garbage.iter().copied(), self.last_hole);
+        if league {
+            state.surge_charge = league_surge(state.b2b);
+            state.opener_pieces_placed = self.pieces_placed.unwrap_or(0).min(Rules::OPENER_PIECES);
+            if state.opener_pieces_placed < Rules::OPENER_PIECES {
+                state.garbage.opener_sent = self.lines_sent.unwrap_or(0);
+            }
+        }
         state.spawn(self.active);
         state.top_out.map_or(Ok(state), |_| Err("the game is already lost".into()))
     }

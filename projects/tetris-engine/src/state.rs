@@ -7,6 +7,7 @@ use crate::garbage::GarbageQueue;
 use crate::piece::{ActivePiece, Piece, Spin};
 use crate::queue::BagBelief;
 use crate::ruleset::{friends_attack, RuleError, Rules};
+use crate::ruleset::{league_attack, league_surge, split_surge, LEAGUE_PERFECT_CLEAR};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,7 +28,8 @@ pub enum Action {
         ms: u32,
     },
     /// An opponent's attack arrives after they cancelled their own queue with it. In a local
-    /// battle deliver it even when nothing is left: zero lines still restart the grace.
+    /// battle deliver it even when nothing is left: zero lines still restart the grace. A League
+    /// attack arrives as one `Receive` for each positive entry of `LockOutcome::packets`.
     Receive {
         lines: u16,
         hole_hint: Option<u8>,
@@ -55,6 +57,29 @@ pub struct LockOutcome {
     pub attack: u16,
     pub sent: u16,
     pub garbage_risen: u8,
+    /// League only: the part of `attack` that a broken back-to-back chain had stored.
+    #[serde(skip_serializing_if = "is_default")]
+    pub surge: u16,
+    /// League only: `sent` as it arrives: up to three from a surge, the clear, the perfect clear.
+    #[serde(skip_serializing_if = "is_default")]
+    pub packets: [u16; 5],
+    /// League only: extra lines cancelled because the attack counted double in the opener.
+    #[serde(skip_serializing_if = "is_default")]
+    pub opener_cancelled: u16,
+    /// League only: the next piece had no room at its usual place and appeared above the stack.
+    #[serde(skip_serializing_if = "is_default")]
+    pub clutch: bool,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+impl LockOutcome {
+    /// Incoming lines this attack cancelled.
+    pub fn cancelled(&self) -> u16 {
+        self.attack - self.sent + self.opener_cancelled
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,9 +111,9 @@ pub struct GameState {
     pub garbage: GarbageQueue,
     /// The bottom rows of the well that are garbage.
     pub garbage_rows: u8,
-    /// League only.
+    /// League only: lines sent once a clear breaks the back-to-back chain. Always follows `b2b`.
     pub surge_charge: u16,
-    /// League only.
+    /// League only: counts up to `Rules::OPENER_PIECES`.
     pub opener_pieces_placed: u16,
     pub top_out: Option<TopOut>,
 }
@@ -122,6 +147,21 @@ impl GameState {
         TranspositionKey(self.clone())
     }
 
+    /// The back-to-back level as the game shows it: the first difficult clear only starts a chain.
+    pub fn b2b_level(&self) -> u16 {
+        self.b2b.saturating_sub(1)
+    }
+
+    /// Queued garbage that still fits. In Friends that is up to `Rules::WELL_CAP` garbage rows.
+    pub(crate) fn queued_rows(&self) -> i32 {
+        let room = if self.rules.is_league() {
+            self.board.columns().iter().fold(0, |rows, column| rows | column).leading_zeros()
+        } else {
+            Rules::WELL_CAP.saturating_sub(self.garbage_rows).into()
+        };
+        self.garbage.lines().min(room) as i32
+    }
+
     /// The only way a game advances. An error leaves the state unchanged.
     pub fn apply(&mut self, action: Action) -> Result<Transition, RuleError> {
         self.rules.check_supported()?;
@@ -141,9 +181,9 @@ impl GameState {
                 if let Some(hole) = hole_hint.filter(|&hole| hole as usize >= WIDTH) {
                     return Err(RuleError::HoleOutOfRange(hole));
                 }
-                self.garbage.receive(lines, hole_hint, self.rules.grace_ms());
+                self.garbage.receive(lines, hole_hint, &self.rules);
             }
-            Action::Rotate180 => return Err(RuleError::No180),
+            Action::Rotate180 if !self.rules.is_league() => return Err(RuleError::No180),
             _ => return self.steer(action),
         }
         Ok(Transition::Done)
@@ -151,12 +191,14 @@ impl GameState {
 
     fn steer(&mut self, action: Action) -> Result<Transition, RuleError> {
         let active = self.active.ok_or(RuleError::NoActivePiece)?;
+        let turn = |quarter_turns| active.turned(&self.rules, &self.board, quarter_turns);
         let next = match action {
             Action::Left => active.moved(&self.board, -1, 0),
             Action::Right => active.moved(&self.board, 1, 0),
             Action::SoftDrop => active.moved(&self.board, 0, -1),
-            Action::RotateCw => active.rotated(&self.board, true),
-            Action::RotateCcw => active.rotated(&self.board, false),
+            Action::RotateCw => turn(1),
+            Action::Rotate180 => turn(2),
+            Action::RotateCcw => turn(3),
             Action::Hold => return self.swap_hold(active.piece),
             _ => return Ok(Transition::Locked(self.lock(active))),
         };
@@ -172,13 +214,22 @@ impl GameState {
     }
 
     /// Pieces appear on the row above the visible well, then step down one row if they can.
+    /// League pieces appear one row higher and stay, or after a clear as high as they need.
     pub(crate) fn spawn(&mut self, piece: Piece) {
-        let spawned = ActivePiece::new(piece, WIDTH as i8 / 2 - 1, VISIBLE_HEIGHT as i8);
+        let league = self.rules.is_league();
+        let mut spawned = ActivePiece::new(piece, WIDTH as i8 / 2 - 1, self.rules.spawn_row());
+        if league && self.combo >= 0 {
+            let top = 2 * VISIBLE_HEIGHT as i8;
+            let mut higher = (spawned.y..top).map(|y| ActivePiece { y, ..spawned });
+            let free = higher.find(|piece| self.board.fits(&piece.cells()));
+            let inside = |piece: &ActivePiece| piece.cells().iter().all(|cell| cell.1 < top);
+            spawned = free.filter(inside).unwrap_or(spawned);
+        }
         self.active = Some(spawned);
         if !self.board.fits(&spawned.cells()) {
             self.top_out = Some(TopOut::BlockOut);
-        } else if let Some(lower) = spawned.moved(&self.board, 0, -1) {
-            self.active = Some(lower);
+        } else if !league {
+            self.active = spawned.moved(&self.board, 0, -1).or(self.active);
         }
     }
 
@@ -206,7 +257,8 @@ impl GameState {
         self.board.place(&cells);
         self.active = None;
         self.hold_available = true;
-        if cells.iter().all(|&(_, y)| y >= VISIBLE_HEIGHT as i8) {
+        let league = self.rules.is_league();
+        if !league && cells.iter().all(|&(_, y)| y >= VISIBLE_HEIGHT as i8) {
             self.top_out = Some(TopOut::LockOut);
             return outcome;
         }
@@ -216,32 +268,62 @@ impl GameState {
         if outcome.lines > 0 {
             let dug = cleared & ((1 << self.garbage_rows) - 1);
             self.garbage_rows -= dug.count_ones() as u8;
-            self.score_clear(&mut outcome);
+            self.score_clear(&mut outcome, dug != 0);
         } else {
             self.combo = -1;
             self.raise_garbage(&mut outcome);
         }
+        if league {
+            self.opener_pieces_placed = Rules::OPENER_PIECES.min(self.opener_pieces_placed + 1);
+            if self.opener_pieces_placed == Rules::OPENER_PIECES {
+                self.garbage.opener_sent = 0;
+            }
+        }
         if self.top_out.is_none() {
             self.spawn_next();
+            outcome.clutch = self.active.is_some_and(|next| next.y > self.rules.spawn_row());
         }
         outcome
     }
 
-    fn score_clear(&mut self, outcome: &mut LockOutcome) {
-        let difficult = outcome.lines == 4 || outcome.spin != Spin::None;
+    fn score_clear(&mut self, outcome: &mut LockOutcome, dug: bool) {
+        outcome.perfect_clear = self.board.is_empty();
+        let difficult = outcome.lines == 4
+            || outcome.spin != Spin::None
+            || (outcome.perfect_clear && self.rules.is_league());
         self.combo = self.combo.saturating_add(1);
         outcome.back_to_back = difficult && self.b2b > 0;
+        outcome.surge = if difficult { 0 } else { std::mem::take(&mut self.surge_charge) };
         self.b2b = if difficult { self.b2b.saturating_add(1) } else { 0 };
-        outcome.perfect_clear = self.board.is_empty();
+        if self.rules.is_league() {
+            self.surge_charge = league_surge(self.b2b);
+            return self.send_league(outcome, dug);
+        }
         let LockOutcome { lines, spin, back_to_back, perfect_clear, .. } = *outcome;
         outcome.attack = friends_attack(lines, spin, back_to_back, self.combo, perfect_clear);
         outcome.sent = self.garbage.cancel(outcome.attack);
         self.garbage.renew_grace(self.rules.grace_ms());
     }
 
+    fn send_league(&mut self, outcome: &mut LockOutcome, dug: bool) {
+        let LockOutcome { lines, spin, back_to_back, perfect_clear, .. } = *outcome;
+        let clear = league_attack(lines, spin, back_to_back, self.combo, dug);
+        let perfect = if perfect_clear { LEAGUE_PERFECT_CLEAR } else { 0 };
+        let [first, second, third] = split_surge(outcome.surge);
+        let opener = self.opener_pieces_placed < Rules::OPENER_PIECES;
+        outcome.packets = [first, second, third, clear, perfect].map(|attack| {
+            let (sent, extra) = self.garbage.cancel_league(attack, opener);
+            outcome.attack += attack;
+            outcome.sent += sent;
+            outcome.opener_cancelled += extra;
+            sent
+        });
+    }
+
     fn raise_garbage(&mut self, outcome: &mut LockOutcome) {
-        let room = Rules::WELL_CAP.saturating_sub(self.garbage_rows);
-        for (rows, hole) in self.garbage.rise(room.min(Rules::RISE_CAP), self.rules.grace_ms()) {
+        let cap = if self.rules.is_league() { u8::MAX } else { Rules::WELL_CAP };
+        let room = cap.saturating_sub(self.garbage_rows);
+        for (rows, hole) in self.garbage.rise(room.min(Rules::RISE_CAP), &self.rules) {
             if self.board.raise(rows, 1 << hole) {
                 self.top_out = Some(TopOut::PushedOut);
             }

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, WIDTH};
 use crate::piece::{ActivePiece, Piece, Spin};
+use crate::ruleset::Rules;
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
 /// One choice: hold first or not, then lock this pose.
@@ -81,6 +82,10 @@ pub struct Reach {
 
 impl Reach {
     pub fn explore(board: &Board, start: ActivePiece) -> Self {
+        Self::explore_with(&Rules::tetris_friends(), board, start)
+    }
+
+    pub fn explore_with(rules: &Rules, board: &Board, start: ActivePiece) -> Self {
         use Action::*;
         let mut seen = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
         let mut landed = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
@@ -114,9 +119,13 @@ impl Reach {
             };
             visit(Left, pose.moved(board, -1, 0));
             visit(Right, pose.moved(board, 1, 0));
-            if pose.piece != Piece::O {
-                visit(RotateCw, pose.rotated(board, true));
-                visit(RotateCcw, pose.rotated(board, false));
+            // An O fills the same cells however it turns, so only a League turn that spins matters.
+            if pose.piece != Piece::O || rules.is_league() {
+                let useful = |to: &ActivePiece| to.piece != Piece::O || to.spin != Spin::None;
+                let turned = |turns| pose.turned(rules, board, turns).filter(useful);
+                visit(RotateCw, turned(1));
+                visit(RotateCcw, turned(3));
+                visit(Rotate180, turned(2));
             }
             if fall > 0 {
                 visit(SoftDrop, pose.moved(board, 0, -1));
@@ -129,13 +138,17 @@ impl Reach {
     /// The same landings as `explore`, found faster because the paths may differ. Above the stack
     /// every pose can reach every other, so the piece may as well start just over it. Kicks fall
     /// at most two rows and cells reach two rows below the pivot, hence the margin.
-    pub fn landings_from(board: &Board, mut start: ActivePiece) -> Vec<ActivePiece> {
+    pub fn landings_from(board: &Board, start: ActivePiece) -> Vec<ActivePiece> {
+        Self::landings_with(&Rules::tetris_friends(), board, start)
+    }
+
+    pub fn landings_with(rules: &Rules, board: &Board, mut start: ActivePiece) -> Vec<ActivePiece> {
         let filled = board.columns().iter().fold(0, |rows, column| rows | column);
         let clear = (u64::BITS - filled.leading_zeros()) as i8 + 5;
         if start.y > clear {
             start = ActivePiece { y: clear, spin: Spin::None, fifth_kick: false, ..start };
         }
-        Self::explore(board, start).landings().collect()
+        Self::explore_with(rules, board, start).landings().collect()
     }
 
     /// Resting poses, one for each distinct set of cells and spin.
@@ -176,7 +189,7 @@ pub fn placements(state: &GameState) -> Vec<Placement> {
     let mut found: Vec<Placement> = Vec::new();
     let twin = state.active.is_some_and(|active| state.hold == Some(active.piece));
     for (hold, branch, active) in branches(state) {
-        let reach = Reach::explore(&branch.board, active);
+        let reach = Reach::explore_with(&branch.rules, &branch.board, active);
         for (index, piece) in reach.landings().enumerate() {
             let mut path = reach.path(index);
             if hold {

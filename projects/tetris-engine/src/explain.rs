@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::eval::{evaluate, Earned, Features, SPAWN_COLUMNS};
 use crate::piece::{Piece, Spin};
 use crate::reach::{lock, placements, Move, Placement, Reach};
-use crate::ruleset::{friends_attack, Rules};
+use crate::ruleset::{friends_attack, league_attack};
 use crate::search::{analyze_choice, concealed, RootMove, SearchConfig, Stop};
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
@@ -311,8 +311,7 @@ fn measure(
     let columns = state.board.columns();
     let garbage = u32::from(state.garbage_rows);
     let heights = columns.map(|column| (u64::BITS - column.leading_zeros()) as i32);
-    let room = u32::from(Rules::WELL_CAP).saturating_sub(garbage);
-    let queued = state.garbage.lines().min(room) as i32;
+    let queued = state.queued_rows();
     let tallest = |heights: &[i32]| heights.iter().max().map_or(0, |height| height + queued);
     let (mut cover, mut imbalance) = (0u64, 0);
     for (x, (column, height)) in columns.iter().zip(heights).enumerate() {
@@ -336,7 +335,7 @@ fn measure(
             FactKind::CoveredHoles => counts.covered_holes,
             FactKind::ClearsToReopen => cover.count_ones() as i32,
             FactKind::BackToBack => counts.b2b_bonus,
-            FactKind::LinesCancelled => i32::from(outcome.attack - outcome.sent),
+            FactKind::LinesCancelled => i32::from(outcome.cancelled()),
             FactKind::LinesSent => outcome.sent.into(),
             FactKind::GarbageRowsRising => outcome.garbage_risen.into(),
             FactKind::GarbageRows => garbage as i32,
@@ -358,7 +357,7 @@ fn t_spin_lines(state: &GameState) -> i32 {
     let mut state = state.clone();
     state.spawn(Piece::T);
     let Some(start) = state.active.filter(|_| state.top_out.is_none()) else { return 0 };
-    let landings = Reach::landings_from(&state.board, start).into_iter();
+    let landings = Reach::landings_with(&state.rules, &state.board, start).into_iter();
     let locked = landings.filter_map(|t| lock(&mut state.clone(), t, 0));
     locked.filter(|o| o.spin == Spin::Full).map(|o| o.lines.into()).max().unwrap_or(0)
 }
@@ -451,7 +450,7 @@ fn name(choice: &Move, exact: bool, rank: RankTier) -> String {
     let play = if choice.hold { "holding, then playing" } else { "playing" };
     let piece = match choice.piece.spin {
         spin if spin == Spin::None || rank == RankTier::DC => format!("{:?}", choice.piece.piece),
-        Spin::Mini => "T-Spin Mini".into(),
+        Spin::Mini => format!("{:?}-Spin Mini", choice.piece.piece),
         _ => "T-Spin".into(),
     };
     let columns = match (cells[0].0 + 1, cells[3].0 + 1) {
@@ -566,7 +565,9 @@ impl Compared<'_> {
             format!("The garbage hole is {clears} away after your move; after {name} {there}.")
         });
         worse(Fact::BackToBack, -1, Topic::BackToBack, &|before, _, _| {
-            let [quad, plain] = [true, false].map(|b| friends_attack(4, Spin::None, b, 0, false));
+            let league = self.best.first.rules.is_league();
+            let attack = if league { league_attack } else { friends_attack };
+            let [quad, plain] = [true, false].map(|b| attack(4, Spin::None, b, 0, false));
             let kept = match before {
                 0 => format!("{start} starts a back-to-back chain"),
                 _ => format!("Your move breaks your back-to-back chain; {name} keeps it"),
