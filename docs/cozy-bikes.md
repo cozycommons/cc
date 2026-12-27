@@ -320,15 +320,25 @@ compares walking. Live odds cover departures up to an hour ahead.
 
 ### Arrival odds
 
-`forecast.py` treats a station's available bikes as a birth-death chain bounded
-by 0 and its docks in service (bikes plus open docks now). From the live count
-it steps in 10 s ticks with the station's arrival and departure rates for each
-hour it crosses. `chance` is the probability it is not empty (or, for a dock,
-not full) on arrival. E-bikes use the same chain with rates scaled by the
-system e-bike share of trips (`ebike_share`, 72% for 2025-11 to 2026-10).
-`/bikes/wait` ranks stations by expected minutes: walk plus
-`(1 - chance) * refill wait`, with an hour for a station that never refills at
-that hour.
+The bounded birth-death chain tracks total bikes and the e-bike subset against
+the same working capacity. The e-bike forecast indexes feasible inventory pairs
+once per call and sums over possible numbers of arrivals and departures. V2 uses
+Poisson event counts. The unversioned model retains discrete ticks through a
+binomial mixture. The chain starts at the station's report time and adjusts
+rates for recent 5/15-minute changes and nearby occupancy. GBFS keeps up to
+31 snapshots over 30 minutes in memory. Reports older than 15 minutes are
+ineligible. For live plans the destination clock includes expected pickup delay.
+Past 60 minutes the odds are null and the live plan charges half a refill wait.
+History-only plans still give travel time.
+
+`chance` measures availability on arrival. A bike might return and leave before
+then. The separate first-refill distribution integrates changing rates in
+intervals split at hour boundaries, with steps of at most five minutes when rates
+vary within the hour. Full stations must
+free space before an e-bike can return. Quantiles beyond 60 minutes are null.
+Expected waits extend survival at the final hazard, using the first hour's
+average hazard if the final one is zero. With no modeled refill the wait is null
+and ranking charges 60 minutes if missing.
 
 ## Recording live status
 
@@ -337,9 +347,42 @@ needs a record of the live feed. `python -m bikes.recorder` polls station status
 every minute and appends a row per station whose report changed to
 `status-YYYY-MM-DD.csv.gz` under `~/.local/share/cozy-bikes/status` (or `--out`,
 `COZY_BIKES_STATUS`). It uses only the standard library and `gbfs.lyft.com`.
-`--once` polls once, for cron. Nothing reads these files yet: after a few weeks
-they can replace the forecast's trip-based rates with observed fullness, which
-includes rebalancing.
+`--once` polls once, for cron. `status_history.py` makes reports visible at
+`recorded_at`, checks freshness against `last_reported` and censors gaps,
+closures and truncated horizons. First refill means first observed positive
+report. Returns between reports may go unseen.
+
+### Offline evaluation
+
+From `projects/commons/backend` with the Bikes lockfile installed, run
+
+```sh
+python -m bikes.backtest --synthetic-benchmark
+python -m bikes.backtest --db /path/to/bikes.duckdb --recorder-dir /path/to/status
+python -m bikes.benchmark
+```
+
+The first command creates temporary trips, weather and four weeks of synthetic
+NYC and Jersey City reports. It measures the pipeline on simulated conditions.
+The second uses a read-only ingest catalog. Without recorder files only hourly
+system departure error is measurable. Each weekly fold rebuilds 12 published
+months with a configurable archive delay (`--archive-lag-days 30`), estimates
+capacity from the preceding recorder week, fits calibration on five days, checks
+it on two more days and tests on the following week. Forecasts whose label
+windows would cross a split are excluded. Weather persists the last completed
+hour or defaults to neutral.
+The default is two folds, up to 40 stations every 120 minutes. Set `--folds`,
+`--stations` and `--stride-min` to change coverage. With both real inputs,
+`--artifact-out` can write the last calibrated model to a new file.
+
+JSON compares persistence, a refitted v1, v2 and calibrated v2. It reports
+inverse censoring weighted 60-minute restricted wait errors, refill calibration,
+availability by need and horizon, Brier slices and paired whole-day bootstrap
+intervals. PR-AUC uses average precision for failure. Recommendations compare
+the same nearby choices at standardized 5/10/15-minute trips. Excess minutes
+include up to an hour waiting after arrival. Only fully observable choice sets
+count. False go is the fraction of chosen go verdicts that fail. The last command
+times warm calls with committed station locations and simulated counts.
 
 ## Wait at the nearest stations
 
@@ -355,9 +398,8 @@ how long until I have a bike there?
 | `format` | `json` | `text` returns the sentence alone, for Siri |
 
 Each station has its walk at 1 m/s crow-flies and two expected waits read at
-arrival time: `wait_if_empty_min` (60 / arrivals per hour, when someone returns a
-bike) and `wait_if_full_min` (60 / departures per hour, when someone takes one).
-`null` means no such trips at that hour.
+arrival time. `wait_if_empty_min` measures time to the next return and
+`wait_if_full_min` time to the next departure. Either can be null.
 
 Without `at`, live GBFS adds `bikes`, `ebikes`, `open_docks`, `status`
 (`available`, `empty`, `full` or `closed`), `chance` (it has what you need on
@@ -394,16 +436,27 @@ with the chance on arrival and the expected minutes in all, best first after
 "here". The page's station panel and agents use it; `/bikes/wait-or-ride` stays
 for the Siri shortcut.
 
-At a full dock a slot opens when someone takes a bike out, so the expected wait
-is `60 / departures per hour` for that station, weekday or weekend, hour, and
-season. `python -m bikes.model` (bikes venv) builds `projects/commons/backend/bikes/wait_model.json`
-from the last 12 published months:
+`python -m bikes.model` builds a v2 artifact from the last 12 published months.
+The loader still accepts unversioned v1. Both retain 48 weekday/weekend slots
+in hundredths for Explore, monthly seasonality and median riding speed.
+V2 fits hourly profiles for Monday to Thursday, Friday and weekends including
+observed holidays. Counts and exposure use a 90-day half-life. Exposure includes
+the monthly and weather factors applied at prediction time. Each station borrows
+the hourly pattern of nearby peers scaled to its own observed traffic, with the
+system as fallback. E-bike shares shrink toward peer and system shares. Capacity
+matching uses recorder data when available. A monotone cubic through cumulative
+trips gives continuous rates that integrate to the fitted counts for each hour.
+Weather interpolates temperature and precipitation with a 72-hour elapsed snow
+window.
 
-- per GBFS `short_name`, mean departures (`stations`) and arrivals (`arrivals`)
-  per hour for 24 weekday and 24 weekend hours, in hundredths, averaged over the
-  days since the station's first trip in the window;
-- a system-wide factor per calendar month for the season;
-- the median riding speed between stations, crow-flies, from real trips.
+V2 records the training cutoff, build time, feature version, digest of training
+aggregates, exposure and priors. One optional logistic curve pools availability
+across inventory, horizon and need. Its positive slope preserves ordering and
+a ridge penalty shrinks it toward the original log odds. Fitting requires at
+least 80 labels and 20 of each outcome. The backtest retains raw probabilities
+if the later validation window has fewer than 80 labels or the curve worsens
+Brier, log loss or ten-bin calibration error. Calibration leaves conditional
+wait distributions unchanged.
 
 Rebuild and commit it after a monthly ingest. `--source s3` builds the same
 model without the Parquet store: it streams the latest monthly archives through an

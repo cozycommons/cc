@@ -10,6 +10,8 @@ After an inline fetch fails, requests fail fast for FAIL_COOLDOWN_S instead of
 each waiting out the timeout: these routes share the API's worker threads, so a
 Citi Bike outage must not hold them all.
 """
+from collections import defaultdict, deque
+from dataclasses import replace
 import json
 import logging
 import threading
@@ -146,9 +148,50 @@ def status_age_s():
     return time.monotonic() - cached[0] if cached else 0.0
 
 
+
+class SnapshotHistory:
+    def __init__(self):
+        self.snapshots = deque(maxlen=31)
+
+    def update(self, stamp, docks):
+        while self.snapshots and stamp - self.snapshots[0][0] > 1800:
+            self.snapshots.popleft()
+        past = [next((row for t, row in reversed(self.snapshots) if delay <= stamp - t <= delay + 120), {})
+                for delay in (300, 900)]
+        totals = defaultdict(lambda: [0, 0])
+        current = {}
+        def cell(d):
+            return int(d.lat * 150), int(d.lng * 120)
+
+        for d in docks:
+            if d.reported and stamp - d.reported > 900 or not (d.renting and d.returning):
+                continue
+            current[d.short_name] = d.bikes
+            local = totals[cell(d)]
+            local[0] += d.bikes
+            local[1] += d.bikes + d.docks
+        if not self.snapshots or stamp > self.snapshots[-1][0]:
+            self.snapshots.append((stamp, current))
+        result = []
+        for d in docks:
+            bikes, capacity = totals[cell(d)]
+            if d.short_name in current:
+                bikes -= d.bikes
+                capacity -= d.bikes + d.docks
+            pressure = 2 * bikes / capacity - 1 if capacity else 0.0
+            recent, older = [d.bikes - row[d.short_name] if d.short_name in row else None for row in past]
+            result.append(replace(d, delta_5m=recent, delta_15m=older, pressure=pressure))
+        return result
+
+
+_history = SnapshotHistory()
+_join_lock = threading.Lock()
+
+
 def reset_cache():
     """Forget cached feeds (tests only)."""
     global _joined
+    _history.snapshots.clear()
     _cache.clear()
     _refreshing.clear()
     _failed.clear()
@@ -161,6 +204,15 @@ def docks():
     info_feed, status_feed = _feed('station_information'), _feed('station_status')
     if _joined[0] is info_feed and _joined[1] is status_feed:
         return _joined[2]
+    with _join_lock:
+        if _joined[0] is info_feed and _joined[1] is status_feed:
+            return _joined[2]
+        found = _history.update(time.time(), join_feeds(info_feed, status_feed))
+        _joined = (info_feed, status_feed, found)
+        return found
+
+
+def join_feeds(info_feed, status_feed):
     status = {s.get('station_id'): s for s in status_feed if isinstance(s, dict)}
     found = []
     for info in info_feed:
@@ -178,5 +230,4 @@ def docks():
             continue
     if not found:
         raise GbfsError('no installed stations')
-    _joined = (info_feed, status_feed, found)
     return found

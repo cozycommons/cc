@@ -6,9 +6,8 @@ empty (start) or full (end) when you get there (forecast.py). The pair with the
 lowest expected door-to-door minutes wins. Departures more than an hour away have
 no useful live counts, so their chances are null and only the timing is planned.
 """
-from datetime import timedelta
-
-from .forecast import HORIZON_MIN, chance
+from .features import advance
+from .forecast import HORIZON_MIN, availability, chance
 from .wait import MENTION_BELOW, WALK_MPS, distance_m, duration, minutes, odds, refill_cost, refill_wait
 
 CANDIDATES = 4
@@ -16,34 +15,49 @@ REACH_M = 1000
 
 
 def candidates(docks, lat, lng, serving):
-    near = sorted(((distance_m(lat, lng, d.lat, d.lng), d) for d in docks if serving(d)), key=lambda pair: pair[0])
-    return [(gap, d) for gap, d in near[:CANDIDATES] if gap <= REACH_M] or near[:1]
+    # Conservative latitude and longitude bounds across the NYC service area.
+    local = [(distance_m(lat, lng, d.lat, d.lng), d) for d in docks
+             if abs(lat - d.lat) <= REACH_M / 110000 and abs(lng - d.lng) <= REACH_M / 80000 and serving(d)]
+    near = sorted((pair for pair in local if pair[0] <= REACH_M), key=lambda pair: pair[0])
+    if near:
+        return near[:CANDIDATES]
+    closest = min(((distance_m(lat, lng, d.lat, d.lng), d) for d in docks if serving(d)),
+                  key=lambda pair: pair[0], default=None)
+    return [closest] if closest else []
 
 
-def leg(model, dock, need, now, arrive, ahead):
-    p = chance(model, dock, need, now, ahead) if ahead <= HORIZON_MIN else None
-    wait = refill_wait(model, dock, need, arrive)
-    risk = 0.0 if p is None else (1 - p) * refill_cost(wait)
+def leg(model, dock, need, arrive, ahead, p):
+    wait = refill_wait(model, dock, need, arrive, ahead)
+    risk = (0.5 if p is None else 1 - p) * refill_cost(wait)
     return p, wait, risk
 
 
 def plan(model, docks, origin, destination, now, depart, live, ebike=False):
     """Best start and end stations from origin to destination, leaving at `depart`."""
     need = 'ebike' if ebike else 'bike'
-    lead = (depart - now).total_seconds() / 60
+    lead = (depart.timestamp() - now.timestamp()) / 60 if now.tzinfo else (depart - now).total_seconds() / 60
     options = []
+    starts = []
     # Stations that stopped reporting are left out: their counts may be hours old.
     for start_gap, start in candidates(docks, *origin, lambda d: d.renting and not d.stale(now)):
         walk_to = start_gap / WALK_MPS / 60
-        at_start = depart + timedelta(minutes=walk_to)
-        p_bike, bike_wait, bike_risk = leg(model, start, need, now, at_start, lead + walk_to) if live else (None, None, 0.0)
-        for end_gap, end in candidates(docks, *destination, lambda d: d.returning and not d.stale(now)):
+        at_start = advance(depart, walk_to)
+        ahead = lead + walk_to
+        p = chance(model, start, need, now, ahead) if live and ahead <= HORIZON_MIN else None
+        pickup = leg(model, start, need, at_start, ahead, p) if live else (None, None, 0.0)
+        starts.append((start, walk_to, pickup))
+    for end_gap, end in candidates(docks, *destination, lambda d: d.returning and not d.stale(now)):
+        walk_from = end_gap / WALK_MPS / 60
+        routes = []
+        for start, walk_to, pickup in starts:
             if end is start:
                 continue
             ride = distance_m(start.lat, start.lng, end.lat, end.lng) / model['ride_mps'] / 60
-            walk_from = end_gap / WALK_MPS / 60
-            at_end = at_start + timedelta(minutes=ride)
-            p_dock, dock_wait, dock_risk = (leg(model, end, 'dock', now, at_end, lead + walk_to + ride)
+            ahead = lead + walk_to + pickup[2] + ride
+            routes.append((ahead, start, walk_to, ride, pickup))
+        odds_at = availability(model, end, 'dock', now, [r[0] for r in routes]) if live else {}
+        for ahead, start, walk_to, ride, (p_bike, bike_wait, bike_risk) in routes:
+            p_dock, dock_wait, dock_risk = (leg(model, end, 'dock', advance(now, ahead), ahead, odds_at[ahead])
                                             if live else (None, None, 0.0))
             options.append({
                 'start': station_summary(start, walk_to, p_bike, bike_wait, need),
@@ -77,13 +91,13 @@ def plan_message(best, walk_only):
         return 'No Citi Bike stations near both ends of this trip.'
     start, end = best['start'], best['end']
 
-    def odds(leg, noun):
+    def leg_odds(leg, noun):
         if leg['chance'] is None or leg['chance'] >= MENTION_BELOW:
             return ''
         return f" (odds of {noun}: {odds(leg['chance'])})"
     bike = 'an e-bike' if start['need'] == 'ebike' else 'a bike'
-    message = (f"Walk {minutes(start['walk_min'])} to {start['station']}{odds(start, bike)}, "
-               f"ride {minutes(best['ride_min'])} to {end['station']}{odds(end, 'a dock')}, "
+    message = (f"Walk {minutes(start['walk_min'])} to {start['station']}{leg_odds(start, bike)}, "
+               f"ride {minutes(best['ride_min'])} to {end['station']}{leg_odds(end, 'a dock')}, "
                f"then walk {minutes(end['walk_min'])}. About {minutes(best['expected_min'])}")
     if walk_only <= best['expected_min']:
         return message + f'. Walking the whole way is {duration(walk_only)}, so walk.'

@@ -25,11 +25,16 @@ ingested year, so only the Parquet build writes it and the S3 build keeps it.
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
+import math
+from collections import defaultdict
 import os
 from pathlib import Path
 import tempfile
 import urllib.request
+
+from .features import FEATURE_VERSION, SNOW_AFTER_CM, calendar_group, heat, multiplier, recency, sky, snow_history
 
 MODEL_PATH = Path(__file__).with_name('wait_model.json')
 # (south, north, west, east): New York and Jersey City. The trip files also carry
@@ -64,7 +69,7 @@ def start_aggregates(con):
     con.execute('CREATE OR REPLACE TEMP TABLE hourly (station VARCHAR, kind VARCHAR, day DATE, hour TINYINT, n INTEGER)')
     # Ride speeds in 0.01 m/s bins: an exact-enough median that sums across files.
     con.execute('CREATE OR REPLACE TEMP TABLE speeds (mps DOUBLE, n INTEGER)')
-    con.execute('CREATE OR REPLACE TEMP TABLE bike_types (kind VARCHAR, n INTEGER)')
+    con.execute('CREATE OR REPLACE TEMP TABLE bike_types (station VARCHAR, kind VARCHAR, n INTEGER)')
     # Latest name and mean departure coordinates, summed so files combine.
     con.execute('''CREATE OR REPLACE TEMP TABLE places (station VARCHAR, name VARCHAR, seen TIMESTAMP,
                    lat DOUBLE, lng DOUBLE, n INTEGER)''')
@@ -84,9 +89,10 @@ def aggregate(con, trips_sql, window):
     con.execute(f"""INSERT INTO speeds SELECT round({HAVERSINE_M} / epoch(ended_at - started_at), 2), count(*)
                     FROM ({recent})
                     WHERE end_station_id IS NOT NULL AND end_station_id <> start_station_id AND end_lat IS NOT NULL
+                      AND ended_at < DATE '{last_day}' + 1
                       AND epoch(ended_at - started_at) BETWEEN 120 AND 3600
                     GROUP BY ALL""")
-    con.execute(f"INSERT INTO bike_types SELECT rideable_type, count(*) FROM ({recent}) GROUP BY ALL")
+    con.execute(f"INSERT INTO bike_types SELECT start_station_id, rideable_type, count(*) FROM ({recent}) GROUP BY ALL")
     con.execute(f"""INSERT INTO places SELECT start_station_id, arg_max(start_station_name, started_at),
                     max(started_at), sum(start_lat), sum(start_lng), count(start_lat)
                     FROM ({recent}) GROUP BY ALL""")
@@ -114,6 +120,8 @@ def weather_history(first_day, last_day):
 def observed_weather(con, first_day, last_day):
     """weather_history's rows from Central Park's METARs in the store's `weather` view.
     The observer says whether it snowed; the model says how much (METARs carry no depth)."""
+    if not con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name='weather'").fetchone()[0]:
+        return []
     return con.execute("""
         SELECT strftime(o.hour, '%Y-%m-%dT%H:00'), o.temp_c, o.precip_mm,
                CASE WHEN o.snowing THEN greatest(coalesce(m.snow_cm, 0), 0.2) ELSE 0.0 END
@@ -122,19 +130,28 @@ def observed_weather(con, first_day, last_day):
         ORDER BY 1""", [first_day, last_day]).fetchall()
 
 
-def weather_table(con, window, rows):
+def weather_table(con, window, rows, legacy=False):
     """Trip multipliers by weather: system departures against the model's own baseline
     (day type and hour mean, times the month factor), by sky, sky and heat, and after snow."""
-    from .conditions import SNOW_AFTER_CM, heat, sky
     first_day, last_day = window_days(window)
-    con.execute('CREATE OR REPLACE TEMP TABLE wx (ts TIMESTAMP, temp DOUBLE, precip DOUBLE, snow DOUBLE)')
-    con.executemany('INSERT INTO wx VALUES (?, ?, ?, ?)', [r for r in rows if None not in r])
+    con.execute('''CREATE OR REPLACE TEMP TABLE wx (ts TIMESTAMP, temp DOUBLE, precip DOUBLE,
+                   snow DOUBLE, snow72 DOUBLE, day_group INTEGER)''')
+    data = {key[:13]: (temp, rain, snow) for key, temp, rain, snow in rows if None not in (temp, rain, snow)}
+    if not data:
+        return {}
+    values = []
+    for key, past in snow_history(data):
+        when = dt.datetime.fromisoformat(key)
+        group = int(when.weekday() >= 5) if legacy else calendar_group(when.date())
+        values.append((when, *data[key], past, group))
+    con.execute('''INSERT INTO wx SELECT unnest(?::JSON::TIMESTAMP[]), unnest(?::JSON::DOUBLE[]),
+                unnest(?::JSON::DOUBLE[]), unnest(?::JSON::DOUBLE[]), unnest(?::JSON::DOUBLE[]),
+                unnest(?::JSON::INTEGER[])''', [json.dumps(column, default=str) for column in zip(*values)])
     hours = con.execute(f"""
         WITH sys AS (
             SELECT day + to_hours(hour) AS ts, sum(n) AS n FROM hourly WHERE kind = 'd' GROUP BY ALL
         ), h AS (
-            SELECT wx.*, coalesce(sys.n, 0) AS n, isodow(wx.ts) >= 6 AS weekend, hour(wx.ts) AS hr, month(wx.ts) AS mo,
-                   coalesce(sum(wx.snow) OVER (ORDER BY wx.ts ROWS BETWEEN 72 PRECEDING AND 1 PRECEDING), 0) AS snow72
+            SELECT wx.*, coalesce(sys.n, 0) AS n, day_group AS weekend, hour(wx.ts) AS hr, month(wx.ts) AS mo
             FROM wx LEFT JOIN sys USING (ts)
             WHERE wx.ts >= DATE '{first_day}' AND wx.ts < DATE '{last_day}' + 1
         ), dh AS (SELECT weekend, hr, avg(n) AS m FROM h GROUP BY ALL),
@@ -144,7 +161,7 @@ def weather_table(con, window, rows):
     """).fetchall()
     groups = {}
     for n, expect, temp, precip, snow, snow72 in hours:
-        if expect < WEATHER_MIN_EXPECTED:
+        if not expect or expect < WEATHER_MIN_EXPECTED:
             continue
         s = sky(precip, snow)
         keys = [('sky', s), ('sky_heat', f'{s}|{heat(temp)}')]
@@ -163,7 +180,7 @@ def weather_table(con, window, rows):
     }
 
 
-def finalize(con, window, weather=None):
+def finalize(con, window, weather=None, capacities=None):
     first_day, last_day = window_days(window)
     # A station only counts days from its first trip in the window, so a station
     # opened in July is not averaged over the empty months before.
@@ -208,17 +225,119 @@ def finalize(con, window, weather=None):
     # Departures define the station set: an arrival-only id has no place to show.
     stations = {s: slots for s, slots in by_kind['d'].items() if s in places}
     arrivals = {s: by_kind['a'].get(s, [0] * 48) for s in stations}
-    return {
+    model = {
         'window': [f'{window[0] // 100}-{window[0] % 100:02d}', f'{window[-1] // 100}-{window[-1] % 100:02d}'],
-        'ride_mps': round(ride_mps, 2),
+        'ride_mps': round(ride_mps or 3.0, 2),
         'month_factor': month_factor,
         # Share of trips on e-bikes, to split station rates for e-bike forecasts.
         'ebike_share': round(ebike_share, 3),
-        # Trip multipliers by weather (bikes.conditions); absent when no weather history was given.
-        **({'weather': weather_table(con, window, weather(*window_days(window)))} if weather else {}),
         'stations': dict(sorted(stations.items())),
         'arrivals': dict(sorted(arrivals.items())),
-    }, places
+    }
+    rows = []
+    if weather:
+        rows = list(weather(first_day, last_day))
+        model['weather'] = weather_table(con, window, rows, legacy=True)
+        model['profile_weather'] = weather_table(con, window, rows)
+    fit_profiles(con, model, places, capacities or {}, first_day, last_day, rows)
+    return model, places
+
+
+def nearby_peers(station, places, capacities, grid):
+    _, lat, lng = places[station]
+    size = capacities.get(station)
+    peers = []
+    for i in range(int(lat * 40) - 1, int(lat * 40) + 2):
+        for j in range(int(lng * 40) - 1, int(lng * 40) + 2):
+            for other in grid[i, j]:
+                if other == station:
+                    continue
+                _, y, x = places[other]
+                distance = math.hypot((lat - y) * 111, (lng - x) * 84)
+                if distance > 2:
+                    continue
+                match = capacities.get(other)
+                penalty = abs(math.log(size / match)) if size and match else 0.7
+                peers.append((distance + 2 * penalty, other))
+    return [s for _, s in sorted(peers)[:5]]
+
+
+def adjusted_exposure(model, days, rows):
+    data = {key[:13]: (temp, rain, snow) for key, temp, rain, snow in rows}
+    weather = {key: multiplier(model, *data[key], past) for key, past in snow_history(data)}
+    totals = [0.0] * 72
+    exposure = {}
+    for day, weight in days:
+        start = 24 * calendar_group(day)
+        factor = weight * model['month_factor'][day.month - 1]
+        for hour in range(24):
+            totals[start + hour] += factor * weather.get(f'{day}T{hour:02}', 1.0)
+        exposure[day] = totals.copy()
+    return exposure
+
+
+def fit_profiles(con, model, places, capacities, first, last, rows):
+    con.execute('CREATE OR REPLACE TEMP TABLE calendar (day DATE, g INTEGER, weight DOUBLE)')
+    days = [(last - dt.timedelta(days=i), recency(i)) for i in range((last - first).days + 1)]
+    con.execute('INSERT INTO calendar SELECT unnest(?), unnest(?), unnest(?)',
+                list(zip(*[(d, calendar_group(d), w) for d, w in days])))
+    model['schema_version'] = 2
+    cumulative = adjusted_exposure(model, days, rows)
+    adjusted = {s: cumulative[opened] for s, opened in con.execute(
+        'SELECT station, min(day) FROM hourly GROUP BY station').fetchall()}
+    exposure = defaultdict(lambda: [0.0] * 3)
+    for s, group, n in con.execute('''
+        WITH opened AS (SELECT station, min(day) AS first FROM hourly GROUP BY station)
+        SELECT station, g, sum(weight) FROM opened JOIN calendar ON day >= first GROUP BY ALL
+    ''').fetchall():
+        exposure[s][group] = round(n, 5)
+    trips = {s: (n, e) for s, n, e in con.execute('''
+        SELECT station, sum(n), sum(if(kind = 'electric_bike', n, 0)) FROM bike_types GROUP BY station
+    ''').fetchall()}
+    grid = defaultdict(list)
+    ids = model['stations']
+    counts = {s: [[0.0] * 72, [0.0] * 72] for s in ids}
+    for s in ids:
+        _, lat, lng = places[s]
+        grid[int(lat * 40), int(lng * 40)].append(s)
+    for s, kind, group, hour, n in con.execute('''
+        SELECT station, kind, g, hour, sum(n * weight) FROM hourly JOIN calendar USING (day) GROUP BY ALL
+    ''').fetchall():
+        if s in counts:
+            counts[s][kind == 'a'][group * 24 + hour] = round(n, 5)
+    denom = [sum(adjusted[s][i] for s in ids) for i in range(72)]
+    system = {}
+    profiles = {}
+    for k, key in enumerate(('stations', 'arrivals')):
+        system[key] = [sum(counts[s][k][i] for s in ids) / (denom[i] or 1) for i in range(72)]
+        for i in range(72):
+            if not denom[i]:
+                system[key][i] = system[key][i % 24]
+    for s in ids:
+        peers = nearby_peers(s, places, capacities, grid)
+        n, electric = trips[s]
+        peer_n = sum(trips[p][0] for p in peers)
+        share = (sum(trips[p][1] for p in peers) + 100 * model['ebike_share']) / (peer_n + 100)
+        profile = {
+            'trips': n, 'exposure': exposure[s], 'capacity': capacities.get(s), 'peers': peers,
+            'fallback': 'peers' if peers else 'system',
+            'ebike_share': round((electric + 40 * share) / (n + 40), 4),
+        }
+        peer_days = [sum(adjusted[p][i] for p in peers) for i in range(72)]
+        for k, key in enumerate(('stations', 'arrivals')):
+            prior = [(sum(counts[p][k][i] for p in peers) + 12 * baseline) / (peer_days[i] + 12)
+                     for i, baseline in enumerate(system[key])]
+            # Borrow the peers' hourly shape, scaled to observed traffic over the same exposure.
+            expected = sum(r * days for r, days in zip(prior, adjusted[s]))
+            scale = (sum(counts[s][k]) + 1) / (expected + 1)
+            profile[key] = [round((n + 4 * scale * r) / (days + 4), 4)
+                            for n, r, days in zip(counts[s][k], prior, adjusted[s])]
+        profiles[s] = profile
+    inputs = [model, counts, {s: exposure[s] for s in ids}, adjusted, trips, places, capacities]
+    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    model.update(feature_version=FEATURE_VERSION, cutoff=last.isoformat(),
+                 trained_at=dt.datetime.now(dt.UTC).isoformat(), source_digest=digest, calibration={}, eval_summary={},
+                 profiles=profiles, priors={'system': system, 'peer_days': 12, 'station_days': 4, 'share_trips': 40})
 
 
 def history(con):
@@ -247,7 +366,7 @@ def explore(model, places, monthly):
     }
 
 
-def build(con, months=12, weather=None):
+def build(con, months=12, weather=None, capacities=None):
     """From a connection with the bikes.ingest `trips` view."""
     last = con.execute('SELECT max(year * 100 + month) FROM trips WHERE ride_id IS NOT NULL').fetchone()[0]
     if last is None:
@@ -255,7 +374,7 @@ def build(con, months=12, weather=None):
     window = month_window(last, months)
     start_aggregates(con)
     aggregate(con, f"SELECT * FROM trips WHERE year * 100 + month IN ({', '.join(map(str, window))})", window)
-    return (*finalize(con, window, weather), history(con))
+    return (*finalize(con, window, weather, capacities), history(con))
 
 
 def build_from_source(months=12, memory_limit='1GB', threads=2, workdir=None, log=print, weather=None):
@@ -306,6 +425,7 @@ def main(argv=None):
         monthly = json.loads(args.explore_out.read_text())['history'] if args.explore_out.exists() else None
     else:
         with duckdb.connect(str(Path(args.data_dir) / 'bikes.duckdb'), read_only=True) as con:
+            con.execute(f'SET threads = {min(args.threads, 2)}')
             stored = con.execute("SELECT count(*) FROM duckdb_views() WHERE view_name = 'weather'").fetchone()[0]
             weather = (lambda first, last: observed_weather(con, first, last)) if stored else weather_history
             model, places, monthly = build(con, args.months, weather=weather)

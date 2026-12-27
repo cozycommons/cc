@@ -16,7 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from . import conditions, gbfs, maplink, places, render
-from .forecast import HORIZON_MIN, chance
+from .forecast import HORIZON_MIN, availability
 from .model import SERVICE_AREA
 from .plan import plan
 from .wait import decide, distance_m, expected_wait_min, load_model, minutes_or_none, nearby, options_at
@@ -168,8 +168,10 @@ def station(station_id: str):
     dock = find_station(live_docks(), station_id)
     now = datetime.now(NEW_YORK)
     model, about = live_model(now)
-    odds = {need: {f'{m}_min': None if dock.stale(now) or (p := chance(model, dock, need, now, m)) is None
-                   else round(p, 3) for m in (15, 30, 60)} for need in ('bike', 'ebike', 'dock')}
+    odds = {}
+    for need in ('bike', 'ebike', 'dock'):
+        values = availability(model, dock, need, now, (15, 30, 60))
+        odds[need] = {f'{m}_min': None if p is None else round(p, 3) for m, p in values.items()}
     return {**live_counts(dock, now), **freshness(), 'chance': odds, 'conditions': about,
             **map_links(dock.lat, dock.lng, 500, 'bike', [dock.short_name]),
             'wait_if_empty_min': minutes_or_none(expected_wait_min(model, dock.short_name, now, 'arrivals')),
@@ -221,8 +223,9 @@ def plan_trip(
     origin = point(docks, from_lat, from_lng, from_station, 'from')
     destination = point(docks, to_lat, to_lng, to_station, 'to')
     now = datetime.now(NEW_YORK)
-    leave = now if depart is None else max(new_york(depart), now - timedelta(minutes=5))
-    live = (leave - now).total_seconds() / 60 <= HORIZON_MIN
+    leave = now if depart is None else datetime.fromtimestamp(
+        max(new_york(depart).timestamp(), now.timestamp() - 300), NEW_YORK)
+    live = leave.timestamp() - now.timestamp() <= HORIZON_MIN * 60
     model, about = live_model(leave)
     result = plan(model, docks, origin, destination, now, leave, live, ebike)
     # `answer` is the recommendation alone (the page shows conditions apart); `message` adds them for speech.
@@ -336,7 +339,7 @@ def map_png(
         lat, lng = first.lat, first.lng
     # Renders are shared for a minute per view; distinct views beyond two concurrent renders get 503 and retry.
     key = (round(lat, 4), round(lng, 4), radius, need, tuple(marks), you, gbfs.feed_updated_at())
-    stamp = f"Citi Bike {now:%-I:%M %p}"
+    stamp = f"Citi Bike {now.hour % 12 or 12}:{now:%M %p}"
     try:
         png = render.cached_render(key, lambda: render.render(docks, now, lat, lng, radius, need, marks, you, stamp))
     except render.Busy:

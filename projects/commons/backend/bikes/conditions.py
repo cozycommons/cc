@@ -10,12 +10,14 @@ the fitted factor for an hour; holidays use the weekend profile.
 Live weather comes from Open-Meteo's forecast (no key, CC BY 4.0), cached for 30
 minutes. If it is unavailable, rates are unadjusted and answers say so.
 """
-from datetime import date, datetime, timedelta
 import json
 import logging
 import threading
 import time
 import urllib.request
+
+from .features import SNOW_AFTER_CM, holiday, hour_key, multiplier, sky, snow_history
+from .features import day_type as day_type
 
 logger = logging.getLogger(__name__)
 
@@ -28,80 +30,6 @@ MAX_STALE_S = 6 * 3600.0
 FAIL_COOLDOWN_S = 300.0
 TIMEOUT_S = 4
 MAX_BYTES = 1_000_000
-# Snow on the ground keeps riders away for days after the storm.
-SNOW_AFTER_CM = 2.0
-
-
-def sky(precip_mm, snow_cm):
-    if snow_cm > 0.1:
-        return 'snow'
-    if precip_mm >= 2.5:
-        return 'heavy rain'
-    if precip_mm >= 0.5:
-        return 'rain'
-    return 'drizzle' if precip_mm > 0 else 'dry'
-
-
-def heat(temp_c):
-    if temp_c < 0:
-        return 'below 0C'
-    if temp_c < 10:
-        return '0-10C'
-    if temp_c < 25:
-        return '10-25C'
-    return '25-30C' if temp_c < 30 else '30C+'
-
-
-def _nth_weekday(year, month, weekday, n):
-    first = date(year, month, 1)
-    return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
-
-
-def _last_weekday(year, month, weekday):
-    last = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
-    return last - timedelta(days=(last.weekday() - weekday) % 7)
-
-
-def _observed(day):
-    # A Saturday holiday is observed Friday, a Sunday one Monday.
-    return day - timedelta(days=1) if day.weekday() == 5 else day + timedelta(days=1) if day.weekday() == 6 else day
-
-
-def holidays(year):
-    fixed = {'New Year’s Day': date(year, 1, 1), 'Juneteenth': date(year, 6, 19), 'Independence Day': date(year, 7, 4),
-             'Veterans Day': date(year, 11, 11), 'Christmas Day': date(year, 12, 25)}
-    days = {_observed(d): name for name, d in fixed.items()}
-    days.update({
-        _nth_weekday(year, 1, 0, 3): 'Martin Luther King Jr. Day', _nth_weekday(year, 2, 0, 3): 'Presidents’ Day',
-        _last_weekday(year, 5, 0): 'Memorial Day', _nth_weekday(year, 9, 0, 1): 'Labor Day',
-        _nth_weekday(year, 10, 0, 2): 'Columbus Day', _nth_weekday(year, 11, 3, 4): 'Thanksgiving',
-    })
-    return days
-
-
-def holiday(day):
-    """The US federal holiday on this date, or None."""
-    return holidays(day.year).get(day)
-
-
-def day_type(when):
-    """0 for a weekday, 1 for a weekend day or holiday (they ride like weekends)."""
-    return 1 if when.weekday() >= 5 or holiday(when.date()) else 0
-
-
-def hour_key(when):
-    return when.strftime('%Y-%m-%dT%H')
-
-
-def multiplier(model, temp_c, precip_mm, snow_cm, snow_72h_cm):
-    """The fitted trip multiplier for an hour's weather, 1.0 without a fitted table."""
-    table = model.get('weather')
-    if not table:
-        return 1.0
-    s, h = sky(precip_mm, snow_cm), heat(temp_c)
-    if s in ('dry', 'drizzle') and snow_72h_cm >= SNOW_AFTER_CM and table.get('after_snow'):
-        return table['after_snow']
-    return table['by_sky_heat'].get(f'{s}|{h}', table['by_sky'].get(s, 1.0))
 
 
 def hour_factor(model, when):
@@ -112,6 +40,7 @@ def hour_factor(model, when):
 class Forecast:
     def __init__(self, hours):
         self.hours = hours  # 'YYYY-MM-DDTHH' -> (temp_c, precip_mm, snow_cm), New York time
+        self._snow = dict(snow_history(hours))
         self._factors = {}  # computed once per weather table: the forecast is shared for 30 minutes
 
     @classmethod
@@ -119,18 +48,17 @@ class Forecast:
         hourly = body['hourly']
         return cls({t[:13]: (temp, precip or 0.0, snow or 0.0) for t, temp, precip, snow in
                     zip(hourly['time'], hourly['temperature_2m'], hourly['precipitation'], hourly['snowfall'])
-                    if temp is not None})
+                    if None not in (temp, precip, snow)})
 
     def snow_72h(self, when):
-        return sum(self.hours.get(hour_key(when - timedelta(hours=h)), (0, 0, 0))[2] for h in range(1, 73))
+        return self._snow.get(hour_key(when), 0.0)
 
     def factors(self, model):
-        key = id(model.get('weather'))
+        key = id(model.get('profile_weather', model.get('weather'))), model.get('schema_version')
         if key not in self._factors:
             out = {}
             for hour, (temp, precip, snow) in self.hours.items():
-                when = datetime.strptime(hour, '%Y-%m-%dT%H')
-                out[hour] = round(multiplier(model, temp, precip, snow, self.snow_72h(when)), 3)
+                out[hour] = round(multiplier(model, temp, precip, snow, self._snow[hour]), 3)
             self._factors = {key: out}
         return self._factors[key]
 
