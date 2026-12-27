@@ -25,7 +25,7 @@ from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
 from .game_loading import first_files, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
-from .package import Package, SHELL_MODES
+from .package import Package, SHELL_MODES, is_kids
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
@@ -61,7 +61,7 @@ from .web_profiles import (
     verify_launch_ticket,
     verify_profile_token,
 )
-from . import controls, external_services, github_releases, guest, practice, wire
+from . import controls, external_services, github_releases, guest, kids_files, practice, wire
 from .bo1_fridge import router as bo1_fridge_router
 from .bo1_relay import router as bo1_relay_router
 from .bo1_rooms import router as bo1_rooms_router
@@ -526,8 +526,7 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     if game.get("kind") == "web_bundle":
-        is_kids = str(game.get("group") or "").strip().lower() == "kids"
-        display_name = None if is_kids else state.display_name(str(user.id))
+        display_name = None if is_kids(game) else state.display_name(str(user.id))
         ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
         profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
         base = public_origin(request)
@@ -792,7 +791,6 @@ _BLOB_EXT_MEDIA = {
     "svg": "image/svg+xml",
     "json": "application/json",
 }
-_BOOST_SCRIPT_PATH = Path(__file__).with_name("game_web") / "cozy-kids-boost.js"
 _BOOST_SCRIPT_VARIANTS: dict[str, bytes] | None = None
 
 
@@ -800,19 +798,24 @@ def _boost_payload() -> dict[str, bytes]:
     global _BOOST_SCRIPT_VARIANTS
     if _BOOST_SCRIPT_VARIANTS is None:
         from compression import precompress_memory
-        _BOOST_SCRIPT_VARIANTS = precompress_memory(_BOOST_SCRIPT_PATH.read_bytes())
+        _BOOST_SCRIPT_VARIANTS = precompress_memory(kids_files.BOOST)
     return _BOOST_SCRIPT_VARIANTS
 
 
-@router.get("/v/{digest}/cozy-kids-boost.js", include_in_schema=False)
-async def pinned_kids_boost(digest: str, request: Request):
+def _boost_response(request: Request) -> Response:
     from compression import negotiate_memory
-    await _fast_pinned(digest, request)
     encoding, body = negotiate_memory(request.headers.get("accept-encoding", ""), _boost_payload())
     headers = {**IMMUTABLE_WEB_ENGINE, "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
     if encoding:
         headers["Content-Encoding"] = encoding
     return Response(body, media_type="text/javascript; charset=utf-8", headers=headers)
+
+
+# Pages opened before Kids files moved to /arcade/b/ still ask for these two.
+@router.get("/v/{digest}/cozy-kids-boost.js", include_in_schema=False)
+async def pinned_kids_boost(digest: str, request: Request):
+    await _fast_pinned(digest, request)
+    return _boost_response(request)
 
 
 @router.get("/v/{digest}/b/{blob_sha}.{ext}", include_in_schema=False)
@@ -826,6 +829,29 @@ async def pinned_web_blob(digest: str, blob_sha: str, ext: str, request: Request
     path, content_type = found
     media = _BLOB_EXT_MEDIA.get(ext, content_type)
     return send_file(path, media, request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
+@router.get("/v/{digest}/cozy-kids-voices.json", include_in_schema=False)
+async def pinned_kids_voices(digest: str, request: Request):
+    bundle = await _fast_pinned(digest, request)
+    return JSONResponse(await run_in_threadpool(kids_files.kept, bundle), headers=IMMUTABLE_WEB_ENGINE)
+
+
+@router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
+async def kids_blob(blob_sha: str, ext: str, request: Request):
+    """A Kids game file named after its content alone, so it stays in the browser when a new release still has it."""
+    if blob_sha == kids_files.BOOST_SHA and ext == "js":
+        return _boost_response(request)
+    found = None
+    if DIGEST.fullmatch(blob_sha) and ext in _BLOB_EXT_MEDIA:
+        local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+        ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
+        found = next((bundle.kids_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.kids_blobs), None)
+        if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
+            found = active.kids_blobs.get(blob_sha)
+    if not found:
+        raise HTTPException(404, headers={"Cache-Control": "no-store"})
+    return send_file(found[0], _BLOB_EXT_MEDIA[ext], request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 
 @router.get("/v/{digest}/assets/{key:path}")
@@ -1526,47 +1552,47 @@ def _inject_head_snippet(html_bytes: bytes, snippet: bytes) -> bytes:
     return snippet + html_bytes
 
 
-def _kids_head_boost(bundle: Package, web_root: str, html_bytes: bytes) -> tuple[bytes, str | None]:
-    """Attach immutable <base>, shared blob importmap/preloads, and audio boost script to Kids index.html."""
-    assets = bundle.manifest.get("assets", {})
-    base_href = f"/arcade/v/{bundle.digest}/assets/{web_root}"
-    head_parts: list[bytes] = [f'<base href="{base_href}">'.encode("ascii")]
+def _kids_head_boost(bundle: Package, web_root: str, html_bytes: bytes, active: bool) -> tuple[bytes, str | None]:
+    """A Kids page with its files at content addresses, plus the script that keeps its voice clips on the device."""
+    page = kids_files.page(bundle, web_root, html_bytes)
+    head = f'<base href="/arcade/v/{bundle.digest}/assets/{web_root}">'
     importmap_hash: str | None = None
+    if page.importmap:
+        importmap_hash = _script_hash(page.importmap)
+        head += f'<script type="importmap">{page.importmap}</script>'
+    if voices := kids_files.voices(bundle, web_root):
+        # Only a page of the active version may clear out old clips: an older one does not know the newer ones.
+        config = json.dumps({"digest": bundle.digest, "active": active, "audio": voices}, separators=(",", ":"))
+        head += (f'<script type="application/json" id="cozy-kids-blobs">{config}</script>'
+                 f'<script src="{kids_files.BOOST_URL}"></script>')
+    return _inject_head_snippet(page.html, head.encode("utf-8")), importmap_hash
 
-    # Deduplicate leaf vendor/three.js across all 33 3D Kids games via a single content-addressed blob.
-    three_entry = assets.get(web_root + "vendor/three.js")
-    if isinstance(three_entry, dict) and three_entry.get("file") in bundle.web_blobs:
-        three_url = f"/arcade/v/{bundle.digest}/b/{three_entry['file']}.js"
-        importmap_json = json.dumps(
-            {"imports": {"./vendor/three.js": three_url, base_href + "vendor/three.js": three_url}},
-            separators=(",", ":"),
-        )
-        digest_b64 = base64.b64encode(hashlib.sha256(importmap_json.encode("utf-8")).digest()).decode("ascii")
-        importmap_hash = f"'sha256-{digest_b64}'"
-        head_parts.append(f'<script type="importmap">{importmap_json}</script>'.encode("utf-8"))
-        html_bytes = html_bytes.replace(b'href="./vendor/three.js"', f'href="{three_url}"'.encode("ascii"))
 
-    # Classic leaf scripts like words.js also deduplicate cleanly across games.
-    words_entry = assets.get(web_root + "words.js")
-    if isinstance(words_entry, dict) and words_entry.get("file") in bundle.web_blobs:
-        words_url = f"/arcade/v/{bundle.digest}/b/{words_entry['file']}.js"
-        html_bytes = html_bytes.replace(b'src="./words.js"', f'src="{words_url}"'.encode("ascii"))
+def _script_hash(script: str) -> str:
+    return f"'sha256-{base64.b64encode(hashlib.sha256(script.encode('utf-8')).digest()).decode('ascii')}'"
 
-    audio_prefix = web_root + "audio/"
-    audio_map: dict[str, str] = {}
-    for key, entry in assets.items():
-        if isinstance(key, str) and key.startswith(audio_prefix) and key.endswith(".mp3") and isinstance(entry, dict):
-            sha = entry.get("file", "")
-            if sha in bundle.web_blobs:
-                audio_map[key[len(audio_prefix):]] = f"/arcade/v/{bundle.digest}/b/{sha}.mp3"
-    if audio_map:
-        cfg_json = json.dumps({"digest": bundle.digest, "audio": audio_map}, separators=(",", ":"))
-        head_parts.append(
-            f'<script type="application/json" id="cozy-kids-blobs">{cfg_json}</script>'
-            f'<script src="/arcade/v/{bundle.digest}/cozy-kids-boost.js"></script>'.encode("utf-8")
-        )
 
-    return _inject_head_snippet(html_bytes, b"".join(head_parts)), importmap_hash
+def _is_active(bundle: Package, request: Request) -> bool:
+    packages = getattr(request.app.state, "arcade_packages", None)
+    return bundle is local_package() or (packages is not None and packages.active == bundle.digest)
+
+
+# Safari has no `rel=prefetch`, and the shelf is on another origin, so a hidden frame preloads the scripts where games look.
+# Not `fetch()`: WebKit does not always hand what it fetched to a later script.
+_KIDS_WARM_SCRIPT = (
+    "for(const path of location.hash.slice(1).split(',').slice(0,16))"
+    "if(/^\\/arcade\\/b\\/[0-9a-f]{64}\\.js$/.test(path))"
+    "document.head.append(Object.assign(document.createElement('link'),"
+    "{rel:'preload',as:'script',crossOrigin:'anonymous',fetchPriority:'low',href:path}))"
+)
+
+
+@router.get("/w/kids-warm", include_in_schema=False)
+def kids_warm(request: Request):
+    policy = (f"default-src 'none'; script-src 'self' {_script_hash(_KIDS_WARM_SCRIPT)}; base-uri 'none'; "
+              f"form-action 'none'; frame-ancestors {' '.join(frame_parents(request))}")
+    return HTMLResponse(f"<!doctype html><head><title>Cozy Kids</title><script>{_KIDS_WARM_SCRIPT}</script>",
+                        headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": policy})
 
 
 def _serve_web_bundle_asset(
@@ -1612,7 +1638,7 @@ def _serve_web_bundle_asset(
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        embeddable = allow_kids_frame and str(game.get("group") or "").strip().lower() == "kids"
+        embeddable = allow_kids_frame and is_kids(game)
         csp = web_bundle_csp(
             request,
             frame_ancestors=frame_parents(request) if embeddable else None,
@@ -1620,7 +1646,7 @@ def _serve_web_bundle_asset(
         if rel == "index.html":
             body = page = path.read_bytes()
             if embeddable:
-                body, importmap_hash = _kids_head_boost(bundle, web_root, body)
+                body, importmap_hash = _kids_head_boost(bundle, web_root, body, _is_active(bundle, request))
                 if importmap_hash:
                     csp = csp.replace("script-src 'self'", f"script-src 'self' {importmap_hash}", 1)
             headers["Content-Security-Policy"] = csp

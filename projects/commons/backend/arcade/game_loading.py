@@ -5,7 +5,7 @@ from functools import lru_cache
 from html import escape
 from pathlib import Path, PurePosixPath
 
-from .package import Package
+from .package import Package, is_kids
 
 WEB = Path(__file__).with_name("game_web")
 THEMES = json.loads((WEB / "cozy-load-themes.json").read_text(encoding="utf-8"))
@@ -29,8 +29,7 @@ def _light(colour: str) -> bool:
 
 
 def theme(game_id: str, game: dict) -> dict:
-    kids = str(game.get("group") or "").strip().lower() == "kids"
-    look = THEMES.get(game_id) or (KIDS_PLAIN if kids else PLAIN)
+    look = THEMES.get(game_id) or (KIDS_PLAIN if is_kids(game) else PLAIN)
     light = _light(look["from"])
     return {
         **look,
@@ -40,7 +39,7 @@ def theme(game_id: str, game: dict) -> dict:
     }
 
 
-def _join(folder: PurePosixPath, link: str) -> str | None:
+def join_link(folder: PurePosixPath, link: str) -> str | None:
     parts: list[str] = list(folder.parts)
     for part in PurePosixPath(link).parts:
         if part == "..":
@@ -52,7 +51,7 @@ def _join(folder: PurePosixPath, link: str) -> str | None:
     return "/".join(parts) or None
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=2048)
 def _imports(path: Path) -> tuple[str, ...]:
     if path.stat().st_size > MAX_SCRIPT:
         return ()
@@ -61,7 +60,7 @@ def _imports(path: Path) -> tuple[str, ...]:
 
 def first_files(bundle: Package, web_root: str, html: bytes) -> dict[str, int]:
     """Each file the page needs before it can start, with its size: its tags, then every module those import."""
-    waiting = [_join(PurePosixPath(), found.group(1).decode("utf-8", "replace"))
+    waiting = [join_link(PurePosixPath(), found.group(1).decode("utf-8", "replace"))
                for tag in TAG.findall(html) if (found := LINKED.search(tag))]
     sizes: dict[str, int] = {}
     while waiting:
@@ -71,7 +70,7 @@ def first_files(bundle: Package, web_root: str, html: bytes) -> dict[str, int]:
         path = found[0]
         sizes[name] = path.stat().st_size
         if name.endswith((".js", ".mjs")):
-            waiting += [_join(PurePosixPath(name).parent, link) for link in _imports(path)]
+            waiting += [join_link(PurePosixPath(name).parent, link) for link in _imports(path)]
     return sizes
 
 

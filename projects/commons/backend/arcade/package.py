@@ -17,6 +17,10 @@ LEGACY_GAME = "sprint"
 SHELL_MODES = frozenset({"sprint", "marathon", "battle"})
 
 
+def is_kids(game: dict) -> bool:
+    return str(game.get("group") or "").strip().lower() == "kids"
+
+
 @dataclass(frozen=True)
 class Shell:
     entry: str
@@ -86,26 +90,16 @@ class Package:
         return blobs
 
     @cached_property
+    def kids_blobs(self) -> dict[str, tuple[Path, str]]:
+        """The Kids games' own files by content: all that an address without a package version may serve."""
+        roots = tuple(game["web_root"] for game in self.games.values() if is_kids(game) and game.get("web_root"))
+        shas = {entry["file"] for key, entry in self.manifest.get("assets", {}).items() if key.startswith(roots)} if roots else set()
+        return {sha: found for sha, found in self.web_blobs.items() if sha in shas}
+
+    @cached_property
     def kids_shared_blobs(self) -> list[str]:
-        """Immutable shared JS blob URLs (such as vendor/three.js) used across Kids games for meadow prewarming."""
-        counts: dict[str, int] = {}
-        assets = self.manifest.get("assets", {})
-        for game in self.games.values():
-            if str(game.get("group") or "").strip().lower() != "kids":
-                continue
-            web_root = game.get("web_root")
-            if not isinstance(web_root, str) or not web_root.startswith("web/"):
-                continue
-            for rel in ("vendor/three.js", "stage.js", "words.js"):
-                entry = assets.get(web_root + rel)
-                if isinstance(entry, dict) and entry.get("file") in self.web_blobs:
-                    sha = entry["file"]
-                    counts[sha] = counts.get(sha, 0) + 1
-        shared = sorted((sha for sha, n in counts.items() if n >= 2), key=lambda sha: (-counts[sha], sha))[:4]
-        urls = [f"/arcade/v/{self.digest}/b/{sha}.js" for sha in shared]
-        if any(str(g.get("group") or "").strip().lower() == "kids" and g.get("kind") == "web_bundle" for g in self.games.values()):
-            urls.append(f"/arcade/v/{self.digest}/cozy-kids-boost.js")
-        return urls
+        from .kids_files import shared
+        return shared(self)
 
     def file(self, key: str) -> tuple[Path, str] | None:
         # Keys keep the archive's URL form (a space is %20); routes receive decoded paths.

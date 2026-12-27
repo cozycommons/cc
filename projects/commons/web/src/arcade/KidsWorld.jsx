@@ -29,7 +29,7 @@ function hop(element) {
   if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) element.animate?.(HOP, {duration: 480, easing: 'ease-out'});
 }
 
-function KidsWorld({cars, day, openingId, onPlay, onOpenFridge}) {
+function KidsWorld({cars, day, openingId, onPlay, onWarm, onOpenFridge}) {
   const [found, setFound] = useState(() => loadFriends(day));
   const root = useRef(null);
   const places = settle(cars);
@@ -89,6 +89,7 @@ function KidsWorld({cars, day, openingId, onPlay, onOpenFridge}) {
                     className={`kw-game${game && openingId === game.id ? ' is-opening' : ''}`}
                     aria-label={game ? `Play ${game.title}` : item.label}
                     aria-disabled={Boolean(openingId)}
+                    onPointerDown={() => game && onWarm?.(game)}
                     onClick={() => (game ? onPlay(game, 'pop') : onOpenFridge(item))}
                   >
                     <GameArt id={game?.id} thumb={playerAssetUrl(game?.thumb_url)} />

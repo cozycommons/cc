@@ -13,7 +13,10 @@
 //   5. Mid-load browser reload emits reloaded/aborted load telemetry.
 //   6. The id a report names is one the server saw on that launch, on the report's own trace.
 //   7. A launch that keeps failing shows a photo code that decodes to the trace it reported, and Try again works.
-//   8. No request got a 404, so a mock that has drifted from the real page fails the run.
+//   8. The shelf warms the shared scripts through the hidden frame, and an arcade release then downloads only the
+//      files it changed.
+//   9. Back leaves a game for the shelf.
+//  10. No request got a 404, so a mock that has drifted from the real page fails the run.
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
@@ -64,6 +67,7 @@ const CHROME = flags.chrome || process.env.CHROME_PATH || [
 if (!CHROME) throw new Error('Chrome was not found. Pass --chrome or set CHROME_PATH.');
 
 const DIGEST = 'a'.repeat(64);
+const NEXT_DIGEST = 'b'.repeat(64);
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 const THREE_JS = Buffer.from('export const THREE_READY = true;\n' + '// '.repeat(4000));
@@ -82,7 +86,7 @@ for (const file of ALL_CLIPS) {
   const body = Buffer.from(`ID3-FAKE-MP3-${file}-${'0'.repeat(2048)}`);
   const digest = sha256(body);
   AUDIO_BLOBS.set(digest, {file, body});
-  AUDIO_MAP[file] = `/arcade/v/${DIGEST}/b/${digest}.mp3`;
+  AUDIO_MAP[file] = digest;
 }
 
 const GAMES = [
@@ -93,24 +97,33 @@ const GAMES = [
 ];
 
 const boostScript = await readFile(join(BACKEND_GAME_WEB, 'cozy-kids-boost.js'), 'utf8');
+const BOOST_SHA = sha256(boostScript);
+// The next release says one word differently and leaves every other file alone.
+const NEW_CLIP = {file: 'zh-hello.mp3', body: Buffer.from(`ID3-FAKE-MP3-new-hello-${'0'.repeat(2048)}`)};
+const NEW_CLIP_SHA = sha256(NEW_CLIP.body);
+AUDIO_BLOBS.set(NEW_CLIP_SHA, NEW_CLIP);
+const voicesOf = (digest) => (digest === NEXT_DIGEST ? {...AUDIO_MAP, [NEW_CLIP.file]: NEW_CLIP_SHA} : AUDIO_MAP);
+// The real page, straight from the route that serves it.
+const WARM_SCRIPT = [...(await readFile(join(BACKEND_GAME_WEB, '../routes.py'), 'utf8'))
+  .match(/_KIDS_WARM_SCRIPT = \(([\s\S]*?)\r?\n\)/)[1].matchAll(/"(.*)"/g)].map(([, line]) => line.replaceAll('\\\\', '\\')).join('');
 const PAGE_MJS = new Map();
 for (const name of await readdir(BACKEND_GAME_WEB)) {
   if (name.endsWith('.mjs')) PAGE_MJS.set(name, await readFile(join(BACKEND_GAME_WEB, name), 'utf8'));
 }
 
-function gameHtml(gameId, apiOrigin) {
+function gameHtml(gameId, apiOrigin, digest) {
   const importMap = JSON.stringify({
-    imports: {'./vendor/three.js': `/arcade/v/${DIGEST}/b/${THREE_SHA}.js`},
+    imports: {'./vendor/three.js': `/arcade/b/${THREE_SHA}.js`},
   });
-  const blobsJson = JSON.stringify({digest: DIGEST, audio: AUDIO_MAP});
+  const blobsJson = JSON.stringify({digest, active: true, audio: voicesOf(digest)});
   return `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8">
-  <base href="/arcade/v/${DIGEST}/assets/web/${gameId}/">
+  <base href="/arcade/v/${digest}/assets/web/${gameId}/">
   <script type="importmap">${importMap}</script>
   <script type="application/json" id="cozy-kids-blobs">${blobsJson}</script>
-  <script src="/arcade/v/${DIGEST}/cozy-kids-boost.js"></script>
+  <script src="/arcade/b/${BOOST_SHA}.js"></script>
   <title>${gameId}</title>
 </head>
 <body>
@@ -221,6 +234,8 @@ async function run() {
   }
   const telemetry = [];
   const audioFetches = [];
+  const scriptFetches = [];
+  let release = DIGEST;
   const notFound = [];
   const seenIds = new Map();
   let failSessions = 0;
@@ -271,14 +286,14 @@ async function run() {
       return json({
         installed: true,
         can_install: false,
-        version: DIGEST,
+        version: release,
         games: GAMES,
         covers: {},
         recipes: [],
         coop_rooms: [],
         kids_preload: [
-          `/arcade/v/${DIGEST}/b/${THREE_SHA}.js`,
-          `/arcade/v/${DIGEST}/cozy-kids-boost.js`,
+          `/arcade/b/${THREE_SHA}.js`,
+          `/arcade/b/${BOOST_SHA}.js`,
         ],
       });
     }
@@ -307,13 +322,17 @@ async function run() {
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       });
     }
-    if (url.pathname === `/arcade/v/${DIGEST}/cozy-kids-boost.js`) {
-      return send(200, 'text/javascript; charset=utf-8', boostScript, {'Cache-Control': 'public, max-age=31536000, immutable'});
+    const script = {[`/arcade/b/${BOOST_SHA}.js`]: boostScript, [`/arcade/b/${THREE_SHA}.js`]: THREE_JS}[url.pathname];
+    if (script) {
+      scriptFetches.push(url.pathname);
+      return send(200, 'text/javascript; charset=utf-8', script, {'Cache-Control': 'private, max-age=31536000, immutable'});
     }
-    if (url.pathname === `/arcade/v/${DIGEST}/b/${THREE_SHA}.js`) {
-      return send(200, 'text/javascript; charset=utf-8', THREE_JS, {'Cache-Control': 'public, max-age=31536000, immutable'});
+    if (url.pathname === '/arcade/w/kids-warm') {
+      return send(200, 'text/html; charset=utf-8', `<!doctype html><head><script>${WARM_SCRIPT}</script>`, {'Cache-Control': 'private, no-store'});
     }
-    const audioMatch = url.pathname.match(new RegExp(`^/arcade/v/${DIGEST}/b/([0-9a-f]{64})\\.mp3$`));
+    const voices = url.pathname.match(/^\/arcade\/v\/([0-9a-f]{64})\/cozy-kids-voices\.json$/);
+    if (voices) return json(Object.values(voicesOf(voices[1])).map((digest) => digest.slice(0, 16)));
+    const audioMatch = url.pathname.match(/^\/arcade\/b\/([0-9a-f]{64})\.mp3$/);
     if (audioMatch && AUDIO_BLOBS.has(audioMatch[1])) {
       const {file, body} = AUDIO_BLOBS.get(audioMatch[1]);
       audioFetches.push({file, at: Date.now()});
@@ -331,7 +350,7 @@ async function run() {
         await sleep(8000);
         if (res.writableEnded) return;
       }
-      return send(200, 'text/html; charset=utf-8', gameHtml(gameId, apiServer.origin), {'Cache-Control': 'private, no-store'});
+      return send(200, 'text/html; charset=utf-8', gameHtml(gameId, apiServer.origin, release), {'Cache-Control': 'private, no-store'});
     }
     return json({detail: `Unhandled mock path: ${url.pathname}`}, 404);
   });
@@ -500,6 +519,31 @@ async function run() {
       warmMs < SLO_P99_MS && (snackPainted.cached_count || 0) > 0 && extraAudioNetworkFetches === 0
         && warmSound.clips === ALL_CLIPS.length && warmSound.cacheHits === ALL_CLIPS.length && warmSound.networkFetches === 0,
       {warmMs, cache: snackPainted.cache, cached_count: snackPainted.cached_count, extraAudioNetworkFetches, warmSound},
+    );
+
+    // Scenario 2b: The shelf had both scripts here before the first tap, and Back returns to the shelf
+    assertCheck('shared-scripts-once', scriptFetches.length === 2 && await evalJs(`Boolean(document.querySelector('.kids-warm'))`), {scriptFetches});
+    await evalJs('history.back()');
+    await waitFor(
+      () => evalJs(`location.pathname === '/arcade/kids' && !document.querySelector('.kids-frame') && Boolean(document.querySelector('button[aria-label="Play Snack Time"]'))`),
+      'Back to leave the game for the shelf',
+    );
+
+    // Scenario 2c: A new release with one new clip downloads that clip and nothing else it already had
+    const before = {audio: audioFetches.length, scripts: scriptFetches.length, painted: telemetry.filter((ev) => ev.outcome === 'painted').length};
+    release = NEXT_DIGEST;
+    await cdp('Page.reload', {ignoreCache: false});
+    await waitFor(() => evalJs(`Boolean(document.querySelector('button[aria-label="Play Bath Time"]'))`), 'shelf after the release');
+    await sleep(600);
+    await evalJs(`document.querySelector('button[aria-label="Play Bath Time"]').click()`);
+    await waitFor(() => telemetry.filter((ev) => ev.outcome === 'painted').length > before.painted, 'Bath Time painted after the release');
+    const nextSound = await gameSound('bath-time');
+    const newAudio = audioFetches.slice(before.audio).map(({file}) => file);
+    assertCheck(
+      'release-downloads-only-changes',
+      JSON.stringify(newAudio) === JSON.stringify([NEW_CLIP.file]) && scriptFetches.length === before.scripts
+        && nextSound.cacheHits === ALL_CLIPS.length - 1,
+      {newAudio, newScripts: scriptFetches.slice(before.scripts), nextSound},
     );
 
     // Scenario 3: Transient 503 auto-recovery on Bubble Pop
