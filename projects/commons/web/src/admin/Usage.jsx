@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem, Button } from '@/components/ui';
 import { adminRequest } from './api.js';
 import { Loading, RequestError } from './AdminControls.jsx';
+import CloudflareUsage from './CloudflareUsage.jsx';
 import DailyBars from './DailyBars.jsx';
 
 const DAY = 86400000;
@@ -119,6 +120,8 @@ export default function Usage({ onAccessLost, more }) {
         <span className="admin-muted">{plural(row.visits, 'visit')} · {plural(row.people, 'person', 'people')}</span>
         <i style={{ width: `${row.visits / most * 100}%` }} aria-hidden="true" />
       </li>)}</ul>}</Report>
+
+    <CloudflareUsage onAccessLost={reportLost} />
 
     <Report title="People" report={people}>{(rows) => rows.length === 0 ? <p className="admin-muted">No people yet.</p>
       : <ShortList rows={rows}>{(row) => <li key={row.id} className="admin-line">

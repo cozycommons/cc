@@ -15,6 +15,7 @@ from commons_roles import role_rpc, user_role
 from route_usage import mark_verified_user
 from session_auth import live_user
 
+from .cloudflare import fetch_cloudflare_usage
 from .query import execute_query, reader_url
 
 router = APIRouter()
@@ -82,6 +83,11 @@ def store(request):
 @router.get('/session')
 def session(user=Depends(require_admin)):
     return {'id': user.id, 'email': user.email}
+
+
+@router.get('/cloudflare-usage')
+def cloudflare_usage(refresh: bool = False, user=Depends(require_admin)):
+    return fetch_cloudflare_usage(refresh=refresh)
 
 
 @router.get('/catalog')

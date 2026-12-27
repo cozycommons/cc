@@ -30,3 +30,4 @@ perf-ingest.cozycommons.dev
 api.github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com
+api.cloudflare.com
