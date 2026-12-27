@@ -254,6 +254,9 @@ export default function Arcade() {
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
   const [loading, frameLoaded] = useGameLoading(launch, frame, frameOrigin);
+  useEffect(() => {
+    if (launch && loading.stage === 'stuck') activeLoad.current?.fail({errorClass: 'stalled'}, 'The game did not open.');
+  }, [launch, loading.stage]);
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
   const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);

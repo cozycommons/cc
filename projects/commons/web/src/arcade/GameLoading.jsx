@@ -43,7 +43,8 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
     const limits = {opening: [OPEN_LIMIT_MS, 'stuck'], loaded: [SILENT_LIMIT_MS, 'unsure'], loading: [FROZEN_LIMIT_MS, 'loading']};
     if (!limits[stage]) return undefined;
     const [wait, next] = limits[stage];
-    const timer = setTimeout(() => setLoading((now) => ({...now, stage: next, again: true})), wait);
+    // `blank`: not even the page of the game came, which another frame in this tab may not get either.
+    const timer = setTimeout(() => setLoading((now) => ({...now, stage: next, again: true, blank: stage === 'opening'})), wait);
     return () => clearTimeout(timer);
   }, [launch, stage, loading.at]);
   const loaded = useCallback(() => setLoading((now) => (now.stage === 'opening' ? {...now, stage: 'loaded'} : now)), []);

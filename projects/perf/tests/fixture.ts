@@ -1,5 +1,6 @@
 // The real Worker and the real object, with a clock and limits that a test can set.
 import RealPerfDO, { LIMITS, type Limits } from "../src/perf-do";
+import type { PagerEnv } from "../src/pager";
 import worker, { PerfIngest } from "../src/worker";
 
 export { PerfIngest };
@@ -22,6 +23,32 @@ export class PerfDO extends RealPerfDO {
     this.db.query("DELETE FROM sqlite_sequence");
     this.forget();
     this.limits = LIMITS;
+    Object.assign(this, { posts: [], wakes: [] });
+    this.setPager({});
+  }
+
+  private posts: { url: string; body: Record<string, string | number | string[]> }[] = [];
+  private postsFail = false;
+  private wakes: number[] = [];
+
+  protected wake(at: number) { this.wakes.push(at); }
+
+  protected async post(url: string, body: object) {
+    this.posts.push({ url, body: { ...body } });
+    return !this.postsFail;
+  }
+
+  /** What was sent and when it wants to wake, since the last look. */
+  async ring() {
+    await this.alarm();
+    const seen = { posts: this.posts, wake: this.wakes.at(-1) ?? null };
+    Object.assign(this, { posts: [], wakes: [] });
+    return seen;
+  }
+
+  setPager(env: PagerEnv, postsFail = false) {
+    this.env = env;
+    this.postsFail = postsFail;
   }
 
   /** What is left after Cloudflare puts the object to sleep and wakes it. */

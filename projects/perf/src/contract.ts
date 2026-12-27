@@ -83,6 +83,7 @@ export interface PerfService {
   verify(id: string, build: string): Promise<object | null>;
   code(code: string): Promise<object | null>;
   events(limit: number): Promise<object>;
+  pager(): Promise<object>;
   archiveCount(day: string): Promise<number>;
   archivePage(day: string, after: number): Promise<ArchivePage>;
 }

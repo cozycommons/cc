@@ -30,6 +30,7 @@ export class PerfIngest extends WorkerEntrypoint<Env> implements PerfService {
   async issue(id: string) { return this.perf.issue(id); }
   async verify(id: string, build: string) { return this.perf.verify(id, build); }
   async code(code: string) { return this.perf.code(code); }
+  async pager() { return this.perf.pager(); }
   async events(limit: number) { return this.perf.events(limit); }
   async archiveCount(day: string) { return this.perf.archiveCount(day); }
   async archivePage(day: string, after: number) { return this.perf.archivePage(day, after); }

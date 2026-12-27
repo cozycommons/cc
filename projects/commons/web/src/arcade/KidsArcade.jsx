@@ -9,6 +9,7 @@ import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow, {glide} from './KidsMeadow.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
+import {reopenPage, takeResume} from './reopenPage.js';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
@@ -537,6 +538,10 @@ function KidsArcade({session}) {
   useEffect(() => {
     if (launch && load?.status === 'stuck') handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
   }, [launch, load, handleStageTelemetry]);
+  // The screen itself is what counts: whatever put it up, someone sees it, so it is always reported.
+  useEffect(() => {
+    if (launch && loading.stage === 'stuck') handleStageTelemetry('stuck', isIncident(load) ? load : failLaunch('stalled'));
+  }, [launch, loading.stage, load, failLaunch, handleStageTelemetry]);
   const stageLoaded = useCallback(() => {
     frameLoaded();
     trackerRef.current?.stage('warm');
@@ -1014,6 +1019,17 @@ function KidsArcade({session}) {
   }, [playGame]);
   retryGameRef.current = retryGame;
 
+  const resumeRef = useRef(undefined);
+  useEffect(() => {
+    if (resumeRef.current === undefined) resumeRef.current = takeResume();
+    const resume = resumeRef.current;
+    if (!resume || !bundle || session === undefined) return;
+    const game = bundle.games?.find(({id}) => id === resume.game);
+    if (!game) return;
+    resumeRef.current = null;
+    void playGame(game, {fresh: true, immediateCover: true, retries: resume.retries, entrySource: 'retry'});
+  }, [bundle, session, playGame]);
+
   const openFridgeItem = useCallback(async (item) => {
     setNotice(null);
     const ticket = (libraryId) => request(`/fridge/library/${encodeURIComponent(libraryId)}/ticket`, 'POST', {})
@@ -1080,12 +1096,20 @@ function KidsArcade({session}) {
   }
 
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
+  // On 2026-12-27 every new frame in a tab stayed blank, and loading the page again fixed it.
+  const reopen = useCallback((byItself) => Boolean(launch && loading.blank)
+    && reopenPage(launch.source.id, {byItself, retries: (telemetryRef.current?.retries || 0) + 1}), [launch, loading.blank]);
+  const [reopening, setReopening] = useState(false);
+  // After the effect that reports the failure, so the report is on its way before the page goes.
+  useEffect(() => {
+    if (loading.stage === 'stuck' && reopen(true)) setReopening(true);
+  }, [loading.stage, reopen]);
   const retryLaunch = useCallback(() => {
     const game = launch?.source || waiting;
-    if (!game) return;
+    if (!game || reopen(false)) return;
     exitGame();
     retryGame(game);
-  }, [exitGame, launch, retryGame, waiting]);
+  }, [exitGame, launch, reopen, retryGame, waiting]);
 
   const [nudge, setNudge] = useState(0);
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
@@ -1110,8 +1134,8 @@ function KidsArcade({session}) {
             allow="autoplay; fullscreen; gamepad"
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
-            <GameLoading game={launch.source} loading={loading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
-              {isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
+            <GameLoading game={launch.source} loading={reopening ? {stage: 'opening', at: 0, more: 'Trying again…'} : loading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
+              {!reopening && isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
             </GameLoading>
           )}
           {loading.stage === 'unsure' && (

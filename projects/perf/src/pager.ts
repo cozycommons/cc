@@ -1,0 +1,91 @@
+import { MINUTE, type Row } from "./rows";
+
+/** Set with `wrangler secret put`. Without a topic failures are still kept, and `GET /v1/pager` says that nobody is told. */
+export interface PagerEnv {
+  NTFY_TOPIC?: string;
+  NTFY_TOKEN?: string;
+  PAGER_FIXER_URL?: string;
+}
+
+export const PAGER = {
+  repeatMs: 5 * MINUTE,
+  quietMs: 10 * MINUTE,
+  retryMs: MINUTE / 2,
+  longestRetryMs: 10 * MINUTE,
+  confirmMs: 5 * MINUTE,
+  fixesPerDay: 3,
+  fixerTries: 3,
+  mostLaunches: 100,
+};
+export const NTFY_URL = "https://ntfy.sh/";
+
+export const PAGES_SCHEMA = `
+  CREATE TABLE pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    opened_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    count INTEGER NOT NULL,
+    told INTEGER NOT NULL,
+    tried_at INTEGER,
+    failed_sends INTEGER NOT NULL,
+    fixer_at INTEGER,
+    fixer_tries INTEGER NOT NULL,
+    closed_at INTEGER,
+    launches TEXT NOT NULL
+  );
+`;
+
+export interface Launch { trace: string; name: string; at: number; player: string | null; stage: string; error: string; code: string | null; build: string | null }
+export type Page = {
+  id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number;
+  fixer_at: number | null; fixer_tries: number; closed_at: number | null; launches: string;
+};
+
+/** Whether someone saw a failure screen. A photo code is only made for one, so leaving with a code counts too. */
+export function sawFailure({ issue, shown, stuck, failed, trace }: Row) {
+  if (!trace || shown.surface === "api" || shown.error_class === "offline") return false;
+  return stuck || failed || issue?.kind === "chunk" || issue?.kind === "integrity" || shown.photo_code !== null;
+}
+
+export const launchOf = ({ trace, name, player, build, shown }: Row, now: number): Launch => ({
+  trace: trace ?? "", name: name || shown.surface, at: now, player, build, stage: shown.stage, error: shown.error_class ?? "unknown", code: shown.photo_code,
+});
+
+/** Signed-in failures of more than one player or game, close together. People signed out can page, but never start a fix. */
+export function confirmed(launches: Launch[]) {
+  const known = launches.filter(({ player }) => player !== null);
+  return known.some(({ at }) => {
+    const close = known.filter((each) => each.at >= at && each.at <= at + PAGER.confirmMs);
+    const [players, names] = [new Set(close.map(({ player }) => player)), new Set(close.map(({ name }) => name))];
+    return players.size >= 2 || (close.length >= 3 && names.size >= 2);
+  });
+}
+
+export function failureMessage({ id, count, told }: Page, launches: Launch[]) {
+  const names = Map.groupBy(launches, ({ name }) => name);
+  const last = launches[launches.length - 1];
+  const signedOut = launches.filter(({ player }) => player === null).length;
+  return {
+    title: told ? `Still failing: ${count} loads` : `${last.name} did not open`,
+    message: [
+      [...names].slice(0, 6).map(([name, list]) => `${name} ×${list.length}`).join(", "),
+      `${last.error} in ${last.stage}${last.build ? `, build ${last.build.slice(0, 7)}` : ""}${signedOut ? `, ${signedOut} signed out` : ""}`,
+      `${last.code ?? "No photo code"} · page ${id}`,
+    ].join("\n"),
+    priority: confirmed(launches) ? 5 : 4,
+    tags: ["rotating_light"],
+  };
+}
+
+/** Quiet is not proof of a fix: maybe nobody is playing. */
+export const quietMessage = ({ id, count }: Page) => ({
+  title: "No new failures for 10 minutes", message: `Page ${id} is closed after ${count} failed loads. Nobody may be playing, so this is not proof of a fix.`,
+  priority: 2, tags: ["white_check_mark"],
+});
+
+/** When a page next has something to say. `tried_at` is the last try, sent or not. */
+export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last_at: last }: Page) {
+  const retry = failed && tried !== null ? tried + Math.min(PAGER.longestRetryMs, PAGER.retryMs * 2 ** (failed - 1)) : 0;
+  if (count === told) return Math.max(last + PAGER.quietMs, retry);
+  return failed ? retry : tried === null ? 0 : tried + PAGER.repeatMs;
+}

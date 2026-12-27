@@ -161,7 +161,7 @@ describe("schema and ingest", () => {
     expect(await dropped()).toEqual({ stale: 1 });
   });
 
-  test("old rows go when new ones come, and no timer is ever set", async () => {
+  test("old rows go when new ones come, and good loads never set a timer", async () => {
     await browser([stuck({ trace: TRACE })]);
     await perf.setClock(NOW + 15 * DAY);
     await browser([load({ at: NOW + 15 * DAY })]);
@@ -172,7 +172,10 @@ describe("schema and ingest", () => {
     await perf.setClock(NOW + 401 * DAY);
     await browser([load({ at: NOW + 401 * DAY })]);
     expect([await count("rollups_hourly"), await count("daily_caps")]).toEqual([3, 3]);
-    expect(readFileSync(new URL("../src/perf-do.ts", import.meta.url), "utf8")).not.toMatch(/setAlarm|setInterval|setTimeout/);
+    // Only an open page may wake the object: see pager.test.ts.
+    const source = readFileSync(new URL("../src/perf-do.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/setInterval|setTimeout/);
+    expect(source.match(/setAlarm/g)).toHaveLength(1);
   });
 });
 

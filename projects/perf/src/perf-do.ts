@@ -5,6 +5,9 @@ import {
 } from "./contract";
 import { detail, fingerprintOf, newIssue, summarize, touch, type Issue } from "./issues";
 import {
+  NTFY_URL, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
+} from "./pager";
+import {
   DAY, EVENT_DAYS, HOUR, MINUTE, bucketOf, bucketPercentile, burst, emptyBuckets, iso, percentile, rowsOf, sha256,
   type Priority, type Row, type Shown,
 } from "./rows";
@@ -39,6 +42,7 @@ const MOST_TAILS = 20;
 const TAIL_LIFE_MS = HOUR;
 const ARCHIVE_ROWS = 1_000;
 const SAMPLES_FOR_P99 = 30;
+const SECOND = 1_000;
 const RELOADS = { count: 2, windowMs: 2 * MINUTE };
 const SERVER_ERRORS = { count: 3, windowMs: 10 * MINUTE };
 /** An outbox or a ring can hold events for a while, so older ones may still come in beside a new one. */
@@ -89,7 +93,7 @@ function thawSummary(events: Shown[]) {
   };
 }
 
-export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
+export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, migrations: [PAGES_SCHEMA] }) {
   protected limits: Limits = LIMITS;
   private counts: Today | null = null;
   private buckets = new Map<string, { tokens: number; at: number }>();
@@ -121,15 +125,18 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
     }
 
     let accepted: Row[] = [];
+    let paged = false;
     try {
       this.db.transaction(() => {
         accepted = this.store(rows, now, drop);
+        paged = this.page(accepted, now);
         if (accepted.length) this.saveCounts(now);
       });
     } catch (error) {
       this.counts = null;
       throw error;
     }
+    if (paged) this.wake(now);
     this.saveCountsSometimes(now);
     this.broadcast(accepted, now);
     return { accepted: accepted.length, dropped: total(this.today(now).dropped) - before, retryAfter: null };
@@ -182,6 +189,96 @@ export default class PerfDO extends sqliteObject<unknown>({ schema: SCHEMA }) {
     // Nobody signed out can open, reopen or add to an issue, so a stranger can never set an agent to work.
     this.cluster(accepted.filter(({ verified }) => verified), rollups, now, drop);
     return accepted;
+  }
+
+  protected wake(at: number) { void this.ctx.storage.setAlarm(at); }
+
+  protected async post(url: string, body: object, headers: Record<string, string> = {}) {
+    try {
+      const response = await fetch(url, {
+        method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
+      });
+      await response.body?.cancel();
+      return response.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private openPage() { return this.db.query<Page>("SELECT * FROM pages WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1").toArray()[0]; }
+
+  /** Written with the events themselves, so a failure that was accepted is always told, even after a restart. */
+  private page(rows: Row[], now: number) {
+    const failures = rows.filter(sawFailure);
+    if (!failures.length) return false;
+    const open = this.openPage();
+    const launches: Launch[] = open ? JSON.parse(open.launches) : [];
+    let count = open?.count ?? 0;
+    for (const row of failures) {
+      const held = launches.find(({ trace }) => trace === row.trace);
+      if (held) {
+        // The copy a closing page sends has no ticket. The signed one may come after it.
+        held.player ??= row.player;
+        continue;
+      }
+      const [{ n }] = this.db.query<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM incidents WHERE trace_prefix = ? AND json_extract(body, '$.trace') = ?", row.trace?.slice(0, 7) ?? "", row.trace).toArray();
+      // An older page already told of this launch, unless its other events came in just now.
+      if (n > failures.filter(({ trace }) => trace === row.trace).length) continue;
+      launches.push(launchOf(row, now));
+      count += 1;
+    }
+    const kept = JSON.stringify(launches.slice(-PAGER.mostLaunches));
+    if (open) this.write("UPDATE pages SET last_at = ?, count = ?, launches = ? WHERE id = ?", count > open.count ? now : open.last_at, count, kept, open.id);
+    else if (count) {
+      this.write("INSERT INTO pages (opened_at, last_at, count, told, failed_sends, fixer_tries, launches) VALUES (?, ?, ?, 0, 0, 0, ?)", now, now, count, kept);
+    }
+    return count > 0;
+  }
+
+  /** Runs only while a page is open, so an idle object still sleeps. */
+  async alarm() {
+    const page = this.openPage();
+    if (!page) return;
+    const now = this.now();
+    if (dueAt(page) <= now) await this.tell(page, now);
+    await this.callFixer(page, now);
+    const next = this.openPage();
+    if (next) this.wake(Math.max(dueAt(next), this.now() + SECOND));
+  }
+
+  private async tell(page: Page, now: number) {
+    const { NTFY_TOPIC: topic, NTFY_TOKEN: token } = this.env;
+    const quiet = page.count === page.told;
+    const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
+    const sent = Boolean(topic) && await this.post(NTFY_URL, { topic, ...message }, token ? { Authorization: `Bearer ${token}` } : {});
+    if (!sent) {
+      console.error(topic ? "A page could not be sent" : "A page has nowhere to go: NTFY_TOPIC is not set");
+      this.write("UPDATE pages SET tried_at = ?, failed_sends = failed_sends + 1 WHERE id = ?", now, page.id);
+    } else if (quiet) this.write("UPDATE pages SET closed_at = ? WHERE id = ? AND count = ?", now, page.id, page.count);
+    else this.write("UPDATE pages SET told = ?, tried_at = ?, failed_sends = 0 WHERE id = ?", page.count, now, page.id);
+  }
+
+  private async callFixer(page: Page, now: number) {
+    const { PAGER_FIXER_URL: url } = this.env;
+    if (!url || page.fixer_at !== null || page.fixer_tries >= PAGER.fixerTries || !confirmed(JSON.parse(page.launches))) return;
+    const [{ n }] = this.db.query<{ n: number }>("SELECT COUNT(*) AS n FROM pages WHERE fixer_at > ?", now - DAY).toArray();
+    if (n >= PAGER.fixesPerDay) return;
+    // Only a number: what players send must never reach an agent as words.
+    const called = await this.post(url, { event: "arcade_failure_confirmed", page: page.id });
+    this.write("UPDATE pages SET fixer_tries = fixer_tries + 1, fixer_at = ? WHERE id = ?", called ? now : null, page.id);
+  }
+
+  pager() {
+    const pages = this.db.query<Page>("SELECT * FROM pages ORDER BY id DESC LIMIT 10").toArray();
+    return {
+      configured: Boolean(this.env.NTFY_TOPIC), fixer: Boolean(this.env.PAGER_FIXER_URL),
+      pages: pages.map(({ launches, ...page }) => ({
+        id: page.id, opened_at: iso(page.opened_at), last_at: iso(page.last_at), closed_at: page.closed_at === null ? null : iso(page.closed_at),
+        count: page.count, told: page.told, failed_sends: page.failed_sends, fixer_at: page.fixer_at === null ? null : iso(page.fixer_at),
+        launches: (JSON.parse(launches) as Launch[]).map(({ player, at, ...launch }) => ({ ...launch, at: iso(at), signed_in: player !== null })),
+      })),
+    };
   }
 
   private rollup(rollups: Map<string, Rollup>, row: Row, now: number): Rollup {
