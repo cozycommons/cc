@@ -1,6 +1,6 @@
 # Cozy VPS & Container Resource Defaults
 
-`cozy-vps` runs on a compact 4 GB RAM / 38 GB disk host shared across Cozy Commons, Coolify, and game/compute services. Every new Cozy App, shared backend module, or VPS container should adopt these defaults from day one so features stay fast, elastic, and low-footprint without requiring later cleanup.
+`cozy-vps` runs on a compact host shared across Cozy Commons, Coolify, and game/compute services. Every new Cozy App, shared backend module, or VPS container should adopt these defaults from day one so features stay fast, elastic, and low-footprint without requiring later cleanup.
 
 ## 1. Choose the lowest-footprint runtime first
 
@@ -56,4 +56,22 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
   - Global Docker log rotation (`/etc/docker/daemon.json`: `max-size: 10m`, `max-file: 2`).
   - Systemd journald cap (`SystemMaxUse=50M`, `MaxRetentionSec=7day`).
   - `zstd` `zram0` (`1.5 GiB`, priority `100`) ahead of a minimal `512 MB` emergency `/swapfile` (priority `-1`).
-  - Daily prune (`/etc/cron.daily/cozy-disk-hygiene`) of Docker build cache and unused images older than 12 hours.
+  - Hourly [release cleanup](../scripts/vps_disk.py) keeps container references,
+    one prior release per managed repository, and newer builds in flight.
+    BuildKit targets 8 GiB of private cache. Shared and busy layers can
+    push the reported total higher. Never combine this with an unconditional
+    weekly image prune, which deletes rollback releases.
+  - Every five minutes `--check` writes usage to the system journal with
+    alert priority at 80%. This is a local signal. Check forwarding separately.
+
+Install the script as root-owned `/usr/local/sbin/cozy-disk` and run it with
+`python3` without flags for a preview. The maintenance cron file uses these
+entries alongside existing host metrics and journal maintenance.
+
+```cron
+*/5 * * * * root python3 /usr/local/sbin/cozy-disk --check
+12 * * * * root flock -n /run/cozy-disk.lock timeout 40m python3 /usr/local/sbin/cozy-disk --apply 2>&1 | logger -t cozy-disk-cleanup
+```
+
+Inspect `journalctl -t cozy-disk -t cozy-disk-cleanup`, `df -h /` and
+`docker system df` together. Cache and images can share bytes.
