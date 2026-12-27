@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Radio, RadioGroup } from '@/components/ui/radio';
+import { getUrl } from '../api';
 import MouseSetting from './MouseSetting.jsx';
 import { ACCOUNT_PATH, MOUSE_GAMES, accountMouse, loadMouse, saveMouse, withAccountMouse } from './mouse.js';
 
@@ -31,7 +32,7 @@ export function useSavedGame(request, path, session) {
     const doc = await request(path).catch((err) => { setFailures((n) => n + 1); throw err; });
     const next = { rev: doc.rev, files: doc.files || {} };
     setFailures(0);
-    setSaved(next);
+    setSaved((prev) => prev?.rev > next.rev ? prev : next);
     return next;
   }, [request, path]);
 
@@ -46,7 +47,7 @@ export function useSavedGame(request, path, session) {
     const put = async (doc) => {
       const files = edit(doc.files);
       const reply = await request(path, 'PUT', { base_rev: doc.rev, files });
-      setSaved({ rev: reply.rev, files });
+      setSaved((prev) => prev?.rev > reply.rev ? prev : { rev: reply.rev, files });
     };
     try {
       await put(saved);
@@ -110,6 +111,127 @@ export function pollRoom(check, everyMs = 2000) {
   id = setInterval(tick, everyMs);
   tick();
   return polling.stop;
+}
+
+export function useMatchRequest(supabase, account) {
+  const api = getUrl().replace(/\/+$/, '');
+  return useCallback(async (path, method = 'GET', body, signal) => {
+    const { data } = await supabase.auth.getSession();
+    signal?.throwIfAborted();
+    if (!data?.session?.access_token || data.session.user.id !== account) {
+      throw new Error('Sign in again to open the room.');
+    }
+    const resp = await fetch(`${api}/arcade/${path}`, {
+      method,
+      signal,
+      headers: {
+        Authorization: `Bearer ${data.session.access_token}`,
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: JSON.stringify(body),
+    }).catch((cause) => {
+      signal?.throwIfAborted();
+      throw new Error('Could not reach Cozy Commons. Check your connection and try again.', { cause });
+    });
+    const payload = await resp.json().catch(() => ({}));
+    signal?.throwIfAborted();
+    if (!resp.ok) {
+      const { detail } = payload;
+      const message = typeof detail === 'string' ? detail : detail?.message;
+      throw Object.assign(new Error(message || payload.error?.message || `Request failed (${resp.status})`), {
+        status: resp.status,
+        code: detail?.code,
+      });
+    }
+    return payload;
+  }, [api, supabase, account]);
+}
+
+export function useMatchRoom(path, request, everyMs) {
+  const [room, setRoom] = useState(null);
+  const [roomProblem, setRoomProblem] = useState(null);
+  const [pollError, setPollError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const stop = useRef(() => null);
+  const action = useRef(null);
+  const revision = useRef(0);
+
+  useEffect(() => {
+    setRoom(null);
+    setActionError('');
+    setBusy(false);
+    return () => {
+      action.current?.abort();
+      action.current = null;
+    };
+  }, [path]);
+
+  useEffect(() => {
+    setRoomProblem(null);
+    setPollError('');
+    if (!path) return undefined;
+    const controller = new AbortController();
+    const cancel = pollRoom(async (polling) => {
+      if (action.current) return;
+      const before = revision.current;
+      try {
+        const next = await request(path, 'GET', undefined, controller.signal);
+        if (polling.stopped || before !== revision.current) return;
+        setRoom(next);
+        setPollError('');
+      } catch (err) {
+        if (polling.stopped || before !== revision.current) return;
+        if (ROOM_LOST.has(err.status)) {
+          polling.stop();
+          setRoom(null);
+          setPollError('');
+          setRoomProblem(err);
+        } else {
+          setPollError(err.message);
+        }
+      }
+    }, everyMs);
+    stop.current = cancel;
+    return () => { cancel(); controller.abort(); };
+  }, [path, request, everyMs, attempt]);
+
+  const run = async (work) => {
+    if (action.current) return;
+    const controller = new AbortController();
+    action.current = controller;
+    revision.current += 1;
+    setBusy(true);
+    setActionError('');
+    try {
+      const send = (url, method, body) => request(url, method, body, controller.signal);
+      await work(send, controller.signal);
+    } catch (err) {
+      if (!controller.signal.aborted) setActionError(err.message);
+    } finally {
+      if (action.current === controller) {
+        action.current = null;
+        setBusy(false);
+      }
+    }
+  };
+
+  const retry = () => setAttempt((n) => n + 1);
+  const leave = (suffix, done) => run(async (send, signal) => {
+    await stop.current();
+    signal.throwIfAborted();
+    try {
+      await send(path + suffix, 'POST');
+    } catch (err) {
+      if (err.status !== 404) {
+        if (!signal.aborted) retry();
+        throw err;
+      }
+    }
+    if (!signal.aborted) done();
+  });
+  return { room, setRoom, roomProblem, error: actionError || pollError, busy, run, retry, leave };
 }
 
 export async function hostRoom(request, game, settings) {
@@ -232,6 +354,7 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabl
   function submit(event) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get('code') || '').trim().toLowerCase();
+    if (disabled) return;
     if (code) onJoinCode(code);
     else event.currentTarget.elements.code?.focus();
   }
@@ -247,14 +370,21 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabl
                   <strong>{describe(r)}</strong>
                   <p>{r.max_players ? `${r.member_count}/${r.max_players}` : r.total_human_players ?? r.member_count} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
                 </div>
-                <Link to={`${base}/${r.code}${linkSuffix(r)}`} className="halo-btn">{r.is_host ? 'Open' : 'Join'}</Link>
+                <Link
+                  to={`${base}/${r.code}${linkSuffix(r)}`}
+                  className="halo-btn"
+                  aria-disabled={disabled || undefined}
+                  onClick={(event) => { if (disabled) event.preventDefault(); }}
+                >
+                  {r.is_host ? 'Open' : 'Join'}
+                </Link>
               </li>
             ))}
           </ul>
         </>
       )}
       <form className="halo-lobby-actions" onSubmit={submit}>
-        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" disabled={disabled} />
+        <input className="halo-select" name="code" aria-label="Room code" placeholder="Room code" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={disabled} />
         <button type="submit" className="halo-btn" disabled={disabled}>Join by code</button>
       </form>
     </>

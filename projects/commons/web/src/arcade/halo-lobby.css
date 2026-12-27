@@ -63,8 +63,9 @@
   box-shadow: inset 0 1px rgba(220, 240, 255, 0.18), 0 3px 10px rgba(0, 6, 16, 0.45);
   transition: filter 0.15s, transform 0.15s;
 }
-.halo-btn:hover:not(:disabled) { filter: brightness(1.16); transform: translateY(-1px); }
-.halo-btn:disabled { opacity: 0.5; cursor: default; }
+.halo-btn:hover:not(:disabled, [aria-disabled="true"]) { filter: brightness(1.16); transform: translateY(-1px); }
+.halo-btn:disabled,
+.halo-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
 .halo-btn-primary {
   color: #032030;

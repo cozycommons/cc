@@ -485,3 +485,27 @@
   .cod-lobby-page .cod-tabs [role="tab"] { flex: 1; padding: 0 8px; }
   .cod-lobby-page .cod-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.h1-lobby-page .halo-field { display: grid; min-width: 0; gap: 6px; font-size: 14px; }
+.h1-lobby-page .halo-field:has(input[type="checkbox"]) { display: flex; align-items: center; }
+.h1-lobby-page .halo-card .halo-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+:is(.mw3-lobby-page, .h1-lobby-page) :is(.halo-card, .halo-fields > label, .halo-lobby-actions) { min-width: 0; }
+:is(.mw3-lobby-page, .h1-lobby-page) .halo-toast { user-select: all; }
+:is(.mw3-lobby-page, .h1-lobby-page) :is(h2, .halo-error, code) { overflow-wrap: anywhere; }
+:is(.mw3-lobby-page, .h1-lobby-page) :is(input, a):not(:where(.arcade-account-slot *, .arcade-sign-in *)):focus-visible {
+  outline: 2px solid var(--cod-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .mw3-lobby-page .halo-card-live .cod-pick:first-child { grid-column: 1 / -1; }
+  .h1-lobby-page :is(a, button, input, select) { scroll-margin-top: 128px; }
+}
+@media (pointer: coarse), (max-width: 560px) {
+  :is(.mw3-lobby-page, .h1-lobby-page).cod-lobby-page :is(.halo-btn:not(.cod-play), input:not([type="checkbox"]), select) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :is(.mw3-lobby-page, .h1-lobby-page).cod-lobby-page :is(input, select) { font-size: 16px; }
+  :is(.mw3-lobby-page, .h1-lobby-page) .arcade-account-slot :is(button, a) { min-height: 44px; min-width: 44px; }
+  .h1-lobby-page .halo-field:has(input[type="checkbox"]) { min-height: 44px; }
+}
