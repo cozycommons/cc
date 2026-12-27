@@ -84,6 +84,9 @@ export function createReporter(to) {
       const event = {
         trace, status, outcome: report.outcome, stage: code.stage || stage, error_class: code.errorClass || errorClass, photo_code: report.photo_code,
         surface: report.surface, game: report.game, request_id: report.request_id, ready_ms: report.ready_ms, first_frame_ms: report.first_frame_ms,
+        session_ms: report.session_ms, html_ms: report.html_ms, probe: report.probe, api_probe_ms: report.api_probe_ms,
+        game_probe_ms: report.game_probe_ms, game_status: report.game_status, cover: report.cover, browser: report.browser,
+        nav_type: report.nav_type, retries: report.retries, page_age_s: report.page_age_s,
         ...stageFacts(stages), cache: cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
       };
       to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));

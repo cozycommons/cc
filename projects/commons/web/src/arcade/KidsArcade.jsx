@@ -426,7 +426,8 @@ function KidsArcade({session}) {
         entry_source: record.entrySource || 'unknown',
         group: record.group || 'unknown',
         outcome,
-        retries: record.retries || 0,
+        retries: Math.min(20, record.retries || 0),
+        page_age_s: Math.min(2_592_000, Math.floor(performance.now() / 1000)),
         reloads: record.reloads ?? visit?.reloads ?? 0,
         nav_type: record.navType ?? visit?.navType ?? 'unknown',
         session_ms: record.sessionMs,
@@ -525,13 +526,21 @@ function KidsArcade({session}) {
       if (rec.failedAs === event) return;
       rec.failedAs = event;
       rec.photoCode = data.code;
+      const cover = coverState();
       const details = describeLaunch({
-        signedIn: session === undefined ? undefined : !guest, ...rec, waitedMs: elapsed, cover: coverState(), error: data.errorClass,
+        signedIn: session === undefined ? undefined : !guest, ...rec, waitedMs: elapsed, cover, error: data.errorClass,
       });
       setFailure({code: data.code, at: data.at, details});
       const pending = readPendingLoad();
       if (pending?.launchId === rec.launchId) writePendingLoad({...pending, photoCode: data.code});
-      sendLoadTelemetry(rec, event, {error: details.join(' · ').slice(0, 160)});
+      const {api: server, game} = rec.checks || {};
+      const probe = server && game
+        ? (server.ok ? (game.ok ? 'both' : 'api_only') : (game.ok ? 'game_only' : 'neither'))
+        : undefined;
+      sendLoadTelemetry(rec, event, {
+        error: details.join(' · ').slice(0, 160), cover, probe,
+        api_probe_ms: server?.ms, game_probe_ms: game?.ms, game_status: game?.status,
+      });
     }
   }, [guest, sendLoadTelemetry, session]);
 
@@ -1372,7 +1381,9 @@ export default perArcadeAccount(KidsArcade);
 function IncidentQR({code, at, details = []}) {
   const [device] = useState(deviceLine);
   const [copied, setCopied] = useState(false);
-  const text = [stampFor({code, at}), ...details, device].join('\n');
+  const stamp = stampFor({code, at});
+  const text = [stamp, ...details, device].join('\n');
+  const compact = stamp.replace(' · ', ' ').replace(' UTC · build ', 'Z ');
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -1383,7 +1394,7 @@ function IncidentQR({code, at, details = []}) {
   };
   return (
     <button type="button" className="kids-incident" onClick={copy} aria-label={`Copy game report ${code}`}>
-      <QRCodeSVG value={text} size={130} minVersion={10} level="L" marginSize={4} aria-hidden="true" />
+      <QRCodeSVG value={compact} size={66} level="L" fgColor="#476e80" bgColor="transparent" marginSize={4} aria-hidden="true" />
       {copied && <span role="status">Copied</span>}
     </button>
   );

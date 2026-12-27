@@ -77,6 +77,17 @@ describe('the second copy of a load report', () => {
     expect(events()).toMatchObject([{connect_ms: 120, download_ms: 300_000, warm_ms: 0}]);
   });
 
+  it('sends the checks behind a blank frame without copying free text into Perf', async () => {
+    const checks = {
+      session_ms: 345, probe: 'api_only', api_probe_ms: 82, game_probe_ms: 310, game_status: 503,
+      cover: 'missing', browser: 'Safari 27', nav_type: 'reload', retries: 1, page_age_s: 480,
+    };
+    make().loadReport({api: API, report: report({...checks, outcome: 'stuck', error: 'private text'})});
+    await settle();
+    expect(events()).toMatchObject([checks]);
+    expect(events()[0]).not.toHaveProperty('error');
+  });
+
   it('takes the stage and the error from the photo code', async () => {
     make().loadReport({api: API, token: null, report: report({outcome: 'stuck', photo_code: 'CZ-CJF7-A8W5'})});
     await settle();

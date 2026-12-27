@@ -445,6 +445,7 @@ describe('KidsArcade', () => {
       expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
       expect(reportButton().querySelector('svg path')).toBeVisible();
+      expect(reportButton().querySelector('svg')).toHaveAttribute('viewBox', '0 0 33 33');
       expect(screen.queryByText(/Help for grown-ups|ticket in|^CZ-/)).toBeNull();
       expect(shownCode()).toMatchObject({stage: 'download', errorClass: 'stalled'});
       const stuck = reports().find((sent) => sent.outcome === 'stuck');
@@ -460,6 +461,9 @@ describe('KidsArcade', () => {
       expect(report).toContain('online · page open');
       expect(report).not.toMatch(/alice|test-token|https?:|wl.abc/);
       expect(stuck.error).toMatch(/no game page after/);
+      expect(stuck).toMatchObject({
+        probe: 'both', api_probe_ms: expect.any(Number), game_probe_ms: expect.any(Number), page_age_s: expect.any(Number),
+      });
       act(() => { window.dispatchEvent(new Event('pagehide')); });
       expect(reports().find((sent) => sent.outcome === 'aborted')).toMatchObject({trace: stuck.trace, photo_code: stuck.photo_code});
     } finally {
