@@ -99,3 +99,56 @@ test("detailed maps select PCF shadows directly", async () => {
   expect(renderer.shadowMap.type).toBe(THREE.PCFShadowMap);
   map.dispose();
 });
+
+test("Source batches translucent smoke and fire for both cameras and releases shared resources once", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    createRadialGradient: () => ({ addColorStop() {} }), fillRect() {},
+  });
+  const scene = new THREE.Scene(), effects = cs2.sourceEffects(scene);
+  const smoke = { kind: "smoke", at: [0, 0, -10], t: 0, end: 10 };
+  const fire = { kind: "fire", at: [0, -6, -10], t: 1, end: 7 };
+  const round = { grenades: [smoke, fire], players: {} };
+  const camera = new THREE.PerspectiveCamera();
+  effects.update(round, 0.5);
+  const first = scene.children.find(o => o.isInstancedMesh);
+  expect(first.count).toBe(19);
+  const resized = vi.spyOn(first, "dispose");
+  const oldGeometry = vi.spyOn(first.geometry, "dispose");
+  effects.update(round, 2);
+  effects.prepare(camera);
+  expect(resized).toHaveBeenCalledOnce();
+  expect(oldGeometry).toHaveBeenCalledOnce();
+  const visible = () => scene.children.filter(o => o.visible);
+  expect(visible()).toHaveLength(3);
+  expect(visible().some(o => o.isSprite)).toBe(false);
+  const batch = visible().find(o => o.isInstancedMesh);
+  expect(batch.count).toBe(19 + 64);
+  expect(batch.material).toMatchObject({ transparent: true, depthWrite: false, vertexColors: true });
+  const colors = batch.geometry.attributes.color;
+  expect(colors.isInstancedBufferAttribute).toBe(true);
+  const matrices = batch.instanceMatrix.array.slice(), rgba = colors.array.slice();
+  expect(colors.getW(0)).toBeGreaterThan(0);
+  for (let i = 1; i < batch.count; i++) {
+    expect(batch.instanceMatrix.array[16 * i + 14]).toBeGreaterThanOrEqual(matrices[16 * (i - 1) + 14]);
+  }
+  camera.rotation.y = Math.PI / 2;
+  camera.updateMatrixWorld();
+  effects.prepare(camera);
+  expect(batch.instanceMatrix.array[8]).toBeCloseTo(1);
+  expect(batch.instanceMatrix.array[10]).toBeCloseTo(0);
+  effects.update(round, 4, null, {});
+  const area = effects.areas[0];
+  effects.update(round, 5, null, {});
+  expect(effects.areas[0]).toBe(area);
+  effects.update(round, 10);
+  expect(visible()).toHaveLength(0);
+  expect(effects.areas).toHaveLength(0);
+  effects.update(round, 2);
+  effects.prepare(new THREE.PerspectiveCamera());
+  expect(batch.instanceMatrix.array).toEqual(matrices);
+  expect(colors.array).toEqual(rgba);
+  const cleanups = [batch, batch.geometry, batch.material, batch.material.map].map(o => vi.spyOn(o, "dispose"));
+  effects.dispose();
+  expect(scene.children).toHaveLength(0);
+  for (const cleanup of cleanups) expect(cleanup).toHaveBeenCalledOnce();
+});

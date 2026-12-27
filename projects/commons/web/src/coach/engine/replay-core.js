@@ -1,3 +1,4 @@
+import { CAST_RING_LIFE, castWindow, shotWindow, utilityWindow } from "./replay-events.js";
 import { replayPerformance } from "./replay-performance.js";
 import { disposeObjects } from "./replay-resources.js";
 import { labelOcclusion, withCameraActors } from "./replay-visibility.js";
@@ -9,7 +10,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { sandboxView } from "./sandbox-view.js";
 import { viewerGestures } from "./viewer-gestures.js";
 import { linkedMoment } from "./replay-link.js";
-import { allowedEmbedOrigin, stateAt, burstVictim, nameplateSlot, blindWindows, bombAt, killTags, deployAge, punchAt, recoilAt,
+import { allowedEmbedOrigin, stateAt, burstVictim, nameplateSlot, blindWindows, bombAt, killTags, deployAge, evalAim, recoilAt,
   scopeFov, verticalFov, viewMotion, gaitTrack, weaponName, placeName } from "./source-replay.js";
 import { createObserverHud } from "./observer-hud.js";
 import { createFlashLab } from "./flash-lab.js";
@@ -266,7 +267,7 @@ export function runViewer(game, opening = null, options = {}) {
   renderer.toneMappingExposure = 1.06;
   stage.prepend(renderer.domElement);
   const scene = new THREE.Scene();
-  const performanceStats = replayPerformance(stats, scene, renderer.info, currentDpr);
+  const performanceStats = replayPerformance(stats, scene, renderer.info, currentDpr, options.targetFps);
   scene.background = new THREE.Color(0x0b0d11);
   const camera = new THREE.PerspectiveCamera(FOV_OVERVIEW, 1, 0.1, 2000);
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -378,6 +379,7 @@ export function runViewer(game, opening = null, options = {}) {
     renderer.setScissorTest(true);
     renderer.setViewport(0, 0, w, h);
     renderer.setScissor(0, 0, w, h);
+    sourceFx?.prepare(snapCamera);
     if (map.renderWorld) map.renderWorld(snapCamera);
     else renderer.render(scene, snapCamera);
     renderer.setScissorTest(false);
@@ -405,7 +407,7 @@ export function runViewer(game, opening = null, options = {}) {
       return;
     }
     const track = getAimTrack(activePipTarget);
-    const ek = evalAim(track, T);
+    const ek = evalAim(track, T, pipAim, unitsPerMetre);
     if (!ek) {
       hidePipOverlay();
       return;
@@ -436,7 +438,7 @@ export function runViewer(game, opening = null, options = {}) {
     }
 
     pipCamera.aspect = pipW / pipH;
-    const zoom = csgoReplay && scopeFov(stateAt(R.states?.[activePipTarget], T));
+    const zoom = csgoReplay && scopeFov(stateAt(R.states?.[activePipTarget], T, stateScratch));
     pipCamera.fov = zoom ? verticalFov(zoom) : FOV_EYES;
     pipCamera.updateProjectionMatrix();
     eyeInto(ek, pipEye);
@@ -456,6 +458,7 @@ export function runViewer(game, opening = null, options = {}) {
       renderer.setViewport(vx, vy, pipW, pipH);
       renderer.setScissor(vx, vy, pipW, pipH);
       withCameraActors(actors, pipEye, sourceFx, activePipTarget, vp, () => {
+        sourceFx?.prepare(pipCamera);
         if (map.renderWorld) map.renderWorld(pipCamera);
         else renderer.render(scene, pipCamera);
       });
@@ -511,6 +514,7 @@ export function runViewer(game, opening = null, options = {}) {
     camera.updateMatrixWorld();
     function renderMain() {
       for (const update of overlays) update();
+      sourceFx?.prepare(camera);
       measuringMain = true;
       const flat = flatView();
       if (map.renderWorld) map.renderWorld(camera, { cutaway: flat, flat, skyOnly });
@@ -597,10 +601,21 @@ export function runViewer(game, opening = null, options = {}) {
     composer?.setSize(stageW, stageH);
   }
 
+  const radarWrap = $("obs-radar-wrap"), radarRect = {};
+  function measureRadar(stageRect) {
+    const r = radarWrap.getBoundingClientRect();
+    radarRect.left = r.left - stageRect.left;
+    radarRect.right = r.right - stageRect.left;
+    radarRect.top = r.top - stageRect.top;
+    radarRect.bottom = r.bottom - stageRect.top;
+  }
+
   let redrawReference;
   function resize() {
     if (disposed) return;
     const r = stage.getBoundingClientRect();
+    if (csgoReplay) measureRadar(r);
+    observerHud.invalidate();
     stageW = Math.max(1, r.width);
     stageH = Math.max(1, r.height);
     stats.dpr = currentDpr = performanceStats.target(playing, baseDpr());
@@ -616,8 +631,30 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
     redrawReference?.();
   }
-  const stageResizeObserver = new ResizeObserver(resize);
+  const stageResizeObserver = new ResizeObserver(entries => {
+    if (disposed) return;
+    let stageChanged = false, radarChanged = false;
+    for (const entry of entries) {
+      const el = entry.target;
+      if (el === stage) stageChanged = true;
+      else if (el === radarWrap) radarChanged = true;
+      else {
+        const box = entry.borderBoxSize?.[0];
+        const width = box?.inlineSize ?? el.offsetWidth;
+        const height = box?.blockSize ?? el.offsetHeight;
+        if (width && height) {
+          const st = getLabelState(el);
+          st.width = Math.round(width) + 2;
+          st.height = Math.round(height) + 2;
+        }
+      }
+    }
+    frozenFrame = "";
+    if (stageChanged) resize();
+    else if (radarChanged) measureRadar(stage.getBoundingClientRect());
+  });
   stageResizeObserver.observe(stage);
+  if (csgoReplay) stageResizeObserver.observe(radarWrap);
 
   // ---------- map ----------
   const map = game.createMap({
@@ -652,7 +689,8 @@ export function runViewer(game, opening = null, options = {}) {
   const actors = new Map();  // puuid -> {body, pose, setWeapon, setXray, dispose, look, label, team, baseLabel, hasPose}
   let deathsByPlayer = new Map();  // puuid -> [{ kill, t, pose }]
   let fallsByPlayer = new Map();  // puuid -> { t, z }
-  const aimTrackCache = new Map();  // puuid -> { keys, shots, defaultWeapon, clampT }
+  let worldShots, worldUtility, utilityCasts, flashCasts;
+  const aimTrackCache = new Map(), shotsByPlayer = new Map();
   let currentAimTrack = null;
   let indexedFlashes = [];
   let indexedTeleports = [];
@@ -687,6 +725,7 @@ export function runViewer(game, opening = null, options = {}) {
   }
   let feedRows = [];
   const radarPlayersScratch = [];
+  const hudState = { players: radarPlayersScratch }, bombScratch = {}, audioListener = {};
   const models = game.csgo && !reference ? csgoModels(() => { frozenFrame = ""; }) : null;
   const ringGeo = models && new THREE.RingGeometry(0.61, 0.90, 48).rotateX(-Math.PI / 2);
   const ringMats = models && Object.fromEntries(Object.entries(TEAM_COLOR).map(([team, color]) =>
@@ -699,7 +738,7 @@ export function runViewer(game, opening = null, options = {}) {
   scene.add(fx);
 
   const observerHud = createObserverHud({
-    radarWrap: $("obs-radar-wrap"),
+    radarWrap,
     radarCanvas: $("obs-radar"),
     intelPanel: $("obs-intel"),
     seekPins: $("seek-pins"),
@@ -1357,6 +1396,10 @@ export function runViewer(game, opening = null, options = {}) {
     const roundChanged = R ? R.round !== round.round : autoStudy && round.round > 0;
     n = round.round;
     R = round;
+    worldShots = shotWindow(R.shots);
+    worldUtility = utilityWindow(R.utility);
+    utilityCasts = castWindow(R.utility);
+    flashCasts = castWindow(R.flashes);
     if (!game.source && roundChanged && matchId && !guided && !embed) {
       options.onRecordingChanged?.({ id: String(matchId).replace(/::r\d+$/, ""), round: n, map: round.map });
     }
@@ -1468,7 +1511,14 @@ export function runViewer(game, opening = null, options = {}) {
       const prev = primaryWeapon.get(p);
       if (!prev || weaponRank(w) > weaponRank(prev)) primaryWeapon.set(p, w);
     };
-    for (const s of R.shots) considerWeapon(s[1], s[10]);
+    shotsByPlayer.clear();
+    for (const s of R.shots) {
+      const player = s[1];
+      considerWeapon(player, s[10]);
+      if (!game.source && !s[10]) continue;
+      if (!shotsByPlayer.has(player)) shotsByPlayer.set(player, []);
+      shotsByPlayer.get(player).push(s);
+    }
     for (const k of R.kills) considerWeapon(k.killer, k.weapon);
 
     // Pre-process flash paths once per round so frame() never allocates path arrays.
@@ -1559,6 +1609,7 @@ export function runViewer(game, opening = null, options = {}) {
         scene.remove(a.look);
         a.look.geometry.dispose();
         a.look.material.dispose();
+        stageResizeObserver.unobserve(a.label);
         a.label.remove();
       }
       actors.clear();
@@ -1581,6 +1632,11 @@ export function runViewer(game, opening = null, options = {}) {
         label.style.color = csgoReplay ? TEAM_COLOR[info.team] : info.team === myTeam ? "#a4cdff" : "#ffaaaa";
         label.textContent = info.me ? `${info.name} (you)` : info.name;
         labels.append(label);
+        if (csgoReplay) {
+          getLabelState(label).observed = true;
+          label.style.visibility = "hidden";
+          stageResizeObserver.observe(label, { box: "border-box" });
+        }
         const ring = models && new THREE.Mesh(ringGeo, ringMats[info.team]);
         if (ring) {
           ring.name = "Ground ring";
@@ -1590,6 +1646,8 @@ export function runViewer(game, opening = null, options = {}) {
         }
         actors.set(p, { ...rig, ring, look, label, defaultWeapon: primaryWeapon.get(p) || "vandal", team: info.team, baseLabel: label.textContent, hasPose: false });
       }
+      labelActors.length = sortedActors.length = 0;
+      for (const pair of actors) labelActors.push(pair);
       actorsMatchKey = nextMatchKey;
     }
     if (csgoReplay) {
@@ -1814,6 +1872,7 @@ export function runViewer(game, opening = null, options = {}) {
   function seek(t) {
     if (!R) return;
     T = Math.min(Math.max(t, R.start), R.end);
+    observerHud.invalidate();
     frozenFrame = "";
   }
 
@@ -2248,35 +2307,42 @@ export function runViewer(game, opening = null, options = {}) {
   function hideLabel(el) {
     const st = getLabelState(el);
     if (st.vis !== false) {
-      el.style.display = "none";
+      if (st.observed) el.style.visibility = "hidden";
+      else el.style.display = "none";
       st.vis = false;
     }
   }
 
   const occluded = labelOcclusion(camera, map, EYE, activeSmokes);
-  const placedNames = [];
+  const placedNames = [], obstacles = [], labelActors = [], sortedActors = [];
+  const footPoint = new THREE.Vector3();
+  function reserve(left, right, top, bottom) {
+    const box = obstacles[placedNames.length] ??= {};
+    box.left = left;
+    box.right = right;
+    box.top = top;
+    box.bottom = bottom;
+    placedNames.push(box);
+  }
+  const byDistance = ([, a], [, b]) => a.dead - b.dead ||
+    a.body.position.distanceToSquared(camera.position) - b.body.position.distanceToSquared(camera.position);
   function project(v, el, actor, player = false) {
     projVec.copy(v).project(camera);
     const st = getLabelState(el);
     if (projVec.z > 1 || projVec.z < -1) {
-      if (st.vis !== false) { el.style.display = "none"; st.vis = false; }
+      hideLabel(el);
       return;
     }
     let x = (projVec.x + 1) * 0.5 * stageW;
     let y = (1 - projVec.y) * 0.5 * stageH;
     if (x < -120 || x > stageW + 120 || y < -60 || y > stageH + 60) {
-      if (st.vis !== false) { el.style.display = "none"; st.vis = false; }
+      hideLabel(el);
       return;
     }
     if (actor && occluded(actor, T, playing)) { hideLabel(el); return; }
-    if (st.vis !== true) { el.style.display = ""; st.vis = true; }
     if (player && csgoReplay) {
-      if (st.text !== el.textContent) {
-        st.text = el.textContent;
-        st.width = el.offsetWidth + 2;
-        st.height = el.offsetHeight + 2;
-      }
-      const slot = nameplateSlot(x, y, st.width, st.height, stageW, stageH, placedNames);
+      if (!st.width) return;
+      const slot = nameplateSlot(x, y, st.width, st.height, stageW, stageH, placedNames, st.slot ??= {});
       if (!slot) { hideLabel(el); return; }
       placedNames.push(slot);
       el.classList.toggle("shifted", slot.shift > 20);
@@ -2287,6 +2353,11 @@ export function runViewer(game, opening = null, options = {}) {
       }
       x = slot.x;
       y = slot.y;
+    }
+    if (st.vis !== true) {
+      if (st.observed) el.style.visibility = "";
+      else el.style.display = "";
+      st.vis = true;
     }
     if (!(Math.abs(x - st.x) < 0.5 && Math.abs(y - st.y) < 0.5)) {
       st.x = x; st.y = y;
@@ -2322,19 +2393,15 @@ export function runViewer(game, opening = null, options = {}) {
     placedNames.length = 0;
     const showNames = elNames.checked;
     const checkWalls = !xrayOn && (map.walls.length || activeSmokes.length) && !$("naming")?.checked;
-    let order = actors;
+    let order = labelActors;
     if (csgoReplay && showNames) {
-      const radar = $("obs-radar-wrap").getBoundingClientRect();
-      if (radar.width && radar.height) {
-        const rect = stage.getBoundingClientRect();
-        placedNames.push({ left: radar.left - rect.left, right: radar.right - rect.left,
-          top: radar.top - rect.top, bottom: radar.bottom - rect.top });
+      if (!radarWrap.hidden && radarRect.right > radarRect.left && radarRect.bottom > radarRect.top) {
+        placedNames.push(radarRect);
       }
-      if (viewpoint()) placedNames.push({ left: stageW / 2 - 46, right: stageW / 2 + 46,
-        top: stageH / 2 - 46, bottom: stageH / 2 + 46 });
-      // Reserve projected player bodies so labels do not cover nearby silhouettes.
-      const footPoint = new THREE.Vector3();
-      for (const [, a] of actors) {
+      if (viewpoint()) reserve(stageW / 2 - 46, stageW / 2 + 46, stageH / 2 - 46, stageH / 2 + 46);
+      for (let i = 0; i < labelActors.length; i++) {
+        const pair = sortedActors[i] = labelActors[i];
+        const a = pair[1];
         if (!a.body.visible || a.dead) continue;
         labelPoint.copy(a.body.position);
         labelPoint.y += EYE + 0.06;
@@ -2349,10 +2416,9 @@ export function runViewer(game, opening = null, options = {}) {
         const fy = (1 - projVec.y) * 0.5 * stageH;
         const bodyH = Math.max(14, Math.min(240, fy - hy));
         const halfW = Math.max(8, Math.min(28, bodyH * 0.22));
-        placedNames.push({ left: hx - halfW, right: hx + halfW, top: hy + 2, bottom: hy + bodyH });
+        reserve(hx - halfW, hx + halfW, hy + 2, hy + bodyH);
       }
-      const distance = a => a.body.position.distanceToSquared(camera.position);
-      order = [...actors].sort(([, a], [, b]) => a.dead - b.dead || distance(a) - distance(b));
+      order = sortedActors.sort(byDistance);
     }
     for (const [id, a] of order) {
       if (showNames && a.body.visible) {
@@ -2664,8 +2730,7 @@ export function runViewer(game, opening = null, options = {}) {
         emitEmbedState(true);
       } else if (T >= R.end) {
         if (loopRound && !moment && !embed) {
-          T = R.start;
-          frozenFrame = "";
+          seek(R.start);
         } else {
           T = R.end; playing = false; setPlayButton(false);
           setPauseReason("Round ended · Space to replay");
@@ -2752,7 +2817,7 @@ export function runViewer(game, opening = null, options = {}) {
         blind.set(b.victim, Math.min(1, remaining / Math.min(1.5, b.seconds)));
       }
     }
-    const bomb = game.source ? bombAt(R, T) : null;
+    const bomb = game.source ? bombAt(R, T, bombScratch, stateScratch) : null;
     const vp = viewpoint();
     sourceFx?.update(R, T, bomb, csgoReplay && !vp ? TEAM_COLOR : null);
     const frozenPositions = (!game.source && !playing && moment && Math.abs(T - moment.t) < 0.02) ? moment.positions : null;
@@ -2762,12 +2827,11 @@ export function runViewer(game, opening = null, options = {}) {
 
     // Pre-scan most recent shot per actor within [T - 0.15, T] for responsive 3rd-person recoil kick
     lastShotByActor.clear();
-    const shotsAll = R.shots || [];
-    for (let i = 0; i < shotsAll.length; i++) {
-      const sh = shotsAll[i];
+    const shots = worldShots(T);
+    for (let i = 0; i < shots.length; i++) {
+      const sh = shots[i];
       if (!game.source && !sh[10]) continue;
       const st = sh[0];
-      if (st > T) continue;
       if (T - st <= 0.15) {
         const prevT = lastShotByActor.get(sh[1]);
         if (prevT === undefined || st > prevT) lastShotByActor.set(sh[1], st);
@@ -2780,7 +2844,7 @@ export function runViewer(game, opening = null, options = {}) {
       const death = deathAt(p, T);
       const fall = fallsByPlayer.get(p);
       const isFallen = !!fall && T >= fall.t + 0.35;
-      const state = R.states?.[p] ? stateAt(R.states[p], T) : null;
+      const state = R.states?.[p] ? stateAt(R.states[p], T, a.stateScratch ??= {}) : null;
       if (p === vp) vpState = state;
       const isDead = game.source ? (!!death || state?.hp === 0) : (!!death || isFallen);
       if (game.source || state?.weapon) {
@@ -2895,13 +2959,10 @@ export function runViewer(game, opening = null, options = {}) {
     let segCount = 0;
     let mfIdx = 0;
     let impIdx = 0;
-    const shots = R.shots;
-    const tMin = T - 0.18;
     for (let i = 0; i < shots.length; i++) {
       const sh = shots[i];
       if (!game.source && !sh[10]) continue;
       const st = sh[0];
-      if (st > T || st < tMin) continue;
       const age = T - st;
       if (csgoReplay && sh[1] === vp && pausedShots?.length) continue;
       setW(segA, sh[2], sh[3], sh[4]);
@@ -2964,11 +3025,7 @@ export function runViewer(game, opening = null, options = {}) {
     let smIdx = 0, wlIdx = 0, shIdx = 0, mlIdx = 0, knIdx = 0, wpIdx = 0, waIdx = 0;
     activeSmokes.length = 0;
     let smokeOverlayDepth = 0, smokeOverlayCol = 0x5c6678;
-    const utilList = R.utility || [];
-    for (let i = 0; i < utilList.length; i++) {
-      const u = utilList[i];
-      const shatterEnd = u.kind === "wall" && u.broken_at != null ? u.broken_at + 0.50 : u.end;
-      if (T < u.t || T > Math.min(u.end, shatterEnd) || !Array.isArray(u.at)) continue;
+    for (const { row: u, order } of worldUtility(T)) {
       const rem = Math.max(0, u.end - T);
       const fade = rem < 1.0 ? Math.max(0.15, rem) : 1.0;
       const rM = Math.max(0.5, u.radius ? u.radius * invU : 4.2);
@@ -3070,7 +3127,7 @@ export function runViewer(game, opening = null, options = {}) {
         const isToxic = u.agent === "Viper";
         const isShadow = u.agent === "Fade" || u.agent === "Astra";
         const col = isSlow ? 0x7be6f0 : isToxic ? 0x45d88a : isShadow ? 0x9b7cff : 0xff7b36;
-        const flicker = isSlow ? 1.0 : (0.88 + 0.12 * Math.sin(T * 12 + i * 1.7));
+        const flicker = isSlow ? 1.0 : (0.88 + 0.12 * Math.sin(T * 12 + order * 1.7));
         setW(mm.grp.position, u.at[0], u.at[1], uz + 0.10 * unitsPerMetre);
         mm.grp.scale.setScalar(rM);
         mm.core.material.color.setHex(col);
@@ -3152,12 +3209,8 @@ export function runViewer(game, opening = null, options = {}) {
 
     // 3D Ability throw/cast rings (flash casts, smoke/molly/wall spawns) — 0.55 s expanding pulse
     let crIdx = 0;
-    const CAST_RING_LIFE = 0.55;
-    for (let i = 0; i < (R.flashes || []).length; i++) {
-      const f = R.flashes[i];
-      const age = T - f.t;
-      if (age < 0 || age > CAST_RING_LIFE || !Array.isArray(f.at)) continue;
-      const frac = age / CAST_RING_LIFE;
+    for (const { row: f } of flashCasts(T)) {
+      const frac = (T - f.t) / CAST_RING_LIFE;
       const ring = getCastRingMesh(crIdx++);
       setW(ring.position, f.at[0], f.at[1], (f.z ?? 120) - 0.5 * unitsPerMetre);
       ring.scale.setScalar(0.6 + frac * 2.2);
@@ -3165,11 +3218,8 @@ export function runViewer(game, opening = null, options = {}) {
       ring.material.opacity = 0.82 * (1 - frac);
       ring.visible = true;
     }
-    for (let i = 0; i < utilList.length; i++) {
-      const u = utilList[i];
-      const age = T - u.t;
-      if (age < 0 || age > CAST_RING_LIFE || !Array.isArray(u.at)) continue;
-      const frac = age / CAST_RING_LIFE;
+    for (const { row: u } of utilityCasts(T)) {
+      const frac = (T - u.t) / CAST_RING_LIFE;
       const ring = getCastRingMesh(crIdx++);
       setW(ring.position, u.at[0], u.at[1], (u.z ?? 0) + 0.15 * unitsPerMetre);
       ring.scale.setScalar(0.8 + frac * 3.0);
@@ -3410,7 +3460,7 @@ export function runViewer(game, opening = null, options = {}) {
         gunState.deployAge = deployAge(R.states?.[vp], T);
         gunState.shot = shot;
         gunState.states = R.states?.[vp] || null;
-        Object.assign(gunState, viewMotion(aimAt, T, kNow));
+        viewMotion(aimAt, T, kNow, gunState, motionScratch);
         const gap = Math.min(5, vpSpeed * 0.85) + Math.min(4, Math.hypot(gunState.pitch, gunState.yaw));
         elReticle.style.width = elReticle.style.height = scoped ? "" : (19 + 2 * Math.round(gap)) + "px";
       }
@@ -3459,21 +3509,25 @@ export function runViewer(game, opening = null, options = {}) {
     }
     setHudNotice(notice);
 
-    observerHud.update(T, {
-      vp: vp || follow || (moment ? moment.me : null),
-      activeEnemy: activePipTarget || momentTargetId() || observerHud.activeFight()?.enemy || roundKiller,
-      moment,
-      players: radarPlayersScratch, bomb,
-    });
-    const audioListener = kNow ? { x: kNow[1], y: kNow[2], yaw: kNow[4] } : null;
+    hudState.now = now;
+    hudState.playing = playing;
+    hudState.vp = vp || follow || (moment ? moment.me : null);
+    hudState.activeEnemy = activePipTarget || momentTargetId() || observerHud.activeFight()?.enemy || roundKiller;
+    hudState.moment = moment;
+    hudState.bomb = bomb;
+    observerHud.update(T, hudState);
     guide?.update(T);
     study?.update(T, playing);
     if (study?.hiddenPlayer && actors.has(study.hiddenPlayer)) actors.get(study.hiddenPlayer).body.visible = false;
     const actual=study?.gameFlash;
     const altAudio=practice || (actual && study.trialAudio && study.trial);
-    const listening=altAudio?.pose?.(T);
-    const listener=listening ? {x:listening[1],y:listening[2],yaw:listening[4]} : audioListener;
-    replayAudio.update(T, playing, playRate, listener, vp || follow || (moment ? moment.me : meP),
+    const listening = altAudio?.pose?.(T) || kNow;
+    if (listening) {
+      audioListener.x = listening[1];
+      audioListener.y = listening[2];
+      audioListener.yaw = listening[4];
+    }
+    replayAudio.update(T, playing, playRate, listening ? audioListener : null, vp || follow || (moment ? moment.me : meP),
       actual, actual && gameFlight(altAudio ? altAudio.f : actual,altAudio ? study.trialKind : actual.kind));
     present(now, start, hudStart);
     if (firstFramePending) {
@@ -3488,26 +3542,28 @@ export function runViewer(game, opening = null, options = {}) {
     // Spectator demos have no local player. Use the followed player's opponent.
     const meId = moment ? moment.me : meP;
     if (meId && meId !== vp && R.tracks[meId]?.length) return meId;
-    const candidates = [
-      moment?.enemy,
-      moment?.killer,
-      observerHud.activeFight()?.enemy,
-      roundKiller,
-      nearestThreatFor(vp, kNow)?.id,
-    ];
-    for (let i = 0; i < candidates.length; i++) {
-      const c = candidates[i];
-      if (c && c !== vp && R.tracks[c]?.length) return c;
-    }
-    return null;
+    return pipCandidate(vp, moment?.enemy) || pipCandidate(vp, moment?.killer)
+      || pipCandidate(vp, observerHud.activeFight()?.enemy) || pipCandidate(vp, roundKiller)
+      || pipCandidate(vp, nearestThreatFor(vp, kNow)?.id);
+  }
+
+  function pipCandidate(vp, id) {
+    return id && id !== vp && R.tracks[id]?.length ? id : null;
   }
 
   function speedOfAim(t, kNow) {
-    const prev = aimAt(t - 0.1);
+    const prev = aimAt(t - 0.1, previousAim);
     if (!prev || !kNow) return 0;
     const dt = kNow[0] - prev[0];
     if (dt < 0.02) return 0;
     return Math.hypot(kNow[1] - prev[1], kNow[2] - prev[2]) / (dt * unitsPerMetre);
+  }
+
+  const threatScratch = {}, threatPos = [];
+  function threatAt(id, pos) {
+    threatScratch.id = id;
+    threatScratch.pos = pos;
+    return threatScratch;
   }
 
   function nearestThreatFor(vp, kNow) {
@@ -3518,19 +3574,18 @@ export function runViewer(game, opening = null, options = {}) {
         : moment.me;
       if (target && target !== vp) {
         const pos = poseForTarget(target);
-        if (pos) return { id: target, pos };
+        if (pos) return threatAt(target, pos);
       }
     }
     // 2. If the viewed player is about to die (within 4 s), highlight their killer.
     const nextD = upcomingDeath(vp, T, 4.0);
     if (nextD && nextD.kill.killer !== vp) {
       const pos = poseForTarget(nextD.kill.killer);
-      if (pos) return { id: nextD.kill.killer, pos };
+      if (pos) return threatAt(nextD.kill.killer, pos);
     }
     // 3. Otherwise, nearest living enemy within 40 m.
     if (!kNow) return null;
     let bestId = null, bestDistSq = 40 * unitsPerMetre * 40 * unitsPerMetre;
-    let bestPos = null;
     for (const [p] of actors) {
       if (p === vp || sameTeam(p, vp) || deathAt(p, T)) continue;
       const s = sampleInto(R.tracks[p], T, scratchFoe);
@@ -3540,20 +3595,28 @@ export function runViewer(game, opening = null, options = {}) {
       if (d2 < bestDistSq) {
         bestDistSq = d2;
         bestId = p;
-        bestPos = [s[1], s[2], s[3], s[6] || 0];
+        copyPosition(s);
       }
     }
-    return bestId ? { id: bestId, pos: bestPos } : null;
+    return bestId ? threatAt(bestId, threatPos) : null;
+  }
+
+  function copyPosition(s) {
+    threatPos[0] = s[1];
+    threatPos[1] = s[2];
+    threatPos[2] = s[3];
+    threatPos[3] = s[6] || 0;
+    return threatPos;
   }
 
   function poseForTarget(id) {
     if (!id) return null;
     const rows = R.tracks[id];
     const s = rows && sampleInto(rows, T, scratchFoe);
-    if (s) return [s[1], s[2], s[3], s[6] || 0];
+    if (s) return copyPosition(s);
     if (!playing && moment?.positions?.[id]) return moment.positions[id];
     const d = deathAt(id, T);
-    if (d && T - d.t < 0.6 && d.pose) return [d.pose[1], d.pose[2], d.pose[3], d.pose[6] || 0];
+    if (d && T - d.t < 0.6 && d.pose) return copyPosition(d.pose);
     return null;
   }
 
@@ -3774,7 +3837,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (cached) return cached;
     const rows = R.tracks[playerId];
     if (!rows?.length) return null;
-    const fired = R.shots.filter((s) => s[1] === playerId && (game.source || s[10]));
+    const fired = shotsByPlayer.get(playerId) || [];
     const exact = [];
     for (const s of fired) {
       if (s[7] == null || (exact.length && s[0] - exact[exact.length - 1][0] < 0.03)) continue;
@@ -3808,7 +3871,9 @@ export function runViewer(game, opening = null, options = {}) {
     const fall = fallsByPlayer.get(playerId);
     const clampT = fall ? fall.t + 0.35 : null;
     const ticks = csgoReplay && rows.some(row => row[7] != null && row[8] != null) ? rows : null;
-    const track = { keys, shots, ticks, defaultWeapon: defWeapon, clampT };
+    const bursts = [];
+    for (const shot of shots) (bursts[shot.burst] ??= []).push(shot);
+    const track = { keys, shots, ticks, bursts, shown: shotWindow(shots, true), defaultWeapon: defWeapon, clampT };
     aimTrackCache.set(playerId, track);
     return track;
   }
@@ -3823,75 +3888,28 @@ export function runViewer(game, opening = null, options = {}) {
     defaultWeapon = track.defaultWeapon;
   }
 
-  function evalAim(track, t) {
-    const view = evalView(track, t);
-    const punch = track?.ticks && view && punchAt(track.ticks, t);
-    return punch ? [...view, ...punch] : view;
-  }
-
-  // Monotone cubic keeps flicks from overshooting. Hold the last key across
-  // large gaps and clamp at a fall so the camera doesn't follow into the void.
-  function evalView(track, t) {
-    const K = track?.keys;
-    if (!K?.length) return null;
-    const tc = track.clampT != null ? Math.min(t, track.clampT) : t;
-    if (tc <= K[0][0]) return K[0];
-    if (tc >= K[K.length - 1][0]) return K[K.length - 1];
-    let lo = 0, hi = K.length - 1;
-    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (K[mid][0] <= tc) lo = mid; else hi = mid; }
-    const a = K[lo], b = K[hi], h = b[0] - a[0];
-    if (h <= 0) return a;
-    const tpJump = 4.5 * unitsPerMetre;
-    const stepDist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
-    // Snap cleanly across teleport jumps instead of flying the POV camera through solid walls.
-    if (stepDist2d >= tpJump) return tc < b[0] ? a : b;
-    if (h > 0.5) {
-      if (h > 3.0 || stepDist2d > 3 * unitsPerMetre) return a;
-      const f = (tc - a[0]) / h;
-      return [
-        tc,
-        a[1] + (b[1] - a[1]) * f,
-        a[2] + (b[2] - a[2]) * f,
-        a[3] + (b[3] - a[3]) * f,
-        a[4] + (b[4] - a[4]) * f,
-        a[5] + (b[5] - a[5]) * f,
-        (a[6] || 0) + ((b[6] || 0) - (a[6] || 0)) * f,
-      ];
-    }
-    const prevKey = K[lo - 1];
-    const nextKey = K[hi + 1];
-    const p = prevKey && a[0] - prevKey[0] <= 0.5 && Math.hypot(a[1] - prevKey[1], a[2] - prevKey[2]) < tpJump ? prevKey : null;
-    const q = nextKey && nextKey[0] - b[0] <= 0.5 && Math.hypot(nextKey[1] - b[1], nextKey[2] - b[2]) < tpJump ? nextKey : null;
-    const f = (tc - a[0]) / h, f2 = f * f, f3 = f2 * f;
-    const slope = (d0, h0, d1, h1) => d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1);
-    const out = [tc];
-    for (let c = 1; c <= 5; c++) {
-      const d = (b[c] - a[c]) / h;
-      const m0 = p ? slope((a[c] - p[c]) / (a[0] - p[0]), a[0] - p[0], d, h) : d;
-      const m1 = q ? slope(d, h, (q[c] - b[c]) / (q[0] - b[0]), q[0] - b[0]) : d;
-      out.push((2 * f3 - 3 * f2 + 1) * a[c] + (f3 - 2 * f2 + f) * h * m0 + (3 * f2 - 2 * f3) * b[c] + (f3 - f2) * h * m1);
-    }
-    out.push((a[6] || 0) * (1 - f) + (b[6] || 0) * f);
-    return out;
-  }
-
-  function aimAt(t) {
-    return evalAim(currentAimTrack, t);
+  const mainAim = [], pipAim = [], previousAim = [], lineAim = [];
+  const motionScratch = [[], []], recoilScratch = {}, measuredPunch = [0, 0], stateScratch = {};
+  function aimAt(t, out) {
+    return evalAim(currentAimTrack, t, out, unitsPerMetre);
   }
   const crouchDrop = duck => (duck || 0) * (game.crouchEyeDrop || 0) * unitsPerMetre;
   const eyeInto = (k, out) => setW(out, k[1], k[2], k[3] + (map.solid ? EYE * unitsPerMetre - crouchDrop(k[6]) : 0));
 
   function playerRecoil(vp, k, shot) {
     const hit = R.damage?.findLast(d => d.victim === vp && d.t <= T && d.t > T - 0.65);
-    const armor = hit && stateAt(R.states?.[vp], hit.t)?.armor;
-    return recoilAt(T, k.length > 8 ? k.slice(7) : null, shot, hit, armor);
+    const armor = hit && stateAt(R.states?.[vp], hit.t, stateScratch)?.armor;
+    measuredPunch[0] = k[7];
+    measuredPunch[1] = k[8];
+    return recoilAt(T, k.length > 8 ? measuredPunch : null, shot, hit, armor, recoilScratch);
   }
 
   function placeEyes(vp, shot) {
     const vd = !study?.coverage && deathAt(vp, T);
     // Clamp POV camera at the exact dying frame while dead so post-death ragdoll rows never slide the camera or snap pitch to 0.
     const aimT = vd ? vd.t : T;
-    const k = study ? study.aim(aimAt(aimT), aimT) : aimAt(aimT);
+    const sample = aimAt(aimT, mainAim);
+    const k = study ? study.aim(sample, aimT) : sample;
     if (!k) return null;
     eyeInto(k, eyeScratch);
     if (vd) {
@@ -3962,13 +3980,18 @@ export function runViewer(game, opening = null, options = {}) {
   }
   // The run of fire the still frame shows: the one at the moment, or the nearest within the 5 second clip.
   function stillBurst() {
-    let best = null, gap = 2.5;
-    for (const b of new Set(myShots.map((s) => s.burst))) {
-      const run = myShots.filter((s) => s.burst === b);
-      const d = Math.max(run[0].t - moment.t, moment.t - run[run.length - 1].t, 0);
-      if (d < gap || (d === gap && !best)) { best = run; gap = d; }
+    const runs = currentAimTrack?.bursts;
+    if (!runs?.length) return [];
+    let lo = 0, hi = runs.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (runs[mid].at(-1).t < moment.t) lo = mid + 1;
+      else hi = mid;
     }
-    return (best || []).filter(s => s.t <= T);
+    const before = runs[lo - 1], after = runs[lo];
+    const left = before ? moment.t - before.at(-1).t : Infinity;
+    const right = after ? Math.max(0, after[0].t - moment.t) : Infinity;
+    return Math.min(left, right) <= 2.5 ? (left <= right ? before : after).filter(s => s.t <= T) : [];
   }
   const median = (v) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
   const sideWords = (right, up) => Math.abs(right) >= Math.abs(up) ? (right > 0 ? "to the right of" : "to the left of") : (up > 0 ? "above" : "below");
@@ -3978,7 +4001,7 @@ export function runViewer(game, opening = null, options = {}) {
     const isKillerView = pov === "killer" && vp && vp !== moment.me;
     const targetId = momentTargetId();
     const foe = targetId ? (targetId === moment.me ? "your" : name(targetId) + "'s") : null;
-    const k = aimAt(moment.t);
+    const k = aimAt(moment.t, lineAim);
     if (!foe || !k) return "No enemy was close enough to measure your crosshair against here.";
     if (!isKillerView && moment.aim && moment.view) {
       const [right, up, total] = offBy(...moment.view, ...anglesTo(headOf(moment.positions[moment.me]), moment.aim));
@@ -4020,18 +4043,39 @@ export function runViewer(game, opening = null, options = {}) {
     }
   }
 
+  const recentBurst = [];
   function burstNear(t) {
     const latest = lastShotAt(myShots, t);
-    return latest && t - latest.t <= 2 ? myShots.filter(s => s.burst === latest.burst && s.t <= t) : [];
+    recentBurst.length = 0;
+    if (latest && t - latest.t <= 2) {
+      for (const shot of currentAimTrack.bursts[latest.burst]) {
+        if (shot.t > t) break;
+        recentBurst.push(shot);
+      }
+    }
+    return recentBurst;
   }
 
+  let diagramDirty = false;
+  const noShots = [];
   function drawEyes(vp, kNow, pausedShots, target) {
+    const shown = (playing ? currentAimTrack?.shown(T) : pausedShots) || noShots;
+    if (!study && !guided && !moment && !shown.length) {
+      if (diagramDirty) {
+        ink.setTransform(1, 0, 0, 1, 0, 0);
+        ink.clearRect(0, 0, diagram.width, diagram.height);
+        diagramDirty = false;
+      }
+      setSprayVerdict("");
+      return;
+    }
     const w = stageW, h = stageH, ratio = currentDpr;
     if (!w || !h) return;
     const dw = Math.round(w * ratio), dh = Math.round(h * ratio);
     if (diagram.width !== dw || diagram.height !== dh) {
       diagram.width = dw; diagram.height = dh;
     }
+    diagramDirty = true;
     ink.setTransform(ratio, 0, 0, ratio, 0, 0); ink.clearRect(0, 0, w, h);
     const px = (v) => {
       projVec.copy(v).project(camera);
@@ -4093,10 +4137,6 @@ export function runViewer(game, opening = null, options = {}) {
       const row = sampleAt(R.tracks[targetId], t);
       return row ? [row[1], row[2], row[3], row[6] || 0] : null;
     };
-    // Project recorded impacts directly. Without an impact the shot angle gives a direction only.
-    const shown = playing
-      ? myShots.filter((s) => s.t <= T && s.t > T - 1.6)
-      : pausedShots || [];
     const mark = (x, y, s, r, head, estimated) => {
       if (estimated) {
         ink.beginPath(); ink.arc(x, y, Math.min(4, r), 0, Math.PI * 2);
@@ -4294,7 +4334,7 @@ export function runViewer(game, opening = null, options = {}) {
     else if (overview) frameOverview();
     else if (follow) placeCamera();
     else cut.n.value = 0;
-    activePipTarget = on ? pipTargetId(vp, aimAt(T)) : null;
+    activePipTarget = on ? pipTargetId(vp, aimAt(T, lineAim)) : null;
     syncObserverButtons();
     frozenFrame = "";
   }
@@ -4308,7 +4348,7 @@ export function runViewer(game, opening = null, options = {}) {
   function frameOverview() {
     const points = [];
     for (const id of actors.keys()) {
-      if (deathAt(id, T) || stateAt(R.states?.[id], T)?.hp === 0) continue;
+      if (deathAt(id, T) || stateAt(R.states?.[id], T, stateScratch)?.hp === 0) continue;
       const row = sampleAt(R.tracks[id], T);
       if (row) points.push(W(row[1], row[2], row[3]));
     }
@@ -4351,6 +4391,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (diagram.width !== dw || diagram.height !== dh) {
       diagram.width = dw; diagram.height = dh;
     }
+    diagramDirty = true;
     ink.setTransform(ratio, 0, 0, ratio, 0, 0); ink.clearRect(0, 0, w, h);
     const points = new Map();
     for (const [id, xyz] of Object.entries(moment.positions)) {
@@ -5399,6 +5440,7 @@ export function runViewer(game, opening = null, options = {}) {
       actor.label.remove();
     }
     actors.clear();
+    labelActors.length = sortedActors.length = 0;
     ringGeo?.dispose();
     if (ringMats) for (const material of Object.values(ringMats)) material.dispose();
     models?.dispose();

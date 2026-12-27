@@ -1,4 +1,6 @@
-export function replayPerformance(stats, scene, info, initialDpr) {
+export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
+  const fixed = targetFps === 60 || targetFps === 120;
+  let cadence = 0, lowRefreshMs = 0;
   const intervals = new Float32Array(180);
   let length = 0, cursor = 0, sorted = null, previous = null;
   let adaptive = initialDpr, slow = 0, fast = 0, average = 0;
@@ -11,7 +13,7 @@ export function replayPerformance(stats, scene, info, initialDpr) {
 
   Object.assign(stats, {
     frameMs: 0, simMs: 0, hudMs: 0, renderMs: 0,
-    dpr: initialDpr, targetDpr: initialDpr,
+    dpr: initialDpr, targetDpr: initialDpr, targetFps: fixed ? targetFps : 60,
     memory: { geometries: 0, textures: 0, programs: 0 },
   });
   Object.defineProperties(stats, {
@@ -55,12 +57,20 @@ export function replayPerformance(stats, scene, info, initialDpr) {
     cursor = (cursor + 1) % intervals.length;
     length = Math.min(length + 1, intervals.length);
     sorted = null;
-    if (!playing || max <= 1 || interval >= 200) return;
+    if (!playing || interval >= 200) return;
+    if (!fixed) {
+      cadence = cadence ? 0.92 * cadence + 0.08 * interval : interval;
+      // Give DPR time to respond to dropped refreshes before relaxing the budget.
+      lowRefreshMs = cadence >= 11 ? lowRefreshMs + interval : 0;
+      if (cadence < 11) stats.targetFps = 120;
+      else if (lowRefreshMs >= 1200) stats.targetFps = 60;
+    }
+    if (max <= 1) return;
 
-    // Measure work against the 60 fps budget. Waiting for vsync is not work.
+    const highRefresh = stats.targetFps === 120;
     average = average ? 0.9 * average + 0.1 * stats.frameMs : stats.frameMs;
-    slow = average > 1000 / 60 ? slow + interval : 0;
-    fast = average < 13 ? fast + interval : 0;
+    slow = average > (highRefresh ? 8.5 : 1000 / 60) ? slow + interval : 0;
+    fast = average < (highRefresh ? 6.2 : 12.5) ? fast + interval : 0;
     if (slow >= 800 || fast >= 3000) {
       adaptive = Math.max(1, Math.min(max, adaptive + (slow >= 800 ? -0.25 : 0.25)));
       stats.targetDpr = adaptive;

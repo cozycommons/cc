@@ -1,3 +1,4 @@
+import { grenadeWindow } from "./replay-events.js";
 import { disposeObjects } from "./replay-resources.js";
 import { throughSmoke } from "./replay-visibility.js";
 import * as THREE from "three";
@@ -307,23 +308,73 @@ function sourceEffects(scene, models) {
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 96, 96);
   const soft = new THREE.CanvasTexture(canvas);
-  const pool = [], smoke = [], wisps = [];
-  let used = 0;
+  const pool = [], smoke = [], wisps = [], sorted = [];
+  let used = 0, batch;
 
   function wisp(x, y, z, width, height, color, opacity, angle) {
-    let sprite = wisps[used++];
-    if (!sprite) {
-      sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: soft, depthWrite: false }));
-      sprite.renderOrder = 6;
-      wisps.push(sprite);
-      scene.add(sprite);
+    const puff = wisps[used] ??= { color: new THREE.Color(), order: used };
+    puff.x = x;
+    puff.y = z;
+    puff.z = y;
+    puff.color.setHex(color);
+    puff.opacity = opacity;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    puff.xx = width * c;
+    puff.xy = width * s;
+    puff.yx = -height * s;
+    puff.yy = height * c;
+    used++;
+  }
+
+  function resizeBatch() {
+    if (!used || (batch && batch.instanceMatrix.count >= used)) return;
+    const capacity = 2 ** Math.ceil(Math.log2(used));
+    const material = batch?.material ?? new THREE.MeshBasicMaterial({
+      map: soft, vertexColors: true, transparent: true, depthWrite: false,
+    });
+    if (batch) {
+      batch.removeFromParent();
+      batch.geometry.dispose();
+      batch.dispose();
     }
-    sprite.visible = true;
-    sprite.position.set(x, z, y);
-    sprite.scale.set(width, height, 1);
-    sprite.material.color.setHex(color);
-    sprite.material.opacity = opacity;
-    sprite.material.rotation = angle;
+    const geometry = new THREE.PlaneGeometry();
+    geometry.setAttribute("color", new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4)
+      .setUsage(THREE.DynamicDrawUsage));
+    batch = new THREE.InstancedMesh(geometry, material, capacity);
+    batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    batch.renderOrder = 6;
+    batch.frustumCulled = false;
+    scene.add(batch);
+  }
+
+  // Sort the entire translucent layer back to front for each camera. Three
+  // uploads instance buffers before onBeforeRender, so prepare before render().
+  const byDepth = (a, b) => a.depth - b.depth || a.order - b.order;
+  function prepare(camera) {
+    if (!used) return;
+    const m = camera.matrixWorld.elements;
+    sorted.length = used;
+    for (let i = 0; i < used; i++) {
+      const p = wisps[i];
+      p.depth = m[8] * p.x + m[9] * p.y + m[10] * p.z;
+      sorted[i] = p;
+    }
+    sorted.sort(byDepth);
+    const matrices = batch.instanceMatrix, colors = batch.geometry.attributes.color;
+    const a = matrices.array;
+    for (let i = 0; i < used; i++) {
+      const p = sorted[i], offset = 16 * i;
+      for (let axis = 0; axis < 3; axis++) {
+        a[offset + axis] = m[axis] * p.xx + m[4 + axis] * p.xy;
+        a[offset + 4 + axis] = m[axis] * p.yx + m[4 + axis] * p.yy;
+        a[offset + 8 + axis] = m[8 + axis];
+      }
+      a[offset + 12] = p.x;
+      a[offset + 13] = p.y;
+      a[offset + 14] = p.z;
+      colors.setXYZW(i, p.color.r, p.color.g, p.color.b, p.opacity);
+    }
+    matrices.needsUpdate = colors.needsUpdate = true;
   }
 
   let count = 0;
@@ -359,21 +410,24 @@ function sourceEffects(scene, models) {
     shape(ring, x, y, z + 0.14, r * 1.6, 1, flash ? 0xffffff : 0xffad46, 1 - f);
   }
 
-  const areas = [];
+  const areas = [], areaPool = [];
+  let indexedRound, grenades;
   function update(round, t, bomb, overviewColors) {
     areas.length = 0;
     used = count = smoke.length = 0;
     if (planted) planted.visible = false;
-    for (const g of round.grenades || []) {
+    if (indexedRound !== round) {
+      indexedRound = round;
+      grenades = grenadeWindow(round.grenades);
+    }
+    for (const g of grenades(t)) {
       const age = t - g.t;
-      if (age < 0 || !g.at) continue;
       const [x, y, z] = g.at;
       if (g.kind === "he" || g.kind === "flash") {
         const flash = g.kind === "flash", f = age / (flash ? 0.4 : 0.7);
         if (f < 1) burst(g.at, f, flash ? 1.5 : 3.4, flash);
         continue;
       }
-      if (!(t < g.end)) continue;
       const fade = Math.min(1, age / 0.6, (g.end - t) / 1.2);
       if (overviewColors && (g.kind === "smoke" || g.kind === "fire")) {
         const color = overviewColors[round.players[g.thrower]?.team] ?? (g.kind === "fire" ? "#ff893c" : "#bec4c9");
@@ -381,7 +435,10 @@ function sourceEffects(scene, models) {
         const rim = shape(ring, x, y, z + 0.12, radius, 1, 0xffffff, 0.95);
         rim.material.color.set(color);
         rim.renderOrder = 7;
-        areas.push({ g, color });
+        const area = areaPool[areas.length] ??= {};
+        area.g = g;
+        area.color = color;
+        areas.push(area);
       }
       if (g.kind === "smoke") {
         const r = 3.6 * (0.45 + 0.55 * fade);
@@ -444,7 +501,11 @@ function sourceEffects(scene, models) {
         shape(ring, x, y, ringY, 0.45 + (age % 1) * 1.15, 1, color, 1 - (age % 1) * 0.8);
       }
     }
-    for (let i = used; i < wisps.length; i++) wisps[i].visible = false;
+    resizeBatch();
+    if (batch) {
+      batch.count = used;
+      batch.visible = used > 0;
+    }
     for (let i = count; i < pool.length; i++) pool[i].visible = false;
   }
 
@@ -453,29 +514,16 @@ function sourceEffects(scene, models) {
   }
 
   function dispose() {
-    for (const sprite of wisps) {
-      scene.remove(sprite);
-      sprite.material?.dispose?.();
-    }
-    wisps.length = 0;
-    for (const mesh of pool) {
-      scene.remove(mesh);
-      mesh.material?.dispose?.();
-    }
-    pool.length = 0;
-    smoke.length = 0;
-    areas.length = 0;
+    disposeObjects([batch, ...pool], [sphere, ring, disc, soft]);
+    batch = indexedRound = grenades = null;
+    used = wisps.length = sorted.length = pool.length = smoke.length = areas.length = areaPool.length = 0;
     if (planted) {
       scene.remove(planted);
       planted = null;
     }
-    sphere.dispose();
-    ring.dispose();
-    disc.dispose();
-    soft.dispose();
   }
 
-  return { update, obscures, areas, dispose };
+  return { update, prepare, obscures, areas, dispose };
 }
 
 let current;

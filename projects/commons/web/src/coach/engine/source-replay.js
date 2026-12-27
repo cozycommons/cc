@@ -9,11 +9,23 @@ function upperBound(rows, t) {
   return lo;
 }
 
-export function stateAt(rows, t) {
+export function stateAt(rows, t, out = {}) {
   const lo = upperBound(rows, t);
   if (!lo) return null;
-  const [time, weapon, hp, armor, helmet, scoped, flashDuration, place, defuser, defusing, money = null, fov = null] = rows[lo - 1];
-  return { time, weapon, hp, armor, helmet, scoped, flashDuration, place, defuser, defusing, money, fov };
+  const row = rows[lo - 1];
+  out.time = row[0];
+  out.weapon = row[1];
+  out.hp = row[2];
+  out.armor = row[3];
+  out.helmet = row[4];
+  out.scoped = row[5];
+  out.flashDuration = row[6];
+  out.place = row[7];
+  out.defuser = row[8];
+  out.defusing = row[9];
+  out.money = row[10] ?? null;
+  out.fov = row[11] ?? null;
+  return out;
 }
 
 const weaponNames = {
@@ -78,24 +90,38 @@ export function boltCycle(name, age, shot = null, states = null, t = 0) {
 
 // The anchor is the bottom centre of the label, just above the head.
 // Try the nearest free edge of each obstacle before dropping a crowded label.
-export function nameplateSlot(x, y, width, height, w, h, blocked) {
+export function nameplateSlot(x, y, width, height, w, h, blocked, out = {}) {
   const half = width / 2;
   if (width + 20 > w || height + 90 > h) return null;
   const cx = Math.max(10 + half, Math.min(w - 10 - half, x));
   const cy = Math.max(42 + height, Math.min(h - 48, y));
-  const candidates = [[cx, cy]];
-  for (const b of blocked) {
-    candidates.push([cx, b.top - 3], [cx, b.bottom + 3 + height],
-      [b.left - half - 3, cy], [b.right + half + 3, cy]);
-  }
   let best = null;
-  for (const [u, v] of candidates) {
+  candidate: for (let i = -1; i < 4 * blocked.length; i++) {
+    let u = cx, v = cy;
+    if (i >= 0) {
+      const b = blocked[i >> 2];
+      switch (i % 4) {
+        case 0: v = b.top - 3; break;
+        case 1: v = b.bottom + 3 + height; break;
+        case 2: u = b.left - half - 3; break;
+        case 3: u = b.right + half + 3; break;
+      }
+    }
     const shift = Math.hypot(u - x, v - y);
     if (shift > 64 || (best && shift >= best.shift)) continue;
     const left = u - half, right = u + half, top = v - height, bottom = v;
     if (left < 10 || right > w - 10 || top < 42 || bottom > h - 48) continue;
-    if (blocked.some(b => left < b.right + 2 && right > b.left - 2 && top < b.bottom + 2 && bottom > b.top - 2)) continue;
-    best = { x: u, y: v, left, right, top, bottom, shift };
+    for (const b of blocked) {
+      if (left < b.right + 2 && right > b.left - 2 && top < b.bottom + 2 && bottom > b.top - 2) continue candidate;
+    }
+    best = out;
+    out.x = u;
+    out.y = v;
+    out.left = left;
+    out.right = right;
+    out.top = top;
+    out.bottom = bottom;
+    out.shift = shift;
     if (!shift) break;
   }
   return best;
@@ -148,23 +174,85 @@ export function scopeFov(state) {
   return /^(weapon_)?(aug|sg556)$/i.test(state.weapon) ? 45 : 40;
 }
 
+function copyKey(key, out) {
+  for (let i = 0; i < key.length; i++) out[i] = key[i];
+  out.length = key.length;
+  return out;
+}
+
+const slope = (d0, h0, d1, h1) => d0 * d1 <= 0 ? 0 : (3 * (h0 + h1)) / ((2 * h1 + h0) / d0 + (h1 + 2 * h0) / d1);
+
+// Monotone cubic keeps flicks from overshooting. Hold the last key across
+// large gaps and clamp at a fall so the camera doesn't follow into the void.
+export function evalView(track, t, out = [], unitsPerMetre = 1) {
+  const K = track?.keys;
+  if (!K?.length) return null;
+  const tc = track.clampT != null ? Math.min(t, track.clampT) : t;
+  if (tc <= K[0][0]) return copyKey(K[0], out);
+  if (tc >= K[K.length - 1][0]) return copyKey(K[K.length - 1], out);
+  let lo = 0, hi = K.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (K[mid][0] <= tc) lo = mid; else hi = mid; }
+  const a = K[lo], b = K[hi], h = b[0] - a[0];
+  if (h <= 0) return copyKey(a, out);
+  const tpJump = 4.5 * unitsPerMetre;
+  const stepDist2d = Math.hypot(b[1] - a[1], b[2] - a[2]);
+  // Snap cleanly across teleport jumps instead of flying the POV camera through solid walls.
+  if (stepDist2d >= tpJump) return copyKey(tc < b[0] ? a : b, out);
+  if (h > 0.5) {
+    if (h > 3.0 || stepDist2d > 3 * unitsPerMetre) return copyKey(a, out);
+    const f = (tc - a[0]) / h;
+    out[0] = tc;
+    for (let c = 1; c <= 5; c++) out[c] = a[c] + (b[c] - a[c]) * f;
+    out[6] = (a[6] || 0) + ((b[6] || 0) - (a[6] || 0)) * f;
+    out.length = 7;
+    return out;
+  }
+  const prevKey = K[lo - 1];
+  const nextKey = K[hi + 1];
+  const p = prevKey && a[0] - prevKey[0] <= 0.5 && Math.hypot(a[1] - prevKey[1], a[2] - prevKey[2]) < tpJump ? prevKey : null;
+  const q = nextKey && nextKey[0] - b[0] <= 0.5 && Math.hypot(nextKey[1] - b[1], nextKey[2] - b[2]) < tpJump ? nextKey : null;
+  const f = (tc - a[0]) / h, f2 = f * f, f3 = f2 * f;
+  out[0] = tc;
+  for (let c = 1; c <= 5; c++) {
+    const d = (b[c] - a[c]) / h;
+    const m0 = p ? slope((a[c] - p[c]) / (a[0] - p[0]), a[0] - p[0], d, h) : d;
+    const m1 = q ? slope(d, h, (q[c] - b[c]) / (q[0] - b[0]), q[0] - b[0]) : d;
+    out[c] = (2 * f3 - 3 * f2 + 1) * a[c] + (f3 - 2 * f2 + f) * h * m0 + (3 * f2 - 2 * f3) * b[c] + (f3 - f2) * h * m1;
+  }
+  out[6] = (a[6] || 0) * (1 - f) + (b[6] || 0) * f;
+  out.length = 7;
+  return out;
+}
+
+export function evalAim(track, t, out = [], unitsPerMetre = 1) {
+  const view = evalView(track, t, out, unitsPerMetre);
+  if (view && track.ticks) punchAt(track.ticks, t, view, 7);
+  return view;
+}
+
 // Sample the original ticks separately. Exact shot keys can replace nearby
 // view angles, but must never erase a measured punch (including a true zero).
-export function punchAt(rows, t) {
+export function punchAt(rows, t, out = [], offset = 0) {
   const i = upperBound(rows, t);
   const a = rows[i - 1], b = rows[i];
   // Only called for tracks with punch data. demo-cli omits zero pairs.
   if (!a) return null;
   const yaw = a[7] ?? 0, pitch = a[8] ?? 0;
-  if (!b || b[0] - a[0] > 0.5) return [yaw, pitch];
-  const f = (t - a[0]) / (b[0] - a[0]);
-  return [yaw + ((b[7] ?? 0) - yaw) * f, pitch + ((b[8] ?? 0) - pitch) * f];
+  out[offset] = yaw;
+  out[offset + 1] = pitch;
+  if (b && b[0] - a[0] <= 0.5) {
+    const f = (t - a[0]) / (b[0] - a[0]);
+    out[offset] += ((b[7] ?? 0) - yaw) * f;
+    out[offset + 1] += ((b[8] ?? 0) - pitch) * f;
+  }
+  out.length = offset + 2;
+  return out;
 }
 
 // The shot carries the burst index computed by the replay's aim track.
 // A measured offset is already cumulative, so never sum it across a burst.
-export function recoilAt(t, measured, shot, hit, armor) {
-  let [yaw, pitch] = measured ?? [0, 0];
+export function recoilAt(t, measured, shot, hit, armor, out = {}) {
+  let yaw = measured?.[0] ?? 0, pitch = measured?.[1] ?? 0;
   const age = t - shot?.t;
   if (!measured && age >= 0 && age < 1) {
     const dy = ((shot.yaw - shot.viewYaw + 540) % 360 + 360) % 360 - 180;
@@ -185,22 +273,29 @@ export function recoilAt(t, measured, shot, hit, armor) {
   const pulse = since >= 0 && since < 0.65 ? Math.exp(-7 * since) : 0;
   const strength = hit?.part === "head" ? 2.4 : armor || hit?.armorDamage ? 0.35 : 1.4;
   if (!measured) pitch += pulse * strength;
-  return { yaw, pitch, roll: pulse * strength * 0.009, pulse };
+  out.yaw = yaw;
+  out.pitch = pitch;
+  out.roll = pulse * strength * 0.009;
+  out.pulse = pulse;
+  return out;
 }
 
-export function viewMotion(aimAt, t, now) {
-  const prev = aimAt(t - 0.08), before = aimAt(t - 0.2);
+const feet = k => k[3] + 9 * 0.0254 * (k[6] || 0);
+const clamp = x => Math.max(-1, Math.min(1, x));
+const distance = (a, b) => Math.hypot(a[1] - b[1], a[2] - b[2]);
+
+export function viewMotion(aimAt, t, now, out = {}, scratch = [[], []]) {
+  const prev = aimAt(t - 0.08, scratch[0]), before = aimAt(t - 0.2, scratch[1]);
   // Remove changes in capsule height so crouching doesn't count as landing.
-  const feet = k => k[3] + 9 * 0.0254 * (k[6] || 0);
   const vz = (feet(now) - feet(prev)) / 0.08;
   const falling = (feet(prev) - feet(before)) / 0.12;
-  const clamp = x => Math.max(-1, Math.min(1, x));
   const dip = Math.max(0, Math.min(1, (-falling - 1.5) / 4)) * Math.max(0, 1 - Math.abs(vz) / 3);
-  const middle = aimAt(t - 0.07), start = aimAt(t - 0.14);
-  const distance = (a, b) => Math.hypot(a[1] - b[1], a[2] - b[2]);
-  const speed = (distance(now, middle) + distance(middle, start)) / 0.14;
-  return { speed, turn: clamp((now[4] - prev[4]) / 24), look: clamp((now[5] - prev[5]) / 18),
-    jump: 0.018 * clamp(vz / 5) - 0.034 * dip };
+  out.turn = clamp((now[4] - prev[4]) / 24);
+  out.look = clamp((now[5] - prev[5]) / 18);
+  out.jump = 0.018 * clamp(vz / 5) - 0.034 * dip;
+  const middle = aimAt(t - 0.07, scratch[0]), start = aimAt(t - 0.14, scratch[1]);
+  out.speed = (distance(now, middle) + distance(middle, start)) / 0.14;
+  return out;
 }
 
 export function blindWindows(round) {
@@ -220,22 +315,28 @@ export function blindWindows(round) {
   return windows;
 }
 
-export function bombAt(round, t) {
+const bombLabels = { plant: "C4 planted", begin_defuse: "Defusing", defuse: "Defused", explode: "Exploded" };
+
+export function bombAt(round, t, out = {}, stateScratch) {
+  if (!round.bomb?.length) return null;
   let plant, event;
-  for (const b of round.bomb || []) {
+  for (const b of round.bomb) {
     if (b.t > t) break;
     if (b.action === "plant") plant = event = b;
     if (b.action === "abort_defuse") event = plant;
-    if (["begin_defuse", "defuse", "explode"].includes(b.action)) event = b;
+    if (b.action === "begin_defuse" || b.action === "defuse" || b.action === "explode") event = b;
   }
   if (!event) return null;
   if (event.action === "begin_defuse") {
-    const state = stateAt(round.states?.[event.player], t);
+    const state = stateAt(round.states?.[event.player], t, stateScratch);
     if (state && state.time > event.t && !state.defusing) event = plant;
   }
   if (!event) return null;
-  const labels = { plant: "C4 planted", begin_defuse: "Defusing", defuse: "Defused", explode: "Exploded" };
-  return { action: event.action, label: labels[event.action], at: plant?.at ?? event.at, age: t - event.t };
+  out.action = event.action;
+  out.label = bombLabels[event.action];
+  out.at = plant?.at ?? event.at;
+  out.age = t - event.t;
+  return out;
 }
 
 export function killTags(k) {
