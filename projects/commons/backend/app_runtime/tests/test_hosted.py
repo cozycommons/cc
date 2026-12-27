@@ -1340,7 +1340,7 @@ def test_portal_uses_commons_design_and_current_agent_guidance(hosted):
             dict(re.findall(r"(--[a-z-]+):\s*(#[\da-f]{6});", block))
             for block in re.findall(r":root\s*\{([^}]+)}", response.text)
         ]
-        assert (light["--background"], light["--card"], light["--primary"]) == ("#f7f8fa", "#ffffff", "#0e1117")
+        assert (light["--background"], light["--card"], light["--primary"]) == ("#f5f0e6", "#ffffff", "#141210")
         assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#0b0d12", "#131720", "#f3f5f8")
         for palette in (light, dark):
             for text, surface in (

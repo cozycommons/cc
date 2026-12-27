@@ -16,10 +16,11 @@ viewport. Apply every shared improvement across all sibling pages. See also the
 
 Use `.commons-theme` and the [Commons tokens](../../../packages/design-system/commons/tokens.css).
 Keep the distinct identities of the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf.
-Use neutral canvases, raised surfaces and muted wells. Use ink primary buttons
-in light mode and chalk in dark mode. Reserve cobalt for links, focus, selected
-indicators and the first chart series. Keep hover fills neutral. Use semantic
-success, warning and destructive colors for status.
+Use warm tan-stone light canvases (`--background`) with crisp white cards,
+neutral dark canvases, and muted wells. Use ink primary buttons in light mode
+and chalk in dark mode. Reserve cobalt for links, focus, selected indicators
+and the first chart series. Keep hover fills neutral. Use semantic success,
+warning and destructive colors for status.
 
 Use Geist Variable throughout, 600 weight headings with tight tracking, 650 or
 700 page titles, and tabular numerals for comparable values. Reserve system
@@ -29,8 +30,8 @@ needed. Only menus, dialogs and toasts use `--shadow-overlay`.
 
 ## Banned Patterns
 
-Reject Cozy Wabi and Quiet styling. No beige, cream or tan canvases, olive or
-moss primaries, Georgia, Trebuchet or Courier UI fonts, uneven four-value or
+Reject Cozy Wabi and Quiet styling. No olive or moss primaries, muddy legacy
+paper palettes, Georgia, Trebuchet or Courier UI fonts, uneven four-value or
 slash radii, tilted cards, 3D key shadows, inset wells or walnut shelves.
 
 ## Text and copy
@@ -118,6 +119,9 @@ slash radii, tilted cards, 3D key shadows, inset wells or walnut shelves.
   pending, error and retry states, long unbroken text, and repeated actions.
   Announce meaningful asynchronous changes and keep controls reachable as
   content grows.
+- **Show screenshots as you work:** Whenever presenting UI changes or design
+  reviews (including delegated work from other models), capture headless
+  screenshots of the affected screens and embed them directly in your update.
 - Use solid 2px cobalt focus rings and meet WCAG AA contrast in light and dark themes
   (at least 4.5:1 for text and 3:1 for focus indicators and control boundaries).
   Check explicit and system themes, keyboard-only operation, 360px and 14-inch

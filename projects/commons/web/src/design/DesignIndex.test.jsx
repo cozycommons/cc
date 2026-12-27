@@ -77,7 +77,7 @@ const systemDark = declarations(
 describe("Commons semantic colors", () => {
   it("keeps interaction, action and hover roles distinct", () => {
     expect(explicitDark).toEqual(systemDark)
-    expect(resolveColor(light, "--background")).toBe("#F7F8FA")
+    expect(resolveColor(light, "--background")).toBe("#F5F0E6")
     expect(resolveColor(light, "--card")).toBe("#FFFFFF")
     const dark = { ...light, ...explicitDark }
     expect(resolveColor(dark, "--background")).toBe("#0B0D12")
@@ -251,8 +251,8 @@ describe("Cozy Commons design system", () => {
       }
       const catalog = await readCatalog()
       expect(catalog.theme).toBe("light")
-      expect(catalog.palette).toContainEqual(expect.objectContaining({ token: "--background", hex: "#F7F8FA" }))
-      expect(screen.getByText("--background").parentElement).toHaveTextContent("#F7F8FA")
+      expect(catalog.palette).toContainEqual(expect.objectContaining({ token: "--background", hex: "#F5F0E6" }))
+      expect(screen.getByText("--background").parentElement).toHaveTextContent("#F5F0E6")
       expect(catalog.categories.map((cat) => cat.label)).toEqual([
         "Core",
         "Forms",

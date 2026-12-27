@@ -154,6 +154,9 @@ follow [connectors](docs/connectors.md).
 - Register page agent tools with `registerPageAgent()` (`src/components/ui/agent.js`) and
   custom WebMCP tools with `useWebMCP` (`use-webmcp-tool`). Mark sensitive fields `data-agent-secret` and destructive
   confirmations `data-agent-confirm`.
+- **Show screenshots as you work:** Whenever changing UI or presenting visual updates
+  (including delegated work across other models), capture headless screenshots of the
+  affected screens and embed them in your reply so the user can review visuals directly.
 
 ## Skills
 
