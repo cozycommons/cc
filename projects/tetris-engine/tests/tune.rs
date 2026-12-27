@@ -1,0 +1,77 @@
+use tetris_engine::tune::*;
+use tetris_engine::{Ruleset, Weights, WEIGHTS};
+
+fn quick() -> TuneConfig {
+    TuneConfig { steps: 3, games: 2, eval_games: 16, pieces: 20, width: 3, ..Default::default() }
+}
+
+#[test]
+fn both_sides_of_a_pair_play_the_same_game() {
+    let config = TuneConfig { eval_games: 32, ..quick() };
+    let same = compare(0, [&WEIGHTS, &WEIGHTS], &config).unwrap();
+    assert_eq!((same.wins, same.ties, same.losses), (0, 32, 0));
+    for paired in [same.score, same.pieces_survived, same.attack_per_piece, same.net_attack] {
+        assert_eq!((paired.delta, paired.low, paired.high), (0.0, 0.0, 0.0));
+    }
+
+    // A game depends on its seed and its own weights only, not on the other side, the order or
+    // the number of threads.
+    let other = Weights { attack_sent: 200, well_depth: 0, ..WEIGHTS };
+    let pairs = play_pairs(8..16, [&WEIGHTS, &other], &config);
+    let threaded = TuneConfig { threads: 3, ..config };
+    assert_eq!(pairs, play_pairs(8..16, [&WEIGHTS, &other], &threaded));
+    let swapped = play_pairs(8..16, [&other, &WEIGHTS], &config);
+    assert!(pairs.iter().zip(&swapped).all(|(a, b)| (a[0], a[1]) == (b[1], b[0])));
+    assert!((8..).zip(&pairs).all(|(seed, pair)| pair[1] == play(seed, &other, &config)));
+    assert!(pairs.iter().any(|pair| pair[0] != pair[1]), "the weights matter");
+}
+
+#[test]
+fn incoming_attacks_depend_on_the_seed_alone() {
+    let first = |seed| attacks(seed, 25).take(400).collect::<Vec<_>>();
+    assert_eq!(first(7), first(7));
+    assert_ne!(first(7), first(8));
+    let arrived: Vec<_> = first(7).into_iter().flatten().collect();
+    assert!((60..140).contains(&arrived.len()) && arrived.iter().all(|a| a.0 <= 4 && a.1 < 10));
+}
+
+#[test]
+fn a_comparison_recognizes_much_worse_weights() {
+    let worse = Weights { covered_holes: 70, bumpiness: 9, ..WEIGHTS };
+    let found = compare(100, [&WEIGHTS, &worse], &quick()).unwrap();
+    assert!(found.score.high < 0.0 && found.wins < found.losses, "{found:?}");
+    let better = compare(100, [&worse, &WEIGHTS], &quick()).unwrap();
+    assert!(better.score.low > 0.0);
+    assert!(!better.beats_baseline, "sixteen pairs prove nothing");
+}
+
+#[test]
+fn a_run_is_reproducible_byte_for_byte() {
+    for ruleset in [Ruleset::TetrioLeague, Ruleset::TetrisFriends] {
+        let config = TuneConfig { ruleset, eval_games: 4, ..quick() };
+        let run = |config| serde_json::to_string(&spsa(&WEIGHTS, &config).unwrap()).unwrap();
+        let summary = run(config);
+        assert_eq!(summary, run(TuneConfig { threads: 4, ..config }));
+        assert_ne!(summary, run(TuneConfig { seed: 2, ..config }));
+    }
+    let summary = spsa(&WEIGHTS, &quick()).unwrap();
+    assert_eq!(summary.steps.iter().map(|step| step.first_game).collect::<Vec<_>>(), [0, 2, 4]);
+    assert_eq!(summary.candidate, summary.steps[2].weights);
+    assert_ne!(summary.candidate, WEIGHTS);
+    let pairs = WEIGHTS.named().into_iter().zip(summary.candidate.named());
+    for ((name, old), (_, new)) in pairs {
+        let most = if name == "top_out" { 0.0 } else { 0.3 * f64::from(old.abs()) + 0.5 };
+        assert!(f64::from((new - old).abs()) <= most, "{name} moved from {old} to {new}");
+    }
+    let text = serde_json::to_string(&summary.candidate).unwrap();
+    assert_eq!(serde_json::from_str::<Weights>(&text).unwrap(), summary.candidate);
+}
+
+#[test]
+fn impossible_settings_are_refused() {
+    assert!(spsa(&WEIGHTS, &TuneConfig { first_game: 65_530, ..quick() }).is_err());
+    assert!(spsa(&WEIGHTS, &TuneConfig { gain: f64::NAN, ..quick() }).is_err());
+    assert!(spsa(&Weights { bumpiness: 10_001, ..WEIGHTS }, &quick()).is_err());
+    assert!(compare(65_530, [&WEIGHTS, &WEIGHTS], &quick()).is_err());
+    assert!(serde_json::from_str::<TuneConfig>(r#"{"stepz":1}"#).is_err());
+}

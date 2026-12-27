@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::Board;
+use crate::ruleset::Rules;
 
 /// Declared in the order the Friends bag numbers its pieces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -33,6 +34,35 @@ impl Piece {
         }
     }
 
+    /// SRS+ kicks with y pointing up, tried in order. An I turns inside its 4x4 box, so its pivot
+    /// moves by `Rotation::i_pivot` as well.
+    fn srs_plus(self, from: Rotation, to: Rotation) -> &'static [(i8, i8)] {
+        use Rotation::*;
+        match (self, from, to) {
+            (Self::O, ..) => &[(0, 0)],
+            (Self::I, North, East) => &[(0, 0), (1, 0), (-2, 0), (-2, -1), (1, 2)],
+            (Self::I, North, West) => &[(0, 0), (-1, 0), (2, 0), (2, -1), (-1, 2)],
+            (Self::I, East, North) => &[(0, 0), (-1, 0), (2, 0), (-1, -2), (2, 1)],
+            (Self::I, West, North) => &[(0, 0), (1, 0), (-2, 0), (1, -2), (-2, 1)],
+            (Self::I, East, South) => &[(0, 0), (-1, 0), (2, 0), (-1, 2), (2, -1)],
+            (Self::I, West, South) => &[(0, 0), (1, 0), (-2, 0), (1, 2), (-2, -1)],
+            (Self::I, South, East) => &[(0, 0), (-2, 0), (1, 0), (-2, 1), (1, -2)],
+            (Self::I, South, West) => &[(0, 0), (2, 0), (-1, 0), (2, 1), (-1, -2)],
+            (Self::I, North, _) => &[(0, 0), (0, 1)],
+            (Self::I, East, _) => &[(0, 0), (1, 0)],
+            (Self::I, South, _) => &[(0, 0), (0, -1)],
+            (Self::I, West, _) => &[(0, 0), (-1, 0)],
+            (_, North, South) => &[(0, 0), (0, 1), (1, 1), (-1, 1), (1, 0), (-1, 0)],
+            (_, South, North) => &[(0, 0), (0, -1), (-1, -1), (1, -1), (-1, 0), (1, 0)],
+            (_, East, West) => &[(0, 0), (1, 0), (1, 2), (1, 1), (0, 2), (0, 1)],
+            (_, West, East) => &[(0, 0), (-1, 0), (-1, 2), (-1, 1), (0, 2), (0, 1)],
+            (_, _, East) => &[(0, 0), (-1, 0), (-1, 1), (0, -2), (-1, -2)],
+            (_, _, West) => &[(0, 0), (1, 0), (1, 1), (0, -2), (1, -2)],
+            (_, East, _) => &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
+            (_, _, _) => &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
+        }
+    }
+
     /// SRS pivot offsets by facing. Kick `i` moves the pivot by `from[i] - to[i]`.
     fn offsets(self, facing: Rotation) -> &'static [(i8, i8)] {
         match (self, facing) {
@@ -62,6 +92,11 @@ impl Rotation {
 
     pub fn turned(self, clockwise: bool) -> Self {
         Self::ALL[(self as usize + if clockwise { 1 } else { 3 }) % 4]
+    }
+
+    /// Where the pivot of an I sits inside its box, relative to facing north.
+    const fn i_pivot(self) -> (i8, i8) {
+        [(0, 0), (1, 0), (1, -1), (0, -1)][self as usize]
     }
 
     const fn apply(self, (x, y): (i8, i8)) -> (i8, i8) {
@@ -103,10 +138,11 @@ pub struct ActivePiece {
     /// Pivot column and row.
     pub x: i8,
     pub y: i8,
-    /// The T-spin this piece scores if it locks without moving again.
+    /// The spin this piece scores if it locks without moving again. In Friends only a T has one.
     #[serde(default)]
     pub spin: Spin,
-    /// The T got here through kick index 4. Turning in place afterwards keeps this set.
+    /// The T got here through kick index 4. Turning in place afterwards keeps this set. League
+    /// judges every turn by itself and leaves this unset.
     #[serde(default)]
     pub fifth_kick: bool,
 }
@@ -153,6 +189,48 @@ impl ActivePiece {
             return Some(next);
         }
         None
+    }
+
+    /// Turns clockwise by one to three quarters under either ruleset. Friends has no half turn.
+    pub(crate) fn turned(&self, rules: &Rules, board: &Board, quarter_turns: u8) -> Option<Self> {
+        match quarter_turns {
+            _ if rules.is_league() => self.rotated_srs_plus(board, quarter_turns),
+            2 => None,
+            _ => self.rotated(board, quarter_turns == 1),
+        }
+    }
+
+    /// Turns clockwise by one to three quarters with the League's SRS+ kicks.
+    #[must_use]
+    pub fn rotated_srs_plus(&self, board: &Board, quarter_turns: u8) -> Option<Self> {
+        let rotation = Rotation::ALL[(self.rotation as usize + usize::from(quarter_turns)) % 4];
+        let (from, to) = match self.piece {
+            Piece::I => (self.rotation.i_pivot(), rotation.i_pivot()),
+            _ => ((0, 0), (0, 0)),
+        };
+        let at = (self.x + to.0 - from.0, self.y + to.1 - from.1);
+        let kicks = self.piece.srs_plus(self.rotation, rotation);
+        for (kick, (dx, dy)) in kicks.iter().enumerate() {
+            let fifth_kick = quarter_turns != 2 && kick == 4 && *dy == -2;
+            let mut next = Self { rotation, x: at.0 + dx, y: at.1 + dy, fifth_kick, ..*self };
+            if board.fits(&next.cells()) {
+                next.spin = next.classify_all_mini_plus(board);
+                next.fifth_kick = false;
+                return Some(next);
+            }
+        }
+        None
+    }
+
+    /// All-Mini+: any piece that cannot move in any direction scores at least a mini.
+    fn classify_all_mini_plus(&self, board: &Board) -> Spin {
+        let cells = self.cells();
+        let stuck = |(dx, dy)| !board.fits(&cells.map(|(x, y)| (x + dx, y + dy)));
+        let t_spin = if self.piece == Piece::T { self.classify_t_spin(board) } else { Spin::None };
+        match t_spin {
+            Spin::None if [(0, 1), (0, -1), (-1, 0), (1, 0)].into_iter().all(stuck) => Spin::Mini,
+            _ => t_spin,
+        }
     }
 
     fn classify_t_spin(&self, board: &Board) -> Spin {

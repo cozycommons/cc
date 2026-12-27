@@ -4,14 +4,29 @@ A deterministic rules kernel and placement search for bots, coaches and simulati
 clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game advances only through
 `GameState::apply(Action)`.
 
-- `Rules::tetris_friends()` plays the full Friends battle rules. `TetrioLeague` has types and state
-  fields only: every League action returns `UnsupportedRuleset`.
+- `Rules::tetris_friends()` plays the full Friends battle rules, and `Rules::tetrio_league(2)` plays
+  TETRA LEAGUE Season 2. JSON callers send `"ruleset":"tetrio_league","ruleset_version":2`; any other
+  season is refused.
 - The caller owns time and unrevealed pieces. Pass milliseconds with `Elapse` and pieces with
   `Reveal`. A line clear settles at once, so leave its animation out of `Elapse`.
 - In local battles a fully cancelled attack still restarts the opponent's 500 ms grace, so when a
   lock's `attack` is positive deliver `Receive { lines: sent, .. }` even if `sent` is 0. Live rooms
   suppress zero-line attacks: deliver those only when `sent` is positive.
 - A top-out ends the state. Removing garbage after a knockout is left to the match layer.
+
+## TETRA LEAGUE Season 2
+
+- SRS+ kicks with `Rotate180`, and All-Mini+: a piece that cannot move after a turn is a mini spin.
+- Every Quad, spin and perfect clear extends the back-to-back chain. From B2B x4 the chain stores as
+  many lines as its level, and the clear that breaks it sends them as a surge of three attacks.
+  `b2b` counts clears, so B2B x4 is `b2b == 5`; `b2b_level()` gives the game's number.
+- A combo multiplies the attack by `1 + 0.25 * combo`. A perfect clear adds 5 lines, and a Quad or
+  spin through garbage 1. In the first 14 pieces an attack can cancel double.
+- Deliver one `Receive` for each positive entry of `LockOutcome::packets`: each has its own hole and
+  a 20-frame trip. `clutch` says that the next piece only fitted above the stack.
+- Not modelled: gravity, margin time (attacks grow after three minutes) and the game's own piece
+  and hole generators. The rules follow the open-source
+  [Triangle](https://github.com/halp1/triangle) engine, except that a mini Quad sends 4.
 
 ## Search
 
@@ -24,10 +39,18 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
   first moves less of the beam. The budget must cover at least one whole depth, or the result is
   `None`.
 - `evaluate` returns the count and points of every feature, and the score is exactly their sum. The
-  weights are set by hand, not trained.
+  weights are set by hand, not trained. `search_with` takes others.
 - The search uses only revealed pieces. When unknown garbage rises it averages over `hole_samples`
   holes, and moves before the rise are chosen without knowing which. Ten samples try every column.
 - `ms_per_piece` decides when queued garbage rises, so set it to the player's real pace.
+
+## Tuning
+
+`cargo run --release --example spsa_tune -- --steps 50 --eval_games 1000 --threads 4` tunes the
+weights with SPSA and prints a JSON summary. Every comparison is paired: both sides get the same
+pieces, attacks and holes. The same options always print the same bytes. The final comparison uses
+fresh games, and `beats_baseline` needs at least 1,000 pairs and a 95% interval above zero. Nothing
+writes the result back to `WEIGHTS`.
 
 ## Coaching
 

@@ -1,6 +1,6 @@
 use std::ops::AddAssign;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::ruleset::Rules;
@@ -9,7 +9,8 @@ use crate::state::{GameState, LockOutcome};
 macro_rules! features {
     ($($(#[$doc:meta])* $name:ident: $weight:literal,)+) => {
         /// One number for each thing the evaluator looks at.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
         pub struct Features {
             $($(#[$doc])* pub $name: i32,)+
         }
@@ -18,13 +19,25 @@ macro_rules! features {
         pub const WEIGHTS: Features = Features { $($name: $weight,)+ };
 
         impl Features {
-            pub fn named(&self) -> [(&'static str, i32); [$($weight),+].len()] {
+            pub const COUNT: usize = [$($weight),+].len();
+
+            pub fn named(&self) -> [(&'static str, i32); Self::COUNT] {
                 [$((stringify!($name), self.$name)),+]
+            }
+
+            /// The reverse of `named`: the values in the order the fields are declared.
+            pub fn from_values(values: [i32; Self::COUNT]) -> Self {
+                let [$($name),+] = values;
+                Self { $($name),+ }
             }
 
             /// These counts turned into points.
             pub fn weighted(&self) -> Self {
-                Self { $($name: self.$name * WEIGHTS.$name,)+ }
+                self.weighted_by(&WEIGHTS)
+            }
+
+            pub fn weighted_by(&self, weights: &Weights) -> Self {
+                Self { $($name: self.$name * weights.$name,)+ }
             }
 
             pub fn total(&self) -> i32 {
@@ -76,6 +89,19 @@ features! {
     top_out: -1_000_000,
 }
 
+/// Points for one unit of each feature. As JSON every field must be given.
+pub type Weights = Features;
+
+impl Weights {
+    pub const LIMIT: i32 = 10_000;
+
+    /// Whether scores cannot overflow. `top_out` may be a hundred times larger than the rest.
+    pub fn within_limits(&self) -> bool {
+        let rest = Self { top_out: self.top_out / 100, ..*self };
+        rest.named().iter().all(|weight| weight.1.unsigned_abs() <= Self::LIMIT as u32)
+    }
+}
+
 /// What a line of play has gained so far. The rest of the evaluation depends only on the state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Earned {
@@ -85,20 +111,25 @@ pub struct Earned {
 }
 
 impl Earned {
+    #[cfg(test)]
     pub(crate) fn breakdown(self) -> EvalBreakdown {
-        EvalBreakdown::new(Features {
+        EvalBreakdown::new(self.counts())
+    }
+
+    pub(crate) fn counts(self) -> Features {
+        Features {
             attack_sent: self.sent,
             cancelled_lines: self.cancelled,
             pc_bonus: self.perfect_clears,
             ..Features::default()
-        })
+        }
     }
 
     #[must_use]
     pub fn plus(self, outcome: &LockOutcome) -> Self {
         Self {
             sent: self.sent + i32::from(outcome.sent),
-            cancelled: self.cancelled + i32::from(outcome.attack - outcome.sent),
+            cancelled: self.cancelled + i32::from(outcome.cancelled()),
             perfect_clears: self.perfect_clears + i32::from(outcome.perfect_clear),
         }
     }
@@ -114,7 +145,11 @@ pub struct EvalBreakdown {
 
 impl EvalBreakdown {
     pub fn new(counts: Features) -> Self {
-        let points = counts.weighted();
+        Self::scored(counts, &WEIGHTS)
+    }
+
+    pub fn scored(counts: Features, weights: &Weights) -> Self {
+        let points = counts.weighted_by(weights);
         Self { counts, points, score: points.total() }
     }
 
@@ -126,8 +161,8 @@ impl EvalBreakdown {
     }
 
     /// What a lost game adds for each placement it came early.
-    pub(crate) fn lost_earlier() -> Self {
-        Self::new(Features { top_out: 1, ..Features::default() })
+    pub(crate) fn lost_earlier(weights: &Weights) -> Self {
+        Self::scored(Features { top_out: 1, ..Features::default() }, weights)
     }
 
     /// Averages each feature, rounding towards zero.
@@ -146,6 +181,10 @@ const SAFE_SPAWN_HEIGHT: i32 = 9;
 pub(crate) const SPAWN_COLUMNS: std::ops::RangeInclusive<usize> = 3..=6;
 
 pub fn evaluate(state: &GameState, earned: Earned) -> EvalBreakdown {
+    evaluate_with(state, earned, &WEIGHTS)
+}
+
+pub fn evaluate_with(state: &GameState, earned: Earned, weights: &Weights) -> EvalBreakdown {
     let columns = state.board.columns();
     let heights = columns.map(|column| (u64::BITS - column.leading_zeros()) as i32);
     let garbage = u32::from(state.garbage_rows);
@@ -154,7 +193,7 @@ pub fn evaluate(state: &GameState, earned: Earned) -> EvalBreakdown {
         combo_bonus: i32::from(state.combo) + 1,
         tspin_slot_potential: t_slot(&state.board),
         top_out: i32::from(state.top_out.is_some()),
-        ..earned.breakdown().counts
+        ..earned.counts()
     };
 
     for (column, height) in columns.iter().zip(heights).filter(|(column, _)| **column != 0) {
@@ -190,7 +229,7 @@ pub fn evaluate(state: &GameState, earned: Earned) -> EvalBreakdown {
     };
     counts.nonlinear_height_danger = above(heights.iter().max(), SAFE_HEIGHT)
         + 2 * above(heights[SPAWN_COLUMNS].iter().max(), SAFE_SPAWN_HEIGHT);
-    EvalBreakdown::new(counts)
+    EvalBreakdown::scored(counts, weights)
 }
 
 /// Finds places for a T pointing down that would score a full spin and that it can enter past a
