@@ -67,14 +67,14 @@ export const CardCreateInput = z.strictObject({
   source_kind: z.string().trim().min(1).max(40).default("custom"),
   source_id: z.string().trim().max(128).optional(),
   pack_id: z.string().trim().max(80).default(""),
-  canto_trad: z.string().trim().max(240).default(""),
+  canto_trad: z.string().trim().max(300).default(""),
   canto_jyutping: z.string().trim().max(400).default(""),
-  mando_trad: z.string().trim().max(240).default(""),
+  mando_trad: z.string().trim().max(300).default(""),
   mando_pinyin: z.string().trim().max(400).default(""),
   /** Any language, including the two above. An entry here wins over its older field. */
   texts: z.partialRecord(Lane, CardText).default({}),
   english: z.string().trim().min(1).max(300),
-  bridge_note: z.string().trim().max(400).default(""),
+  bridge_note: z.string().trim().max(500).default(""),
 });
 
 export const PackImportInput = z.strictObject({

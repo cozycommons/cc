@@ -89,15 +89,16 @@ describe("shared table", () => {
     expect(seats).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  test("the day's three dishes lock once and finishing twice counts once", async () => {
+  test("the day's dishes lock once, even when there are only two, and finishing twice counts once", async () => {
     const day = table.day;
     const done = { day, slot: 1, score: 1 };
     expect((await call(1, "POST", `/${table.id}/completions`, done)).status).toBe(409);
 
-    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites })).status).toBe(200);
+    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites: [] })).status).toBe(422);
+    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites: bites.slice(0, 2) })).status).toBe(200);
     const late = bites.map((bite) => ({ ...bite, biteId: `other-${bite.slot}` }));
     const locked = TableDetail.parse((await call(2, "POST", `/${table.id}/bites`, { day, bites: late })).body);
-    expect(locked.bites.map((bite) => bite.biteId)).toEqual(["dish-1", "dish-2", "dish-3"]);
+    expect(locked.bites.map((bite) => bite.biteId)).toEqual(["dish-1", "dish-2"]);
     expect((await call(7, "POST", `/${table.id}/bites`, { day, bites })).status).toBe(403);
 
     await call(2, "POST", `/${table.id}/completions`, done);

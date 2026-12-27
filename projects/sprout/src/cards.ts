@@ -1,28 +1,9 @@
+import type { EarCardRow } from "./app";
 import { CardText } from "./contracts/words.ts";
 import { MediaRef } from "./contracts/watch.ts";
 import { bundledText, languageIds, getLanguage, type LanguageId } from "./languages.ts";
 import { parseJson } from "./routes/context";
-import type { SproutStorage, SqlRow, SqlValue } from "./storage";
-
-export interface EarCardRow extends SqlRow {
-  id: string;
-  source_kind: string;
-  source_id: string;
-  pack_id: string;
-  canto_trad: string;
-  canto_jyutping: string;
-  mando_trad: string;
-  mando_pinyin: string;
-  english: string;
-  bridge_note: string;
-  stability: number;
-  difficulty: number;
-  reps: number;
-  lapses: number;
-  due_at: number;
-  last_reviewed_at: string | null;
-  created_at: string;
-}
+import type { SproutStorage, SqlValue } from "./storage";
 
 export type CardTexts = Partial<Record<LanguageId, CardText>>;
 export type EarCard = EarCardRow & { texts?: CardTexts };
@@ -77,7 +58,8 @@ export function insertCard(storage: SproutStorage, card: NewCard, now: number): 
     const entry = card.texts[lang];
     if (!entry?.text || (bundled.includes(lang) && !entry.notes && !entry.audio_ref)) continue;
     storage.query(
-      "INSERT OR REPLACE INTO card_texts (card_id, lang, text, reading, notes, audio_ref) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO card_texts (card_id, lang, text, reading, notes, audio_ref) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (card_id, lang) DO UPDATE SET notes = excluded.notes, audio_ref = excluded.audio_ref`,
       id, lang, entry.text, entry.reading, entry.notes ?? "", entry.audio_ref ? JSON.stringify(entry.audio_ref) : null,
     );
   }

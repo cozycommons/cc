@@ -179,6 +179,7 @@ export class SproutTableDO extends DurableObject {
     const table = this.memberTable(userId);
     this.today(table, day);
     this.ctx.storage.transactionSync(() => {
+      if (this.sql("SELECT 1 FROM table_bites WHERE day = ?", day).length) return;
       for (const bite of bites) {
         this.sql(
           "INSERT OR IGNORE INTO table_bites (day, slot, bite_id, title) VALUES (?, ?, ?, ?)",

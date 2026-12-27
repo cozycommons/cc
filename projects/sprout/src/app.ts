@@ -44,6 +44,26 @@ interface LevelRow extends SqlRow {
   updated_at: string;
 }
 
+export interface EarCardRow extends SqlRow {
+  id: string;
+  source_kind: string;
+  source_id: string;
+  pack_id: string;
+  canto_trad: string;
+  canto_jyutping: string;
+  mando_trad: string;
+  mando_pinyin: string;
+  english: string;
+  bridge_note: string;
+  stability: number;
+  difficulty: number;
+  reps: number;
+  lapses: number;
+  due_at: number;
+  last_reviewed_at: string | null;
+  created_at: string;
+}
+
 interface CorpusRow extends SqlRow {
   id: string;
   language: string;

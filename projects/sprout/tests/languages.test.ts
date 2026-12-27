@@ -10,7 +10,7 @@ import {
   cardTexts, DEFAULT_LANGUAGE, getLanguage, hasStarterContent, isScored, isSupportedLanguage, languageFromTag, languageIds, listLanguages,
   scoredLanguages, starterLanguages, toneOfReading, usesScript, type LanguageId,
 } from "../src/languages";
-import { CardCreateInput, PrefsPatch } from "../src/schemas";
+import { CardCreateInput, CorpusItemInput, PrefsPatch } from "../src/schemas";
 
 describe("language registry", () => {
   test("keeps the two languages that shipped, in order, and has at least one more", () => {
@@ -54,10 +54,12 @@ describe("language registry", () => {
   });
 });
 
-test("inputs reject unknown languages, and the app opens only in a language it has content for", () => {
+test("inputs reject unknown languages, a card holds the longest corpus entry, and the app opens only in a language it has content for", () => {
   const card = (texts: unknown) => CardCreateInput.safeParse({ english: "hello", texts }).success;
   expect(card({ spanish: { text: "hola" } })).toBe(true);
   for (const bad of [{ klingon: { text: "nuqneH" } }, { spanish: { text: "" } }, { spanish: "hola" }, { spanish: { text: "hola", tone: 1 } }]) expect(card(bad)).toBe(false);
+  const { text, notes } = CorpusItemInput.parse({ text: "好".repeat(300), notes: "n".repeat(500) });
+  expect(CardCreateInput.safeParse({ english: "x", canto_trad: text, mando_trad: text, texts: { spanish: { text } }, bridge_note: notes }).success).toBe(true);
   expect(["cantonese", "mandarin", "spanish"].map((primary_lane) => PrefsPatch.safeParse({ primary_lane }).success)).toEqual([true, true, false]);
   expect(SpeechTarget.shape.lane.safeParse("spanish").success).toBe(false);
 });
@@ -99,13 +101,9 @@ describe("a third language", () => {
     expect(proposeDishes({ ...diner, feed: [[], [], []] })).toEqual([]);
   });
 
-  test("has steps with no syllable to hide and nothing to score", () => {
+  test("may leave syllables out, unlike Cantonese and Mandarin, and then has none to hide or score", () => {
     const steps = stepsFor(BiteItem.parse(bite("order", "speak")), [], openPool);
     expect(steps.map((step) => (step.type === "choose" ? step.ask : step.type))).toEqual(["learn", "recall", "reply"]);
-  });
-
-  test("may leave syllables out, but Cantonese and Mandarin may not", () => {
-    expect(BiteItem.safeParse(bite("order", "speak")).success).toBe(true);
     for (const lane of starterLanguages) expect(BiteItem.safeParse(bite("order", "speak", lane)).success).toBe(false);
   });
 });

@@ -107,7 +107,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
       return { status: response.status, body: (await response.json()) as Record<string, unknown> };
     };
     const word = { lane: "spanish", word: "café", reading: "", clip_id: "", line_id: "", word_id: "", line_text: "", line_english: "", clip_audio_ref: null, english: "coffee" };
-    const bites = [1, 2, 3].map((slot) => ({ slot, biteId: `cafe-${slot}`, title: "Café" }));
+    const bites = [1, 2].map((slot) => ({ slot, biteId: `cafe-${slot}`, title: "Café" }));
     const requests: [string, Record<string, unknown>, string?][] = [
       ["cards", { english: "hello", texts: { spanish: { text: "hola" } } }],
       ["words", word],

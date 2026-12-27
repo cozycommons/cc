@@ -108,7 +108,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const dinerFor = (day: string, seed: string) => ({ feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer, seen });
 
   const dishesFor = (detail: TableDetail) => proposeDishes(dinerFor(detail.day, `${detail.id} ${detail.day}`));
-  const unlocked = family && family.bites.length < 3 ? family : null;
+  const unlocked = family && family.bites.length === 0 ? family : null;
 
   /** Resolves with the family's bites, which are someone else's when they locked theirs first. */
   function lock(detail: TableDetail): Promise<TableDetail> {
