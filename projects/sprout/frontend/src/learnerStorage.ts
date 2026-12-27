@@ -34,7 +34,9 @@ export const pageStorage = {
 };
 
 /** Marks a removed value, because a reload can bring it back in the shell's boot data. */
-const removedKey = (key: string) => `${key}:removed`;
+const REMOVED = ":removed";
+const removedKey = (key: string) => key + REMOVED;
+const valueKey = (key: string) => (key.endsWith(REMOVED) ? key.slice(0, -REMOVED.length) : key);
 
 /**
  * A learner's `sprout:<user>:<name>` values. In a browser this is `localStorage`. The native iOS shell also keeps a
@@ -42,19 +44,20 @@ const removedKey = (key: string) => `${key}:removed`;
  * or a failed write, so `localStorage` is read first and the shell's copy is used only when it has nothing.
  */
 export function createLearnerStorage(records: NativeBridge["records"]) {
-  /** Undefined until the account is known. */
-  let learner: string | null | undefined;
-  const readable = (key: string) => {
-    const owner = learnerOf(key);
-    return owner === null || owner === learner || (learner === undefined && !records);
-  };
+  /** Null until the account is known, and then only values that belong to no one account can be used. */
+  let learner: string | null = null;
+  const readable = (key: string) => [null, learner].includes(learnerOf(key));
 
   return {
     /** Call at sign-in and, with null, at sign-out. Every other learner's values are removed. */
     setLearner(userId: string | null): void {
       learner = userId;
       records?.setLearner(userId);
-      for (const key of pageStorage.keys()) if (!readable(key)) pageStorage.remove(key);
+      for (const key of pageStorage.keys()) {
+        if (readable(key)) continue;
+        records?.removeItem(valueKey(key));
+        pageStorage.remove(key);
+      }
     },
     getItem(key: string): string | null {
       if (!readable(key)) return null;

@@ -5,10 +5,11 @@ import feedFixture from "../../tests/fixtures/feed.json";
 import bitesFixture from "../../tests/fixtures/bites.json";
 import graphFixture from "../../tests/fixtures/graph.json";
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
-import { type EarCard, type FridgeLibraryItem } from "./api";
+import { sproutApi, type EarCard, type FridgeLibraryItem } from "./api";
 import { clearFridgeDataCache, fetchFridgeJson, loadFridgeCatalog } from "./fridgeData";
 import { keepLibraries, keptJson, keptLibraries } from "./fridgeKeep";
 import { clearPublished } from "./graph/feed";
+import { learnerStorage } from "./learnerStorage";
 import { WATCH_FEED_LABEL } from "./libraries";
 import { savePlace, type Place } from "./navigation";
 import { familyWeek } from "./table/openBites";
@@ -88,6 +89,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -325,6 +327,36 @@ describe("boot", () => {
     answers["/api/sprout/state"] = () => Response.json({ detail: "Authentication required" }, { status: 401 });
     await open();
     expect(keptLibraries(USER)).toBeNull();
+  });
+
+  test.each(["the first try", "a retry"])("a sign-out while %s is open is final", async (attempt) => {
+    const stateRequests = () => requests.filter((path) => path === "/api/sprout/state").length;
+    const preference = `sprout:${USER}:journey-view`;
+    if (attempt === "a retry") {
+      answers["/api/sprout/state"] = () => new Response("Service Unavailable", { status: 503, headers: { "Retry-After": "5" } });
+      await open();
+    }
+    let arrive: (response: Response) => void = () => undefined;
+    answers["/api/sprout/state"] = () => new Promise((resolve) => { arrive = resolve; });
+    if (attempt === "a retry") await act(async () => void window.dispatchEvent(new Event("online")));
+    else await open();
+
+    answers["/api/sprout/phrase-packs"] = () => Response.json({ detail: "Authentication required" }, { status: 401 });
+    await act(async () => void (await sproutApi.phrasePacks().catch(() => undefined)));
+    expect(container.textContent).toContain("Sign in with Cozy Commons");
+    const setLearner = vi.spyOn(learnerStorage, "setLearner");
+    arrive(Response.json(state));
+    await pass(50);
+
+    expect(setLearner).not.toHaveBeenCalled();
+    learnerStorage.setItem(preference, "late");
+    expect(window.localStorage.getItem(preference)).toBeNull();
+    expect(keptLibraries(USER)).toBeNull();
+    expect(container.textContent).toContain("Sign in with Cozy Commons");
+    const before = stateRequests();
+    await act(async () => void window.dispatchEvent(new Event("online")));
+    await pass(30_000);
+    expect(stateRequests()).toBe(before);
   });
 
   test("Home opens from state alone, and nothing else can blank it", async () => {

@@ -15,6 +15,7 @@ export function nativeShell(changes: Record<string, unknown> = {}) {
   const scope: NativeScope = { webkit: { messageHandlers: { sprout: { postMessage } } }, SproutNativeBoot: { ...boot, ...changes } };
   const bridge = createNativeBridge(scope);
   return {
+    scope,
     bridge,
     postMessage,
     sent: () => postMessage.mock.calls.map(([message]) => message as { type: string }),

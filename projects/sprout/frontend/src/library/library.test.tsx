@@ -9,6 +9,7 @@ import { FridgeVideo } from "../components/FridgeVideo";
 import { ScreeningLibrary } from "../components/ScreeningLibrary";
 import { loadDoneSet, writeStored } from "../courseProgress";
 import { clearFridgeDataCache } from "../fridgeData";
+import { learnerStorage } from "../learnerStorage";
 import { clearScreening } from "../screening";
 import { CourseCover } from "./CourseCover";
 import {
@@ -154,7 +155,10 @@ describe("display text sanitization", () => {
 });
 
 describe("playback store", () => {
-  beforeEach(() => window.localStorage.clear());
+  beforeEach(() => {
+    window.localStorage.clear();
+    learnerStorage.setLearner("user-a");
+  });
 
   test("stores resume positions per user and lesson without ever storing URLs or tickets", () => {
     const k1 = lessonMediaKey("l1", "v1");
@@ -162,12 +166,14 @@ describe("playback store", () => {
     const k3 = extraMediaKey("lib-1", "unit1/lesson1.mp4");
 
     savePlaybackPosition("user-a", k1, 64, 240);
+    savePlaybackPosition(null, k1, 15, 240);
     savePlaybackPosition("user-b", k1, 15, 240);
     savePlaybackPosition("user-a", k2, 120, 600);
     savePlaybackPosition("user-a", k3, 33, 180);
 
     expect(loadPlaybackPosition("user-a", k1)).toBe(64);
-    expect(loadPlaybackPosition("user-b", k1)).toBe(15);
+    expect(loadPlaybackPosition(null, k1)).toBe(15);
+    expect(loadPlaybackPosition("user-b", k1)).toBe(0);
     expect(loadPlaybackPosition("user-a", k2)).toBe(120);
     expect(loadPlaybackPosition("user-a", k3)).toBe(33);
 
@@ -212,6 +218,7 @@ describe("FridgeVideo player controls", () => {
   test("resumes saved position, changes speed, skips 10s, handles keyboard shortcuts and cancelable countdown", async () => {
     vi.useFakeTimers();
     const userId = "u-1301";
+    learnerStorage.setLearner(userId);
     const key = lessonMediaKey("l-1", "v-1");
     savePlaybackPosition(userId, key, 45, 200);
     const onNext = vi.fn();
@@ -525,6 +532,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
       }),
     );
 
+    learnerStorage.setLearner("u-1304");
     savePlaybackPosition("u-1304", lessonMediaKey("ck-1", "vk-1"), 75, 180);
     const onSectionChange = vi.fn();
 
@@ -669,6 +677,7 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
     );
 
     const userId = "u-1305";
+    learnerStorage.setLearner(userId);
     savePlaybackPosition(userId, lessonMediaKey("l-dirty", "v-1"), 52, 120);
 
     await act(async () => {

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { FridgeLibraryItem } from "../api";
 import { loadDoneSet } from "../courseProgress";
 import { clearFridgeDataCache } from "../fridgeData";
+import { learnerStorage } from "../learnerStorage";
 import { CoursesView } from "./CoursesView";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,6 +86,7 @@ const sent = () => saves.map((entry) => entry.done);
 
 beforeEach(async () => {
   window.localStorage.clear();
+  learnerStorage.setLearner("ann");
   clearFridgeDataCache();
   saves = [];
   vi.stubGlobal(

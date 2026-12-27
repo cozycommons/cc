@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache, parseFridgeCatalog } from "../fridgeData";
+import { learnerStorage } from "../learnerStorage";
 import { teachesLanguage } from "../original/courses";
 import type { CatalogDrill } from "../roadmapModel";
 import type { ShadowRequest } from "../shell";
@@ -22,6 +23,7 @@ const play = vi.fn(async () => undefined);
 
 beforeEach(() => {
   window.localStorage.clear();
+  learnerStorage.setLearner("u");
   clearFridgeDataCache();
   play.mockClear();
   vi.stubGlobal("Audio", class { src = ""; playbackRate = 1; onended = null; play = play; pause = vi.fn(); });

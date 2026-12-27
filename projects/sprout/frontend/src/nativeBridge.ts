@@ -181,11 +181,16 @@ export function createNativeBridge(scope: NativeScope) {
     return settled;
   }
 
-  function createRecords(saved: Map<string, string>) {
+  function createRecords(saved: Map<string, string>, bootStorage: unknown) {
     let learner: string | null = null;
+    const removed = new Set<string>();
     const readable = (key: string) => [null, learner].includes(learnerOf(key));
+    /** The boot data can be older than what the shell keeps, so a key it lacks is removed from the shell too, once. */
     const removeItem = (key: string) => {
-      if (saved.delete(key)) post("storage.remove", { key });
+      const known = saved.delete(key);
+      if (isRecord(bootStorage)) Reflect.deleteProperty(bootStorage, key);
+      if (removed.has(key) || (!known && !isDurable(key))) return;
+      if (post("storage.remove", { key })) removed.add(key);
     };
     return {
       /** Until this is called no learner's values can be read. Every other learner's are removed from the shell. */
@@ -200,6 +205,7 @@ export function createNativeBridge(scope: NativeScope) {
         if (saved.get(key) === value) return true;
         if (!post("storage.set", { key, value })) return false;
         saved.set(key, value);
+        removed.delete(key);
         return true;
       },
       removeItem,
@@ -219,7 +225,7 @@ export function createNativeBridge(scope: NativeScope) {
     shellVersion: boot?.shell ?? null,
     liveUpdates: boot?.liveUpdates ?? false,
     updatedInPlace: boot?.updatedInPlace ?? false,
-    records: boot ? createRecords(boot.storage) : null,
+    records: boot ? createRecords(boot.storage, isRecord(scope.SproutNativeBoot) ? scope.SproutNativeBoot.storage : null) : null,
     post,
     on,
     next,

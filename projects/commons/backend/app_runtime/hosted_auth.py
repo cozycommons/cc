@@ -662,13 +662,14 @@ class HostedAuth:
             pending = self.pending.get(state)
             if not pending or pending.get('host') != target:
                 raise HTTPException(400, 'Sign-in expired; reopen the app')
+            host = pending['host']
             session = self.session(request)
             if not self.browser_user(request, session):
                 return RedirectResponse('/_commons/login?' + urlencode({'app_state': state}), headers=BROWSER_HEADERS)
-            ticket = self.tickets.put({'host': target, 'state': state, 'family': session['family']}, 60)
+            ticket = self.tickets.put({'host': host, 'state': state, 'family': session['family']}, 60)
             client = pending.get('client')
-            complete_url = (NATIVE_CALLBACKS[(target.removesuffix('.' + self.settings.domain), client)] if client
-                            else self.settings.url(target) + '/_commons/complete')
+            complete_url = (NATIVE_CALLBACKS[(host.removesuffix('.' + self.settings.domain), client)] if client
+                            else self.settings.url(host) + '/_commons/complete')
             return RedirectResponse(complete_url + '?' + urlencode({'code': ticket}), status_code=303, headers=BROWSER_HEADERS)
 
         @app.get('/_commons/complete')

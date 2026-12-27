@@ -17,12 +17,16 @@ const fullStorage = () =>
 
 /** One page load with this boot data. */
 function visit(storage: Record<string, string> = {}, learner: string | null = user) {
-  const shell = nativeShell({ storage });
+  const shell = nativeShell({ storage: { ...storage } });
   const values = createLearnerStorage(shell.bridge.records);
   values.setLearner(learner);
   return { ...shell, values };
 }
-const browser = () => createLearnerStorage(null);
+function browser(learner: string | null = user) {
+  const values = createLearnerStorage(null);
+  values.setLearner(learner);
+  return values;
+}
 
 test("a browser uses localStorage alone", () => {
   const values = browser();
@@ -31,6 +35,30 @@ test("a browser uses localStorage alone", () => {
   expect(values.getItem(key)).toBe("detailed");
   values.removeItem(key);
   expect(window.localStorage).toHaveLength(0);
+});
+
+test.each([["a browser", null], ["the shell", nativeShell().bridge.records]])(
+  "before sign-in %s gives out only shared values",
+  (_where, records) => {
+    window.localStorage.setItem(key, "detailed");
+    window.localStorage.setItem("sprout:local:playback-rate", "1");
+    const values = createLearnerStorage(records);
+    expect(values.getItem(key)).toBeNull();
+    values.setItem(key, "simple");
+    values.removeItem(key);
+    expect(window.localStorage.getItem(key)).toBe("detailed");
+    expect(values.getItem("sprout:local:playback-rate")).toBe("1");
+    values.setLearner(user);
+    expect(values.getItem(key)).toBe("detailed");
+  },
+);
+
+test("removing a value the boot data lacks still removes the shell's copy, once", () => {
+  visit().values.setItem(key, "detailed");
+  const { values, sent } = visit();
+  values.removeItem(key);
+  values.removeItem(key);
+  expect(sent()).toEqual([{ type: "storage.remove", key }]);
 });
 
 test("the shell's copy survives a cleared or full localStorage", () => {
@@ -114,6 +142,33 @@ describe.each([["signing out", null], ["changing account", other]])("%s", (_name
     },
   );
 
+  test.each([
+    ["a value", (values: ReturnType<typeof browser>) => values.setItem(key, "detailed")],
+    ["a removal", (values: ReturnType<typeof browser>) => values.removeItem(key)],
+  ])("removes the shell's copy when %s is missing from the boot data of a reload", (_change, change) => {
+    change(visit().values);
+    const { values, sent } = visit();
+    values.setLearner(next);
+    expect(sent()).toEqual([{ type: "storage.remove", key }]);
+    expect(window.localStorage).toHaveLength(0);
+  });
+
+  test("takes the last learner's values out of the page's boot data", () => {
+    const rate = { "sprout:local:playback-rate": "1" };
+    const { values, scope } = visit({ [key]: "detailed", ...rate });
+    values.setLearner(next);
+    expect(scope.SproutNativeBoot).toMatchObject({ version: 1 });
+    expect((scope.SproutNativeBoot as { storage: unknown }).storage).toEqual(rate);
+  });
+
+  test("still removes them when the boot data is frozen", () => {
+    const shell = nativeShell({ storage: Object.freeze({ [key]: "detailed" }) });
+    const values = createLearnerStorage(shell.bridge.records);
+    values.setLearner(next);
+    expect(shell.sent()).toEqual([{ type: "storage.remove", key }]);
+    expect(values.getItem(key)).toBeNull();
+  });
+
   test("removes them again when a reload brings back the first boot data", () => {
     const { values, bridge, sent } = visit({ [key]: "detailed" }, next);
     expect([values.getItem(key), bridge.records?.getItem(key)]).toEqual([null, null]);
@@ -143,7 +198,6 @@ describe.each([
 
   test("holds nothing in a browser and never throws", () => {
     const values = browser();
-    values.setLearner(user);
     values.setItem(key, "detailed");
     expect(values.getItem(key)).toBeNull();
     values.removeItem(key);
