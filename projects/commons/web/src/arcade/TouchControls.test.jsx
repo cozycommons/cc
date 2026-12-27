@@ -144,6 +144,22 @@ it('can jump and swap weapons without releasing a held direction', () => {
   ]);
 });
 
+it('keeps movement held when focus settles in the game frame or returns before the blur check', () => {
+  vi.useFakeTimers();
+  const onInput = vi.fn();
+  render(<><iframe title="Game"/><TouchControls targets={shooterTargets()} onInput={onInput}/></>);
+  const left = screen.getByLabelText('Move left');
+  fireEvent.pointerDown(left, {pointerId: 1, button: 0});
+  fireEvent(window, new Event('blur'));
+  fireEvent(window, new Event('focus'));
+  act(() => vi.advanceTimersByTime(0));
+  expect(left).toHaveAttribute('data-held');
+  fireEvent(window, new Event('blur'));
+  screen.getByTitle('Game').focus();
+  act(() => vi.advanceTimersByTime(0));
+  expect(onInput.mock.calls).toEqual([['left', true]]);
+});
+
 it.each(['blur', 'pagehide', 'visibilitychange', 'unmount'])('releases held and pulsed shooter keys once on %s', reason => {
   vi.useFakeTimers();
   const onInput = vi.fn();
@@ -159,6 +175,7 @@ it.each(['blur', 'pagehide', 'visibilitychange', 'unmount'])('releases held and 
     fireEvent(document, new Event(reason));
     hidden.mockRestore();
   } else fireEvent(window, new Event(reason));
+  if (reason === 'blur') act(() => vi.advanceTimersByTime(0));
   expect(onInput.mock.calls).toEqual([['left', true], ['reload', true], ['left', false], ['reload', false]]);
   vi.runAllTimers();
   expect(onInput).toHaveBeenCalledTimes(4);

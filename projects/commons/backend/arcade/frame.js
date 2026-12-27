@@ -889,6 +889,9 @@ addEventListener('message', async event => {
     const upscale = classicFlash && UPSCALE_MODES.has(display.upscale)
       ? display.upscale : (classicFlash && isBoxheadGame ? 'crisp' : '');
     if (shelled) document.body.dataset.shell = '';
+    if (shelled || (classicFlash && Object.hasOwn(launch.input?.targets || {}, 'jump'))) {
+      document.body.dataset.touchStage = '';
+    }
     const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input,
       {game: launch.game, mouseAssist: display.mouseAssist, autoPause: display.autoPause});
     // The launch names the pinned package version; its runtime, assets and game API live under it.

@@ -23,6 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
   delete document.body.dataset.upscale;
   delete document.body.dataset.shell;
+  delete document.body.dataset.touchStage;
 });
 
 function setupFrame() {
@@ -49,6 +50,24 @@ const BOXHEAD_TARGETS = {
   next_weapon: {code: 'Period', key: '.', key_code: 190},
   pause: {code: 'KeyP', key: 'p', key_code: 80},
 };
+
+it.each(['armor-mayhem', 'strike-force-heroes-2'])('keeps touch gestures inside the %s player frame', async game => {
+  const {loaded, send} = setupFrame();
+  new Function(source)();
+  window.dispatchEvent(new MessageEvent('message', {
+    origin, source: window, data: {
+      type: 'arcade-launch', settings: {sound: false},
+      launch: {
+        game, kind: 'flash', entry: 'game.swf', session: 's1', origins: {}, callbacks: {},
+        input: {targets: {jump: {code: 'KeyW', key: 'w', key_code: 87}}, keys: {}, buttons: {}},
+      },
+    },
+  }));
+  await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
+  expect(document.body).toHaveAttribute('data-touch-stage');
+  expect(document.body).not.toHaveAttribute('data-shell');
+  send.mockRestore();
+});
 
 it('forces showAll scaling without black bars, applies HD upscaling, and toggles live display and perf HUD', async () => {
   const {player, canvas, loaded, send} = setupFrame();
@@ -77,6 +96,7 @@ it('forces showAll scaling without black bars, applies HD upscaling, and toggles
   expect(player.config.quality).toBe('high');
   expect(player.config.frameRate).toBe(120);
   expect(document.body.dataset.upscale).toBe('crisp');
+  expect(document.body).not.toHaveAttribute('data-touch-stage');
   expect(document.querySelector('#perf').hidden).toBe(true);
 
   window.dispatchEvent(new MessageEvent('message', {

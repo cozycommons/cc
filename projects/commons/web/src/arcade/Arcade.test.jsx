@@ -752,6 +752,8 @@ it('shows the shooter pad on touch devices once the classic frame accepts input'
  fireEvent.click(screen.getByRole('button', {name: 'Hide buttons'}));
  expect(post).toHaveBeenCalledWith({type: 'arcade-touch', action: 'jump', down: false}, 'http://localhost:8000');
  expect(screen.queryByLabelText('Jump')).toBeNull();
+ expect(frame.closest('.arcade-stage')).toHaveAttribute('data-shooter');
+ expect(frame.closest('.arcade-stage')).not.toHaveAttribute('data-touch');
 });
 
 it('starts a classic from its card once, and leaves the player on its page', async () => {

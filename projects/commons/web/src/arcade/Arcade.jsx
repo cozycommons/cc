@@ -1000,8 +1000,8 @@ export default function Arcade() {
           </>}
         </Portal> : <div className="arcade-layout" data-touch={padSupported && padOn && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={padSupported && padOn && touchAvailable || undefined}
-          data-shell-pad={(shell || classicPad) && touchAvailable || undefined}
-          data-shooter={shooter && padOn || undefined}
+          data-shell-pad={showPadToggle || undefined}
+          data-shooter={shooter || undefined}
           data-immersive={immersive || undefined}
           data-portrait-fill={shell || undefined}
           style={aspectStyle(launch?.aspect || current?.aspect)}>

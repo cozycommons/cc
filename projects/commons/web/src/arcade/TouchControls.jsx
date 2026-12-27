@@ -198,10 +198,15 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
   });
 
   useEffect(() => {
+    let blurTimer;
+    const cancelBlur = () => window.clearTimeout(blurTimer);
     const blur = () => {
-      // Focusing the game iframe also blurs its parent window.
-      if (document.hasFocus() && document.activeElement?.tagName === 'IFRAME') return;
-      reset();
+      cancelBlur();
+      // The parent blurs before the browser reports focus inside the game iframe.
+      blurTimer = window.setTimeout(() => {
+        if (document.hasFocus() && document.activeElement?.tagName === 'IFRAME') return;
+        reset();
+      }, 0);
     };
     const hidden = () => {if (document.hidden) reset();};
     const element = root.current;
@@ -209,12 +214,15 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
     const blockTouch = event => {if (event.cancelable) event.preventDefault();};
     element?.addEventListener('touchstart', blockTouch, {passive: false});
     window.addEventListener('blur', blur);
+    window.addEventListener('focus', cancelBlur);
     window.addEventListener('pagehide', reset);
     document.addEventListener('visibilitychange', hidden);
     return () => {
+      cancelBlur();
       reset();
       element?.removeEventListener('touchstart', blockTouch);
       window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', cancelBlur);
       window.removeEventListener('pagehide', reset);
       document.removeEventListener('visibilitychange', hidden);
     };

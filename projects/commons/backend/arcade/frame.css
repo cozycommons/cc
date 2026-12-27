@@ -4,4 +4,6 @@ body[data-upscale=crisp] #game{filter:url(#arcade-sharp)}
 body[data-upscale=pixel] ruffle-player{image-rendering:pixelated;image-rendering:crisp-edges}
 #perf{position:fixed;top:8px;left:8px;z-index:5;padding:4px 8px;border-radius:6px;background:rgba(8,14,26,.8);border:1px solid rgba(122,162,255,.45);color:#dff3ff;font:600 11px/1.35 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Allow the native game to handle a swipe without giving it the rest of the page. */
-body[data-shell] #game{touch-action:none}
+body[data-touch-stage] #game,body[data-touch-stage] ruffle-player{
+  touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none
+}
