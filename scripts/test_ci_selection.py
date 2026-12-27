@@ -111,9 +111,11 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps"])
-        plan = ci.select(["projects/commons/backend/request_validation.py"], TEST_FILES)
-        self.assertTrue(plan["apps"] and plan["backend-tests"])
-        self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
+        for name in ("credential_keys.py", "request_validation.py"):
+            with self.subTest(name=name):
+                plan = ci.select([f"projects/commons/backend/{name}"], TEST_FILES)
+                self.assertTrue(plan["apps"] and plan["backend-tests"])
+                self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
     def test_edge_manifest_selects_manager_and_edge_jobs(self):

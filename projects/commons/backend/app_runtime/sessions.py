@@ -4,15 +4,15 @@ A browser holds a random key. Only the key's SHA-256 is stored, and Supabase tok
 sealed with a key derived from the manager's caller secret, so a copied file opens nothing.
 One sign-in covers the portal and every app opened from it. Closing it closes them all.
 """
-import base64
-import hmac
 import json
 import os
 import secrets
 import time
 from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
+
+from credential_keys import derived_fernet
 
 from .core import Database, digest
 
@@ -35,7 +35,7 @@ class Sessions(Database):
         super().__init__(path)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.execute('PRAGMA secure_delete=ON')
-        self.box = Fernet(base64.urlsafe_b64encode(hmac.digest(secret.encode(), b'apps-manager-sessions-v1', 'sha256')))
+        self.box = derived_fernet(secret, b'apps-manager-sessions-v1')
 
     def _seal(self, token, refresh_token, expires_in):
         return self.box.encrypt(json.dumps(

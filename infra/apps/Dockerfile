@@ -11,6 +11,7 @@ RUN --mount=type=secret,id=proxy_ca \
     && rm -rf /usr/local/lib/python3.12/site-packages/pip /usr/share/doc/* /usr/share/man/* \
     && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} +
 COPY projects/commons/backend/app_runtime /app/app_runtime
+COPY projects/commons/backend/credential_keys.py /app/credential_keys.py
 COPY projects/commons/backend/request_validation.py /app/request_validation.py
 COPY infra/apps/edge/apps.json /app/edge_apps.json
 RUN find /app -type d -name '__pycache__' -prune -exec rm -rf {} +
