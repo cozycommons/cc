@@ -236,6 +236,36 @@ def test_bo1_kicked_player_comes_back_only_by_asking_after_a_cooldown(bo1):
     assert env.as_user("bob").post(f"{path}/join").status_code == 403
 
 
+def test_bo1_peers_are_listed_only_to_room_members(bo1):
+    env = bo1()
+    room = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp"}).json()
+    path = f"/arcade/bo1/rooms/{room['code']}"
+    env.as_user("bob").get(path)
+    env.hub.relay_attach(room["code"], "alice")
+    env.hub.relay_attach(room["code"], "bob")
+
+    for member in ("alice", "bob"):
+        listed = env.as_user(member).get(f"{path}/peers")
+        assert listed.status_code == 200
+        assert [peer["user_id"] for peer in listed.json()["peers"]] == ["alice", "bob"]
+
+    outsider = env.as_user("cara").get(f"{path}/peers")
+    assert outsider.status_code == 403 and "peers" not in outsider.json()
+    assert "cara" not in env.hub.rooms[room["code"]].members
+
+    env.as_user("cara").get(path)
+    assert env.as_user("cara").get(f"{path}/peers").status_code == 200
+
+    assert env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"}).status_code == 200
+    assert env.as_user("bob").get(f"{path}/peers").status_code == 403
+    assert env.as_user("alice").post(f"{path}/kick", json={"user_id": "cara", "ban": True}).status_code == 200
+    assert env.as_user("cara").get(f"{path}/peers").status_code == 403
+    assert env.as_user("alice").get(f"{path}/peers").json()["member_count"] == 1
+
+    missing = "mp-000000" if room["code"] != "mp-000000" else "mp-000001"
+    assert env.as_user("alice").get(f"/arcade/bo1/rooms/{missing}/peers").status_code == 404
+
+
 def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
     env = bo1()
     zm = env.as_user("host-zm").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()
