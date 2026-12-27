@@ -138,6 +138,77 @@ def set_setting(args):
         print(f"To apply it: coolify app restart {app['uuid']}")
 
 
+WEB_INPUTS = (
+    "projects/commons/web/**", "packages/design-system/**", "packages/canvas/**",
+    "packages/cozy-perf/**", "projects/workout/frontend/src/**",
+    "projects/commons/backend/arcade/bo1_web/**",
+    "projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs",
+    "projects/commons/backend/arcade/game_web/cozy-load.css",
+    "projects/commons/backend/fridge/share_games.json",
+)
+BACKEND_INPUTS = (
+    "projects/commons/backend/**", "packages/design-system/commons/**",
+    "projects/commons/web/package.json", "projects/commons/web/package-lock.json",
+    "projects/commons/web/mcp-view.html", "projects/commons/web/vite.mcp-app.config.js",
+    "projects/commons/web/postcss.config.js",
+    *(f"projects/commons/web/src/{folder}/**" for folder in ("mcp-app", "json-render", "components/ui", "lib", "design")),
+)
+BUILD_INPUTS = {
+    "/projects/commons/backend/Dockerfile": BACKEND_INPUTS,
+    "/projects/commons/web/Dockerfile": WEB_INPUTS,
+    "/projects/commons/backend/compute/Dockerfile": ("projects/commons/backend/**",),
+    "/projects/commons/backend/crowdset/Dockerfile": WEB_INPUTS + (
+        "projects/commons/backend/crowdset/**", "projects/commons/backend/compute/**",
+        "projects/commons/backend/requirements-crowdset.txt",
+    ),
+}
+
+
+def configure_build(args):
+    token = load_token()
+    app = find_app(token, args.app)
+    path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
+    current = call(token, "GET", path)
+    location = current.get("dockerfile_location")
+    if location not in BUILD_INPUTS or current.get("base_directory") != "/":
+        raise Failure("unsupported Dockerfile or build context")
+    patterns = dict.fromkeys([".dockerignore", *BUILD_INPUTS[location]])
+    patterns.update(dict.fromkeys((current.get("watch_paths") or "").splitlines()))
+    settings = {
+        "include_source_commit_in_build": False,
+        "inject_build_args_to_dockerfile": False,
+        "watch_paths": "\n".join(patterns),
+    }
+    keys = []
+    for row in live_settings(token, app):
+        key = row["key"]
+        if row.get("is_buildtime") and not key.startswith("VITE_") and key != "BUILD_MODE":
+            if not row.get("is_runtime") or not KEY_RE.fullmatch(key):
+                raise Failure("review build-only settings first")
+            keys.append(key)
+    print(f"{app['name']} {location}: disable commit and ARG injection, watch these paths")
+    print(settings["watch_paths"])
+    print("Make runtime-only:", ", ".join(sorted(keys)) or "none")
+    if not args.apply:
+        return
+    for key in keys:
+        call(token, "PATCH", envs_path(app), {"key": key, "is_preview": False, "is_buildtime": False})
+        record(f"action=runtime-only app={app['uuid']} key={key}")
+    call(token, "PATCH", path, settings)
+    record(f"action=configure-build app={app['uuid']}")
+    result = call(token, "GET", path)
+    flags = result.get("settings", {})
+    if (flags.get("include_source_commit_in_build") is not False
+            or flags.get("inject_build_args_to_dockerfile") is not False
+            or result.get("watch_paths") != settings["watch_paths"]):
+        raise Failure("build settings did not match after update")
+    runtime = {row["key"] for row in live_settings(token, app)
+               if row.get("is_runtime") and row.get("is_buildtime") is False}
+    if not runtime.issuperset(keys):
+        raise Failure("runtime settings did not match after update")
+    print("Verified settings. The next automatic deployment will use them.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="cozy-env", description="Add or replace one Coolify setting without showing any values."
@@ -151,12 +222,17 @@ def main(argv=None):
     setting.add_argument("key")
     setting.add_argument("--replace", action="store_true", help="replace an existing value without asking")
     setting.add_argument("--build-time", action="store_true", help="also give a new setting to the image build")
+    build = commands.add_parser("configure-build", help="preview the Commons Docker build settings")
+    build.add_argument("app")
+    build.add_argument("--apply", action="store_true", help="apply and verify the settings")
     args = parser.parse_args(argv)
     try:
         if args.command == "login":
             login()
         elif args.command == "list":
             list_settings(args)
+        elif args.command == "configure-build":
+            configure_build(args)
         else:
             set_setting(args)
     except Failure as err:
