@@ -6,7 +6,7 @@ operational limits: [README.md](README.md).
 ## Components
 
 - `projects/commons/backend/analytics.py`: legacy `/track/pageview` plus bounded, versioned
-  `/track/events`. New identity comes from live Supabase Auth, not unsigned JWTs.
+  `/track/events`. New identity comes from the locally verified Supabase JWT, never an unverified one.
   New metrics exclude all legacy rows.
 - `projects/commons/web/src/analytics/RouteAnalytics.jsx`: route entry, navigation, auth
   transitions, visible-page heartbeat, and visibility return. Its shared event

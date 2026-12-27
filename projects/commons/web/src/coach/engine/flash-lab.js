@@ -1,3 +1,4 @@
+import { HUD_FX, HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
 import { coachFetch } from "./coachBridge.js";
 // 3D KAY/O Flash Grader overlay, forgiving green pop-flash alternative arcs,
 // and interactive Flash Lab trajectory sandbox inside /watch3d.
@@ -52,14 +53,13 @@ function makeTubeMesh(colorHex, opacity = 0.94) {
   const geo = new THREE.BufferGeometry();
   const mat = new THREE.MeshBasicMaterial({
     color: colorHex,
-    transparent: true,
+    ...WORLD_FX,
     opacity,
-    depthWrite: false,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.visible = false;
   mesh.frustumCulled = false;
-  mesh.renderOrder = 10;
+  mesh.renderOrder = ORDER.path;
   return mesh;
 }
 
@@ -95,40 +95,41 @@ export function createFlashLab({
   const group = new THREE.Group();
   scene.add(group);
 
-  const actualTube = makeTubeMesh(0xff9d47, 0.78);
-  const altTube = makeTubeMesh(0x4ef2a1, 0.96);
+  const actualTube = makeTubeMesh(RECORDED, 0.78);
+  const altTube = makeTubeMesh(HYPOTHETICAL, 0.96);
   const actualPopMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.28, 14, 10),
-    new THREE.MeshBasicMaterial({ color: 0xff9d47, transparent: true, opacity: 0.85, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: RECORDED, ...WORLD_FX, opacity: 0.85 })
   );
   const altPopMesh = new THREE.Mesh(
     new THREE.SphereGeometry(0.36, 16, 12),
-    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.95, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, ...WORLD_FX, opacity: 0.95 })
   );
   const altPopRing = new THREE.Mesh(
     new THREE.RingGeometry(0.45, 0.65, 24),
-    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthWrite: false })
+    new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, side: THREE.DoubleSide, ...WORLD_FX, opacity: 0.85 })
   );
+  actualPopMesh.renderOrder = altPopMesh.renderOrder = altPopRing.renderOrder = ORDER.guide;
   altPopRing.rotation.x = -Math.PI / 2;
   // Floating aim ring 4.5 m out along the suggested throw's aim direction so you see where to aim.
   const aimRing = new THREE.Mesh(
     new THREE.RingGeometry(0.14, 0.22, 24),
-    new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
+    new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, side: THREE.DoubleSide, ...HUD_FX, opacity: 0.95 })
   );
-  aimRing.renderOrder = 12;
+  aimRing.renderOrder = ORDER.aim;
   const anchorMark = new THREE.Mesh(
     new THREE.RingGeometry(0.12, 0.2, 24),
-    new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false })
+    new THREE.MeshBasicMaterial({ color: 0xffe066, side: THREE.DoubleSide, ...HUD_FX, opacity: 0.95 })
   );
-  anchorMark.renderOrder = 13;
+  anchorMark.renderOrder = ORDER.anchor;
   anchorMark.visible = false;
   // Animated flash orb + pop burst so you can WATCH the throw fly, bounce, and pop live.
-  const simOrbMat = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.98, depthWrite: false });
+  const simOrbMat = new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, ...WORLD_FX, opacity: 0.98 });
   const simOrb = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), simOrbMat);
-  simOrb.renderOrder = 11;
-  const simBurstMat = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0, depthWrite: false });
+  simOrb.renderOrder = ORDER.guide;
+  const simBurstMat = new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, ...WORLD_FX, opacity: 0 });
   const simBurst = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), simBurstMat);
-  simBurst.renderOrder = 11;
+  simBurst.renderOrder = ORDER.guide;
   actualPopMesh.visible = false;
   altPopMesh.visible = false;
   altPopRing.visible = false;
@@ -138,15 +139,15 @@ export function createFlashLab({
   group.add(actualTube, altTube, actualPopMesh, altPopMesh, altPopRing, aimRing, anchorMark, simOrb, simBurst);
 
   const holdMats = {
-    pop: new THREE.MeshBasicMaterial({ color: 0x4ef2a1, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }),
-    slow: new THREE.MeshBasicMaterial({ color: 0xffc65c, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false }),
-    miss: new THREE.MeshBasicMaterial({ color: 0xff6b6b, side: THREE.DoubleSide, transparent: true, opacity: 0.75, depthTest: false }),
+    pop: new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, side: THREE.DoubleSide, ...HUD_FX, opacity: 0.9 }),
+    slow: new THREE.MeshBasicMaterial({ color: 0xffc65c, side: THREE.DoubleSide, ...HUD_FX, opacity: 0.9 }),
+    miss: new THREE.MeshBasicMaterial({ color: 0xff6b6b, side: THREE.DoubleSide, ...HUD_FX, opacity: 0.75 }),
   };
   const holdGeo = new THREE.RingGeometry(0.35, 0.6, 28);
   const holdPool = Array.from({ length: MAX_HOLDS }, () => {
     const m = new THREE.Mesh(holdGeo, holdMats.miss);
     m.rotation.x = -Math.PI / 2;
-    m.renderOrder = 12;
+    m.renderOrder = ORDER.aim;
     m.visible = false;
     group.add(m);
     return m;
@@ -154,9 +155,10 @@ export function createFlashLab({
 
   // Pooled bounce rings (up to 4)
   const bounceGeo = new THREE.RingGeometry(0.18, 0.30, 18);
-  const bounceMat = new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+  const bounceMat = new THREE.MeshBasicMaterial({ color: 0xffd166, side: THREE.DoubleSide, ...WORLD_FX, opacity: 0.9 });
   const bounceRings = Array.from({ length: 4 }, () => {
     const m = new THREE.Mesh(bounceGeo, bounceMat);
+    m.renderOrder = ORDER.guide;
     m.visible = false;
     group.add(m);
     return m;
@@ -164,10 +166,11 @@ export function createFlashLab({
 
   // Pooled coverage dots for Flash Lab (green = pop-flash <=250 ms, amber = >250 ms)
   const dotGeo = new THREE.SphereGeometry(0.22, 10, 8);
-  const dotMatPop = new THREE.MeshBasicMaterial({ color: 0x4ef2a1, transparent: true, opacity: 0.88 });
-  const dotMatSlow = new THREE.MeshBasicMaterial({ color: 0xffc65c, transparent: true, opacity: 0.72 });
+  const dotMatPop = new THREE.MeshBasicMaterial({ color: HYPOTHETICAL, ...WORLD_FX, opacity: 0.88 });
+  const dotMatSlow = new THREE.MeshBasicMaterial({ color: 0xffc65c, ...WORLD_FX, opacity: 0.72 });
   const dotPool = Array.from({ length: MAX_DOTS }, () => {
     const m = new THREE.Mesh(dotGeo, dotMatPop);
+    m.renderOrder = ORDER.guide;
     m.visible = false;
     group.add(m);
     return m;
@@ -186,7 +189,7 @@ export function createFlashLab({
   let camMode = "eyes"; // "eyes" | "orbit"
   let inspecting = false;
   let animPath = null; // [[t, x, y, z], ...]
-  let animColor = 0x4ef2a1;
+  let animColor = HYPOTHETICAL;
   let animElapsed = 0;
   let singlePreview = false;
   let labKind = "underhand";
@@ -431,7 +434,7 @@ export function createFlashLab({
     if (showBetter && f.alternative) {
       const alt = f.alternative;
       animPath = Array.isArray(alt.path) && alt.path.length >= 2 ? alt.path : null;
-      animColor = 0x4ef2a1;
+      animColor = HYPOTHETICAL;
       animElapsed = 0;
       if (origin && typeof alt.yaw === "number" && typeof alt.pitch === "number") {
         const oW = W(origin.x, origin.y, origin.z);
@@ -443,7 +446,7 @@ export function createFlashLab({
       }
     } else {
       animPath = Array.isArray(f.actual_path) && f.actual_path.length >= 2 ? f.actual_path : null;
-      animColor = 0xff9d47;
+      animColor = RECORDED;
       animElapsed = 0;
       if (origin) {
         let yaw = playerEye?.yaw ?? 0;
@@ -496,7 +499,7 @@ export function createFlashLab({
     setArc(altTube, res.path, 0.05);
     if (Array.isArray(res.path) && res.path.length >= 2) {
       animPath = res.path;
-      animColor = 0x4ef2a1;
+      animColor = HYPOTHETICAL;
       singlePreview = true;
     }
     if (Array.isArray(res.pop) && res.pop.length >= 4) {

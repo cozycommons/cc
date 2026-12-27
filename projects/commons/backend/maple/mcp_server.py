@@ -11,10 +11,9 @@ touches that account's rows. All tools are reads.
 from __future__ import annotations
 
 import json
-import os
 
 from mcp_validation import FastMCP
-from supabase import create_client
+from supabase_http import shared_service_client
 
 from . import accounts, logic
 from .accounts import AccountError
@@ -23,9 +22,7 @@ mcp = FastMCP("maple")
 
 
 def _account(api_token: str):
-    supabase = create_client(
-        os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
-    )
+    supabase = shared_service_client()
     try:
         account = accounts.get_account_by_token(supabase, api_token)
     except AccountError as e:

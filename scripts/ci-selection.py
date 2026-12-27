@@ -30,7 +30,7 @@ INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SHARD_LIMITS = (20, 60, 120)
 FRONTEND_SHARD_LIMITS = (30, 100)
 FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
-JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge", "arcade-relay")
+JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "chat", "clients", "fridge", "arcade-relay")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 MIGRATION_TESTS = {
@@ -50,6 +50,7 @@ SHARED_BACKEND_INPUTS = {
     "scripts/ci-rest-proxy.py", "scripts/lib/supabase-db-url.sh",
     "scripts/test-supabase-db-url.sh",
     "scripts/test-migration-upgrades.sh",
+    "scripts/migrations.py", "scripts/test_migrations.py",
 }
 
 
@@ -60,9 +61,6 @@ TRIPS_SHARED_INPUTS = SHARED_BACKEND_INPUTS | {
 }
 ENV_EXAMPLES = {"projects/commons/backend/.env.example", "projects/commons/web/.env.example"}
 LINT_INPUTS = {".hadolint.yaml", ".oxlintrc.json", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt"}
-COURTSIDE_CONTRACT_INPUTS = {
-    "frontend/home-integrity.js", "frontend/simulation-contract.js", "scripts/check-simulation-contract.mjs",
-}
 MCP_PROVIDER_TESTS = {
     "test_arcade_agent_tools.py", "test_beli_agent_tools.py", "test_espn_agent_tools.py",
     "test_floor_planner_agent_integration.py", "test_fridge_mcp.py", "test_maple_mcp.py",
@@ -107,7 +105,6 @@ def select(paths, test_files):
     bikes = False
     apps = False
     workout = app_edge = False
-    courtside_backend = courtside_frontend = False
     clients = trips = mcp_providers = migrations = False
     chat = False
     fridge = False
@@ -156,15 +153,7 @@ def select(paths, test_files):
             or (path.startswith("scripts/") and "migration" in Path(path).name)
         ):
             migrations = True
-        if path.startswith("projects/courtside/"):
-            relative = path.removeprefix("projects/courtside/")
-            if relative in COURTSIDE_CONTRACT_INPUTS or relative.startswith("tests/fixtures/"):
-                courtside_backend = courtside_frontend = True
-            elif relative.startswith("frontend/") or relative.endswith(".test.mjs"):
-                courtside_frontend = True
-            else:
-                courtside_backend = True
-        elif path.startswith("projects/fridge/"):
+        if path.startswith("projects/fridge/"):
             fridge = True
         elif path.startswith("projects/arcade-relay/"):
             arcade_relay = True
@@ -278,14 +267,14 @@ def select(paths, test_files):
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
                 migrations = True
-                compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
+                compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
             migrations = True
-            compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
+            compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = True
             cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
@@ -326,8 +315,6 @@ def select(paths, test_files):
         "cozy-apps": bool(cozy_app_dirs),
         "cozy_app_dirs": sorted(cozy_app_dirs),
         "app-edge": app_edge,
-        "courtside-backend": courtside_backend,
-        "courtside-frontend": courtside_frontend,
         "clients": clients,
         "chat": chat,
         "fridge": fridge,
@@ -406,16 +393,9 @@ def balanced_shard(root, files, shard, shards):
     return sorted(assignments[shard - 1])
 
 
-def courtside_shard(root, shard, shards=3):
-    deferred_file = root / ".train-deferred"
-    deferred = set(deferred_file.read_text().splitlines()) if deferred_file.exists() else set()
-    tests = [path.relative_to(root).as_posix() for path in (root / "tests").rglob("test_*.py")]
-    return balanced_shard(root, [path for path in tests if path not in deferred], shard, shards)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("plan", "run", "gate", "courtside-shard"))
+    parser.add_argument("command", choices=("plan", "run", "gate"))
     parser.add_argument("target", nargs="?", choices=("frontend", "backend"))
     parser.add_argument("--shard", type=int)
     parser.add_argument("--shards", type=int)
@@ -423,7 +403,7 @@ def main():
     sharding = args.shard is not None or args.shards is not None
     if sharding and (args.shard is None or args.shards is None):
         parser.error("--shard and --shards must be used together")
-    if sharding and not (args.command == "courtside-shard" or (args.command == "run" and args.target in {"frontend", "backend"})):
+    if sharding and not (args.command == "run" and args.target in {"frontend", "backend"}):
         parser.error("shard options only apply to frontend or backend tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
@@ -460,12 +440,6 @@ def main():
             subprocess.run(["projects/commons/backend/.venv/bin/python", "-m", "pytest", *files, "-q", "--durations=20"], check=True)
         else:
             parser.error("run requires a target")
-    elif args.command == "courtside-shard":
-        shard = args.shard if sharding else int(os.environ["CI_SHARD"])
-        files = courtside_shard(Path.cwd(), shard, args.shards if sharding else 3)
-        if not files:
-            raise ValueError("Selected Courtside shard has no test files")
-        subprocess.run(["python", "-m", "pytest", "-q", "--durations=20", "-p", "no:cacheprovider", *files], check=True)
     elif args.command == "gate":
         if not args.target:
             parser.error("gate requires a target")

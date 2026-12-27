@@ -1,3 +1,4 @@
+import { lighting, reflections } from './rhinoLighting';
 import { dress } from './rhinoModels';
 import { rigBram } from './rhinoBram';
 import { rigLyra } from './rhinoLyra';
@@ -14,18 +15,27 @@ function grain() {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#ddd';
   ctx.fillRect(0, 0, 512, 512);
-  for (const size of [32, 8, 3, 1]) {
+  for (const size of [32, 8, 3]) {
     for (let i = 0; i < 380000 / (size * size); i++) {
       ctx.fillStyle = random() > 0.5 ? '#fff6' : '#34260e26';
       ctx.fillRect(random() * 512, random() * 512, size * random(), size * random());
     }
   }
+  const pixels = ctx.getImageData(0, 0, 512, 512);
+  const data = pixels.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const grain = (random() - 0.5) * 32;
+    data[i] += grain;
+    data[i + 1] += grain;
+    data[i + 2] += grain;
+  }
+  ctx.putImageData(pixels, 0, 0);
   const map = new T.CanvasTexture(canvas);
   map.wrapS = map.wrapT = T.RepeatWrapping;
   return map;
 }
 
-export function nature(scene, hero, sun, renderer) {
+export function nature(scene, hero, sun, renderer, bounce) {
   const textures = grain();
   const resources = new Set([textures]);
   const keep = (item) => {
@@ -37,6 +47,7 @@ export function nature(scene, hero, sun, renderer) {
       new T.MeshStandardMaterial({ color, roughness, map: textures, bumpMap: textures, bumpScale }),
     );
   }
+  const environment = keep(reflections());
   const hide = material(0xa79e8d, 0.96, 0.012);
   // Bake ambient shading into the lofts once, keeping shared eyes and ears independent.
   const coatMaterials = new Map();
@@ -158,6 +169,8 @@ export function nature(scene, hero, sun, renderer) {
   const leather = skinMap();
   hide.map = hide.bumpMap = leather;
   hide.bumpScale = 0.026;
+  hide.envMap = environment;
+  hide.envMapIntensity = 0.22;
   const legs = [],
     hocks = [],
     ears = [],
@@ -607,22 +620,15 @@ export function nature(scene, hero, sun, renderer) {
     grassMeshes.add(m);
   }
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.BasicShadowMap;
+  renderer.shadowMap.type = T.PCFShadowMap;
   sun.castShadow = true;
-  sun.shadow.mapSize.set(768, 768);
   Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 44 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.025;
   scene.add(sun.target);
   const sky = keep(new T.SphereGeometry(132, 32, 24));
-  const skyColors = [];
-  for (let i = 0; i < sky.attributes.position.count; i++) {
-    const t = T.MathUtils.clamp(sky.attributes.position.getY(i) / 95, 0, 1);
-    const c = new T.Color(0xfff0cd).lerp(new T.Color(0x559fe0), Math.sqrt(t));
-    skyColors.push(c.r, c.g, c.b);
-  }
-  sky.setAttribute('color', new T.Float32BufferAttribute(skyColors, 3));
+  const { light, track } = lighting(scene, sun, bounce, sky);
   const dome = mesh(
     scene,
     sky,
@@ -662,8 +668,7 @@ export function nature(scene, hero, sun, renderer) {
   function biome(index) {
     terrain = index;
     grassMeshes.clear();
-    scene.fog.color.setHex([0xd3e1e5, 0xf3c297, 0xc9def4][index]);
-    sun.color.setHex([0xffecd0, 0xffdaab, 0xf5f9ff][index]);
+    light(['trail', 'canyon', 'snow'][index]);
     for (let i = 0; i < coords.count; i++) {
       const h = original[i * 3 + 1];
       const elevation = index === 1 ? Math.floor(h / 4) * 3.15 : index === 2 ? h * 1.36 : h;
@@ -679,13 +684,14 @@ export function nature(scene, hero, sun, renderer) {
     mountain.computeBoundingSphere();
     leaves.color.setHex(index === 2 ? 0xbddfea : 0xffffff);
   }
-  const bark = material(0x654029);
-  const leaves = keep(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }));
+  const bark = material(0x69412d, 0.9, 0.044);
+  const leaves = keep(new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 0.74 }));
   const trunk = keep(new T.CylinderGeometry(0.035, 0.157, 3.96, 10));
   const pine = keep(evergreen());
-  const snow = material(0xf7fbff);
+  const snow = material(0xf7fbff, 0.69, 0.008);
   function tree(parent, x, y, z) {
     const tree = joint(parent, x, y, z);
+    tree.name = 'evergreen';
     mesh(tree, trunk, bark, 0, 1.98, 0);
     mesh(tree, pine, leaves);
     if (terrain === 2) {
@@ -731,25 +737,22 @@ export function nature(scene, hero, sun, renderer) {
   const fallback = joint(body, 0, 0, 0);
   for (const part of hero.children.slice())
     if (part !== body) (part === bellyShadow || contacts.includes(part) ? body : fallback).add(part);
-  const bram = keep(dress(body, 'bram', rigBram, [fallback]));
-  const pony = unicorn({ sculpt, hero, keep, mesh, joint, material, oval, black });
-  const lyra = keep(dress(pony.horse, 'lyra', rigLyra, [...pony.horse.children]));
-  const hoofShade = bellyShadow.clone();
-  hoofShade.scale.set(1.3, 2.85, 1);
-  pony.horse.add(hoofShade);
-  const mouth = joint(head, 0, -0.608, -1.328);
-  function socket(wrapper, key, original) {
-    return {
-      getWorldPosition(target) {
-        return (wrapper.rig?.[key] ?? original).getWorldPosition(target);
-      },
-    };
+  const bram = keep(dress(body, 'bram', rigBram, [fallback], environment));
+  let pony, lyra;
+  function ensureLyra() {
+    if (pony) return;
+    pony = unicorn({ hero, keep, mesh, joint, material, oval, black });
+    lyra = keep(dress(pony.horse, 'lyra', rigLyra, [...pony.horse.children], environment));
+    const hoofShade = bellyShadow.clone();
+    hoofShade.scale.set(1.3, 2.85, 1);
+    pony.horse.add(hoofShade);
   }
+  const mouth = joint(head, 0, -0.608, -1.328);
   let stride = 0,
     run = 0,
     tuck = 0,
     charge = 0;
-  const sunOffset = new T.Vector3(-8, 13, -5);
+
   return {
     overhead(on, indoors = false) {
       dome.visible = !indoors;
@@ -757,29 +760,43 @@ export function nature(scene, hero, sun, renderer) {
       scene.fog.density = on ? 0.001 : 0.026;
     },
     biome,
-    mouth: socket(bram, 'mouth', mouth),
-    tip: socket(lyra, 'tip', pony.tip),
+    light,
+    environment,
+    mouth: {
+      getWorldPosition(target) {
+        return (bram.rig?.mouth ?? mouth).getWorldPosition(target);
+      },
+    },
+    tip: {
+      getWorldPosition(target) {
+        return (lyra.rig?.tip ?? pony.tip).getWorldPosition(target);
+      },
+    },
     hide() {
-      pony.horse.visible = false;
+      if (pony) pony.horse.visible = false;
       body.visible = false;
     },
     flail(t) {
-      const rig = pony.horse.visible ? lyra.rig : bram.rig;
+      const rig = pony?.horse.visible ? lyra.rig : bram.rig;
       if (rig) rig.animate(t, 0, 1, 0, false, 1 / 60, t);
-      else if (pony.horse.visible) pony.flail(t);
+      else if (pony?.horse.visible) pony.flail(t);
       else
         legs.forEach((leg, i) => {
           leg.rotation.x = 0.74 * sin(17 * t + i * 2.23);
         });
     },
     together() {
+      ensureLyra();
       pony.horse.position.x = 2.35;
       pony.horse.visible = true;
       body.visible = true;
     },
     select(magic) {
-      pony.horse.position.x = 0;
-      pony.horse.visible = magic;
+      if (magic) ensureLyra();
+      if (pony) {
+        pony.horse.position.x = 0;
+        pony.horse.visible = magic;
+      }
       body.visible = !magic;
     },
     grass,
@@ -806,8 +823,8 @@ export function nature(scene, hero, sun, renderer) {
       torso.rotation.z = 0.029 * ground * sin(stride);
       wind.value = time;
       if (body.visible) bram.rig?.animate(time, run, tuck, charge, fire, dt, 0);
-      if (pony.horse.visible && lyra.rig) lyra.rig.animate(time, run, tuck, charge, fire, dt, 0);
-      else if (pony.horse.visible) pony.animate(time, run, tuck, stride, blink);
+      if (pony?.horse.visible && lyra.rig) lyra.rig.animate(time, run, tuck, charge, fire, dt, 0);
+      else if (pony?.horse.visible) pony.animate(time, run, tuck, stride, blink);
       for (const m of grassMeshes) m.visible = Math.abs(m.position.z - hero.position.z) < 19;
       legs.forEach((leg, i) => {
         const phase = stride + (i === 0 || i === 3 ? 0 : PI) + (i % 2 ? 0.34 : 0);
@@ -840,8 +857,7 @@ export function nature(scene, hero, sun, renderer) {
         : 0.195 * sin(time * 3.8) + 0.23 * Math.pow(Math.max(0, sin(time * 1.724)), 6);
       ears[0].rotation.x = 0.27 * sin(time * 4) - 0.38 * charge;
       ears[1].rotation.x = 0.24 * cos(time * 3) - 0.38 * charge;
-      sun.target.position.copy(hero.position);
-      sun.position.copy(hero.position).add(sunOffset);
+      track(hero.position);
       dome.position.copy(hero.position);
     },
     dispose() {

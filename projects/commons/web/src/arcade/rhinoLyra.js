@@ -2,7 +2,7 @@ import * as T from 'three';
 
 // “Arabian Horse” by vinish.dev · https://vinish.dev/free-3d-models/horses
 // CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/
-// The GLB is unchanged. Lyra adds a spiral horn, spell light and blended motion.
+// The GLB is compressed and keeps three of its six clips (see rhinoModels.md). Lyra adds a spiral horn, spell light and blended motion.
 export function rigLyra(gltf) {
   const model = new T.Group();
   const horse = gltf.scene;

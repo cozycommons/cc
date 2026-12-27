@@ -1,6 +1,9 @@
 .rhino {
   position: fixed;
   inset: 0;
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
   background: #99e2ff;
   touch-action: none;
   user-select: none;
@@ -26,9 +29,9 @@
   gap: 10px;
 }
 .rhino header {
-  top: 16px;
-  left: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: calc(16px + var(--safe-left));
+  right: calc(16px + var(--safe-right));
   justify-content: space-between;
   pointer-events: none;
 }
@@ -123,8 +126,8 @@
   }
   .rhino footer {
     gap: 6px;
-    right: 10px;
-    bottom: 30px;
+    right: calc(10px + var(--safe-right));
+    bottom: calc(30px + var(--safe-bottom));
   }
   .rhino footer button {
     font-size: 12px;
@@ -137,14 +140,15 @@
     bottom: 76px;
   }
   .rhino button.rhino-stick {
-    left: 10px;
+    left: calc(10px + var(--safe-left));
+    bottom: calc(26px + var(--safe-bottom));
     width: 104px;
     height: 104px;
   }
 }
 @media (max-width: 620px) {
   .rhino section {
-    top: 72px;
+    top: calc(72px + env(safe-area-inset-top, 0px));
     font-size: 13px;
   }
 }
@@ -184,9 +188,9 @@
 }
 @media (pointer: coarse), (max-width: 760px) {
   .rhino .rhino-switch {
-    bottom: 108px;
+    bottom: calc(108px + var(--safe-bottom));
     left: auto;
-    right: 76px;
+    right: calc(76px + var(--safe-right));
     font-size: 13px;
     padding: 7px;
   }

@@ -566,11 +566,14 @@ class BaseRoomHub:
                 if member.user_id != room.host_user_id and not self._present(member, now, self.member_stale_s):
                     self._remove(room, member, "timeout")
 
+    def _room_not_found(self) -> HTTPException:
+        return HTTPException(404, f"{self.label} room not found or closed.")
+
     def _room(self, code: str) -> Any:
         self.sweep()
         room = self.rooms.get(code)
         if room is None:
-            raise HTTPException(404, f"{self.label} room not found or closed.")
+            raise self._room_not_found()
         return room
 
     def _hosted_room(self, code: str, user_id: str) -> Any:

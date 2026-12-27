@@ -1,3 +1,4 @@
+import { followCamera } from './rhinoCamera';
 import { haunt } from './rhinoHaunt';
 import { tracks } from './rhinoTrain';
 import { cutout } from './rhinoCutout';
@@ -18,6 +19,7 @@ export function rush({
   shape,
   camera,
   renderer,
+  quality,
   canvas,
   report,
   world,
@@ -25,8 +27,9 @@ export function rush({
   paints,
 }) {
   const sound = gameSound(),
-    effects = createEffects(scene, landscape.mouth, landscape.tip);
+    effects = createEffects(scene, landscape.mouth, landscape.tip, landscape.environment);
   landscape.overhead(true);
+  landscape.light('rush');
   landscape.select(false);
   scene.fog.density = 0.014;
   camera.far = 270;
@@ -88,7 +91,7 @@ export function rush({
     return { frame, panel, z, broken: false, warned: false };
   });
   const finish = roofs.at(-1);
-  const kito = giraffe(hero, shape);
+  let kito;
   const portal = cutout(world, -40);
   let passed = false;
   let continuation;
@@ -124,15 +127,18 @@ export function rush({
     ['Here we go!', 'Up and over!', 'That was close!', 'Bram, melt that sign!', 'Moonbridge!'],
   ];
   function speak(index, priority = false) {
-    if (kito.visible) return;
+    if (kito?.visible) return;
     if (!priority && t < until) return;
     phrase = speech[+magic][index];
     until = t + (index > 1 ? 1.85 : 1.2);
     sound.say(magic ? 'LyraRoad' : 'BramRoad', phrase);
   }
+  const follow = followCamera();
   function reset() {
+    follow.reset();
     sound.silence();
-    passed = kito.visible = false;
+    passed = false;
+    if (kito) kito.visible = false;
     portal.model.visible = true;
     t = ySpeed = jump = dash = fire = until = dead = 0;
     started = magic = won = bridgeOn = bridge.visible = false;
@@ -181,19 +187,20 @@ export function rush({
     if (code === 'KeyQ') {
       fire = 0;
       if (magic) {
+        kito ??= giraffe(hero, shape);
         kito.visible = true;
         magic = false;
         landscape.hide();
       } else {
-        magic = !kito.visible;
-        kito.visible = false;
+        magic = !kito?.visible;
+        if (kito) kito.visible = false;
         landscape.select(magic);
       }
       sound.play('magic');
     }
     if (code === 'Space') jump = 0.18;
     if (code === 'ShiftLeft') dash = 0.26;
-    if (code === 'KeyF' && !kito.visible) {
+    if (code === 'KeyF' && !kito?.visible) {
       fire = magic ? 0.95 : 2.25;
       sound.play(magic ? 'magic' : 'fire');
       if (magic) {
@@ -256,7 +263,7 @@ export function rush({
     const x = stick.x + key('KeyD', 'ArrowRight') - key('KeyA', 'ArrowLeft'),
       z = stick.y + key('KeyS', 'ArrowDown') - key('KeyW', 'ArrowUp');
     if (Math.hypot(x, z) > 0.1) start();
-    const waiting = !passed && pos.z <= -37.99 && !kito.visible;
+    const waiting = !passed && pos.z <= -37.99 && !kito?.visible;
     if (started && !waiting) t += dt;
     street.position.z = (t * 13) % 120;
     city.step(dt, t);
@@ -280,7 +287,7 @@ export function rush({
     pos.x = T.MathUtils.clamp(pos.x + x * pace * dt, -13, 13);
     pos.z += (dash > 0 && z === 0 ? -1 : z) * pace * dt;
     if (!passed) {
-      if (!kito.visible || Math.abs(pos.x) > 1.2) pos.z = Math.max(-38, pos.z);
+      if (!kito?.visible || Math.abs(pos.x) > 1.2) pos.z = Math.max(-38, pos.z);
       else if (pos.z <= -40) {
         passed = true;
         portal.model.visible = false;
@@ -314,7 +321,7 @@ export function rush({
       pos.y = 3.35;
       ySpeed = 0;
     }
-    if (keys.has('KeyF') && !magic && !kito.visible) fire = Math.max(fire, 0.4);
+    if (keys.has('KeyF') && !magic && !kito?.visible) fire = Math.max(fire, 0.4);
     let danger = false;
     for (const s of signs) {
       s.frame.position.z = s.z + t * 13;
@@ -344,13 +351,13 @@ export function rush({
     if (pos.y < 0.38) {
       dead = 1.45;
       sound.play('fall');
-      if (!kito.visible) sound.say(magic ? 'Lyra' : 'Bram', 'Nooo!');
+      if (!kito?.visible) sound.say(magic ? 'Lyra' : 'Bram', 'Nooo!');
       phrase = 'Nooo!';
       until = t + 1.45;
     }
     if (crossing && !dead && pos.z <= -102 && pos.z >= -108 && old >= 3.35 && pos.y <= 3.35 && ySpeed < 0) {
       world.visible = false;
-      kito.visible = false;
+      if (kito) kito.visible = false;
       hero.rotation.set(0, 0, 0);
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
@@ -363,6 +370,7 @@ export function rush({
           shape,
           camera,
           renderer,
+          quality,
           canvas,
           report,
           shapes,
@@ -392,12 +400,12 @@ export function rush({
     hero.rotation.y = -x * 0.72;
     landscape.animate(t, Math.hypot(x, z) > 0.1, !ground, dash > 0, fire > 0, dt, pace, 0, false);
     effects.animate(dt, t, fire > 0, canvas.height, 0, magic);
-    if (kito.visible) kito.userData.flail(Math.hypot(x, z) > 0.1 ? t * 0.55 : 0);
+    if (kito?.visible) kito.userData.flail(Math.hypot(x, z) > 0.1 ? t * 0.55 : 0);
     const hint =
       crossing && pos.z < -89 && !danger && !dead
         ? 'Run to the roof edge · Jump to the tracks'
         : !passed && pos.z < -22 && !dead && (!danger || pos.z <= -35)
-          ? kito.visible
+          ? kito?.visible
             ? 'Line up with the giraffe · Go through'
             : 'Giraffe gate · Switch to Kito'
           : dead
@@ -407,7 +415,7 @@ export function rush({
               : !started
                 ? 'Move to ride · Jump between roofs'
                 : danger
-                  ? magic || kito.visible
+                  ? magic || kito?.visible
                     ? 'Switch to Bram · Fire at the sign'
                     : 'Fire now to melt the sign'
                   : !bridgeOn && pos.z < -29 && pos.z > -65
@@ -417,13 +425,13 @@ export function rush({
                     : 'Jump from the arrows · Reach the blue truck';
     const caption = !won && t < until ? phrase : '';
     const progress = Math.max(0, Math.min(100, Math.round((-pos.z / (crossing ? 105 : 92)) * 100)));
-    const token = [hint, kito.visible, magic, caption, progress].join();
+    const token = [hint, kito?.visible, magic, caption, progress].join();
     if (token !== prev) {
       prev = token;
       report({
         rush: true,
         unlocked: true,
-        giraffe: kito.visible,
+        giraffe: !!kito?.visible,
         level,
         won,
         magic,
@@ -435,6 +443,7 @@ export function rush({
   }
   function frame(now) {
     let delta = Math.min(continuation?.cinematic() ? 0.5 : 0.09, (now - last) / 1000);
+    const frameTime = delta;
     last = now;
     while (delta > 0) {
       const dt = Math.min(delta, 1 / 60);
@@ -445,13 +454,14 @@ export function rush({
       renderer.render(scene, camera);
       return;
     }
+    const focus = follow.track(pos, frameTime);
     const far = camera.aspect < 0.8 ? 12 : 9;
     camera.position.set(
-      pos.x + Math.sin(yaw) * far,
-      7.85 + Math.max(0, pos.y - 3) * 0.56,
-      pos.z + far * Math.cos(yaw),
+      focus.x + Math.sin(yaw) * far,
+      7.85 + Math.max(0, focus.y - 3) * 0.56,
+      focus.z + far * Math.cos(yaw),
     );
-    camera.lookAt(pos.x, 3, pos.z - 4);
+    camera.lookAt(focus.x, 3, focus.z - 4);
     renderer.render(scene, camera);
   }
   const ob = new ResizeObserver(() => {
@@ -460,7 +470,7 @@ export function rush({
     renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
   });
   ob.observe(canvas);
-  renderer.setAnimationLoop(frame);
+  quality.loop(frame);
   return {
     sound,
     action,
@@ -472,7 +482,7 @@ export function rush({
       return continuation?.snapshot() ?? null;
     },
     dispose() {
-      renderer.setAnimationLoop(null);
+      quality.dispose();
       ob.disconnect();
       canvas.parentElement?.removeEventListener('pointerdown', start);
       window.removeEventListener('keydown', down);

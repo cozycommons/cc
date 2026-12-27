@@ -15,7 +15,9 @@ export function practicePlan({serial, board, current, hold, queue, canHold, focu
   const danger = maxHeight >= 12 || (maxHeight >= 9 && holes >= 3);
   const effective = danger ? 'survive' : focus;
   const steps = plan({board: well, current, hold, queue, canHold, profile: FOCUS[effective], depth: 2, beam: 3});
+  const [first] = steps;
+  const reason = first?.reasons.map(text => text[0].toUpperCase() + text.slice(1) + '.').join(' ');
   return {serial,
     ghosts: steps.map(({piece, cells}, i) => ({kind: 'ghost', piece, cells, n: i + 1})),
-    hint: steps[0] ? {piece: steps[0].piece, hold: steps[0].useHold, reason: steps[0].reasons[0], focus: effective, danger} : null};
+    hint: first ? {piece: first.piece, hold: first.useHold, reason, focus: effective, danger} : null};
 }

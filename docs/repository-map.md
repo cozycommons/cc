@@ -62,13 +62,14 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Module | Role |
 | --- | --- |
 | `sousvide/model.py` | Heat conduction through the steak (stdlib only) |
+| `sousvide/thermal.py` | Shared v2 surface heat and moisture balance for Chefs, sous vide and the 2-D reference |
 | `sousvide/calibrate.py` | Fits the model's constants to a probe log or many finished cooks |
-| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
+| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/forecast`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
 | `sousvide/bridge.py`, `sousvide/selfhost.py` | Self-hosted home server: page, planner and live probe readings on one port. The public API never mounts it. |
 | `sousvide/experiments/` | Offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API) |
 | `chefs/roast.py` | Plans reverse sears and oven roasts on the sous vide model, and fits an oven's coefficient to probe logs |
 | `chefs/store.py` | A signed-in cook's logged cooks (`chefs_cooks`, migration 0099) |
-| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/tune`, `/chefs/cooks` |
+| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/forecast`, `/chefs/roast/tune`, `/chefs/cooks` |
 
 `/chefs/science` shows the sources and model limits.
 
@@ -80,7 +81,6 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `chefs/` | [Cozy Chefs](https://chefs.cozycommons.dev), public Worker, browser oven solver, cook storage and Canvas |
 | `chat/` | [Cozy Chat](../projects/chat/README.md) |
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
-| `courtside/` | Self-hosted fantasy basketball lab ([doc](cozy-courtside.md), [agent rules](../projects/courtside/AGENTS.md)) |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `loop/` | [Loop](../projects/loop/README.md) |
@@ -93,6 +93,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `vital/` | VITAL Brooklyn occupancy at `https://vital.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline ([doc](cozy-vital.md)) |
 | `vpn/` | [Cozy VPN](../projects/vpn/README.md) |
 | `workout/` | [Reference Cozy App](../projects/workout/README.md): Cloudflare Workers + Static Assets, one SQLite Durable Object per signed-in user, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`). Blueprint: [Cozy Apps](apps/COZY-APP.md) |
+
+Courtside, the self-hosted fantasy basketball lab, lives in a standalone repository ([pointer](cozy-courtside.md)).
 
 ## Shared packages and infrastructure
 

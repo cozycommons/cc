@@ -10,7 +10,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from route_usage import mark_verified_user
-from gotrue.errors import AuthApiError
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -26,15 +25,14 @@ from partiful.partiful_client import PartifulClient, PartifulCodeRejected, Parti
 from resy import accounts as resy_accounts
 from resy.resy_client import ResyAuthError, ResyError
 from spotify import accounts as spotify_accounts
-from supabase_jwt import InvalidToken, SessionUser, VerificationUnavailable
+from session_auth import confirm_live, local_user
+from supabase_jwt import SessionUser
 from trips.profiles import avatar_url
 
 router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
 SIGN_IN = 'Sign in to manage your Cozy Commons account.'
-SESSION_EXPIRED = 'Your session expired. Please sign in again.'
 ANONYMOUS_SIGN_IN = 'Sign in with Google to manage your account.'
-AUTH_UNAVAILABLE = 'Sign-in verification is temporarily unavailable.'
 NOT_FOUND = 'No such agent connection.'
 
 
@@ -46,15 +44,7 @@ def client(request):
 def _verify_bearer(request: Request, credentials: HTTPAuthorizationCredentials | None) -> SessionUser:
     if not credentials or not credentials.credentials:
         raise HTTPException(401, SIGN_IN)
-    verifier = getattr(request.app.state, 'supabase_jwt', None)
-    if verifier is None:
-        raise HTTPException(503, AUTH_UNAVAILABLE)
-    try:
-        user = verifier.verify(credentials.credentials)
-    except InvalidToken:
-        raise HTTPException(401, SESSION_EXPIRED) from None
-    except VerificationUnavailable:
-        raise HTTPException(503, AUTH_UNAVAILABLE) from None
+    user = local_user(request, credentials.credentials)
     if user.is_anonymous:
         raise HTTPException(403, ANONYMOUS_SIGN_IN)
     return user
@@ -93,20 +83,7 @@ def current_user_live(request: Request, credentials: HTTPAuthorizationCredential
     approval/revocation, and verified-email admin guards (`email_confirmed_at`).
     """
     local = _verify_bearer(request, credentials)
-    try:
-        user = client(request).auth.get_user(credentials.credentials).user
-    except AuthApiError:
-        raise HTTPException(401, SESSION_EXPIRED) from None
-    except Exception:
-        raise HTTPException(503, AUTH_UNAVAILABLE) from None
-    if not user:
-        raise HTTPException(401, SIGN_IN)
-    try:
-        live_id = str(UUID(str(user.id)))
-    except ValueError:
-        raise HTTPException(401, SESSION_EXPIRED) from None
-    if live_id != local.id:
-        raise HTTPException(401, SESSION_EXPIRED)
+    user = confirm_live(client(request), credentials.credentials, local.id)
     if getattr(user, 'is_anonymous', False):
         raise HTTPException(403, ANONYMOUS_SIGN_IN)
     app_metadata = getattr(user, 'app_metadata', None)

@@ -46,7 +46,7 @@ body.commons-home-body {
   display: flex;
   padding: 0 8px;
   border-bottom: 10px solid var(--walnut);
-  box-shadow: 0 5px 0 rgba(62, 41, 31, 0.18);
+  box-shadow: var(--commons-paper-shadow);
 }
 
 .cc-home-project {
@@ -57,7 +57,7 @@ body.commons-home-body {
   align-items: center;
   min-width: 0;
   padding: 14px 12px 16px;
-  border: 1px solid var(--neutral-500);
+  border: 1px solid var(--input);
   border-bottom-width: 4px;
   border-radius: var(--radius-small);
   background: var(--surface-raised);
@@ -70,7 +70,7 @@ body.commons-home-body {
 
 .cc-home-project:hover {
   border-color: var(--moss-dark);
-  background: color-mix(in srgb, var(--surface-raised), white 45%);
+  background: var(--accent);
   transform: translateY(-4px);
 }
 
@@ -88,7 +88,7 @@ body.commons-home-body {
   place-items: center;
   border-radius: 50%;
   background: var(--moss-dark);
-  color: var(--paper-bright);
+  color: var(--primary-foreground);
 }
 
 .cc-home-project__icon svg {
@@ -107,7 +107,7 @@ body.commons-home-body {
 
 .cc-home-project__summary {
   margin-top: 4px;
-  color: var(--neutral-600);
+  color: var(--muted-foreground);
   font-size: var(--text-sm);
   line-height: var(--leading-ui);
   text-wrap: balance;

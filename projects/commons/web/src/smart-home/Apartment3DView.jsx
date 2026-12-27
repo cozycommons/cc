@@ -1,9 +1,13 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import StudioControls from '../apartment-3d/StudioControls';
 import FloorPlanOverlay from './FloorPlanOverlay';
 
 const Apartment3DView = React.forwardRef(function Apartment3DView(
   {
     layout,
+    cooking,
+    onBack,
     devices,
     roomSummary,
     summary,
@@ -17,15 +21,17 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
 ) {
   const containerRef = useRef(null);
   const engineRef = useRef(null);
-  const propsRef = useRef({ layout, devices, roomSummary, summary, layer, selectedId });
+  const propsRef = useRef({ layout, cooking, devices, roomSummary, summary, layer, selectedId });
   const callbacksRef = useRef({ onSelect, onToggle });
 
   const [webglReady, setWebglReady] = useState(false);
   const [fallback2D, setFallback2D] = useState(false);
+  const [lost, setLost] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [hovered, setHovered] = useState(null);
   const [roomLabels, setRoomLabels] = useState([]);
 
-  propsRef.current = { layout, devices, roomSummary, summary, layer, selectedId };
+  propsRef.current = { layout, cooking, devices, roomSummary, summary, layer, selectedId };
   callbacksRef.current = { onSelect, onToggle };
 
   useImperativeHandle(ref, () => ({
@@ -53,6 +59,8 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
           onSelect: (id) => callbacksRef.current.onSelect?.(id),
           onToggle: (id) => callbacksRef.current.onToggle?.(id),
           onHover: (hit) => setHovered(hit),
+          onContextLost: () => { setLost(true); setHovered(null); },
+          onContextRestored: () => setLost(false),
           onRoomLabels: (labels) => setRoomLabels(labels),
         });
         engineRef.current = instance;
@@ -67,23 +75,37 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
       engineRef.current = null;
       instance?.dispose();
     };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
-    engineRef.current?.update({ layout, devices, roomSummary, summary, layer, selectedId });
-  }, [layout, devices, roomSummary, summary, layer, selectedId]);
+    engineRef.current?.update({ layout, cooking, devices, roomSummary, summary, layer, selectedId });
+  }, [layout, cooking, devices, roomSummary, summary, layer, selectedId]);
+
+  function retry() {
+    setLost(false);
+    setFallback2D(false);
+    setWebglReady(false);
+    setRoomLabels([]);
+    setAttempt((n) => n + 1);
+  }
 
   if (fallback2D) {
     return (
-      <FloorPlanOverlay
-        layout={layout}
-        devices={devices}
-        roomSummary={roomSummary}
-        layer={layer}
-        selectedId={selectedId}
-        onSelect={onSelect}
-        editing={false}
-      />
+      <>
+        <div role="status" className="sh-3d-fallback">
+          3D unavailable
+          <Button variant="ghost" size="sm" onClick={retry}>Retry 3D</Button>
+        </div>
+        <FloorPlanOverlay
+          layout={layout}
+          devices={devices}
+          roomSummary={roomSummary}
+          layer={layer}
+          selectedId={selectedId}
+          onSelect={onSelect}
+          editing={false}
+        />
+      </>
     );
   }
 
@@ -94,15 +116,28 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
       <div
         ref={containerRef}
         className="sh-3d-canvas"
-        role="img"
-        aria-label="Interactive 3D apartment dollhouse. Drag to orbit, scroll to zoom, click a device to inspect."
+        role="region"
+        tabIndex={0}
+        aria-label="Interactive 3D apartment dollhouse. Drag or use arrows to orbit, scroll or use plus and minus to zoom, press F to fit."
       />
+      {webglReady && (
+        <StudioControls engine={engineRef} rooms={layout?.rooms ?? []} hidden={lost}
+          onFocus={devices.some((device) => device.entity_id === selectedId)
+            ? () => engineRef.current?.focusDevice(selectedId) : null} />
+      )}
+      {lost && (
+        <div role="status" className="sh-3d-fallback">
+          3D rendering was interrupted.
+          <Button size="sm" onClick={retry}>Retry</Button>
+          <Button variant="ghost" size="sm" onClick={onBack}>2D plan</Button>
+        </div>
+      )}
       {!webglReady && (
         <div className="sh-3d-loading" role="status">
           Building 3D apartment…
         </div>
       )}
-      {webglReady && roomLabels.map((lbl) => (
+      {webglReady && !lost && roomLabels.map((lbl) => (
         <div
           key={lbl.id}
           className={`sh-3d-room-tag ${lbl.leak ? 'is-leak' : ''}`}
@@ -115,7 +150,7 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
       {hoveredDevice && hovered && (
         <div
           className="sh-3d-tooltip"
-          style={{ left: `${Math.min(hovered.x + 14, 720)}px`, top: `${Math.max(hovered.y - 34, 12)}px` }}
+          style={{ left: `${Math.max(8, Math.min(hovered.x + 14, (containerRef.current?.clientWidth ?? 0) - 208))}px`, top: `${Math.max(8, Math.min(hovered.y - 34, (containerRef.current?.clientHeight ?? 0) - 100))}px` }}
         >
           <strong>{hoveredDevice.name}</strong>
           <span className="sh-3d-tooltip-state">{hoveredDevice.state}</span>

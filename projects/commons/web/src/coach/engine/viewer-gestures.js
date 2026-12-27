@@ -2,7 +2,8 @@ import * as THREE from "three";
 
 // OrbitControls still owns mouse input and one-finger orbit. A pinch has one fixed scene
 // anchor, and moves the eye and the orbit target together so zoom cannot turn the camera.
-export function viewerGestures(controls, camera, pick) {
+export function viewerGestures(controls, camera, pick, signal) {
+  const options = { capture: true, signal };
   const canvas = controls.domElement, fingers = new Map(), taps = new Set();
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const forward = new THREE.Vector3(), offset = new THREE.Vector3();
@@ -65,14 +66,14 @@ export function viewerGestures(controls, camera, pick) {
       if (fingers.size > 1) { tap = null; pinch = null; movePinch(); return; }
     }
     if (e.button === 0) tap = {id: e.pointerId, x: e.clientX, y: e.clientY};
-  }, true);
+  }, options);
   canvas.addEventListener("pointermove", e => {
     if (tap?.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap = null;
     if (fingers.has(e.pointerId)) {
       fingers.set(e.pointerId, {x: e.clientX, y: e.clientY});
       if (fingers.size > 1) movePinch();
     }
-  }, true);
+  }, options);
   function end(e) {
     if (fingers.delete(e.pointerId)) {
       pinch = null;
@@ -83,6 +84,6 @@ export function viewerGestures(controls, camera, pick) {
     tap = null;
     if (clicked) for (const fn of taps) fn(e);
   }
-  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(event, end, true);
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) canvas.addEventListener(event, end, options);
   return {onTap: fn => taps.add(fn)};
 }

@@ -1,16 +1,16 @@
 # Cozy Apps Architecture
 
-For a new signed-in personal or singleton app, start with the [Cozy App SDK](SDK.md). The CLI scaffolds the Worker, typed client, tests and optional Remote MCP registration.
+For a new signed-in Cozy App, start with the [Cozy App SDK](SDK.md). The CLI defaults to a singleton SQLite Durable Object per app and scaffolds the Worker, typed client, tests and optional Remote MCP registration.
 
 **Cozy Apps** are standalone Cozy Commons apps that run as private TypeScript Cloudflare Workers with Workers Static Assets (Vite + React) and SQLite Durable Objects (DOs) behind the shared edge ingress Worker ([`infra/apps/edge`](../../infra/apps/edge/README.md)).
 
-[`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference Cozy App.
+[`projects/workout`](../../projects/workout/README.md) (`https://workout.cozycommons.dev`) is the live reference custom-Worker Cozy App (`scope: 'user'`); [`projects/perf`](../../projects/perf/README.md) (`https://perf.cozycommons.dev`) is a live singleton-DO Cozy App.
 
 ## Why build a Cozy App
 
 - **Managed runtime:** Cloudflare runs the app Worker, serves its assets, and hosts its Durable Objects. The [Apps manager](HOSTING.md) provides shared sign-in and access policy.
-- **No shared Postgres migration coordination:** Each app owns its own SQLite schema inside its Durable Objects, with synchronous ACID transactions (`transactionSync`) and Cloudflare Point-in-Time Recovery bookmarks (`storage.getCurrentBookmark()`).
-- **Strong natural isolation:** Each user, shared resource, or singleton dashboard gets an isolated SQLite database colocated with its compute.
+- **No shared Postgres migration coordination:** Each app owns its own SQLite schema inside its Durable Object, with synchronous ACID transactions (`transactionSync`) and Cloudflare Point-in-Time Recovery bookmarks (`storage.getCurrentBookmark()`).
+- **Clean per-app isolation:** Each Cozy App gets its own SQLite database colocated with its compute, keeping app schemas, releases, and secrets out of `projects/commons`. When strongly personal data warrants it, an app can opt into per-user DOs.
 - **Built-in edge primitives:** Global static asset serving, WebSocket Hibernation for realtime rooms, and DO Alarms for scheduled polling/rollups.
 - **Shared Commons identity & membership:** `cc-app-edge` delegates session, route-visibility, and membership checks to `apps.cozycommons.dev` without duplicating auth logic in each app.
 - **Automatic CI/CD:** Merging to `main` runs typecheck, unit/Miniflare tests, frontend build, and `wrangler deploy` via [`.github/workflows/deploy-workers.yml`](../../.github/workflows/deploy-workers.yml).
@@ -23,17 +23,17 @@ Choose the runtime that matches the app's data model and workload (see also [Pro
 
 | App characteristics | Recommended architecture | Examples |
 | --- | --- | --- |
-| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Workout (`1 DO/user`), VITAL (`1 singleton DO`), Trips (`1 DO/trip`), Floor Planner documents (`1 DO/plan`), Arcade live rooms (`1 DO/room`) |
-| Cross-user relational queries across all users (global leaderboards, atomic ELO/ratings), or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
-| >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, Courtside, Sous Vide thermal solver, Cozy Chat |
+| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Perf, Ping, VITAL (`singleton DO`); Workout (`1 DO/user`); Arcade live rooms (`1 DO/room`) |
+| Commons-wide relational features (shared Postgres coupling across Commons features) or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
+| >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, [Courtside](../cozy-courtside.md) (standalone repository), Sous Vide thermal solver, Cozy Chat |
 
 ### Choosing a Durable Object sharding key
 
-Pick the smallest boundary that keeps transactions local to one DO:
+**Default strongly to 1 singleton DO per app (`scope: 'singleton'`).** At Cozy Commons scale, a single SQLite Durable Object gives each app its own relational database with one migration history, normal SQL `JOIN`s, and easy evolution from personal to shared/family features—without cross-DO RPC, pointer-index tables, or fan-out reads. Scope personal rows by `user_id` in backend handlers and cover that scoping in tests.
 
-1. **1 DO per user (`user:<commons-uuid>`):** Best for personal apps (trackers, logs, preferences, saved cooks). Every query and write stays inside one user's database. Reference: [`projects/workout/src/worker.ts`](../../projects/workout/src/worker.ts).
-2. **1 DO per shared resource (`<resource>:<id>`):** Best for collaborative apps (a trip, a floor plan, a game room). The resource DO is the source of truth for membership, invites, revisions, and atomic writes. Pair it with a thin, repairable user→resource index for "my items" listing and MCP discovery; never let a stale index entry authorize a read.
-3. **1 singleton or regional DO (`singleton` / `region:<id>`):** Best for public dashboards, shared upstream API caches, and bounded time-series with Alarm polling (for example, all VITAL gyms keyed by `gym_id` inside one DO). Keeps cross-item views in a single hop and minimizes Alarm wakeups.
+1. **1 singleton DO per app (`singleton`, default):** The right choice for almost all Cozy Apps—both single-user and multi-user/family CRUD, dashboards, shared caches, and bounded Alarm polling. Avoid `blockConcurrencyWhile` on ordinary request paths, and keep slow upstream fetches in the stateless Worker or a separate broker DO so they do not hold the app DO.
+2. **1 DO per user (`user:<commons-uuid>`, selective):** Opt in only when the app stores strongly personal or sensitive data (journals, health/medical logs, personal finances, fitness logs) where physical per-user SQLite isolation, per-user PITR bookmarks, or member-accessible raw SQL genuinely justify giving up cross-user queries. Reference: [`projects/workout/src/worker.ts`](../../projects/workout/src/worker.ts).
+3. **1 DO per resource (`<resource>:<id>`, selective):** Opt in only for stateful realtime concurrency—active multiplayer game rooms, collaborative WebSocket canvases, or a dedicated WebSocket relay (such as `SpeechBrokerDO` in Sprout)—not for low-traffic relational CRUD like shared tables or lists. When a resource DO is used, keep it the source of truth for membership/writes and treat any user→resource index as a thin, repairable hint.
 
 ## Request and auth flow
 
@@ -117,7 +117,7 @@ owner has made the app private in the portal, the edge asks again with the cooki
 - **Headless Remote MCP:**
   - Add a provider in `projects/commons/backend/<slug>_mcp/agent_tools.py` that calls `https://<slug>.cozycommons.dev` with the signed-in user's Supabase bearer token and `X-Commons-Apps-Caller` (`APPS_MANAGER_CALLER_SECRET`) — no new secrets required.
   - Register the provider in [`projects/commons/backend/cc_mcp/registry.py`](../../projects/commons/backend/cc_mcp/registry.py), update the project inventory in [`projects/commons/backend/tests/test_commons_agent_tools.py`](../../projects/commons/backend/tests/test_commons_agent_tools.py), and add the exact hostname `<slug>.cozycommons.dev` to [`infra/api-egress/hosts.txt`](../../infra/api-egress/hosts.txt) and [`docs/api-egress.md`](../api-egress.md).
-  - **Direct DO SQL (`POST /api/<slug>/sql`):** Only expose direct SQL on **1-DO-per-user** personal apps (gated strictly on `X-Commons-App-Caller: mcp`), with parameterized queries, row and byte caps (500 rows / 256 KiB), `transactionSync` rollback on error, write-mode defaulting to preview in MCP, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. For **multi-user shared-resource** DOs (where correctness depends on membership, revisions, or receipts), expose domain commands instead of raw SQL writes. Reference: [`projects/workout/src/direct-sql.ts`](../../projects/workout/src/direct-sql.ts).
+  - **Direct DO SQL (`POST /api/<slug>/sql`):** Prefer typed domain actions (`@cozy/app` `action({ mcp })`) over raw SQL. Because SQLite has no Row-Level Security, only expose direct SQL to **members** on **1-DO-per-user** personal apps; on a **singleton DO**, gate any raw SQL endpoint strictly to `role === "owner"` (or omit it). Always gate on `X-Commons-App-Caller: mcp`, with parameterized queries, row and byte caps (500 rows / 256 KiB), `transactionSync` rollback on error, write-mode defaulting to preview in MCP, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. Reference: [`projects/workout/src/direct-sql.ts`](../../projects/workout/src/direct-sql.ts).
 
 ### 4. Build and deploy
 

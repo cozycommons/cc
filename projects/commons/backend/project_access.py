@@ -8,6 +8,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from postgrest.exceptions import APIError
 
 from route_usage import mark_verified_user
+from session_auth import live_user
 
 NO_STORE = {"Cache-Control": "private, no-store"}
 DEFAULT_CHAT_URL = "https://chat.cozycommons.dev"
@@ -77,14 +78,10 @@ def verified_email(user):
 
 
 def verified_caller(client, credentials):
+    """Live: admission needs a confirmed email and ends as soon as a session is revoked."""
     if credentials is None:
         raise HTTPException(401, "Sign in to continue.", headers=NO_STORE)
-    try:
-        user = client.auth.get_user(credentials.credentials).user
-    except Exception as exc:
-        raise HTTPException(401, "Invalid authentication token.", headers=NO_STORE) from exc
-    if not user:
-        raise HTTPException(401, "Invalid authentication token.", headers=NO_STORE)
+    user = live_user(client, credentials.credentials, expired="Invalid authentication token.", headers=NO_STORE)
     if not verified_email(user):
         raise HTTPException(403, "Access denied.", headers=NO_STORE)
     return user

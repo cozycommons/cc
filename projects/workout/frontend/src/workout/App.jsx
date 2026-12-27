@@ -326,6 +326,7 @@ function AccountWorkoutApp({ user, authLoading = false, initialBootstrap }) {
 
   useEffect(() => {
     const root = document.documentElement;
+    root.classList.toggle("commons-theme", !jayceeMode);
     root.dataset.theme = theme;
     root.dataset.palette = palette;
 
@@ -333,7 +334,7 @@ function AccountWorkoutApp({ user, authLoading = false, initialBootstrap }) {
     for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
       meta.content = surfacePage;
     }
-  }, [theme, palette]);
+  }, [theme, palette, jayceeMode]);
 
   const hasActiveSession = Boolean(activeSession);
 
@@ -394,7 +395,7 @@ function AccountWorkoutApp({ user, authLoading = false, initialBootstrap }) {
 
   return (
     <div
-      className={`jk-workout flex h-[100dvh] w-full flex-col overflow-hidden overscroll-x-none bg-background text-foreground ${jayceeMode ? "jaycee-mode" : ""}`}
+      className={`jk-workout flex h-[100dvh] w-full flex-col overflow-hidden overscroll-x-none bg-background text-foreground ${jayceeMode ? "jaycee-mode" : "commons-theme"}`}
       data-theme={theme}
       data-palette={palette}
     >

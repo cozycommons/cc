@@ -6,9 +6,9 @@ ask one question:
 > **Does this need shared Postgres, cross-user queries, or Commons Account
 > credential linking?**
 
-- **No** (standalone user-facing app with per-user or per-resource state): build
+- **No** (standalone user-facing app with app-scoped state): build
   a **Cozy App** (`projects/<slug>/` on Cloudflare Workers + SQLite Durable
-  Objects; see [Cozy Apps architecture](apps/COZY-APP.md)). Keeping isolated
+  Objects, singleton DO by default; see [Cozy Apps architecture](apps/COZY-APP.md)). Keeping isolated
   projects out of the shared API process keeps their dependencies and bugs out
   of the same credential blast radius as `SUPABASE_SERVICE_KEY` and everyone's
   `*_CREDENTIALS_KEY`.
@@ -49,13 +49,13 @@ ask one question:
    - Register the provider in `projects/commons/backend/cc_mcp/registry.py` and
      add its fixture to `projects/commons/backend/tests/test_cc_mcp_tool_safety.py`.
 5. **Migration & schema contract (`projects/commons/backend/migrations/`):**
-   - Add the next sequential `NNNN_beli_<description>.sql` migration with RLS
-     enabled, `revoke all ... from public, anon, authenticated`, explicit
+   - Add `NNNN_beli_<description>.sql`, numbered by `scripts/migrations.py next beli`,
+     with RLS enabled, `revoke all ... from public, anon, authenticated`, explicit
      `service_role` grants, and a partial unique index on `owner_user_id`.
-   - Update `beli_schema_contract.sql` and bump `BELI_SCHEMA_CONTRACT_VERSION`
-     to `NNNN` (`test_beli_schema_contract_version_matches_latest_migration`
-     verifies alignment; other projects' tests read the version file rather than
-     hardcoding it).
+   - Update `beli_schema_contract.sql` for the new tables, columns and grants.
+     The contract version comes from the newest filename. `scripts/migrations.py check
+     --base origin/main` fails a table the contract does not attest, a reused or
+     out-of-order number, and an edit to a shipped file.
 
 ## Reference implementation
 
@@ -89,9 +89,9 @@ order without breaking active users:
    - Fold secret refresh into the project's `*_link_account` RPC (matching
      ESPN's `espn_claim_account_proven`) when next touching each connector.
 4. **Move isolated apps out of the shared FastAPI process into Cozy Apps:**
-   - Candidates that do not need shared Postgres or cross-user relational
-     queries (such as personal trackers or standalone telemetry/planners) can
-     move to Cloudflare Workers + per-user SQLite Durable Objects
-     (`docs/apps/COZY-APP.md`), shrinking the set of secrets held inside the
-     shared API process.
+   - Candidates that do not need shared Postgres coupling or Commons Account
+     credential linking (such as standalone trackers, planners, or telemetry)
+     can move to Cloudflare Workers + SQLite Durable Objects (singleton DO by
+     default; see `docs/apps/COZY-APP.md`), shrinking the set of secrets held
+     inside the shared API process.
 

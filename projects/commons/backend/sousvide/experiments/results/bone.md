@@ -1,53 +1,72 @@
 # Bone-in
 
+Bath h = 400, pan h = 400 at 100 C, air h = 10 at 22 C (W/m² K). Meat k = 0.46 W/m K, alpha = 1.2e-07 m²/s. Start 5 C unless varied.
+
+Percentages above target + 2 C and gray (> 65 C) use peak temperatures by edible volume, including fat and excluding bone. Line refers to the thickness at the center of the meat or first lobe.
+
 ## Bone along one edge of 110 mm of meat
 
-Classic bath at 54.5 C from 5 C. "% off" is the boneless answer against the 2-D truth with the bone (positive: the boneless answer is too long). x runs from the open edge (0) to the bone (110).
+Classic bath at 54.5 C from 5 C. "% off" compares the boneless answer with ADI (positive: the boneless answer is too long). x runs from the open edge (0) to the bone (110).
 
 | thickness mm | bone mm | bone | last meat ready, min | at x mm | slab min | % off | meat alone min | % off | bone as meat min | % off | meat 3 mm from bone, min | meat 3 mm from open edge, min |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 25 | 15 | cortical | 76.7 | 54 | 78.7 | 2.6 | 76.0 | -0.9 | 77.2 | 0.7 | 62.8 | 53.7 |
-| 25 | 15 | marrow core | 76.8 | 55 | 78.7 | 2.4 | 76.0 | -1.1 | 77.2 | 0.4 | 65.7 | 53.7 |
-| 38 | 15 | cortical | 140.5 | 58 | 152.0 | 8.2 | 137.8 | -1.9 | 141.8 | 0.9 | 115.3 | 95.2 |
-| 38 | 15 | marrow core | 141.3 | 58 | 152.0 | 7.5 | 137.8 | -2.5 | 141.8 | 0.4 | 121.5 | 95.2 |
-| 50 | 15 | cortical | 208.0 | 58 | 240.0 | 15.4 | 201.8 | -3.0 | 210.7 | 1.3 | 172.2 | 139.7 |
-| 50 | 15 | marrow core | 210.3 | 60 | 240.0 | 14.1 | 201.8 | -4.0 | 210.7 | 0.2 | 182.5 | 139.8 |
-| 38 | 30 | cortical | 141.5 | 58 | 152.0 | 7.4 | 137.8 | -2.6 | 144.8 | 2.4 | 121.0 | 95.2 |
-| 38 | 30 | marrow core | 143.0 | 64 | 152.0 | 6.3 | 137.8 | -3.6 | 144.8 | 1.3 | 128.8 | 95.2 |
-| 38 | 15 | cortical, 20 mm thick | 140.8 | 56 | 152.0 | 7.9 | 137.8 | -2.1 | 141.8 | 0.7 | 117.5 | 95.2 |
-| 50 | 15 | cortical, 25 mm thick | 209.0 | 59 | 240.0 | 14.8 | 201.8 | -3.4 | 210.7 | 0.8 | 175.3 | 139.8 |
-| 38 | 15 | low k, low rho*c | 143.2 | 62 | 152.0 | 6.2 | 137.8 | -3.7 | 141.8 | -0.9 | 131.5 | 95.2 |
-| 38 | 15 | low k, high rho*c | 145.2 | 69 | 152.0 | 4.7 | 137.8 | -5.1 | 141.8 | -2.3 | 138.3 | 95.3 |
-| 38 | 15 | high k, low rho*c | 139.7 | 55 | 152.0 | 8.8 | 137.8 | -1.3 | 141.8 | 1.6 | 110.0 | 95.2 |
-| 38 | 15 | high k, high rho*c | 140.3 | 57 | 152.0 | 8.3 | 137.8 | -1.8 | 141.8 | 1.1 | 113.3 | 95.2 |
+| 25 | 15 | cortical | 50.5 | 51 | 51.2 | 1.3 | 50.3 | -0.3 | 50.7 | 0.3 | 41.0 | 31.5 |
+| 25 | 15 | marrow core | 50.7 | 56 | 51.2 | 1.0 | 50.3 | -0.7 | 50.7 | 0.0 | 43.3 | 31.5 |
+| 38 | 15 | cortical | 105.0 | 59 | 111.0 | 5.7 | 103.0 | -1.9 | 105.7 | 0.6 | 84.2 | 60.7 |
+| 38 | 15 | marrow core | 105.5 | 58 | 111.0 | 5.2 | 103.0 | -2.4 | 105.7 | 0.2 | 89.7 | 60.7 |
+| 50 | 15 | cortical | 165.8 | 57 | 186.5 | 12.5 | 160.8 | -3.0 | 167.5 | 1.0 | 133.8 | 93.5 |
+| 50 | 15 | marrow core | 167.7 | 60 | 186.5 | 11.2 | 160.8 | -4.1 | 167.5 | -0.1 | 143.2 | 93.5 |
+| 38 | 30 | cortical | 105.5 | 57 | 111.0 | 5.2 | 103.0 | -2.4 | 107.5 | 1.9 | 88.8 | 60.7 |
+| 38 | 30 | marrow core | 106.5 | 62 | 111.0 | 4.2 | 103.0 | -3.3 | 107.5 | 0.9 | 95.7 | 60.7 |
+| 38 | 15 | cortical, 20 mm thick | 105.2 | 58 | 111.0 | 5.5 | 103.0 | -2.1 | 105.7 | 0.5 | 85.7 | 60.7 |
+| 50 | 15 | cortical, 25 mm thick | 166.3 | 58 | 186.5 | 12.1 | 160.8 | -3.3 | 167.5 | 0.7 | 135.7 | 93.5 |
+| 38 | 15 | low k, low rho*c | 106.8 | 67 | 111.0 | 3.9 | 103.0 | -3.6 | 105.7 | -1.1 | 98.2 | 60.7 |
+| 38 | 15 | low k, high rho*c | 108.2 | 73 | 111.0 | 2.6 | 103.0 | -4.8 | 105.7 | -2.3 | 104.0 | 60.7 |
+| 38 | 15 | high k, low rho*c | 104.5 | 56 | 111.0 | 6.2 | 103.0 | -1.4 | 105.7 | 1.1 | 79.8 | 60.7 |
+| 38 | 15 | high k, high rho*c | 104.8 | 59 | 111.0 | 5.9 | 103.0 | -1.7 | 105.7 | 0.8 | 81.7 | 60.7 |
+
+## Offset rib, full thickness
+
+51 × 140 mm, 28 × 30 mm marrow rib. Positive z faces the cap. Fractions after 45 s bottom pan, top and sides in air, then 300 s rest. Offset and cap are experiment inputs only.
+
+| position | offset mm | top cap mm | classic min | cold x mm | cold z mm | over line % | over section % | gray line % | gray section % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| edge | 0 | 0 | 176.83 | 68.0 | 0.0 | 24.6 | 26.07 | 6.43 | 7.29 |
+| edge | -7 | 0 | 177.17 | 68.0 | 0.0 | 24.39 | 23.13 | 5.72 | 6.79 |
+| edge | 7 | 0 | 177.17 | 68.0 | 0.0 | 22.44 | 26.37 | 6.6 | 7.48 |
+| edge | -7 | 6 | 208.67 | 69.0 | 2.7 | 24.39 | 23.15 | 5.72 | 6.79 |
+| middle | 0 | 0 | 156.17 | 49.0 | 0.0 | 24.6 | 25.58 | 6.43 | 7.29 |
+| middle | -7 | 0 | 159.33 | 89.0 | 0.0 | 24.39 | 22.51 | 5.72 | 6.84 |
+| middle | 7 | 0 | 159.33 | 89.0 | 0.0 | 25.08 | 26.35 | 6.6 | 7.48 |
+| middle | -7 | 6 | 189.33 | 86.0 | 4.0 | 24.39 | 22.51 | 5.72 | 6.88 |
 
 ## Bone in the middle (T-bone stem)
 
-| thickness mm | strip | bone | tenderloin mm | bone | last meat ready, min | at x mm | slab min | % off | bone as meat min | % off | tenderloin side ready, min | tenderloin alone, min |
+| thickness mm | strip / bone / tenderloin mm | bone | last meat ready, min | at x mm | slab min | % off | bone as meat min | % off | tenderloin side ready, min | tenderloin alone, min |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 38 | 80 | 8 | 45 | cortical | 138.3 | 53 | 152.0 | 9.9 | 143.5 | 3.7 | 130.5 | 90.3 |
-| 38 | 80 | 8 | 45 | marrow core | 139.3 | 55 | 152.0 | 9.1 | 143.5 | 3.0 | 132.0 | 90.3 |
-| 50 | 80 | 8 | 45 | cortical | 206.0 | 57 | 240.0 | 16.5 | 214.5 | 4.1 | 195.8 | 114.3 |
-| 50 | 80 | 8 | 45 | marrow core | 207.8 | 58 | 240.0 | 15.5 | 214.5 | 3.2 | 198.2 | 114.3 |
-| 38 | 80 | 15 | 45 | cortical | 136.7 | 51 | 152.0 | 11.2 | 144.8 | 6.0 | 124.7 | 90.3 |
-| 38 | 80 | 15 | 45 | marrow core | 138.7 | 54 | 152.0 | 9.6 | 144.8 | 4.4 | 128.5 | 90.3 |
+| 38 | 80 / 8 / 45 | cortical | 102.8 | 51 | 111.0 | 7.9 | 106.7 | 3.7 | 95.7 | 67.5 |
+| 38 | 80 / 8 / 45 | marrow core | 103.8 | 55 | 111.0 | 6.9 | 106.7 | 2.7 | 97.8 | 67.5 |
+| 50 | 80 / 8 / 45 | cortical | 163.3 | 56 | 186.5 | 14.2 | 170.3 | 4.3 | 153.7 | 88.2 |
+| 50 | 80 / 8 / 45 | marrow core | 165.2 | 57 | 186.5 | 12.9 | 170.3 | 3.1 | 156.8 | 88.2 |
+| 38 | 80 / 15 / 45 | cortical | 101.7 | 49 | 111.0 | 9.2 | 107.5 | 5.7 | 91.0 | 67.5 |
+| 38 | 80 / 15 / 45 | marrow core | 103.5 | 53 | 111.0 | 7.2 | 107.5 | 3.9 | 95.5 | 67.5 |
 
 ## Hot bath, pulled at the planner's time with the bone counted as meat
 
 Mid-plane temperatures at the pull, 110 mm of meat with a 15 mm bone along one edge.
 
-| thickness mm | bath | bone | pull min | planned core C | coldest meat C | meat 3 mm from bone C | meat 3 mm from open edge C |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 25 | +3 | cortical | 45.7 | 53.65 | 53.69 | 55.78 | 56.57 |
-| 25 | +3 | marrow core | 45.7 | 53.65 | 53.67 | 55.46 | 56.57 |
-| 25 | +8 | cortical | 32.3 | 52.88 | 52.91 | 57.59 | 59.82 |
-| 25 | +8 | marrow core | 32.3 | 52.88 | 52.9 | 56.8 | 59.82 |
-| 38 | +3 | cortical | 84.3 | 53.51 | 53.61 | 55.86 | 56.71 |
-| 38 | +3 | marrow core | 84.3 | 53.51 | 53.55 | 55.48 | 56.71 |
-| 38 | +8 | cortical | 60.3 | 52.51 | 52.65 | 58.03 | 60.33 |
-| 38 | +8 | marrow core | 60.3 | 52.51 | 52.58 | 57.12 | 60.33 |
-| 50 | +3 | cortical | 125.2 | 53.42 | 53.57 | 55.83 | 56.75 |
-| 50 | +3 | marrow core | 125.2 | 53.42 | 53.46 | 55.41 | 56.74 |
-| 50 | +8 | cortical | 89.7 | 52.17 | 52.42 | 58.09 | 60.48 |
-| 50 | +8 | marrow core | 89.7 | 52.17 | 52.25 | 57.09 | 60.48 |
+| thickness mm | bath | bone | pull min | planned core C | coldest meat C | meat 3 mm from bone C | meat 3 mm from open edge C | over line % | over section % | gray line % | gray section % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 25 | +3 | cortical | 29.2 | 53.33 | 53.33 | 55.61 | 56.82 | 7.89 | 18.07 | 0.0 | 0.0 |
+| 25 | +3 | marrow core | 29.2 | 53.33 | 53.33 | 55.17 | 56.82 | 7.89 | 17.24 | 0.0 | 0.0 |
+| 25 | +8 | cortical | 20.3 | 51.91 | 51.91 | 56.92 | 60.45 | 34.21 | 48.88 | 0.0 | 0.0 |
+| 25 | +8 | marrow core | 20.3 | 51.91 | 51.91 | 55.81 | 60.45 | 34.21 | 47.06 | 0.0 | 0.0 |
+| 38 | +3 | cortical | 61.7 | 53.28 | 53.34 | 55.87 | 57.0 | 7.89 | 24.49 | 0.0 | 0.0 |
+| 38 | +3 | marrow core | 61.7 | 53.28 | 53.29 | 55.41 | 57.0 | 7.89 | 23.05 | 0.0 | 0.0 |
+| 38 | +8 | cortical | 43.3 | 51.73 | 51.8 | 57.84 | 61.04 | 34.21 | 56.53 | 0.0 | 0.0 |
+| 38 | +8 | marrow core | 43.3 | 51.73 | 51.75 | 56.68 | 61.04 | 34.21 | 54.38 | 0.0 | 0.0 |
+| 50 | +3 | cortical | 98.0 | 53.2 | 53.31 | 55.9 | 57.04 | 13.16 | 26.78 | 0.0 | 0.0 |
+| 50 | +3 | marrow core | 98.0 | 53.2 | 53.2 | 55.41 | 57.04 | 13.16 | 25.35 | 0.0 | 0.0 |
+| 50 | +8 | cortical | 69.3 | 51.47 | 51.65 | 58.14 | 61.23 | 34.21 | 59.78 | 0.0 | 0.0 |
+| 50 | +8 | marrow core | 69.3 | 51.47 | 51.5 | 56.94 | 61.23 | 34.21 | 57.22 | 0.0 | 0.0 |
 

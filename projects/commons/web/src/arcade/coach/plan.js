@@ -1,5 +1,5 @@
 import {placements, describePath} from './search.js';
-import {FOCUS, reasons, shapeScore, tSlot} from './evaluate.js';
+import {FOCUS, features, reasons, shapeScore, tSlot} from './evaluate.js';
 
 /**
  * Plan the piece in hand and the next pieces with a beam search. Each step may
@@ -8,16 +8,20 @@ import {FOCUS, reasons, shapeScore, tSlot} from './evaluate.js';
  */
 export function plan({board, current, hold = null, queue = [], depth = 5, beam = 24, canHold = true, profile = FOCUS.balanced}) {
   const steps = Math.min(depth, 1 + queue.length);
+  const firstMoves = [];
   let frontier = [{board, current, hold, next: 0, value: 0, steps: []}];
   for (let step = 0; step < steps; step++) {
     const grown = [];
     for (const node of frontier) {
       for (const choice of choices(node, queue, canHold || step !== 0)) {
         for (const option of placements(node.board, choice.piece)) {
-          const value = node.value + profile.clears(option);
+          if (!step) firstMoves.push(option);
+          const shape = features(option.board);
+          const risk = profile.id === 'survive' ? 4 * Math.max(0, shape.maxHeight - profile.towerFrom) : 0;
+          const value = node.value + profile.clears(option) - risk;
           grown.push({
             board: option.board, current: choice.current, hold: choice.hold, next: choice.next, value,
-            score: value + shapeScore(option.board, undefined, profile),
+            score: value + shapeScore(option.board, shape, profile),
             steps: [...node.steps, {piece: choice.piece, useHold: choice.useHold, option, before: node.board}],
           });
         }
@@ -35,11 +39,11 @@ export function plan({board, current, hold = null, queue = [], depth = 5, beam =
   }
   const best = frontier[0];
   if (!best?.steps.length) return [];
-  return best.steps.map(({piece, useHold, option, before}) => ({
+  return best.steps.map(({piece, useHold, option, before}, index) => ({
     piece, useHold,
     cells: option.cells, spin: option.spin, lines: option.lines,
     path: option.path, keys: describePath(option.path),
-    reasons: reasons(before, option, placements(before, piece), profile.id),
+    reasons: reasons(before, option, index ? placements(before, piece) : firstMoves, profile.id),
   }));
 }
 
@@ -47,7 +51,7 @@ function choices(node, queue, canHold) {
   const result = [];
   const after = node.next < queue.length ? queue[node.next] : null;
   if (node.current) result.push({piece: node.current, useHold: false, hold: node.hold, current: after, next: node.next + 1});
-  if (!canHold) return result;
+  if (!canHold || !node.current) return result;
   if (node.hold && node.hold !== node.current) {
     result.push({piece: node.hold, useHold: true, hold: node.current, current: after, next: node.next + 1});
   } else if (!node.hold && after) {

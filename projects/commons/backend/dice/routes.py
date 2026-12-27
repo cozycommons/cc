@@ -17,6 +17,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
 from route_usage import mark_verified_user
+from session_auth import confirm_live, local_user, verify_local
+from supabase_jwt import InvalidToken, SessionUser, VerificationUnavailable
 
 from dice.rating_deviation import INITIAL_RATING_DEVIATION
 from dice.anonymity import anonymizer_for, dump, scrub_live_match
@@ -151,6 +153,16 @@ class AuthedUser:
         return self.role == "admin"
 
 
+_BAD_TOKEN = "Invalid authentication token"
+
+
+def _authed(request: Request, user: SessionUser) -> AuthedUser:
+    """The role is read from the database on every request, never from the token."""
+    mark_verified_user(request, user)
+    return AuthedUser(user.id, user.email or "", user.user_metadata,
+                      user_role(request.app.state.supabase, user.id), user.is_anonymous)
+
+
 def require_authenticated_user(
     request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_security)
 ) -> AuthedUser:
@@ -158,15 +170,17 @@ def require_authenticated_user(
         scheme, _, value = request.headers.get("Authorization", "").partition(" ")
         detail = "Invalid authentication credentials" if scheme and value else "Not authenticated"
         raise HTTPException(status_code=403, detail=detail)
-    try:
-        user = request.app.state.supabase.auth.get_user(credentials.credentials).user
-        mark_verified_user(request, user)
-        return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id),
-                          getattr(user, "is_anonymous", False) is True)
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid authentication token")
+    return _authed(request, local_user(request, credentials.credentials, expired=_BAD_TOKEN))
+
+
+def confirm_live_session(
+    request: Request,
+    auth: AuthedUser = Depends(require_authenticated_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_security),
+) -> AuthedUser:
+    """For admin changes to other people's data, which a revoked session must not make."""
+    confirm_live(request.app.state.supabase, credentials.credentials, auth.user_id, expired=_BAD_TOKEN)
+    return auth
 
 
 def get_optional_authenticated_user(
@@ -176,13 +190,10 @@ def get_optional_authenticated_user(
     if credentials is None:
         return None
     try:
-        user = request.app.state.supabase.auth.get_user(credentials.credentials).user
-        mark_verified_user(request, user)
-        return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id))
-    except HTTPException:
-        raise
-    except Exception:
-        return None
+        user = verify_local(request.app.state, credentials.credentials)
+    except (InvalidToken, VerificationUnavailable):
+        return None  # These pages are public; show the signed-out view.
+    return _authed(request, user)
 
 
 def _assert_can_edit_game(game: DiceGame, auth: AuthedUser) -> None:
@@ -229,15 +240,8 @@ def require_live_authenticated_user(
     request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_live_security)
 ) -> AuthedUser:
     if credentials is None:
-        raise HTTPException(status_code=401, detail="Invalid authentication token")
-    try:
-        user = request.app.state.supabase.auth.get_user(credentials.credentials).user
-        mark_verified_user(request, user)
-        return AuthedUser(user.id, user.email or "", user.user_metadata, user_role(request.app.state.supabase, user.id))
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid authentication token")
+        raise HTTPException(status_code=401, detail=_BAD_TOKEN)
+    return _authed(request, local_user(request, credentials.credentials, expired=_BAD_TOKEN))
 
 
 def _require_live(request: Request, auth: AuthedUser) -> None:
@@ -859,11 +863,13 @@ def put_my_profile(
     request: Request,
     payload: UpdateProfileRequest,
     auth: AuthedUser = Depends(require_authenticated_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_security),
 ) -> DiceProfile:
     target_user_id = auth.user_id
     if payload.user_id and payload.user_id != auth.user_id:
         if not auth.is_admin:
             raise HTTPException(status_code=403, detail="Only an admin can edit another profile")
+        confirm_live_session(request, auth, credentials)
         target_user_id = payload.user_id
     clear_phone_number = (
         "phone_number" in payload.model_fields_set and payload.phone_number is None
