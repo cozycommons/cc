@@ -15,8 +15,6 @@ workerDefaults:
     - CLOUDFLARE_API_TOKEN
     - OPENROUTER_API_KEY
     - COZYCOMMONS_TESTER_KEY
-    - COZYCOMMONS_TEST_EMAIL
-    - COZYCOMMONS_TEST_PASSWORD
   mcpServers:
     CozyCommons Admin:
       warpId: 01a2abe5-744a-7ace-bb29-4b07b25de2b5

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
@@ -7,10 +10,9 @@ import {
   exchangeTesterKey,
   parseArgs,
   resolveAuthConfig,
+  resolvePlaywrightChromium,
   resolveTesterTarget,
   shaMatches,
-  signInSupabase,
-  supabaseStorageKey,
   waitForSha,
 } from './verify-live.mjs';
 
@@ -20,10 +22,6 @@ test('shaMatches accepts full or prefix matches and rejects unknown', () => {
   assert.equal(shaMatches('6c455768', '6C455768'), true);
   assert.equal(shaMatches('unknown', '6c455768'), false);
   assert.equal(shaMatches('aaaaaaa', 'bbbbbbb'), false);
-});
-
-test('supabaseStorageKey derives the sb-<ref>-auth-token key', () => {
-  assert.equal(supabaseStorageKey('https://dhjnrnhjghsulbevfhno.supabase.co'), 'sb-dhjnrnhjghsulbevfhno-auth-token');
 });
 
 test('parseArgs collects sha urls, route urls, and flags', () => {
@@ -58,23 +56,6 @@ test('waitForSha polls until expected git_sha is live', async () => {
   assert.equal(calls, 2);
 });
 
-test('signInSupabase exchanges email/password for storage key and session', async () => {
-  const fetchImpl = async (url, init) => {
-    assert.equal(url, 'https://dhjnrnhjghsulbevfhno.supabase.co/auth/v1/token?grant_type=password');
-    assert.equal(init.method, 'POST');
-    return { ok: true, status: 200, json: async () => ({ access_token: 'tok', user: { email: 'test@cozycommons.dev' } }) };
-  };
-  const result = await signInSupabase({
-    supabaseUrl: 'https://dhjnrnhjghsulbevfhno.supabase.co/',
-    anonKey: 'sb_publishable_test',
-    email: 'test@cozycommons.dev',
-    password: 'secret',
-    fetchImpl,
-  });
-  assert.equal(result.key, 'sb-dhjnrnhjghsulbevfhno-auth-token');
-  assert.equal(result.session.access_token, 'tok');
-});
-
 test('live WebMCP shim supports promise-based tool registration and cleanup', async () => {
   const window = {};
   const document = {};
@@ -88,12 +69,6 @@ test('live WebMCP shim supports promise-based tool registration and cleanup', as
   assert.equal(window.__liveWebMcpTools.has('snapshot'), false);
 });
 
-test('buildWebMcpInitScript embeds session injection when provided', () => {
-  const script = buildWebMcpInitScript({ key: 'sb-ref-auth-token', session: { access_token: 'tok' } });
-  assert.match(script, /__liveWebMcpTools/);
-  assert.match(script, /sb-ref-auth-token/);
-});
-
 test('resolveTesterTarget maps commons and standalone Cozy App hosts', () => {
   assert.equal(resolveTesterTarget('https://cozycommons.dev/fridge'), 'commons');
   assert.equal(resolveTesterTarget('https://www.cozycommons.dev/'), 'commons');
@@ -104,20 +79,13 @@ test('resolveTesterTarget maps commons and standalone Cozy App hosts', () => {
   assert.equal(resolveTesterTarget('https://example.com/'), null);
 });
 
-test('resolveAuthConfig prefers COZYCOMMONS_TESTER_KEY over legacy password credentials', () => {
-  const tester = resolveAuthConfig({
-    COZYCOMMONS_TESTER_KEY: 'cct_factory_test_key_1234',
-    COZYCOMMONS_TEST_EMAIL: 'old@example.test',
-    COZYCOMMONS_TEST_PASSWORD: 'old-password',
-  });
+test('resolveAuthConfig requires a valid COZYCOMMONS_TESTER_KEY', () => {
+  const tester = resolveAuthConfig({ COZYCOMMONS_TESTER_KEY: 'cct_factory_test_key_1234' });
   assert.equal(tester.mode, 'tester-key');
   assert.equal(tester.testerKey, 'cct_factory_test_key_1234');
 
-  const legacy = resolveAuthConfig({
-    COZYCOMMONS_TEST_EMAIL: 'old@example.test',
-    COZYCOMMONS_TEST_PASSWORD: 'old-password',
-  });
-  assert.equal(legacy.mode, 'password');
+  const alt = resolveAuthConfig({ COZY_TESTER_KEY: 'cct_alt_key_5678' });
+  assert.equal(alt.testerKey, 'cct_alt_key_5678');
 
   assert.throws(() => resolveAuthConfig({ COZYCOMMONS_TESTER_KEY: 'bad-prefix' }), /cct_/);
   assert.throws(() => resolveAuthConfig({}), /COZYCOMMONS_TESTER_KEY/);
@@ -141,4 +109,29 @@ test('exchangeTesterKey posts bearer key for a target sign-in link', async () =>
     fetchImpl,
   });
   assert.equal(result.sign_in_url, 'https://chefs.cozycommons.dev/_commons/tester-login#code=abc');
+});
+
+test('resolvePlaywrightChromium finds @playwright/test in secondary searchDirs and fails clearly when absent', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'verify-live-pw-'));
+  try {
+    const emptyDir = path.join(tmp, 'empty');
+    const appDir = path.join(tmp, 'app');
+    const modDir = path.join(appDir, 'node_modules', '@playwright', 'test');
+    fs.mkdirSync(emptyDir, { recursive: true });
+    fs.mkdirSync(modDir, { recursive: true });
+    fs.writeFileSync(path.join(emptyDir, 'package.json'), '{"name":"empty"}');
+    fs.writeFileSync(path.join(appDir, 'package.json'), '{"name":"app"}');
+    fs.writeFileSync(path.join(modDir, 'package.json'), '{"name":"@playwright/test","main":"index.js"}');
+    fs.writeFileSync(path.join(modDir, 'index.js'), 'module.exports = { chromium: { name: "fake-chromium" } };');
+
+    const chromium = resolvePlaywrightChromium({ searchDirs: [emptyDir, appDir], env: {} });
+    assert.equal(chromium.name, 'fake-chromium');
+
+    assert.throws(
+      () => resolvePlaywrightChromium({ searchDirs: [emptyDir], env: {} }),
+      /Playwright is missing/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
