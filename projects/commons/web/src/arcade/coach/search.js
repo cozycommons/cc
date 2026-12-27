@@ -4,18 +4,18 @@ import {cellsKey, cellsOf, kicks, spawnState} from './srs.js';
 // Hard drop ends a path and is not counted, as finesse counts don't count it.
 export const ACTIONS = ['L', 'R', 'DL', 'DR', 'CW', 'CCW', 'SD'];
 
-function shift(board, piece, state, dx, dy) {
+export function shift(board, piece, state, dx, dy) {
   const next = {x: state.x + dx, y: state.y + dy, r: state.r};
   return board.fits(cellsOf(piece, next)) ? next : null;
 }
 
-function slide(board, piece, state, dx, dy) {
+export function slide(board, piece, state, dx, dy) {
   let current = state;
   for (let next = shift(board, piece, current, dx, dy); next; next = shift(board, piece, current, dx, dy)) current = next;
   return current;
 }
 
-function rotate(board, piece, state, dir) {
+export function rotate(board, piece, state, dir) {
   const to = (state.r + dir + 4) % 4;
   const tests = kicks(piece, state.r, to);
   for (let i = 0; i < tests.length; i++) {

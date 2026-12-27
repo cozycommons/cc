@@ -404,7 +404,7 @@ it('plays and replays as a guest without fetching or writing account data',async
 });
 
 
-it('uses unscored Practice for a signed-in player and discards a late hint', async()=>{
+it('uses unscored Practice for a signed-in player and discards a late ghost', async()=>{
  let worker;
  vi.stubGlobal('Worker',class {
   constructor(){worker=this;this.postMessage=vi.fn();}
@@ -423,26 +423,30 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
  const message=async data=>await act(async()=>window.dispatchEvent(new MessageEvent('message',{
   source:frame.contentWindow,origin:'http://localhost:8000',data
  })));
- await message({type:'arcade-coach-spawn',serial:1});
- expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1,focus:'balanced',requestId:1});
- fireEvent.click(screen.getByRole('button',{name:'T-spins',exact:true}));
- expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:1,focus:'tspin',requestId:2});
- await act(async()=>worker.onmessage({data:{serial:1,requestId:1,hint:{piece:'J'},ghosts:[]}}));
- expect(screen.queryByText(/Place J on ghost 1/)).toBeNull();
+ const spawn=(serial,extra)=>message({type:'arcade-coach-spawn',serial,board:[],current:'O',hold:null,queue:['I','T'],canHold:true,...extra});
+ const asked=op=>worker.postMessage.mock.calls.map(([sent])=>sent).findLast(sent=>sent.op===op);
+ const reply=async(id,ok)=>await act(async()=>worker.onmessage({data:{id,ok}}));
+ const best=piece=>({moves:[{line:[{piece,hold:false,rotation:'north',x:4,y:0}]}]});
+ await spawn(1);
+ const late=asked('search').id;
  await message({type:'arcade-coach-clear'});
- await act(async()=>worker.onmessage({data:{serial:1,requestId:2,hint:{piece:'T'},ghosts:[]}}));
- expect(screen.queryByText(/Place T on ghost 1/)).toBeNull();
- const before=worker.postMessage.mock.calls.length;
- fireEvent.click(screen.getByRole('button',{name:'Dig out',exact:true}));
- expect(worker.postMessage.mock.calls).toHaveLength(before);
- await message({type:'arcade-coach-spawn',serial:2});
- expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:2,focus:'downstack',requestId:3});
- await act(async()=>worker.onmessage({data:{serial:2,requestId:3,hint:{piece:'I',danger:true},ghosts:[]}}));
- expect(screen.getByText(/Place I on ghost 1/)).toBeInTheDocument();
- expect(screen.getByText('Stack is high. Survival first: clear lines.')).toBeInTheDocument();
- expect(screen.getByRole('button',{name:'Dig out',exact:true})).toHaveAttribute('aria-pressed','true');
- expect(localStorage.getItem('arcade.practice.focus')).toBe('downstack');
- localStorage.removeItem('arcade.practice.focus');
+ await reply(late,best('J'));
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ await spawn(2,{board:['##........','##........'],current:'I',queue:['T']});
+ expect(asked('explainMove').request).toMatchObject({rank:'BA',played:{piece:'O',x:0,y:0},state:{active:'O'}});
+ await reply(asked('search').id,best('I'));
+ expect(screen.getByText('Place I on ghost 1.')).toBeInTheDocument();
+ await reply(asked('explainMove').id,{rank:'BA',live_hint:"Don't cover holes.",estimated_advantage:{grade:'blunder',about_equal:false}});
+ expect(screen.getByText("Don't cover holes.")).toBeInTheDocument();
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'SS–U'}));
+ expect(screen.getByRole('button',{name:'SS–U'})).toHaveAttribute('aria-pressed','true');
+ expect(localStorage.getItem('arcade.coach.rank')).toBe('SSU');
+ localStorage.removeItem('arcade.coach.rank');
+ fireEvent.click(screen.getByRole('button',{name:'Why?'}));
+ expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
+ fireEvent.click(screen.getByRole('button',{name:'Test mode'}));
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
  expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',

@@ -1,145 +1,204 @@
-import {expect, it, vi} from 'vitest';
-import {Board} from './board.js';
-import {placements} from './search.js';
-import {cellsKey, PIECES} from './srs.js';
-import {features} from './evaluate.js';
-import {practicePlan} from './practice.js';
+import {describe, expect, it, vi} from 'vitest';
+import {engineWorker} from './coach.fixture.js';
+import {advance, createGhostFade, createHintGate, factRows, inferLock, isRank, streakAfter, toPosition} from './coach-rules.js';
+import {DRILLS, startPosition} from './drills.js';
+import {createPracticeCoach} from './practice-coach.js';
+import {createCoachClient} from './wasm-coach.js';
 
-it('offers numbered ghosts and never suggests holding again after a hold', () => {
-  const plan = practicePlan({serial: 1, board: ['######....'], current: 'T',
-    hold: 'I', queue: ['J', 'L'], canHold: false});
-  expect(plan.ghosts.map(x => x.n)).toEqual([1, 2]);
-  expect(plan.ghosts[0].piece).toBe('T');
-  expect(plan.hint.hold).toBe(false);
-});
+const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
+const event = ({board, active, hold, hold_available, queue}, serial) =>
+  ({serial, board: [...board].reverse(), current: active, hold, queue: queue.slice(0, 5), canHold: hold_available});
 
-it('rejects board positions outside of the Sprint well', () => {
-  const result = practicePlan({serial: 2, board: ['...........'], current: 'T',
-    hold: null, queue: ['J'], canHold: true});
-  expect(result.ghosts).toEqual([]);
-});
+function practice(rank, options = {}) {
+  const worker = engineWorker(), client = createCoachClient(worker);
+  const views = [], ghosts = [];
+  const coach = createPracticeCoach({client, rank, ...options, onChange: view => views.push(view),
+    showGhosts: (serial, items) => ghosts.push({serial, items})});
+  return {coach, client, worker, views, ghosts, view: () => views.at(-1)};
+}
 
-const snapshot = {serial: 7, current: 'I', board: [], hold: null, queue: ['T', 'I', 'Z', 'O'], canHold: true};
-
-it('preserves the original Balanced profile and does not expose Survival as a setting', () => {
-  expect(practicePlan(snapshot)).toEqual(practicePlan({...snapshot, focus: 'balanced'}));
-  for (const focus of ['survive', 'x', 'constructor']) {
-    expect(practicePlan({...snapshot, focus})).toEqual({serial: 7, ghosts: [], hint: null});
+/** Plays `count` pieces through spawn events, taking the move at `pick` of the ranked list. */
+async function play(game, count, pick) {
+  let position = startPosition({board: [], queue: bags}), serial = 0;
+  const grades = [];
+  game.coach.spawn(event(position, ++serial));
+  for (let lock = 1; lock <= count; lock++) {
+    const {moves} = await game.client.search({state: position, top: 400}, 'review');
+    const {choice} = moves[Math.floor(pick(lock) * (moves.length - 1))].placement;
+    const report = await game.client.explainMove({state: position, played: choice, spins: [choice.spin], rank: 'SSU'}, 'review');
+    position = advance(position, choice, report.played_line[0].outcome);
+    game.coach.clear();
+    game.coach.spawn(event(position, ++serial));
+    await game.worker.idle();
+    grades.push(report.estimated_advantage.grade);
   }
-});
+  const spoken = game.views.filter(({hint}, i, all) => hint && hint !== all[i - 1].hint);
+  return {grades, spoken};
+}
 
-it('takes the T-spin double, and preserves the slot when the T is one piece away', () => {
-  const board = ['#####.####', '#####.####', '####...###', '####..####', '#####.####', '......#...', '.....##...'];
-  const input = {...snapshot, board, focus: 'tspin', canHold: false};
-  expect(practicePlan({...input, current: 'T'}).hint).toMatchObject({reason: expect.stringMatching(/^T-spin double\./), danger: false});
-  expect(practicePlan({...input, current: 'O'}).hint).toMatchObject({reason: expect.stringMatching(/^Keeps the T-slot open\./)});
-});
+describe('hints during play', () => {
+  it.each(['DC', 'SSU'])('speaks at most once in any ten of 25 placements, half of them poor, at %s', async rank => {
+    const game = practice(rank);
+    const {grades, spoken} = await play(game, 25, lock => (lock % 2 ? 0.6 : 0));
+    expect(grades.filter(grade => ['mistake', 'blunder'].includes(grade)).length).toBeGreaterThan(8);
+    expect(spoken.length).toBeGreaterThanOrEqual(2);
+    spoken.slice(1).forEach(({locks}, i) => expect(locks - spoken[i].locks).toBeGreaterThanOrEqual(10));
+    for (const {hint} of spoken) expect(hint).toMatch(/^[^\n]{1,40}$/);
+    await game.coach.why();
+    await game.coach.review();
+    if (rank === 'DC') expect(JSON.stringify([game.views.map(({hint, guide, why}) => [hint, guide, why]),
+      game.view().review.map(({report}) => [report.headline, report.bullets, factRows(report)])])).not.toMatch(/t.?spin/i);
+  }, 30000);
 
-it('picks a single that opens a covered hole when asked to dig out', () => {
-  const board = ['.#########', '####.#####', '.#...###..', '.......#..', '.#.....#..'];
-  const input = {...snapshot, board};
-  const dig = practicePlan({...input, focus: 'downstack'});
-  const balanced = practicePlan(input);
-  expect(dig.hint).toMatchObject({piece: 'I', reason: expect.stringMatching(/^Clears a single\./), focus: 'downstack'});
-  expect(dig.ghosts[0]).not.toEqual(balanced.ghosts[0]);
-  const well = Board.fromRows(board);
-  expect(features(well.place(dig.ghosts[0].cells).board).holes).toBeLessThan(features(well).holes);
-});
+  it('says nothing while the placements are good, however many there are', async () => {
+    expect((await play(practice('SSU'), 12, () => 0)).spoken).toEqual([]);
+  }, 15000);
 
-it('overrides a strategic focus under pressure and returns to it when the stack is lower', () => {
-  const board = Array(13).fill('#.........');
-  const result = practicePlan({...snapshot, board, focus: 'tspin'});
-  expect(result.hint).toMatchObject({focus: 'survive', danger: true});
-  const after = Board.fromRows(board).place(result.ghosts[0].cells);
-  expect(after.lines > 0 || features(after.board).maxHeight <= 13).toBe(true);
-  const risky = ['.##.......', '.##.......', '.##.......', '###.......', '#.........',
-    '#.........', '#.........', '#.........', '#.........'];
-  expect(practicePlan({...snapshot, board: risky, focus: 'clean'}).hint).toMatchObject({focus: 'survive', danger: true});
-  expect(practicePlan({...snapshot, focus: 'tspin'}).hint).toMatchObject({focus: 'tspin', danger: false});
-});
-
-it('keeps a stack lower instead of preserving a speculative setup', () => {
-  const board = ['######....', '##........'];
-  const input = {...snapshot, board, queue: ['T', 'O']};
-  const balanced = practicePlan(input), clean = practicePlan({...input, focus: 'clean'});
-  expect(clean.hint.reason).toMatch(/^Clears a single\./);
-  expect(clean.ghosts[0]).not.toEqual(balanced.ghosts[0]);
-  const well = Board.fromRows(board);
-  expect(features(well.place(clean.ghosts[0].cells).board).maxHeight)
-    .toBeLessThan(features(well.place(balanced.ghosts[0].cells).board).maxHeight);
-});
-
-it('counts only distinct reachable alternatives and gives immediate survival advice', () => {
-  const input = {...snapshot, current: 'O', canHold: false, focus: 'clean'};
-  const result = practicePlan({...input, board: ['########..', '########..']});
-  expect(result.hint.reason).toBe('Perfect clear. 8 of 8 other placements leave a higher stack.');
-  const tower = Array(12).fill('########..');
-  const danger = practicePlan({...input, board: tower, focus: 'tspin'});
-  expect(danger.hint.reason).toMatch(/^Lowers the stack from 12 to 10 rows\./);
-  const after = Board.fromRows(tower).place(danger.ghosts[0].cells);
-  expect(practicePlan({...input, board: after.board.toRows(), focus: 'tspin'}).hint)
-    .toMatchObject({focus: 'tspin', danger: false});
-});
-
-const fields = [
-  ['#.........'], ['######....'], ['########..'], ['.###..##..'], ['...#.##...'],
-  ['#####.####', '####...###', '....#.....'], ['###..#####', '####..####', '###...####'],
-  ['.#########', '.#########', '.#########', '.#########'],
-  ['####.#####', '###...####', '####.#####', '......##..'],
-  ['##...#####', '###..#####', '###...####', '###..#####'],
-  ['###.######', '###..#####', '##...#####', '#.....####'],
-  ['#.########', '#.########', '#..#.####.', '#....####.'],
-  ['.#########', '####.#####', '.#...###..', '.......#..', '.#.....#..'],
-  ['#########.', '#######.#.', '#.##.##...', '#.##.#....'],
-  ['#####.####', '#####.####', '####...###', '####..####', '#####.####', '......#...', '.....##...'],
-  [...Array(8).fill('###.......'), '.#........'],
-  [...Array(8).fill('...#######'), '...###.###', '....#.....'],
-  ['.##.......', '.##.......', '.##.......', '###.......', ...Array(5).fill('#.........')],
-  ['.#########', '.#########', '#########.', ...Array(8).fill('###.......')],
-  [...Array(10).fill('####.#####'), '##......##'],
-  Array(12).fill('########..'), Array(13).fill('#.........'), Array(14).fill('#####.####'),
-  [...Array(15).fill('####......'), '#.........'], Array(18).fill('#########.'),
-];
-const boards = fields.flatMap(rows => [rows, rows.map(row => [...row].reverse().join(''))]);
-
-it('reaches both ghosts on 50 distinct wells, including positions immediately after holding', () => {
-  expect(new Set(boards.map(rows => rows.join('/'))).size).toBe(50);
-  for (const [i, board] of boards.entries()) for (const canHold of [true, false]) {
-    const current = PIECES[i % 7], hold = i % 3 ? PIECES[(i + 2) % 7] : null;
-    const focus = ['balanced', 'clean', 'downstack', 'tspin'][i % 4];
-    const {ghosts, hint} = practicePlan({...snapshot, board, current, hold, canHold, focus});
-    expect(ghosts.map(g => g.n)).toEqual([1, 2]);
-    expect(hint.reason).toBeTruthy();
-    if (board.length >= 12) expect(hint.focus).toBe('survive');
-    if (!canHold) expect(hint.hold).toBe(false);
-    const queue = snapshot.queue.slice();
-    const first = hint.hold ? hold ?? queue.shift() : current;
-    expect(ghosts[0].piece).toBe(first);
-    const second = queue.shift();
-    const reserve = hint.hold ? current : hold ?? queue[0];
-    expect([second, reserve]).toContain(ghosts[1].piece);
-    let well = Board.fromRows(board);
-    for (const ghost of ghosts) {
-      const landing = placements(well, ghost.piece).find(move => move.key === cellsKey(ghost.cells));
-      expect(landing, 'board ' + i).toBeDefined();
-      well = landing.board;
+  it('ignores small differences and answers "Why?" without waiting', async () => {
+    const gate = createHintGate();
+    const report = grade => ({live_hint: 'Dig.', estimated_advantage: {grade}});
+    expect(['near_equal', 'inaccuracy'].map(grade => gate.offer(1, report(grade)))).toEqual([null, null]);
+    expect([2, 3, 11, 12].map(lock => gate.offer(lock, report('blunder')))).toEqual(['Dig.', null, null, 'Dig.']);
+    const game = practice('BA');
+    await play(game, 2, () => 0.9);
+    for (let i = 0; i < 2; i++) {
+      await game.coach.why();
+      expect(game.view().why[0]).toMatch(/\w+ .*\.$/);
     }
-  }
+  });
+});
+
+describe('what the page works out from two spawns', () => {
+  it('finds each lock, also after a hold, and starts over on a new game', async () => {
+    const game = practice('BA');
+    const spawn = (serial, board, current, hold, queue, canHold = true) => game.coach.spawn({serial, board, current, hold, queue, canHold});
+    spawn(1, [], 'T', null, ['O', 'I', 'S']);
+    spawn(2, [], 'O', 'T', ['I', 'S'], false);
+    expect(game.view().locks).toBe(0);
+    spawn(3, ['.##.......', '.##.......'], 'I', 'T', ['S', 'Z']);
+    expect(game.view().locks).toBe(1);
+    await game.worker.idle();
+    spawn(4, [], 'L', null, ['O', 'I']);
+    expect(game.view().locks).toBe(0);
+  });
+
+  it('does not credit a T dropped against the wall with a spin or a back-to-back chain', () => {
+    const spawn = {board: ['#########.', '########..'], current: 'T', hold: null, queue: ['I'], canHold: true};
+    const lock = inferLock(toPosition(spawn), toPosition({...spawn, board: ['.........#'], current: 'I', queue: []}));
+    expect(lock).toMatchObject({played: {rotation: 'west', x: 9, y: 1}, spins: ['none', 'mini', 'full'], lines: 2});
+    expect(streakAfter({combo: -1, b2b: 3}, {lines: lock.lines, spin: lock.spins[0]})).toEqual({combo: 0, b2b: 0});
+  });
+
+  it('drops a hint that was worded for another rank', async () => {
+    const game = practice('SSU');
+    const spawn = {hold: null, canHold: true, board: ['####.#####', '###...####', '####......']};
+    const missed = [spawn.board[0], spawn.board[1], '####..###.', '.......#..'];
+    game.coach.spawn({...spawn, serial: 1, current: 'T', queue: ['S', 'Z', 'O']});
+    game.coach.spawn({...spawn, serial: 2, board: missed, current: 'S', queue: ['Z', 'O']});
+    game.coach.setRank('DC');
+    await game.worker.idle();
+    expect(game.view()).toMatchObject({locks: 1, hint: null});
+    expect(game.worker.replies.some(({ok}) => ok?.live_hint)).toBe(true);
+  });
+
+  it('counts a T in a slot as spun and refuses broken events', () => {
+    const board = ['####.#####', '###...####', '####......'];
+    const spawn = {board, current: 'T', hold: null, queue: ['I'], canHold: true};
+    const after = {...spawn, board: ['####......'], current: 'I', queue: []};
+    expect(inferLock(toPosition(spawn), toPosition(after))).toEqual(
+      {played: {hold: false, piece: 'T', rotation: 'south', x: 4, y: 1}, spins: ['full', 'mini', 'none'], lines: 2});
+    expect(inferLock(toPosition(spawn), toPosition({...after, board: []}))).toBeNull();
+    for (const broken of [{board: ['...........']}, {current: 'x'}, {hold: undefined}, {queue: null}, {canHold: 1}]) {
+      expect(toPosition({...spawn, ...broken})).toBeNull();
+    }
+    expect(['DC', 'BA', 'S', 'SSU', 'constructor', null].map(isRank)).toEqual([true, true, true, true, false, false]);
+  });
+});
+
+describe('ghosts', () => {
+  const report = about_equal => ({estimated_advantage: {about_equal}});
+  it('fade with each good placement, return after a miss, and stay away in a test', () => {
+    const fade = createGhostFade();
+    const seen = [fade.opacity(false)];
+    for (const good of [true, true, true, true, false]) {
+      fade.record(report(good));
+      seen.push(fade.opacity(false));
+      expect(fade.opacity(true)).toBe(0);
+    }
+    expect(seen).toEqual([0.75, 0.45, 0.2, 0, 0, 0.75]);
+  });
+
+  it('mark two legal placements in the movie and disappear in test mode', async () => {
+    const {coach, worker, ghosts, view} = practice('BA');
+    coach.spawn(event(startPosition(DRILLS[0]), 7));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 7, items: [expect.objectContaining({kind: 'ghost', n: 1}), expect.objectContaining({n: 2})]}]);
+    expect(view().guide).toMatch(/lace [A-Z] on ghost 1\.$/);
+    coach.setUnaided(true);
+    await worker.idle();
+    expect(ghosts.at(-1)).toEqual({serial: 7, items: []});
+    expect(view().guide).toBeNull();
+  });
+});
+
+it('reviews the costly moves of a game with the deep search and replayed facts', async () => {
+  const game = practice('BA');
+  await play(game, 10, lock => (lock === 6 ? 1 : 0));
+  await game.coach.review();
+  const {review, reviewing} = game.view();
+  expect(reviewing).toBe(false);
+  expect(review[0].number).toBe(6);
+  const {report, played} = review[0];
+  expect(report.estimated_advantage).toMatchObject({about_equal: false, horizon: expect.toSatisfy(n => n >= 5)});
+  expect(report.played_line[0].choice).toMatchObject(played);
+  expect(report.best_line[0].choice).not.toEqual(report.played_line[0].choice);
+  const rows = factRows(report);
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) expect(row.delta).toBe(row.played - row.best);
 }, 15000);
 
-it('preserves both worker identifiers across refocus and a new piece', async () => {
-  const replies = [];
-  const worker = {postMessage: reply => replies.push(reply)};
-  vi.stubGlobal('self', worker);
-  try {
-    await import('./practice-worker.js');
-    for (const [serial, requestId, focus] of [[7, 1, 'clean'], [7, 2, 'tspin'], [8, 3, 'downstack']]) {
-      worker.onmessage({origin: '', source: null, isTrusted: true, data: {...snapshot, serial, requestId, focus}});
+it('survives a move the engine refuses and says when the worker is gone', async () => {
+  const explainMove = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {code: 'IllegalMove'}))
+    .mockRejectedValue(Object.assign(new Error(), {code: 'Unavailable'}));
+  const views = [];
+  const coach = createPracticeCoach({rank: 'S', showGhosts() {}, onChange: view => views.push(view),
+    client: {explainMove, search: async () => ({moves: []}), close() {}}});
+  const spawn = {board: [], current: 'O', hold: null, queue: ['I'], canHold: true};
+  coach.spawn({...spawn, serial: 1});
+  coach.spawn({...spawn, serial: 2, board: ['##........', '##........'], current: 'I', queue: []});
+  await vi.waitFor(() => expect(explainMove).toHaveBeenCalledOnce());
+  expect(views.at(-1).unavailable).toBe(false);
+  await coach.review();
+  expect(views.at(-1)).toMatchObject({unavailable: true, reviewing: false});
+});
+
+describe('drills', () => {
+  const client = createCoachClient(engineWorker());
+  it('cover every rank', () => {
+    expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank).length)).toEqual([2, 2, 2, 2]);
+  });
+
+  it.each(DRILLS.map(drill => [drill.id, drill]))('%s can be played to the end and teaches its topic', async (_, drill) => {
+    let position = startPosition(drill);
+    const {moves} = await client.search({state: position, top: 400});
+    const topics = new Set();
+    for (const {placement: {choice}} of moves) {
+      const {headline} = await client.explainMove({state: position, played: choice, spins: [choice.spin], rank: drill.rank});
+      topics.add(headline.topic);
+      if (headline.topic === drill.topic) break;
     }
-    expect(replies.map(r => [r.serial, r.requestId, r.hint.focus])).toEqual([
-      [7, 1, 'clean'], [7, 2, 'tspin'], [8, 3, 'downstack'],
-    ]);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+    expect([...topics]).toContain(drill.topic);
+    let placed = 0;
+    while (position.active) {
+      const {moves: [{placement: {choice}}]} = await client.search({state: position, top: 1});
+      const report = await client.explainMove({state: position, played: choice, spins: [choice.spin], rank: drill.rank});
+      expect(report.estimated_advantage.about_equal).toBe(true);
+      expect(report.proven_facts.find(({kind}) => kind === 'topped_out').played).toBe(0);
+      const {outcome} = report.played_line[0];
+      position = advance(position, choice, outcome);
+      expect(position.garbage_rows).toBe(report.proven_facts.find(({kind}) => kind === 'garbage_rows').played);
+      placed += 1;
+    }
+    expect(placed).toBeGreaterThanOrEqual(drill.queue.length - 1);
+  }, 20000);
 });

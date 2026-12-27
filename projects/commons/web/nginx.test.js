@@ -20,7 +20,7 @@ describe('production nginx SPA routing', () => {
 describe('immutable asset scope', () => {
   const pattern = config.match(/location ~ "([^"]+)"/)[1];
   const hashedAsset = new RegExp(pattern);
-  it.each(['index-AbcD_123.js', 'index-a1B2c3D4.css', 'font-abcdefgh.woff2', 'logo-12345678.svg'])(
+  it.each(['index-AbcD_123.js', 'index-a1B2c3D4.css', 'font-abcdefgh.woff2', 'logo-12345678.svg', 'tetris-engine-12345678.wasm'])(
     'caches hashed asset %s', file => expect(hashedAsset.test(`/assets/${file}`)).toBe(true),
   );
   it.each(['index.html', 'sw.js', 'sw-12345678.js', 'service-worker-12345678.js', 'sw-12345678.js.map', 'manifest.json', 'manifest-12345678.webmanifest', 'page-12345678.html', 'app.js', 'style.css', 'logo.svg'])(
@@ -84,6 +84,7 @@ describe('enforced CSP', () => {
         expect(policy).not.toContain('/account/');
         continue;
       }
+      if (name === 'coachWorker') continue;
       const frameAncestors = ['dice', 'workoutCanvas'].includes(name) ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
       for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');
@@ -187,6 +188,18 @@ it('lets only the Arcade document start a same-origin coach worker and frame web
       .replace("worker-src 'none'", "worker-src 'self'"),
   );
   expect(policies.credentials).toContain("worker-src 'none'");
+});
+
+it('lets only the coach worker compile WebAssembly, and connects it to nothing but this origin', () => {
+  const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
+  expect(policies.coachWorker).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+  expect(Object.values(policies).filter((policy) => policy.includes('unsafe-eval'))).toEqual([policies.coachWorker]);
+  const pattern = new RegExp(config.match(/(\S+) "\$\{CSP_COACH_WORKER\}"/)[1].slice(1));
+  expect(pattern.test('/assets/practice-worker-Ab_d-123.js')).toBe(true);
+  for (const path of ['/assets/opponent-worker-Ab_d-123.js', '/assets/index-Ab_d-123.js', '/arcade', '/x/assets/practice-worker-1.js']) {
+    expect(pattern.test(path)).toBe(false);
+  }
+  expect(config).toMatch(/gzip_types [^;]*application\/wasm/);
 });
 
 it('copies every backend file the web build reads into both images that build it', () => {

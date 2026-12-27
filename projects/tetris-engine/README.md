@@ -39,13 +39,18 @@ Both lines are replayed through the kernel first, and the report keeps three thi
 - `estimated_advantage` is the search's opinion, and `unexplained` is the part no fact covers.
 
 A fact or line that would depend on a hidden garbage hole is left out. Near-equal moves get no advice.
-`js/loader.mjs` runs the `.wasm` in a browser worker or Node. `src/wasm.rs` documents the requests.
+`src/wasm.rs` documents the requests. The Arcade coach in `projects/commons/web/src/arcade/coach/` ships
+the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or Node.
 
 ```sh
 cargo test --locked
 cargo run --release --example bench
 node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
+scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check only compares it
 ```
+
+Run `scripts/build-wasm.sh` with Rust 1.99.1 after any change to `src/`: CI has no Rust and tests the
+committed file.
 
 `tests/differential.rs` plays 100,000 placements against a separate row-grid implementation in
 `tests/oracle/` and compares the full state after every action.

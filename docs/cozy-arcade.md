@@ -256,16 +256,27 @@ a dot, in either form. `tests/test_arcade.py` pins both.
 
 Practice is a separate, unranked mode, using the Sprint board. It is available
 to guests and signed-in players, but creates no profile, run, or standing.
-A shadow on the well shows the coach’s next two placements. The side panel
-explains the first. Results from the web worker are discarded if the live
-piece has changed. No work runs per frame and the coach never sends gameplay
-inputs.
 
-Choose Balanced, Clean stacking, T-spins, or Dig out in the coach panel.
-Changing focus replans the live piece, and Arcade remembers your selection
-on this browser. At 12 rows, or at nine rows with three covered holes, the
-coach temporarily favors survival. It resumes your chosen focus when the
-stack is safe again.
+The coach is the [Tetris engine](../projects/tetris-engine/README.md), compiled to
+WebAssembly and run in `coach/practice-worker.js`. It judges each piece after it
+locks. The movie reports only spawns, so `coach-rules.js` works out the lock from
+two boards in a row. A T resting in a T slot counts as spun.
+
+- **Hints:** one line, only for a mistake or worse, and at most one in any ten
+  locks. **Why?** explains the last piece at any time.
+- **Rank:** D–C, B–A, S or SS–U, remembered on this browser. The engine leaves out
+  what a rank has not met yet, so D–C never reads about T-Spins.
+- **Ghosts:** the next two placements. They go away after three good placements in
+  a row and return after a miss. Drills fade them step by step; the movie only gets
+  them on or off. **Test mode** hides them.
+- **Review:** at the end of a game the deep search judges the five costliest moves
+  again and shows both moves with what the engine's replay measured.
+- **Drills:** short positions for each rank in `coach/drills.js`, played on the
+  Practice page without the movie.
+
+A newer request replaces a waiting one of the same kind, and an answer about a piece
+that has locked is dropped. No work runs per frame and the coach never sends
+gameplay inputs.
 
 Battle Practice is a separate unranked match using Classic solid garbage.
 The Sprinter builds a four-line well, the Architect looks for T-spins, and

@@ -23,7 +23,9 @@ import ArcadeName from './ArcadeName.jsx';
 import Leaderboards, {BOARD_MODES} from './Leaderboards';
 import TouchControls from './TouchControls';
 import {OPPONENTS} from './coach/opponent-roster';
-import {PRACTICE_FOCUSES, isPracticeFocus} from './coach/focus';
+import CoachPanel, {savedRank, saveRank} from './coach/CoachPanel.jsx';
+import {createPracticeCoach} from './coach/practice-coach.js';
+import {startCoach} from './coach/wasm-coach.js';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
 import GameCover from './GameCover.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
@@ -32,13 +34,14 @@ import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
 
-const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Follow the ghosts or try your own placements', 'battle-practice': 'Classic solid garbage against a bot'};
+const TetrisDrills = React.lazy(() => import('./coach/TetrisDrills.jsx'));
+
+const TAGLINES = {sprint: 'Clear 40 lines', marathon: 'Survive as the speed rises', battle: 'Knock out the built-in opponent', practice: 'Play your own placements and learn from the costly ones', 'battle-practice': 'Classic solid garbage against a bot'};
 
 const GUEST_SETTINGS = {sound: true};
 const SHELL_VIEWS = new Set(['hub', 'sprint', 'marathon', 'battle', 'practice', 'room']);
 const XBOX_TITLES = {'halo-ce': 'Halo: Combat Evolved', openbf: 'Star Wars: Battlefront (openbf)', mw2: 'Call of Duty: Modern Warfare 3', bo1: 'Call of Duty: Black Ops (BO1)'};
 
-const FOCUS_KEY = 'arcade.practice.focus';
 const CLASSIC_DISPLAY_KEY = 'arcade.classic.display';
 const BOXHEAD_GUEST_CONTROLS_KEY = 'arcade.boxhead.controls';
 const UPSCALE_OPTIONS = [
@@ -145,16 +148,6 @@ function invertBinding(binding) {
   return {keys, buttons};
 }
 
-function savedFocus() {
-  try {
-    const stored = localStorage.getItem(FOCUS_KEY);
-    if (isPracticeFocus(stored)) return stored;
-  } catch {
-    // Storage can be unavailable, including within a privacy-restricted frame.
-  }
-  return 'balanced';
-}
-
 export default function Arcade() {
   const {supabase} = useSupabase();
   const [session, setSession] = useState(undefined);
@@ -210,10 +203,10 @@ export default function Arcade() {
   const ephemeral = guest || unranked;
   const [opponent, setOpponent] = useState('sprinter');
   const [opponentActive, setOpponentActive] = useState(false);
-  const [coachFocus, setCoachFocus] = useState(savedFocus);
-  const focusRef = useRef(coachFocus);
-  const replanCoach = useRef(null);
-  const [coachHint, setCoachHint] = useState(null);
+  const [coachRank, setCoachRank] = useState(savedRank);
+  const [unaided, setUnaided] = useState(false);
+  const coach = useRef(null);
+  const [coachView, setCoachView] = useState(null);
   const [coachStarted, setCoachStarted] = useState(false);
   const [coachUnavailable, setCoachUnavailable] = useState(false);
   const launchPending = useRef(false);
@@ -500,22 +493,12 @@ export default function Arcade() {
     if (!launch) return;
     const practicing = launch.game === 'practice';
     const sparring = launch.game === 'battle-practice';
-    let liveSpawn = null;
-    let requestId = 0;
     let worker;
     const send = message => frame.current?.contentWindow?.postMessage(message, frameOrigin);
     if (practicing) {
       try {
-        worker = new Worker(new URL('./coach/practice-worker.js', import.meta.url), {type: 'module'});
-        worker.onmessage = ({data}) => {
-          if (!liveSpawn || liveSpawn.serial !== data.serial || requestId !== data.requestId) return;
-          setCoachHint(data.hint);
-          send({type: 'arcade-coach-plan', serial: data.serial, ghosts: data.ghosts});
-        };
-        worker.onerror = () => setCoachUnavailable(true);
-        replanCoach.current = () => {
-          if (liveSpawn) worker.postMessage({...liveSpawn, focus: focusRef.current, requestId: ++requestId});
-        };
+        coach.current = createPracticeCoach({client: startCoach(), rank: coachRank, unaided, onChange: setCoachView,
+          showGhosts: (serial, ghosts) => send({type: 'arcade-coach-plan', serial, ghosts})});
       } catch {
         setCoachUnavailable(true);
       }
@@ -556,6 +539,7 @@ export default function Arcade() {
       if (type === 'arcade-result') {
         activeLoad.current = null;
         if (!shell) setFinished(true);
+        coach.current?.review();
         if (!ephemeral) request(shell ? 'runs' : 'runs?game=' + launch.game)
           .then(setRuns).catch(err => setError(err.message));
       }
@@ -569,19 +553,16 @@ export default function Arcade() {
       }
       if (sparring && type === 'arcade-bot-in-play') setOpponentActive(true);
       if (practicing && type === 'arcade-coach-spawn') {
-        liveSpawn = event.data;
         setCoachStarted(true);
-        replanCoach.current?.();
+        coach.current?.spawn(event.data);
       }
-      if (practicing && type === 'arcade-coach-clear') {
-        liveSpawn = null;
-        setCoachHint(null);
-      }
+      if (practicing && type === 'arcade-coach-clear') coach.current?.clear();
     };
     addEventListener('message', receive);
     return () => {
       removeEventListener('message', receive);
-      replanCoach.current = null;
+      coach.current?.close();
+      coach.current = null;
       worker?.terminate();
     };
   }, [launch, settings, frameOrigin, ephemeral, opponent, shell]);
@@ -621,13 +602,14 @@ export default function Arcade() {
     addEventListener('keydown', close);
     return () => removeEventListener('keydown', close);
   }, [panel]);
-  function chooseFocus(focus) {
-    if (focus === focusRef.current) return;
-    focusRef.current = focus;
-    setCoachFocus(focus);
-    setCoachHint(null);
-    try {localStorage.setItem(FOCUS_KEY, focus);} catch { /* Keep the choice for this session. */ }
-    replanCoach.current?.();
+  function chooseRank(rank) {
+    setCoachRank(rank);
+    saveRank(rank);
+    coach.current?.setRank(rank);
+  }
+  function chooseUnaided(next) {
+    setUnaided(next);
+    coach.current?.setUnaided(next);
   }
   function closePanel() {setPanel(null); panelButton.current?.focus();}
   function togglePanel(name, event) {
@@ -680,7 +662,7 @@ export default function Arcade() {
         kept.delete('room');
         return kept;
       }, {replace: true});
-      setCoachHint(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
+      setCoachView(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
       setCoopRoom(null);
       setInputReady(false); setShellView(next.shell_mode || 'hub'); setLaunch(next); setFinished(false);
       if (options.host) setPanel('coop');
@@ -1008,7 +990,8 @@ export default function Arcade() {
             </select></label>
             <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
           </div>}
-          {practice && <p className="arcade-note">Unranked. The coach suggests two placements. Practice runs aren’t saved.</p>}
+          {practice && <p className="arcade-note">Unranked. The coach judges each piece after it locks and speaks up at most once in ten. Practice runs aren’t saved.</p>}
+          {practice && <React.Suspense fallback={null}><TetrisDrills rank={coachRank} onRank={chooseRank} /></React.Suspense>}
           {(touch || isIOS) && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">For true fullscreen on iPhone, tap Safari’s Share menu → Add to Home Screen, then open Cozy Arcade.</p>}
           </>}
@@ -1104,18 +1087,10 @@ export default function Arcade() {
             <h3>{OPPONENTS[opponent].name}</h3>
             <p>{coachUnavailable ? 'The built-in opponent will take over.' : OPPONENTS[opponent].description}</p>
             <p className="arcade-note">{opponentActive ? 'In play' : 'Close the game’s Help screen, then select Start.'}</p>
-          </section> : practice ? <section className="arcade-runs" aria-label="Practice coach">
-            <h3>Coach</h3>
-            <div className="arcade-actions arcade-focus" role="group" aria-label="Coach focus">
-              {Object.entries(PRACTICE_FOCUSES).map(([id, label]) =>
-                <button key={id} aria-pressed={coachFocus === id} onMouseDown={event => event.preventDefault()}
-                  onClick={() => chooseFocus(id)}>{label}</button>)}
-            </div>
-            {coachHint?.danger && <p>Stack is high. Survival first: clear lines.</p>}
-            {coachUnavailable ? <p>Hints are unavailable in this browser.</p> : coachHint ?
-              <p>{coachHint.hold ? 'Hold, then place ' : 'Place '}{coachHint.piece} on ghost 1. {coachHint.reason}</p> :
-              <p>Ghosts mark the coach’s suggested placements.</p>}
-          </section> : guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
+          </section> : practice ? <CoachPanel view={{...coachView, unavailable: coachUnavailable || coachView?.unavailable}} rank={coachRank} unaided={unaided}
+            finished={finished} onRank={chooseRank} onUnaided={chooseUnaided}
+            onWhy={() => coach.current?.why()} onReview={() => coach.current?.review()} />
+            : guest && <p className="arcade-note">Guest mode · runs aren’t saved</p>}
         </aside>}
         </div>}
         {launch && !ephemeral && panel === 'runs' && <aside id="arcade-runs-panel" className="arcade-drawer arcade-runs-drawer" aria-label="Your runs">

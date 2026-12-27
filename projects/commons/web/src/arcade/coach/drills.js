@@ -1,0 +1,33 @@
+const well = (rows, row = '#########.') => Array(rows).fill(row);
+
+/**
+ * Boards run from the top row down. Each was checked with the engine: every piece of its queue
+ * has a legal best move, and `topic` is the main reason it gives against some first move.
+ */
+export const DRILLS = [
+  {id: 'flat', rank: 'DC', title: 'Keep it flat', goal: 'Fill the dips without burying a hole.',
+    topic: 'holes', board: ['##........', '####..####'], queue: 'OLJSTZI'},
+  {id: 'well', rank: 'DC', title: 'Clean well', goal: 'Leave column 10 open until the I arrives.',
+    topic: 'quad', board: ['####.####.', ...well(3)], queue: 'TIOLJSZ'},
+  {id: 'downstack', rank: 'BA', title: 'Clean downstack', goal: 'Clear the rows over the buried holes.',
+    topic: 'holes', board: ['###.......', '####..####', '##.#######', '#########.'], queue: 'JLTOISZ'},
+  {id: 'uncover', rank: 'BA', title: 'Open the garbage hole', goal: 'Dig to the gap in the garbage and keep it open.',
+    topic: 'garbage_access', board: ['......##..', '..########', '#.########', ...well(2, '####.#####')],
+    queue: 'LJOTISZ', garbage_rows: 2},
+  {id: 'tslot', rank: 'S', title: 'Build a T slot', goal: 'Shape the overhang, then spin the T in.',
+    topic: 't_slot', board: ['##......##', '####.#####'], queue: 'JLTSOZI'},
+  {id: 'b2b', rank: 'S', title: 'Keep back-to-back', goal: 'Clear four rows or a T-Spin at a time.',
+    topic: 'back_to_back', board: ['#######...', ...well(4)], queue: 'JIOSZTL', b2b: 1},
+  {id: 'defend', rank: 'SSU', title: 'Survive the attack', goal: 'Six rows are about to rise. Stay under the top.',
+    topic: 'height', board: [...well(4, '#####..###'), ...well(9)], queue: 'OITLJSZ',
+    garbage: [{lines: 6, grace_ms: 0, hole_hint: 3}]},
+  {id: 'cheese', rank: 'SSU', title: 'Dig the cheese', goal: 'Every garbage hole moves. Take the quickest way down.',
+    topic: 'garbage_access', queue: 'TJLIOSZ', garbage_rows: 8,
+    board: ['##......##', '###.######', '#######.##', '#.########', '#####.####', '##.#######', '########.#', '####.#####', '######.###']},
+];
+
+export function startPosition({board, queue, garbage_rows = 0, garbage = [], b2b = 0}) {
+  const [active, ...rest] = queue;
+  return {ruleset: 'tetris_friends', board, active, hold: null, hold_available: true, queue: rest,
+    combo: -1, b2b, garbage_rows, garbage};
+}
