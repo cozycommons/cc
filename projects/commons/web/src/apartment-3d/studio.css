@@ -1,0 +1,65 @@
+.fp-model, .sh-3d-stage {
+  --studio-ink: #182638;
+  --studio-sub: #475c72;
+  --studio-focus: #0066cd;
+  --studio-edge: rgb(72 96 123 / 24%);
+  --studio-panel: rgb(255 255 255 / 88%);
+  --studio-hover: #deebfa;
+  color-scheme: light;
+}
+
+[data-studio="dark"] {
+  --studio-ink: #f0f6ff;
+  --studio-sub: #b7cbe2;
+  --studio-focus: #72c4ff;
+  --studio-edge: rgb(181 210 247 / 26%);
+  --studio-panel: rgb(20 31 47 / 90%);
+  --studio-hover: #324a65;
+  color-scheme: dark;
+}
+
+.studio-controls:not([hidden]) {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--studio-edge);
+  border-radius: 25px;
+  background: var(--studio-panel);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 4px 18px rgb(9 31 63 / 14%);
+}
+
+.studio-controls :is(button, select) {
+  min-height: 38px;
+  min-width: 40px;
+  padding: 0 12px;
+  font: 560 13px/1.2 system-ui, sans-serif;
+  color: var(--studio-ink);
+  background: transparent;
+  border: 0;
+  border-radius: 22px;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.studio-controls select { max-width: 124px; }
+.studio-controls option { background: Canvas; color: CanvasText; }
+.studio-controls :is(button, select):hover { background: var(--studio-hover); color: var(--studio-ink); }
+.studio-controls button[aria-pressed] { color: var(--studio-focus); }
+.studio-controls button[aria-pressed="true"] { background: var(--studio-hover); }
+.studio-controls :is(button, select):focus-visible { outline: 2px solid var(--studio-focus); outline-offset: -2px; }
+
+@media (pointer: coarse), (max-width: 620px) {
+  .studio-controls :is(button, select) { min-height: 44px; min-width: 44px; padding-inline: 9px; }
+  .studio-controls select { max-width: 95px; }
+}

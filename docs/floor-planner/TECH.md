@@ -17,6 +17,16 @@ for that verified address. An invitation therefore works for a person who
 creates their account later. No mail provider or automatic delivery is
 configured; the owner copies the plan URL and communicates it separately.
 
+## Generated 3D plan
+
+The lazy-loaded viewer converts the current drawing from inches to metres
+in memory. The shared `apartment-3d` renderer splits wall spans at openings,
+traces floors from closed boundaries and fits the camera and daylight shadows
+to the model. Auto cutaway uses the camera position and occupied wall sides.
+The renderer owns its procedural textures and reflection map until unmount.
+No generated geometry is saved. Viewing a 3D plan never loads an attached
+USDZ scan, which remains editor-only. The 2D plan works without WebGL.
+
 ## Storage and authorization
 
 The feature owns its migration family under
