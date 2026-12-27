@@ -6,6 +6,8 @@ import { mountRuntime } from '../apartment-3d/runtime';
 import { plan3DAdapter } from './plan3DAdapter';
 import { elementBounds } from './geometry';
 
+const unchanged = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
 export function mountPlan3D(container, initialProps, callbacks) {
   return mountRuntime(container, callbacks, ({ scene, camera, canvas, rig, pool, materials, lights, onDispose }) => {
     const content = new Group();
@@ -16,8 +18,7 @@ export function mountPlan3D(container, initialProps, callbacks) {
     scene.add(content, selection);
     let document, architecture, model;
     function update({ scene: next, selectedId }) {
-      if (document !== next) {
-        document = next;
+      if (!document || !unchanged(document.elements, next.elements) || !unchanged(document.rooms, next.rooms)) {
         if (architecture) pool.disposeOwned(architecture.root);
         model = plan3DAdapter(next);
         architecture = buildArchitecture(model, materials);
@@ -26,7 +27,8 @@ export function mountPlan3D(container, initialProps, callbacks) {
         lights.place(model.bounds);
         callbacks.onRooms?.(model.rooms);
       }
-      const item = document.elements.find((e) => e.id === selectedId);
+      document = next;
+      const item = next.elements.find((e) => e.id === selectedId);
       selection.visible = Boolean(item);
       if (!item) return;
       const object = architecture.refs.objects.get(item.id);

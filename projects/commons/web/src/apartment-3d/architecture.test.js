@@ -144,7 +144,9 @@ describe('wall sections', () => {
     const walls = Array.from({ length: 801 }, (_, id) => ({ ...wall, id, z: id }));
     const furniture = [{ id: 'seat', kind: 'sofa', width: 2, depth: 1, x: 0, z: 0 }];
     const { root, refs } = buildArchitecture({ ...model, walls, furniture, openings: [] }, materials);
+    expect(refs.walls).toHaveLength(walls.length);
     expect(refs.walls[0].children).toHaveLength(2);
+    expect(refs.walls.every((group) => group.children.every((mesh) => !mesh.castShadow))).toBe(true);
     expect(refs.objects.get('seat').children).toHaveLength(1);
     resources.track(root);
     resources.disposeAll();

@@ -122,6 +122,7 @@ function wallSection(segment, materials, detailed) {
   function add(material, base, top, depth = thickness, span = width, x = 0, z = 0) {
     if (top <= base) return;
     const mesh = box(group, materials, material, span, top - base, depth, x, (top + base) / 2, z);
+    if (!detailed) mesh.castShadow = false;
     mesh.userData = { base, top, elementId: opening?.id ?? wall.id };
     return mesh;
   }

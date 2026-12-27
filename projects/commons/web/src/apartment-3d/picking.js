@@ -50,11 +50,14 @@ export function bindPicking(canvas, pick, { select, hover, toggle }) {
       if (click) select(lastClick);
     },
     pointercancel(event) {
+      lastClick = null;
+      handlers.pointerleave(event);
+    },
+    pointerleave(event) {
       pointers.delete(event.pointerId);
-      start = lastClick = null;
+      start = null;
       hover?.(null);
     },
-    pointerleave(event) { handlers.pointercancel(event); },
     dblclick(event) {
       if (primary(event) && lastClick && !pointers.size) toggle?.(lastClick);
     },

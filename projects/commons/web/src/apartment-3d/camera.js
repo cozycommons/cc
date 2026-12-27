@@ -31,6 +31,7 @@ export function createCameraRig(camera, canvas, container, invalidate) {
   controls.maxPolarAngle = Math.PI * 0.47;
   controls.screenSpacePanning = false;
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const panBounds = new Box3();
   let bounds, rooms, goal;
   let preset = 'overview';
   let walls = [];
@@ -40,6 +41,12 @@ export function createCameraRig(camera, canvas, container, invalidate) {
     preset = null;
     goal = null;
     invalidate();
+  }
+
+  function setPanBounds(target) {
+    panBounds.min.set(bounds.minX, 0, bounds.minZ);
+    panBounds.max.set(bounds.maxX, bounds.height, bounds.maxZ);
+    panBounds.expandByPoint(target);
   }
 
   function update(dt) {
@@ -55,13 +62,18 @@ export function createCameraRig(camera, canvas, container, invalidate) {
     }
     const changed = controls.update(dt);
     const t = controls.target;
-    const clamped = new Vector3(
-      Math.max(bounds.minX, Math.min(bounds.maxX, t.x)),
-      Math.max(0, Math.min(bounds.height, t.y)),
-      Math.max(bounds.minZ, Math.min(bounds.maxZ, t.z)),
-    );
-    camera.position.add(clamped.clone().sub(t));
-    t.copy(clamped);
+    if (!goal && !panBounds.containsPoint(t)) {
+      camera.position.sub(t);
+      panBounds.clampPoint(t, t);
+      camera.position.add(t);
+    }
+    const near = Math.max(0.02, controls.getDistance() / 200);
+    const far = controls.maxDistance * 3;
+    if (Math.abs(camera.near - near) > near * 1e-6 || camera.far !== far) {
+      camera.near = near;
+      camera.far = far;
+      camera.updateProjectionMatrix();
+    }
     let animating = false;
     for (const wall of walls) {
       const level = cutawayHeight(wall, camera.position, t, cutaway);
@@ -73,10 +85,13 @@ export function createCameraRig(camera, canvas, container, invalidate) {
     return Boolean(goal || changed || animating);
   }
 
-  function move(target, direction, distance, instant) {
+  function move(point, direction, distance, instant) {
     controls.enableDamping = false;
     controls.update();
     controls.enableDamping = true;
+    const target = panBounds.clampPoint(point, new Vector3());
+    controls.maxDistance = Math.max(controls.maxDistance, distance * 2);
+    distance = Math.max(controls.minDistance, distance);
     goal = { position: target.clone().addScaledVector(direction, distance), target };
     if (instant || reduced?.matches) {
       camera.position.copy(goal.position);
@@ -100,10 +115,8 @@ export function createCameraRig(camera, canvas, container, invalidate) {
         Math.abs(v.dot(right)) / camera.aspect, Math.abs(v.dot(up)),
       ) / slope);
     }
-    controls.maxDistance = Math.max(controls.maxDistance, distance * 2);
-    camera.far = controls.maxDistance * 3;
-    camera.updateProjectionMatrix();
     preset = null;
+    setPanBounds(target);
     move(target, direction, distance, instant);
   }
 
@@ -140,18 +153,29 @@ export function createCameraRig(camera, canvas, container, invalidate) {
       invalidate();
     },
     setModel(model, sections = []) {
+      const first = !bounds;
       walls = sections.filter(({ userData }) => userData.roomSides.filter(Boolean).length === 1);
       bounds = model.bounds;
       rooms = model.rooms;
       controls.minDistance = 0.35;
       controls.maxDistance = 10 * Math.max(1, bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ, bounds.height);
-      setCameraPreset(preset ?? 'overview', true);
+      if (first || preset) {
+        setCameraPreset(preset ?? 'overview', true);
+      } else {
+        setPanBounds(controls.target);
+        controls.maxDistance = Math.max(controls.maxDistance, controls.getDistance());
+        if (goal) {
+          panBounds.expandByPoint(goal.target);
+          controls.maxDistance = Math.max(controls.maxDistance, goal.position.distanceTo(goal.target));
+        }
+      }
     },
     resize() {
       if (bounds && preset) setCameraPreset(preset, true);
     },
     focusPoint(point, distance = 4) {
       preset = null;
+      setPanBounds(point);
       move(point, overview, distance);
     },
     focusObject(object) {
