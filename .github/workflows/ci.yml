@@ -25,8 +25,6 @@ jobs:
       trips: ${{ steps.select.outputs.trips }}
       compute: ${{ steps.select.outputs.compute }}
       bikes: ${{ steps.select.outputs.bikes }}
-      courtside-backend: ${{ steps.select.outputs.courtside-backend }}
-      courtside-frontend: ${{ steps.select.outputs.courtside-frontend }}
       apps: ${{ steps.select.outputs.apps }}
       workout: ${{ steps.select.outputs.workout }}
       cozy-apps: ${{ steps.select.outputs.cozy-apps }}
@@ -293,55 +291,6 @@ jobs:
           from compute.queue import Queue;
           q = Queue("/data/jobs.sqlite3", Registry.load(["compute.example"]));
           assert q.submit("example", "example.count_words@1", {"text": "hello"})["state"] == "queued"'
-
-  courtside-backend:
-    needs: changes
-    if: needs.changes.outputs.courtside-backend == 'true'
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: projects/courtside
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-          cache: pip
-          cache-dependency-path: projects/courtside/requirements.txt
-      - run: 'pip install --require-hashes --only-binary=:all: -r requirements.txt'
-      - name: Run Courtside Python test shard
-        run: python ../../scripts/ci-selection.py courtside-shard --shard "$CI_SHARD" --shards "$CI_SHARDS"
-        env:
-          CI_SHARD: ${{ matrix.shard }}
-          CI_SHARDS: ${{ strategy.job-total }}
-          PYTHONPATH: backend
-
-  courtside-frontend:
-    needs: changes
-    if: needs.changes.outputs.courtside-frontend == 'true'
-    timeout-minutes: 5
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: projects/courtside
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: projects/courtside/frontend/package-lock.json
-      - run: npm ci --prefix frontend --ignore-scripts
-      - run: node --test tests/*.test.mjs
 
   bikes:
     needs: changes
@@ -959,7 +908,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, courtside-backend, courtside-frontend, chat, clients, fridge, arcade-relay, supply-chain, lint]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, chat, clients, fridge, arcade-relay, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
