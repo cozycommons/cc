@@ -21,18 +21,32 @@ router = APIRouter()
 # Fits are public, uncached and CPU-bound: a worst-case /tune within its caps ran
 # 44 s. One at a time per process, so a burst cannot take every API worker.
 _fits = threading.BoundedSemaphore(1)
+_forecasts = threading.BoundedSemaphore(4)
+_plans = threading.BoundedSemaphore(4)
 
 
 @contextmanager
-def fit_slot():
-    if not _fits.acquire(blocking=False):
-        raise HTTPException(503, 'Busy fitting another cook; try again shortly.', headers={'Retry-After': '5'})
+def _slot(pool: threading.BoundedSemaphore, message: str):
+    if not pool.acquire(blocking=False):
+        raise HTTPException(503, message, headers={'Retry-After': '5'})
     try:
         yield
     except calibrate.FitError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
-        _fits.release()
+        pool.release()
+
+
+def fit_slot():
+    return _slot(_fits, 'Busy fitting another cook; try again shortly.')
+
+
+def forecast_slot():
+    return _slot(_forecasts, 'Busy forecasting; try again shortly.')
+
+
+def plan_slot():
+    return _slot(_plans, 'Busy planning; try again shortly.')
 
 
 Shape = Literal['slab', 'cylinder', 'puck']
@@ -62,7 +76,8 @@ def cached_plan(thickness_mm: float, shape: str, start_c: float, target_c: float
                 alpha: float | None, h_bath: float | None, model_version: model.ModelVersion = 'v1') -> dict:
     steak = measured(thickness_mm, shape, start_c, width_mm, length_mm, weight_g, bone, bone_mm, alpha, h_bath)
     sides = [width_mm, length_mm] if shape == 'slab' else [width_mm] if shape == 'puck' else [length_mm]
-    out = model.plan(steak, target_c, boost_c, model.Finish(sear_s), model_version)
+    with plan_slot():
+        out = model.plan(steak, target_c, boost_c, model.Finish(sear_s), model_version)
     out['steak'] = {
         'width_mm': steak.width_mm and round(steak.width_mm), 'length_mm': steak.length_mm and round(steak.length_mm),
         'heated_width_mm': steak.heated_width_mm and round(steak.heated_width_mm), 'bone': steak.bone,
@@ -117,7 +132,7 @@ class BathForecast(ForecastInput):
 
 @router.post('/forecast')
 def forecast(log: BathForecast):
-    with fit_slot():
+    with forecast_slot():
         return calibrate.forecast(**log.model_dump())
 
 

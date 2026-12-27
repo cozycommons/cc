@@ -55,6 +55,17 @@ class Stage:
         h = self.exchange(c)
         return (self.outside_c - c) * (resistance * h) / (1 + resistance * h)
 
+    def equilibrium(self, core: float, water: tuple[float, float], dt: float, loss: float) -> float:
+        """Zero net flux for the current oven film and rind."""
+        lo, hi = core, self.outside_c
+        for _ in range(12):
+            mid = (lo + hi) / 2
+            if self.flux(mid, water, dt, loss)[0] > self.h * mid:
+                lo = mid
+            else:
+                hi = mid
+        return hi
+
     def flux(self, c: float, water: tuple[float, float], dt: float, loss: float = 0) -> tuple[float, tuple[float, float]]:
         """Return source in q = source - h*T_new, and updated film and reserve (kg/m²).
 
@@ -95,4 +106,4 @@ def pan(h: float, pan_c: float = PAN_C) -> Stage:
 
 
 def air(c: float, h: float, evaporate: bool = True) -> Stage:
-    return Stage('rest', c, h, evaporate)
+    return Stage('rest', c, h * 0.5, evaporate)

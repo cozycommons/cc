@@ -119,6 +119,8 @@ SIDE_NODES = 20  # along width and length, where only the centre value is used
 BATH_STEP_S = 10.0
 SEAR_STEP_S = 1.0
 REST_STEP_S = 5.0
+LATE_REST_STEP_S = 20.0
+FINE_REST_S = 20 * 60
 REST_MAX_S = 3 * 3600
 FINISH_BLOCK_S = 10 * 60
 
@@ -392,7 +394,7 @@ class Body:
         self.water = [thermal.inventory(a.half_m) for a in self.axes]
 
     def advance(self, stage: Stage, dt: float, face: thermal.Face = 'both', exposed: Stage | None = None) -> None:
-        """v2 line approximation. Each axis shares its core increment with the others.
+        """v2 centre lines share fractional progress toward the boundary equilibrium.
 
         A slab unfolds at the first flip schedule. Retain both halves through
         rest and report the hotter half at each depth for the symmetric API.
@@ -429,10 +431,32 @@ class Body:
                     water[i] = (arc * water[i][0] + (1 - arc) * free[0], water[i][1])
                 lines.append(a.conduct(field, dt, h, source))
         if len(lines) > 1:
-            core = lines[0][centre] + sum(f[0] - self.core for f in lines[1:])
+            if stage.phase == 'oven':
+                loss = sum(thermal.inventory(line.half_m)) - sum(self.water[0])
+                self.outside = stage.equilibrium(self.core, self.water[0], dt, loss)
+            elif stage.phase == 'bath' or (stage.phase == 'sear' and self.outside == self.steak.start_c):
+                self.outside = stage.outside_c
+            centres = [f[0 if i else centre] for i, f in enumerate(lines)]
+            # A short sear changes the faces first. The interior retains the oven or bath gradient.
+            hot = max(self.outside, self.core, *centres)
+            if hot <= max(centres):
+                hot = max(hot, *(max(f) for f in lines))
+            cold = min(side.outside_c if stage.phase == 'bath' else 0, self.core, *centres)
+            core = self.core
+            for value in centres:
+                limit = hot if value > self.core else cold
+                if limit != self.core:
+                    core += (limit - core) * ((value - self.core) / (limit - self.core))
             for i, field in enumerate(lines):
-                shift = core - field[0 if i else centre]
-                lines[i] = [t + shift for t in field]
+                current = centres[i]
+                limit = hot if core > current else cold
+                if core == current or limit == current:
+                    continue
+                fraction = (core - current) / (limit - current)
+                if core > current:
+                    lines[i] = [t + (limit - t) * fraction if t < limit else t for t in field]
+                else:
+                    lines[i] = [t + (limit - t) * fraction if t > limit else t for t in field]
         self.lines, self.water = lines, water
         self.T = ([max(x, y) for x, y in zip(lines[0][centre:], lines[0][centre::-1])] if full else lines[0])
         if stage.phase == 'oven':
@@ -462,6 +486,12 @@ class Body:
         return over / sum(self.volume)
 
 
+def rest_steps(duration: float, offset: float = 0):
+    fine = min(duration, max(0, FINE_REST_S - offset))
+    yield from thermal.intervals(fine, REST_STEP_S)
+    yield from thermal.intervals(duration - fine, LATE_REST_STEP_S)
+
+
 @dataclass(frozen=True)
 class Finish:
     sear_s: float = 45.0  # per side, simultaneous only in v1
@@ -484,7 +514,7 @@ class Finish:
 
         for dt in body.sear(self.sear_s):
             sample(dt)
-        for dt in thermal.intervals(REST_MAX_S, REST_STEP_S):
+        for dt in rest_steps(REST_MAX_S):
             before = body.core
             body.advance(air, dt)
             sample(dt)
@@ -493,7 +523,7 @@ class Finish:
         body.rest_truncated = body.core > before
         return top
 
-    def steps(self, physics: Physics, rest_s: float | None = None) -> list[tuple[bool, float, float, float, float]]:
+    def steps(self, physics: Physics, rest_s: float | None = None, offset: int = 0) -> list[tuple[bool, float, float, float, float]]:
         """(resting, outside_c, h, side_h, dt) for the sear and then the longest rest.
 
         The pan touches only the surface the reported line ends at. The other
@@ -502,9 +532,9 @@ class Finish:
         keeps the product solution exact.
         """
         sear = (False, physics.sear_surface_c, physics.h_sear, 0.0, SEAR_STEP_S)
-        rest = (True, physics.air_c, physics.h_air, physics.h_air, REST_STEP_S)
+        rest = (True, physics.air_c, physics.h_air, physics.h_air)
         duration = REST_MAX_S if rest_s is None else rest_s
-        return [sear] * round(self.sear_s / SEAR_STEP_S) + [rest] * round(duration / REST_STEP_S)
+        return [sear] * round(self.sear_s / SEAR_STEP_S) + [(*rest, dt) for dt in rest_steps(duration, offset)]
 
     def run(self, body: Body, record=None) -> float:
         """Sear, then rest until the core stops rising. Returns the core's highest temperature.
@@ -525,7 +555,7 @@ class Finish:
         body.true_peak_after_min = 0.0
         for offset in range(0, REST_MAX_S, FINISH_BLOCK_S):
             block = self if offset == 0 else Finish(0)
-            steps = block.steps(physics, min(FINISH_BLOCK_S, REST_MAX_S - offset))
+            steps = block.steps(physics, min(FINISH_BLOCK_S, REST_MAX_S - offset), offset)
             uniform, _, _ = _uniform_finish(steak, self.sear_s, offset)
             for (resting, _, h, side_h, dt), (cold, per_degree) in zip(steps, uniform):
                 before = body.core
@@ -550,7 +580,7 @@ def _uniform_finish(steak: Steak, sear_s: float, offset: int) -> tuple[list[tupl
     else:
         cold, warm = Body(steak), Body(replace(steak, start_c=1.0))
     out = []
-    for _, outside_c, h, side_h, dt in Finish(0 if offset else sear_s).steps(steak.physics, FINISH_BLOCK_S):
+    for _, outside_c, h, side_h, dt in Finish(0 if offset else sear_s).steps(steak.physics, FINISH_BLOCK_S, offset):
         cold.step(outside_c, h, dt, side_h)
         warm.step(outside_c, h, dt, side_h)
         out.append((cold.T, [b - a for a, b in zip(cold.T, warm.T)]))
@@ -645,8 +675,11 @@ def hot_and_pull(steak: Steak, target_c: float, boost_c: float, finish: Finish) 
         # Bound carryover credit by the ribeye ADI fit (experiments/ribeye.py).
         factor = 1.5 if steak.bone == 'middle' else 2.0
         credit = factor * max(0.0, boost_c + READY_WITHIN_C)
-        while i < len(states) - 1 and states[i].core < goal - credit:
-            i += 1
+        candidate = i
+        while candidate < len(states) - 1 and states[candidate].core < goal - credit:
+            candidate += 1
+        if candidate > i and finish.run(states[candidate].copy()) <= target_c + READY_WITHIN_C:
+            i = candidate
     return finished('hot_and_pull', target_c + boost_c, states, i, finish)
 
 

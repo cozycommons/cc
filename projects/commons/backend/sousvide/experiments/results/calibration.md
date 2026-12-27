@@ -58,7 +58,7 @@ Independent convective slab series, 120 held-out seeds (8000–8119), 20–75 mm
 | Thick | 50 | 44 | 39.0 | 1.96 | 95.0 | 90.9 | 0 |
 | Thick | 75 | 44 | 39.0 | 1.83 | 95.3 | 93.2 | 0 |
 
-Incremental update p95 1.13 ms across 375 prefixes (PASS against 100 ms). Overall synthetic coverage 90.6%.
+Incremental update p95 2.15 ms across 375 prefixes (PASS against 100 ms). Overall synthetic coverage 90.6%.
 
 The small measured set includes uncertain starts, sparse readings and varying bath conditions. Its coverage falls short of 90%. Use the band as a planning estimate. The original thermometer threshold and calendar alerts remain unchanged.
 
@@ -68,12 +68,30 @@ Separate simulation check at half of planned time, 25, 38, 51, 65 and 75 mm slab
 
 | v1 method | Outcome | N | MAE C | Coverage % | Update p95 ms |
 | --- | --- | --- | --- | --- | --- |
-| Hot and pull | peak_c | 60 | 0.24 | 95.0 | 1.4 |
-| Hot and pull | carryover_c | 60 | 0.21 | 96.7 | 1.4 |
-| Reverse sear | peak_c | 60 | 0.57 | 93.3 | 0.63 |
-| Reverse sear | carryover_c | 60 | 0.26 | 91.7 | 0.63 |
+| Hot and pull | peak_c | 60 | 0.24 | 95.0 | 1.89 |
+| Hot and pull | carryover_c | 60 | 0.21 | 96.7 | 1.89 |
+| Reverse sear | peak_c | 60 | 0.57 | 93.3 | 1.03 |
+| Reverse sear | carryover_c | 60 | 0.26 | 91.7 | 1.03 |
 
 ## Cold planner latency
+
+The 100 × 400 × 600 mm slab starts at 0 °C with a 75 °C target, 7 °C boost,
+180 seconds per face, diffusivity 0.6 × 10⁻⁷ m²/s and bath h of 20 W/m²·K.
+These are median wall times for three runs of each full bath plan, with
+fresh processes for each revision, alternating order and excluding startup.
+Host load varied. The selected hot-and-pull peak stayed at 74.5 °C.
+
+| Version | Before review (5b8a450b) | Revised |
+| --- | --- | --- |
+| v1 | 2.675 s | 1.914 s |
+| v2 | 4.836 s | 3.595 s |
+
+For a separate 100 × 200 × 300 mm slab at default physics with a 54.5 °C
+target, 10 °C boost and 45-second sear, switching from 5 s to 20 s steps
+after 20 minutes changed the peak by 0.009 °C in v1 and 0.010 °C in v2.
+Both peak times moved by 5 seconds.
+
+### Historical phase comparison before review
 
 40 paired runs per planner and revision, alternating execution order and balancing v1 and v2. Each pair uses fresh processes with cleared solver caches, a 51 mm, 600 g steak from 4 C to 54.5 C, a 3 C boost and 45 s sear or 121 C oven. Times exclude interpreter startup, HTTP and serialization.
 

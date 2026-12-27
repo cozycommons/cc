@@ -21,9 +21,9 @@ const cook = z.strictObject({
   readings: z.array(z.tuple([z.number().min(0).max(1440), z.number().min(-20).max(300)])).max(1440),
 });
 
-async function readBody(request: Request) {
+async function readBody(request: Request, kind: 'forecast' | 'cook' = 'cook') {
   const reader = request.body?.getReader();
-  if (!reader) return { error: failure('Missing cook.', 422) };
+  if (!reader) return { error: failure(`Missing ${kind}.`, 422) };
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let text = '', length = 0;
   try {
@@ -33,14 +33,14 @@ async function readBody(request: Request) {
       length += value.byteLength;
       if (length > 100_000) {
         await reader.cancel();
-        return { error: failure('Cook is too large.', 413) };
+        return { error: failure(`${kind === 'forecast' ? 'Forecast' : 'Cook'} is too large.`, 413) };
       }
       text += decoder.decode(value, { stream: true });
     }
     const payload: unknown = JSON.parse(text + decoder.decode());
     return { payload };
   } catch {
-    return { error: failure('Invalid cook.', 422) };
+    return { error: failure(`Invalid ${kind}.`, 422) };
   }
 }
 
@@ -98,7 +98,7 @@ export default {
     if (path === '/health') return Response.json({ ok: true, app: 'chefs' }, { headers: noStore });
     if (path === '/api/chefs/roast/forecast') {
       if (request.method !== 'POST') return failure('Method not allowed.', 405);
-      const body = await readBody(request);
+      const body = await readBody(request, 'forecast');
       if (body.error) return body.error;
       try {
         return Response.json(roastForecast(body.payload), { headers: noStore });

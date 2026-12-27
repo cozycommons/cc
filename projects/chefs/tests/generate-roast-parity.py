@@ -39,6 +39,14 @@ for name, method, shape, thickness, start, target, oven, h, weight in cases:
                            **{k: expected[k] for k in ('minutes', 'peak_c', 'carryover_c', 'reached')})
             forecasts.append(dict(name=f'{version} {name} {kind}', payload=request, expected=roast.forecast(**request)))
 
+for kind, slope in [('stalled', 0), ('cooling', -1)]:
+    request = dict(curve=[(i, 5 + 0.8 * i) for i in range(61)], minutes=60, thickness_mm=51,
+                   readings=[(i, 5 + 0.8 * min(i, 25) + slope * max(0, i - 25)) for i in range(36)],
+                   peak_c=54.5, carryover_c=3)
+    result = roast.forecast(**request)
+    assert result['fallback'] and result['fit_quality']['status'] == 'off_track'
+    forecasts.append(dict(name=kind, payload=request, expected=result))
+
 geometry = dict(shape='slab', thickness_mm=51, start_c=4)
 minutes = [0, 10, 18, 31, 43, 56]
 steak = sized(Steak(**geometry, physics=Physics(diffusivity=1.3e-7)), 590)

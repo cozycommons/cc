@@ -117,8 +117,7 @@ function appendReading(f, atMs = Date.now()) {
 }
 // A connected thermometer reports about once a second; the log keeps one a minute,
 // plenty for the fit and inside its 600-reading limit for a ten-hour cook.
-function logLive(f, at) {
-  const atMs = Number.isFinite(at) ? at * 1000 : Date.now();
+function logLive(f, atMs = Date.now()) {
   const cook = load(COOK_KEY);
   const last = readLogStore().readings.at(-1);
   if (cook && atMs >= cook.startedAt && (!last || (atMs - cook.startedAt) / 60000 - last[0] >= 1)) appendReading(f, atMs);
@@ -517,7 +516,12 @@ const READING_STEPS = [{ d: 5 }, { d: 1 }];
 // A live thermometer: what it reads, or the ways to connect one here. Connected,
 // it logs a reading a minute and rings once at `pullF`.
 function Probe({ probe, pullF }) {
-  const cook = { pullF, onTemp: logLive };
+  let bridgeOffset;
+  const cook = { pullF, onTemp(f, at) {
+    if (!Number.isFinite(at)) return logLive(f);
+    bridgeOffset ??= Date.now() - at * 1000;
+    logLive(f, at * 1000 + bridgeOffset);
+  } };
   if (probe.status === 'live' || (probe.status === 'lost' && probe.source === 'bridge')) {
     return (
       <div className="sv-probe is-live">
@@ -562,13 +566,12 @@ export function LiveForecast({ cook, readings, calculate = bathForecast }) {
   const pairs = [];
   if (base && base.reached !== false && base.switch_minutes == null) {
     for (const [minute, temp] of readings) {
-      const last = pairs.at(-1);
-      if (!last || (minute - last[0] >= 1 && Math.abs(temp - last[1]) >= 0.25)) pairs.push([minute, temp]);
+      if (!Number.isFinite(minute) || minute < 0 || minute > 600 || !Number.isFinite(temp) || temp < -5 || temp > 100) continue;
+      if (!pairs.length || minute > pairs.at(-1)[0]) pairs.push([minute, temp]);
     }
   }
   const last = pairs.at(-1);
-  const ready = pairs.length >= 3 && last[0] >= 3 && last[1] - pairs[0][1] >= 2 &&
-    pairs.filter(([, temp]) => temp >= base.curve[0][1] + 2).length >= 2;
+  const ready = pairs.length >= 3 && last[0] >= 3 && last[0] - pairs[0][0] >= 2;
   const key = ready ? JSON.stringify(downsampleReadings(pairs)) : null;
   useEffect(() => {
     if (!key) return;
@@ -583,6 +586,9 @@ export function LiveForecast({ cook, readings, calculate = bathForecast }) {
   }, [key, base, calculate]);
   if (!base || !readings.length) return null;
   const data = key && result?.key === key ? result.data : null;
+  if (data?.fit_quality?.status === 'off_track') {
+    return <p className="cc-notice cc-notice--error" role="alert">Not heating as planned. Check the heat and probe position.</p>;
+  }
   const band = data?.prediction_interval?.remaining_minutes;
   const range = Array.isArray(band) && band.length === 2 && band.every(Number.isFinite) ? band : null;
   const started = new Date(cook.startedAt);
@@ -590,7 +596,7 @@ export function LiveForecast({ cook, readings, calculate = bathForecast }) {
   const updated = range && Number.isFinite(data.pull_minutes) && data.fit_quality?.status === 'updated' && !data.fallback;
   return <p className="cc-help" role="status">
     {updated ? 'Probe estimate' : 'Original plan'} for pull at {when(updated ? data.pull_minutes : base.minutes)}.
-    {range && <> Estimated 90% range {when(last[0] + range[0])} to {when(last[0] + range[1])}.</>}
+    {range && <> Estimated range {when(last[0] + range[0])} to {when(last[0] + range[1])}.</>}
   </p>;
 }
 

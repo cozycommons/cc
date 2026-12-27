@@ -387,6 +387,7 @@ def test_thick_finish_converges_against_three_hours_of_direct_rest(monkeypatch):
     cook = model.hot_and_pull(steak, 54.5, 10, finish)
     direct = cook.pulled.copy()
     peak, at, elapsed = direct.core, 0, 0
+    monkeypatch.setattr(model, 'LATE_REST_STEP_S', 5)
     for _, outside, h, side_h, dt in finish.steps(PHYSICS, 3 * 3600):
         direct.step(outside, h, dt, side_h)
         elapsed += dt
@@ -429,10 +430,40 @@ def test_tune_long_log_preserves_transition_and_endpoints(client, count, switch)
 @pytest.mark.parametrize('minutes', [[15, 15, 15], [15, 15.001, 15.002], [0, 0.1, 0.2], [0, 0.5, 1]])
 def test_insufficient_bath_information_returns_422(client, minutes):
     log = {'thickness_mm': 100, 'start_c': 5, 'bath_c': 57.5, 'readings': list(zip(minutes, [5, 10, 20]))}
-    for path, payload in [('calibrate', log), ('tune', {'cooks': [log]})]:
-        response = client.post('/sousvide/' + path, json=payload)
-        assert response.status_code == 422
-        assert 'readings' in response.json()['detail']
+    response = client.post('/sousvide/calibrate', json=log)
+    assert response.status_code == 422
+    assert 'readings' in response.json()['detail']
+
+
+@pytest.mark.parametrize('end', [75, 75.01])
+def test_history_merges_near_duplicate_finish_readings(client, end):
+    log = dict(thickness_mm=38, start_c=5, bath_c=57.5)
+    good = [dict(log, readings=probe_log(Steak(38), 57.5, [10, 25, 40])) for _ in range(3)]
+
+    def tune(readings):
+        return client.post('/sousvide/tune', json={'cooks': [*good, dict(log, readings=readings)]}).json()
+
+    result = tune([[75, 54], [end, 54.1]])
+    assert result == tune([[end, 54.1]])
+    assert result['cooks'] == 4 and result['readings'] == 10
+    assert result['fit_quality']['status'] == 'calibrated'
+
+
+def test_long_hold_returns_prior(client):
+    log = dict(thickness_mm=25, start_c=5, bath_c=54.5, readings=[[240, 54.4]])
+    result = client.post('/sousvide/tune', json={'cooks': [log]}).json()
+    assert result['fit_quality']['status'] == 'prior'
+    assert result['alpha'] == 1.2 and result['alpha_se_pct'] == 30
+    assert result['misses_c'] == [0.1]
+
+
+def test_v1_boneless_pull_and_thin_middle_rib():
+    plain = model.hot_and_pull(Steak(51), 54.5, 3, Finish()).summary(54.5)
+    assert (plain['minutes'], plain['pull_core_c'], plain['core_peak_c'], plain['gray_mm']) == (94.8, 51.2, 54, 3.6)
+    rib = Steak(25, width_mm=200, length_mm=200, bone='middle')
+    for boost in (0, 3):
+        cook = model.hot_and_pull(rib, 54.5, boost, Finish())
+        assert 54 <= cook.core_peak_c <= 54.2
 
 
 def test_measured_bath_baselines_at_shipped_physics():
@@ -516,13 +547,28 @@ def test_online_rate_is_bounded_robust_and_does_not_change_the_plan(client):
         assert interval[key][0] <= out[key] <= interval[key][1]
     readings[15] = (15, 90)
     noisy = client.post('/sousvide/forecast', json=payload).json()
-    assert abs(noisy['pull_minutes'] - out['pull_minutes']) < 1
+    assert noisy['fallback'] and noisy['fit_quality']['status'] == 'off_track'
     assert noisy['fit_quality']['residual_rms_c'] > out['fit_quality']['residual_rms_c']
     assert client.post('/sousvide/forecast', json={**payload, 'switch_minutes': 30}).json()['fallback']
     assert routes.cached_plan.cache_info() == before
     with routes.fit_slot():
         response = client.post('/sousvide/forecast', json=payload)
-        assert response.status_code == 503 and response.headers['retry-after'] == '5'
+        assert response.status_code == 200
+
+
+@pytest.mark.parametrize('slope', [0, -1])
+def test_recent_stall_or_cooling_overrides_good_early_fit(client, slope):
+    readings = [(i, 5 + 0.8 * min(i, 40) + slope * max(0, i - 40)) for i in range(51)]
+    out = client.post('/sousvide/forecast', json=dict(bath_snapshot(), readings=readings)).json()
+    assert out['fallback'] and out['fit_quality']['status'] == 'off_track'
+    assert out['pull_minutes'] == 60 and out['fit_quality']['information_gain'] == 0
+
+
+def test_recent_large_errors_override_low_full_rms(client):
+    readings = [(i, 5 + 0.8 * i + (7 if i >= 40 else 0)) for i in range(51)]
+    result = client.post('/sousvide/forecast', json=dict(bath_snapshot(), readings=readings)).json()
+    assert result['fit_quality']['residual_rms_c'] < 5
+    assert result['fallback'] and result['fit_quality']['status'] == 'off_track'
 
 
 def test_forecast_validates_heating_curve_and_probe_bounds(client):

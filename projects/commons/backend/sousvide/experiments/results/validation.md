@@ -52,41 +52,41 @@ Rise is relative to the core at pull. Signed error uses the logged times, or dis
 | dataset | solver | model | readings | measured rise C | model rise C | rise error C | RMSE C | MAE C | bias C | model peak rise C | model peak min after pull | peak error min | result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | rest_stefan2020_fillet40_chilled | 1D | v1 | 1 | 36.0 | 2.956 | -33.044 | 33.04 | 33.04 | -33.04 | 3.0 | 7.0 | n/a | FAIL |
-| rest_stefan2020_fillet40_chilled | 1D | v2 | 1 | 36.0 | 3.664 | -32.336 | 32.34 | 32.34 | -32.34 | 3.7 | 7.0 | n/a | FAIL |
+| rest_stefan2020_fillet40_chilled | 1D | v2 | 1 | 36.0 | 3.754 | -32.246 | 32.25 | 32.25 | -32.25 | 3.8 | 7.0 | n/a | FAIL |
 | rest_stefan2020_fillet40_chilled | 2D | v1 | 1 | 36.0 | 3.470 | -32.530 | 32.53 | 32.53 | -32.53 | 3.5 | 7.0 | n/a | FAIL |
-| rest_stefan2020_fillet40_chilled | 2D | v2 | 1 | 36.0 | 3.665 | -32.335 | 32.34 | 32.34 | -32.34 | 3.7 | 7.0 | n/a | FAIL |
+| rest_stefan2020_fillet40_chilled | 2D | v2 | 1 | 36.0 | 3.755 | -32.245 | 32.25 | 32.25 | -32.25 | 3.8 | 7.0 | n/a | FAIL |
 | sear_moya2021_19mm_done | 1D | v1 | 13 | 38.0 | 22.082 | -15.918 | 12.49 | 11.07 | -11.07 | 22.1 | 7.0 | n/a | FAIL |
-| sear_moya2021_19mm_done | 1D | v2 | 13 | 38.0 | 38.737 | 0.737 | 1.97 | 1.67 | -1.46 | 38.7 | 7.0 | n/a | pass |
+| sear_moya2021_19mm_done | 1D | v2 | 13 | 38.0 | 39.349 | 1.349 | 1.98 | 1.71 | -1.33 | 39.3 | 7.0 | n/a | pass |
 | sear_moya2021_19mm_done | 2D | v1 | 13 | 38.0 | 26.861 | -11.139 | 8.75 | 7.49 | -7.49 | 26.9 | 7.0 | n/a | FAIL |
-| sear_moya2021_19mm_done | 2D | v2 | 13 | 38.0 | 37.710 | -0.290 | 2.21 | 1.84 | -1.84 | 37.7 | 7.0 | n/a | pass |
+| sear_moya2021_19mm_done | 2D | v2 | 13 | 38.0 | 38.620 | 0.620 | 2.09 | 1.76 | -1.59 | 38.6 | 7.0 | n/a | pass |
 | sear_moya2021_19mm_medium | 1D | v1 | 9 | 23.7 | 12.890 | -10.810 | 7.19 | 5.61 | -5.50 | 12.9 | 5.0 | n/a | FAIL |
-| sear_moya2021_19mm_medium | 1D | v2 | 9 | 23.7 | 25.747 | 2.047 | 0.82 | 0.62 | 0.22 | 25.7 | 5.0 | n/a | FAIL |
+| sear_moya2021_19mm_medium | 1D | v2 | 9 | 23.7 | 25.947 | 2.247 | 0.88 | 0.65 | 0.26 | 25.9 | 5.0 | n/a | FAIL |
 | sear_moya2021_19mm_medium | 2D | v1 | 9 | 23.7 | 18.842 | -4.858 | 3.35 | 2.48 | -2.27 | 18.8 | 5.0 | n/a | FAIL |
-| sear_moya2021_19mm_medium | 2D | v2 | 9 | 23.7 | 25.325 | 1.625 | 0.73 | 0.58 | 0.11 | 25.3 | 5.0 | n/a | FAIL |
+| sear_moya2021_19mm_medium | 2D | v2 | 9 | 23.7 | 25.664 | 1.964 | 0.81 | 0.62 | 0.18 | 25.7 | 5.0 | n/a | FAIL |
 | sear_moya2021_19mm_veryrare | 1D | v1 | 5 | 10.0 | 4.085 | -5.915 | 3.47 | 2.50 | -2.49 | 4.1 | 3.0 | n/a | FAIL |
-| sear_moya2021_19mm_veryrare | 1D | v2 | 5 | 10.0 | 10.887 | 0.887 | 0.55 | 0.47 | 0.47 | 10.9 | 3.0 | n/a | pass |
+| sear_moya2021_19mm_veryrare | 1D | v2 | 5 | 10.0 | 10.909 | 0.909 | 0.56 | 0.47 | 0.47 | 10.9 | 3.0 | n/a | pass |
 | sear_moya2021_19mm_veryrare | 2D | v1 | 5 | 10.0 | 9.188 | -0.812 | 0.45 | 0.36 | -0.17 | 9.2 | 3.0 | n/a | pass |
-| sear_moya2021_19mm_veryrare | 2D | v2 | 5 | 10.0 | 10.832 | 0.832 | 0.53 | 0.45 | 0.45 | 10.8 | 3.0 | n/a | pass |
+| sear_moya2021_19mm_veryrare | 2D | v2 | 5 | 10.0 | 10.874 | 0.874 | 0.55 | 0.46 | 0.46 | 10.9 | 3.0 | n/a | pass |
 | sear_moya2021_26mm_done | 1D | v1 | 10 | 39.3 | 20.888 | -18.412 | 12.71 | 10.63 | -10.53 | 20.9 | 12.0 | n/a | FAIL |
-| sear_moya2021_26mm_done | 1D | v2 | 10 | 39.3 | 39.589 | 0.289 | 1.91 | 1.48 | -1.32 | 39.6 | 12.0 | n/a | pass |
+| sear_moya2021_26mm_done | 1D | v2 | 10 | 39.3 | 40.625 | 1.325 | 1.94 | 1.59 | -1.07 | 40.6 | 12.0 | n/a | pass |
 | sear_moya2021_26mm_done | 2D | v1 | 10 | 39.3 | 25.667 | -13.633 | 9.08 | 7.38 | -7.28 | 25.7 | 12.0 | n/a | FAIL |
-| sear_moya2021_26mm_done | 2D | v2 | 10 | 39.3 | 37.043 | -2.257 | 2.62 | 2.34 | -2.24 | 37.0 | 12.0 | n/a | FAIL |
+| sear_moya2021_26mm_done | 2D | v2 | 10 | 39.3 | 38.681 | -0.619 | 2.20 | 1.85 | -1.75 | 38.7 | 12.0 | n/a | pass |
 | sear_stefan2020_fillet40_bath50 | 1D | v1 | 1 | 2.0 | 0.001 to 0.518 | -1.496 | n/a | n/a | n/a | 0.5 | 5.0 | n/a | pass |
-| sear_stefan2020_fillet40_bath50 | 1D | v2 | 1 | 2.0 | 0.009 to 0.789 | -1.224 | n/a | n/a | n/a | 0.8 | 5.0 | n/a | pass |
+| sear_stefan2020_fillet40_bath50 | 1D | v2 | 1 | 2.0 | 0.010 to 0.855 | -1.159 | n/a | n/a | n/a | 0.9 | 5.0 | n/a | pass |
 | sear_stefan2020_fillet40_bath50 | 2D | v1 | 1 | 2.0 | 0.008 to 0.736 | -1.277 | n/a | n/a | n/a | 0.7 | 5.0 | n/a | pass |
-| sear_stefan2020_fillet40_bath50 | 2D | v2 | 1 | 2.0 | 0.009 to 0.785 | -1.229 | n/a | n/a | n/a | 0.8 | 5.0 | n/a | pass |
+| sear_stefan2020_fillet40_bath50 | 2D | v2 | 1 | 2.0 | 0.010 to 0.850 | -1.164 | n/a | n/a | n/a | 0.8 | 5.0 | n/a | pass |
 | sear_stefan2020_ribeye20_bath47 | 1D | v1 | 1 | 13.0 | 0.504 to 8.669 | -4.331 | n/a | n/a | n/a | 8.7 | 5.0 | n/a | FAIL |
-| sear_stefan2020_ribeye20_bath47 | 1D | v2 | 1 | 13.0 | 2.624 to 8.169 | -4.831 | n/a | n/a | n/a | 8.2 | 4.6 | n/a | FAIL |
+| sear_stefan2020_ribeye20_bath47 | 1D | v2 | 1 | 13.0 | 2.721 to 9.401 | -3.599 | n/a | n/a | n/a | 9.4 | 5.0 | n/a | FAIL |
 | sear_stefan2020_ribeye20_bath47 | 2D | v1 | 1 | 13.0 | 2.278 to 8.807 | -4.193 | n/a | n/a | n/a | 8.8 | 5.0 | n/a | FAIL |
-| sear_stefan2020_ribeye20_bath47 | 2D | v2 | 1 | 13.0 | 2.624 to 8.169 | -4.831 | n/a | n/a | n/a | 8.2 | 4.6 | n/a | FAIL |
+| sear_stefan2020_ribeye20_bath47 | 2D | v2 | 1 | 13.0 | 2.721 to 9.401 | -3.599 | n/a | n/a | n/a | 9.4 | 5.0 | n/a | FAIL |
 | sear_stefan2020_ribeye20_bath52 | 1D | v1 | 1 | 8.0 | 0.456 to 7.738 | -0.262 | n/a | n/a | n/a | 7.7 | 5.0 | n/a | pass |
-| sear_stefan2020_ribeye20_bath52 | 1D | v2 | 1 | 8.0 | 2.351 to 7.051 | -0.949 | n/a | n/a | n/a | 7.1 | 4.3 | n/a | pass |
+| sear_stefan2020_ribeye20_bath52 | 1D | v2 | 1 | 8.0 | 2.467 to 8.243 | 0.000 | n/a | n/a | n/a | 8.2 | 4.8 | n/a | pass |
 | sear_stefan2020_ribeye20_bath52 | 2D | v1 | 1 | 8.0 | 2.044 to 7.791 | -0.209 | n/a | n/a | n/a | 7.8 | 5.0 | n/a | pass |
-| sear_stefan2020_ribeye20_bath52 | 2D | v2 | 1 | 8.0 | 2.351 to 7.051 | -0.949 | n/a | n/a | n/a | 7.1 | 4.3 | n/a | pass |
+| sear_stefan2020_ribeye20_bath52 | 2D | v2 | 1 | 8.0 | 2.466 to 8.242 | 0.000 | n/a | n/a | n/a | 8.2 | 4.8 | n/a | pass |
 | sear_stefan2020_ribeye20_chilled | 1D | v1 | 1 | 40.0 | 0.903 to 16.489 | -23.511 | n/a | n/a | n/a | 16.5 | 5.0 | n/a | FAIL |
-| sear_stefan2020_ribeye20_chilled | 1D | v2 | 1 | 40.0 | 4.659 to 18.100 | -21.900 | n/a | n/a | n/a | 18.1 | 5.0 | n/a | FAIL |
+| sear_stefan2020_ribeye20_chilled | 1D | v2 | 1 | 40.0 | 4.658 to 18.693 | -21.307 | n/a | n/a | n/a | 18.7 | 5.0 | n/a | FAIL |
 | sear_stefan2020_ribeye20_chilled | 2D | v1 | 1 | 40.0 | 4.242 to 17.340 | -22.660 | n/a | n/a | n/a | 17.3 | 5.0 | n/a | FAIL |
-| sear_stefan2020_ribeye20_chilled | 2D | v2 | 1 | 40.0 | 4.659 to 18.100 | -21.900 | n/a | n/a | n/a | 18.1 | 5.0 | n/a | FAIL |
+| sear_stefan2020_ribeye20_chilled | 2D | v2 | 1 | 40.0 | 4.658 to 18.693 | -21.307 | n/a | n/a | n/a | 18.7 | 5.0 | n/a | FAIL |
 
 ## Questionable Moya 34 mm trace
 
@@ -95,9 +95,9 @@ The 34 mm curve flattens while still heating, suggesting probe or orientation un
 | dataset | solver | model | readings | measured rise C | model rise C | rise error C | RMSE C | MAE C | bias C | model peak rise C | model peak min after pull | peak error min | result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | sear_moya2021_34mm_done | 1D | v1 | 9 | 39.4 | 9.715 | -29.685 | 21.49 | 18.05 | -18.05 | 9.7 | 12.8 | n/a | FAIL |
-| sear_moya2021_34mm_done | 1D | v2 | 9 | 39.4 | 25.005 | -14.395 | 13.17 | 11.42 | -11.42 | 25.0 | 12.8 | n/a | FAIL |
+| sear_moya2021_34mm_done | 1D | v2 | 9 | 39.4 | 25.458 | -13.942 | 13.06 | 11.33 | -11.33 | 25.5 | 12.8 | n/a | FAIL |
 | sear_moya2021_34mm_done | 2D | v1 | 9 | 39.4 | 15.661 | -23.739 | 17.63 | 14.91 | -14.91 | 15.7 | 12.8 | n/a | FAIL |
-| sear_moya2021_34mm_done | 2D | v2 | 9 | 39.4 | 22.484 | -16.916 | 14.18 | 12.23 | -12.23 | 22.5 | 12.8 | n/a | FAIL |
+| sear_moya2021_34mm_done | 2D | v2 | 9 | 39.4 | 23.584 | -15.816 | 13.78 | 11.92 | -11.92 | 23.6 | 12.8 | n/a | FAIL |
 
 ## v1 sear boundary sensitivity
 

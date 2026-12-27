@@ -75,6 +75,9 @@ test.each(parity.forecasts)('public forecast matches Python $name', async ({ pay
 
 test('forecast validates the plan snapshot and limits request size', async () => {
   expect((await request(forecast)).status).toBe(405);
+  const malformed = await runtime.dispatchFetch(new URL(forecast, 'https://chefs.test'), { method: 'POST', body: '{' });
+  expect(malformed.status).toBe(422);
+  expect(await malformed.json()).toEqual({ detail: 'Invalid forecast.' });
   const payload = parity.forecasts[0].payload;
   expect((await request(forecast, undefined, 'POST', { ...payload, curve: [[0, 5], [0, 6]] })).status).toBe(422);
   expect((await request(forecast, undefined, 'POST', { ...payload, readings: [[721, 5]] })).status).toBe(422);

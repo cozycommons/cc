@@ -229,10 +229,17 @@ def fit_cooks(cooks: list[CookLog]) -> dict:
         raise FitError('Provide a cook with at least one reading.')
     base = cooks[0].steak.physics
     start = math.log(base.diffusivity)
-    logs = [(c, sorted(c.readings)) for c in cooks]
-    for _, readings in logs:
-        if len(readings) != 1:
-            check_times(readings)
+    logs = []
+    for cook in cooks:
+        readings: Readings = []
+        for pair in sorted(cook.readings, key=lambda p: p[0]):
+            if readings and pair[0] - readings[-1][0] < 1 / 60:
+                readings[-1] = pair
+            else:
+                readings.append(pair)
+        if not readings:
+            raise FitError('Provide a cook with at least one reading.')
+        logs.append((cook, readings))
 
     def misses(log_alpha: float) -> list[list[float]]:
         alpha = math.exp(log_alpha)
@@ -251,18 +258,19 @@ def fit_cooks(cooks: list[CookLog]) -> dict:
     params, r, normal = _least_squares(residuals, [start], bounds)
     n = len(r) - 1
     information = normal[0][0] - (PRIOR_WEIGHT_C / PRIOR_SPREAD) ** 2
-    if information <= 1e-10:
-        raise FitError('The core is insensitive to the fit. Include readings during warming.')
-    if any(len(readings) > 1 for _, readings in logs):
+    prior_only = information <= 4 * 0.1 ** 2
+    if not prior_only and any(len(readings) > 1 for _, readings in logs):
         check_sensitivity(information, sum(v * v for v in r[:-1]) / max(1, n - 1))
-    default = [v for cook in misses(start) for v in cook]
-    fitted = misses(params[0])
+    defaults = misses(start)
+    default = [v for cook in defaults for v in cook]
+    fitted = defaults if prior_only else misses(params[0])
     variance = max(sum(v * v for v in r) / max(1, len(r) - 1), PRIOR_WEIGHT_C ** 2)
     return {
-        'fit_quality': {'status': 'calibrated', 'residual_rms_c': round(_rms(r[:-1]), 2)},
-        'alpha': math.exp(params[0]),
-        'alpha_se_pct': round(100 * math.sqrt(variance / normal[0][0]), 1),
-        'alpha_on_bound': any(abs(params[0] - edge) < 1e-6 for edge in bounds[0]),
+        'fit_quality': {'status': 'prior' if prior_only else 'calibrated',
+                        'residual_rms_c': round(_rms(default if prior_only else r[:-1]), 2)},
+        'alpha': base.diffusivity if prior_only else math.exp(params[0]),
+        'alpha_se_pct': 100 * PRIOR_SPREAD if prior_only else round(100 * math.sqrt(variance / normal[0][0]), 1),
+        'alpha_on_bound': not prior_only and any(abs(params[0] - edge) < 1e-6 for edge in bounds[0]),
         'rms_c': round(_rms([v for cook in fitted for v in cook]), 2), 'default_rms_c': round(_rms(default), 2),
         'cooks': len(cooks), 'readings': n,
         # Each cook's mean miss after the fit, model minus measured, C: positive ran ahead of the steak.
@@ -283,7 +291,8 @@ def forecast(curve: Readings, readings: Readings, *, minutes: float, peak_c: flo
     times = [t for t, _ in curve]
     if times[0] != 0 or any(y <= x for x, y in zip(times, times[1:])) or abs(times[-1] - minutes) > 0.06:
         raise FitError('Use the heating trace from zero through the planned pull.')
-    samples = downsample_readings(list(dict(readings).items()))
+    ordered = sorted(dict(readings).items())
+    samples = downsample_readings(ordered)
     elapsed = samples[-1][0] if samples else 0
     radius = thickness_mm / 2
     prior = 0.16 + min(0.12, 1.2 / radius)
@@ -332,9 +341,19 @@ def forecast(curve: Readings, readings: Readings, *, minutes: float, peak_c: flo
     variance = average(lambda r, v, *_: v + (r - rate) ** 2)
     rms = average(lambda r, v, s, loss: s)
     gain = max(0, 1 - variance / prior ** 2)
-    informative = (len(samples) >= 3 and elapsed >= 3 and samples[-1][0] - samples[0][0] >= 2
+    errors = [at(m * rate) - c for m, c in ordered]
+    residual = _rms(errors) if errors else None
+    off_track = False
+    if len(ordered) >= 3 and elapsed >= 3 and elapsed - ordered[0][0] >= 2:
+        first = min(len(ordered) - 3, bisect_left(ordered, (elapsed - 10,)))
+        since, initial = ordered[first]
+        rise = ordered[-1][1] - initial
+        expected = at(elapsed * rate) - at(since * rate)
+        stalled = elapsed - since >= 2 and (rise <= -2 or (expected >= 2 and rise <= 0.5))
+        off_track = residual > 5 or _rms(errors[first:]) > 5 or stalled
+    informative = (not off_track and len(samples) >= 3 and elapsed >= 3 and samples[-1][0] - samples[0][0] >= 2
                    and sum(c >= start + 2 for _, c in samples) >= 2 and samples[-1][1] - samples[0][1] >= 2
-                   and gain >= 0.5 and rms <= 5 and reached and switch_minutes is None)
+                   and gain >= 0.5 and reached and switch_minutes is None)
     if not informative:
         rate, variance, gain = 1.0, prior ** 2, 0.0
     pull = minutes / rate
@@ -342,7 +361,6 @@ def forecast(curve: Readings, readings: Readings, *, minutes: float, peak_c: flo
     discrepancy = max(0, rms - noise) / 18 if informative else 0
     if informative:
         discrepancy += max(0, rms - 1.5 * noise) / 4 + max(0, abs(rate - 1) - 2 * prior)
-    residual = _rms([at(m * rate) - c for m, c in samples]) if samples else None
     spread = 1.645 * math.sqrt(variance + (0.035 if oven else 0.002) ** 2 + discrepancy ** 2)
     carry = carryover_c * (1 + 0.5 * (rate - 1))
     peak = peak_c + carry - carryover_c
@@ -371,7 +389,7 @@ def forecast(curve: Readings, readings: Readings, *, minutes: float, peak_c: flo
             'carryover_c': [rounded(max(0, carry - carry_band)), rounded(carry + carry_band)],
         },
         'fit_quality': {
-            'status': 'updated' if informative else 'static', 'fallback': not informative,
+            'status': 'off_track' if off_track else 'updated' if informative else 'static', 'fallback': not informative,
             'information_gain': rounded(gain, 1000), 'rate_multiplier': rounded(rate, 10000),
             'residual_rms_c': rounded(residual, 100) if residual is not None else None,
         },

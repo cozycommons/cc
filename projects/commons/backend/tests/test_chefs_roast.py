@@ -163,5 +163,14 @@ def test_roast_forecast_uses_only_oven_trace_and_preserves_plan(client, version)
     for invalid in [{'readings': [[721, 5]]}, {'readings': [[1, 4]] * 721}, {'shape': 'puck'}]:
         assert client.post('/chefs/roast/forecast', json={**payload, **invalid}).status_code == 422
     with fit_slot():
-        busy = client.post('/chefs/roast/forecast', json=payload)
-        assert busy.status_code == 503 and busy.headers['retry-after'] == '5'
+        assert client.post('/chefs/roast/forecast', json=payload).json() == out
+    for slope in (0, -1):
+        readings = [(i, 5 + min(i, 25) + slope * max(0, i - 25)) for i in range(36)]
+        failed = client.post('/chefs/roast/forecast', json={**payload, 'readings': readings}).json()
+        assert failed['fallback'] and failed['fit_quality']['status'] == 'off_track'
+
+
+def test_v1_standard_reverse_sear():
+    result = roast.cook(Steak(38, start_c=4), 'reverse_sear', Oven(121, 35), 54.5).summary(54.5)
+    assert (result['minutes'], result['pull_c'], result['peak_c'], result['gray_mm']) == (49, 48.1, 54.6, 4.1)
+    assert (result['peak_after_min'], result['true_peak_after_min']) == (10.2, 13.2)

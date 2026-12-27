@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from commons_account.routes import current_user
 from sousvide import model
-from sousvide.routes import Core, ForecastInput, fit_slot
+from sousvide.routes import Core, ForecastInput, fit_slot, forecast_slot, plan_slot
 
 from . import roast
 from .store import CookConflict, Store
@@ -50,7 +50,8 @@ def cached_plan(method: str, shape: str, thickness_mm: float, start_c: float, ta
                 h: float, width_mm: float | None, length_mm: float | None, weight_g: float | None,
                 alpha: float | None, model_version: model.ModelVersion = 'v1') -> dict:
     steak = meat(shape, thickness_mm, start_c, width_mm, length_mm, weight_g, alpha)
-    out = roast.plan(steak, method, roast.Oven(oven_c, h), target_c, model_version)
+    with plan_slot():
+        out = roast.plan(steak, method, roast.Oven(oven_c, h), target_c, model_version)
     out['steak'] = {'width_mm': steak.width_mm and round(steak.width_mm),
                     'length_mm': steak.length_mm and round(steak.length_mm), 'h': h}
     return out
@@ -92,7 +93,7 @@ class OvenForecast(ForecastInput):
 
 @router.post('/roast/forecast')
 def roast_forecast(log: OvenForecast):
-    with fit_slot():
+    with forecast_slot():
         return roast.forecast(**log.model_dump())
 
 

@@ -113,7 +113,7 @@ type Meat = ReturnType<typeof meat>;
 
 type Stage = { phase: 'oven' | 'sear' | 'rest'; outside: number; h: number };
 type Water = { film: number; reserve: number };
-const air: Stage = { phase: 'rest', outside: 22, h: 10 };
+const air: Stage = { phase: 'rest', outside: 22, h: 5 };
 const pan: Stage = { phase: 'sear', outside: 215, h: 400 * 0.35 };
 const filmMax = 0.32;
 const latentHeat = 2.26e6;
@@ -224,13 +224,33 @@ class Body {
       return axes[i].relax(field, right.h, dt, result.source);
     });
     if (lines.length > 1) {
-      let delta = 0;
-      for (let i = 1; i < lines.length; i++) delta += lines[i][0] - this.core;
-      const core = lines[0][unfolded ? centre : 0] + delta;
+      if (stage.phase === 'oven') {
+        let lo = this.core, hi = stage.outside;
+        for (let i = 0; i < 12; i++) {
+          const mid = (lo + hi) / 2;
+          if (flux(stage, mid, axes[0].radius, this.water[0], dt).source > stage.h * mid) lo = mid;
+          else hi = mid;
+        }
+        this.outside = hi;
+      } else if (stage.phase === 'sear' && this.outside === this.meat.start) this.outside = stage.outside;
+      const centres = lines.map((f, i) => f[i === 0 && unfolded ? centre : 0]);
+      let hot = Math.max(this.outside, this.core, ...centres);
+      if (hot <= Math.max(...centres)) hot = Math.max(hot, ...lines.map(f => Math.max(...f)));
+      const cold = Math.min(0, this.core, ...centres);
+      let core = this.core;
+      for (const value of centres) {
+        const limit = value > this.core ? hot : cold;
+        if (limit !== this.core) core += (limit - core) * ((value - this.core) / (limit - this.core));
+      }
       for (let i = 0; i < lines.length; i++) {
-        const field = lines[i];
-        const shift = core - field[i === 0 && unfolded ? centre : 0];
-        for (let j = 0; j < field.length; j++) field[j] += shift;
+        const field = lines[i], current = centres[i];
+        const limit = core > current ? hot : cold;
+        if (core === current || limit === current) continue;
+        const fraction = (core - current) / (limit - current);
+        for (let j = 0; j < field.length; j++) {
+          const gap = limit - field[j];
+          if (core > current ? gap > 0 : gap < 0) field[j] += gap * fraction;
+        }
       }
     }
     this.lines = lines;
@@ -498,14 +518,24 @@ export function roastForecast(payload: unknown) {
   let variance = average(f => f.variance + (f.rate - rate) ** 2);
   const rms = average(f => f.rms);
   let gain = Math.max(0, 1 - variance / prior ** 2);
-  const informative = n >= 3 && elapsed >= 3 && elapsed - samples[0][0] >= 2 &&
+  const errors = ordered.map(([m, c]) => at(m * rate) - c);
+  const residual = Math.sqrt(squares(errors) / Math.max(1, errors.length));
+  let offTrack = false;
+  if (n >= 3 && elapsed >= 3 && elapsed - ordered[0][0] >= 2) {
+    const first = Math.min(ordered.length - 3, ordered.findIndex(([m]) => m >= elapsed - 10));
+    const [since, initial] = ordered[first];
+    const rise = ordered[ordered.length - 1][1] - initial;
+    const expected = at(elapsed * rate) - at(since * rate);
+    const stalled = elapsed - since >= 2 && (rise <= -2 || (expected >= 2 && rise <= 0.5));
+    offTrack = residual > 5 || Math.sqrt(squares(errors.slice(first)) / (errors.length - first)) > 5 || stalled;
+  }
+  const informative = !offTrack && n >= 3 && elapsed >= 3 && elapsed - samples[0][0] >= 2 &&
     samples.filter(([, c]) => c >= curve[0][1] + 2).length >= 2 && samples[n - 1][1] - samples[0][1] >= 2 &&
-    gain >= 0.5 && rms <= 5 && input.reached;
+    gain >= 0.5 && input.reached;
   if (!informative) { rate = 1; variance = prior ** 2; gain = 0; }
   const pull = minutes / rate;
   const discrepancy = informative ? Math.max(0, rms - noise) / 18 + Math.max(0, rms - 1.5 * noise) / 4 +
     Math.max(0, Math.abs(rate - 1) - 2 * prior) : 0;
-  const residual = Math.sqrt(squares(samples.map(([m, c]) => at(m * rate) - c)) / Math.max(1, n));
   const spread = 1.645 * Math.sqrt(variance + 0.035 ** 2 + discrepancy ** 2);
   const carry = carryover * (1 + 0.5 * (rate - 1));
   const peak = peakC + carry - carryover;
@@ -525,7 +555,7 @@ export function roastForecast(payload: unknown) {
       carryover_c: [rounded(Math.max(0, carry - carryBand * scale)), rounded(carry + carryBand * scale)],
     },
     fit_quality: {
-      status: informative ? 'updated' : 'static', fallback: !informative,
+      status: offTrack ? 'off_track' : informative ? 'updated' : 'static', fallback: !informative,
       information_gain: rounded(gain, 1000), rate_multiplier: rounded(rate, 10000),
       residual_rms_c: n ? rounded(residual, 100) : null,
     },
