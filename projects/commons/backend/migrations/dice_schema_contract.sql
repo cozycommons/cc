@@ -1,5 +1,5 @@
--- Production Dice schema attestation. Keep this contract synchronized with
--- DICE_SCHEMA_CONTRACT_VERSION whenever a Dice migration is added.
+-- Production Dice schema attestation. Review this contract whenever a
+-- Dice migration is added; `scripts/migrations.py check` requires it to reach every table.
 do $$
 declare
   object_name text;

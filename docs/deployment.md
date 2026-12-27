@@ -201,8 +201,8 @@ starts the built release image, runs maintenance, checks readiness failure when
 the database API is unavailable, and rejects a release with a corrupted migration
 receipt. A separate `trips` job requires real Supabase Auth/API integration tests,
 and the frontend container checks `/trips` and its deep links. Trips migrations
-live under `projects/commons/backend/trips/migrations/`; its schema marker and readiness function
-must advance together when the schema contract changes. `/ready` checks both
+live under `projects/commons/backend/trips/migrations/`; its readiness function
+must advance when the schema contract changes. `/ready` checks both
 the existing Dice/Commons attestation and the Trips attestation. After it has
 checked every schema it checks one per probe, in turn, for
 `READINESS_SCHEMA_CACHE_SECONDS` (default 300; 0 turns this off). Any failure

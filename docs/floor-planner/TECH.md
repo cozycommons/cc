@@ -23,7 +23,7 @@ The feature owns its migration family under
 `projects/commons/backend/floor_planner/migrations/`, separate from retired Commons room
 migrations. Migration `0001_floor_planner_documents.sql` creates
 `floor_plan_documents`, `floor_plan_invitations`, and the readiness attestation.
-The migration runner and `scripts/check-floor-planner-migration-contract.sh`
+The migration runner and `scripts/migrations.py check`
 enforce the family and contract. Do not edit historical Commons migrations.
 
 Browser roles receive column-scoped SELECT grants and RLS policies for public

@@ -116,22 +116,6 @@ def test_onboard_routes_require_commons_auth_or_legacy_allowlist():
     )
 
 
-def test_beli_schema_contract_version_matches_latest_migration():
-    migrations_dir = BACKEND_ROOT / "migrations"
-    contract = int((migrations_dir / "BELI_SCHEMA_CONTRACT_VERSION").read_text().strip())
-    versions = [
-        int(match.group(1))
-        for file in migrations_dir.iterdir()
-        if (match := re.match(r"^(\d{4})_beli_.*\.sql$", file.name))
-    ]
-    assert versions, "no beli migrations found"
-    latest = max(versions)
-    assert contract == latest, (
-        f"BELI_SCHEMA_CONTRACT_VERSION is {contract}, but latest *_beli_*.sql migration is {latest}. "
-        "Review beli_schema_contract.sql and bump BELI_SCHEMA_CONTRACT_VERSION."
-    )
-
-
 def test_oauth_state_store_is_single_use_ttl_and_bounded(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr("connector_auth.time.time", lambda: now[0])

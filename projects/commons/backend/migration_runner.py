@@ -13,6 +13,29 @@ import subprocess
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
+# Release order. Each family: migration directory, filename owners, and a table that proves the schema exists.
+FAMILIES = {
+    "dice": ("migrations", ("dice", "analytics"), "dice_profiles"),
+    "commons": ("commons/migrations", ("commons",), "commons_scenes"),
+    "beli": ("migrations", ("beli",), "beli_accounts"),
+    "trips": ("trips/migrations", ("trips",), "trips_groups"),
+    "floor_planner": ("floor_planner/migrations", ("floor_planner",), "floor_plan_documents"),
+    "smart_home": ("smart_home/migrations", ("smart_home",), "smart_home_profiles"),
+    "cc_mcp": ("cc_mcp/migrations", ("cc_mcp",), "cc_mcp_oauth_state"),
+    "venmo": ("migrations", ("venmo",), "venmo_profiles"),
+    "fridge": ("fridge/migrations", ("fridge",), "fridge_nodes"),
+}
+
+def migration_files(family):
+    directory, owners, _ = FAMILIES[family]
+    return sorted(p for owner in owners for p in (ROOT / directory).glob(f"[0-9][0-9][0-9][0-9]_{owner}_*.sql"))
+
+def latest_version(family):
+    """The schema contract version: always the newest migration's number."""
+    files = migration_files(family)
+    if not files:
+        raise ValueError("No migrations found for " + family)
+    return max(int(p.name[:4]) for p in files)
 
 def normalize_url(url, pooler=""):
     match = re.match(r"^(postgres(?:ql)?://)postgres:([^@]+)@db\.([a-z0-9]+)\.supabase\.co:5432(/.*)$", url)
@@ -30,27 +53,9 @@ def render(families):
     chunks += [(ROOT / "schema_catalog_v1.sql").read_text()]
     application_chunks = []
     for family in families:
-        directory = ROOT / ("commons/migrations" if family == "commons" else "trips/migrations" if family == "trips" else "floor_planner/migrations" if family == "floor_planner" else "smart_home/migrations" if family == "smart_home" else "cc_mcp/migrations" if family == "cc_mcp" else "fridge/migrations" if family == "fridge" else "migrations")
-        patterns = (
-            ["[0-9][0-9][0-9][0-9]_commons_*.sql"]
-            if family == "commons"
-            else ["[0-9][0-9][0-9][0-9]_venmo_*.sql"]
-            if family == "venmo"
-            else ["[0-9][0-9][0-9][0-9]_beli_*.sql"]
-            if family == "beli"
-            else ["[0-9][0-9][0-9][0-9]_trips_*.sql"]
-            if family == "trips"
-            else ["[0-9][0-9][0-9][0-9]_cc_mcp_*.sql"]
-            if family == "cc_mcp"
-            else ["[0-9][0-9][0-9][0-9]_floor_planner_*.sql"]
-            if family == "floor_planner"
-            else ["[0-9][0-9][0-9][0-9]_smart_home_*.sql"]
-            if family == "smart_home"
-            else ["[0-9][0-9][0-9][0-9]_fridge_*.sql"]
-            if family == "fridge"
-            else ["[0-9][0-9][0-9][0-9]_dice_*.sql", "[0-9][0-9][0-9][0-9]_analytics_*.sql"]
-        )
-        files = sorted(p for pattern in patterns for p in directory.glob(pattern))
+        directory, _, anchor = FAMILIES[family]
+        directory = ROOT / directory
+        files = migration_files(family)
         for prerequisite in (directory / "prerequisites").glob("*.sql"):
             if not (directory / prerequisite.name).is_file():
                 raise ValueError("Prerequisite has no matching migration: " + prerequisite.name)
@@ -63,26 +68,7 @@ def render(families):
         if len(versions) != len(set(versions)):
             raise ValueError("Duplicate migration version in " + family)
         ledger = family + "_schema_migrations"
-        marker = directory / (
-            {
-                "commons": "COMMONS_SCHEMA_CONTRACT_VERSION",
-                "beli": "BELI_SCHEMA_CONTRACT_VERSION",
-                "trips": "TRIPS_SCHEMA_CONTRACT_VERSION",
-                "floor_planner": "FLOOR_PLANNER_SCHEMA_CONTRACT_VERSION",
-                "smart_home": "SMART_HOME_SCHEMA_CONTRACT_VERSION",
-                "cc_mcp": "CC_MCP_SCHEMA_CONTRACT_VERSION",
-                "venmo": "VENMO_SCHEMA_CONTRACT_VERSION",
-                "fridge": "FRIDGE_SCHEMA_CONTRACT_VERSION",
-            }.get(family, "DICE_SCHEMA_CONTRACT_VERSION")
-        )
-        contract = int(marker.read_text().strip())
-        if contract != max(versions):
-            raise ValueError("Schema contract must equal latest migration")
-        anchor = {"commons": "commons_scenes", "beli": "beli_accounts", "trips": "trips_groups",
-                  "floor_planner": "floor_plan_documents", "smart_home": "smart_home_profiles", "cc_mcp": "cc_mcp_oauth_state", "venmo": "venmo_profiles",
-                  "fridge": "fridge_nodes"}.get(
-            family, "dice_profiles"
-        )
+        contract = latest_version(family)
         contract_file = directory / f"{family}_schema_contract.sql"
         chunks += [f"""DO $$ BEGIN
 IF to_regclass('public.{ledger}') IS NULL AND to_regclass('public.{anchor}') IS NOT NULL THEN
@@ -151,7 +137,7 @@ END IF; END $$;""", contract_file.read_text()]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--family", choices=["dice", "commons", "beli", "trips", "floor_planner", "smart_home", "cc_mcp", "venmo", "fridge", "all"], default="all")
+    parser.add_argument("--family", choices=[*FAMILIES, "all"], default="all")
     args = parser.parse_args()
     try:
         url = normalize_url(os.environ.get("SUPABASE_DB_URL", ""), os.environ.get("SUPABASE_DB_POOLER_HOST", ""))
@@ -163,7 +149,7 @@ def main():
             actual = (parsed.username or "").removeprefix("postgres.") if ".pooler.supabase.com" in parsed.hostname else parsed.hostname.removeprefix("db.").removesuffix(".supabase.co")
             if not expected or expected != actual:
                 raise ValueError("EXPECTED_SUPABASE_PROJECT must match the hosted database")
-        script = render(["dice", "commons", "beli", "trips", "floor_planner", "smart_home", "cc_mcp", "venmo", "fridge"] if args.family == "all" else [args.family])
+        script = render(FAMILIES if args.family == "all" else [args.family])
     except ValueError as error:
         parser.error(str(error))
     # Keep passwords out of process arguments. psql inherits only the connection env.

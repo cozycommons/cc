@@ -107,7 +107,7 @@ def test_real_runner_fresh_existing_retry_and_checksum_rejection(tmp_path):
         assert again.returncode == 0,again.stdout+again.stderr
         assert "Applying " not in again.stdout
         # A bad Commons receipt must prevent even a pending Dice migration.
-        latest = int((migration_runner.ROOT / "migrations/DICE_SCHEMA_CONTRACT_VERSION").read_text())
+        latest = migration_runner.latest_version("dice")
         assert sql(f"create table test_pending_dice_receipt as select * from dice_schema_migrations where version={latest}; delete from dice_schema_migrations where version={latest}; update commons_schema_migrations set checksum='corrupt' where version=12;",url).returncode == 0
         cross_family = sql(driver,url)
         assert cross_family.returncode != 0 and "Migration checksum changed in commons" in cross_family.stderr

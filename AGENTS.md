@@ -39,7 +39,7 @@ Run from the repository root.
 | Cross-tab auth check (real Chrome) | `cd projects/commons/web && npm run test:cross-tab-auth -- --build` |
 | Backend tests | `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v` |
 | Python lint | `ruff check .` |
-| Historical Commons migration check | `scripts/check-commons-migration-contract.sh` |
+| Next migration number, then check all migrations | `scripts/migrations.py next dice`, `scripts/migrations.py check --base origin/main` |
 
 Standalone projects list theirs in `projects/<slug>/README.md`. Details: [Dice sandbox](docs/dice-sandbox.md),
 [Dice data model testing](docs/dice-data-model-testing.md).

@@ -49,13 +49,13 @@ ask one question:
    - Register the provider in `projects/commons/backend/cc_mcp/registry.py` and
      add its fixture to `projects/commons/backend/tests/test_cc_mcp_tool_safety.py`.
 5. **Migration & schema contract (`projects/commons/backend/migrations/`):**
-   - Add the next sequential `NNNN_beli_<description>.sql` migration with RLS
-     enabled, `revoke all ... from public, anon, authenticated`, explicit
+   - Add `NNNN_beli_<description>.sql`, numbered by `scripts/migrations.py next beli`,
+     with RLS enabled, `revoke all ... from public, anon, authenticated`, explicit
      `service_role` grants, and a partial unique index on `owner_user_id`.
-   - Update `beli_schema_contract.sql` and bump `BELI_SCHEMA_CONTRACT_VERSION`
-     to `NNNN` (`test_beli_schema_contract_version_matches_latest_migration`
-     verifies alignment; other projects' tests read the version file rather than
-     hardcoding it).
+   - Update `beli_schema_contract.sql` for the new tables, columns and grants.
+     The contract version comes from the newest filename. `scripts/migrations.py check
+     --base origin/main` fails a table the contract does not attest, a reused or
+     out-of-order number, and an edit to a shipped file.
 
 ## Reference implementation
 

@@ -39,6 +39,7 @@ SHARED_BACKEND_INPUTS = {
     "scripts/ci-rest-proxy.py", "scripts/lib/supabase-db-url.sh",
     "scripts/test-supabase-db-url.sh",
     "scripts/test-migration-upgrades.sh",
+    "scripts/migrations.py", "scripts/test_migrations.py",
 }
 
 
