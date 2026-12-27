@@ -32,18 +32,19 @@ const seconds = (count: number) => vi.advanceTimersByTimeAsync(count * 1_000);
 test("asks for a new build once, then applies it when the page is idle", async () => {
   const { sent, receive, applied } = start();
   await seconds(1);
-  expect(fetch).toHaveBeenCalledWith("/api/version", { cache: "no-store" });
+  expect(fetch).toHaveBeenCalledWith("/api/version", expect.objectContaining({ cache: "no-store" }));
   expect(sent()).toEqual([{ type: "assets.check", version: "b2" }]);
   await seconds(60);
   expect(sent()).toHaveLength(1);
   receive({ type: "assets.ready", version: "b2" });
-  await seconds(3);
-  expect(applied()[0]).toEqual({ type: "assets.apply", version: "b2" });
+  await seconds(30);
+  expect(applied()).toEqual([{ type: "assets.apply", version: "b2" }]);
 });
 
 test("a tap, open work, playing sound or another tab holds the reload back", async () => {
   let safe = false;
   const { receive, applied } = start(() => safe);
+  await seconds(1);
   receive({ type: "assets.ready", version: "b2" });
   await seconds(20);
   safe = true;
@@ -70,9 +71,69 @@ test("a tap, open work, playing sound or another tab holds the reload back", asy
 
 test("a withdrawn build is not applied", async () => {
   const { receive, applied } = start();
+  await seconds(1);
   for (const version of ["b2", ""]) receive({ type: "assets.ready", version });
   await seconds(30);
   expect(applied()).toHaveLength(0);
+});
+
+test("a late answer for an older build is ignored, and the newest build is applied once", async () => {
+  const { sent, receive, applied } = start();
+  await seconds(1);
+  version = () => Response.json({ version: "c3" });
+  await seconds(60);
+  expect(sent()).toEqual(["b2", "c3"].map((version) => ({ type: "assets.check", version })));
+  for (const version of ["c3", "b2"]) receive({ type: "assets.ready", version });
+  await seconds(6);
+  receive({ type: "assets.ready", version: "c3" });
+  await seconds(30);
+  expect(applied()).toEqual([{ type: "assets.apply", version: "c3" }]);
+});
+
+test.each([["a newer build", "c3", ["c3"]], ["a return to the running build", "a1", []]])("%s on the server replaces a ready one", async (_name, next, wanted) => {
+  let safe = false;
+  const { receive, applied } = start(() => safe);
+  await seconds(1);
+  receive({ type: "assets.ready", version: "b2" });
+  version = () => Response.json({ version: next });
+  await seconds(60);
+  safe = true;
+  await seconds(20);
+  expect(applied()).toEqual([]);
+  receive({ type: "assets.ready", version: next });
+  await seconds(20);
+  expect(applied()).toEqual(wanted.map((version) => ({ type: "assets.apply", version })));
+});
+
+test("an apply the shell did not receive is tried again", async () => {
+  const { postMessage, receive, applied } = start();
+  await seconds(1);
+  postMessage.mockImplementationOnce(() => { throw new Error("gone"); });
+  receive({ type: "assets.ready", version: "b2" });
+  await seconds(30);
+  expect(applied()).toHaveLength(2);
+});
+
+test("an answer that arrives after the watcher stops is dropped", async () => {
+  let answer: (response: Response) => void = () => undefined;
+  fetch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  const { sent } = start();
+  stop();
+  expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true);
+  answer(Response.json({ version: "b2" }));
+  await seconds(1);
+  expect(sent()).toEqual([]);
+});
+
+test("an offline page does not ask the server until it is back online", async () => {
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  start();
+  await seconds(120);
+  expect(fetch).not.toHaveBeenCalled();
+  onLine.mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  onLine.mockRestore();
 });
 
 test.each([

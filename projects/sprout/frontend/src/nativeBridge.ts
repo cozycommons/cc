@@ -93,8 +93,16 @@ declare global {
   interface Window extends NativeScope {}
 }
 
+function findHandler(scope: NativeScope) {
+  try {
+    return scope.webkit?.messageHandlers?.sprout;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createNativeBridge(scope: NativeScope) {
-  const handler = scope.webkit?.messageHandlers?.sprout;
+  const handler = findHandler(scope);
   const boot = handler ? readBoot(scope.SproutNativeBoot) : null;
   const available = boot !== null;
   const listeners = new Set<(message: AnyToWeb) => void>();

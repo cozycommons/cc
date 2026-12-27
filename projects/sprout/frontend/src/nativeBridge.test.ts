@@ -149,3 +149,12 @@ test("downloads follow the shell", () => {
   receive({ type: "audio.downloads", ids: ["t2"], active: { t3: 0.5 } });
   expect(bridge.downloads()).toEqual({ ids: new Set(["t2"]), active: new Map([["t3", 0.5]]) });
 });
+
+test.each(["webkit", "messageHandlers"])("a %s that throws when read means a browser", (name) => {
+  const broken = { get: () => { throw new Error("denied"); } };
+  const scope: NativeScope = { SproutNativeBoot: boot };
+  if (name === "webkit") Object.defineProperty(scope, "webkit", broken);
+  else scope.webkit = Object.defineProperty({}, "messageHandlers", broken);
+  const bridge = createNativeBridge(scope);
+  expect([bridge.available, bridge.post("audio.stop", {})]).toEqual([false, false]);
+});

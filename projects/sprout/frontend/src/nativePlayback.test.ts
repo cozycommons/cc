@@ -150,6 +150,29 @@ test("a track that never replaces the last one is stopped when the page is back"
   expect(types().at(-1)).toBe("audio.stop");
 });
 
+test("cleaning up an earlier play of a track leaves a newer play of it alone", async () => {
+  const { bridge, media: first, types, receive } = start(player(), { onRemote: () => true });
+  const open = (id: string) => {
+    const media = player({ playing: false, at: 0 });
+    detach = attachNativePlayback(bridge, media, () => ({ ...track, id, startNow: true, onRemote: () => true }));
+    return media;
+  };
+  setHidden(true);
+  receive({ type: "audio.remote", command: "next" });
+  detach();
+  open("t2");
+  receive({ type: "audio.remote", command: "previous" });
+  detach();
+  const again = open("t1");
+  expect(types().filter((type) => type === "audio.load")).toHaveLength(3);
+  setHidden(false);
+  expect(types()).not.toContain("audio.stop");
+  receive({ ...audioState, time: 12 });
+  await settle();
+  expect(types().filter((type) => type === "audio.stop")).toHaveLength(1);
+  expect([again.currentTime, again.paused, first.paused]).toEqual([12, false, true]);
+});
+
 test("a browser keeps playing in the page", () => {
   const media = player();
   detach = attachNativePlayback(createNativeBridge({}), media, () => track);

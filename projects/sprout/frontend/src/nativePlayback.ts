@@ -17,7 +17,9 @@ export interface NativeTrack {
   startNow?: boolean;
 }
 
-let loadedId: string | null = null;
+/** Each start gets its own number, because the same track can be started again before an older one is cleaned up. */
+let starts = 0;
+let loadedStart = 0;
 
 const inPictureInPicture = (media: HTMLMediaElement) =>
   document.pictureInPictureElement === media ||
@@ -29,7 +31,7 @@ const inPictureInPicture = (media: HTMLMediaElement) =>
  */
 export function attachNativePlayback(bridge: NativeBridge, media: HTMLMediaElement, track: () => NativeTrack): () => void {
   if (!bridge.available) return () => undefined;
-  let away: { id: string; position: number; state: AudioState | null } | null = null;
+  let away: { start: number; id: string; position: number; state: AudioState | null } | null = null;
   let turn = 0;
   let moving = false;
   let pausedAt = -Infinity;
@@ -40,9 +42,9 @@ export function attachNativePlayback(bridge: NativeBridge, media: HTMLMediaEleme
     (state.error !== undefined ||
       (state.duration > 0 && !state.seeking && (state.time >= session.position - 1 || state.heard.length > 0)));
 
-  const stop = (id: string) => {
-    if (loadedId !== id) return;
-    loadedId = null;
+  const stop = (start: number) => {
+    if (loadedStart !== start) return;
+    loadedStart = 0;
     bridge.post("audio.stop", {});
   };
 
@@ -55,8 +57,8 @@ export function attachNativePlayback(bridge: NativeBridge, media: HTMLMediaEleme
     const { id, title, artist, kind } = track();
     const position = media.currentTime;
     if (!bridge.post("audio.load", { id, url, title, artist, position, rate: media.playbackRate || 1, autoplay: true, kind })) return;
-    away = { id, position, state: null };
-    loadedId = id;
+    loadedStart = ++starts;
+    away = { start: loadedStart, id, position, state: null };
     bridge.post("audio.volume", { volume: media.volume, muted: media.muted });
     media.pause();
   };
@@ -68,7 +70,7 @@ export function attachNativePlayback(bridge: NativeBridge, media: HTMLMediaEleme
     const state = (await bridge.next("audio.state", (message) => landed(session, message), REPORT_MS)) ?? session.state;
     if (mine !== turn || away !== session) return;
     away = null;
-    stop(session.id);
+    stop(session.start);
     if (state && state.error === undefined) {
       media.currentTime = state.ended ? Math.max(0, state.duration - END_MARGIN_SEC) : state.time;
     }
@@ -110,15 +112,15 @@ export function attachNativePlayback(bridge: NativeBridge, media: HTMLMediaEleme
     media.removeEventListener("pause", paused);
     turn += 1;
     if (!away) return;
-    const { id } = away;
+    const { start } = away;
     away = null;
-    if (!moving) return stop(id);
+    if (!moving) return stop(start);
     // The next track replaces this one. If it never loads, the shell must not keep this one once the page is back.
     bridge.post("audio.pause", {});
     const reclaim = () => {
       if (document.hidden) return;
       document.removeEventListener("visibilitychange", reclaim);
-      stop(id);
+      stop(start);
     };
     document.addEventListener("visibilitychange", reclaim);
   };

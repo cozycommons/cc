@@ -107,10 +107,16 @@ describe("Worker", () => {
     }
   });
 
-  test("a failing asset store is a 503", async () => {
+  test.each([
+    ["throws", () => { throw new Error("Network connection lost"); }],
+    ["answers 503", () => new Response("down", { status: 503, headers: { "Cache-Control": "public, max-age=60" } })],
+  ])("an asset store that %s is a 503 that is never stored", async (_name, assets) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { response } = await ask("/api/version", () => { throw new Error("Network connection lost"); });
-    expect(response.status).toBe(503);
+    for (const method of ["GET", "HEAD"]) {
+      const { response } = await ask("/api/version", assets, { method });
+      expect([response.status, response.headers.get("Cache-Control")]).toEqual([503, "no-store"]);
+      expect((await response.text()) === "").toBe(method === "HEAD");
+    }
   });
 
   test("wrangler sends the manifest to the Worker before static assets", () => {

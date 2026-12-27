@@ -11,10 +11,14 @@ export async function appManifestRoute(request: Request, assets: Pick<Fetcher, "
   if (request.method !== "GET" && request.method !== "HEAD") return json({ detail: "Method Not Allowed" }, 405);
   const { pathname, origin } = new URL(request.url);
   const file = await askObject(() => assets, new Request(new URL(appManifestPath, origin)));
-  if (file.status >= 500) return file;
+  const answer = file.status >= 500 ? new Response(file.body, file) : await manifestAnswer(file, pathname);
+  answer.headers.set("Cache-Control", "no-store");
+  return request.method === "HEAD" ? new Response(null, answer) : answer;
+}
+
+async function manifestAnswer(file: Response, pathname: string): Promise<Response> {
   const manifest = AppManifest.safeParse(await file.json().catch(() => null));
-  const answer = !manifest.success
+  return !manifest.success
     ? json({ detail: "Not Found" }, 404)
     : json(pathname === appVersionPath ? { version: manifest.data.version } : manifest.data);
-  return request.method === "HEAD" ? new Response(null, answer) : answer;
 }
