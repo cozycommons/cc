@@ -103,7 +103,7 @@ test("records write through once per change and refuse keys the shell would drop
   expect(records?.getItem("sprout-review-v1")).toBe("old");
   expect(records?.setItem("sprout-review-v1", "new")).toBe(true);
   expect(records?.setItem("sprout-review-v1", "new")).toBe(true);
-  for (const key of ["sprout:user:course", "../sprout-review-v1", "sprout-review-v2", ""]) expect(records?.setItem(key, "x")).toBe(false);
+  for (const key of ["sprout-path-course", "../sprout-review-v1", "sprout-review-v2", ""]) expect(records?.setItem(key, "x")).toBe(false);
   records?.removeItem("sprout-review-v1");
   records?.removeItem("sprout-review-v1");
   expect(sent()).toEqual([
@@ -113,6 +113,63 @@ test("records write through once per change and refuse keys the shell would drop
   postMessage.mockImplementation(() => { throw new Error("gone"); });
   expect(records?.setItem("sprout-review-v1", "lost")).toBe(false);
   expect(records?.getItem("sprout-review-v1")).toBeNull();
+});
+
+const user = "0b8f3c52-6d1e-4c7a-9f20-5a4e1d7c9b36";
+const longest = `sprout:${user}:${"a".repeat(200 - `sprout:${user}:`.length)}`;
+test.each([
+  [`sprout:${user}:journey-view`, true],
+  [`sprout:${user}:playback-positions`, true],
+  [`sprout:${user}:bites:cantonese`, true],
+  [`sprout:${user}:draft:lesson_01.a`, true],
+  ["sprout:local:playback-rate", true],
+  [longest, true],
+  [`${longest}a`, false],
+  [`sprout:${user}`, false],
+  [`sprout:${user}:`, false],
+  [`sprout:${user.toUpperCase()}:journey-view`, false],
+  [`sprout:${user}:Journey`, false],
+  [`sprout:${user}:../sprout-review-v1`, false],
+  [`sprout:${user}:draft:..`, false],
+  [`sprout:${user}:draft:a..b`, false],
+  [`sprout:${user}:draft:a/b`, false],
+  [`sprout:${user}:draft:a\\b`, false],
+  [`sprout:${user}:draft:%2e%2e`, false],
+  [`sprout:${user}:journey view`, false],
+  [`sprout:${user}:journey-view\n`, false],
+  [` sprout:${user}:journey-view`, false],
+  ["sprout::journey-view", false],
+  ["sprout:null:journey-view", false],
+  ["sprout:user:course", false],
+  [`sprout:libraries:${user}`, false],
+  [`other:${user}:journey-view`, false],
+])("hosted key %j is kept: %s", (key, kept) => {
+  const { bridge, sent } = nativeShell();
+  bridge.records?.setLearner(user);
+  expect(bridge.records?.setItem(key, "x")).toBe(kept);
+  expect(bridge.records?.getItem(key)).toBe(kept ? "x" : null);
+  expect(sent()).toEqual(kept ? [{ type: "storage.set", key, value: "x" }] : []);
+});
+
+test("one learner's records are never read by another, and leave the shell when the account changes", () => {
+  const other = "7d2c9a10-3b4e-4f5a-8c6d-1e2f3a4b5c6d";
+  const mine = `sprout:${user}:journey-view`;
+  const theirs = `sprout:${other}:journey-view`;
+  const shared = { "sprout-review-v1": "{}", "sprout:local:playback-rate": "1" };
+  const { bridge: { records }, sent } = nativeShell({ storage: { [mine]: "detailed", ...shared } });
+  expect(records?.getItem(mine)).toBeNull();
+  records?.setLearner(user);
+  expect(records?.getItem(mine)).toBe("detailed");
+  expect(records?.setItem(theirs, "simple")).toBe(false);
+  expect(sent()).toEqual([]);
+  records?.setLearner(other);
+  expect(sent()).toEqual([{ type: "storage.remove", key: mine }]);
+  expect(records?.getItem(mine)).toBeNull();
+  records?.setItem(theirs, "simple");
+  records?.setLearner(null);
+  expect(sent().at(-1)).toEqual({ type: "storage.remove", key: theirs });
+  expect(records?.getItem(theirs)).toBeNull();
+  expect(records?.keys()).toEqual(Object.keys(shared));
 });
 
 test("one asset check per version: repeats join it, and only its own version answers it", async () => {

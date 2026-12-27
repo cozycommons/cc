@@ -65,6 +65,18 @@ const isToWeb = (value: unknown): value is AnyToWeb => isRecord(value) && text(v
 
 /** The shell keeps only keys it knows and drops the rest without an answer, so any other key is refused here. */
 const DURABLE_KEY = /^sprout-(?:profile-cache|profile|resume|audio|review|words|characters)-v1$/;
+/** `sprout:<user id or "local">:<name>`. The shell uses each key as a file name, so its characters and length are limited. */
+const HOSTED_KEY =
+  /^sprout:(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|local):[a-z][a-z0-9-]*(?::[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*$/;
+const MAX_HOSTED_KEY = 200;
+const isDurable = (key: string) => DURABLE_KEY.test(key) || (key.length <= MAX_HOSTED_KEY && HOSTED_KEY.test(key));
+
+const NOT_LEARNERS = ["local", "null", "libraries"];
+/** The user id in a `sprout:<user id>:<name>` key, or null for a key that belongs to no one account. */
+export function learnerOf(key: string): string | null {
+  const owner = /^sprout:([^:]+):/.exec(key)?.[1];
+  return owner === undefined || NOT_LEARNERS.includes(owner) ? null : owner;
+}
 
 function readBoot(value: unknown) {
   if (!isRecord(value) || value.version !== CONTRACT_VERSION) return null;
@@ -169,21 +181,35 @@ export function createNativeBridge(scope: NativeScope) {
     return settled;
   }
 
-  function createRecords(saved: Map<string, string>) {
+  function createRecords(saved: Map<string, string>, bootStorage: unknown) {
+    let learner: string | null = null;
+    const removed = new Set<string>();
+    const readable = (key: string) => [null, learner].includes(learnerOf(key));
+    /** The boot data can be older than what the shell keeps, so a key it lacks is removed from the shell too, once. */
+    const removeItem = (key: string) => {
+      const known = saved.delete(key);
+      if (isRecord(bootStorage)) Reflect.deleteProperty(bootStorage, key);
+      if (removed.has(key) || (!known && !isDurable(key))) return;
+      if (post("storage.remove", { key })) removed.add(key);
+    };
     return {
-      getItem: (key: string) => saved.get(key) ?? null,
+      /** Until this is called no learner's values can be read. Every other learner's are removed from the shell. */
+      setLearner(userId: string | null) {
+        learner = userId;
+        for (const key of saved.keys()) if (!readable(key)) removeItem(key);
+      },
+      getItem: (key: string) => (readable(key) ? (saved.get(key) ?? null) : null),
       /** False when the shell would not keep it. The caller still owns the value. */
       setItem(key: string, value: string): boolean {
-        if (!DURABLE_KEY.test(key)) return false;
+        if (!isDurable(key) || !readable(key)) return false;
         if (saved.get(key) === value) return true;
         if (!post("storage.set", { key, value })) return false;
         saved.set(key, value);
+        removed.delete(key);
         return true;
       },
-      removeItem(key: string) {
-        if (saved.delete(key)) post("storage.remove", { key });
-      },
-      keys: () => [...saved.keys()],
+      removeItem,
+      keys: () => [...saved.keys()].filter(readable),
     };
   }
 
@@ -199,7 +225,7 @@ export function createNativeBridge(scope: NativeScope) {
     shellVersion: boot?.shell ?? null,
     liveUpdates: boot?.liveUpdates ?? false,
     updatedInPlace: boot?.updatedInPlace ?? false,
-    records: boot ? createRecords(boot.storage) : null,
+    records: boot ? createRecords(boot.storage, isRecord(scope.SproutNativeBoot) ? scope.SproutNativeBoot.storage : null) : null,
     post,
     on,
     next,

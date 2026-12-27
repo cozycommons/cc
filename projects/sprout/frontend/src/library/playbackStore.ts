@@ -1,4 +1,4 @@
-import { writeStored } from "../courseProgress";
+import { readStored, writeStored } from "../courseProgress";
 
 export const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 export type PlaybackRate = (typeof PLAYBACK_RATES)[number];
@@ -15,15 +15,6 @@ const MANUAL_UNDONE_KEY = "manual-undone";
 const MAX_ENTRIES = 200;
 const MIN_RESUME_SEC = 5;
 const END_MARGIN_SEC = 8;
-
-function readRaw(userId: string | null, name: string): unknown {
-  try {
-    const raw = window.localStorage.getItem(`sprout:${userId ?? "local"}:${name}`);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
 
 function hashOpaque(value: string): string {
   let hash = 0x811c9dc5;
@@ -62,7 +53,7 @@ function isSafeKey(key: string): boolean {
 }
 
 export function loadAllPlaybackEntries(userId: string | null): Record<string, PlaybackEntry> {
-  const parsed = readRaw(userId, POSITIONS_KEY);
+  const parsed = readStored(userId, POSITIONS_KEY);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const result: Record<string, PlaybackEntry> = {};
   for (const [key, value] of Object.entries(parsed)) {
@@ -134,7 +125,7 @@ export function clearPlaybackPosition(userId: string | null, mediaKey: string): 
 }
 
 export function loadPlaybackRate(userId: string | null): PlaybackRate {
-  const parsed = readRaw(userId, RATE_KEY);
+  const parsed = readStored(userId, RATE_KEY);
   const found = PLAYBACK_RATES.find((rate) => rate === parsed);
   return found ?? 1;
 }
@@ -144,7 +135,7 @@ export function savePlaybackRate(userId: string | null, rate: PlaybackRate): voi
 }
 
 export function loadManualUndone(userId: string | null): Set<string> {
-  const parsed = readRaw(userId, MANUAL_UNDONE_KEY);
+  const parsed = readStored(userId, MANUAL_UNDONE_KEY);
   return Array.isArray(parsed)
     ? new Set(parsed.filter((entry): entry is string => typeof entry === "string"))
     : new Set();

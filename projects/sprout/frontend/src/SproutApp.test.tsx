@@ -12,6 +12,9 @@ import { asCourse, courseModel, roadLayout, roadRows, structure } from "./origin
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearScreening } from "./screening";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
+import { keptLibraries } from "./fridgeKeep";
+import { learnerStorage } from "./learnerStorage";
+import { SIGNED_OUT_EVENT } from "./steady";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -802,6 +805,72 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("a boot retry queued before a 401 never signs the learner back in", async () => {
+    const healthy = globalThis.fetch;
+    const busy = () => new Response("Service Unavailable", { status: 503, headers: { "Retry-After": "5" } });
+    let answerState: () => Response | Promise<Response> = busy;
+    let stateRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/api/sprout/state")) return healthy(input, init);
+      stateRequests += 1;
+      return answerState();
+    }));
+    const setLearner = vi.spyOn(learnerStorage, "setLearner");
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    expect(container.textContent).toContain("Sprout is taking a moment");
+
+    let arrive: (response: Response) => void = () => undefined;
+    answerState = () => new Promise((resolve) => { arrive = resolve; });
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(stateRequests).toBe(2);
+
+    answerState = () => Response.json(MOCK_STATE);
+    const signedOut = vi.fn();
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut, { once: true });
+    // One act, so the queued retry and the sign-out reach React in the same render.
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      arrive(Response.json({ detail: "Authentication required" }, { status: 401 }));
+      await vi.waitFor(() => expect(signedOut).toHaveBeenCalled());
+    });
+
+    const preference = `sprout:${MOCK_STATE.user_id}:journey-view`;
+    learnerStorage.setItem(preference, "late");
+    expect(window.localStorage.getItem(preference)).toBeNull();
+    expect(setLearner.mock.calls).toEqual([[null]]);
+    expect(stateRequests).toBe(2);
+    expect(container.querySelector('a[href="/_commons/login"]')).toBeTruthy();
+    await act(async () => root.unmount());
+    setLearner.mockRestore();
+  });
+
+  test("a Fridge retry that fires as the learner signs out keeps nothing", async () => {
+    const healthy = globalThis.fetch;
+    let libraryRequests = 0;
+    let items: unknown = null;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/_commons/fridge/library")) return healthy(input, init);
+      libraryRequests += 1;
+      return items ? Response.json({ items }) : Response.json({}, { status: 403 });
+    }));
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    expect(libraryRequests).toBe(1);
+
+    items = [{
+      library_id: "canto-101", label: "canto-101", kind: "media", entry: "", app: "sprout", member_count: 1, bytes: 1,
+      published_at: "2026-12-20T00:00:00Z",
+    }];
+    await act(async () => {
+      window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(keptLibraries(MOCK_STATE.user_id)).toBeNull();
+    expect(libraryRequests).toBe(1);
+    await act(async () => root.unmount());
   });
 
   test("renders Sprout Course Library, winding SVG roadmap, thumbnails, PDFs, DO progress sync, and Fridge video player from sprout-catalog", async () => {

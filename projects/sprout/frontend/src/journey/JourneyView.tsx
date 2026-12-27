@@ -11,6 +11,7 @@ import { Critter } from "../critters/Critter";
 import { graphApi } from "../clients/graph";
 import { usePublished } from "../graph/feed";
 import { LazyBoundary } from "../LazyBoundary";
+import { learnerStorage } from "../learnerStorage";
 import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { BitePlayer } from "../table/BitePlayer";
@@ -126,7 +127,7 @@ export function JourneyView({
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [view, setView] = useState<RoadView>(() =>
-    window.localStorage.getItem(viewKey(userId)) === "detailed" ? "detailed" : "simple",
+    learnerStorage.getItem(viewKey(userId)) === "detailed" ? "detailed" : "simple",
   );
 
   const mine = userId ?? "me";
@@ -330,7 +331,7 @@ export function JourneyView({
               const next = views.find((key) => key === value);
               if (!next) return;
               setView(next);
-              window.localStorage.setItem(viewKey(userId), next);
+              learnerStorage.setItem(viewKey(userId), next);
             }}
           >
             {views.map((key) => (

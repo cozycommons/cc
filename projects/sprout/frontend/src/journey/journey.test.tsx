@@ -12,6 +12,7 @@ import type { FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache } from "../fridgeData";
 import { coreNode } from "../graph/core";
 import { clearPublished } from "../graph/feed";
+import { learnerStorage } from "../learnerStorage";
 import type { ShadowRequest } from "../shell";
 import { soloDay } from "../table/solo";
 import { syllablesOf } from "../words/syllables";
@@ -142,6 +143,7 @@ describe("JourneyView", () => {
   beforeEach(() => {
     if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
     window.localStorage.clear();
+    learnerStorage.setLearner("u1");
     clearFridgeDataCache();
     clearPublished();
     vi.clearAllMocks();

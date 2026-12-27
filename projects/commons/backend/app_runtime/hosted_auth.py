@@ -35,6 +35,8 @@ AUTH_UNAVAILABLE = 'Sign-in could not be checked; retry shortly'
 ANSWER_S = 5
 UPSTREAM_TIMEOUT = httpx.Timeout(4, connect=2)
 RENEW_EARLY_S = 300
+# Where a native client's sign-in sheet returns, by app and client name. Nothing in a request can add to it.
+NATIVE_CALLBACKS = {('sprout', 'ios'): 'sprout-signin://complete'}
 REFUSED = {400, 401, 403, 404}
 PRIVATE_HEADERS = {
     "Cache-Control": "private, no-store",
@@ -490,6 +492,15 @@ class HostedAuth:
             return host
         raise HTTPException(400, 'Unknown app host')
 
+    def native_client(self, request, host):
+        """The native client a sign-in was started for, or None for a browser. Anything unlisted is refused."""
+        named = request.query_params.getlist('client')
+        if not named:
+            return None
+        if len(named) != 1 or (host.removesuffix('.' + self.settings.domain), named[0]) not in NATIVE_CALLBACKS:
+            raise HTTPException(400, 'Unknown sign-in client')
+        return named[0]
+
     def app_of(self, url):
         """The app whose host serves url, or None for any other origin."""
         try:
@@ -603,9 +614,12 @@ class HostedAuth:
         def login(request: Request, app_state: str | None = None):
             self.login_budget.take()
             host = self.host(request)
+            client = self.native_client(request, host)
             if host != self.settings.portal:
-                state = self.pending.put({'host': host}, 300)
-                url = self.settings.url(self.settings.portal) + '/_commons/authorize?' + urlencode({'target': host, 'state': state})
+                # The state decides where the ticket goes. `client` in the address only tells the app it was understood.
+                state = self.pending.put({'host': host, 'client': client}, 300)
+                url = self.settings.url(self.settings.portal) + '/_commons/authorize?' + urlencode({
+                    'target': host, 'state': state, **({'client': client} if client else {})})
                 return cookie(RedirectResponse(url, headers=BROWSER_HEADERS), LOGIN, state, 300)
             if app_state is not None:
                 if len(app_state) > 128:
@@ -648,11 +662,15 @@ class HostedAuth:
             pending = self.pending.get(state)
             if not pending or pending.get('host') != target:
                 raise HTTPException(400, 'Sign-in expired; reopen the app')
+            host = pending['host']
             session = self.session(request)
             if not self.browser_user(request, session):
                 return RedirectResponse('/_commons/login?' + urlencode({'app_state': state}), headers=BROWSER_HEADERS)
-            ticket = self.tickets.put({'host': target, 'state': state, 'family': session['family']}, 60)
-            return RedirectResponse(self.settings.url(target) + '/_commons/complete?' + urlencode({'code': ticket}), status_code=303, headers=BROWSER_HEADERS)
+            ticket = self.tickets.put({'host': host, 'state': state, 'family': session['family']}, 60)
+            client = pending.get('client')
+            complete_url = (NATIVE_CALLBACKS[(host.removesuffix('.' + self.settings.domain), client)] if client
+                            else self.settings.url(host) + '/_commons/complete')
+            return RedirectResponse(complete_url + '?' + urlencode({'code': ticket}), status_code=303, headers=BROWSER_HEADERS)
 
         @app.get('/_commons/complete')
         def complete(request: Request, code: str = ''):

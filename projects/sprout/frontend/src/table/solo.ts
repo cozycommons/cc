@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TableBiteSlot, TableDay } from "../../../src/contracts/table.ts";
 import { Lane, type LaneType } from "../../../src/contracts/watch.ts";
 import { api } from "../api";
+import { learnerStorage } from "../learnerStorage";
 import { within } from "../steady";
 
 const SoloDay = z.object({
@@ -23,7 +24,7 @@ export function soloDay(now = new Date()): string {
 
 export function loadSolo(userId: string | null, lane: LaneType, day: string): SoloDay | null {
   try {
-    const saved = SoloDay.safeParse(JSON.parse(window.localStorage.getItem(soloKey(userId, lane)) ?? "null"));
+    const saved = SoloDay.safeParse(JSON.parse(learnerStorage.getItem(soloKey(userId, lane)) ?? "null"));
     return saved.success && saved.data.day === day ? saved.data : null;
   } catch {
     return null;
@@ -32,7 +33,7 @@ export function loadSolo(userId: string | null, lane: LaneType, day: string): So
 
 export function saveSolo(userId: string | null, solo: SoloDay): void {
   try {
-    window.localStorage.setItem(soloKey(userId, solo.lane), JSON.stringify(solo));
+    learnerStorage.setItem(soloKey(userId, solo.lane), JSON.stringify(solo));
   } catch {
     return;
   }

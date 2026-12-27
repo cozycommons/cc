@@ -26,6 +26,7 @@ import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
 import { lazyView } from "./lazyView";
+import { learnerStorage } from "./learnerStorage";
 import { courseLibraries, CURRICULUM_LABEL, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
@@ -119,8 +120,11 @@ export default function SproutApp() {
   if (displayOpen) sheetsOpenedRef.current.display = true;
   const [loading, setLoading] = useState(true);
   const [boot, setBoot] = useState({ attempt: 0, failed: false });
+  const bootTurn = useRef(0);
   const online = useOnline();
   const [needsSignIn, setNeedsSignIn] = useState(false);
+  /** Set at once on a sign-out, because a retry already queued can run before `needsSignIn` renders. */
+  const signedOutRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const fridgePacksLibRef = useRef<string | null>(null);
@@ -225,17 +229,19 @@ export default function SproutApp() {
   }, []);
 
   useEffect(() => {
-    let active = true;
+    if (signedOutRef.current) return;
+    const turn = ++bootTurn.current;
     const firstView = tabViews[opened.tab ?? loadPlace()?.tab ?? "journey"].preload().catch(() => undefined);
     const listing = fridgeApi.library();
     listing.catch(() => undefined);
     (async () => {
       try {
         const [learner] = await Promise.all([loadLearner(), firstView]);
-        if (!active) return;
+        if (signedOutRef.current || turn !== bootTurn.current) return;
         setUserId(learner.user_id);
         setAccountScope(learner.user_id);
         setKeeper(learner.user_id);
+        learnerStorage.setLearner(learner.user_id);
         const kept = keptLibraries(learner.user_id);
         if (kept) showLibraries(kept);
         void receiveLibraries(learner.user_id, listing);
@@ -245,25 +251,20 @@ export default function SproutApp() {
         if (saved) setPlace(saved);
         savePlace(saved ?? { tab: "journey", section: "courses" }, "replace");
         setBoot((current) => ({ ...current, failed: false }));
-      } catch (err) {
-        if (!active) return;
-        if (statusOf(err) === 401) {
-          forgetKept();
-          setNeedsSignIn(true);
-        } else {
-          setBoot((current) => ({ ...current, failed: true }));
-        }
+      } catch {
+        if (turn === bootTurn.current) setBoot((current) => ({ ...current, failed: true }));
       } finally {
-        if (active) setLoading(false);
+        if (turn === bootTurn.current) setLoading(false);
       }
     })();
     return () => {
-      active = false;
+      bootTurn.current += 1;
       fridgeTurn.current += 1;
     };
   }, [loadLearner, showLibraries, receiveLibraries, opened, boot.attempt]);
 
   const retryFridge = useCallback(() => {
+    if (signedOutRef.current) return;
     setFridge("retrying");
     void receiveLibraries(userId, fridgeApi.library());
   }, [receiveLibraries, userId]);
@@ -287,18 +288,24 @@ export default function SproutApp() {
     if (shelfOpen && !shelfOpenedRef.current) void loadShelf(true);
   }, [shelfOpen, loadShelf]);
 
-  const retryBoot = useCallback(() => setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true })), []);
+  const retryBoot = useCallback(() => {
+    if (!signedOutRef.current) setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true }));
+  }, []);
 
   useEffect(() => {
-    if (!boot.failed) return;
+    if (!boot.failed || needsSignIn) return;
     window.addEventListener("online", retryBoot);
     return () => window.removeEventListener("online", retryBoot);
-  }, [boot.failed, retryBoot]);
+  }, [boot.failed, needsSignIn, retryBoot]);
 
   useEffect(() => {
     const signedOut = () => {
+      signedOutRef.current = true;
+      bootTurn.current += 1;
+      learnerTurn.current += 1;
       fridgeTurn.current += 1;
       forgetKept();
+      learnerStorage.setLearner(null);
       setNeedsSignIn(true);
     };
     window.addEventListener(SIGNED_OUT_EVENT, signedOut);
