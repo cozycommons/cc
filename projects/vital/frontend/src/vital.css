@@ -1,45 +1,20 @@
 @layer ui-sdk;
 @import "@cozy/design-system/cozy-wabi/components.css";
 @import "@cozy/design-system/cozy-wabi/spacing.css";
+@import "../../../commons/web/src/design/commons-theme.css";
 
-:root {
-  color-scheme: light;
-  --canvas: var(--paper-light);
-  --card: #fffaf2;
-  --well: var(--paper);
-  --text: var(--ink);
-  --muted-text: var(--ink-soft);
-  --action: #4c5641;
-  --on-action: #fffaf2;
-  --chart: var(--moss);
-  --ring: #4c5641;
-  --border: #d6c5a7;
-  --control-border: #8a765e;
-  --heat-low: #eee5d3;
-  --clay: #b5643c;
-  --error-fill: #f9e6d9;
-  --error-text: #863f2f;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #2d2422;
-    --card: #372b25;
-    --well: #251d1b;
-    --text: #f2eadb;
-    --muted-text: #cbb9a2;
-    --action: #b5c39f;
-    --on-action: #292f24;
-    --chart: #a6b690;
-    --ring: #b5c39f;
-    --border: #655349;
-    --control-border: #aa917d;
-    --heat-low: #41332a;
-    --clay: #d68b61;
-    --error-fill: #4c322b;
-    --error-text: #ffc2af;
-  }
+.commons-theme:root {
+  --canvas: var(--background);
+  --well: var(--commons-well);
+  --text: var(--foreground);
+  --muted-text: var(--muted-foreground);
+  --action: var(--primary);
+  --on-action: var(--primary-foreground);
+  --chart: var(--chart-1);
+  --control-border: var(--input);
+  --heat-low: var(--muted);
+  --error-fill: color-mix(in srgb, var(--destructive) 12%, var(--card));
+  --error-text: var(--destructive);
 }
 
 body {
