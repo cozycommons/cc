@@ -28,6 +28,15 @@ impl Board {
         !cells.iter().any(|&(x, y)| self.is_filled(x, y))
     }
 
+    /// How many rows these cells can fall. The cells must fit.
+    pub fn drop_distance(&self, cells: &[(i8, i8); 4]) -> i8 {
+        let gap = |&(x, y): &(i8, i8)| {
+            let below = self.columns[x as usize] & ((1 << y) - 1);
+            y - (u64::BITS - below.leading_zeros()) as i8
+        };
+        cells.iter().map(gap).min().unwrap_or(0)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.columns == [0; WIDTH]
     }
