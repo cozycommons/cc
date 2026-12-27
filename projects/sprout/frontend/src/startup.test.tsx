@@ -66,7 +66,7 @@ const open = async () => {
 const start = () => [...container.querySelectorAll("button")].find((button) => button.textContent === "Start today");
 
 test("Home shows while the Fridge list is still on its way, and waits for it before picking bites", async () => {
-  let arrive = (_: Response) => {};
+  let arrive: (response: Response) => void = () => undefined;
   listing = () => new Promise((resolve) => { arrive = resolve; });
   await open();
   expect(container.textContent).toContain("Today's 3 bites");
