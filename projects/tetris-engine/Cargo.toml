@@ -1,0 +1,9 @@
+[package]
+name = "tetris-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Deterministic falling-block rules kernel for native and WebAssembly callers"
+
+[profile.test]
+opt-level = 2
