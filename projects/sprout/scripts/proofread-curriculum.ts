@@ -121,7 +121,7 @@ export function proofread(sources: readonly Source[]) {
       if (!hanOf(text)) continue;
       if (reading) lines.push({ at, text, reading, language: spoken, gloss });
       // Text with a meaning, or in a named language, is there to be learned. A bare label or an English note that quotes some is not.
-      const note = /^[A-Za-z].*[a-z] [a-z]|(?:[a-z]+ ){3}[a-z]|[a-z] ?["“‘']\p{Script=Han}|\p{Script=Han}["”’'] ?[a-z]/u.test(text) || (text.match(/[A-Za-z]+/g) ?? []).length > hanOf(text).length;
+      const note = /\b[a-z]{2,}\s+[a-z]{2,}\b|[a-z] ?["“‘']\p{Script=Han}|\p{Script=Han}["”’'] ?[a-z]/u.test(text) || (text.match(/[A-Za-z]+/g) ?? []).length > hanOf(text).length;
       const taught = readingKey in value || (textKey !== "label" && !note && (gloss || (language && readingKey === "reading")));
       const readElsewhere = lineKeys.some(([other, key]) => other === textKey && str(value[key]));
       if (!reading && !readElsewhere && taught && spoken !== "other") unread.add(text);

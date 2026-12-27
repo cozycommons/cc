@@ -63,7 +63,7 @@ const fine: [string, unknown[]][] = [
   ["一 in dictionary form throughout", [cmn("一杯", "yī bēi"), cmn("一份", "yī fèn")]],
   ["得 in all three readings", [cmn("你得走了", "nǐ děi zǒu le"), cmn("得到", "dé dào"), cmn("聽得到", "tīng de dào")]],
   ["a light 不 and an r ending", [cmn("差不多", "chà bu duō"), cmn("這兒", "zhèr")]],
-  ["Latin words, prices and English notes", [cmn("我用 LINE 付", "wǒ yòng LINE fù"), cmn("60 元", "liù shí yuán"), { lane: "mandarin", notes: [{ text: "Mandarin uses 說 here." }, { text: "沒有訂位 and 沒訂位 both say there is no booking." }, { text: "Use “說”." }, { text: "Use “說”.", english: "A note" }] }]],
+  ["Latin words, prices and English notes", [cmn("我用 LINE 付", "wǒ yòng LINE fù"), cmn("60 元", "liù shí yuán"), { lane: "mandarin", notes: [{ text: "Mandarin uses 說 here." }, { text: "你好 means hello." }, { text: "沒有訂位 means no reservation." }, { text: "Use “說”." }, { text: "Use “說”.", english: "A note" }] }]],
   ["a scene that picks its next step while it runs", [{ start: "a", nodes: { a: { choices: [{ next: "$later" }] }, b: { next: null } } }]],
   ["languages without these rules", [{ language: { code: "ja" }, text: "日本語", reading: "にほんご", english: "Japanese" }]],
 ];
