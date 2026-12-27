@@ -4,7 +4,7 @@ import { TableDetail } from "../../../src/contracts/table.ts";
 import { BiteItem, BitesManifest } from "../../../src/contracts/watch.ts";
 import { dishFor, feedPool, proposeDishes, receipt, scoreOf, stepsFor } from "./bites";
 import { coreNode } from "../graph/core";
-import { dishOfDay, familyWeek, openPool } from "./openBites";
+import { dishOfDay, openPool, starterBites } from "./openBites";
 
 const fixture = BitesManifest.parse(JSON.parse(readFileSync("tests/fixtures/bites.json", "utf8")));
 const open = openPool;
@@ -41,15 +41,15 @@ describe("table bites", () => {
     expect(dishes[2].biteId).toBe("family-spilled-soup");
   });
 
-  test("the family week gives seven different days, starting on Monday", () => {
-    const week = [21, 22, 23, 24, 25, 26, 27].map((date) =>
-      [1, 2, 3].map((slot) => dishOfDay(slot, "cantonese", `2026-12-${date}`).id),
+  test("the starter bites give fourteen different days, starting on a Monday", () => {
+    const days = Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(2026, 11, 21 + i)).toISOString().slice(0, 10)).map((day) =>
+      [1, 2, 3].map((slot) => dishOfDay(slot, "cantonese", day).id),
     );
-    expect(week[0]).toEqual(["family-no-sneaking-bites", "family-call-grandpa", "family-spilled-soup"]);
-    expect(week[6]).toEqual(["family-your-dads-smile", "family-not-that-spicy", "family-four-hour-soup"]);
-    expect(new Set(week.flat()).size).toBe(21);
-    expect(dishOfDay(1, "cantonese", "2026-12-28").id).toBe("family-no-sneaking-bites");
-    for (const dish of Object.values(familyWeek).flat(2)) {
+    expect(days[0]).toEqual(["family-no-sneaking-bites", "family-call-grandpa", "family-spilled-soup"]);
+    expect(days[6]).toEqual(["family-your-dads-smile", "family-not-that-spicy", "family-four-hour-soup"]);
+    expect(new Set(days.flat()).size).toBe(42);
+    expect(dishOfDay(1, "cantonese", "2027-01-04").id).toBe("family-no-sneaking-bites");
+    for (const dish of Object.values(starterBites).flat(2)) {
       for (const tag of dish.patternTags) expect(coreNode(`pattern:${tag}`), `${dish.id} ${tag}`).toBeTruthy();
     }
   });

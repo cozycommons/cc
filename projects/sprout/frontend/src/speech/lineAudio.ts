@@ -2,13 +2,20 @@ import type { MediaRef } from "../../../src/contracts/watch.ts";
 import { fridgeApi } from "../api";
 import { getFridgeTicket, safeFridgeMemberUrl } from "../fridgeData";
 import { newestPerLabel } from "../libraries";
+import { starterAudioUrl } from "../starterAudio";
 
 const ATTEMPTS = 6;
 const WAIT_MS = 1_200;
 const EXPIRED = [401, 403, 410];
 
-export async function loadLineAudio({ label, path }: MediaRef, signal: AbortSignal, from?: string): Promise<ArrayBuffer | null> {
+export async function loadLineAudio(ref: MediaRef, signal: AbortSignal, from?: string): Promise<ArrayBuffer | null> {
+  const { label, path } = ref;
   try {
+    const starter = starterAudioUrl(ref);
+    if (starter) {
+      const response = await fetch(starter, { signal });
+      return response.ok ? await response.arrayBuffer() : null;
+    }
     const libraryId = from ?? newestPerLabel(await fridgeApi.library()).find((item) => item.label === label)?.library_id;
     if (!libraryId) return null;
     let renewTicket = false;
