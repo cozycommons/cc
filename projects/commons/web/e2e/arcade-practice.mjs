@@ -148,8 +148,11 @@ try {
     window.qaGhosts.allow = true;
     return window.qaGhosts.plans.length;
   });
-  await page.getByRole('button', {name: 'Dig out', exact: true}).click();
-  await frame.waitForFunction(count => window.qaGhosts.plans.length > count, before);
+  // Leaving test mode draws the ghosts again for the same piece.
+  const testMode = page.getByRole('button', {name: 'Test mode', exact: true});
+  await testMode.click();
+  await testMode.click();
+  await frame.waitForFunction(count => window.qaGhosts.plans.slice(count).some(plan => plan.ghosts.length), before);
   const next = await frame.evaluate(() => window.qaGhosts.plans.at(-1));
   assert.equal(next.serial, initial.serial, 'The piece changed before the visual comparison.');
   assert.deepEqual(next.ghosts.map(ghost => ghost.n), [1, 2]);

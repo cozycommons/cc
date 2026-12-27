@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { loadEngine } from './loader.mjs'
+import { loadEngine } from '../../commons/web/src/arcade/coach/tetris-engine.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const target = 'wasm32-unknown-unknown'

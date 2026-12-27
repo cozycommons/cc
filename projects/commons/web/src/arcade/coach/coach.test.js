@@ -2,7 +2,6 @@ import {describe, it, expect} from 'vitest';
 import {Board} from './board.js';
 import {SHAPES, cellsKey} from './srs.js';
 import {placements, finessePath, finesseFaults} from './search.js';
-import {plan} from './plan.js';
 import {DT_CANNON, openerStep} from './openers.js';
 
 // Diagrams are written top row first, as players draw them.
@@ -103,28 +102,5 @@ describe('DT cannon template', () => {
     expect(step.next.some(n => n.piece === 'S')).toBe(false); // the S needs the L under it
     const stray = new Board().place(cells('2,0 2,1 2,2 2,3')).board;
     expect(openerStep(DT_CANNON, stray, ['O']).offPattern).toContainEqual([2, 0]);
-  });
-});
-
-describe('planner', () => {
-  it('takes the T-spin double when the slot is ready and says so', () => {
-    const [first] = plan({board: diagram(SKELETON), current: 'T', queue: ['I', 'O'], depth: 2});
-    expect(first).toMatchObject({piece: 'T', spin: 'full', lines: 2});
-    expect(first.reasons[0]).toBe('T-spin double');
-    expect(first.keys).toMatch(/hard drop$/);
-  });
-  it('returns legal steps for the piece in hand and the queue', () => {
-    const queue = ['T', 'S', 'Z', 'O', 'L'];
-    const started = Date.now();
-    const steps = plan({board: new Board(), current: 'I', queue, depth: 5});
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(steps).toHaveLength(5);
-    let board = new Board();
-    for (const step of steps) {
-      const [option] = find(board, step.piece, step.cells);
-      expect(option, step.piece).toBeTruthy();
-      board = option.board;
-      expect(step.reasons.length).toBeLessThanOrEqual(2);
-    }
   });
 });

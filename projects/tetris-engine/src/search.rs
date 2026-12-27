@@ -66,7 +66,7 @@ pub struct Report {
 pub struct Choice {
     pub depth: u8,
     /// Placements behind each score: `depth` plus any that an unstable position was played on for.
-    pub horizon: u8,
+    pub horizon: u16,
     /// Placements evaluated for `best` and for `played`. `SearchConfig::nodes` limits each.
     pub nodes: [u64; 2],
     pub best: RootMove,
@@ -117,7 +117,8 @@ pub fn analyze_choice(
         if played.eval.score > best.eval.score {
             best = played.clone();
         }
-        choice = Some(Choice { depth, horizon: depth + extra as u8, nodes, best, played });
+        let horizon = u16::from(depth) + extra as u16;
+        choice = Some(Choice { depth, horizon, nodes, best, played });
     }
     choice
 }
@@ -413,6 +414,19 @@ fn select(mut found: Vec<Candidate>, needed: &[bool], width: usize) -> (Vec<Node
 mod tests {
     use super::*;
     use crate::{Action, Rules};
+
+    #[test]
+    fn the_longest_horizon_does_not_overflow() {
+        let mut state = GameState::new(Rules::tetris_friends(), 1);
+        state.queue.extend([Piece::O; 256]);
+        state.spawn(Piece::O);
+        // More garbage than can rise at one lock keeps the position unstable, so it is played on.
+        state.apply(Action::Receive { lines: 16, hole_hint: Some(0) }).unwrap();
+        let config = SearchConfig { depth: 1, width: 1, extension: u8::MAX, ..Default::default() };
+        let played = placements(&state)[0].choice;
+        let choice = analyze_choice(&state, &played, &config, &mut || false).unwrap();
+        assert_eq!((choice.depth, choice.horizon), (1, 256));
+    }
 
     #[test]
     fn only_identical_states_merge_and_the_richer_line_survives() {

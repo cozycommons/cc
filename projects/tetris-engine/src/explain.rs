@@ -152,7 +152,7 @@ pub struct EstimatedAdvantage {
     /// What is left of `score_delta`: later placements and anything that is not a fact here.
     pub unexplained: i32,
     /// Placements behind each score, as in `Choice`.
-    pub horizon: u8,
+    pub horizon: u16,
     pub nodes: [u64; 2],
 }
 

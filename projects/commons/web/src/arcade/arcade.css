@@ -258,6 +258,30 @@
 .arcade-mode-card[data-mode=battle-practice] .arcade-illustration{background:#453779}
 
 .arcade-focus{flex-wrap:wrap;margin-block:8px}
+/* The panel stays dark on the light portal, whose own ink is dark too. */
+.coach-panel{color:var(--text)}
+.arcade .coach-panel .arcade-note{color:var(--muted)}
+.coach-panel :is(h3,h4){margin:0}
+.coach-panel h4{margin-top:16px;font-size:.9rem}
+.coach-panel h4 span{color:var(--muted);font-weight:500}
+.coach-panel .coach-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.coach-line[data-hint]{color:var(--accent);font-weight:800}
+.coach-panel ol{display:grid;gap:18px;margin:0;padding:0;list-style:none}
+.coach-boards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0}
+.coach-boards figure{margin:0;color:var(--muted);font-size:.78rem}
+.coach-panel table{width:100%;font-size:.8rem;font-variant-numeric:tabular-nums}
+.coach-panel :is(th,td){padding:3px 0;text-align:left;font-weight:500}
+.coach-panel thead th{color:var(--muted)}
+.coach-board{display:block;width:100%;border:1px solid var(--line);border-radius:6px;background:var(--raised)}
+.coach-board [data-kind=stack]{fill:#8f93b8}
+.coach-board [data-kind=garbage]{fill:#5d6078}
+.coach-board [data-kind=played]{fill:#ff939d}
+.coach-board :is([data-kind=best],[data-kind=ghost]){fill:#6cf2cf}
+.coach-board [data-kind=shadow]{fill:none;stroke:#ffd777;stroke-width:.08}
+.coach-board [data-kind=piece]{fill:#ffd777}
+.coach-well{width:min(100%,220px);margin:10px auto;border-radius:6px}
+.coach-well:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.coach-drills .arcade-actions{flex-wrap:wrap;margin-block:8px}
 
 /* Portal chrome is separate from the full-window player and its drawers. */
 .arcade[data-portal]{

@@ -14,7 +14,7 @@ not a wildcard Supabase project or an independent runtime allowlist.
 
 | Resource | Destination and reason |
 | --- | --- |
-| Scripts, lazy chunks, icons, design assets, manifests | Same origin, Vite bundles and `public/`. No CDN scripts, inline scripts or eval. Only the Arcade document permits a same-origin worker for Practice hints. |
+| Scripts, lazy chunks, icons, design assets, manifests | Same origin, Vite bundles and `public/`. No CDN scripts, inline scripts or eval. Only the Arcade document permits a same-origin worker, for Practice hints and the Battle Practice opponent. The hints worker's own script, `/assets/practice-worker-*.js`, is served with a policy that adds `'wasm-unsafe-eval'` and allows nothing but this origin. No document may compile WebAssembly. |
 | Shared API and analytics | `VITE_API_URL`, including `/track/events` and `/track/pageview`. Analytics has no external collector. |
 | Supabase | `VITE_SUPABASE_URL` under `/auth/v1/`, `/rest/v1/`, `/storage/v1/`; corresponding `wss:` origin under `/realtime/v1/`. Supabase JS owns the auth, REST and storage clients; the build leaves out its unused realtime client (`src/supabaseRealtimeOff.js`). |
 | Fonts | Google CSS at `https://fonts.googleapis.com/css2`, files at `https://fonts.gstatic.com/s/`. Dice, Floor Planner and Dice design CSS import these. Credential pages use local/system fonts. |

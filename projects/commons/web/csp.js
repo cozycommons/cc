@@ -50,9 +50,13 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   const common = "default-src 'self'; script-src 'self'; script-src-attr 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; frame-src 'none'; form-action 'none'; worker-src 'none'; manifest-src 'self'";
   const general = `${common.replace("frame-src 'none'", "frame-src " + generalFrames.join(' '))}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font; connect-src 'self' ${new URL(api).origin} ${supabase}/auth/v1/ ${supabase}/rest/v1/ ${supabase}/storage/v1/ ${websocket}/realtime/v1/ https://gist.githubusercontent.com/homatthew/a417a860db31c1a9e5c13b08338b7a65/raw/ ${upload}${perf}; img-src 'self' https: data: blob:; media-src 'self' blob: ${upload}`;
   const credentials = `${common}; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src ${api}/account ${api}/account/ ${api}/fridge/nodes ${api}/fridge/nodes/ ${api}/fridge/enrollments/ ${api}/fridge/settings ${supabase}/auth/v1/ ${supabase}/storage/v1/; img-src 'self' data: blob: ${supabase}/storage/v1/ https://lh3.googleusercontent.com; media-src 'none'`;
+  // The coach worker is served with its own policy. It alone may compile WebAssembly, and it can
+  // reach nothing but this origin, where the engine's .wasm is.
+  const coachWorker = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
   const canvasFrames = "'self' https://vital.cozycommons.dev https://ping.cozycommons.dev https://chefs.cozycommons.dev";
   return {
     general,
+    coachWorker,
     arcade: general
       .replace("frame-src " + generalFrames.join(' '), "frame-src " + arcadeFrames.join(' '))
       .replace("worker-src 'none'", "worker-src 'self'"),

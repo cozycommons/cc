@@ -1,4 +1,5 @@
-//! JSON in, JSON out. The browser and Node load the `.wasm` directly through `js/loader.mjs`.
+//! JSON in, JSON out. The browser and Node load the `.wasm` directly through
+//! `tetris-engine.mjs` in the Arcade coach.
 //!
 //! The caller gets a buffer from `alloc`, writes a UTF-8 request into it and passes pointer and
 //! length to a call. The reply is a new buffer, packed as `pointer << 32 | length`. The caller
