@@ -1,3 +1,4 @@
+import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
 import { act as reactAct } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -533,6 +534,8 @@ describe("CourseLibrary, studio, shows and leak guards", () => {
           section="courses"
           onSectionChange={onSectionChange}
           state={{
+            user_id: "u-1304",
+            user_prefs: defaultUserPrefs,
             prefs: { primary_lane: "cantonese", bridge_visible: true, script_mode: "traditional", local_plugin_url: "", updated_at: "" },
             level_profiles: {},
             ear_cards: [],

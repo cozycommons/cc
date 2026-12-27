@@ -5,11 +5,11 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ALargeSmall, ArrowLeft, House, Library, NotebookText, Play, X, type LucideIcon } from "lucide-react";
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
 import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
-import { hydrateReleasePacks } from "../../src/release";
 import {
   fridgeApi,
   setAccountScope,
   sproutApi,
+  type EarCard,
   type FridgeLibraryItem,
   type Lane,
   type OpenBank,
@@ -29,7 +29,7 @@ import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
 import { findCatalogLibrary } from "./roadmapModel";
 import type { ClipFocus, CourseTarget, ShadowRequest, ShellProps } from "./shell";
-import { SIGNED_OUT_EVENT, useOnline } from "./steady";
+import { BOOT_RETRY_MS, SIGNED_OUT_EVENT, useOnline } from "./steady";
 import { Surface } from "./theme/Surface";
 import { Unavailable } from "./Unavailable";
 
@@ -47,9 +47,10 @@ const tabViews = { journey: JourneyView, watch: WatchView, words: WordsView, lib
 const warmViews = [WatchView, JourneyView, WordsView, GraphView, LibraryHub, PracticeSection, ShadowSheet, OnboardingModal, DisplaySheet];
 const WARM_CHUNKS_MS = 2_500;
 const noLibraries: FridgeLibraryItem[] = [];
+const noCards: EarCard[] = [];
 
-type PackSource = "open" | "release" | "fridge";
-type FallbackPacks = { packs: PhrasePack[]; source: Exclude<PackSource, "fridge"> };
+type PackSource = "open" | "fridge";
+type FridgeStatus = "loading" | "ready" | "failed" | "retrying";
 
 const tabNames: Record<TabKey, { name: string; Icon: LucideIcon }> = {
   journey: { name: "Home", Icon: House },
@@ -60,12 +61,13 @@ const tabNames: Record<TabKey, { name: string; Icon: LucideIcon }> = {
 
 const packSourceLabels: Record<PackSource, string> = {
   fridge: "YOUR PHRASE PACKS",
-  release: "YOUR PHRASE PACKS",
   open: "PHRASE PACKS",
 };
 
-function savedSourceIdsOf(state: SproutState | null): ReadonlySet<string> {
-  return new Set((state?.ear_cards ?? []).map((card) => card.source_id).filter((id): id is string => typeof id === "string" && id.length > 0));
+const statusOf = (error: unknown) => (error && typeof error === "object" && "status" in error ? Number(error.status) : 0);
+
+function savedSourceIdsOf(cards: readonly EarCard[]): ReadonlySet<string> {
+  return new Set(cards.map((card) => card.source_id).filter((id): id is string => typeof id === "string" && id.length > 0));
 }
 
 function markSavedItems(packs: PhrasePack[], savedSourceIds: ReadonlySet<string>): PhrasePack[] {
@@ -79,9 +81,16 @@ export default function SproutApp() {
   const [state, setState] = useState<SproutState | null>(null);
   const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
-  const [fallbackPacks, setFallbackPacks] = useState<FallbackPacks>({ packs: [], source: "open" });
+  const [allCards, setAllCards] = useState<EarCard[] | null>(null);
+  const [cardsFailed, setCardsFailed] = useState(false);
+  const learnerTurn = useRef(0);
+  const [openPacks, setOpenPacks] = useState<PhrasePack[] | null>(null);
   const [fridgePacks, setFridgePacks] = useState<PhrasePack[] | null>(null);
-  const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
+  const [shelfFailed, setShelfFailed] = useState(false);
+  const shelfOpenedRef = useRef(false);
+  const [fridge, setFridge] = useState<FridgeStatus>("loading");
+  const fridgeTurn = useRef(0);
+  const fridgeRetries = useRef(0);
   const [fridgeList, setFridgeList] = useState<FridgeLibraryItem[] | null>(null);
   const fridgeItems = fridgeList ?? noLibraries;
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
@@ -112,12 +121,13 @@ export default function SproutApp() {
   const fridgePacksRequestedRef = useRef<string | null>(null);
   const fridgeAudioPathsRef = useRef<Map<string, string[]>>(new Map());
 
-  const savedSourceIds = useMemo(() => savedSourceIdsOf(state), [state]);
+  const cards = allCards ?? state?.ear_cards;
+  const savedSourceIds = useMemo(() => savedSourceIdsOf(cards ?? []), [cards]);
   const packs = useMemo(
-    () => (fridgePacks ? markSavedItems(fridgePacks, savedSourceIds) : fallbackPacks.packs),
-    [fridgePacks, fallbackPacks, savedSourceIds],
+    () => (fridgePacks ? markSavedItems(fridgePacks, savedSourceIds) : (openPacks ?? [])),
+    [fridgePacks, openPacks, savedSourceIds],
   );
-  const packSource: PackSource = fridgePacks ? "fridge" : fallbackPacks.source;
+  const packSource: PackSource = fridgePacks ? "fridge" : "open";
 
   const courseItems = useMemo(() => courseLibraries(fridgeItems), [fridgeItems]);
   const libraryFor = (label: string) => fridgeItems.find((item) => item.label === label) ?? null;
@@ -154,32 +164,55 @@ export default function SproutApp() {
   }, [requestFridgePacks]);
 
   const loadLearner = useCallback(async () => {
-    const [st, pk, bank, rel] = await Promise.all([
-      sproutApi.state(),
-      sproutApi.phrasePacks(),
-      sproutApi.openBank(),
-      sproutApi.release("live").catch(() => null),
-    ]);
-    setState(st);
-    setOpenBank(bank);
-    setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
-
-    const published = rel ? hydrateReleasePacks(rel.manifest, savedSourceIdsOf(st)) : [];
-    setFallbackPacks(
-      published.length > 0
-        ? { packs: published, source: "release" }
-        : { packs: pk.packs, source: "open" },
+    const turn = ++learnerTurn.current;
+    const next = await sproutApi.state();
+    if (turn !== learnerTurn.current) return next;
+    setState(next);
+    const complete = next.ear_cards.length >= next.stats.total_cards;
+    void (complete ? Promise.resolve(next.ear_cards) : sproutApi.allCards()).then(
+      (loaded) => {
+        if (turn !== learnerTurn.current) return;
+        setAllCards(loaded);
+        setCardsFailed(false);
+      },
+      () => {
+        if (turn === learnerTurn.current) setCardsFailed(true);
+      },
     );
+    return next;
   }, []);
 
-  const loadAll = useCallback(async () => {
-    const [libraries] = await Promise.all([fridgeApi.library().then(newestPerLabel), loadLearner()]);
-    showLibraries(libraries);
-  }, [loadLearner, showLibraries]);
+  const loadShelf = useCallback(async (withBank: boolean) => {
+    shelfOpenedRef.current = true;
+    const [packsResult, bankResult] = await Promise.allSettled([
+      sproutApi.phrasePacks(),
+      withBank ? sproutApi.openBank() : null,
+    ]);
+    if (packsResult.status === "fulfilled") setOpenPacks(packsResult.value.packs);
+    if (bankResult.status === "fulfilled" && bankResult.value) setOpenBank(bankResult.value);
+    setShelfFailed(packsResult.status === "rejected" || bankResult.status === "rejected");
+  }, []);
+
+  const receiveLibraries = useCallback(async (owner: string | null, listing: Promise<FridgeLibraryItem[]>) => {
+    const turn = ++fridgeTurn.current;
+    try {
+      const libraries = newestPerLabel(await listing);
+      if (turn !== fridgeTurn.current) return;
+      showLibraries(libraries);
+      keepLibraries(owner, libraries);
+      setFridge("ready");
+    } catch (error) {
+      if (turn !== fridgeTurn.current) return;
+      if (statusOf(error) === 404) {
+        setFridgeList((shown) => shown ?? noLibraries);
+        setFridge("ready");
+      } else setFridge("failed");
+    }
+  }, [showLibraries]);
 
   const refreshState = useCallback(async () => {
-    await loadAll();
-  }, [loadAll]);
+    await Promise.all([loadLearner(), shelfOpenedRef.current && loadShelf(openBank === null)]);
+  }, [loadLearner, loadShelf, openBank]);
 
   const handleWarmPack = useCallback((pack: PhrasePack) => {
     const libId = fridgePacksLibRef.current;
@@ -190,43 +223,26 @@ export default function SproutApp() {
   useEffect(() => {
     let active = true;
     const firstView = tabViews[opened.tab ?? loadPlace()?.tab ?? "journey"].preload().catch(() => undefined);
-    const listing = fridgeApi.library().then(newestPerLabel);
+    const listing = fridgeApi.library();
     listing.catch(() => undefined);
     (async () => {
       try {
-        const [health, savedPrefs] = await Promise.all([
-          sproutApi.health(),
-          userPrefsApi.get().catch(() => null),
-          loadLearner(),
-          firstView,
-        ]);
+        const [learner] = await Promise.all([loadLearner(), firstView]);
         if (!active) return;
-        setUserId(health.user_id);
-        setAccountScope(health.user_id);
-        const kept = keptLibraries(health.user_id);
+        setUserId(learner.user_id);
+        setAccountScope(learner.user_id);
+        const kept = keptLibraries(learner.user_id);
         if (kept) showLibraries(kept);
-        void listing.then(
-          (libraries) => {
-            if (!active) return;
-            showLibraries(libraries);
-            keepLibraries(health.user_id, libraries);
-          },
-          () => {
-            if (active && !kept) setBoot((current) => ({ ...current, failed: true }));
-          },
-        );
-        if (savedPrefs) {
-          setPrefs(savedPrefs);
-          setPrefsLoaded(true);
-        }
+        void receiveLibraries(learner.user_id, listing);
+        setPrefs(learner.user_prefs);
+        setPrefsLoaded(true);
         const saved = opened.tab ? { tab: opened.tab, section: "courses" as const } : loadPlace();
         if (saved) setPlace(saved);
         savePlace(saved ?? { tab: "journey", section: "courses" }, "replace");
         setBoot((current) => ({ ...current, failed: false }));
       } catch (err) {
         if (!active) return;
-        const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
-        if (status === 401) {
+        if (statusOf(err) === 401) {
           forgetKept();
           setNeedsSignIn(true);
         } else {
@@ -238,8 +254,33 @@ export default function SproutApp() {
     })();
     return () => {
       active = false;
+      fridgeTurn.current += 1;
     };
-  }, [loadLearner, showLibraries, opened, boot.attempt]);
+  }, [loadLearner, showLibraries, receiveLibraries, opened, boot.attempt]);
+
+  const retryFridge = useCallback(() => {
+    setFridge("retrying");
+    void receiveLibraries(userId, fridgeApi.library());
+  }, [receiveLibraries, userId]);
+
+  useEffect(() => {
+    if (fridge !== "failed" || needsSignIn) return;
+    window.addEventListener("online", retryFridge);
+    const delay = BOOT_RETRY_MS[fridgeRetries.current];
+    const timer = delay === undefined ? undefined : setTimeout(() => {
+      fridgeRetries.current += 1;
+      retryFridge();
+    }, delay);
+    return () => {
+      window.removeEventListener("online", retryFridge);
+      clearTimeout(timer);
+    };
+  }, [fridge, needsSignIn, retryFridge]);
+
+  const shelfOpen = !loading && place.tab === "library" && (place.section === "practice" || place.section === "corpus");
+  useEffect(() => {
+    if (shelfOpen && !shelfOpenedRef.current) void loadShelf(true);
+  }, [shelfOpen, loadShelf]);
 
   const retryBoot = useCallback(() => setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true })), []);
 
@@ -251,6 +292,7 @@ export default function SproutApp() {
 
   useEffect(() => {
     const signedOut = () => {
+      fridgeTurn.current += 1;
       forgetKept();
       setNeedsSignIn(true);
     };
@@ -357,9 +399,9 @@ export default function SproutApp() {
   }
 
   async function handleImportPack(packId: string, itemId?: string) {
-    if (openPackIds.has(packId)) {
+    if (openPacks?.some((pack) => pack.id === packId)) {
       const res = await sproutApi.importPack(packId, itemId);
-      await loadAll();
+      await refreshState();
       flash(
         res.inserted > 0
           ? `Added ${res.inserted} phrase${res.inserted === 1 ? "" : "s"} to Ear Review.`
@@ -386,7 +428,7 @@ export default function SproutApp() {
       });
       added += 1;
     }
-    await loadAll();
+    await refreshState();
     flash(
       added > 0
         ? `Added ${added} phrase${added === 1 ? "" : "s"} to Ear Review.`
@@ -396,19 +438,19 @@ export default function SproutApp() {
 
   async function handleDeleteCard(cardId: string) {
     await sproutApi.deleteCard(cardId);
-    await loadAll();
+    await refreshState();
     flash("Removed from Ear Review.");
   }
 
   async function handleCreateCard(card: Parameters<typeof sproutApi.createCard>[0]) {
     await sproutApi.createCard(card);
-    await loadAll();
+    await refreshState();
     flash("Added custom phrase to Ear Review.");
   }
 
   async function handleSaveLevelSet(input: Parameters<typeof sproutApi.saveLevelSet>[0]) {
     await sproutApi.saveLevelSet(input);
-    await loadAll();
+    await refreshState();
     flash("Your starting level is saved.");
   }
 
@@ -456,6 +498,8 @@ export default function SproutApp() {
 
   const surface = place.tab === "watch" && state ? "theater" : "paper";
   const waiting = <p className="sf-loading" role="status">Loading Sprout</p>;
+  const fridgeTroubled = fridge === "failed" || fridge === "retrying";
+  const fridgeSettled = fridgeList !== null || fridgeTroubled;
   const openPractice = () => go({ tab: "library", section: "practice" });
   const openOnboarding = () => setOnboarding("open");
   const onboardingOpen =
@@ -510,6 +554,14 @@ export default function SproutApp() {
       {loading && waiting}
 
       {!online && state && <p className="sf-offline" role="status">You are offline. New progress will not save until you are back.</p>}
+      {state && !boot.failed && fridgeTroubled && (
+        <p className="sf-offline" role="status">
+          {fridge === "retrying"
+            ? "Trying your Fridge again."
+            : `Your Fridge is not answering. ${fridgeList ? "Showing the list saved on this device." : "Courses and clips will be back when it does."}`}{" "}
+          {fridge === "failed" && <Button onClick={retryFridge}>Try again</Button>}
+        </p>
+      )}
       {boot.failed && <Unavailable attempt={boot.attempt} online={online} onRetry={retryBoot} />}
 
       {state && !loading && !boot.failed && (
@@ -551,7 +603,7 @@ export default function SproutApp() {
           <main className="sf-main">
             <LazyBoundary>
               <TabsPanel value="watch" keepMounted={watchOpenedRef.current}>
-                {fridgeList ? <WatchView
+                {fridgeSettled ? <WatchView
                   {...shell}
                   active={place.tab === "watch"}
                   feedLibrary={feedLibrary}
@@ -565,10 +617,11 @@ export default function SproutApp() {
                 <JourneyView
                   {...shell}
                   feedLibrary={fridgeList ? feedLibrary : undefined}
-                  courseItems={fridgeList && courseItems}
+                  fridgeFailed={fridgeTroubled}
+                  courseItems={fridgeSettled ? courseItems : null}
                   screening={libraryFor(SCREENING_LABEL)}
                   completedLessons={state.completed_lessons ?? []}
-                  cards={state.ear_cards}
+                  cards={allCards}
                   reviews={state.stats.total_reviews}
                   onOpenCourse={(courseId) => go({ tab: "library", section: "courses" }, { course: { courseId } })}
                   onOpenLibrary={(section) => go({ tab: "library", section })}
@@ -598,10 +651,16 @@ export default function SproutApp() {
                     <TabsTab value="graph">Graph</TabsTab>
                   </TabsList>
                   <TabsPanel value="words">
+                    {(cardsFailed || !allCards) && (
+                      <p className="sf-offline" role="status">
+                        {cardsFailed ? "Some of your words did not load. " : "Loading the rest of your words."}
+                        {cardsFailed && <Button onClick={() => void refreshState().catch(() => undefined)}>Try again</Button>}
+                      </p>
+                    )}
                     <WordsView
                       {...shell}
                       bridgeVisible={bridgeVisible}
-                      cards={state.ear_cards}
+                      cards={cards ?? noCards}
                       feedLibrary={feedLibrary}
                       onDeleteCard={handleDeleteCard}
                       onCreateCard={handleCreateCard}
@@ -615,7 +674,13 @@ export default function SproutApp() {
                 </Tabs>
               </TabsPanel>
               <TabsPanel value="library">
-                {fridgeList ? <LibraryHub
+                {shelfFailed && shelfOpen && (
+                  <p className="sf-offline" role="status">
+                    Some of this page did not load.{" "}
+                    <Button onClick={() => void loadShelf(openBank === null)}>Try again</Button>
+                  </p>
+                )}
+                {fridgeSettled ? <LibraryHub
                   section={place.section}
                   onSectionChange={(section) => go({ section })}
                   state={state}
@@ -627,7 +692,7 @@ export default function SproutApp() {
                   courseTarget={courseTarget}
                   showId={showId}
                   onShadow={setShadow}
-                  practice={
+                  practice={openPacks || fridgePacks || shelfFailed ? (
                     <PracticeSection
                       lane={lane}
                       bridgeVisible={bridgeVisible}
@@ -639,7 +704,7 @@ export default function SproutApp() {
                       onImportPack={handleImportPack}
                       onWarmPack={handleWarmPack}
                     />
-                  }
+                  ) : waiting}
                   onToggleLessonDone={handleToggleLessonDone}
                   onOpenWords={() => go({ tab: "words" })}
                   onRefreshState={refreshState}

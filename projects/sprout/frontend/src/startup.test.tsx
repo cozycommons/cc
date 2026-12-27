@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
 import type { FridgeLibraryItem } from "./api";
 import { clearFridgeDataCache, fetchOptionalFridgeJson } from "./fridgeData";
 import { forgetKept, keepLibraries, keptJson, keptLibraries } from "./fridgeKeep";
@@ -15,6 +16,8 @@ const library = (label: string, id: string): FridgeLibraryItem => ({
   library_id: id, label, kind: "media", entry: "", app: "sprout", member_count: 1, bytes: 1, published_at: "2026-12-20T00:00:00Z",
 });
 const state = {
+  user_id: user,
+  user_prefs: { ...defaultUserPrefs, onboarding_completed: true },
   prefs: { primary_lane: "cantonese", bridge_visible: true, script_mode: "traditional", local_plugin_url: "", updated_at: "" },
   level_profiles: {}, ear_cards: [], tutor_sessions: [], completed_lessons: [],
   stats: { total_cards: 0, due_cards: 0, mastered_cards: 0, total_reviews: 0, personal_corpus_count: 0, open_phrase_packs: 0 },
@@ -39,7 +42,6 @@ beforeEach(() => {
   vi.stubGlobal("caches", { open: async () => cache, delete: async () => files.clear() });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.endsWith("/health")) return Response.json({ status: "ok", app: "sprout", user_id: user, role: "member" });
     if (url.endsWith("/state")) return Response.json(state);
     if (url.endsWith("/phrase-packs")) return Response.json({ license: "", packs: [] });
     if (url.endsWith("/open-bank")) return Response.json({ license: "", minimal_pairs: { cantonese: [], mandarin: [] }, learn_shelf: [] });

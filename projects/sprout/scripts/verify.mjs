@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const sections = ["Courses", "Shows", "Practice", "My phrases"];
 export function prepare() {
   return {
-    expectedHttpStatuses: ["/_commons/fridge/library", "/api/release/live"].map((path) => ({
+    expectedHttpStatuses: ["/_commons/fridge/library"].map((path) => ({
       method: "GET",
       path,
       status: 404,

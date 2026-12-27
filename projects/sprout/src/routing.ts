@@ -1,6 +1,7 @@
 import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
 import type { AppUser, UserId } from "@cozy/app";
 import { acceptsDirectSql, directSqlPath } from "./direct-sql";
+import { askObject } from "./failures";
 import { SPEECH_AGENT, speechAgentPath } from "./routes/speech";
 import { hasMigrationToken, json, matchesFingerprint } from "./storage";
 
@@ -40,7 +41,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (!migrationUser || !uuid.test(migrationUser)) {
       return json({ detail: "Valid X-Migration-User required" }, 400);
     }
-    return env.SPROUT.getByName(`user:${migrationUser.toLowerCase()}`).fetch(request);
+    return askObject(() => env.SPROUT.getByName(`user:${migrationUser.toLowerCase()}`), request);
   }
 
   if (path === speechAgentPath) {
@@ -51,7 +52,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return json({ detail: "WebSocket upgrade required" }, 426);
     }
-    return env.SPEECH.getByName(SPEECH_AGENT).fetch(request);
+    return askObject(() => env.SPEECH.getByName(SPEECH_AGENT), request);
   }
 
   if (path === directSqlPath && !acceptsDirectSql(request)) {
@@ -68,7 +69,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
   if (path.startsWith("/api/sprout/")) {
     const user = verifiedUser(request);
     if (!user) return json({ detail: "Authentication required" }, 401);
-    return env.SPROUT.getByName(`user:${user.id}`).fetch(request);
+    return askObject(() => env.SPROUT.getByName(`user:${user.id}`), request);
   }
 
   return env.ASSETS.fetch(request);

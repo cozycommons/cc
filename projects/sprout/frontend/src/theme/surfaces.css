@@ -751,6 +751,19 @@ body:has(.sf-app[data-surface="paper"]) {
   text-align: center;
 }
 
+[data-surface] .sf-offline button {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
 .sf-toast {
   position: fixed;
   bottom: var(--shell-bottom);

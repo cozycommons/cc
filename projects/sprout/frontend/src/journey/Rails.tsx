@@ -263,7 +263,7 @@ function Card({ name, detail, tag, shape = "wide", first = false, progress, onOp
 interface CourseRailProps {
   lane: LaneType;
   userId: string | null;
-  courses: Courses;
+  courses: Omit<Courses, "failed" | "retry">;
   onOpenLesson: (target: CourseTarget) => void;
   onOpenCourse: (courseId: string) => void;
 }

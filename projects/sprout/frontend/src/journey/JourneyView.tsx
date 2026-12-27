@@ -35,10 +35,11 @@ const PlayCorner = lazy(() => import("../kids/PlayCorner").then((m) => ({ defaul
 
 export interface JourneyViewProps extends ShellProps {
   feedLibrary: FridgeLibraryItem | null | undefined;
+  fridgeFailed: boolean;
   courseItems: FridgeLibraryItem[] | null;
   screening: FridgeLibraryItem | null;
   completedLessons: readonly string[];
-  cards: readonly EarCard[];
+  cards: readonly EarCard[] | null;
   reviews: number;
   onOpenCourse: (courseId: string) => void;
   onOpenLibrary: (section: LibrarySection) => void;
@@ -50,6 +51,7 @@ export interface JourneyViewProps extends ShellProps {
   onOpenGraph: (nodeId: string | null) => void;
 }
 
+const BITES_WAIT_MS = 1_200;
 const views = ["simple", "detailed"] as const;
 type RoadView = (typeof views)[number];
 const viewNames: Record<RoadView, string> = { simple: "Simple", detailed: "Detailed" };
@@ -65,6 +67,7 @@ export function JourneyView({
   onShadow,
   onStateChanged,
   feedLibrary,
+  fridgeFailed,
   courseItems,
   screening,
   completedLessons,
@@ -79,7 +82,7 @@ export function JourneyView({
   onOpenOnboarding,
   onOpenGraph,
 }: JourneyViewProps) {
-  const { published, ready } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
+  const { published, ready, retry } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
   const { graph, feed } = published;
   const courses = useCourses(courseItems, userId, completedLessons);
   const progress = useProgress(graph);
@@ -89,13 +92,20 @@ export function JourneyView({
   const active = journey.find((entry) => entry.state === "active") ?? null;
   const travelled = journey.filter(({ state }) => state === "done" || state === "known").length;
   const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), BITES_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const settled = ready && progress.settled;
   const table = useTable({
     lane,
     userId,
     prefs,
     companion,
     bites: published.bites,
-    ready: ready && progress.settled,
+    ready: settled || waited,
+    settled,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),
@@ -121,6 +131,7 @@ export function JourneyView({
 
   function play(slot: number) {
     table.clearProblem();
+    table.keep();
     setPlaying(table.open(slot));
   }
 
@@ -227,6 +238,23 @@ export function JourneyView({
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
+      {published.failed || courses.failed ? (
+        <p className="sf-offline" role="status">
+          Some of your Fridge did not load. You can still start today.{" "}
+          <Button
+            onClick={() => {
+              if (published.failed) retry();
+              if (courses.failed) courses.retry();
+            }}
+          >
+            Try again
+          </Button>
+        </p>
+      ) : (
+        waited && !ready && !fridgeFailed && (
+          <p className="sf-offline" role="status">Your Fridge is slow today. Start with these bites while it catches up.</p>
+        )
+      )}
       {kidsOnly && (
         <LazyBoundary>
           <PlayCorner
