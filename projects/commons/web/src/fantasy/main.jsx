@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import '@cozy/design-system/commons/tokens.css';
 import '../index.css';
 import ChunkErrorBoundary from '../ChunkErrorBoundary.jsx';
 import { installChunkRecovery } from '../chunkRecovery.js';

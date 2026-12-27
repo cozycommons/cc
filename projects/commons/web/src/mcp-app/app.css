@@ -1,7 +1,6 @@
 @layer ui-sdk;
 
 @import "tailwindcss" source(none);
-@import "@cozy/design-system/commons/tokens.css";
 @import "../design/shadcn-theme.css";
 @import "../design/commons-theme.css";
 @import "../json-render/json-render.css";
