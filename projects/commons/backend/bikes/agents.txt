@@ -100,12 +100,21 @@ GET /plan?from_station=6331.01&to_lat=40.7295&to_lng=-73.9965&depart=2026-11-06T
 
 GET /live
 -> columnar arrays: id, name, lat, lng, bikes, ebikes, docks, docks_disabled, reported_s,
-   flags (1 renting, 2 returning, 4 stale)
+   flags (1 renting, 2 returning, 4 stale); weather, as in /weather, null until a forecast is in hand
+
+## Riding weather now
+
+GET /weather
+-> weather: {temp_f, feels_like_f, wind_mph, summary, high_f, low_f, precip_prob, factor,
+   next_precip {state (dry|possible|soon|active), kind, prob, text ("Rain in ~30 min", "Rain until ~6 PM",
+   "70% chance of rain around 6 PM")}, next_hours[6]: {time, label, temp_f, precip_prob, summary, wind_mph},
+   fetched_at}, factor, note, attribution. An hour's rain and chance are for the hour that starts then.
+   Central Park, for the whole city. weather is null when the forecast is down.
 
 ## Conditions
 
 /wait, /plan and /stations/{id} answers carry `conditions`: this hour's Central Park
-weather (sky, temp_c, precip_mm, snow_72h_cm), a holiday name, `factor` (trips
+weather (sky, temp_c, precip_mm, snow_72h_cm, and the /weather fields; `at` when it is for a later departure), a holiday name, `factor` (trips
 versus an average hour: rain about 0.6, heavy rain or snow about 0.4, snow on
 the ground about 0.6), a `note` to relay when the hour is unusual, and Citi
 Bike's active `alerts` (storm suspensions, closures for events). Odds and waits

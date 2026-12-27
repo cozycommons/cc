@@ -195,22 +195,58 @@ body:has(.bk-page){background:#f8fafc;margin:0}
 .bk-fresh__refresh:disabled{cursor:default;opacity:.6}
 .bk-fresh__refresh .is-spinning{animation:bk-spin 1s linear infinite}
 @keyframes bk-spin{to{transform:rotate(360deg)}}
-.bk-conditions{display:grid;gap:6px}
-.bk-conditions p,.bk-conditions__compact{margin:0;border:1px solid #bae6fd;border-radius:10px;background:#f0f9ff;color:#0c4a6e;font-size:13px;line-height:1.4}
-.bk-conditions p{display:flex;align-items:flex-start;gap:8px;padding:9px 11px;font-weight:500}
-.bk-conditions svg{flex:none;margin-top:1px;color:#0284c7}
-.bk-conditions p.is-alert{border-color:#fecaca;background:#fef2f2;color:#991b1b}
-.bk-conditions p.is-alert svg{color:#dc2626}
-.bk-conditions__compact summary{display:flex;align-items:center;gap:6px;box-sizing:border-box;min-height:40px;padding:7px 10px;cursor:pointer;list-style:none;font-weight:600}
-.bk-conditions__compact summary::-webkit-details-marker{display:none}
-.bk-conditions__compact summary svg{margin-top:0}
-.bk-conditions .bk-conditions__detail{padding:0 10px 8px;border:0;background:transparent;font-weight:400}
+.bk-conditions{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;width:100%}
+.bk-conditions>p{display:flex;align-items:flex-start;gap:8px;margin:0;padding:9px 11px;border:1px solid #bae6fd;border-radius:10px;background:#f0f9ff;color:#0c4a6e;font-size:13px;font-weight:500;line-height:1.4}
+.bk-conditions>p svg{flex:none;margin-top:1px;color:#0284c7}
+.bk-conditions>p.is-alert{border-color:#fecaca;background:#fef2f2;color:#991b1b}
+.bk-conditions>p.is-alert svg{color:#dc2626}
+
+/* Riding weather: one line, and a panel below it */
+.bk-weather{scroll-margin-block:12px;border:1px solid var(--line);border-radius:12px;background:#f8fafc;color:var(--ink);font-size:13px;font-variant-numeric:tabular-nums}
+.bk-weather summary{display:flex;align-items:center;gap:6px;box-sizing:border-box;min-height:44px;padding:0 8px 0 9px;border-radius:12px;cursor:pointer;list-style:none;-webkit-tap-highlight-color:transparent}
+.bk-weather summary::-webkit-details-marker{display:none}
+.bk-weather svg{flex:none;color:#64748b}
+.bk-weather svg.is-sun{color:#d97706}
+.bk-weather svg.is-rain{color:#0284c7}
+.bk-weather__at{flex:none;font-size:12px;font-weight:600;color:var(--ink-soft);white-space:nowrap}
+.bk-weather__now{flex:none;color:var(--ink-soft);font-weight:550;white-space:nowrap}
+.bk-weather__now b{font-size:15px;font-weight:700;letter-spacing:-.02em;color:var(--ink)}
+/* A cue that does not fit wraps out of sight whole; the panel has them all. */
+.bk-weather__cues{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:8px 4px;height:24px;overflow:hidden}
+.bk-weather__cue{display:inline-flex;align-items:center;box-sizing:border-box;height:24px;padding:0 6px;border-radius:999px;background:#e8edf3;color:#334155;font-size:12px;font-weight:600;white-space:nowrap}
+.bk-weather__cue.is-wet{background:#e0f2fe;color:#075985}
+.bk-weather__cue.is-slow{background:#fef3c7;color:#92400e}
+.bk-weather__more{flex:none;font-size:12.5px;font-weight:550;color:var(--ink-soft)}
+.bk-weather__chevron{transition:transform .18s ease}
+.bk-weather[open] .bk-weather__chevron{transform:rotate(180deg)}
+.bk-weather__panel{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;padding:2px 10px 10px}
+.bk-weather__panel p{margin:0;line-height:1.4;color:var(--ink-soft)}
+.bk-weather__panel p.is-wet{font-weight:600;color:#075985}
+.bk-weather dl{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;margin:0}
+.bk-weather dt{font-size:12px;color:var(--ink-soft)}
+.bk-weather dd{margin:1px 0 0;font-size:14px;font-weight:650;white-space:nowrap}
+.bk-weather ol{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);margin:0;padding:8px 0 6px;border:1px solid var(--line);border-radius:10px;background:#fff;list-style:none}
+.bk-weather li{position:relative;display:grid;align-content:start;justify-items:center;gap:4px;font-size:12px;line-height:1.2;color:var(--ink-soft)}
+.bk-weather li b{font-size:14px;font-weight:650;color:var(--ink)}
+.bk-weather__chance{font-weight:650;color:#0369a1}
+.bk-weather__panel a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.bk-weather-chip{position:relative;justify-self:start;display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;max-width:100%;height:30px;padding:0 8px 0 7px;border:1px solid var(--line);border-radius:999px;background:#f8fafc;color:var(--ink);font:inherit;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.bk-weather-chip::after{content:"";position:absolute;inset:-7px 0}
+.bk-weather-chip:has(.bk-weather__cue){padding-right:3px}
+.bk-weather-chip svg{flex:none;color:#64748b}
+.bk-weather-chip svg.is-sun{color:#d97706}
+.bk-weather-chip svg.is-rain{color:#0284c7}
+.bk-sheet2__peek-copy .bk-weather-chip span{color:inherit}
+.bk-sheet2__peek-copy .bk-weather-chip .bk-weather__cue{font-size:12px;color:#075985}
+.bk-weather-chip__now{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.bk-weather-chip b{font-size:14px;font-weight:700}
 
 /* Full-bleed map layout */
 .bk-page.is-map{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-left:0;padding-right:0;padding-bottom:0;overflow:hidden}
 .bk-page.is-map .cc-sitebar{padding-left:max(12px,var(--cc-safe-left));padding-right:max(12px,var(--cc-safe-right));background:#fff}
 .bk-page.is-map .bk-main{position:relative;flex:1;min-height:0;width:100%;max-width:none;padding:0;display:block}
-.bk-mapview{position:absolute;inset:0;overflow:hidden;background:#f1f5f9;--bk-sheet-h:104px}
+.bk-mapview{position:absolute;inset:0;overflow:hidden;background:#f1f5f9;--bk-sheet-h:104px;--bk-half:46%}
+@media (max-height:780px){.bk-mapview{--bk-half:50%}}
 .bk-mapview__loading{position:absolute;top:50%;left:0;right:0;text-align:center}
 .bk-map2{margin:0}
 .bk-mapview .bk-map2,.bk-mapview .bk-map2__frame{position:absolute;inset:0;margin:0;border:0;border-radius:0}
@@ -368,7 +404,7 @@ circle.bk-dot{stroke:#fff;stroke-width:2}
 /* 3-state draggable mobile bottom sheet */
 .bk-sheet2{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;max-height:46%;background:#fff;border-top:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -8px 30px rgb(15 23 42/14%);transition:max-height .22s ease;overflow:hidden}
 .bk-sheet2.is-collapsed{max-height:104px}
-.bk-sheet2.is-half{max-height:46%}
+.bk-sheet2.is-half{max-height:var(--bk-half)}
 .bk-sheet2.is-full{max-height:78%}
 .bk-sheet2__handle{flex:none;align-self:stretch;display:grid;place-items:center;height:24px;border:0;background:transparent;cursor:grab;touch-action:none}
 .bk-sheet2__pill{width:36px;height:4px;border-radius:999px;background:#cbd5e1}
@@ -380,7 +416,8 @@ circle.bk-dot{stroke:#fff;stroke-width:2}
 @media (max-width:374px){.bk-sheet2__peek-top{gap:6px}.bk-sheet2__peek-top b{font-size:15px}.bk-sheet2__peek-top strong{font-size:18px}}
 .bk-sheet2__peek-btn>span:last-child{font-size:13px;color:var(--ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 .bk-sheet2__peek-idle{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.bk-sheet2__peek-copy{display:grid;gap:1px;min-width:0}
+.bk-sheet2__peek-copy{display:grid;grid-template-columns:minmax(0,1fr);gap:1px;min-width:0}
+.bk-sheet2__peek-copy .bk-weather-chip{margin-top:5px}
 .bk-sheet2__peek-copy b{font-size:15px;font-weight:650}
 .bk-sheet2__peek-copy span{font-size:12.5px;color:var(--ink-soft)}
 .bk-sheet2__content{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:12px;padding:0 16px calc(16px + env(safe-area-inset-bottom))}
@@ -509,7 +546,7 @@ circle.bk-dot{stroke:#fff;stroke-width:2}
 .bk-tips svg{flex:none;margin-top:1px;color:var(--bk-accent)}
 
 @media (prefers-reduced-motion:reduce){
-  .bk-sheet2,.bk-map2__controls,.bk-map2__credit,.bk-mode__pill,.bk-ebike__track,.bk-ebike__track::after{transition:none}
+  .bk-sheet2,.bk-map2__controls,.bk-map2__credit,.bk-weather__chevron,.bk-mode__pill,.bk-ebike__track,.bk-ebike__track::after{transition:none}
   .bk-local__you-pulse,.bk-fresh__refresh .is-spinning{animation:none}
 }
 

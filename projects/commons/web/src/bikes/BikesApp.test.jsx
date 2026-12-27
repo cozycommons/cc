@@ -157,6 +157,29 @@ describe('Cozy Bikes', () => {
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=ebike&limit=5'));
   });
 
+  it('shows the live weather before you locate, and under the best pick until the answer brings its own', async () => {
+    api();
+    const weather = { temp_f: 54, feels_like_f: 53, wind_mph: 4, summary: 'Clear', factor: 1, holiday: null, next_hours: [],
+      next_precip: { state: 'soon', kind: 'rain', in_min: 100, at: '6 PM', prob: 70, text: 'Rain around 6 PM' } };
+    const feed = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (new URL(url).pathname === '/bikes/live'
+      ? { ok: true, status: 200, json: async () => ({ ...LIVE, weather }) } : feed(url))));
+    locate({ latitude: 40.750212, longitude: -73.991612 });
+    view();
+    // The sheet starts collapsed on a phone: the weather is in its peek, and one tap opens the forecast.
+    const chip = await screen.findByRole('button', { name: /Open the forecast/ });
+    expect(chip.closest('.bk-sheet2.is-collapsed .bk-sheet2__peek-idle')).toBeTruthy();
+    expect(chip.textContent).toContain('54°F · Clear');
+    expect(chip.textContent).toContain('Rain ~6 PM');
+    expect(document.querySelector('.bk-sheet2__intro .bk-weather').open).toBe(false);
+    fireEvent.click(chip);
+    expect(document.querySelector('.bk-sheet2.is-half .bk-sheet2__content:not(.is-hidden-mobile) .bk-weather').open).toBe(true);
+    expect(document.querySelector('.bk-sheet2__intro .bk-weather summary').textContent).toContain('54°F · Clear');
+    fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
+    await waitFor(() => expect(document.querySelector('.bk-results .bk-weather summary')?.textContent).toContain('54°F · Clear'));
+    expect(document.querySelectorAll('.bk-weather')).toHaveLength(1);
+  });
+
   it('draws routes to nearby stations, ranks them in the sheet, and relocates from the map controls', async () => {
     const calls = api();
     locate({ latitude: 40.750212, longitude: -73.991612 });

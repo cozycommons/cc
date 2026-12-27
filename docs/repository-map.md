@@ -50,8 +50,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Module in `bikes/` | Role |
 | --- | --- |
 | `ingest.py`, `model.py` | Offline, on the DuckDB lockfile `requirements-bikes.txt` |
-| `routes.py` | `/bikes/live`, `/bikes/wait`, `/bikes/options`, `/bikes/plan`, `/bikes/wait-or-ride`, from the committed `wait_model.json`, `day_profiles.json.gz` and live GBFS |
-| `conditions.py` | Applies live weather (Open-Meteo) and holidays to the rates |
+| `routes.py` | `/bikes/live`, `/bikes/weather`, `/bikes/wait`, `/bikes/options`, `/bikes/plan`, `/bikes/wait-or-ride`, from the committed `wait_model.json`, `day_profiles.json.gz` and live GBFS |
+| `conditions.py` | Applies live weather (Open-Meteo) and holidays to the rates, and words the riding weather |
 | `weather_history.py` | Stores observed and modeled hourly weather for the fit |
 | `recorder.py` | Logs live status (stdlib only) |
 | `places.py` | Address and place search at `/bikes/places`, from the committed OpenStreetMap index `places.tsv.gz`, which it also builds offline |

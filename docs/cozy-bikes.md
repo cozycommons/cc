@@ -128,11 +128,39 @@ fifth day held out:
   (cached 30 minutes, 4 s timeout; if it is down, rates are unadjusted) and scales
   every arrival and departure rate by its hour's factor, so waits and odds account
   for the weather at the time you arrive. Federal holidays use the weekend profile.
+- The same request (about 9 KB, still one every 30 minutes) carries what a rider wants to
+  know: feels-like, wind, sky, chance of rain and daylight by the hour, a `current` reading,
+  rain and snow by 15 minutes for the next 3 hours, and today's high and low. These are for
+  display; the rates read only temperature, rain and snow. Each is null when missing.
+- Open-Meteo stamps rain, snow, their chance and a wet weather code with the time they end,
+  so the 7 PM row is 6 to 7 PM. What riders see is shifted to match; the rates still read each
+  row at its own hour, as they were fitted. Across a clock change it keeps one UTC offset for
+  the whole answer, so rows are found by real time and `next_hours` carries a `time` with offset.
+- `next_precip` covers the next 12 hours, with a `text`. It trusts the 15-minute forecast for
+  the next 2 hours, then the hourly one. `next_hours` is the 6 hours after this one.
+  - `active` ("Rain until ~6 PM"): falling now, by the latest reading for 20 minutes after it
+    was taken, then by the forecast.
+  - `soon` ("Rain in ~30 min"): 0.05 mm in 15 minutes or 0.2 mm in an hour, at 40% or more.
+  - `possible` ("70% chance of rain around 6 PM"): less likely than that, or 30% or more with
+    nothing to measure. The page keeps it in the panel, never a badge.
+  - `dry`: nothing to measure, and every hour under 30%.
+- `fetched_at` is when the forecast was fetched. The page shows it once it is over an hour old.
+- For a trip leaving more than 15 minutes from now, `conditions.weather` is the forecast for
+  then, told by the clock, with an `at` label ("At 6:30 PM").
+- `GET /bikes/weather` returns all of it as `weather`, with the trip `factor`, `holiday`,
+  `note` and `attribution`. `GET /bikes/live` carries the same `weather` from the cache, null
+  until a forecast is in hand, so the map never waits for Open-Meteo.
 - Citi Bike's GBFS `system_alerts` (storm suspensions, closures for events) are
   passed through.
 - Answers carry `conditions` (weather, holiday, factor, a `note`, alerts). `message`
-  adds the note and alerts for speech; `answer` is the recommendation alone. The
-  page shows the note and alerts above the answer when the hour is unusual.
+  adds the note and alerts for speech; `answer` is the recommendation alone.
+- The page always shows the weather as one line under the best pick, before you locate, and
+  in the station and trip sheets: temperature, sky, and only the cues that matter now (rain
+  soon or ending, fewer rides, feels-like 4°F or more off, wind from 10 mph, a holiday).
+  A phone's collapsed sheet has it as a chip, which opens the forecast. When rain has stopped
+  but the hour's rides still count it, the page says "Earlier rain".
+  With three or more cues the sky is its icon alone, and any that do not fit are left to the
+  panel. One tap opens feels-like, wind, high and low, the effect on refills and the next 6 hours.
 
 ## The /bikes page
 
@@ -194,7 +222,8 @@ are the darker `--bk-solid` step, for contrast.
   - **Weather impact**: Normal, Rain, Heavy, <32°F and Snow (below 32°F). Tapping one shrinks
     the bars against a normal day, marks the summary's peak "normally", and gives the wait
     before and after. **Live** joins them
-    only when this hour's weather moves trips over 10%. **All weather conditions** lists
+    only when this hour's weather moves trips over 10%; otherwise the card gives the
+    temperature and sky in New York now. **All weather conditions** lists
     every fitted one. The factors are citywide, not fitted per station, and the card says so.
   - A Monday to Sunday by hour heatmap of the same activity, on one scale for the week. A
     row picks that day, a cell that hour too.
@@ -351,8 +380,8 @@ Landmarks and addresses are the agent's to geocode.
 
 `GET /bikes/live` returns every station in service, columnar (`id`, `name`,
 `lat`, `lng`, `bikes`, `ebikes`, `docks`, `flags` with 1 renting and 2
-returning) and the status feed's age. It is gzipped (46 KB for about 2,500
-stations).
+returning), the status feed's age and the riding `weather`. It is gzipped (46 KB for
+about 2,500 stations).
 
 `GET /bikes/plan?from_lat=&from_lng=&to_lat=&to_lng=[&depart=][&ebike=true]`
 tries the four nearest renting stations within 1 km of the origin against the
@@ -586,10 +615,11 @@ needs no live docks, so it works while Citi Bike's feed is down:
 | `granularity` | `dow`: seven distinct days. `fri_split`: v2's Mon–Thu, Friday, Sat–Sun. `weekday_weekend`: v1, or a new station |
 | `now` | New York `day` (Monday 0), `hour` and `holiday` name |
 | `season` | This month's factor. The rates above are yearly averages; the page multiplies by it |
-| `weather` | `scenarios`: the model's fitted factors, with `pct` and `wait_multiplier` (1 / factor). `live`: this hour's, or null when no forecast is in hand |
+| `weather` | `scenarios`: the model's fitted factors, with `pct` and `wait_multiplier` (1 / factor). `live`: this hour's, with the riding weather above, or null when no forecast is in hand |
 
 It never waits for Open-Meteo: it uses the cached forecast, and starts one background
-refresh when that is missing or over 30 minutes old.
+refresh when that is missing or over 30 minutes old. An answer that does need the forecast
+meanwhile waits for that same fetch.
 
 `days` comes from `bikes/day_profiles.json.gz` (1 MB), built from the same year of trips as
 `wait_model.json` and for display only; forecasts do not read it. Each station has 168

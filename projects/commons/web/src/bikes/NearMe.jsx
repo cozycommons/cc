@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import BikeMap, { COUNTED, LEVELS } from './BikeMap.jsx';
-import Conditions from './Conditions.jsx';
+import Conditions, { WeatherChip } from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import HeroPick, { OtherBike } from './HeroPick.jsx';
 import LocateButton from './LocateButton.jsx';
@@ -20,6 +20,8 @@ export { reportedLabel };
 // Midtown, for a first look before you locate or search.
 const MIDTOWN = { lat: 40.7505, lng: -73.9894 };
 const wide = () => typeof window !== 'undefined' && window.matchMedia?.('(min-width: 760px)').matches;
+// A short phone gets a taller half sheet, so the weather under the best pick clears the fold (bikes.css, --bk-half).
+const halfSheet = () => (window.matchMedia?.('(max-height: 780px)').matches ? 0.5 : 0.46);
 const plural = (n, word) => `${word}${n === 1 ? '' : 's'}`;
 
 // The data behind the verdict, in one line: how far, what is there now, and the odds.
@@ -128,6 +130,8 @@ export default function NearMe({
   const [ebike, setEbike] = useState(() => initialEbike || need === 'ebike' || (need === 'dock' && likesEbike()));
   const [altIndex, setAltIndex] = useState(0);
   const [snap, setSnap] = useState(() => (initialTrip || initialImport || focus?.station || origin ? 'half' : 'collapsed'));
+  // Counts taps on the collapsed sheet's weather: each opens the forecast in the raised one.
+  const [forecastTaps, setForecastTaps] = useState(0);
   const [importState, setImportState] = useState({ status: 'idle', message: null });
   const [recents, addRecent] = useRecents();
   const [saved, savePlace] = useSavedPlaces();
@@ -189,6 +193,8 @@ export default function NearMe({
   const atStation = !tripMode && selected && options.data?.station?.station_id === selected ? options.data : null;
   const selectedName = selected ? live.data?.stations.name[live.data.stations.id.indexOf(selected)] : null;
   const fromYou = origin?.kind === 'you';
+  // The live feed's weather, until an answer brings its own.
+  const liveWeather = live.data?.weather ? { weather: live.data.weather } : null;
   const arrival = leg ? leg.arrival : !result || !selected ? null
     : [result.selected, ...result.stations].find((s) => s?.station_id === selected) ?? null;
   const planResult = tripMode ? plan.data : null;
@@ -407,7 +413,7 @@ export default function NearMe({
   const mapInsets = useMemo(() => {
     if (wide()) return { top: 16, left: 432 };
     const top = tripMode ? 164 : 170;
-    const bottom = snap === 'collapsed' ? 0.16 : 0.46;
+    const bottom = snap === 'collapsed' ? 0.16 : halfSheet();
     return { top, bottom };
   }, [snap, tripMode]);
 
@@ -492,7 +498,7 @@ export default function NearMe({
   }, [activeTripOption, arrival, atStation, ebike, effectiveFrom, fromYou, need, plan.message, plan.status, planResult, result, tripMode, tripTo]);
 
   const sheetClass = `bk-sheet2 is-${snap}`;
-  const sheetHeightVar = snap === 'collapsed' ? '104px' : snap === 'full' ? '78%' : '46%';
+  const sheetHeightVar = snap === 'collapsed' ? '104px' : snap === 'full' ? '78%' : 'var(--bk-half)';
 
   return (
     <section className={`bk-mapview${tripMode ? ' is-trip' : ''}`} aria-label="Near me" hidden={!active}
@@ -601,7 +607,8 @@ export default function NearMe({
               <div className="bk-sheet2__peek-idle">
                 <div className="bk-sheet2__peek-copy">
                   <b>{need === 'dock' ? 'Where are you parking?' : 'Where are you starting?'}</b>
-                  <span>{geo.status === 'locating' ? 'Finding you…' : 'Tap a dock, search, or locate yourself.'}</span>
+                  {(geo.status === 'locating' || !liveWeather) && <span>{geo.status === 'locating' ? 'Finding you…' : 'Tap a dock, search, or locate yourself.'}</span>}
+                  <WeatherChip weather={liveWeather?.weather} onOpen={() => { setForecastTaps((n) => n + 1); setSnap('half'); }} />
                 </div>
                 <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
               </div>
@@ -668,11 +675,13 @@ export default function NearMe({
               <div className="bk-action-row">
                 <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
               </div>
+              <Conditions key={forecastTaps} conditions={liveWeather} startOpen={forecastTaps > 0} />
             </div>
           ) : (
             <>
               {wait.status === 'error' && !result && <p className="cc-notice cc-notice--error" role="alert">{wait.message}</p>}
               {!result && wait.status === 'loading' && <p className="cc-caption">Checking stations…</p>}
+              {!result && <Conditions conditions={liveWeather} />}
               {result && (
                 <div className={`bk-results${wait.status === 'error' ? ' is-stale' : ''}`}>
                   <p className="sr-only" aria-live="polite">{spokenAnswer(result, result.need ?? need, fromYou)}</p>
@@ -680,7 +689,7 @@ export default function NearMe({
                     <HeroPick station={result.best} need={result.need ?? need} why={nearestReason(result)} fromYou={fromYou}
                       here={origin.kind === 'station' && result.best.walk_min < 0.5} onInspect={openStation} />
                   ) : <p className="bk-verdict">{result.answer ?? result.message}</p>}
-                  <Conditions conditions={result.conditions} />
+                  <Conditions conditions={result.conditions?.weather || !liveWeather ? result.conditions : { ...liveWeather, alerts: result.conditions?.alerts }} />
                   {other.data?.need === otherNeed && otherNeed && <OtherBike result={other.data} onSwitch={(kind) => chooseNeed(kind, { persist: false })} />}
                   {result.stations.some((s) => s.station_id !== result.best?.station_id) && (
                     <>

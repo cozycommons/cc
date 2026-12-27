@@ -46,9 +46,10 @@ TILE_NAME = re.compile(r'^(index|\d{1,3}_\d{1,3})\.json$')
 
 def live_model(when):
     """The model with this hour's weather factors, and what answers say about conditions."""
-    model, summary = conditions.with_conditions(load_model(), when)
+    now = datetime.now(NEW_YORK)
+    model, summary = conditions.with_conditions(load_model(), when, ahead=when.timestamp() - now.timestamp() > 15 * 60)
     note = conditions.describe(summary)
-    return model, {**summary, 'note': note or None, 'alerts': gbfs.alerts(datetime.now(NEW_YORK))}
+    return model, {**summary, 'note': note or None, 'alerts': gbfs.alerts(now)}
 
 
 def with_note(message, about):
@@ -206,14 +207,32 @@ def weather_scenarios(model):
     return found
 
 
+RIDING = ('temp_f', 'feels_like_f', 'wind_mph', 'summary', 'weather_code', 'is_day', 'precip_prob', 'high_f', 'low_f',
+          'next_precip', 'next_hours', 'location', 'fetched_at')
+
+
+def riding_weather(summary):
+    """This hour's weather for a rider, and what it does to trips; None without a forecast."""
+    if summary['weather'] is None:
+        return None
+    return {**summary['weather'], 'factor': summary['factor'], 'unusual': unusual(summary),
+            'note': conditions.describe(summary) or None, 'holiday': summary['holiday']}
+
+
+def unusual(summary):
+    return not 0.9 <= summary['factor'] <= 1.1
+
+
 def weather_now(summary):
     """This hour's live weather and its multiplier, or None without a forecast."""
     weather = summary['weather']
     if weather is None:
         return None
+    # A forecast of only temperature, rain and snow has nothing more to tell a rider.
+    rich = any(weather.get(key) is not None for key in ('feels_like_f', 'wind_mph', 'weather_code', 'precip_prob'))
     return {'label': CONDITION_LABELS[weather['condition']], 'factor': summary['factor'], 'note': conditions.describe(summary) or None,
-            **{key: weather[key] for key in ('sky', 'temp_c', 'precip_mm', 'snow_cm')},
-            'unusual': not 0.9 <= summary['factor'] <= 1.1}
+            **{key: weather.get(key) for key in ('sky', 'temp_c', 'precip_mm', 'snow_cm', *(RIDING if rich else ()))},
+            'unusual': unusual(summary)}
 
 
 @router.get('/stations/{station_id}/hours')
@@ -255,12 +274,23 @@ def new_york(at):
     raise HTTPException(422, 'Pick a time within a year of now.')
 
 
+@router.get('/weather')
+def weather():
+    """Riding weather in New York now: feels-like, wind, when rain starts or stops, the next 6 hours,
+    and `factor`, Citi Bike trips against an average hour. `weather` is null when no forecast is available."""
+    _, summary = conditions.with_conditions(load_model(), datetime.now(NEW_YORK))
+    return {'weather': riding_weather(summary), 'factor': summary['factor'], 'holiday': summary['holiday'],
+            'note': conditions.describe(summary) or None, 'attribution': f'{conditions.LOCATION} · Open-Meteo'}
+
+
 @router.get('/live')
 def live():
-    """Every station in service now, columnar, for the live map."""
+    """Every station in service now, columnar, for the live map. `weather` waits for no forecast: null until one is in hand."""
     docks, now = live_docks(), datetime.now(NEW_YORK)
+    _, summary = conditions.with_conditions(load_model(), now, conditions.cached_forecast)
     return {
         **freshness(docks),
+        'weather': riding_weather(summary),
         'stations': {
             'id': [d.short_name for d in docks], 'name': [d.name for d in docks],
             'lat': [round(d.lat, 5) for d in docks], 'lng': [round(d.lng, 5) for d in docks],
