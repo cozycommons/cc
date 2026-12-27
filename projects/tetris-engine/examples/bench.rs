@@ -9,16 +9,16 @@ use corpus::{position, REGIMES};
 use tetris_engine::{search, SearchConfig};
 
 const POSITIONS: u32 = 16;
+const REPEATS: u32 = 4;
 
 fn main() {
-    let deadline = Duration::from_millis(50);
-    for (label, limit, repeats) in [("depth 5", Duration::MAX, 4), ("50 ms", deadline, 4)] {
+    for (label, limit) in [("depth 5", Duration::MAX), ("50 ms", Duration::from_millis(50))] {
         println!("\n| {label} | p50 ms | p95 ms | p99 ms | depth min/p50 | nodes p50 | nodes/s |");
         println!("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
         for regime in REGIMES {
             let config = SearchConfig::default();
             let (mut times, mut depths, mut nodes) = (Vec::new(), Vec::new(), Vec::new());
-            for seed in (0..repeats).flat_map(|_| 0..POSITIONS) {
+            for seed in (0..REPEATS).flat_map(|_| 0..POSITIONS) {
                 let state = position(regime, seed);
                 let start = Instant::now();
                 let report = search(&state, &config, &mut || start.elapsed() >= limit);

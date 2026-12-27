@@ -115,6 +115,13 @@ impl ActivePiece {
             .map(|(dx, dy)| (self.x + dx, self.y + dy))
     }
 
+    /// The cells in a fixed order, equal for any two poses that fill the same ones.
+    pub fn shape(&self) -> [(i8, i8); 4] {
+        let mut cells = self.cells();
+        cells.sort_unstable();
+        cells
+    }
+
     #[must_use]
     pub fn moved(&self, board: &Board, dx: i8, dy: i8) -> Option<Self> {
         let next =

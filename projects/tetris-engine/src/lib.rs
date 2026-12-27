@@ -17,5 +17,5 @@ pub use piece::{ActivePiece, Piece, Rotation, Spin};
 pub use queue::{BagBelief, Dealer, TapRng};
 pub use reach::{placements, Move, Placement, Reach};
 pub use ruleset::{friends_attack, RuleError, Rules, Ruleset};
-pub use search::{analyze_choice, search, Choice, Report, RootMove, SearchConfig};
+pub use search::{analyze_choice, search, Choice, Report, RootMove, SearchConfig, Stop};
 pub use state::{Action, GameState, LockOutcome, TopOut, Transition, TranspositionKey};

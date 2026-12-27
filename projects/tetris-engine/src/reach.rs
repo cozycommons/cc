@@ -1,5 +1,5 @@
 use crate::board::{Board, WIDTH};
-use crate::piece::{ActivePiece, Piece};
+use crate::piece::{ActivePiece, Piece, Spin};
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
 /// One choice: hold first or not, then lock this pose.
@@ -82,7 +82,7 @@ impl Reach {
         let mut landed = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
         let mut steps = Vec::with_capacity(1024);
         let mut landings: Vec<(ActivePiece, u32)> = Vec::with_capacity(64);
-        let mut shapes: Vec<[(i8, i8); 4]> = Vec::with_capacity(64);
+        let mut shapes = Vec::with_capacity(64);
         seen.insert(&start);
         steps.push(Step { pose: start, parent: 0, input: HardDrop });
         let mut at = 0;
@@ -97,13 +97,9 @@ impl Reach {
             };
             if landed.insert(&floor) {
                 // Two rotations can fill the same cells. The first one found is the shortest.
-                let mut cells = floor.cells();
-                cells.sort_unstable();
-                let known = |(shape, landing): (&_, &(ActivePiece, u32))| {
-                    *shape == cells && landing.0.spin == floor.spin
-                };
-                if !shapes.iter().zip(&landings).any(known) {
-                    shapes.push(cells);
+                let shape = (floor.shape(), floor.spin);
+                if !shapes.contains(&shape) {
+                    shapes.push(shape);
                     landings.push((floor, at as u32));
                 }
             }
@@ -129,14 +125,12 @@ impl Reach {
     /// The same landings as `explore`, found faster because the paths may differ. Above the stack
     /// every pose can reach every other, so the piece may as well start just over it. Kicks fall
     /// at most two rows and cells reach two rows below the pivot, hence the margin.
-    pub fn landings_from(board: &Board, start: ActivePiece) -> Vec<ActivePiece> {
+    pub fn landings_from(board: &Board, mut start: ActivePiece) -> Vec<ActivePiece> {
         let filled = board.columns().iter().fold(0, |rows, column| rows | column);
         let clear = (u64::BITS - filled.leading_zeros()) as i8 + 5;
-        let start = if start.y > clear {
-            ActivePiece { y: clear, ..ActivePiece::new(start.piece, start.x, 0) }
-        } else {
-            start
-        };
+        if start.y > clear {
+            start = ActivePiece { y: clear, spin: Spin::None, fifth_kick: false, ..start };
+        }
         Self::explore(board, start).landings().collect()
     }
 
@@ -187,12 +181,7 @@ pub fn placements(state: &GameState) -> Vec<Placement> {
             let placement = Placement { choice: Move { hold, piece }, path };
             let same = |other: &&mut Placement| {
                 let other = other.choice.piece;
-                let cells = |piece: ActivePiece| {
-                    let mut cells = piece.cells();
-                    cells.sort_unstable();
-                    cells
-                };
-                other.spin == piece.spin && cells(other) == cells(piece)
+                (other.spin, other.shape()) == (piece.spin, piece.shape())
             };
             match found.iter_mut().find(same).filter(|_| twin && hold) {
                 Some(other) if other.path.len() <= placement.path.len() => {}

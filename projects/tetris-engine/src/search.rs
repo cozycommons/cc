@@ -1,10 +1,13 @@
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::eval::{evaluate, Earned, EvalBreakdown};
 use crate::piece::Piece;
 use crate::reach::{branches, lock, placements, Move, Placement, Reach};
-use crate::state::{GameState, LockOutcome};
+use crate::state::GameState;
+
+/// Returns true once the search should end.
+pub type Stop<'a> = &'a mut dyn FnMut() -> bool;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SearchConfig {
@@ -16,9 +19,11 @@ pub struct SearchConfig {
     pub nodes: u64,
     /// Time that passes before each lock, which decides when queued garbage rises.
     pub ms_per_piece: u32,
-    /// Unknown garbage holes are guessed this many times and the scores averaged.
+    /// When unknown garbage rises, this many holes are tried and their scores averaged. Moves
+    /// before that are chosen without knowing the hole.
     pub hole_samples: u8,
-    /// How many extra placements an unstable final position is played on for.
+    /// If a final position is unstable, every line is played on for this many more placements,
+    /// but never past the visible pieces.
     pub extension: u8,
 }
 
@@ -38,10 +43,9 @@ impl Default for SearchConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RootMove {
     pub placement: Placement,
-    /// The end of the best line found, averaged over the garbage guesses.
+    /// The best play found from here, averaged over the guessed holes.
     pub eval: EvalBreakdown,
-    /// That line under the first guess, this move included. It runs past the search
-    /// depth when the position there was unstable.
+    /// That play under the first guess, up to the search depth.
     pub line: Vec<Move>,
 }
 
@@ -50,8 +54,7 @@ pub struct RootMove {
 pub struct Report {
     pub depth: u8,
     pub nodes: u64,
-    /// Every legal first move, best first. Where two of them lead to the same position only one is
-    /// followed further, so past depth 2 the scores behind the best are lower bounds.
+    /// Every legal first move, best first. All are scored after equally many placements.
     pub moves: Vec<RootMove>,
 }
 
@@ -59,74 +62,84 @@ pub struct Report {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub depth: u8,
-    pub nodes: u64,
+    /// Placements evaluated for `best` and for `played`. `SearchConfig::nodes` limits each.
+    pub nodes: [u64; 2],
     pub best: RootMove,
     pub played: RootMove,
 }
 
 /// Looks one placement deeper at a time until a limit is reached or `stop` returns true, which is
-/// asked before each expansion. A depth cut short is thrown away, so `None` means that not even
-/// one depth was finished or that there is nothing to place. Nothing hidden is used: neither unrevealed pieces nor the generator
-/// that will draw the garbage holes.
-pub fn search(
-    state: &GameState,
-    config: &SearchConfig,
-    stop: &mut dyn FnMut() -> bool,
-) -> Option<Report> {
+/// asked before each placement is evaluated. A depth cut short is thrown away, so `None` means that
+/// not even one depth was finished or that there is nothing to place. Nothing hidden is used:
+/// neither unrevealed pieces nor the generator that will draw the garbage holes.
+pub fn search(state: &GameState, config: &SearchConfig, stop: Stop) -> Option<Report> {
     let mut search = Search::new(state, config, placements(state));
     let mut report = None;
-    while let Some(deeper) = search.deepen(stop) {
+    while search.grow(stop).is_some() {
+        let extra = if search.is_unstable() { search.spare() } else { 0 };
+        let Some(deeper) = search.finish(extra, stop) else { break };
         report = Some(deeper);
     }
     report
 }
 
-/// Compares what was played with the best move `search` finds. Both are then searched alone, each
-/// with the whole budget in `config`. If the played move comes out ahead, it is also the best.
-/// `None` if the move is illegal or `stop` came before both finished one depth.
+/// Compares what was played with the best move `search` finds. Both are then searched alone to
+/// the same depth, each with the whole budget in `config`. If the played move comes out ahead, it
+/// is also the best. `None` if the move is illegal or not one depth was finished for both.
 pub fn analyze_choice(
     state: &GameState,
     played: &Move,
     config: &SearchConfig,
-    stop: &mut dyn FnMut() -> bool,
+    stop: Stop,
 ) -> Option<Choice> {
+    let state = &concealed(state);
     let mut report = search(state, config, stop)?;
     let result = played.play(state, 0)?;
     let same = |root: &RootMove| root.placement.choice.play(state, 0).as_ref() == Some(&result);
     let played = report.moves.iter().find(|root| same(root))?.placement.clone();
     let best = report.moves.swap_remove(0).placement;
-    let mut searches = [best, played].map(|root| Search::new(state, config, vec![root]));
+    let [mut best, mut played] = [best, played].map(|root| Search::new(state, config, vec![root]));
     let mut choice = None;
-    while let [Some(mut best), Some(mut played)] =
-        searches.each_mut().map(|search| search.deepen(stop))
-    {
-        let nodes = report.nodes + best.nodes + played.nodes;
-        let (mut best, played) = (best.moves.remove(0), played.moves.remove(0));
+    while best.grow(stop).and_then(|()| played.grow(stop)).is_some() {
+        let unstable = best.is_unstable() || played.is_unstable();
+        let extra = if unstable { best.spare() } else { 0 };
+        let (Some(first), Some(second)) = (best.finish(extra, stop), played.finish(extra, stop))
+        else {
+            break;
+        };
+        let (depth, nodes) = (first.depth, [first.nodes, second.nodes]);
+        let [mut best, played] = [first, second].map(|mut report| report.moves.remove(0));
         if played.eval.score > best.eval.score {
             best = played.clone();
         }
-        choice = Some(Choice { depth: searches[0].depth, nodes, best, played });
+        choice = Some(Choice { depth, nodes, best, played });
     }
     choice
+}
+
+fn concealed(state: &GameState) -> GameState {
+    let mut state = state.clone();
+    state.garbage.conceal();
+    state
 }
 
 const CRITICAL_DANGER: i32 = 50;
 const READY_T_SLOT: i32 = 3;
 
-#[derive(Clone)]
 struct Node {
     state: GameState,
+    /// Gained by the last placement, and by the best way here in total.
+    gained: EvalBreakdown,
     earned: Earned,
+    /// Includes everything earned on the way.
     eval: EvalBreakdown,
-    root: usize,
-    step: usize,
+    /// Some first move cannot be scored without this state.
+    needed: bool,
+    /// Equal for equal states of one layer.
+    id: usize,
 }
 
 impl Node {
-    fn is_over(&self) -> bool {
-        self.state.top_out.is_some()
-    }
-
     /// Garbage about to rise, a T ready for its slot, or a stack near the top.
     fn is_unstable(&self, ms: u32) -> bool {
         let state = &self.state;
@@ -134,11 +147,30 @@ impl Node {
         let has_t = state.hold == Some(Piece::T)
             || state.active.is_some_and(|active| active.piece == Piece::T);
         let counts = &self.eval.counts;
-        rising
-            || (has_t && counts.tspin_slot_potential >= READY_T_SLOT)
-            || counts.nonlinear_height_danger >= CRITICAL_DANGER
+        state.top_out.is_none()
+            && (rising
+                || (has_t && counts.tspin_slot_potential >= READY_T_SLOT)
+                || counts.nonlinear_height_danger >= CRITICAL_DANGER)
     }
 }
+
+/// One placement and the states it can lead to: several when unknown garbage rises, else one.
+struct Candidate {
+    parent: usize,
+    /// `None` keeps a lost game in place.
+    choice: Option<Move>,
+    worlds: Vec<Node>,
+    eval: EvalBreakdown,
+}
+
+/// A candidate whose states are all in the next layer, with what each one gained.
+struct Edge {
+    parent: usize,
+    choice: Option<Move>,
+    worlds: Vec<(usize, EvalBreakdown)>,
+}
+
+type Value = (EvalBreakdown, Vec<Move>);
 
 /// The kinds of play that each keep a share of the beam, ranked by their own points.
 const STYLES: [fn(&EvalBreakdown) -> i32; 4] = [
@@ -148,216 +180,228 @@ const STYLES: [fn(&EvalBreakdown) -> i32; 4] = [
     |e| e.points.covered_holes + e.points.hole_cover_depth + e.points.bumpiness,
 ];
 
-struct Meter<'a> {
-    nodes: u64,
-    limit: u64,
-    stop: &'a mut dyn FnMut() -> bool,
-}
-
-impl Meter<'_> {
-    fn check(&mut self) -> Option<()> {
-        (self.nodes < self.limit && !(self.stop)()).then_some(())
-    }
-}
-
+/// A beam search over distinct states. Every way to reach a state is kept, so its value counts
+/// for all of them.
 struct Search<'a> {
     config: &'a SearchConfig,
+    start: GameState,
     roots: Vec<Placement>,
-    beams: Vec<Beam>,
-    depth: u8,
-    max_depth: u8,
+    layer: Vec<Node>,
+    /// The size of each layer before the last and the edges out of it, starting with the roots.
+    edges: Vec<(usize, Vec<Edge>)>,
+    /// Placements that every line can make with the visible pieces.
+    visible: usize,
     nodes: u64,
 }
 
 impl<'a> Search<'a> {
     fn new(state: &GameState, config: &'a SearchConfig, roots: Vec<Placement>) -> Self {
-        let unknown_holes = state.garbage.batches().any(|batch| batch.hole_hint.is_none());
-        let samples = if unknown_holes { config.hole_samples.max(1) } else { 1 };
-        // Holding into an empty slot uses up one more preview, and all lines must be equally long.
-        let visible = state.queue.len() + usize::from(state.hold.is_some());
-        let max_depth = visible.clamp(1, config.depth.max(1).into()) as u8;
-        let beams = (1..=samples).map(|sample| Beam::new(state, sample)).collect();
-        Self { config, roots, beams, depth: 0, max_depth, nodes: 0 }
+        // Holding into an empty slot uses up one more preview.
+        let visible = (state.queue.len() + usize::from(state.hold.is_some())).max(1);
+        let (layer, edges) = (Vec::new(), Vec::new());
+        Self { config, start: concealed(state), roots, layer, edges, visible, nodes: 0 }
     }
 
-    /// Finishes one more depth, or returns `None` and must not be used again.
-    fn deepen(&mut self, stop: &mut dyn FnMut() -> bool) -> Option<Report> {
-        if self.depth == self.max_depth || self.roots.is_empty() {
-            return None;
-        }
-        let mut meter = Meter { nodes: self.nodes, limit: self.config.nodes, stop };
-        let mut leaves: Vec<Vec<Node>> = Vec::with_capacity(self.beams.len());
-        for beam in &mut self.beams {
-            leaves.push(beam.deepen(self.config, &self.roots, &mut meter)?);
-        }
-        self.nodes = meter.nodes;
-        self.depth += 1;
-        let mut moves: Vec<_> = (0..self.roots.len())
-            .map(|root| {
-                let evals: Vec<_> = leaves.iter().map(|beam| beam[root].eval).collect();
-                RootMove {
-                    placement: self.roots[root].clone(),
-                    eval: EvalBreakdown::mean(&evals),
-                    line: self.beams[0].line(leaves[0][root].step),
-                }
-            })
-            .collect();
-        // The sort is stable, so equal scores stay in the order `placements` lists them.
-        moves.sort_by_key(|root| Reverse(root.eval.score));
-        Some(Report { depth: self.depth, nodes: self.nodes, moves })
-    }
-}
-
-/// One beam search under one guess at the garbage holes.
-struct Beam {
-    start: GameState,
-    layer: Vec<Node>,
-    /// Every move tried, with the step before it. Step zero is the start.
-    steps: Vec<(usize, Option<Move>)>,
-}
-
-impl Beam {
-    fn new(state: &GameState, sample: u8) -> Self {
-        let mut start = state.clone();
-        start.garbage.conceal(sample.into());
-        Self { start, layer: Vec::new(), steps: vec![(0, None)] }
+    fn is_unstable(&self) -> bool {
+        self.layer.iter().any(|node| node.is_unstable(self.config.ms_per_piece))
     }
 
-    fn line(&self, mut step: usize) -> Vec<Move> {
-        let mut line = Vec::new();
-        while let (parent, Some(choice)) = self.steps[step] {
-            line.push(choice);
-            step = parent;
-        }
-        line.reverse();
-        line
+    /// Placements that every line can still be played on for.
+    fn spare(&self) -> usize {
+        (self.visible - self.edges.len()).min(self.config.extension.into())
     }
 
-    fn add(
+    /// Locks `piece` and evaluates the result, once for each guess if an unknown hole rises.
+    fn place(
         &mut self,
-        (root, parent, earned): (usize, usize, Earned),
-        choice: Move,
-        (state, outcome): (GameState, LockOutcome),
-    ) -> Node {
-        self.steps.push((parent, Some(choice)));
-        let earned = earned.plus(&outcome);
-        let eval = evaluate(&state, earned);
-        Node { state, earned, eval, root, step: self.steps.len() - 1 }
+        (state, earned): (&GameState, Earned),
+        (parent, choice): (usize, Move),
+        stop: Stop,
+    ) -> Option<Candidate> {
+        let guesses = usize::from(self.config.hole_samples.max(1));
+        let mut worlds = Vec::with_capacity(1);
+        for guess in 0..guesses {
+            if self.nodes >= self.config.nodes || stop() {
+                return None;
+            }
+            self.nodes += 1;
+            let mut next = state.clone();
+            next.garbage.guess_holes(guess, guesses);
+            let outcome = lock(&mut next, choice.piece, self.config.ms_per_piece)?;
+            next.garbage.forget_guesses(&state.garbage);
+            let gained = Earned::default().plus(&outcome).breakdown();
+            let earned = earned.plus(&outcome);
+            let eval = evaluate(&next, earned);
+            worlds.push(Node { state: next, gained, earned, eval, needed: false, id: 0 });
+            if !state.garbage.is_unknown(outcome.garbage_risen) {
+                break;
+            }
+        }
+        let eval = EvalBreakdown::mean(worlds.iter().map(|node| node.eval));
+        Some(Candidate { parent, choice: Some(choice), worlds, eval })
     }
 
     fn expand(
         &mut self,
-        node: &Node,
-        ms: u32,
-        meter: &mut Meter,
-        out: &mut Vec<Node>,
-    ) -> Option<()> {
-        meter.check()?;
-        let before = out.len();
-        for (hold, state, active) in branches(&node.state) {
+        from: (&GameState, Earned),
+        parent: usize,
+        stop: Stop,
+    ) -> Option<Vec<Candidate>> {
+        let mut found = Vec::with_capacity(64);
+        for (hold, state, active) in branches(from.0) {
             for piece in Reach::landings_from(&state.board, active) {
-                let mut next = state.clone();
-                let outcome = lock(&mut next, piece, ms)?;
-                let from = (node.root, node.step, node.earned);
-                out.push(self.add(from, Move { hold, piece }, (next, outcome)));
+                found.push(self.place((&state, from.1), (parent, Move { hold, piece }), stop)?);
             }
         }
-        meter.nodes += (out.len() - before) as u64;
+        Some(found)
+    }
+
+    /// Adds one layer. After `None` from here or from `finish` the search is over.
+    fn grow(&mut self, stop: Stop) -> Option<()> {
+        if self.edges.len() == self.visible.min(self.config.depth.max(1).into()) {
+            return None;
+        }
+        let mut found = Vec::new();
+        let layer = std::mem::take(&mut self.layer);
+        let mut needed: Vec<bool> = layer.iter().map(|node| node.needed).collect();
+        if self.edges.is_empty() {
+            needed = vec![true; self.roots.len()];
+            for root in 0..self.roots.len() {
+                let choice = self.roots[root].choice;
+                let (_, state, _) = branches(&self.start).find(|branch| branch.0 == choice.hold)?;
+                found.push(self.place((&state, Earned::default()), (root, choice), stop)?);
+            }
+        }
+        for (parent, mut node) in layer.into_iter().enumerate() {
+            if node.state.top_out.is_some() {
+                node.gained = EvalBreakdown::lost_earlier();
+                node.eval = node.eval.plus(&node.gained);
+                let eval = node.eval;
+                found.push(Candidate { parent, choice: None, worlds: vec![node], eval });
+            } else {
+                found.extend(self.expand((&node.state, node.earned), parent, stop)?);
+            }
+        }
+        let (next, edges) = select(found, &needed, self.config.width);
+        self.layer = next;
+        self.edges.push((needed.len(), edges));
         Some(())
     }
 
-    /// Returns the best leaf of every first move at the next depth.
-    fn deepen(
-        &mut self,
-        config: &SearchConfig,
-        roots: &[Placement],
-        meter: &mut Meter,
-    ) -> Option<Vec<Node>> {
-        let ms = config.ms_per_piece;
-        let mut found = Vec::new();
-        if self.layer.is_empty() {
-            meter.check()?;
-            for (root, placement) in roots.iter().enumerate() {
-                let played = placement.choice.play(&self.start, ms)?;
-                found.push(self.add((root, 0, Earned::default()), placement.choice, played));
-            }
-            meter.nodes += roots.len() as u64;
+    /// Scores a state after exactly `extra` more placements, taking the best-looking one each time.
+    fn play_on(&mut self, state: &GameState, extra: usize, stop: Stop) -> Option<EvalBreakdown> {
+        if extra == 0 || state.top_out.is_some() {
+            let eval = evaluate(state, Earned::default());
+            return Some(
+                (0..extra).fold(eval, |eval, _| eval.plus(&EvalBreakdown::lost_earlier())),
+            );
         }
-        for mut node in std::mem::take(&mut self.layer) {
-            if node.is_over() {
-                // Each depth missed makes a loss worse.
-                node.eval = node.eval.adjusted(|counts| counts.top_out += 1);
-                found.push(node);
-            } else {
-                self.expand(&node, ms, meter, &mut found)?;
-            }
+        let next = self.expand((state, Earned::default()), 0, stop)?;
+        let best = next.into_iter().min_by_key(|next| Reverse(next.eval.score))?;
+        let mut evals = Vec::with_capacity(best.worlds.len());
+        for node in &best.worlds {
+            evals.push(node.gained.plus(&self.play_on(&node.state, extra - 1, stop)?));
         }
-        self.layer = select(found, roots.len(), config.width);
+        Some(EvalBreakdown::mean(evals.into_iter()))
+    }
 
-        let mut best: Vec<Option<Node>> = vec![None; roots.len()];
-        for index in 0..self.layer.len() {
-            let mut leaf = self.layer[index].clone();
-            for extra in 1..=config.extension {
-                if leaf.is_over() {
-                    leaf.eval = leaf.eval.adjusted(|counts| counts.top_out += 1);
-                    continue;
-                }
-                if !leaf.is_unstable(ms) {
-                    break;
-                }
-                let mut next = Vec::new();
-                self.expand(&leaf, ms, meter, &mut next)?;
-                let Some(better) = next.into_iter().min_by_key(|n| Reverse(n.eval.score)) else {
-                    break;
-                };
-                leaf = better;
-                leaf.eval = leaf.eval.adjusted(|counts| counts.extra_placements = extra.into());
-            }
-            let slot = &mut best[leaf.root];
-            if slot.as_ref().is_none_or(|old| leaf.eval.score > old.eval.score) {
-                *slot = Some(leaf);
-            }
+    /// Scores every first move. Each choice takes the best option for the state it is made in, and
+    /// a rise averages over its guesses, so no choice can depend on a hole that is still unknown.
+    fn finish(&mut self, extra: usize, stop: Stop) -> Option<Report> {
+        let layer = std::mem::take(&mut self.layer);
+        let mut values = Vec::with_capacity(layer.len());
+        for node in &layer {
+            values.push(Some((self.play_on(&node.state, extra, stop)?, Vec::new())));
         }
-        best.into_iter().collect()
+        self.layer = layer;
+        for (parents, edges) in self.edges.iter().rev() {
+            let mut better: Vec<Option<Value>> = vec![None; *parents];
+            for edge in edges {
+                let worlds = edge.worlds.iter().map(|&(child, gained)| {
+                    values[child].as_ref().map(|value| gained.plus(&value.0))
+                });
+                let Some(worlds) = worlds.collect::<Option<Vec<_>>>() else { continue };
+                let eval = EvalBreakdown::mean(worlds.into_iter());
+                let slot = &mut better[edge.parent];
+                if slot.as_ref().is_none_or(|old| eval.score > old.0.score) {
+                    let rest = values[edge.worlds[0].0].iter().flat_map(|value| &value.1);
+                    *slot = Some((eval, edge.choice.iter().chain(rest).copied().collect()));
+                }
+            }
+            values = better;
+        }
+        let moves = self.roots.iter().zip(values).map(|(placement, value)| {
+            value.map(|(eval, line)| RootMove { placement: placement.clone(), eval, line })
+        });
+        let mut moves = moves.collect::<Option<Vec<_>>>().filter(|moves| !moves.is_empty())?;
+        // The sort is stable, so equal scores stay in the order `placements` lists them.
+        moves.sort_by_key(|root| Reverse(root.eval.score));
+        Some(Report { depth: self.edges.len() as u8, nodes: self.nodes, moves })
     }
 }
 
-/// Picks the next layer: the best line of every first move, then distinct states only. Half the
-/// width goes by score, an eighth to each style, and whatever is left by score again.
-fn select(found: Vec<Node>, roots: usize, width: usize) -> Vec<Node> {
-    let mut order: Vec<usize> = (0..found.len()).collect();
-    order.sort_by_key(|&i| Reverse(found[i].eval.score));
-    let mut picked = vec![false; found.len()];
-    let mut count = 0;
-    let mut has_line = vec![false; roots];
-    for &i in &order {
-        if !std::mem::replace(&mut has_line[found[i].root], true) {
-            picked[i] = true;
-            count += 1;
-        }
+/// Picks the states of the next layer. The best follow-up of every needed state comes first, so
+/// each first move can always be scored. Then half the width goes by score, an eighth to each
+/// style, and whatever is left by score again. Only identical states merge.
+fn select(mut found: Vec<Candidate>, needed: &[bool], width: usize) -> (Vec<Node>, Vec<Edge>) {
+    found.sort_by_key(|next| Reverse(next.eval.score));
+    let mut ids = HashMap::with_capacity(found.len());
+    for node in found.iter_mut().flat_map(|next| &mut next.worlds) {
+        let new = ids.len();
+        node.id = *ids.entry(node.state.key()).or_insert(new);
     }
-    // The best line to a state comes first, and what follows depends on the state alone.
-    let mut seen = HashSet::with_capacity(order.len());
-    order.retain(|&i| !found[i].is_over() && seen.insert(found[i].state.key()));
-
-    let mut take = |ranked: &[usize], limit: usize| {
-        for &i in ranked {
-            if count >= limit {
-                break;
-            }
-            count += usize::from(!std::mem::replace(&mut picked[i], true));
+    let mut picked = vec![false; ids.len()];
+    let mut count = 0;
+    let mut pick = |next: &Candidate| {
+        for node in &next.worlds {
+            count += usize::from(!std::mem::replace(&mut picked[node.id], true));
         }
         count
     };
-    let mut filled = take(&order, width / 2);
-    for style in STYLES {
-        let mut ranked = order.clone();
-        ranked.sort_by_key(|&i| Reverse(style(&found[i].eval)));
-        filled = take(&ranked, (filled + width / 8).min(width));
+    let mut open = needed.to_vec();
+    let mut needed = vec![false; ids.len()];
+    let mut filled = 0;
+    for next in &found {
+        if std::mem::replace(&mut open[next.parent], false) {
+            filled = pick(next);
+            next.worlds.iter().for_each(|node| needed[node.id] = true);
+        }
     }
-    take(&order, width);
-    let mut keep = picked.into_iter();
-    found.into_iter().filter(|_| keep.next() == Some(true)).collect()
+    let mut fill = |ranked: &[&Candidate], limit: usize| {
+        for next in ranked {
+            if filled >= limit {
+                break;
+            }
+            filled = pick(next);
+        }
+        filled
+    };
+    let by_score: Vec<&Candidate> = found.iter().collect();
+    let mut total = fill(&by_score, width / 2);
+    for style in STYLES {
+        let mut ranked = by_score.clone();
+        ranked.sort_by_key(|next| Reverse(style(&next.eval)));
+        total = fill(&ranked, (total + width / 8).min(width));
+    }
+    fill(&by_score, width);
+
+    let (mut layer, mut edges) = (Vec::new(), Vec::new());
+    let mut slots = vec![None; ids.len()];
+    for Candidate { parent, choice, worlds, .. } in found {
+        if !worlds.iter().all(|node| picked[node.id]) {
+            continue;
+        }
+        let worlds = worlds.into_iter().map(|node| {
+            let (id, gained) = (node.id, node.gained);
+            let slot = *slots[id].get_or_insert_with(|| {
+                layer.push(Node { needed: needed[id], ..node });
+                layer.len() - 1
+            });
+            (slot, gained)
+        });
+        edges.push(Edge { parent, choice, worlds: worlds.collect() });
+    }
+    (layer, edges)
 }
 
 #[cfg(test)]
@@ -385,11 +429,13 @@ mod tests {
             let mut state = base.clone();
             edit(&mut state);
             let earned = Earned { sent, ..Earned::default() };
-            Node { eval: evaluate(&state, earned), state, earned, root: 0, step: 0 }
+            let (eval, gained) = (evaluate(&state, earned), earned.breakdown());
+            let node = Node { state, gained, earned, eval, needed: false, id: 0 };
+            Candidate { parent: 0, choice: None, worlds: vec![node], eval }
         };
         let found = [0, 5, 1].into_iter().flat_map(|sent| edits.map(|edit| node(sent, edit)));
-        let kept = select(found.collect(), 1, 1000);
-        assert_eq!(kept.len(), edits.len());
+        let (kept, edges) = select(found.collect(), &[true], 1000);
+        assert_eq!((kept.len(), edges.len()), (edits.len(), 3 * edits.len()));
         assert!(kept.iter().all(|node| node.earned.sent == 5));
     }
 }

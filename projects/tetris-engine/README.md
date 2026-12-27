@@ -20,11 +20,12 @@ dependencies, clock, I/O or UI. A game advances only through `GameState::apply(A
   move. The caller supplies any deadline through `stop`, and a depth that was cut short is dropped.
 - `analyze_choice(&state, &played, &config, stop)` searches the played move and the best move
   separately with the same budget and depth. Use it to compare moves: `search` alone gives weak
-  first moves less of the beam.
+  first moves less of the beam. The budget must cover at least one whole depth, or the result is
+  `None`.
 - `evaluate` returns the count and points of every feature, and the score is exactly their sum. The
   weights are set by hand, not trained.
-- The search uses only revealed pieces and guesses unknown garbage holes, averaging over
-  `hole_samples` guesses. The real hole generator never affects the result.
+- The search uses only revealed pieces. When unknown garbage rises it averages over `hole_samples`
+  holes, and moves before the rise are chosen without knowing which. Ten samples try every column.
 - `ms_per_piece` decides when queued garbage rises, so set it to the player's real pace.
 
 ```sh
@@ -35,6 +36,3 @@ cargo build --release --target wasm32-unknown-unknown
 
 `tests/differential.rs` plays 100,000 placements against a separate row-grid implementation in
 `tests/oracle/` and compares the full state after every action.
-
-`tests/search.rs` checks the placements and their input counts against a flood of the kernel
-itself, and the beam against exhaustive search.

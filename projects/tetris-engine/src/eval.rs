@@ -70,9 +70,6 @@ features! {
     /// Squared height above safe levels, counting garbage that is about to rise. The columns
     /// where pieces spawn count double and from lower down.
     nonlinear_height_danger: -12,
-    /// Placements past the search depth. The charge is about what an average placement gains, so
-    /// that lines which were played on do not look better just for being longer.
-    extra_placements: -60,
     /// Zero while alive, and higher the sooner the game was lost.
     top_out: -1_000_000,
 }
@@ -86,6 +83,15 @@ pub struct Earned {
 }
 
 impl Earned {
+    pub(crate) fn breakdown(self) -> EvalBreakdown {
+        EvalBreakdown::new(Features {
+            attack_sent: self.sent,
+            cancelled_lines: self.cancelled,
+            pc_bonus: self.perfect_clears,
+            ..Features::default()
+        })
+    }
+
     #[must_use]
     pub fn plus(self, outcome: &LockOutcome) -> Self {
         Self {
@@ -110,20 +116,24 @@ impl EvalBreakdown {
         Self { counts, points, score: points.total() }
     }
 
-    pub(crate) fn adjusted(mut self, edit: impl FnOnce(&mut Features)) -> Self {
-        edit(&mut self.counts);
-        Self::new(self.counts)
+    #[must_use]
+    pub(crate) fn plus(mut self, other: &Self) -> Self {
+        self.counts += other.counts;
+        self.points += other.points;
+        Self { score: self.points.total(), ..self }
+    }
+
+    /// What a lost game adds for each placement it came early.
+    pub(crate) fn lost_earlier() -> Self {
+        Self::new(Features { top_out: 1, ..Features::default() })
     }
 
     /// Averages each feature, rounding towards zero.
-    pub(crate) fn mean(parts: &[Self]) -> Self {
-        let mut sum = Self::default();
-        for part in parts {
-            sum.counts += part.counts;
-            sum.points += part.points;
-        }
-        let points = sum.points.divided(parts.len() as i32);
-        Self { counts: sum.counts.divided(parts.len() as i32), points, score: points.total() }
+    pub(crate) fn mean(parts: impl ExactSizeIterator<Item = Self>) -> Self {
+        let by = parts.len() as i32;
+        let sum = parts.fold(Self::default(), |sum, part| sum.plus(&part));
+        let points = sum.points.divided(by);
+        Self { counts: sum.counts.divided(by), points, score: points.total() }
     }
 }
 
@@ -138,14 +148,11 @@ pub fn evaluate(state: &GameState, earned: Earned) -> EvalBreakdown {
     let heights = columns.map(|column| (u64::BITS - column.leading_zeros()) as i32);
     let garbage = u32::from(state.garbage_rows);
     let mut counts = Features {
-        attack_sent: earned.sent,
-        cancelled_lines: earned.cancelled,
-        pc_bonus: earned.perfect_clears,
         b2b_bonus: i32::from(state.b2b > 0),
         combo_bonus: i32::from(state.combo) + 1,
         tspin_slot_potential: t_slot(&state.board),
         top_out: i32::from(state.top_out.is_some()),
-        ..Features::default()
+        ..earned.breakdown().counts
     };
 
     for (column, height) in columns.iter().zip(heights).filter(|(column, _)| **column != 0) {

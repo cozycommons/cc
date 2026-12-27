@@ -40,9 +40,47 @@ impl GarbageQueue {
         (self.last_hole, self.rng)
     }
 
-    /// Swaps the hidden hole generator for a made-up one, so a search cannot see real holes.
-    pub(crate) fn conceal(&mut self, sample: u32) {
-        self.rng = TapRng::new(sample);
+    /// Replaces the hole generator with a fixed one, so nothing can be learned from it.
+    pub(crate) fn conceal(&mut self) {
+        self.rng = TapRng::new(0);
+    }
+
+    /// Whether the next `rows` rows to rise have a hole nobody knows yet.
+    pub(crate) fn is_unknown(&self, rows: u8) -> bool {
+        let mut left = u16::from(rows);
+        self.batches.iter().any(|batch| {
+            let rises = left > 0;
+            left = left.saturating_sub(batch.lines);
+            rises && batch.hole_hint.is_none()
+        })
+    }
+
+    /// Fills in the unknown holes with one of `guesses` evenly spread guesses. Ten guesses try
+    /// every column once.
+    pub(crate) fn guess_holes(&mut self, guess: usize, guesses: usize) {
+        let mut last = self.last_hole.map(usize::from);
+        for (index, batch) in self.batches.iter_mut().enumerate() {
+            let percent = ((guess + index) % guesses * 100 + 50) / guesses;
+            let repeat = usize::from(repeat_percent(batch.lines));
+            let hole = match (batch.hole_hint, last) {
+                (Some(hole), _) => hole.into(),
+                (None, None) => percent * WIDTH / 100,
+                (None, Some(last)) if percent < repeat => last,
+                (None, Some(last)) => {
+                    (last + 1 + (percent - repeat) * (WIDTH - 1) / (100 - repeat)) % WIDTH
+                }
+            };
+            batch.hole_hint = Some(hole as u8);
+            last = Some(hole);
+        }
+    }
+
+    /// Undoes `guess_holes` for what is left of the queue `before` it.
+    pub(crate) fn forget_guesses(&mut self, before: &Self) {
+        let gone = before.batches.len() - self.batches.len();
+        for (batch, old) in self.batches.iter_mut().zip(before.batches.iter().skip(gone)) {
+            batch.hole_hint = old.hole_hint;
+        }
     }
 
     /// Restarts the clock for everything queued. A fully cancelled attack arrives as zero
@@ -103,11 +141,10 @@ impl GarbageQueue {
 
     fn next_hole(&mut self, rows: u16, hole_hint: Option<u8>) -> u8 {
         let width = WIDTH as u16;
-        let repeat_percent = if rows <= 2 { 28 } else { 15 };
         let hole = match (hole_hint, self.last_hole) {
             (Some(hole), _) => hole,
             (None, None) => (self.rng.draw() % width) as u8,
-            (None, Some(last)) if self.rng.draw() % 100 < repeat_percent => last,
+            (None, Some(last)) if self.rng.draw() % 100 < repeat_percent(rows) => last,
             (None, Some(last)) => {
                 ((u16::from(last) + 1 + self.rng.draw() % (width - 1)) % width) as u8
             }
@@ -115,4 +152,9 @@ impl GarbageQueue {
         self.last_hole = Some(hole);
         hole
     }
+}
+
+/// How often a new hole lines up with the last one.
+fn repeat_percent(rows: u16) -> u16 {
+    [28, 15][usize::from(rows > 2)]
 }
