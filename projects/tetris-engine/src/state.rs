@@ -6,10 +6,8 @@ use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::garbage::GarbageQueue;
 use crate::piece::{ActivePiece, Piece, Spin};
 use crate::queue::BagBelief;
-use crate::ruleset::{
-    friends_attack, league_attack, league_surge, split_surge, RuleError, Rules,
-    LEAGUE_PERFECT_CLEAR,
-};
+use crate::ruleset::{friends_attack, RuleError, Rules};
+use crate::ruleset::{league_attack, league_surge, split_surge, LEAGUE_PERFECT_CLEAR};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,7 +20,6 @@ pub enum Action {
     SoftDrop,
     RotateCw,
     RotateCcw,
-    /// League only.
     Rotate180,
     Hold,
     /// Drops to the floor and locks. On a grounded piece this is a plain lock.
@@ -43,7 +40,7 @@ pub enum Action {
 pub enum TopOut {
     /// A new piece overlaps the stack.
     BlockOut,
-    /// A piece locked entirely above the visible rows. League allows that.
+    /// A piece locked entirely above the visible rows.
     LockOut,
     /// Rising garbage pushed cells out of the top of the well.
     PushedOut,
@@ -63,15 +60,13 @@ pub struct LockOutcome {
     /// League only: the part of `attack` that a broken back-to-back chain had stored.
     #[serde(skip_serializing_if = "is_default")]
     pub surge: u16,
-    /// League only: `sent` as the separate attacks that arrive. Up to three from a surge come
-    /// first, then the clear and the perfect clear. Each one gets its own hole.
+    /// League only: `sent` as it arrives: up to three from a surge, the clear, the perfect clear.
     #[serde(skip_serializing_if = "is_default")]
     pub packets: [u16; 5],
     /// League only: extra lines cancelled because the attack counted double in the opener.
     #[serde(skip_serializing_if = "is_default")]
     pub opener_cancelled: u16,
-    /// League only: the clear saved the player, because the next piece had no room at its usual
-    /// place and appeared above the stack instead.
+    /// League only: the next piece had no room at its usual place and appeared above the stack.
     #[serde(skip_serializing_if = "is_default")]
     pub clutch: bool,
 }
@@ -111,7 +106,7 @@ pub struct GameState {
     pub bag: BagBelief,
     /// Clears in a row minus one, so -1 is no combo.
     pub combo: i16,
-    /// Difficult clears in a row. In League every spin and perfect clear counts.
+    /// Difficult clears in a row.
     pub b2b: u16,
     pub garbage: GarbageQueue,
     /// The bottom rows of the well that are garbage.
@@ -155,6 +150,16 @@ impl GameState {
     /// The back-to-back level as the game shows it: the first difficult clear only starts a chain.
     pub fn b2b_level(&self) -> u16 {
         self.b2b.saturating_sub(1)
+    }
+
+    /// Queued garbage that still fits. In Friends that is up to `Rules::WELL_CAP` garbage rows.
+    pub(crate) fn queued_rows(&self) -> i32 {
+        let room = if self.rules.is_league() {
+            self.board.columns().iter().fold(0, |rows, column| rows | column).leading_zeros()
+        } else {
+            Rules::WELL_CAP.saturating_sub(self.garbage_rows).into()
+        };
+        self.garbage.lines().min(room) as i32
     }
 
     /// The only way a game advances. An error leaves the state unchanged.
@@ -208,9 +213,8 @@ impl GameState {
         }
     }
 
-    /// Friends pieces appear on the row above the visible well, then step down one row if they can.
-    /// League pieces appear one row higher and stay. If the last lock cleared lines they appear as
-    /// much higher as they need, up to row 40: a clutch clear.
+    /// Pieces appear on the row above the visible well, then step down one row if they can.
+    /// League pieces appear one row higher and stay, or after a clear as high as they need.
     pub(crate) fn spawn(&mut self, piece: Piece) {
         let league = self.rules.is_league();
         let mut spawned = ActivePiece::new(piece, WIDTH as i8 / 2 - 1, self.rules.spawn_row());
@@ -269,10 +273,10 @@ impl GameState {
             self.combo = -1;
             self.raise_garbage(&mut outcome);
         }
-        if league && self.opener_pieces_placed < Rules::OPENER_PIECES {
-            self.opener_pieces_placed += 1;
+        if league {
+            self.opener_pieces_placed = Rules::OPENER_PIECES.min(self.opener_pieces_placed + 1);
             if self.opener_pieces_placed == Rules::OPENER_PIECES {
-                self.garbage.set_opener_sent(0);
+                self.garbage.opener_sent = 0;
             }
         }
         if self.top_out.is_none() {

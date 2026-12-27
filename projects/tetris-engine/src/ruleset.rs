@@ -16,7 +16,7 @@ pub enum Ruleset {
 pub struct Rules {
     pub ruleset: Ruleset,
     pub ruleset_version: u16,
-    /// Game speed in thousandths. The garbage grace is 500 ms divided by the speed. Friends only.
+    /// Game speed in thousandths. The garbage grace is 500 ms divided by the speed.
     pub speed_milli: NonZeroU32,
     /// League only: every piece can score a mini spin.
     pub all_mini_plus: bool,
@@ -24,11 +24,10 @@ pub struct Rules {
 
 impl Rules {
     pub const FRIENDS_VERSION: u16 = 1;
-    /// TETRA LEAGUE Season 2.
     pub const LEAGUE_VERSION: u16 = 2;
     /// The most rows that rise at one lock.
     pub const RISE_CAP: u8 = 8;
-    /// The most garbage rows in the well. League has no limit.
+    /// The most garbage rows in the well.
     pub const WELL_CAP: u8 = 20;
     /// League only: while this many pieces are being placed, attacks can cancel double.
     pub const OPENER_PIECES: u16 = 14;
@@ -52,7 +51,6 @@ impl Rules {
         }
     }
 
-    /// The newest version of a ruleset that can be played.
     pub fn of(ruleset: Ruleset) -> Self {
         match ruleset {
             Ruleset::TetrisFriends => Self::tetris_friends(),
@@ -72,7 +70,6 @@ impl Rules {
         }
     }
 
-    /// The row a new piece's pivot appears on.
     pub fn spawn_row(&self) -> i8 {
         VISIBLE_HEIGHT as i8 + i8::from(self.is_league())
     }

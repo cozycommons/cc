@@ -246,8 +246,8 @@ impl<'a> Search<'a> {
             next.garbage.guess_holes(guess, guesses, &state.rules);
             let outcome = lock(&mut next, choice.piece, self.config.ms_per_piece)?;
             next.garbage.forget_guesses(&state.garbage, outcome.garbage_risen, &state.rules);
-            let gained = Earned::default().plus(&outcome).counts();
-            let gained = EvalBreakdown::scored(gained, self.weights);
+            let gained = Earned::default().plus(&outcome).breakdown();
+            let gained = EvalBreakdown::scored(gained.counts, self.weights);
             let earned = earned.plus(&outcome);
             let eval = evaluate_with(&next, earned, self.weights);
             worlds.push(Node { state: next, gained, earned, eval, needed: false, id: 0 });

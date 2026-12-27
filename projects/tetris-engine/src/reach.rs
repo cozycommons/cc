@@ -81,7 +81,6 @@ pub struct Reach {
 }
 
 impl Reach {
-    /// `explore_with` the Friends rules.
     pub fn explore(board: &Board, start: ActivePiece) -> Self {
         Self::explore_with(&Rules::tetris_friends(), board, start)
     }
@@ -120,10 +119,13 @@ impl Reach {
             };
             visit(Left, pose.moved(board, -1, 0));
             visit(Right, pose.moved(board, 1, 0));
-            if pose.piece != Piece::O {
-                visit(RotateCw, pose.turned(rules, board, 1));
-                visit(RotateCcw, pose.turned(rules, board, 3));
-                visit(Rotate180, pose.turned(rules, board, 2));
+            // An O fills the same cells however it turns, so only a League turn that spins matters.
+            if pose.piece != Piece::O || rules.is_league() {
+                let useful = |to: &ActivePiece| to.piece != Piece::O || to.spin != Spin::None;
+                let turned = |turns| pose.turned(rules, board, turns).filter(useful);
+                visit(RotateCw, turned(1));
+                visit(RotateCcw, turned(3));
+                visit(Rotate180, turned(2));
             }
             if fall > 0 {
                 visit(SoftDrop, pose.moved(board, 0, -1));
@@ -140,7 +142,6 @@ impl Reach {
         Self::landings_with(&Rules::tetris_friends(), board, start)
     }
 
-    /// `landings_from` for either ruleset.
     pub fn landings_with(rules: &Rules, board: &Board, mut start: ActivePiece) -> Vec<ActivePiece> {
         let filled = board.columns().iter().fold(0, |rows, column| rows | column);
         let clear = (u64::BITS - filled.leading_zeros()) as i8 + 5;

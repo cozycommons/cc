@@ -14,8 +14,6 @@ fn both_sides_of_a_pair_play_the_same_game() {
         assert_eq!((paired.delta, paired.low, paired.high), (0.0, 0.0, 0.0));
     }
 
-    // A game depends on its seed and its own weights only, not on the other side, the order or
-    // the number of threads.
     let other = Weights { attack_sent: 200, well_depth: 0, ..WEIGHTS };
     let pairs = play_pairs(8..16, [&WEIGHTS, &other], &config);
     let threaded = TuneConfig { threads: 3, ..config };
@@ -71,6 +69,12 @@ fn a_run_is_reproducible_byte_for_byte() {
 fn impossible_settings_are_refused() {
     assert!(spsa(&WEIGHTS, &TuneConfig { first_game: 65_530, ..quick() }).is_err());
     assert!(spsa(&WEIGHTS, &TuneConfig { gain: f64::NAN, ..quick() }).is_err());
+    for (steps, perturbation) in [(1000, 5e-324), (1, 5e-324), (1000, 1.5e-9)] {
+        let config = TuneConfig { steps, perturbation, games: 1, pieces: 1, ..quick() };
+        assert!(spsa(&WEIGHTS, &config).is_err(), "{steps} steps of {perturbation}");
+    }
+    let least = TuneConfig { steps: 1, perturbation: 1.5e-9, ..quick() };
+    assert_eq!(spsa(&WEIGHTS, &least).unwrap().candidate, WEIGHTS);
     assert!(spsa(&Weights { bumpiness: 10_001, ..WEIGHTS }, &quick()).is_err());
     assert!(compare(65_530, [&WEIGHTS, &WEIGHTS], &quick()).is_err());
     assert!(serde_json::from_str::<TuneConfig>(r#"{"stepz":1}"#).is_err());

@@ -1,6 +1,5 @@
-//! Offline weight tuning. Both sides of every comparison play the same seeded games: the same
-//! pieces, the same incoming attacks and the same holes. Nothing here changes `WEIGHTS`: a run only
-//! reports what it found.
+//! Offline weight tuning. Both sides of every comparison play the same seeded games.
+//! Nothing here changes `WEIGHTS`: a run only reports what it found.
 
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -17,16 +16,12 @@ use crate::state::{Action, GameState};
 #[serde(default, deny_unknown_fields)]
 pub struct TuneConfig {
     pub ruleset: Ruleset,
-    /// Draws the directions that SPSA tries.
     pub seed: u64,
-    /// The first game seed. Tuning uses the seeds from here on, and the final comparison the
-    /// seeds after those. They must stay below 65,536, where the piece generator repeats.
+    /// Every game seed from here on must stay below 65,536, where the piece generator repeats.
     pub first_game: u32,
     pub steps: u32,
-    /// Games each side plays in one step, and in the final comparison.
     pub games: u32,
     pub eval_games: u32,
-    /// A game ends after this many placements if nobody topped out.
     pub pieces: u32,
     /// The chance in percent that an attack of 1 to 4 lines arrives before a placement.
     pub attack_percent: u8,
@@ -63,25 +58,40 @@ impl Default for TuneConfig {
     }
 }
 
+/// Smaller steps than this could round to zero.
+const LEAST: f64 = 1e-9;
+
 impl TuneConfig {
+    fn reach(&self, k: u32) -> f64 {
+        self.perturbation / f64::from(k).powf(0.101)
+    }
+
+    /// How far to move for these two scores. An error leaves the weights as they were.
+    fn step(&self, [plus, minus]: [f64; 2], reach: f64, gain: f64) -> Result<f64, String> {
+        let step = gain * ((plus - minus) / (2.0 * reach));
+        let sound = reach >= LEAST && step.is_finite();
+        sound
+            .then(|| step.clamp(-self.max_step, self.max_step))
+            .ok_or("a step is not finite".into())
+    }
+
     /// `last_game` is one past the last game seed that will be used.
     fn check(&self, last_game: u64, weights: &[&Weights]) -> Result<(), String> {
-        let shares = [self.perturbation, self.gain, self.max_step];
+        let shares = [self.perturbation, self.gain, self.max_step, self.reach(self.steps.max(1))];
         let problems = [
             (last_game > 1 << 16, "the game seeds go past 65,535"),
             (self.games == 0 || self.pieces == 0, "games and pieces must be positive"),
             (self.depth == 0 || self.depth > 32, "depth must be 1 to 32"),
             (self.eval_games < 2, "eval_games must be at least 2"),
             (self.attack_percent > 100, "attack_percent is above 100"),
-            (!shares.iter().all(|x| *x > 0.0 && *x <= 1.0), "a step size is not in 0 to 1"),
+            (!shares.iter().all(|x| (LEAST..=1.0).contains(x)), "a step size is not in 1e-9 to 1"),
             (!weights.iter().all(|weights| weights.within_limits()), "a weight is too large"),
         ];
         problems.iter().find(|problem| problem.0).map_or(Ok(()), |problem| Err(problem.1.into()))
     }
 }
 
-/// The pieces shown ahead and the pace of every game.
-const PREVIEW: u32 = 5;
+const PREVIEW: usize = 5;
 const MS_PER_PIECE: u32 = 300;
 
 /// SplitMix64.
@@ -97,8 +107,7 @@ impl Random {
     }
 }
 
-/// The attack that arrives before each placement of game `seed`, as lines and hole column. It
-/// depends on nothing else, so it cannot react to how the game is played.
+/// The attack that arrives before each placement of game `seed`, as lines and hole column.
 pub fn attacks(seed: u32, percent: u8) -> impl Iterator<Item = Option<(u16, u8)>> {
     let mut random = Random(u64::from(seed) ^ 0x6761_7262_6167_6500);
     std::iter::repeat_with(move || {
@@ -111,7 +120,6 @@ pub fn attacks(seed: u32, percent: u8) -> impl Iterator<Item = Option<(u16, u8)>
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Game {
     pub pieces: u32,
-    /// Lines of attack before cancelling.
     pub attack: u32,
     pub garbage_risen: u32,
     pub garbage_cleared: u32,
@@ -127,27 +135,28 @@ impl Game {
 
 /// Plays game `seed`. The search never sees unrevealed pieces or the holes of queued garbage.
 pub fn play(seed: u32, weights: &Weights, config: &TuneConfig) -> Game {
-    let search = SearchConfig {
-        depth: config.depth,
-        width: config.width,
-        ms_per_piece: MS_PER_PIECE,
-        hole_samples: 2,
-        extension: 0,
-        nodes: u64::MAX,
-    };
+    watch(seed, weights, config, |_| {})
+}
+
+/// `play`, showing `see` every state that a move is chosen in.
+fn watch(seed: u32, weights: &Weights, config: &TuneConfig, see: impl Fn(&GameState)) -> Game {
+    let TuneConfig { depth, width, .. } = *config;
+    let search = SearchConfig { depth, width, extension: 0, ..SearchConfig::default() };
+    let search = SearchConfig { ms_per_piece: MS_PER_PIECE, hole_samples: 2, ..search };
     let mut dealer = Dealer::new(seed);
     let mut state = GameState::new(Rules::of(config.ruleset), seed);
-    let mut reveal = |state: &mut GameState| {
-        let piece = dealer.next().expect("the dealer never ends");
-        state.apply(Action::Reveal(piece)).expect("bags are dealt in order");
-    };
-    (0..=PREVIEW).for_each(|_| reveal(&mut state));
     let mut game = Game::default();
     for attack in attacks(seed, config.attack_percent).take(config.pieces as usize) {
+        // A hold into an empty slot uses up a second piece.
+        while state.queue.len() < PREVIEW {
+            let piece = dealer.next().expect("the dealer never ends");
+            state.apply(Action::Reveal(piece)).expect("bags are dealt in order");
+        }
         if let Some((lines, hole)) = attack {
             let attack = Action::Receive { lines, hole_hint: Some(hole) };
             state.apply(attack).expect("the hole is inside the well");
         }
+        see(&state);
         let mut seen = state.clone();
         seen.garbage.hide_holes();
         let report = search_with(&seen, &search, weights, &mut || false);
@@ -163,7 +172,6 @@ pub fn play(seed: u32, weights: &Weights, config: &TuneConfig) -> Game {
         if state.top_out.is_some() {
             break;
         }
-        reveal(&mut state);
     }
     game
 }
@@ -171,9 +179,8 @@ pub fn play(seed: u32, weights: &Weights, config: &TuneConfig) -> Game {
 /// Plays every seed once with each side's weights. The order never depends on `threads`.
 pub fn play_pairs(seeds: Range<u32>, sides: [&Weights; 2], config: &TuneConfig) -> Vec<[Game; 2]> {
     let seeds: Vec<u32> = seeds.collect();
-    let run = |seeds: &[u32]| -> Vec<[Game; 2]> {
-        seeds.iter().map(|&seed| sides.map(|weights| play(seed, weights, config))).collect()
-    };
+    let pair = |&seed: &u32| sides.map(|weights| play(seed, weights, config));
+    let run = |seeds: &[u32]| seeds.iter().map(pair).collect::<Vec<_>>();
     let threads = config.threads.clamp(1, seeds.len().max(1));
     std::thread::scope(|scope| {
         let share = seeds.len().div_ceil(threads);
@@ -189,7 +196,6 @@ pub struct Paired {
     pub baseline: f64,
     pub candidate: f64,
     pub delta: f64,
-    /// The normal 95% confidence interval of `delta`.
     pub low: f64,
     pub high: f64,
 }
@@ -210,16 +216,13 @@ impl Paired {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comparison {
     pub games: u32,
-    /// Pairs that the candidate scored higher, equal and lower in.
     pub wins: u32,
     pub ties: u32,
     pub losses: u32,
     pub score: Paired,
     pub pieces_survived: Paired,
     pub attack_per_piece: Paired,
-    /// Garbage rows cleared for each piece placed.
     pub downstack_per_piece: Paired,
-    /// Attack minus the garbage that rose.
     pub net_attack: Paired,
     /// At least `SOLID` pairs, a score interval above zero, and survival not clearly worse.
     pub beats_baseline: bool,
@@ -260,10 +263,8 @@ pub fn compare(
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Step {
     pub first_game: u32,
-    /// The mean score with every weight moved one way, and with every weight moved the other way.
     pub plus: f64,
     pub minus: f64,
-    /// The weights after the step.
     pub weights: Weights,
 }
 
@@ -273,12 +274,10 @@ pub struct Summary {
     pub baseline: Weights,
     pub candidate: Weights,
     pub steps: Vec<Step>,
-    /// On games that no step has used.
     pub comparison: Comparison,
 }
 
-/// Simultaneous perturbation stochastic approximation. Each step moves all weights at once in a
-/// random direction and back, plays the same games both ways and follows the slope between them.
+/// Each step moves all weights at once in a random direction and back, and follows the slope between.
 /// `top_out` is fixed, and every other weight stays between zero and twice its starting value.
 pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> {
     let games = u64::from(config.steps) * u64::from(config.games) + u64::from(config.eval_games);
@@ -299,9 +298,8 @@ pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> 
     let mut steps = Vec::with_capacity(config.steps as usize);
     let mut first_game = config.first_game;
     for k in 0..config.steps {
-        let k = f64::from(k + 1);
-        let gain = config.gain / (k + f64::from(config.steps) / 10.0).powf(0.602);
-        let reach = config.perturbation / k.powf(0.101);
+        let reach = config.reach(k + 1);
+        let gain = config.gain / (f64::from(k + 1) + f64::from(config.steps) / 10.0).powf(0.602);
         let signs: [f64; Weights::COUNT] =
             std::array::from_fn(|_| [-1.0, 1.0][random.below(2) as usize]);
         let moved = |by: f64| weights_at(std::array::from_fn(|i| shares[i] + by * signs[i]));
@@ -309,8 +307,7 @@ pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> 
         let pairs = play_pairs(first_game..first_game + config.games, [&plus, &minus], config);
         let scores = Paired::of(&pairs, |game| game.score(config.pieces));
         let (plus, minus) = (scores.baseline, scores.candidate);
-        let slope = (plus - minus) / (2.0 * reach);
-        let step = (gain * slope).clamp(-config.max_step, config.max_step);
+        let step = config.step([plus, minus], reach, gain)?;
         for (share, sign) in shares.iter_mut().zip(signs) {
             *share = (*share + step * sign).clamp(-1.0, 1.0);
         }
@@ -320,4 +317,34 @@ pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> 
     let candidate = weights_at(shares);
     let comparison = compare(first_game, [baseline, &candidate], config)?;
     Ok(Summary { config: *config, baseline: *baseline, candidate, steps, comparison })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::WEIGHTS;
+
+    #[test]
+    fn every_move_sees_a_full_preview() {
+        let config = TuneConfig { pieces: 20, width: 3, ..TuneConfig::default() };
+        let held = std::cell::Cell::new(0);
+        for seed in 0..8 {
+            watch(seed, &WEIGHTS, &config, |state| {
+                assert_eq!((state.queue.len(), state.active.is_some()), (PREVIEW, true));
+                held.set(held.get() + u32::from(state.hold.is_some()));
+            });
+        }
+        assert!(held.get() > 0, "an empty hold was used");
+    }
+
+    #[test]
+    fn a_step_is_finite_or_refused() {
+        let config = TuneConfig::default();
+        assert_eq!(config.step([1.0, 0.0], 0.5, 0.05), Ok(0.05));
+        assert_eq!(config.step([0.0, 1e9], LEAST, 1.0), Ok(-config.max_step));
+        for (plus, reach) in [(1.0, 0.0), (0.0, 0.0), (1.0, -0.1), (f64::NAN, 0.1), (1.0, f64::NAN)]
+        {
+            assert!(config.step([plus, 0.0], reach, 0.05).is_err());
+        }
+    }
 }

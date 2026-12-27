@@ -34,8 +34,7 @@ impl Piece {
         }
     }
 
-    /// SRS+ kicks with y pointing up, tried in order. An I turns inside its 4x4 box, so its pivot
-    /// moves by `Rotation::i_pivot` as well.
+    /// SRS+ kicks with y pointing up, tried in order. The pivot of an I moves by `i_pivot` as well.
     fn srs_plus(self, from: Rotation, to: Rotation) -> &'static [(i8, i8)] {
         use Rotation::*;
         match (self, from, to) {
@@ -141,8 +140,8 @@ pub struct ActivePiece {
     /// The spin this piece scores if it locks without moving again. In Friends only a T has one.
     #[serde(default)]
     pub spin: Spin,
-    /// The T got here through kick index 4. Turning in place afterwards keeps this set. League
-    /// judges every turn by itself and leaves this unset.
+    /// The T got here through kick index 4. Turning in place afterwards keeps this set.
+    /// League judges every turn by itself and leaves this unset.
     #[serde(default)]
     pub fifth_kick: bool,
 }
@@ -204,13 +203,10 @@ impl ActivePiece {
     #[must_use]
     pub fn rotated_srs_plus(&self, board: &Board, quarter_turns: u8) -> Option<Self> {
         let rotation = Rotation::ALL[(self.rotation as usize + usize::from(quarter_turns)) % 4];
-        let (from, to) = match self.piece {
-            Piece::I => (self.rotation.i_pivot(), rotation.i_pivot()),
-            _ => ((0, 0), (0, 0)),
-        };
+        let pivot = |at: Rotation| if self.piece == Piece::I { at.i_pivot() } else { (0, 0) };
+        let (from, to) = (pivot(self.rotation), pivot(rotation));
         let at = (self.x + to.0 - from.0, self.y + to.1 - from.1);
-        let kicks = self.piece.srs_plus(self.rotation, rotation);
-        for (kick, (dx, dy)) in kicks.iter().enumerate() {
+        for (kick, (dx, dy)) in self.piece.srs_plus(self.rotation, rotation).iter().enumerate() {
             let fifth_kick = quarter_turns != 2 && kick == 4 && *dy == -2;
             let mut next = Self { rotation, x: at.0 + dx, y: at.1 + dy, fifth_kick, ..*self };
             if board.fits(&next.cells()) {

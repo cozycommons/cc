@@ -3,7 +3,6 @@ use std::ops::AddAssign;
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
-use crate::ruleset::Rules;
 use crate::state::{GameState, LockOutcome};
 
 macro_rules! features {
@@ -25,18 +24,13 @@ macro_rules! features {
                 [$((stringify!($name), self.$name)),+]
             }
 
-            /// The reverse of `named`: the values in the order the fields are declared.
             pub fn from_values(values: [i32; Self::COUNT]) -> Self {
                 let [$($name),+] = values;
                 Self { $($name),+ }
             }
 
             /// These counts turned into points.
-            pub fn weighted(&self) -> Self {
-                self.weighted_by(&WEIGHTS)
-            }
-
-            pub fn weighted_by(&self, weights: &Weights) -> Self {
+            pub fn weighted(&self, weights: &Weights) -> Self {
                 Self { $($name: self.$name * weights.$name,)+ }
             }
 
@@ -111,18 +105,13 @@ pub struct Earned {
 }
 
 impl Earned {
-    #[cfg(test)]
     pub(crate) fn breakdown(self) -> EvalBreakdown {
-        EvalBreakdown::new(self.counts())
-    }
-
-    pub(crate) fn counts(self) -> Features {
-        Features {
+        EvalBreakdown::new(Features {
             attack_sent: self.sent,
             cancelled_lines: self.cancelled,
             pc_bonus: self.perfect_clears,
             ..Features::default()
-        }
+        })
     }
 
     #[must_use]
@@ -149,7 +138,7 @@ impl EvalBreakdown {
     }
 
     pub fn scored(counts: Features, weights: &Weights) -> Self {
-        let points = counts.weighted_by(weights);
+        let points = counts.weighted(weights);
         Self { counts, points, score: points.total() }
     }
 
@@ -193,7 +182,7 @@ pub fn evaluate_with(state: &GameState, earned: Earned, weights: &Weights) -> Ev
         combo_bonus: i32::from(state.combo) + 1,
         tspin_slot_potential: t_slot(&state.board),
         top_out: i32::from(state.top_out.is_some()),
-        ..earned.counts()
+        ..earned.breakdown().counts
     };
 
     for (column, height) in columns.iter().zip(heights).filter(|(column, _)| **column != 0) {
@@ -221,8 +210,7 @@ pub fn evaluate_with(state: &GameState, earned: Earned, weights: &Weights) -> Ev
         previous = Some(heights[x]);
     }
 
-    let room = u32::from(Rules::WELL_CAP).saturating_sub(garbage);
-    let incoming = state.garbage.lines().min(room) as i32;
+    let incoming = state.queued_rows();
     let above = |tallest: Option<&i32>, safe: i32| {
         let over = tallest.map_or(0, |&height| (height + incoming - safe).max(0));
         over * over

@@ -26,7 +26,6 @@ struct Position {
     ruleset: Ruleset,
     /// Needed for `tetrio_league`, whose rules change with the season: 2 for Season 2.
     ruleset_version: Option<u16>,
-    /// Friends only.
     speed_milli: Option<NonZeroU32>,
     /// Rows from the top, `#` for filled and `.` for empty. Empty rows above may be left out.
     board: Vec<String>,
@@ -95,7 +94,7 @@ impl Position {
             state.surge_charge = league_surge(state.b2b);
             state.opener_pieces_placed = self.pieces_placed.unwrap_or(0).min(Rules::OPENER_PIECES);
             if state.opener_pieces_placed < Rules::OPENER_PIECES {
-                state.garbage.set_opener_sent(self.lines_sent.unwrap_or(0));
+                state.garbage.opener_sent = self.lines_sent.unwrap_or(0);
             }
         }
         state.spawn(self.active);

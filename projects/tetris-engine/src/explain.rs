@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::eval::{evaluate, Earned, Features, SPAWN_COLUMNS};
 use crate::piece::{Piece, Spin};
 use crate::reach::{lock, placements, Move, Placement, Reach};
-use crate::ruleset::{friends_attack, league_attack, Rules};
+use crate::ruleset::{friends_attack, league_attack};
 use crate::search::{analyze_choice, concealed, RootMove, SearchConfig, Stop};
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
@@ -311,8 +311,7 @@ fn measure(
     let columns = state.board.columns();
     let garbage = u32::from(state.garbage_rows);
     let heights = columns.map(|column| (u64::BITS - column.leading_zeros()) as i32);
-    let room = u32::from(Rules::WELL_CAP).saturating_sub(garbage);
-    let queued = state.garbage.lines().min(room) as i32;
+    let queued = state.queued_rows();
     let tallest = |heights: &[i32]| heights.iter().max().map_or(0, |height| height + queued);
     let (mut cover, mut imbalance) = (0u64, 0);
     for (x, (column, height)) in columns.iter().zip(heights).enumerate() {

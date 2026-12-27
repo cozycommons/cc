@@ -1,5 +1,4 @@
-//! TETRA LEAGUE Season 2. The expected numbers are written out here from the game's published
-//! tables and option values, apart from the engine's own.
+//! TETRA LEAGUE Season 2, against numbers from the game's published tables and option values.
 
 mod corpus;
 
@@ -31,8 +30,7 @@ fn upright_i() -> ActivePiece {
     ActivePiece { rotation: Rotation::East, ..ActivePiece::new(Piece::I, 9, 2) }
 }
 
-/// Clears `lines` rows in one lock with an upright I at the right wall that is said to have spun
-/// there. The well is not empty afterwards.
+/// Clears `lines` rows at once with an upright I at the right wall. The well is not empty after.
 fn clear(game: &mut GameState, lines: usize, spin: Spin) -> LockOutcome {
     let rows: Vec<&str> = std::iter::once("#.........").chain(vec!["#########."; lines]).collect();
     game.board = corpus::game(&rows, 1).board;
@@ -50,8 +48,7 @@ fn pending(game: &GameState) -> Vec<(u16, u32)> {
     game.garbage.batches().map(|batch| (batch.lines, batch.grace_ms)).collect()
 }
 
-/// Messy wells of every height up to 16, half of them about three quarters full and half of them
-/// about one quarter.
+/// Messy wells of every height up to 16, half of them mostly full and half mostly empty.
 fn messy(count: u32) -> impl Iterator<Item = Board> {
     let mut rng = TapRng::new(99);
     (0..count).map(move |index| {
@@ -112,8 +109,7 @@ fn turned_box(piece: Piece, facing: usize) -> Shape {
     cells.map(|cell| (0..facing).fold(cell, |(x, y), _| (size - 1 - y, x))).collect()
 }
 
-/// Turns a piece in a separate implementation built on boxes. Returns the kick used, the cells and
-/// the spin.
+/// A separate implementation built on boxes: the kick used, the cells and the spin.
 fn oracle_turn(board: &Board, pose: &ActivePiece, turns: usize) -> Option<(usize, Shape, Spin)> {
     let (from, to) = (pose.rotation as usize, (pose.rotation as usize + turns) % 4);
     let shape = turned_box(pose.piece, from);
@@ -184,8 +180,7 @@ fn every_kick_and_spin_matches_the_published_tables() {
     assert!(spins.len() == 13 && spins.values().all(|count| *count > 100), "{spins:?}");
 }
 
-/// Floods the kernel one input at a time and locks from every pose: the shortest inputs for each
-/// distinct result.
+/// Floods the kernel one input at a time: the shortest inputs for each distinct result.
 fn flood(state: &GameState, inputs: &[Action]) -> HashMap<(TranspositionKey, Spin), usize> {
     let mut found = HashMap::new();
     let mut poses = vec![(state.clone(), 1)];
@@ -258,6 +253,49 @@ fn only_a_half_turn_reaches_this_slot() {
     assert!(!flood(&state, &INPUTS[..5]).contains_key(&(after.key(), outcome.spin)));
     state.rules = Rules::tetris_friends();
     assert!(placements(&state).iter().all(|p| p.choice.piece.shape() != slot.shape()));
+}
+
+#[test]
+fn an_o_that_spawned_stuck_can_spin() {
+    let (mut state, o) = (league(&[]), ActivePiece::new(Piece::O, 4, 21));
+    let (side, stem) = (3 << 21, 1 << 20 | 1 << 23);
+    state.board = Board::from_columns([side, side, side, side, stem, 0, side, side, side, side]);
+    state.active = Some(o);
+    (state.hold_available, state.b2b, state.surge_charge) = (false, 5, 4);
+    let found = placements(&state);
+    assert_eq!((found.len(), flood(&state, &INPUTS).len()), (2, 2), "a plain drop and a spin");
+    let spin = found.iter().find(|p| p.choice.piece.spin == Spin::Mini).unwrap();
+    let (after, outcome) = spin.choice.play(&state, 0).unwrap();
+    assert_eq!((outcome.lines, outcome.back_to_back, outcome.surge), (2, true, 0));
+    assert_eq!((spin.path.len(), after.b2b, after.surge_charge), (2, 6, 5));
+
+    let played = Move { hold: false, piece: o.rotated_srs_plus(&state.board, 2).unwrap() };
+    let config = SearchConfig { depth: 1, extension: 0, ..SearchConfig::default() };
+    let explain =
+        |game: &GameState| explain_move(game, &played, &config, RankTier::BA, &mut || false);
+    assert_eq!(explain(&state).unwrap().played_line[0].outcome, outcome);
+    state.rules = Rules::tetris_friends();
+    assert_eq!(placements(&state).len(), 1);
+    assert_eq!(explain(&state), Err(ExplainError::IllegalMove));
+}
+
+#[test]
+fn queued_garbage_is_dangerous_above_twenty_rows() {
+    let measure = |rules, lines| {
+        let mut state = league(&["#########."; 20]);
+        (state.rules, state.garbage_rows) = (rules, 20);
+        receive(&mut state, lines, Some(9));
+        let played = placements(&state)[0].choice;
+        let config = SearchConfig { depth: 1, ms_per_piece: 0, ..SearchConfig::default() };
+        let report = explain_move(&state, &played, &config, RankTier::SSU, &mut || false).unwrap();
+        let fact = report.proven_facts.iter().find(|fact| fact.kind == FactKind::PeakHeight);
+        let danger = evaluate(&state, Earned::default()).counts.nonlinear_height_danger;
+        (danger, fact.unwrap().before)
+    };
+    let [none, eight, twelve] = [0, 8, 12].map(|lines| measure(Rules::tetrio_league(2), lines));
+    assert!(none.0 < eight.0 && eight.0 < twelve.0, "{none:?} {eight:?} {twelve:?}");
+    assert_eq!([none.1, eight.1, twelve.1], [20, 28, 32]);
+    assert_eq!([0, 8].map(|lines| measure(Rules::tetris_friends(), lines)), [none; 2]);
 }
 
 #[test]

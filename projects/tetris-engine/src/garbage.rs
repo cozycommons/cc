@@ -11,8 +11,7 @@ use crate::ruleset::Rules;
 #[serde(deny_unknown_fields)]
 pub struct PendingBatch {
     pub lines: u16,
-    /// Zero once the batch can rise. Friends keeps one clock, so all its batches agree. In League
-    /// each batch has its own.
+    /// Zero once the batch can rise. Friends keeps one clock, so all its batches agree.
     pub grace_ms: u32,
     /// A known hole column. Without one the column is drawn when the batch rises.
     pub hole_hint: Option<u8>,
@@ -25,7 +24,7 @@ pub struct GarbageQueue {
     last_hole: Option<u8>,
     rng: TapRng,
     /// League only: lines sent so far, forgotten once the opener is over.
-    opener_sent: u16,
+    pub(crate) opener_sent: u16,
 }
 
 impl GarbageQueue {
@@ -36,8 +35,7 @@ impl GarbageQueue {
 
     /// A queue as an onlooker sees it, without the generator that draws the holes.
     pub fn seen(batches: impl IntoIterator<Item = PendingBatch>, last_hole: Option<u8>) -> Self {
-        let batches = batches.into_iter().collect();
-        Self { batches, last_hole, rng: TapRng::new(0), opener_sent: 0 }
+        Self { batches: batches.into_iter().collect(), last_hole, ..Self::new(0) }
     }
 
     pub fn batches(&self) -> impl ExactSizeIterator<Item = &PendingBatch> {
@@ -61,10 +59,6 @@ impl GarbageQueue {
     /// Forgets the holes the caller chose, as `conceal` does for those still to be drawn.
     pub(crate) fn hide_holes(&mut self) {
         self.batches.iter_mut().for_each(|batch| batch.hole_hint = None);
-    }
-
-    pub(crate) fn set_opener_sent(&mut self, lines: u16) {
-        self.opener_sent = lines;
     }
 
     /// Whether the next `rows` rows to rise have a hole nobody knows yet.
@@ -98,8 +92,8 @@ impl GarbageQueue {
         }
     }
 
-    /// Undoes `guess_holes` for what is left of the queue `before` it. The rest of a League batch
-    /// that has started to rise keeps its hole, which can now be seen.
+    /// Undoes `guess_holes` for what is left of the queue `before` it.
+    /// A League batch that has started to rise keeps its hole, which can now be seen.
     pub(crate) fn forget_guesses(&mut self, before: &Self, risen: u8, rules: &Rules) {
         let gone = before.batches.len() - self.batches.len();
         for (batch, old) in self.batches.iter_mut().zip(before.batches.iter().skip(gone)) {
@@ -109,8 +103,9 @@ impl GarbageQueue {
         }
     }
 
-    /// In Friends this restarts the clock for everything queued. A fully cancelled attack arrives
-    /// as zero lines, which queues nothing but still restarts the clock.
+    /// Restarts the clock for everything queued. A fully cancelled attack arrives as zero
+    /// lines, which queues nothing but still restarts the clock.
+    /// In League only the new batch waits.
     pub(crate) fn receive(&mut self, lines: u16, hole_hint: Option<u8>, rules: &Rules) {
         let grace_ms = rules.grace_ms();
         if lines > 0 {
