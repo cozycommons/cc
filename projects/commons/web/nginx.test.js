@@ -49,6 +49,19 @@ describe('Fantasy document', () => {
   });
 });
 
+describe('3D models', () => {
+  const [, pattern, block] = config.match(/location ~ "([^"]+glb\$)" \{([\s\S]+?)\n {4}\}/);
+  it('compresses models and caches hashed ones', () => {
+    expect(new RegExp(pattern).test('/assets/rhinoLyra-BED6v3Da.glb')).toBe(true);
+    expect(new RegExp(pattern).test('/assets/rhinoLyra.glb')).toBe(false);
+    expect(config).toMatch(/gzip_types [^;]*model\/gltf-binary/);
+    expect(block).toContain('types { model/gltf-binary glb; }');
+    expect(block).toContain('try_files $uri =404;');
+    expect(block).toContain('immutable');
+    for (const header of ['Content-Security-Policy $document_csp', 'X-Content-Type-Options nosniff', 'Referrer-Policy strict-origin-when-cross-origin']) expect(block).toContain(`add_header ${header} always;`);
+  });
+});
+
 describe('enforced CSP', () => {
   const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
   it('uses the normalized original route and retains headers in caching locations', () => {

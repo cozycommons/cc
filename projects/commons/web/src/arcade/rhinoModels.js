@@ -14,6 +14,27 @@ loader.register((parser) => {
   return { name: 'CommonsEmbeddedTextures' };
 });
 
+// The files store positions as 16-bit steps with the real size on the node. The rigs read
+// and rewrite positions in model units, so restore floats before rigging. Skinned meshes
+// keep the packed form because their bind matrices already include the size.
+export function unpackPositions(root) {
+  root.traverse((node) => {
+    if (!node.isMesh || node.isSkinnedMesh) return;
+    const { geometry } = node;
+    const packed = geometry.getAttribute('position');
+    if (packed.array instanceof Float32Array) return;
+    const position = new T.BufferAttribute(new Float32Array(packed.count * 3), 3);
+    for (let i = 0; i < packed.count; i++) position.setXYZ(i, packed.getX(i), packed.getY(i), packed.getZ(i));
+    node.updateMatrix();
+    geometry.setAttribute('position', position.applyMatrix4(node.matrix));
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+    node.position.set(0, 0, 0);
+    node.quaternion.identity();
+    node.scale.set(1, 1, 1);
+  });
+}
+
 // Keep a playable lightweight representation on slow connections and handle
 // scene changes during decoding without reattaching a disposed model.
 export function dress(parent, name, rig, fallback) {
@@ -47,6 +68,7 @@ export function dress(parent, name, rig, fallback) {
         release();
         return;
       }
+      unpackPositions(gltf.scene);
       animal = rig(gltf);
       collect(animal.model);
       animal.model.name = name;
