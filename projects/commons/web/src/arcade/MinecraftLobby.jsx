@@ -28,7 +28,7 @@ function statusCopy(server, session, failed) {
     return { label: 'Not configured', tone: 'muted', detail: 'Server startup is unavailable.' };
   }
   if (server.state === 'unreachable') {
-    return { label: 'Unreachable', tone: 'warn', detail: 'Check your connection and refresh the server status.' };
+    return { label: 'Unreachable', tone: 'warn', detail: 'We’ll check again automatically. You can also refresh the status.' };
   }
   if (server.state === 'online' || server.ready) {
     const count = Number(server.players_online || 0);
@@ -127,7 +127,7 @@ function MinecraftLobby({ session }) {
   const state = server?.state;
   useEffect(() => {
     if (!session || saving || waking) return undefined;
-    const ms = state === 'starting' ? 2000 : state === 'online' ? 15000 : 0;
+    const ms = state === 'starting' ? 2000 : state === 'online' || state === 'unreachable' ? 15000 : 0;
     if (!ms) return undefined;
     const id = setInterval(loadStatus, ms);
     return () => clearInterval(id);
@@ -274,7 +274,7 @@ function MinecraftLobby({ session }) {
                 </Button>
               )}
             </div>
-            <p className="mc-status-detail">
+            <p className="mc-status-detail" role="status">
               {slowStart && !statusFailed ? 'Startup is taking longer than usual. We’re still checking the server.' : status.detail}
             </p>
             <div className="mc-address-row">

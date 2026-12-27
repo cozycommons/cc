@@ -77,6 +77,26 @@ describe('MinecraftLobby', () => {
     expect(screen.queryByText(/Waking/)).toBeNull();
   });
 
+  it('continues checking automatically after a transient unreachable wake status', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const fetch = vi.fn().mockResolvedValueOnce(status('asleep')).mockResolvedValueOnce(status('starting'))
+        .mockResolvedValueOnce(status('unreachable')).mockResolvedValue(status('online'));
+      vi.stubGlobal('fetch', fetch);
+      openLobby();
+      fireEvent.click(await screen.findByRole('button', { name: 'Wake Server' }));
+      await screen.findByText(/check automatically/);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(screen.getByText('Unreachable')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(14999));
+      expect(fetch).toHaveBeenCalledTimes(3);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText('Online · Ready')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('puts the manual import URL beside the pack controls when copying fails', async () => {
     vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
 

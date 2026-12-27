@@ -260,6 +260,7 @@
 }
 
 .mc-link-form input:focus {
+  box-shadow: none;
   outline: 2px solid #59be68;
   outline-offset: 1px;
 }
@@ -677,6 +678,7 @@
 }
 
 .mc-lobby :is(a, button, select, input):focus-visible {
+  box-shadow: none;
   outline: 2px solid #7fe890;
   outline-offset: 2px;
 }

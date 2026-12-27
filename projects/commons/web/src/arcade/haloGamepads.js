@@ -48,6 +48,7 @@ export function useCouchGamepads({ onStart, onBack }) {
     if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function' || typeof window.requestAnimationFrame !== 'function') {
       return undefined;
     }
+    let active = true;
     let rafId = 0;
     let firstIndex = -1;
     let lastMoveAt = 0;
@@ -110,13 +111,13 @@ export function useCouchGamepads({ onStart, onBack }) {
         const bPressed = edge(1);
         const startPressed = edge(9);
         if (aPressed) {
-          const active = document.activeElement;
-          if (active && active.closest?.('.halo-lobby-page')) {
-            if (active.tagName === 'SELECT') {
-              active.selectedIndex = (active.selectedIndex + 1) % active.options.length;
-              active.dispatchEvent(new Event('change', { bubbles: true }));
+          const focused = document.activeElement;
+          if (focused && focused.closest?.('.halo-lobby-page')) {
+            if (focused.tagName === 'SELECT') {
+              focused.selectedIndex = (focused.selectedIndex + 1) % focused.options.length;
+              focused.dispatchEvent(new Event('change', { bubbles: true }));
             } else {
-              active.click();
+              focused.click();
             }
           }
         }
@@ -125,7 +126,7 @@ export function useCouchGamepads({ onStart, onBack }) {
       } else {
         prevButtons.clear();
       }
-      if (firstIndex >= 0) {
+      if (active && firstIndex >= 0) {
         rafId = window.requestAnimationFrame(poll);
       }
     };
@@ -135,6 +136,7 @@ export function useCouchGamepads({ onStart, onBack }) {
       rafId = window.requestAnimationFrame(poll);
     }
     return () => {
+      active = false;
       if (rafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId);
       window.removeEventListener('gamepadconnected', onConnected);
       window.removeEventListener('gamepaddisconnected', onDisconnected);

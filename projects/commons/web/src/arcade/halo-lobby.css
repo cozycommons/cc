@@ -292,6 +292,8 @@
 }
 
 @media (pointer: coarse) {
+  .halo-ce-page.cod-lobby-page .halo-select { font-size: 16px; }
+
   .halo-ce-page.cod-lobby-page :is(.halo-lobby-bar .halo-btn, .halo-btn, .halo-select) {
     min-height: 44px;
   }

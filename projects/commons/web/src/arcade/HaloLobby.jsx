@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
@@ -118,9 +118,11 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
   const [pollError, setPollError] = useState('');
-  const [inviteMessage, setInviteMessage] = useState('');
+  const [inviteMessage, setInviteMessage] = useState(null);
   const [joining, setJoining] = useState(false);
   const busy = pendingAction || joining;
+  const polledCodeRef = useRef(null);
+  const sentPlayersRef = useRef(null);
   const launchedSeqRef = useRef(null);
   const sawWaitingRef = useRef(false);
   const playOnArrivalRef = useRef(null);
@@ -140,7 +142,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const run = useCallback(async (action) => {
     setPendingAction(true);
     setError('');
-    setInviteMessage('');
+    setInviteMessage(null);
     try {
       await action();
     } catch (err) {
@@ -220,26 +222,34 @@ function HaloLobby({ session, navigateTo = openGame }) {
     if (pads.length > 1) setLocalPlayers((prev) => Math.max(prev, Math.min(4, pads.length)));
   }, [pads.length]);
 
-  const roomCode = room?.code;
   const member = room?.members.find((m) => m.user_id === session?.user?.id);
-  const reservedPlayers = member && (member.local_players ?? 1);
+  const joinedCode = member && room.code === code ? code : null;
+  const readReservedPlayers = useEffectEvent(() => member?.local_players ?? 1);
+  useEffect(() => () => { sentPlayersRef.current = null; }, [joinedCode]);
+
   useEffect(() => {
-    if (!roomCode || !reservedPlayers || reservedPlayers === localPlayers) return undefined;
-    let cancelled = false;
-    request(roomPath(roomCode, '/ready'), 'POST', { local_players: localPlayers })
-      .then((next) => {
-        if (cancelled) return;
-        setRoom((prev) => prev?.code === roomCode
+    if (!joinedCode) return;
+    const previous = sentPlayersRef.current;
+    if (previous?.count === localPlayers) return;
+    const sent = { count: localPlayers, pending: Promise.resolve() };
+    sentPlayersRef.current = sent;
+    if (!previous && readReservedPlayers() === localPlayers) return;
+    sent.pending = (previous?.pending ?? Promise.resolve()).then(async () => {
+      if (sentPlayersRef.current !== sent) return;
+      try {
+        const next = await request(roomPath(joinedCode, '/ready'), 'POST', { local_players: localPlayers });
+        if (sentPlayersRef.current !== sent) return;
+        setRoom((prev) => prev?.code === joinedCode
           ? { ...prev, members: next.members, total_human_players: next.total_human_players }
           : prev);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setLocalPlayers(reservedPlayers);
+      } catch (err) {
+        if (sentPlayersRef.current !== sent) return;
+        sent.count = readReservedPlayers();
+        setLocalPlayers(sent.count);
         setError(err.message);
-      });
-    return () => { cancelled = true; };
-  }, [localPlayers, roomCode, reservedPlayers, request]);
+      }
+    });
+  }, [joinedCode, localPlayers, request]);
 
   useEffect(() => {
     if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
@@ -277,16 +287,19 @@ function HaloLobby({ session, navigateTo = openGame }) {
   }, [session, code, request]);
 
   useEffect(() => {
-    setRoom(null);
-    setRoomProblem(null);
+    if (!session || !code || polledCodeRef.current !== code) {
+      polledCodeRef.current = session ? code : null;
+      sawWaitingRef.current = false;
+      launchedSeqRef.current = null;
+      setRoom(null);
+      setRoomProblem(null);
+      setPollError('');
+      setError('');
+    }
     setJoining(false);
-    setPollError('');
-    setError('');
-    sawWaitingRef.current = false;
-    launchedSeqRef.current = null;
     if (!session || !code) {
       playOnArrivalRef.current = null;
-      setInviteMessage('');
+      setInviteMessage(null);
       return undefined;
     }
     let cancelled = false;
@@ -297,6 +310,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
         const state = await request(roomPath(code));
         if (cancelled) return;
         setRoom(state);
+        setRoomProblem(null);
         setPollError('');
         if (state.status === 'waiting') {
           sawWaitingRef.current = true;
@@ -355,7 +369,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
     const id = room ? room.code : (await createRoom()).code;
     const link = `${window.location.origin}/arcade/halo/${id}?play=1`;
     if (!room) navigate(`/arcade/halo/${id}`);
-    setInviteMessage(await copyText(link) ? 'Invite link copied.' : link);
+    setInviteMessage({ code: id, text: await copyText(link) ? 'Invite link copied.' : link });
   });
 
   const screens = (
@@ -517,7 +531,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
                   onInvite={invite}
                   onLeave={leaveRoom}
                 >
-                  {inviteMessage && <p className="halo-toast" role="status">{inviteMessage}</p>}
+                  {room && inviteMessage?.code === room.code && <p className="halo-toast" role="status">{inviteMessage.text}</p>}
                   {pads.length > 0 && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                   {!room && (
                     <OpenRooms
