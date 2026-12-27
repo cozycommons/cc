@@ -61,4 +61,8 @@ def create_resilient_supabase_client(
     storage_session = _replace_with_http1_client(client.storage.session)
     client.storage.session = storage_session
     client.storage._client = storage_session
+    # Every signed-in request checks its token here; the admin API shares the session.
+    auth_session = _replace_with_http1_client(client.auth._http_client)
+    client.auth._http_client = auth_session
+    client.auth.admin._http_client = auth_session
     return client

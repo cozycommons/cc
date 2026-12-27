@@ -71,6 +71,7 @@ from supabase_http import create_resilient_supabase_client
 from supabase_jwt import SupabaseJwtVerifier
 import mcp_validation
 import request_validation
+from unhandled_errors import UnhandledErrorMiddleware
 
 RUNTIME_POLICY = initialize_runtime_policy(
     os.environ,
@@ -142,6 +143,8 @@ MAX_LAG_MS = env_int("BACKPRESSURE_MAX_LAG_MS", 0, 0, 60_000)
 if MAX_BULK or MAX_LAG_MS:
     app.add_middleware(BackpressureMiddleware, gauge=load_gauge, max_bulk=MAX_BULK, max_lag_ms=MAX_LAG_MS, ring=app.state.perf_ring)
 app.add_middleware(PublicPredictionsCompression)
+# Directly inside CORS, so a browser can read an unexpected 500 too.
+app.add_middleware(UnhandledErrorMiddleware)
 app.add_middleware(ChefsComputeCors, commons_origins=_cors_origins())
 # The Arcade player host answers only player routes, and carries no credentials.
 app.add_middleware(PlayerOriginGuard, origin=player_origin())

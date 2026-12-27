@@ -18,7 +18,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from gotrue.errors import AuthApiError
+from gotrue.errors import AuthApiError, AuthError
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from . import logic
@@ -59,6 +59,8 @@ def _require_owner(
         user = _home_db(request).auth.get_user(credentials.credentials).user
     except AuthApiError:
         raise HTTPException(401, "Your session expired. Sign in again.")
+    except AuthError as error:
+        raise HTTPException(503, "Sign-in could not be checked. Try again.") from error
     if not user:
         raise HTTPException(401, "Sign in with Google to view Cozy Home.")
     if not _verified_email(user):

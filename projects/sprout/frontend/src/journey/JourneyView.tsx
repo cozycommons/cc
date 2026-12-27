@@ -34,8 +34,8 @@ import { useLearnedWords, useProgress } from "./useProgress";
 const PlayCorner = lazy(() => import("../kids/PlayCorner").then((m) => ({ default: m.PlayCorner })));
 
 export interface JourneyViewProps extends ShellProps {
-  feedLibrary: FridgeLibraryItem | null;
-  courseItems: FridgeLibraryItem[];
+  feedLibrary: FridgeLibraryItem | null | undefined;
+  courseItems: FridgeLibraryItem[] | null;
   screening: FridgeLibraryItem | null;
   completedLessons: readonly string[];
   cards: readonly EarCard[];
@@ -79,7 +79,7 @@ export function JourneyView({
   onOpenOnboarding,
   onOpenGraph,
 }: JourneyViewProps) {
-  const { published, ready } = usePublished(feedLibrary?.library_id ?? null);
+  const { published, ready } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
   const { graph, feed } = published;
   const courses = useCourses(courseItems, userId, completedLessons);
   const progress = useProgress(graph);
@@ -196,7 +196,7 @@ export function JourneyView({
           key={`${playing.slot} ${playing.bite.id}`}
           bite={playing.bite}
           pool={openPool}
-          feedLibrary={feedLibrary}
+          feedLibrary={feedLibrary ?? null}
           receiptText={receipt(day, mine)}
           graph={graph}
           companion={companion}
