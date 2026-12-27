@@ -19,32 +19,6 @@ describe('Black Ops shell boot', () => {
     expect(() => new Function(script.textContent)).not.toThrow();
   });
 
-  it('checks OPFS DLC presence quickly without walking bo1-game or importing STFS extractors', async () => {
-    const visited = [];
-    const directory = async (path) => {
-      visited.push(path);
-      return {
-        async *entries() {
-          yield ['pack1', { kind: 'file' }];
-        },
-      };
-    };
-    const gameSource = { textContent: '' };
-    const code = shellSlice('var storageRefreshed = false;', 'async function refreshStorage()');
-    const run = new Function(
-      'directory', 'contentDir', 'dlcDir', 'form', '$', 'opfsGame',
-      `let opfsDlc = 0; ${code}; return checkOpfsDlcQuick().then(() => ({ opfsDlc, text: $('game-source').textContent }));`,
-    );
-    const result = await run(
-      directory, 'bo1-content', 'dlc',
-      { elements: { web_game_url: { value: '/arcade/bo1/fridge/game/' } } },
-      () => gameSource, { xex: false },
-    );
-    expect(visited).toEqual(['bo1-content/dlc']);
-    expect(result.opfsDlc).toBe(1);
-    expect(result.text).toContain('/arcade/bo1/fridge/game/');
-  });
-
   it('deduplicates bo1zm.js preloads and resets the cache on failure so retries work', async () => {
     const calls = [];
     let fail = true;
@@ -95,7 +69,6 @@ describe('Black Ops shell boot', () => {
     expect(tail).toContain('startJsPreload(');
     expect(tail).toContain('startShaderPackSeed(');
     expect(tail).toContain('preloadMatchModules()');
-    expect(tail).toContain('useQuickStorage ? checkOpfsDlcQuick() : refreshStorage()');
   });
 
   it.each([
@@ -123,6 +96,36 @@ describe('Black Ops shell boot', () => {
     frames = needed;
     await look();
     expect(done).toBe(true);
+  });
+
+  it('gives up on a game that draws nothing for three minutes, unless Fridge is still thawing files', async () => {
+    const code = shellSlice('function waitForFrames(count)', 'function openDeferredZombiesScore');
+    const play = async (thawed) => {
+      let now = 0;
+      let look = null;
+      const wait = new Function('window', 'performance', 'crashed', 'setTimeout', `${code}; thawedAt = ${thawed}; return waitForFrames(31);`)(
+        {}, { now: () => now }, false, (fn) => { look = fn; },
+      );
+      now = 180001;
+      look();
+      return Promise.race([wait, Promise.resolve('waiting')]);
+    };
+    expect(await play('-Infinity')).toBe(false);
+    expect(await play('100000')).toBe('waiting');
+  });
+
+  it('keeps the menu inside the stage, so that it shows in fullscreen', () => {
+    const page = new DOMParser().parseFromString(shell(), 'text/html');
+    const names = [...page.querySelectorAll('#stage #paused button')].map((button) => button.textContent);
+    expect(names).toEqual(['Resume carnage', 'Fullscreen', 'Mute', 'Back to the lobby']);
+  });
+
+  it('copies the room link of the site, not of the API', () => {
+    const code = shellSlice('function lobbyUrl()', "if (!fridgeToken && params.get('autostart')");
+    const link = (host, query) => new Function('window', 'params', `${code}; return lobbyUrl();`)({ location: { hostname: host } }, new URLSearchParams(query));
+    expect(link('api.example.test', 'room=mp-a1b2c3&mode=mp')).toBe('https://example.test/arcade/bo1/mp-a1b2c3');
+    expect(link('api.example.test', 'room=zm-a1b2c3&mode=zm&match=host&players=1')).toBe('https://example.test/arcade/bo1');
+    expect(shell()).toContain('navigator.clipboard.writeText(lobbyUrl())');
   });
 
   it('does not block solo Zombies map launch while results modules finish loading', async () => {

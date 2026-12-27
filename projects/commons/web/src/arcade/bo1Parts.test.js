@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PART_BYTES, prefetchSoloParts, soloBootParts } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { PART_BYTES, prefetchSoloParts, pruneParts, soloBootParts } from '../../../backend/arcade/bo1_web/parts.mjs';
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
@@ -110,6 +110,40 @@ describe('Black Ops map parts', () => {
     const asked = server(many());
     expect(await load()).toEqual({ total: 0, fetched: 0 });
     expect(asked).toEqual([]);
+  });
+
+  describe('parts of older files', () => {
+    const urls = { token: 'bf.x', gameUrl: 'https://api.example.test/arcade/bo1/fridge/game/', updateUrl: 'https://api.example.test/arcade/bo1/fridge/update/' };
+    const part = (sha256) => `https://bo1-range-cache.local/${sha256}/0-1048576`;
+    const fill = (kept) => ['new-game', 'new-update', 'old-game'].forEach((sha256) => kept.set(part(sha256), new Response('')));
+
+    it('go once neither list has them', async () => {
+      const kept = browser();
+      fill(kept);
+      kept.set('https://bo1-range-cache.local/something-else', new Response(''));
+      server({ game: [file('a.ff', MB, 'new-game')], update: [file('b.ff', MB, 'new-update')] });
+      expect(await pruneParts(urls)).toBe(1);
+      expect([...kept.keys()]).toEqual([part('new-game'), part('new-update'), 'https://bo1-range-cache.local/something-else']);
+    });
+
+    it.each([
+      ['a list is empty', { game: [file('a.ff', MB, 'new-game')], update: [] }],
+      ['a file has no hash', { game: [file('a.ff', MB, 'new-game')], update: [file('b.ff', MB, '')] }],
+    ])('stay when %s', async (_, lists) => {
+      const kept = browser();
+      fill(kept);
+      server(lists);
+      expect(await pruneParts(urls)).toBe(0);
+      expect(kept.size).toBe(3);
+    });
+
+    it('stay when a list cannot be read', async () => {
+      const kept = browser();
+      fill(kept);
+      vi.stubGlobal('fetch', vi.fn(async (url) => (url.includes('/update/') ? new Response('', { status: 503 }) : Response.json({ files: [file('a.ff', MB, 'new-game')] }))));
+      expect(await pruneParts(urls)).toBe(0);
+      expect(kept.size).toBe(3);
+    });
   });
 
   it('leaves out a part the game stored itself in the meantime', async () => {

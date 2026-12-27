@@ -327,7 +327,7 @@ def test_no_fridge_route_uses_the_shared_threads():
     bo1 = {node.name: names(node) for node in ast.parse((BACKEND / "arcade/bo1_fridge.py").read_text()).body
            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     assert "in_fridge_thread" in bo1["_retry_when_store_fails"]
-    assert {name for name, used in bo1.items() if used & shared} == {"_fridge_owner_user_id"}
+    assert {name for name, used in bo1.items() if used & shared} == {"_fridge_user_id"}
 
 
 # Backpressure

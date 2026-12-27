@@ -88,3 +88,11 @@ export function saveZombiesRules(rules, storage, key = STORAGE_KEY) {
   } catch { /* private window */ }
   return clean;
 }
+
+// The line the game writes at the start of a solo round and can start again from. It becomes a console command.
+const CHECKPOINT = /^v1\|(zombie[a-z0-9_]{1,25})\|([1-9]\d{0,2})\|[\w:,|-]{1,860}$/;
+
+export function checkpointRound(text, map) {
+  const [, on, round] = CHECKPOINT.exec(text || '') || [];
+  return on === map ? Number(round) : 0;
+}

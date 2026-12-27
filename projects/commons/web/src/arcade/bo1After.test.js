@@ -62,6 +62,7 @@ describe('Black Ops after the match', () => {
     const board = seen([seat('Matt', { me: true, kills: 3, deaths: 1, score: 300 }), seat('Reznov', { team: 2 })]);
     expect(afterMatch(matchReport(finished, left, 'tdm', true), board, 'tdm', true)).toMatchObject({ title: 'Match over', note: expect.stringContaining('no result') });
     expect(matchResult(finished, left, 'tdm', true)).toEqual({ kills: 3, deaths: 1, extras: { streak: 0, xp: 0 } });
+    expect(matchResult(load({ ...played, losses: 1 }), left, 'tdm', true)).not.toHaveProperty('result');
     const lost = matchReport(finished, load({ ...played, losses: 1, completed: played.completed + 1 }), 'tdm', true);
     expect(lost.result).toBe('lost');
     expect(afterMatch(lost, board, 'tdm', true)).not.toHaveProperty('note');
@@ -130,10 +131,10 @@ describe('Black Ops after the match', () => {
   it('fills the shared panel, counts down, and starts early on Play now', () => {
     vi.useFakeTimers();
     const onLobby = vi.fn();
-    const panel = createAfterPanel({ createPanel: createAfterMatch, gametype: 'tdm', signedIn: true, onLobby });
+    const panel = createAfterPanel({ createPanel: createAfterMatch, signedIn: true, onLobby });
     const shown = document.querySelector('.cozy-after');
     const button = (name) => [...shown.querySelectorAll('button')].find((node) => node.textContent === name);
-    panel.show(before, load(played), { seen: seen([seat('Matt', { me: true })]), saved: {} });
+    panel.show(before, load(played), { seen: seen([seat('Matt', { me: true })]), saved: {}, gametype: 'tdm' });
     panel.open(30);
     expect(shown.dataset.result).toBe('won');
     expect(shown.textContent).toContain('Victory');
