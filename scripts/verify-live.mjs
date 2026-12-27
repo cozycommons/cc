@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import path, { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_SUPABASE_URL = 'https://dhjnrnhjghsulbevfhno.supabase.co';
-export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG';
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 export const DEFAULT_API_URL = 'https://api.cozycommons.dev';
 export const DEFAULT_APPS_DOMAIN = 'cozycommons.dev';
 
@@ -32,29 +33,18 @@ export function resolveTesterTarget(rawUrl, appsDomain = DEFAULT_APPS_DOMAIN) {
 
 export function resolveAuthConfig(env = process.env) {
   const testerKey = (env.COZYCOMMONS_TESTER_KEY || env.COZY_TESTER_KEY || '').trim();
-  if (testerKey) {
-    if (!testerKey.startsWith('cct_')) {
-      throw new Error('COZYCOMMONS_TESTER_KEY must be a valid cct_ test account key');
-    }
-    return {
-      mode: 'tester-key',
-      testerKey,
-      apiUrl: (env.COZY_API_URL || DEFAULT_API_URL).trim().replace(/\/$/, ''),
-      appsDomain: (env.APPS_DOMAIN || DEFAULT_APPS_DOMAIN).trim().toLowerCase(),
-    };
+  if (!testerKey) {
+    throw new Error('Auth mode requires COZYCOMMONS_TESTER_KEY');
   }
-  const email = env.COZYCOMMONS_TEST_EMAIL || env.TEST_EMAIL;
-  const password = env.COZYCOMMONS_TEST_PASSWORD || env.TEST_PASSWORD;
-  if (email && password) {
-    return {
-      mode: 'password',
-      supabaseUrl: env.COZYCOMMONS_SUPABASE_URL || env.SUPABASE_URL || DEFAULT_SUPABASE_URL,
-      anonKey: env.COZYCOMMONS_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY,
-      email,
-      password,
-    };
+  if (!testerKey.startsWith('cct_')) {
+    throw new Error('COZYCOMMONS_TESTER_KEY must be a valid cct_ test account key');
   }
-  throw new Error('Auth mode requires COZYCOMMONS_TESTER_KEY (or legacy COZYCOMMONS_TEST_EMAIL and COZYCOMMONS_TEST_PASSWORD)');
+  return {
+    mode: 'tester-key',
+    testerKey,
+    apiUrl: (env.COZY_API_URL || DEFAULT_API_URL).trim().replace(/\/$/, ''),
+    appsDomain: (env.APPS_DOMAIN || DEFAULT_APPS_DOMAIN).trim().toLowerCase(),
+  };
 }
 
 export async function exchangeTesterKey({
@@ -87,19 +77,44 @@ export async function exchangeTesterKey({
   return res.json();
 }
 
+export function resolvePlaywrightChromium({
+  searchDirs = [
+    REPO_ROOT,
+    path.join(REPO_ROOT, 'projects/workout'),
+    path.join(REPO_ROOT, 'projects/commons/web'),
+  ],
+  env = process.env,
+} = {}) {
+  const explicit = (env.PLAYWRIGHT_MODULE || '').trim();
+  if (explicit) {
+    const req = createRequire(import.meta.url);
+    const mod = req(explicit);
+    if (mod?.chromium) return mod.chromium;
+    throw new Error(`PLAYWRIGHT_MODULE (${explicit}) does not export chromium`);
+  }
+  for (const dir of new Set(searchDirs)) {
+    const req = createRequire(path.join(dir, 'package.json'));
+    for (const pkg of ['playwright', '@playwright/test', 'playwright-core']) {
+      let entry;
+      try {
+        entry = req.resolve(pkg);
+      } catch (err) {
+        if (err.code !== 'MODULE_NOT_FOUND') throw err;
+        continue;
+      }
+      const mod = req(entry);
+      if (mod?.chromium) return mod.chromium;
+    }
+  }
+  throw new Error('Playwright is missing. Install projects/workout dev dependencies (npm ci --prefix projects/workout).');
+}
+
 export function shaMatches(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false;
   const a = actual.trim().toLowerCase();
   const e = expected.trim().toLowerCase();
   if (!a || !e || a === 'unknown') return false;
   return a === e || a.startsWith(e) || e.startsWith(a);
-}
-
-export function supabaseStorageKey(supabaseUrl) {
-  const host = new URL(supabaseUrl).hostname;
-  const ref = host.split('.')[0];
-  if (!ref) throw new Error(`Could not derive Supabase project ref from ${supabaseUrl}`);
-  return `sb-${ref}-auth-token`;
 }
 
 export function parseArgs(argv) {
@@ -136,7 +151,7 @@ export function parseArgs(argv) {
   return opts;
 }
 
-export function buildWebMcpInitScript(sessionInjection = null) {
+export function buildWebMcpInitScript() {
   return `(() => {
     const tools = new Map();
     window.__liveWebMcpTools = tools;
@@ -159,12 +174,6 @@ export function buildWebMcpInitScript(sessionInjection = null) {
     }
     if (typeof navigator !== 'undefined' && !('modelContext' in navigator)) {
       Object.defineProperty(navigator, 'modelContext', { value: context, configurable: true });
-    }
-    const injection = ${JSON.stringify(sessionInjection)};
-    if (injection && injection.key && injection.session) {
-      try {
-        window.localStorage.setItem(injection.key, JSON.stringify(injection.session));
-      } catch {}
     }
   })();`;
 }
@@ -193,26 +202,6 @@ export async function waitForSha(url, expectedSha, { waitMs = 120_000, pollMs = 
   return { url, ok: false, expected: expectedSha, actual: last };
 }
 
-export async function signInSupabase({ supabaseUrl, anonKey, email, password, fetchImpl = fetch }) {
-  const base = supabaseUrl.replace(/\/$/, '');
-  const res = await fetchImpl(`${base}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: {
-      apikey: anonKey,
-      Authorization: `Bearer ${anonKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!res.ok) {
-    const detail = await res.json().catch(() => null);
-    const code = detail?.error_code || detail?.error || detail?.msg || detail?.message || '';
-    throw new Error(`Supabase password sign-in failed (${res.status}${code ? `: ${code}` : ''})`);
-  }
-  const session = await res.json();
-  return { key: supabaseStorageKey(base), session };
-}
-
 async function signInTesterInBrowser(context, { apiUrl, testerKey, target, timeoutMs }) {
   const exchanged = await exchangeTesterKey({ apiUrl, testerKey, target, mode: 'link' });
   if (!exchanged?.sign_in_url) {
@@ -239,16 +228,20 @@ async function signInTesterInBrowser(context, { apiUrl, testerKey, target, timeo
   }
 }
 
-async function verifyRoutesInBrowser(urls, { sessionInjection, testerAuth, timeoutMs, requireWebMcp }) {
-  const { chromium } = await import('playwright');
-  const browser = await chromium.launch({ headless: true });
+async function verifyRoutesInBrowser(urls, { testerAuth, timeoutMs, requireWebMcp }) {
+  const chromium = resolvePlaywrightChromium();
+  const launchOpts = { headless: true };
+  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
+    launchOpts.executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+  }
+  const browser = await chromium.launch(launchOpts);
   const results = [];
   const signedInTargets = new Set();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, timezoneId: 'UTC' });
     context.setDefaultTimeout(timeoutMs);
     context.setDefaultNavigationTimeout(timeoutMs);
-    await context.addInitScript({ content: buildWebMcpInitScript(sessionInjection) });
+    await context.addInitScript({ content: buildWebMcpInitScript() });
 
     for (const url of urls) {
       if (testerAuth) {
@@ -337,27 +330,15 @@ async function main() {
     shaResults.push(await waitForSha(url, opts.expectSha, { waitMs: opts.waitMs, pollMs: opts.pollMs }));
   }
 
-  let sessionInjection = null;
   let testerAuth = null;
   let authMode = null;
   if (opts.auth) {
-    const authConfig = resolveAuthConfig(process.env);
-    authMode = authConfig.mode;
-    if (authConfig.mode === 'tester-key') {
-      testerAuth = authConfig;
-    } else {
-      sessionInjection = await signInSupabase({
-        supabaseUrl: authConfig.supabaseUrl,
-        anonKey: authConfig.anonKey,
-        email: authConfig.email,
-        password: authConfig.password,
-      });
-    }
+    testerAuth = resolveAuthConfig(process.env);
+    authMode = testerAuth.mode;
   }
 
   const routeResults = (!opts.httpOnly && opts.urls.length > 0)
     ? await verifyRoutesInBrowser(opts.urls, {
-        sessionInjection,
         testerAuth,
         timeoutMs: opts.timeoutMs,
         requireWebMcp: opts.requireWebMcp,
