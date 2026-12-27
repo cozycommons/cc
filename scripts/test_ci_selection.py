@@ -474,7 +474,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/migrations/0108_dice_coach_core.sql": ["coach", "dice", "trips"],
             "projects/commons/backend/migrations/0109_dice_commons_profile_username.sql": ["commons", "dice", "trips"],
             "projects/commons/backend/migrations/0099_dice_chefs.sql": ["chefs", "dice", "trips"],
-            "projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION": ["dice", "trips"],
+            "projects/commons/backend/migrations/dice_schema_contract.sql": ["dice", "trips"],
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
             "projects/commons/backend/floor_planner/migrations/0001_floor_planner_documents.sql": ["floor_planner"],
@@ -483,8 +483,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/jobs/dice_rating_rebuild.py": ["dice"],
             "projects/commons/backend/jobs/espn_lineup.py": ["espn"],
             "scripts/trips-dev.py": ["trips"],
-            "scripts/check-floor-planner-migration-contract.sh": ["floor_planner"],
-            "scripts/check-fridge-migration-contract.sh": ["fridge"],
+            "scripts/migrations.py": sorted(ci.BACKEND_PROJECTS),
             "scripts/check-fridge-health.sh": ["fridge"],
             "scripts/start-local-dice-backend.sh": ["dice"],
             "scripts/verify-commons-schema.sh": ["commons"],
@@ -553,7 +552,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/migration_runner.py",
             "projects/commons/backend/schema_catalog_v1.sql",
             "projects/commons/backend/tests/test_migration_upgrades.py",
-            "scripts/check-commons-migration-contract.sh",
+            "scripts/migrations.py",
             "infra/supabase/dice-local-table-grants.sql",
         ):
             with self.subTest(trigger=trigger):

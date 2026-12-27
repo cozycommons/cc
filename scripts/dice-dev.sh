@@ -97,11 +97,7 @@ run_verification() {
   "${npm_command[@]}" run lint
   "${npm_command[@]}" run build:check
   cd "$repo_dir"
-  "$repo_dir/scripts/check-dice-migration-contract.sh"
-  "$repo_dir/scripts/check-commons-migration-contract.sh"
-  "$repo_dir/scripts/check-floor-planner-migration-contract.sh"
-  "$repo_dir/scripts/check-cc-mcp-migration-contract.sh"
-  "$repo_dir/scripts/check-fridge-migration-contract.sh"
+  python3 "$repo_dir/scripts/migrations.py" check
   bash -n "$repo_dir"/scripts/*.sh "$repo_dir"/projects/commons/backend/*.sh
   if [[ -x "$repo_dir/projects/commons/backend/.venv/bin/python" ]]; then
     PYTHONPATH="$repo_dir/projects/commons/backend" \

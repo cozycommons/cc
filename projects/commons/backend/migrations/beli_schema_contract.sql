@@ -1,5 +1,5 @@
--- Production Beli schema attestation. Keep this contract synchronized with
--- BELI_SCHEMA_CONTRACT_VERSION whenever a Beli migration is added.
+-- Production Beli schema attestation. Review this contract whenever a
+-- Beli migration is added; `scripts/migrations.py check` requires it to reach every table.
 do $$
 declare
   object_name text;
