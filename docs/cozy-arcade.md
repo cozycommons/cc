@@ -119,6 +119,26 @@ Lobbies read their session through `useArcadeSession`, which treats a Dice
 guest's anonymous session as signed out. Google sign-in everywhere on Commons
 goes through `auth/googleSignIn.js`, which always asks which account to use.
 
+## Optional laptop watchdog
+
+Run `python3 scripts/arcade-watch.py --dry-run --json` to sample API readiness,
+ingest health, pager delivery and one rotating Kids launch. Dry runs still create
+a synthetic session but never send or change state. HTTP timings include the
+document, same-origin scripts and styles, and cover. They cannot detect Safari-only
+failures, JavaScript errors or blank frames.
+
+Keep these files in `~/.config/cozy-commons/` with mode 0600. Put just the private
+ntfy.sh topic name in `arcade-watch.topic`. The optional `perf.key` holds the
+ingest read key and [tester.key](test-accounts.md) enables synthetic sign-in.
+Absent keys show as `not covered`. Keep `cozy-tester.py` beside the watchdog.
+
+`--print-launchd` emits a five-minute LaunchAgent plist using the current script
+and interpreter paths. Offline samples and sleep gaps break confirmation.
+Two consecutive failures of the same check trigger a notice, with hourly
+reminders and one recovery. A failing game is retried before rotation resumes.
+Only the latest state is kept in `~/.local/state/cozy-commons/arcade-watch.json`.
+A sleeping laptop cannot monitor Arcade or replace the server pager.
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with

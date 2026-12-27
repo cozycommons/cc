@@ -1,0 +1,200 @@
+import importlib.util
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().with_name('arcade-watch.py')
+SPEC = importlib.util.spec_from_file_location('arcade_watch', SCRIPT)
+watch = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(watch)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        server = self.server
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        server.requests.append((self.path, self.headers.get('Authorization'), body))
+        status, mime, data = server.routes.get(self.path, (404, 'text/plain', b'private-error'))
+        if isinstance(data, dict):
+            data = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', mime)
+        if status == 307:
+            self.send_header('Location', data.decode())
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_GET
+
+
+class WatchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = HTTPServer(('127.0.0.1', 0), Handler)
+        cls.base = f'http://127.0.0.1:{cls.server.server_port}'
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.server.server_close)
+        cls.addClassCleanup(cls.server.shutdown)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.topic = self.root / 'arcade-watch.topic'
+        self.topic.write_text('local-only')
+        self.topic.chmod(0o600)
+        self.state = self.root / 'state.json'
+        config = patch.multiple(watch, API=self.base, INGEST=self.base, PLAYER=self.base,
+                                ONLINE=self.base + '/online', NTFY=self.base + '/',
+                                STATE=self.state, CONFIG=self.root)
+        config.start()
+        self.addCleanup(config.stop)
+        self.server.requests = []
+        self.routes = self.server.routes = {
+            '/online': (204, 'text/plain', b''),
+            '/ready': self.json({'status': 'ready'}),
+            '/v1/health': self.json({'ok': True}),
+            '/': self.json({'event': 'message'}),
+        }
+
+    def json(self, obj):
+        return 200, 'application/json', obj
+
+    def sample(self, minute, dry=False):
+        with patch.object(watch.time, 'time', return_value=1800000000 + minute * 60):
+            result = watch.watch(dry)
+        output = json.dumps(result) + (self.state.read_text() if self.state.exists() else '')
+        for secret in ('private-', 'local-only', 'cct_', '/arcade/w/'):
+            self.assertNotIn(secret, output)
+        return result
+
+    def notices(self):
+        messages = [json.loads(body) for path, _, body in self.server.requests if path == '/']
+        for message in messages:
+            self.assertEqual(message['topic'], 'local-only')
+        return [message['message'] for message in messages]
+
+    def test_launch_rotation_redirects_and_asset_failures(self):
+        (self.root / 'tester.key').write_text('cct_private-key')
+        (self.root / 'tester.key').chmod(0o600)
+        games = [dict(id=i, kind='web_bundle', group='Kids', thumb_url='/cover') for i in ('a', 'b')]
+        self.routes.update({
+            '/account/test-accounts/exchange': self.json({'access_token': 'private-token'}),
+            '/arcade/package': self.json({'games': games, 'version': '1'}),
+            '/arcade/sessions': self.json({'launch_url': self.base + '/arcade/w/private-ticket/'}),
+            '/arcade/w/private-ticket/': (200, 'text/html', b'<script src="game.js"></script>'
+                                         b'<link rel="stylesheet" href="/style">'
+                                         b'<script src="https://example.invalid/x"></script>'),
+            '/arcade/w/private-ticket/game.js': (307, 'text/plain', b'/shared'),
+            '/shared': (200, 'text/javascript', b'run()'),
+            '/style': (200, 'text/css', b'body{}'),
+            '/cover': (200, 'image/png', b'image'),
+        })
+        game = self.sample(0)['checks']['game']
+        self.assertEqual(game['status'], 'ok')
+        self.assertTrue({'script', 'style', 'cover', 'document'} <= game['ms'].keys())
+        self.assertEqual([(path, key) for path, key, _ in self.server.requests if key], [
+            ('/account/test-accounts/exchange', 'Bearer cct_private-key'),
+            ('/arcade/package', 'Bearer private-token'), ('/arcade/sessions', 'Bearer private-token')])
+        for minute, path, response, stage in [
+            (5, '/shared', (200, 'text/html', b'fallback'), 'script'),
+            (10, '/style', (200, 'text/css', b''), 'style'),
+            (15, '/cover', (500, 'image/png', b'private-error'), 'cover'),
+            (20, '/shared', (307, 'text/plain', b'https://example.invalid/x'), 'script'),
+        ]:
+            with patch.dict(self.routes, {path: response}):
+                self.assertEqual(self.sample(minute)['checks']['game']['stage'], stage)
+        choices = [json.loads(body)['game'] for p, _, body in self.server.requests if p == '/arcade/sessions']
+        self.assertEqual(choices, ['a', 'b', 'b', 'b', 'b'])
+
+    def test_pager_and_missing_keys(self):
+        checks = self.sample(0, dry=True)['checks']
+        self.assertFalse(self.state.exists())
+        for name in ('pager', 'game'):
+            self.assertEqual(checks[name]['status'], 'not covered')
+        (self.root / 'perf.key').write_text('private-read')
+        page = dict(count=2, told=1, failed_sends=0, closed_at=None, opened_at='2027-01-15T07:30:00Z')
+        pager = dict(configured=True, pages=[page])
+        self.routes['/v1/pager'] = self.json(pager)
+        self.assertEqual(self.sample(0)['status'], 'failed')
+        page['launches'] = [{'at': '2027-01-15T08:00:00Z'}]
+        self.assertEqual(self.sample(15)['status'], 'ok')
+        self.assertEqual(self.sample(16)['status'], 'failed')
+        page.update(failed_sends=1, told=2)
+        self.assertIn('delivery failed', self.sample(21)['message'])
+        self.assertIn(('/v1/pager', 'Bearer private-read', b''), self.server.requests)
+        (self.root / 'perf.key').unlink()
+        self.assertEqual(self.sample(26)['status'], 'unknown')
+        (self.root / 'perf.key').write_text('private-read')
+        page['closed_at'] = 'closed'
+        self.assertIn('recovered', self.sample(31)['message'])
+        pager['configured'] = False
+        self.assertEqual(self.sample(36)['status'], 'failed')
+
+    def test_offline_sleep_confirmation_repeat_and_recovery(self):
+        with patch.dict(self.routes, {'/ready': (503, 'text/plain', b'private-error')}):
+            self.sample(0)
+            with patch.dict(self.routes, {'/online': (200, 'text/html', b'portal')}):
+                self.assertEqual(self.sample(5)['status'], 'unknown')
+            self.sample(10)
+            self.sample(30)
+            previous = self.state.read_bytes()
+            self.assertIn('HTTP 503', self.sample(35, dry=True)['message'])
+            self.assertEqual(previous, self.state.read_bytes())
+            self.assertFalse(self.notices())
+            for minute in range(35, 95, 5):
+                self.sample(minute)
+            self.assertEqual(len(self.notices()), 1)
+            self.sample(95)
+            self.assertEqual(len(self.notices()), 2)
+        self.sample(100)
+        self.sample(105)
+        self.assertEqual(len(self.notices()), 3)
+        self.assertIn('recovered', self.notices()[-1])
+
+    def test_disconnect_during_probe_and_sleep_during_sample(self):
+        del self.routes['/ready']
+        self.sample(0)
+        original = watch.fetch
+
+        def disconnect(url, *args, **kwargs):
+            if url.endswith('/ready'):
+                self.routes['/online'] = (503, 'text/plain', b'')
+            return original(url, *args, **kwargs)
+
+        with patch.object(watch, 'fetch', disconnect):
+            self.assertEqual(self.sample(5)['status'], 'unknown')
+        self.routes['/online'] = (204, 'text/plain', b'')
+        self.sample(10)
+        with patch.object(watch.time, 'time', return_value=1800001500):
+            self.assertEqual(watch.decide({}, watch.sample(1800000900, 0), 1800000900, 0),
+                             ('unknown', None))
+        self.assertFalse(self.notices())
+
+    def test_retry_unsent_alert_and_recovery(self):
+        self.topic.chmod(0o644)
+        with patch.dict(self.routes, {'/v1/health': self.json({'ok': False})}):
+            self.sample(0)
+            self.assertEqual(self.sample(5)['notification'], 'failed')
+            self.assertFalse(self.notices())
+            self.topic.chmod(0o600)
+            self.assertEqual(self.sample(10)['notification'], 'sent')
+        with patch.dict(self.routes, {'/': (503, 'text/plain', b'private-error')}):
+            self.assertEqual(self.sample(15)['notification'], 'failed')
+        self.assertIn('recovered', self.sample(20)['message'])
+
+    def test_plist(self):
+        plist = plistlib.loads(subprocess.check_output([sys.executable, SCRIPT, '--print-launchd']))
+        self.assertEqual(plist['StartInterval'], 300)
+        self.assertEqual(plist['ProgramArguments'], [sys.executable, str(SCRIPT), '--json'])
