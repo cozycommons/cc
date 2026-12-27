@@ -245,6 +245,40 @@ export function totalMin(station) {
   return gone && station.wait_min == null ? null : station.expected_min ?? null;
 }
 
+// The parts of a time, rounded so they never add up to more than the total beside them. Under
+// half a minute, or rounded away to fit, a part is "<1 min".
+export function legs(parts, total) {
+  const shown = parts.map((m) => Math.round(m));
+  const limit = total == null ? Infinity : Math.max(1, Math.round(total));
+  while (shown.reduce((sum, m) => sum + m, 0) > limit) {
+    const over = shown.map((m, i) => (m > 0 ? m - parts[i] : -Infinity));
+    shown[over.indexOf(Math.max(...over))] -= 1;
+  }
+  return shown.map((m) => (m < 1 ? '<1 min' : mins(m)));
+}
+
+// Meters as a New Yorker reads them: "250 ft", then "0.2 mi".
+export function distance(m) {
+  if (m == null) return '—';
+  const feet = Math.max(50, Math.round((m * 3.28084) / 50) * 50);
+  return feet < 1000 ? `${feet} ft` : `${(m / 1609.344).toFixed(1)} mi`;
+}
+
+// How far a station is, in words. Looking for a dock from the saddle nobody walks, so it is a
+// distance; around a destination, the walk is the one left after you park.
+export function wayTo(station, need, fromYou) {
+  if (need !== 'dock') return `${mins(station.walk_min)} walk`;
+  return fromYou ? `${distance(station.distance_m)} away` : `${mins(station.walk_min)} walk from dock`;
+}
+
+// The one figure for a station: minutes in all, or how far to ride when a dock is open there now.
+export function reach(station, need, fromYou) {
+  const total = totalMin(station);
+  if (need !== 'dock' || !fromYou) return mins(total);
+  if (station.status !== 'empty' && station.status !== 'full') return distance(station.distance_m);
+  return total == null ? '—' : `Wait ~${mins(total)}`;
+}
+
 // Whether `a` beats `b` as shown on screen; an unknown time never wins or loses.
 export const isFaster = (a, b) => a != null && b != null && Math.max(1, Math.round(a)) < Math.max(1, Math.round(b));
 export const isSafer = (a, b) => a?.chance != null && b?.chance != null && tenths(a.chance) > tenths(b.chance);

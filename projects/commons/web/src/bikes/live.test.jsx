@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isFaster, isSafer, mins, spotKey, totalMin, usePolling } from './live.js';
+import { distance, isFaster, isSafer, legs, mins, spotKey, totalMin, usePolling } from './live.js';
 
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
 
@@ -105,5 +105,16 @@ describe('times', () => {
       isSafer({ chance: 0.9 }, { chance: null })]).toEqual([true, false, false]);
     // Both read "about 4 in 10".
     expect([isSafer({ chance: 0.42 }, { chance: 0.38 }), isSafer({ chance: 0.96 }, { chance: 0.94 })]).toEqual([false, true]);
+  });
+});
+
+describe('legs and distances', () => {
+  it.each([
+    [[0.4, 0.9], 1.3, ['<1 min', '1 min']], [[0.6, 0.6], 1.2, ['<1 min', '1 min']], [[0.3, 0.4], 0.7, ['<1 min', '<1 min']],
+    [[1.6, 1.6], 3.2, ['1 min', '2 min']], [[3, 4], 9, ['3 min', '4 min']], [[0.6, 2], null, ['1 min', '2 min']],
+  ])('%j of %s', (parts, total, shown) => expect(legs(parts, total)).toEqual(shown));
+
+  it('gives feet up close, then miles', () => {
+    expect([null, 5, 39, 76, 262, 300, 330, 3000].map(distance)).toEqual(['—', '50 ft', '150 ft', '250 ft', '850 ft', '0.2 mi', '0.2 mi', '1.9 mi']);
   });
 });

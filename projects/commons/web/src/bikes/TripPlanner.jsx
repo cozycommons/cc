@@ -4,6 +4,7 @@ import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import { mapsDirectionsUrl, mins } from './live.js';
 import { isMapLink } from './mapLink.js';
+import { EbikeToggle } from './Mode.jsx';
 import { PasteLinkRow, usePlaceResults } from './PlaceSearch.jsx';
 import { classicCue, OddsPill, toneOf } from './StationParts.jsx';
 import { ridingTips } from './tips.js';
@@ -181,11 +182,7 @@ export function TripBar({
               aria-selected={leave === l.minutes} onClick={() => onLeave(l.minutes)}>{l.label}</button>
           ))}
         </div>
-        <button type="button" role="switch" aria-checked={ebike}
-          className={`bk-pill-opt bk-pill-opt--ebike${ebike ? ' is-on' : ''}`}
-          onClick={() => onEbike(!ebike)}>
-          <Zap size={14} aria-hidden="true" /> E-bike
-        </button>
+        <EbikeToggle on={ebike} onChange={onEbike} />
       </div>
     </div>
   );
@@ -198,7 +195,7 @@ function TripLeg({ kind, station, noun, onInspect, action }) {
   return (
     <li className={`bk-step bk-step--${kind}`}>
       <div className="bk-step__row">
-        <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station.station_id)}>
+        <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station, noun)}>
           <b>{station.station}</b>
           <span className="bk-step__facts">{count} {what} now{cue && `, ${cue[0].toLowerCase()}${cue.slice(1)}`} <OddsPill p={station.chance} /></span>
         </button>
