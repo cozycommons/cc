@@ -38,6 +38,17 @@ describe('immutable asset scope', () => {
   });
 });
 
+describe('Fantasy document', () => {
+  const [, pattern, block] = config.match(/location ~\* (\^\/fantasy\S+) \{([^}]+)\}/);
+  it.each(['/fantasy', '/fantasy/', '/Fantasy/1-2', '/fantasy/connect'])('serves %s from its own document', path => expect(new RegExp(pattern, 'i').test(path)).toBe(true));
+  it.each(['/fantasyland', '/', '/dice/fantasy'])('leaves %s to the shared app', path => expect(new RegExp(pattern, 'i').test(path)).toBe(false));
+  it('revalidates the document and never serves it at a path its router does not know', () => {
+    expect(block).toContain('try_files /fantasy.html =404;');
+    expect(block).toContain('"no-cache" always');
+    expect(config).toMatch(/location = \/fantasy\.html \{\s+return 302 \/fantasy;/);
+  });
+});
+
 describe('enforced CSP', () => {
   const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
   it('uses the normalized original route and retains headers in caching locations', () => {
