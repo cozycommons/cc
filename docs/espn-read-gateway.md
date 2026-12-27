@@ -1,9 +1,10 @@
 # Durable GET gateway
 
 `espn.read_gateway.ReadGateway` is a standalone stdlib primitive copied from
-Courtside. It has no application imports and accepts only GET requests. Callers
-supply a private storage directory, host buckets, budgets, credential scopes,
-TTL, decoding and validation. Cache bodies, pacing, cooldowns, budgets and
+Courtside (a standalone repository). It has no application imports and accepts
+only GET requests. Callers supply a private storage directory, host buckets,
+budgets, credential scopes, TTL, decoding and validation. Cache bodies, pacing,
+cooldowns, budgets and
 invalidation epochs are shared through SQLite; file locks and Futures coalesce
 fills across processes and threads. Compressed and expanded bodies are capped.
 Fresh reads bypass caches and fill coalescing, and writes can invalidate a scope

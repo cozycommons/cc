@@ -40,23 +40,6 @@ TEST_FILES = [
 
 
 class SelectionTests(unittest.TestCase):
-    def test_courtside_paths_select_only_its_own_suite(self):
-        for path in ["projects/courtside/backend/nbastats/clean.py", "projects/courtside/tests/test_nbastats.py", "projects/courtside/requirements.txt"]:
-            with self.subTest(path=path):
-                plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend"])
-        self.assertEqual([j for j in ci.JOBS if ci.select(["projects/courtside/README.md"], TEST_FILES)[j]], [])
-
-    def test_courtside_frontend_and_shared_contracts(self):
-        for path in ["frontend/Home.jsx", "frontend/package-lock.json", "tests/home-view.test.mjs"]:
-            with self.subTest(path=path):
-                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-frontend"])
-        for path in ["frontend/simulation-contract.js", "frontend/home-integrity.js", "tests/fixtures/simulation-dashboard.json"]:
-            with self.subTest(path=path):
-                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend", "courtside-frontend"])
-
     def test_chat_paths_select_the_chat_suite(self):
         for path in ["projects/chat/Dockerfile", "projects/chat/compose.yaml", "projects/chat/server.mjs", "projects/chat/package-lock.json"]:
             with self.subTest(path=path):
@@ -587,27 +570,6 @@ class SelectionTests(unittest.TestCase):
         self.assertFalse(any(ci.select([], TEST_FILES)[job] for job in ci.JOBS))
         with self.assertRaises(ValueError):
             ci.select(["projects/commons/backend/dice/routes.py"], [])
-
-
-class CourtsideShardTests(unittest.TestCase):
-    def test_shards_cover_every_non_deferred_file_once(self):
-        root = Path(__file__).resolve().parents[1] / "projects/courtside"
-        shards = [ci.courtside_shard(root, shard) for shard in (1, 2, 3)]
-        expected = {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
-        expected -= set((root / ".train-deferred").read_text().splitlines())
-        self.assertTrue(all(shards))
-        self.assertCountEqual([path for shard in shards for path in shard], expected)
-
-    def test_shards_skip_deferred_files_and_keep_nested_tests(self):
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            (root / "tests/nested").mkdir(parents=True)
-            for path in ["tests/nested/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/conftest.py"]:
-                (root / path).touch()
-            (root / ".train-deferred").write_text("tests/test_b.py\n")
-            self.assertEqual(ci.courtside_shard(root, 1), ["tests/nested/test_a.py"])
-            self.assertEqual(ci.courtside_shard(root, 2), ["tests/test_c.py"])
-            self.assertEqual(ci.courtside_shard(root, 3), [])
 
 
 class BackendShardTests(unittest.TestCase):
