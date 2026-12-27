@@ -1,6 +1,6 @@
 # __TITLE__
 
-This private Cozy App uses `__SCOPE__` storage. With `user` each signed-in person gets a separate counter. With `singleton` everyone admitted to the app shares one counter.
+This private Cozy App uses `__SCOPE__` storage. With `singleton` (the default) the app stores all state in one SQLite Durable Object, scoping personal rows by `user.id` in action handlers. With `user` each signed-in person gets a separate SQLite Durable Object.
 
 Edit [the actions](src/app.ts) and [the React client](frontend/main.tsx) together. After shipping, append SQL to `migrations` and preserve existing schema text. Only actions marked with `mcp` are available through Commons Remote MCP.
 

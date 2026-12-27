@@ -6,9 +6,9 @@ ask one question:
 > **Does this need shared Postgres, cross-user queries, or Commons Account
 > credential linking?**
 
-- **No** (standalone user-facing app with per-user or per-resource state): build
+- **No** (standalone user-facing app with app-scoped state): build
   a **Cozy App** (`projects/<slug>/` on Cloudflare Workers + SQLite Durable
-  Objects; see [Cozy Apps architecture](apps/COZY-APP.md)). Keeping isolated
+  Objects, singleton DO by default; see [Cozy Apps architecture](apps/COZY-APP.md)). Keeping isolated
   projects out of the shared API process keeps their dependencies and bugs out
   of the same credential blast radius as `SUPABASE_SERVICE_KEY` and everyone's
   `*_CREDENTIALS_KEY`.
@@ -89,9 +89,9 @@ order without breaking active users:
    - Fold secret refresh into the project's `*_link_account` RPC (matching
      ESPN's `espn_claim_account_proven`) when next touching each connector.
 4. **Move isolated apps out of the shared FastAPI process into Cozy Apps:**
-   - Candidates that do not need shared Postgres or cross-user relational
-     queries (such as personal trackers or standalone telemetry/planners) can
-     move to Cloudflare Workers + per-user SQLite Durable Objects
-     (`docs/apps/COZY-APP.md`), shrinking the set of secrets held inside the
-     shared API process.
+   - Candidates that do not need shared Postgres coupling or Commons Account
+     credential linking (such as standalone trackers, planners, or telemetry)
+     can move to Cloudflare Workers + SQLite Durable Objects (singleton DO by
+     default; see `docs/apps/COZY-APP.md`), shrinking the set of secrets held
+     inside the shared API process.
 

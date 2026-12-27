@@ -8,10 +8,11 @@ import { parseOptions, registerApp } from './create-cozy-app.mjs';
 const owner = '11111111-1111-4111-8111-111111111111';
 const options = parseOptions(['book-shelf', '--owner', owner]);
 
-test('new projects default to user scope and skip registration without an owner', () => {
+test('new projects default to singleton scope and skip registration without an owner', () => {
   assert.deepEqual(parseOptions(['book-shelf']), {
-    slug: 'book-shelf', scope: 'user', owner: undefined, register: false,
+    slug: 'book-shelf', scope: 'singleton', owner: undefined, register: false,
   });
+  assert.equal(parseOptions(['count', '--scope', 'user']).scope, 'user');
   assert.equal(parseOptions(['count', '--scope', 'singleton']).scope, 'singleton');
   assert.equal(parseOptions(['count', '--register', '--owner', owner]).register, true);
 });

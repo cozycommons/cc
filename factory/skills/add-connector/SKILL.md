@@ -11,10 +11,10 @@ Ask whether the feature actually needs shared Postgres, cross-user queries, or
 Commons Account credential linking:
 
 - **No** → Build a standalone **Cozy App** (`projects/<slug>/` on Cloudflare
-  Workers + per-user SQLite Durable Objects; see `.agents/skills/cozy-app/SKILL.md`
-  and `docs/apps/COZY-APP.md`). Keeping isolated projects out of the shared
-  FastAPI process keeps them outside the blast radius of `SUPABASE_SERVICE_KEY`
-  and every `*_CREDENTIALS_KEY`.
+  Workers + SQLite Durable Objects, singleton DO by default; see
+  `.agents/skills/cozy-app/SKILL.md` and `docs/apps/COZY-APP.md`). Keeping
+  isolated projects out of the shared FastAPI process keeps them outside the
+  blast radius of `SUPABASE_SERVICE_KEY` and every `*_CREDENTIALS_KEY`.
 - **Yes** → Follow the paved road below.
 
 ## 2. Never copy legacy files

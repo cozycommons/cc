@@ -18,14 +18,14 @@ remains separate during migration.
 
 ## Project placement policy
 
-New standalone TS/JS + React apps with isolated state (per-user, per-resource,
-or singleton) default to the **Cozy App** architecture
-([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on Cloudflare Workers +
-SQLite Durable Objects), avoiding new Coolify containers and shared Postgres
-migrations while reusing Commons auth, WebMCP, Remote MCP, and automatic
-`wrangler deploy` CI/CD.
+New standalone TS/JS + React apps with app-scoped state default to the
+**Cozy App** architecture ([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on
+Cloudflare Workers + a singleton SQLite Durable Object per app by default, with
+per-user or per-resource DOs used selectively), avoiding new Coolify containers
+and shared Postgres migrations while reusing Commons auth, WebMCP, Remote MCP,
+and automatic `wrangler deploy` CI/CD.
 
-Features that need cross-user relational queries across all users or Commons
+Features that need shared Postgres coupling across Commons features or Commons
 Account credential linking default to the shared frontend and FastAPI API.
 Heavy CPU, Python/native dependencies, or persistent host volumes justify a
 separate VPS runtime or background worker. Creating any separate service should
@@ -39,8 +39,8 @@ or changing its current routing, frontend packaging, storage or worker setup.
 
 | Project needs | Default placement |
 | --- | --- |
-| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
-| Cross-user relational queries across all users (leaderboards, global ratings) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
+| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
+| Commons-wide relational features (shared Postgres coupling across Commons features) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
 | Slow or intensive background jobs | Shared frontend/API with a separate worker |
 | >10 ms CPU compute, Python/native dependencies, large media/persistent host storage, special hardware, or an upstream non-Worker server | Separate VPS/Coolify runtime for the workload that needs those properties |
 | Independent releases because shared deployments cause actual disruption | Consider extracting to a Cozy App (if eligible) or separate API/worker |

@@ -27,6 +27,7 @@ test('create, register, build, and check a private app with generated MCP tools'
   const run = (cwd, ...args) => execFileSync('npm', args, { cwd, encoding: 'utf8', stdio: 'pipe' })
   const sync = (...args) => run(root, 'run', 'cozy:sync', '--', slug, ...args)
   run(root, 'run', 'cozy:create', '--', slug, '--owner', '10000000-0000-4000-8000-000000000001')
+  assert.match(read(`projects/${slug}/src/app.ts`), /scope: "singleton"/)
   const catalog = () => JSON.parse(read('projects/commons/backend/cc_mcp/cozy_apps.json'))[slug]
   assert.deepEqual(catalog().increment.example, { amount: 1 })
   assert.equal(catalog().increment.inputSchema.properties.amount.minimum, 1)

@@ -65,8 +65,8 @@ doc. Read it before working on an unfamiliar feature; update it when you add one
 
 | Project | Default home |
 | --- | --- |
-| Standalone TS/JS + React app with isolated state, ≤10 ms CPU per request, ≤3 MiB gzipped Worker | [Cozy App](docs/apps/COZY-APP.md): Cloudflare Worker + SQLite Durable Object in `projects/<slug>/`, behind `infra/apps/edge/` |
-| Queries across users, or Commons Account connectors | Shared frontend and API in `projects/commons/` |
+| Standalone TS/JS + React app with app-scoped state, ≤10 ms CPU per request, ≤3 MiB gzipped Worker | [Cozy App](docs/apps/COZY-APP.md): Cloudflare Worker + SQLite Durable Object (singleton DO by default; selective per-user/per-resource DO) in `projects/<slug>/`, behind `infra/apps/edge/` |
+| Commons-wide relational features (shared Postgres coupling), or Commons Account connectors | Shared frontend and API in `projects/commons/` |
 | Heavy compute, Python or native dependencies, persistent host volumes | Separate VPS/Coolify runtime or worker |
 
 Record the reason and tradeoffs of any separate service in the project's docs. Read the
