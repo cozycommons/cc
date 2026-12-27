@@ -33,8 +33,8 @@ function open(Module, { zombies = () => ZOMBIES, firstFrameMs = 900, types = ['l
     running: () => refresh !== null,
     tick(ms) { now += ms; const run = refresh; refresh = null; run?.(now); },
     wait(ms) { now += ms; },
-    longTask: (startTime, duration) => report([{ startTime, duration }]),
-    queueTask: (startTime, duration) => { pending = [{ startTime, duration }]; },
+    longTask: (startTime, duration, more) => report([{ startTime, duration, blockingDuration: duration - 50, ...more }]),
+    queueTask: (startTime, duration, more) => { pending = [{ startTime, duration, blockingDuration: duration - 50, ...more }]; },
     show: () => shown(),
     now: () => now,
   };
@@ -53,7 +53,7 @@ function ringEngine(bootedAt = 0) {
       _rex_webgpu_presented_frames: () => 100,
       _rex_bo1_mouse_stat: (i) => [0, 0, 90, -5][i],
       _rex_webgpu_hitch_count: () => ring.length,
-      _rex_webgpu_hitch_read: (i, field) => (i >= Math.max(0, ring.length - 128) && i < ring.length ? ring[i][field] : NaN),
+      _rex_webgpu_hitch_read: (i, field) => (i >= Math.max(0, ring.length - 128) && i < ring.length ? ring[i][field] ?? NaN : NaN),
       _rex_webgpu_perf_reset: () => { ring = []; },
     },
   };
@@ -156,10 +156,73 @@ describe('hitches from the ring of the engine', () => {
     engine.hitch(1200, 100, 1);
     engine.hitch(1200, 100, 0);
     game.tick(200);
-    game.longTask(1100, 40);
+    game.longTask(1100, 40, { blockingDuration: 1 });
     expect(game.perf.hitches().map((one) => [one.cause, one.loaf_ms])).toEqual([['js_main_thread', 80], ['unattributed', 40], ['pipeline_compile', 40], ['unattributed', 40]]);
-    game.queueTask(1150, 30);
+    game.queueTask(1150, 30, { blockingDuration: 1 });
     expect(game.perf.hitches().map((one) => one.cause)).toEqual(['js_main_thread', 'js_main_thread', 'pipeline_compile', 'js_main_thread']);
+  });
+
+  it('does not blame the page for a long frame that only waited for the GPU', () => {
+    const engine = ringEngine();
+    const game = open(engine.module);
+    game.wait(1000);
+    engine.hitch(1000, 120, 7);
+    game.tick(0);
+    game.longTask(880, 120, { blockingDuration: 0, scripts: [{ duration: 4, sourceURL: 'https://a.test/x.js', sourceFunctionName: 'tick' }] });
+    expect(game.perf.hitches()).toMatchObject([{ cause: 'cpu_or_gpu_bound', loaf_ms: 0, loaf_script: null }]);
+  });
+
+  it('counts no more than the blocking part of a long frame', () => {
+    const engine = ringEngine();
+    const game = open(engine.module);
+    game.wait(1000);
+    engine.hitch(1000, 200, 7);
+    game.tick(0);
+    game.longTask(800, 200, { blockingDuration: 10 });
+    expect(game.perf.hitches()).toMatchObject([{ cause: 'cpu_or_gpu_bound', loaf_ms: 60 }]);
+  });
+
+  it.each([
+    ['https://api.example.test/arcade/bo1/match.mjs?fridge_token=secret#fridge_token=secret', 'readState', 'match.mjs readState'],
+    ['https://api.example.test/arcade/bo1/play#fridge_token=a/secret', '', 'play'],
+    ['blob:https://api.example.test/6f1c-secret', '_fd_write', 'blob _fd_write'],
+    ['', '', null],
+  ])('names the longest script of a frame that blocked, without its address: %s', (sourceURL, sourceFunctionName, name) => {
+    const engine = ringEngine();
+    const game = open(engine.module);
+    game.wait(1000);
+    engine.hitch(1000, 120, 7);
+    game.tick(0);
+    const scripts = [{ duration: 5, sourceURL: 'https://a.test/small.js', sourceFunctionName: 'small' }, { duration: 100, sourceURL, sourceFunctionName }];
+    game.longTask(880, 120, { blockingDuration: 80, scripts });
+    expect(game.perf.hitches()).toMatchObject([{ cause: 'js_main_thread', loaf_ms: 120, loaf_script: name }]);
+    expect(JSON.stringify(game.perf.snapshot())).not.toContain('secret');
+  });
+
+  it('takes the whole of a long task in a browser that has no long animation frames', () => {
+    const engine = ringEngine();
+    const game = open(engine.module, { types: ['longtask'] });
+    expect(game.watched).toEqual(['longtask']);
+    game.wait(1000);
+    engine.hitch(1000, 100, 0);
+    game.tick(0);
+    game.longTask(920, 80, { blockingDuration: undefined });
+    expect(game.perf.hitches()).toMatchObject([{ cause: 'js_main_thread', loaf_ms: 80, loaf_script: null }]);
+  });
+
+  it('reads the 28 fields and the newer causes, and null for the fields that a build lacks', () => {
+    const names = ['worker_busy_ms', 'ring_wait_ms', 'wait_reg_mem_ms', 'tex_load_ms', 'tex_load_bytes', 'compute_compile_ms', 'submits', 'passes', 'pass_breaks', 'gpu_lag_frames', 'prewarm_left', 'modules_released'];
+    const values = names.map((_, i) => i + 100);
+    const engine = ringEngine();
+    const game = open(engine.module);
+    game.wait(1000);
+    [8, 9, 10].forEach((cause) => engine.hitch(1000, 40, cause, Object.fromEntries(values.map((value, i) => [i + 16, value]))));
+    engine.hitch(1000, 40, 7);
+    const seen = game.perf.hitches();
+    expect(seen.map((one) => one.cause)).toEqual(['prewarm_module_release', 'compute_compile', 'guest_cpu_wait', 'cpu_or_gpu_bound']);
+    expect(names.map((name) => seen[0][name])).toEqual(values);
+    expect(names.map((name) => seen[3][name])).toEqual(names.map(() => null));
+    expect(seen[3]).toMatchObject({ seq: 4, frame_ms: 40, draws: 500, t_ms: 1000 });
   });
 
   it('sums up causes and the worst five, and starts clean after a reset', () => {

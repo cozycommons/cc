@@ -2,11 +2,18 @@ const HITCH_MS = 25;
 const RING = 128;
 const KEPT = 2000;
 const KEPT_TASKS = 64;
-// The order of `rex_webgpu_hitch_read`.
+// The order of `rex_webgpu_hitch_read`. Builds with 16 fields end at `t_ms`, and the page reports null for the rest.
 const FIELDS = ['seq', 'frame_ms', 'pipeline_compile_ms', 'new_pipelines', 'shader_compile_ms', 'new_shaders', 'texture_unpack_ms',
-  'textures_uploaded', 'vertex_upload_kb', 'draws', 'swap_wait_ms', 'web_io_retries_delta', 'web_io_pending', 'skipped_draws', 'cause_id', 't_ms'];
-const CAUSES = ['unattributed', 'pipeline_compile', 'shader_compile', 'texture_unpack', 'vertex_upload', 'fridge_io', 'swap_wait', 'cpu_or_gpu_bound'];
+  'textures_uploaded', 'vertex_upload_kb', 'draws', 'swap_wait_ms', 'web_io_retries_delta', 'web_io_pending', 'skipped_draws', 'cause_id', 't_ms',
+  'worker_busy_ms', 'ring_wait_ms', 'wait_reg_mem_ms', 'tex_load_ms', 'tex_load_bytes', 'compute_compile_ms', 'submits', 'passes',
+  'pass_breaks', 'gpu_lag_frames', 'prewarm_left', 'modules_released'];
+const NEWER_FIELDS = Object.fromEntries(FIELDS.slice(16).map((field) => [field, null]));
+const CAUSES = ['unattributed', 'pipeline_compile', 'shader_compile', 'texture_unpack', 'vertex_upload', 'fridge_io', 'swap_wait', 'cpu_or_gpu_bound',
+  'prewarm_module_release', 'compute_compile', 'guest_cpu_wait'];
 const TIMED = [[1, 'pipeline_compile_ms'], [2, 'shader_compile_ms'], [3, 'texture_unpack_ms']];
+
+// A long task counts as blocking from this point on.
+const LONG_TASK_MS = 50;
 
 const fixed = (value, digits) => (value === null ? null : Number(value.toFixed(digits)));
 
@@ -16,6 +23,17 @@ function causeOf(hitch) {
   if (ms >= 8 || ms >= 0.3 * hitch.frame_ms) return cause;
   if (hitch.web_io_retries_delta > 0 || hitch.web_io_pending > 0) return 5;
   return hitch.draws >= 100 ? 7 : 0;
+}
+
+// The page address can carry a token, so only the file name is kept. The engine itself runs from a blob.
+function scriptName({ sourceURL = '', sourceFunctionName = '' }) {
+  const path = sourceURL.split(/[?#]/)[0];
+  const file = /^(blob|data):/.exec(path)?.[1] ?? path.split('/').pop();
+  return [file, sourceFunctionName].filter(Boolean).join(' ') || null;
+}
+function topScript(scripts = []) {
+  const [top] = [...scripts].sort((a, b) => b.duration - a.duration);
+  return top ? scriptName(top) : null;
 }
 
 // `boot` is filled in by the page: startedAt, firstFrameMs, wasmFetchMs, wasmCompileMs, thaws and errors.
@@ -40,13 +58,19 @@ export function createPerf({ boot, zombies = () => null, map = null, page = wind
   let shownAt = -Infinity;
 
   function blame(hitch, task) {
-    hitch.entry.loaf_ms += Math.max(0, Math.min(hitch.to, task.to) - Math.max(hitch.from, task.from));
+    const ms = Math.min(task.busy, Math.min(hitch.to, task.to) - Math.max(hitch.from, task.from));
+    if (ms <= 0) return;
+    hitch.entry.loaf_ms += ms;
+    if (ms > hitch.longest) { hitch.longest = ms; hitch.entry.loaf_script = task.script; }
     if (hitch.open && hitch.entry.loaf_ms >= hitch.entry.frame_ms * 0.5) hitch.entry.cause = 'js_main_thread';
   }
   // The browser reports a long task after its frame, so either one can arrive first.
   function keepTasks(entries) {
-    for (const { startTime, duration } of entries) {
-      const task = { from: startTime, to: startTime + duration };
+    for (const { startTime, duration, blockingDuration, scripts } of entries) {
+      // A long animation frame also lasts while the page waits for the GPU. Only its blocking part is work of the page.
+      if (type === 'long-animation-frame' && !(blockingDuration > 0)) continue;
+      const busy = type === 'long-animation-frame' ? blockingDuration + LONG_TASK_MS : duration;
+      const task = { from: startTime, to: startTime + duration, busy, script: topScript(scripts) };
       held.forEach((hitch) => blame(hitch, task));
       tasks.push(task);
     }
@@ -62,8 +86,8 @@ export function createPerf({ boot, zombies = () => null, map = null, page = wind
     if (from < shownAt) return;
     const now = zombies();
     const hitch = {
-      from, to, open,
-      entry: { ...entry, cause: CAUSES[entry.cause_id] ?? 'unattributed', loaf_ms: observer ? 0 : null, map: now?.map ?? map, round: now?.round ?? null, viewangles: viewangles(), alive: alive(now) },
+      from, to, open, longest: 0,
+      entry: { ...entry, cause: CAUSES[entry.cause_id] ?? 'unattributed', loaf_ms: observer ? 0 : null, loaf_script: null, map: now?.map ?? map, round: now?.round ?? null, viewangles: viewangles(), alive: alive(now) },
     };
     tasks.forEach((task) => blame(hitch, task));
     if (held.push(hitch) > KEPT) { held.shift(); dropped += 1; }
@@ -73,8 +97,11 @@ export function createPerf({ boot, zombies = () => null, map = null, page = wind
     if (count < cursor) cursor = 0;
     if (count - cursor > RING) { dropped += count - RING - cursor; cursor = count - RING; }
     for (; cursor < count; cursor += 1) {
-      const entry = Object.fromEntries(FIELDS.map((field, i) => [field, read('webgpu_hitch_read', cursor, i)]));
-      if (!Number.isFinite(entry.seq)) { dropped += 1; continue; }
+      const entry = Object.fromEntries(FIELDS.map((field, i) => {
+        const value = read('webgpu_hitch_read', cursor, i);
+        return [field, Number.isFinite(value) ? value : null];
+      }));
+      if (entry.seq === null) { dropped += 1; continue; }
       // The engine counts from its own start, which is no later than any hitch was seen.
       engineBoot = Math.min(engineBoot, performance.now() - entry.t_ms);
       keep(entry, engineBoot + entry.t_ms, entry.cause_id === 0 || entry.cause_id === 7);
@@ -119,7 +146,7 @@ export function createPerf({ boot, zombies = () => null, map = null, page = wind
         shader_compile_ms: since('shaderMs'), new_shaders: since('shaders'),
         texture_unpack_ms: since('textureMs'), textures_uploaded: null,
         vertex_upload_kb: since('uploadKb'), draws: Math.round(since('draws')), swap_wait_ms: null,
-        web_io_retries_delta: since('retries'), web_io_pending: read('web_io_stat', 0), skipped_draws: since('skipped'), t_ms: at,
+        web_io_retries_delta: since('retries'), web_io_pending: read('web_io_stat', 0), skipped_draws: since('skipped'), t_ms: at, ...NEWER_FIELDS,
       };
       entry.cause_id = causeOf(entry);
       keep(entry, at, ![1, 2, 3].includes(entry.cause_id));
