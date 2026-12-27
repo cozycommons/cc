@@ -72,14 +72,6 @@ const SCENE_BUTTONS = [
   { id: 'leave', modeMatch: 'Away', label: 'Away', Icon: LogOut },
 ];
 
-const CAMERA_PRESETS = [
-  { id: 'iso', label: 'Iso' },
-  { id: 'top', label: 'Top' },
-  { id: 'living_room', label: 'Living' },
-  { id: 'bedroom', label: 'Bed' },
-  { id: 'kitchen', label: 'Kitchen' },
-];
-
 const QUICK_VOICE_PROMPTS = [
   'Set bedroom to 65',
   'Start vacuum',
@@ -154,7 +146,6 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
   const [undoStack, setUndoStack] = useState([]);
   const [redoStack, setRedoStack] = useState([]);
 
-  const [cameraPreset, setCameraPreset] = useState('iso');
   const [mintedToken, setMintedToken] = useState(null);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [voiceInput, setVoiceInput] = useState('');
@@ -418,11 +409,6 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
     runVoicePrompt(voiceInput);
   }
 
-  function handleSelectCamera(preset) {
-    setCameraPreset(preset);
-    stage3DRef.current?.setCameraPreset(preset);
-  }
-
   function handleSelectDevice(entityId, focusCamera = false) {
     setSelectedId(entityId);
     if (focusCamera && viewMode === '3d' && !editing) {
@@ -674,21 +660,6 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
               )}
 
               <div className="sh-stage-filters">
-                {viewMode === '3d' && !editing && (
-                  <div className="sh-cam-bar" role="group" aria-label="Camera angle">
-                    {CAMERA_PRESETS.map((cam) => (
-                      <button
-                        key={cam.id}
-                        type="button"
-                        className={`sh-cam-btn ${cameraPreset === cam.id ? 'is-active' : ''}`}
-                        onClick={() => handleSelectCamera(cam.id)}
-                      >
-                        {cam.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 <SegmentedControl
                   aria-label="Map layer"
                   value={layer}
@@ -707,6 +678,8 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
               {viewMode === '3d' && !editing ? (
                 <Apartment3DView
                   ref={stage3DRef}
+                  cooking={devices.find((device) => device.entity_id === 'switch.kitchen_cooking')}
+                  onBack={() => setParam('view', '2d', '3d')}
                   layout={activeLayout}
                   devices={filteredDevices}
                   roomSummary={roomSummary}
