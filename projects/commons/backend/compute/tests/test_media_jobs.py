@@ -1,15 +1,18 @@
 """End-to-end tests for compute.media_jobs (render_edit and generate_proxy)."""
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import shutil
 import subprocess
 import threading
 
 import pytest
 
+from compute import media_jobs
 from compute.jobs import Registry
 from compute.media_jobs import (
     GenerateProxyInput,
-    JOBS,
     RenderEditInput,
     encoder_args,
     generate_proxy_job,
@@ -83,6 +86,10 @@ def test_encoder_args_nvenc_and_libx264():
     assert 'libx264' in cpu_720 and '23' in cpu_720
 
 
+@pytest.mark.skipif(
+    shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None,
+    reason='ffmpeg/ffprobe not installed on runner',
+)
 def test_render_edit_and_generate_proxy_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'libx264')
     src1 = tmp_path / 'a.mp4'
@@ -135,6 +142,68 @@ def test_render_edit_and_generate_proxy_roundtrip(tmp_path, monkeypatch):
         assert len(server.blobs['/out/thumb.jpg']) > 100
         assert len(server.blobs['/out/proxy.mp4']) > 1000
         assert len(server.blobs['/out/audio.m4a']) > 500
+    finally:
+        server.close()
+
+
+def test_render_edit_and_generate_proxy_mocked_ffmpeg(tmp_path, monkeypatch):
+    monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'h264_nvenc')
+    commands = []
+
+    def fake_check_output(cmd, **kwargs):
+        return json.dumps({
+            'format': {'duration': '2.0'},
+            'streams': [
+                {'index': 0, 'codec_type': 'video', 'width': 1920, 'height': 1080},
+                {'index': 1, 'codec_type': 'audio'},
+            ],
+        }).encode()
+
+    def fake_run(cmd, **kwargs):
+        commands.append(cmd)
+        out = Path(cmd[-1])
+        out.write_bytes(b'fake-media-bytes')
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(media_jobs.subprocess, 'check_output', fake_check_output)
+    monkeypatch.setattr(media_jobs.subprocess, 'run', fake_run)
+
+    server = _MemoryBlobServer()
+    try:
+        server.blobs['/in/a.mp4'] = b'raw-source-bytes'
+        rdir = tmp_path / 'mock_render'
+        rdir.mkdir()
+        out = render_edit_job(
+            RenderEditInput(
+                quality='original',
+                sources=[{'asset_id': 'a', 'url': f'{server.base_url}/in/a.mp4'}],
+                clips=[{'asset_id': 'a', 'start_ms': 0, 'end_ms': 1000}],
+                output_put_url=f'{server.base_url}/out/render.mp4',
+                output_put_headers={'Content-Type': 'video/mp4'},
+            ),
+            rdir,
+        )
+        assert out.encoder == 'h264_nvenc'
+        assert out.duration_ms == 2000
+        assert server.blobs['/out/render.mp4'] == b'fake-media-bytes'
+        assert any('h264_nvenc' in c for c in commands)
+
+        pdir = tmp_path / 'mock_proxy'
+        pdir.mkdir()
+        pout = generate_proxy_job(
+            GenerateProxyInput(
+                source_url=f'{server.base_url}/in/a.mp4',
+                outputs={
+                    'thumbnail': {'url': f'{server.base_url}/out/t.jpg', 'headers': {'Content-Type': 'image/jpeg'}},
+                    'proxy': {'url': f'{server.base_url}/out/p.mp4', 'headers': {'Content-Type': 'video/mp4'}},
+                    'audio': {'url': f'{server.base_url}/out/a.m4a', 'headers': {'Content-Type': 'audio/mp4'}},
+                },
+            ),
+            pdir,
+        )
+        assert pout.encoder == 'h264_nvenc'
+        assert set(pout.uploaded) == {'thumbnail', 'proxy', 'audio'}
+        assert server.blobs['/out/p.mp4'] == b'fake-media-bytes'
     finally:
         server.close()
 

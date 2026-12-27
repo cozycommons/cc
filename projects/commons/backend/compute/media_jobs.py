@@ -125,12 +125,33 @@ class GenerateProxyOutput(BaseModel):
     encoder: str
 
 
+def _resolve_binary(env_var: str, binary: str) -> str:
+    configured = os.environ.get(env_var, '').strip()
+    if configured:
+        return configured
+    for candidate in (
+        Path.cwd() / 'ffmpeg' / 'bin' / binary,
+        Path.home() / '.local' / 'share' / 'crowdset-worker' / 'ffmpeg' / 'bin' / binary,
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return binary
+
+
+def _ffmpeg_bin() -> str:
+    return _resolve_binary('CC_MEDIA_FFMPEG', 'ffmpeg')
+
+
+def _ffprobe_bin() -> str:
+    return _resolve_binary('CC_MEDIA_FFPROBE', 'ffprobe')
+
+
 @lru_cache(maxsize=1)
 def _probe_nvenc() -> bool:
     try:
         res = subprocess.run(
             [
-                'ffmpeg', '-nostdin', '-v', 'error',
+                _ffmpeg_bin(), '-nostdin', '-v', 'error',
                 '-f', 'lavfi', '-i', 'color=c=black:s=256x256:d=0.1',
                 '-frames:v', '1', '-c:v', 'h264_nvenc', '-f', 'null', '-',
             ],
@@ -198,7 +219,7 @@ def _upload_file(url: str, headers: dict[str, str], source: Path) -> None:
 def _probe(path: Path) -> dict:
     raw = subprocess.check_output(
         [
-            'ffprobe', '-v', 'error', '-of', 'json',
+            _ffprobe_bin(), '-v', 'error', '-of', 'json',
             '-show_entries',
             'format=duration:stream=index,codec_type,width,height,duration:stream_disposition=attached_pic:stream_side_data=rotation',
             str(path),
@@ -298,7 +319,7 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
         fade = min(FADE_SAMPLES, samples // 2)
 
         cmd = [
-            'ffmpeg', '-y', '-nostdin', '-v', 'error',
+            _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
             '-ss', f'{clip.start_ms}ms', '-t', f'{duration_ms}ms',
             '-i', str(src),
         ]
@@ -375,7 +396,7 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
     output = work / 'render.mp4'
     subprocess.run(
         [
-            'ffmpeg', '-y', '-nostdin', '-v', 'error',
+            _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
             '-f', 'concat', '-safe', '0', '-i', str(manifest),
             '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
             str(output),
@@ -409,7 +430,7 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
         thumb = work / 'thumb.jpg'
         subprocess.run(
             [
-                'ffmpeg', '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
                 '-map', f"0:{stream['index']}", '-map_metadata', '-1', '-map_chapters', '-1',
                 '-vf', _square_pixel_scale(640, 640), '-frames:v', '1', '-q:v', '3', '-update', '1',
                 str(thumb),
@@ -424,7 +445,7 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
         proxy = work / 'proxy_720p.mp4'
         subprocess.run(
             [
-                'ffmpeg', '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
                 '-map', f"0:{stream['index']}", '-map', '0:a:0?',
                 '-map_metadata', '-1', '-map_chapters', '-1',
                 '-vf', _square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT),
@@ -443,7 +464,7 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
         audio = work / 'audio.m4a'
         subprocess.run(
             [
-                'ffmpeg', '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
                 '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000',
                 '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart',
                 str(audio),
