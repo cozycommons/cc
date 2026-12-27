@@ -32,6 +32,7 @@ from spotify.routes import router as spotify_router
 from espn.public_compression import PublicPredictionsCompression
 from floor_planner.routes import router as floor_planner_router
 from floor_planner.scans import router as floor_planner_scans_router
+from smart_home.bridge_routes import router as smart_home_bridge_router
 from smart_home.routes import router as smart_home_router
 from cc_mcp.server import create_agent_app
 from cc_mcp.registry import PROVIDERS as cc_mcp_providers
@@ -236,6 +237,7 @@ app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")
 app.include_router(floor_planner_scans_router, prefix="/floor-planner")
 app.include_router(smart_home_router, prefix="/smart-home")
+app.include_router(smart_home_bridge_router, prefix="/smart-home")
 app.include_router(dice_router, prefix="/dice")
 app.include_router(analytics_router, prefix="/track")
 app.include_router(admin_router, prefix="/admin")
