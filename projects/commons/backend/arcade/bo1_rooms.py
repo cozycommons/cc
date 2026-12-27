@@ -492,8 +492,10 @@ class Bo1RoomHub(BaseRoomHub):
         wt_relay_notify_start(code, {"type": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
         return payload
 
-    def peer_summary(self, code: str) -> dict[str, Any]:
+    def peer_summary(self, code: str, *, viewer_user_id: str) -> dict[str, Any]:
         room = self._room(code)
+        if viewer_user_id not in room.members:
+            raise self._room_not_found()
         connected = sorted(
             (m for m in room.members.values() if m.relay_connected and m.peer_ip is not None),
             key=lambda m: m.peer_ip or 0,
@@ -762,10 +764,10 @@ async def rejoin_bo1_room(
 @router.get("/rooms/{code}/peers")
 async def get_bo1_room_peers(
     code: str,
-    _user=Depends(current_user),
+    user=Depends(current_user),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
-    return hub.peer_summary(_checked_code(code))
+    return hub.peer_summary(_checked_code(code), viewer_user_id=str(user.id))
 
 
 @router.patch("/rooms/{code}")
