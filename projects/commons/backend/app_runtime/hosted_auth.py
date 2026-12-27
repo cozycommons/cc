@@ -189,7 +189,7 @@ def renewed_tokens(data, held):
     renewal = signed_in_tokens(data)
     user = data.get('user')
     owner = token_claims(held['token']).get('sub')
-    if (not renewal['refresh_token'] or not owner or not isinstance(user, dict) or user.get('id') != owner
+    if ('expires_in' not in data or not renewal['refresh_token'] or not owner or not isinstance(user, dict) or user.get('id') != owner
             or token_claims(renewal['token']).get('sub') != owner):
         raise ValueError('Incomplete renewal')
     return renewal
@@ -316,7 +316,8 @@ class HostedAuth:
             # Decode only AFTER Auth has validated this exact access token. No
             # unverified claim or user_metadata can establish identity/access.
             claims = token_claims(token)
-            if not isinstance(role, str) or not isinstance(metadata, dict) or claims.get('sub') != user_id:
+            if (not isinstance(role, str) or not isinstance(metadata, dict) or claims.get('sub') != user_id
+                    or not isinstance(data.get('is_anonymous', False), bool)):
                 raise ValueError('Invalid user answer')
         except (ValueError, KeyError, TypeError, AttributeError):
             # Supabase accepted the token, but the answer names no usable user. That is not a refusal.

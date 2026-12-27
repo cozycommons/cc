@@ -1641,8 +1641,9 @@ class Supabase:
         return f'header.{self.body}.{number}'
 
     def renewal(self, number, **changes):
-        return {'access_token': self.token(number), 'refresh_token': f'refresh-{number}', 'expires_in': 3600,
-                'user': {'id': OWNER}, **changes}
+        answer = {'access_token': self.token(number), 'refresh_token': f'refresh-{number}', 'expires_in': 3600,
+                  'user': {'id': OWNER}, **changes}
+        return {key: value for key, value in answer.items() if value is not ...}
 
     def sign_in(self, **options):
         return f'{SESSION}=' + self.api.hosted_auth.new_session(TRIP_HOST, self.token(0), **options)
@@ -1665,6 +1666,7 @@ LATE = {'refresh_token': 'refresh-0', 'expires_in': -1}
     {'role': 'authenticated'}, {'id': 'nobody', 'role': 'authenticated'}, {'id': 7, 'role': 'authenticated'},
     {'id': OWNER, 'role': None}, {'id': VIEWER, 'role': 'authenticated'},
     {'id': OWNER, 'role': 'authenticated', 'app_metadata': 'none'},
+    {'id': OWNER, 'role': 'authenticated', 'is_anonymous': 'false'},
 ])
 def test_an_upstream_failure_is_a_503_and_never_a_sign_out(supabase, broken):
     c, _, auth = supabase
@@ -1780,7 +1782,7 @@ def test_the_manager_answers_before_the_edge_gives_up(supabase, monkeypatch, stu
 @pytest.mark.parametrize('changes', [
     {'access_token': ''}, {'access_token': None}, {'access_token': 'not-a-jwt'}, {'access_token': 'a.W10.b'},
     {'refresh_token': ''}, {'refresh_token': None}, {'user': None}, {'user': {}}, {'user': {'id': VIEWER}},
-    {'expires_in': 0}, {'expires_in': '3600'},
+    {'expires_in': 0}, {'expires_in': '3600'}, {'expires_in': ...},  # ... leaves the field out
 ])
 def test_an_incomplete_renewal_never_replaces_working_tokens(supabase, changes):
     c, api, auth = supabase
