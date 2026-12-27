@@ -847,6 +847,127 @@ def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
     assert edge_check(c, cookie=session_cookie).json()['action'] == 'redirect'
 
 
+SPROUT_HOST = 'sprout.example.test'
+
+
+@pytest.fixture
+def native(edge):
+    c, api = edge
+    assert c.post('/api/apps', json={'name': 'sprout', 'viewers': True}, headers=bearer()).status_code == 201
+    return c, api
+
+
+def native_ticket(c, api):
+    """Start a sign-in as the native app does, then finish it in a sheet that is already signed in."""
+    started = c.get('/_commons/login?client=ios', headers=relay_headers(SPROUT_HOST))
+    state = started.cookies[LOGIN]
+    c.cookies.clear()
+    portal = api.hosted_auth.new_session('apps.example.test', 'owner-token')
+    returned = c.get(started.headers['location'], headers={'Cookie': f'{SESSION}={portal}'})
+    c.cookies.clear()
+    return state, returned
+
+
+def redeem(c, ticket, state, host=SPROUT_HOST, method='GET'):
+    answer = c.request(method, '/_commons/complete', params={'code': ticket},
+                       headers={**relay_headers(host), 'Cookie': f'{LOGIN}={state}'})
+    c.cookies.clear()
+    return answer
+
+
+def ticket_in(response):
+    return parse_qs(urlsplit(response.headers['location']).query)['code'][0]
+
+
+def test_native_sign_in_returns_to_the_app_and_sets_its_session(native, monkeypatch):
+    c, api = native
+    started = c.get('/_commons/login?client=ios', headers=relay_headers(SPROUT_HOST))
+    page = urlsplit(started.headers['location'])
+    state = started.cookies[LOGIN]
+    assert started.status_code == 307
+    assert (page.scheme, page.netloc, page.path) == ('https', 'apps.example.test', '/_commons/authorize')
+    assert parse_qs(page.query) == {'target': [SPROUT_HOST], 'state': [state], 'client': ['ios']}
+
+    c.cookies.clear()
+    to_login = c.get(started.headers['location'])
+    to_google = c.get(to_login.headers['location'])
+    assert urlsplit(to_google.headers['location']).netloc == 'project.supabase.co'
+    monkeypatch.setattr(api.hosted_auth, 'ask_auth', lambda *args, **kwargs: (200, {'access_token': 'owner-token'}))
+    signed_in = c.get('/_commons/callback?code=code')
+    returned = c.get(signed_in.headers['location'])
+    assert returned.status_code == 303
+    assert returned.headers['cache-control'] == 'no-store'
+    assert re.fullmatch(r'sprout-signin://complete\?code=[A-Za-z0-9_-]{43}', returned.headers['location'])
+
+    c.cookies.clear()
+    ticket = ticket_in(returned)
+    completed = redeem(c, ticket, state)
+    assert completed.status_code == 303
+    assert completed.headers['cache-control'] == 'no-store'
+    session = next(value for value in completed.headers.get_list('set-cookie') if value.startswith(SESSION + '='))
+    assert {'HttpOnly', 'Secure', 'Path=/', 'SameSite=lax'} <= set(session.split('; '))
+    assert 'Domain=' not in session and 'Max-Age=' in session
+    cookie = session.split(';')[0]
+    assert edge_check(c, host=SPROUT_HOST, cookie=cookie).json()['user_id'] == OWNER
+    assert redeem(c, ticket, state).status_code == 401
+
+
+def test_native_ticket_needs_its_own_sign_in_host_and_method(native):
+    c, api = native
+    state, returned = native_ticket(c, api)
+    ticket = ticket_in(returned)
+    for method in ('POST', 'HEAD'):
+        assert redeem(c, ticket, state, method=method).status_code == 405
+    assert redeem(c, ticket, state).status_code == 303
+
+    state, returned = native_ticket(c, api)
+    assert redeem(c, ticket_in(returned), 'another-sign-in').status_code == 401
+    state, returned = native_ticket(c, api)
+    assert redeem(c, ticket_in(returned), state, host=TRIP_HOST).status_code == 401
+
+
+def test_native_ticket_expires_after_a_minute(native, monkeypatch):
+    c, api = native
+    state, returned = native_ticket(c, api)
+    now = time.monotonic()
+    monkeypatch.setattr('app_runtime.hosted_auth.time.monotonic', lambda: now + 61)
+    assert api.hosted_auth.pending.get(state)
+    refused = redeem(c, ticket_in(returned), state)
+    assert refused.status_code == 401
+    assert SESSION not in refused.cookies
+
+
+@pytest.mark.parametrize('host, query', [
+    (SPROUT_HOST, 'client='), (SPROUT_HOST, 'client=IOS'), (SPROUT_HOST, 'client=android'),
+    (SPROUT_HOST, 'client=https://evil.test'), (SPROUT_HOST, 'client=evil://complete'),
+    (SPROUT_HOST, 'client=ios&client=evil'), (SPROUT_HOST, 'client=ios&client=ios'),
+    (TRIP_HOST, 'client=ios'), ('apps.example.test', 'client=ios'),
+])
+def test_sign_in_refuses_unknown_clients(native, host, query):
+    c, api = native
+    headers = {} if host == api.settings.portal else relay_headers(host)
+    response = c.get(f'/_commons/login?{query}', headers=headers)
+    assert response.status_code == 400
+    assert 'location' not in response.headers and 'set-cookie' not in response.headers
+    assert not api.hosted_auth.pending.entries
+
+
+@pytest.mark.parametrize('started_as, claimed, destination', [
+    ('', '&client=ios', f'https://{SPROUT_HOST}/_commons/complete'),
+    ('?client=ios', '', 'sprout-signin://complete'),
+    ('?client=ios', '&client=evil', 'sprout-signin://complete'),
+])
+def test_only_the_stored_sign_in_decides_where_a_ticket_goes(native, started_as, claimed, destination):
+    c, api = native
+    started = c.get('/_commons/login' + started_as, headers=relay_headers(SPROUT_HOST))
+    state = started.cookies[LOGIN]
+    assert ('client' in parse_qs(urlsplit(started.headers['location']).query)) is bool(started_as)
+    c.cookies.clear()
+    portal = api.hosted_auth.new_session('apps.example.test', 'owner-token')
+    returned = c.get(f'/_commons/authorize?target={SPROUT_HOST}&state={state}{claimed}', headers={'Cookie': f'{SESSION}={portal}'})
+    assert returned.headers['location'].split('?')[0] == destination
+
+
 @pytest.mark.parametrize('maintenance', [{'status': 'maintenance'}, {'maintenance': True}])
 def test_edge_blocks_maintenance_apps(edge, maintenance):
     c, api = edge
