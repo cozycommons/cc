@@ -170,12 +170,12 @@ function H1Lobby({ session, onLaunchUri }) {
 
   const coverOf = useArcadeCovers();
   const [meta, setMeta] = useState(null);
-  const [presets, setPresets] = useState(DEFAULT_PRESETS);
+  const presets = meta?.presets?.length ? meta.presets : DEFAULT_PRESETS;
   const [activePreset, setActivePreset] = useState('');
   const { supabase } = useSupabase();
   usePageTitle('Modern Warfare Remastered');
   const [metaError, setMetaError] = useState('');
-  const [copyError, setCopyError] = useState('');
+  const [copyError, setCopyError] = useState(null);
   const copyTimer = useRef(null);
   const copyId = useRef(0);
   const [copied, setCopied] = useState('');
@@ -208,14 +208,32 @@ function H1Lobby({ session, onLaunchUri }) {
     if (!currentUserId) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    request('h1/meta', 'GET', undefined, signal)
-      .then((data) => {
+    let retryTimer;
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      clearTimeout(retryTimer);
+      loading = true;
+      try {
+        const data = await request('h1/meta', 'GET', undefined, signal);
         if (signal.aborted) return;
         setMeta(data);
-        if (data.presets?.length) setPresets(data.presets);
-      })
-      .catch((err) => { if (!signal.aborted) setMetaError(err.message); });
-    return () => controller.abort();
+        setMetaError('');
+      } catch (err) {
+        if (signal.aborted) return;
+        setMetaError(err.message);
+        retryTimer = setTimeout(refresh, 4000);
+      } finally {
+        loading = false;
+      }
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      clearTimeout(retryTimer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [currentUserId, request]);
 
   const applyPresetToForm = (preset) => {
@@ -285,7 +303,7 @@ function H1Lobby({ session, onLaunchUri }) {
 
   useEffect(() => {
     setCopied('');
-    setCopyError('');
+    setCopyError(null);
     return () => { copyId.current += 1; clearTimeout(copyTimer.current); };
   }, [code]);
 
@@ -295,9 +313,16 @@ function H1Lobby({ session, onLaunchUri }) {
     if (id !== copyId.current) return;
     clearTimeout(copyTimer.current);
     setCopied(ok ? label : '');
-    setCopyError(ok ? '' : label === 'invite' ? text : 'Could not copy. Select the text above the button to copy it manually.');
+    setCopyError(ok ? null : {
+      label,
+      message: label === 'invite' ? text : 'Could not copy. Select the text above the button to copy it manually.',
+    });
     if (ok) copyTimer.current = setTimeout(() => setCopied(''), 2000);
   };
+
+  const copyFeedback = (label) => copyError?.label === label && (
+    <p className="halo-toast" role="status">{copyError.message}</p>
+  );
 
   const maps = meta?.maps || DEFAULT_MAPS;
   const gametypes = meta?.gametypes || DEFAULT_GAMETYPES;
@@ -488,7 +513,7 @@ function H1Lobby({ session, onLaunchUri }) {
               </div>
             </div>
 
-            {copyError && <p className="halo-toast" role="status">{copyError}</p>}
+            {copyFeedback('invite')}
             <p>
               <strong>{room.settings.map_label}</strong> · {room.settings.gametype_label} ·{' '}
               {room.settings.bots_count} bots ({room.settings.bot_difficulty_label}) · Up to {room.settings.max_clients} players
@@ -768,6 +793,7 @@ function H1Lobby({ session, onLaunchUri }) {
                   >
                     {copied === 'tunnel' ? 'Copied tunnel command' : 'Copy tunnel command'}
                   </button>
+                  {copyFeedback('tunnel')}
                 </div>
 
                 {room.launch.role === 'host' && room.launch.server_cfg && (
@@ -785,6 +811,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       >
                         {copied === 'cfg' ? 'Copied cozy_h1.cfg' : 'Copy cozy_h1.cfg'}
                       </button>
+                      {copyFeedback('cfg')}
                     </div>
                     <p>2. Launch your private local dedicated server:</p>
                     <pre>{serverCmd}</pre>
@@ -796,6 +823,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       >
                         {copied === 'server' ? 'Copied host command' : 'Copy host command'}
                       </button>
+                      {copyFeedback('server')}
                     </div>
                     {room.launch.bot_spawn_cmd && (
                       <>
@@ -818,6 +846,7 @@ function H1Lobby({ session, onLaunchUri }) {
                   >
                     {copied === 'client' ? 'Copied join command' : 'Copy join command'}
                   </button>
+                  {copyFeedback('client')}
                 </div>
               </div>
             )}

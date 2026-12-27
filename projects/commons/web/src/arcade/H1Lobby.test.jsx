@@ -387,6 +387,48 @@ describe('H1Lobby', () => {
     });
   });
 
+  it('retries failed metadata and clears the error when the tab returns', async () => {
+    let attempts = 0;
+    global.fetch = vi.fn(async (url) => {
+      if (!url.endsWith('/h1/meta')) return Response.json({});
+      attempts += 1;
+      if (attempts < 3) return Response.json({ detail: 'Presets offline' }, { status: 503 });
+      return Response.json({ ...META, presets: [{ ...PRESETS[0], name: 'Updated preset' }] });
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => { renderLobby(); });
+      expect(screen.getByRole('alert').textContent).toBe('Presets offline');
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      expect(attempts).toBe(2);
+      await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Updated preset' })).toBeTruthy();
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      expect(attempts).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a denied copy next to the launch command, then clears it on success', async () => {
+    const room = {
+      code: 'h1-copy', status: 'in_progress', is_host: false, settings: {}, members: [],
+      launch: { role: 'guest', tunnel_cmd: 'cozy-tunnel join', udp_port: 27016 },
+    };
+    global.fetch = vi.fn(async (url) => Response.json(url.endsWith('/meta') ? META : room));
+    navigator.clipboard.writeText.mockRejectedValueOnce(new Error('Copy denied'));
+    renderLobby('/arcade/h1/h1-copy');
+    const button = await screen.findByRole('button', { name: 'Copy tunnel command' });
+    fireEvent.click(button);
+    const feedback = await screen.findByRole('status');
+    expect(feedback.textContent).toContain('Could not copy');
+    expect(feedback.parentElement).toBe(button.parentElement);
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: 'Copied tunnel command' });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('waits for an invite without showing the create form and aborts on navigation', async () => {
     let signal;
     global.fetch = vi.fn(async (url, options) => {
