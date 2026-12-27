@@ -1807,6 +1807,7 @@ fn build_custom_state(val: &JsonVal) -> Result<GameState, String> {
         active_player,
         plays_left,
         flips_left: MAX_FLIPS_PER_TURN,
+        flip_trail: Vec::new(),
         debts_due,
         turn_number,
         decision,

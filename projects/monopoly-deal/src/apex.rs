@@ -11,6 +11,7 @@ use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::linear_policy::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
 use crate::search_pro::{after_counter, public_memory_sampling_multiplier, Belief, GrandmasterBot};
+use crate::suphx_net::{from_logit, SuphxNet};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
 use std::io;
@@ -1144,6 +1145,7 @@ fn blind_shell(state: &GameState, me: usize, catalog: Arc<Vec<CardDef>>) -> Game
         active_player: state.active_player,
         plays_left: state.plays_left,
         flips_left: state.flips_left,
+        flip_trail: state.flip_trail.clone(),
         debts_due: state.debts_due,
         turn_number: state.turn_number,
         decision: state.decision.clone(),
@@ -2706,7 +2708,7 @@ struct Planner<'a> {
     memo: HashMap<u64, f64>,
 }
 
-fn mix(mut z: u64) -> u64 {
+pub(crate) fn mix(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -3210,7 +3212,7 @@ fn linear_scores(policy: &LinearPolicyBot, s: &GameState, me: usize, feats: &[[f
 // ---------------------------------------------------------------------------
 
 /// Hand positions differ between sampled worlds, so tree edges are keyed by card kind instead.
-type EdgeKey = (Action, Option<CardKind>);
+pub(crate) type EdgeKey = (Action, Option<CardKind>);
 
 struct Edge {
     key: EdgeKey,
@@ -3577,6 +3579,137 @@ impl ApexBot {
             planner.utility(&spent)
         };
         self.win_logit(state, value)
+    }
+
+    /// What the planner means to do from `first` on this turn, each move with the redacted table it is
+    /// played on, assuming nobody interferes. Ends with `EndTurn` unless the line runs into a draw or
+    /// another player's decision.
+    fn line(&self, planner: &mut Planner, blind: &GameState, first: Action) -> Vec<(GameState, Action)> {
+        const NODES: usize = 24;
+        let me = planner.me;
+        let mut s = blind.clone();
+        let mut next = first;
+        let mut out = Vec::new();
+        loop {
+            let after = planner.simulate(&s, next);
+            out.push((s, next));
+            s = after;
+            let drew =
+                matches!(next, Action::PlayPassGo { .. } | Action::PlayGoAgain { .. } | Action::PlayToughLuck { .. });
+            let mine = !s.is_terminal() && s.active_player == me && matches!(s.decision, PendingDecision::MainTurn);
+            if drew || !mine || out.len() == 8 {
+                return out;
+            }
+            let mut legal = s.legal_actions();
+            if matches!(legal[0], Action::SettleDebt { .. }) {
+                return out;
+            }
+            legal.retain(|&a| !s.retraces(a));
+            let mut best = planner.utility(&s);
+            next = Action::EndTurn;
+            for a in planner.candidates(&s, &legal, 5, 2) {
+                planner.limit = planner.nodes + NODES;
+                let v = planner.action_value(&s, a, &planner.read.belief.jsn);
+                if v > best + 1e-9 {
+                    (best, next) = (v, a);
+                }
+            }
+            planner.limit = usize::MAX;
+        }
+    }
+
+    /// The part of the planned turn that depends on nobody else: it stops at the first draw or attack.
+    pub(crate) fn plan(&self, state: &GameState, first: Action) -> Vec<(GameState, Action)> {
+        let me = state.decision_player();
+        let blind = blind_state(state, me);
+        if !matches!(state.decision, PendingDecision::MainTurn) {
+            return vec![(blind, first)];
+        }
+        let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
+        let mut line = self.line(&mut Planner::new(&read), &blind, first);
+        if let Some(i) = line.iter().position(|(s, a)| attack_targets(s, *a).contains(&true)) {
+            line.truncate(i + 1);
+        }
+        line
+    }
+
+    /// Plays every pick out in the same sampled worlds until its owner starts another turn, then asks the
+    /// network, or the planner without one, who is winning. Returns one value per world for each pick.
+    pub(crate) fn reply_values(
+        &self,
+        state: &GameState,
+        legal: &[Action],
+        picks: &[usize],
+        worlds: usize,
+        net: Option<&SuphxNet>,
+    ) -> Vec<Vec<f64>> {
+        let me = state.decision_player();
+        let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
+        let blind = blind_state(state, me);
+        let mut planner = Planner::new(&read);
+        let main = matches!(state.decision, PendingDecision::MainTurn);
+        let lines: Vec<Vec<Action>> = picks
+            .iter()
+            .map(|&i| match main {
+                true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(_, a)| a).collect(),
+                false => vec![legal[i]],
+            })
+            .collect();
+        let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
+        let mut ends = Vec::with_capacity(worlds * lines.len());
+        for w in 0..worlds {
+            let mut rng = Rng::from_seed(mix(seed ^ w as u64));
+            let root = read.sample_world(state, &mut rng);
+            let noise = rng.next_u64();
+            for line in &lines {
+                let mut world = root.clone();
+                self.play_out(&mut world, line, me, &read, &mut Rng::from_seed(noise));
+                ends.push(world);
+            }
+        }
+        let (over, open): (Vec<usize>, Vec<usize>) = (0..ends.len()).partition(|&i| ends[i].winner.is_some());
+        let mut values = vec![0.0; ends.len()];
+        over.iter().for_each(|&i| values[i] = (ends[i].winner == Some(me)) as u8 as f64);
+        let odds = match net {
+            Some(net) => net.win_probs(&open.iter().map(|&i| ends[i].clone()).collect::<Vec<_>>(), me),
+            None => {
+                let guess = |&i: &usize| from_logit(self.win_logit(&ends[i], utility(&ends[i], me, &read)));
+                open.iter().map(guess).collect()
+            }
+        };
+        open.iter().zip(odds).for_each(|(&i, p)| values[i] = p);
+        (0..lines.len()).map(|k| values.iter().skip(k).step_by(lines.len()).copied().collect()).collect()
+    }
+
+    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
+    fn play_out(&self, world: &mut GameState, line: &[Action], me: usize, read: &Read, rng: &mut Rng) {
+        const NOISE: f64 = 2.5;
+        let mut line = line.iter();
+        world.step(*line.next().unwrap());
+        let mut left = world.active_player != me;
+        let mut on_plan = true;
+        for _ in 0..240 {
+            left |= world.active_player != me;
+            let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
+            if world.is_terminal() || (left && mine) {
+                return;
+            }
+            let legal = world.legal_actions();
+            if legal.is_empty() {
+                return;
+            }
+            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
+            on_plan &= !mine || planned.is_some();
+            let a = planned.copied().unwrap_or_else(|| {
+                if is_card_play(world) {
+                    let tactics = Tactics::new(world, read);
+                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
+                } else {
+                    reply_policy(world, &legal, read)
+                }
+            });
+            world.step(a);
+        }
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -4348,7 +4481,7 @@ fn class_of(classes: &[(EdgeKey, Vec<usize>)], index: usize) -> Option<usize> {
 }
 
 /// `edge_key`, extended to cards on the table: two $1M bills in one Bank are the same payment.
-fn twin_key(s: &GameState, a: Action) -> EdgeKey {
+pub(crate) fn twin_key(s: &GameState, a: Action) -> EdgeKey {
     let kind = |id: Option<&u16>| id.map(|&id| s.catalog[id as usize].kind);
     let me = &s.players[s.decision_player()];
     match a {

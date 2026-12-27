@@ -11,6 +11,8 @@ pub(crate) struct ActionMeta {
     pub hand_idx: Option<u8>,
     pub color: Option<Color>,
     pub target: Option<u8>,
+    /// What paying with this card takes off the bill, with any Shack that leaves with it.
+    pub pay_value: Option<u32>,
 }
 
 pub(crate) fn card_for_hand_slot(state: &GameState, seat: usize, hand_idx: u8) -> Option<u16> {
@@ -58,6 +60,11 @@ pub(crate) fn card_display_name(kind: CardKind) -> String {
     }
 }
 
+fn pay_value(state: &GameState, action: Action) -> Option<u32> {
+    let PendingDecision::PayDebt { payer, creditor, .. } = state.decision else { return None };
+    Some(state.clone().hand_over(payer, creditor, action))
+}
+
 pub(crate) fn seat_label(seat: usize) -> String {
     if seat == 0 {
         "You".into()
@@ -77,6 +84,7 @@ pub(crate) fn describe_action(state: &GameState, action: Action) -> ActionMeta {
         hand_idx: None,
         color: None,
         target: None,
+        pay_value: pay_value(state, action),
     };
 
     let card_info = |h: u8| -> (Option<u16>, String, u8) {

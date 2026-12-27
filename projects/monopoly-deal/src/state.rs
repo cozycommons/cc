@@ -51,6 +51,14 @@ impl PlayerState {
         self.sets[color.idx()].len() >= color.set_size() && self.has_non_rainbow_in(color, catalog)
     }
 
+    /// Whether losing card `idx` of `color` turns a full set into an incomplete one.
+    pub fn breaks_set(&self, color: Color, idx: usize, catalog: &[CardDef]) -> bool {
+        let mut after = self.sets[color.idx()];
+        after.remove(idx);
+        let solid = after.iter().any(|&id| !catalog[id as usize].kind.is_rainbow_wild());
+        self.is_complete_set(color, catalog) && (after.len() < color.set_size() || !solid)
+    }
+
     /// Cards forming the one full set of `color`: the earliest ones laid. A wild may not push a set
     /// past its size, so later cards belong to a separate, second set.
     pub fn full_set_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
@@ -480,6 +488,16 @@ impl PublicMemory {
     }
 }
 
+/// One wild move, as `GameState::retraces` remembers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flip {
+    /// The layout it left, counting properties laid since, and the sets complete in it.
+    pub(crate) left: u64,
+    pub(crate) sets: u8,
+    /// The kind of wild and the color it went to.
+    pub(crate) placed: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct GameState {
     pub ruleset: Ruleset,
@@ -491,6 +509,9 @@ pub struct GameState {
     pub active_player: usize,
     pub plays_left: u8,
     pub flips_left: u8,
+    /// The active player's wild moves since the last play that could give a reason to undo one. The rules
+    /// ignore it. Bots and the coach use it to never go in circles.
+    pub flip_trail: Vec<Flip>,
     /// Debts the active player already had when the turn began. Later ones wait a turn.
     pub debts_due: u8,
     pub turn_number: u32,
@@ -551,6 +572,7 @@ impl GameState {
             active_player: 0,
             plays_left: 3,
             flips_left: MAX_FLIPS_PER_TURN,
+            flip_trail: Vec::new(),
             debts_due: 0,
             turn_number: 1,
             decision: PendingDecision::MainTurn,
@@ -721,5 +743,88 @@ impl GameState {
             return Err(format!("Missing cards: {missing:?}"));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards::Color::*;
+    use crate::puzzles::Board;
+    use CardKind::*;
+
+    #[test]
+    fn a_set_breaks_only_when_it_is_incomplete_afterwards() {
+        let breaks = |color: Color, cards: &[CardKind]| {
+            let s = Board::new(Ruleset::Classic, 2).group(0, color, cards).done();
+            (0..cards.len()).map(|i| s.players[0].breaks_set(color, i, &s.catalog)).collect::<Vec<_>>()
+        };
+        let orange = Property(Orange);
+        assert_eq!(breaks(Orange, &[orange, orange, orange]), [true; 3]);
+        assert_eq!(breaks(Orange, &[orange, orange, orange, DualWild(Pink, Orange)]), [false; 4]);
+        assert_eq!(breaks(Orange, &[orange, orange]), [false; 2]);
+        // Rainbow Wilds alone are not a set, so the one real card holds it together.
+        assert_eq!(breaks(Brown, &[Property(Brown), RainbowWild, RainbowWild]), [true, false, false]);
+    }
+
+    fn flip(from_color: Color, card_idx: u8, to_color: Color) -> Action {
+        Action::FlipWild { from_color, card_idx, to_color }
+    }
+
+    #[test]
+    fn a_flip_retraces_until_a_play_uses_the_table() {
+        let mut s = Board::new(Ruleset::Classic, 2)
+            .group(0, Green, &[DualWild(Green, DarkBlue)])
+            .hand(0, &[Money(1), Property(Red), DualRent(Green, DarkBlue)])
+            .hidden(1, 5)
+            .turn(12, 3)
+            .done();
+        let back = flip(DarkBlue, 0, Green);
+        assert!(!s.retraces(flip(Green, 0, DarkBlue)));
+        s.step(flip(Green, 0, DarkBlue));
+        assert!(s.legal_actions().contains(&back) && s.retraces(back));
+        s.step(Action::BankCard { hand_idx: 0 });
+        assert!(s.retraces(back));
+        s.step(Action::PlayProperty { hand_idx: 0, color: Red });
+        assert!(s.retraces(back));
+        let rent = s.legal_actions().into_iter().find(|a| matches!(a, Action::PlayRent { .. })).unwrap();
+        s.step(rent);
+        assert!(!s.retraces(back));
+    }
+
+    #[test]
+    fn a_wild_moves_on_only_to_make_a_new_set() {
+        let mut s = Board::new(Ruleset::Classic, 2)
+            .group(0, Green, &[RainbowWild, DualWild(Green, DarkBlue)])
+            .group(0, Brown, &[Property(Brown)])
+            .group(0, Red, &[Property(Red)])
+            .hidden(1, 5)
+            .turn(12, 3)
+            .done();
+        s.step(flip(Green, 0, Red));
+        assert!(!s.retraces(flip(Green, 0, DarkBlue)));
+        s.step(flip(Green, 0, DarkBlue));
+        assert!(s.retraces(flip(Red, 1, Orange)) && s.retraces(flip(Red, 1, Green)));
+        assert!(!s.retraces(flip(Red, 1, Brown)));
+        s.step(flip(Red, 1, Brown));
+        assert!(s.retraces(flip(Brown, 1, Red)));
+    }
+
+    #[test]
+    fn a_winning_flip_never_retraces() {
+        let mut s = Board::new(Ruleset::Classic, 2)
+            .props(0, Red, 3)
+            .props(0, Yellow, 3)
+            .group(0, Brown, &[RainbowWild])
+            .hand(0, &[Property(Brown), Money(1)])
+            .hidden(1, 5)
+            .turn(12, 3)
+            .done();
+        s.step(flip(Brown, 0, Orange));
+        s.step(Action::PlayProperty { hand_idx: 0, color: Brown });
+        let win = flip(Orange, 0, Brown);
+        assert!(!s.retraces(win));
+        s.step(win);
+        assert_eq!(s.winner, Some(0));
     }
 }

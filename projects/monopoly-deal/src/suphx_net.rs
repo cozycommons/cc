@@ -37,7 +37,7 @@
 //! `f32` scales, then `out * in` `i8` steps with `weight = scale[row] * step`. Biases and norms
 //! stay `f32`.
 
-use crate::apex::{attack_targets, ApexBot, MoveRatings, Phase};
+use crate::apex::{attack_targets, twin_key, ApexBot, MoveRatings, Phase};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -160,6 +160,20 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     lanes.iter().sum::<f32>() + tail
 }
 
+/// The same number from eight positions. Reading each weight once for all of them is about twice as fast.
+type Wide = [f32; 8];
+
+fn dot_wide<const ROWS: usize>(rows: [&[f32]; ROWS], x: &[Wide]) -> [Wide; ROWS] {
+    let mut out = [[0.0; 8]; ROWS];
+    for (k, x) in x.iter().enumerate() {
+        for (sum, row) in out.iter_mut().zip(&rows) {
+            let w = row[k];
+            sum.iter_mut().zip(x).for_each(|(s, x)| *s += w * x);
+        }
+    }
+    out
+}
+
 struct Linear {
     input: usize,
     weight: Vec<f32>,
@@ -169,6 +183,20 @@ struct Linear {
 impl Linear {
     fn run(&self, x: &[f32]) -> Vec<f32> {
         self.weight.chunks_exact(self.input).zip(&self.bias).map(|(row, b)| dot(row, x) + b).collect()
+    }
+
+    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
+        let mut out = Vec::with_capacity(self.bias.len());
+        let blocks = self.weight.chunks_exact(4 * self.input);
+        let rest = blocks.remainder().chunks_exact(self.input);
+        for block in blocks {
+            out.extend(dot_wide::<4>(std::array::from_fn(|r| &block[r * self.input..][..self.input]), x));
+        }
+        out.extend(rest.flat_map(|row| dot_wide([row], x)));
+        for (sums, b) in out.iter_mut().zip(&self.bias) {
+            sums.iter_mut().for_each(|s| *s += b);
+        }
+        out
     }
 }
 
@@ -185,6 +213,18 @@ impl Norm {
         let scale = 1.0 / (variance + NORM_EPS).sqrt();
         for ((v, g), b) in x.iter_mut().zip(&self.gain).zip(&self.bias) {
             *v = (*v - mean) * scale * g + b;
+        }
+    }
+
+    fn run_wide(&self, x: &mut [Wide]) {
+        let n = x.len() as f32;
+        let (mut mean, mut scale) = ([0.0f32; 8], [0.0f32; 8]);
+        x.iter().for_each(|row| mean.iter_mut().zip(row).for_each(|(m, v)| *m += v));
+        mean.iter_mut().for_each(|m| *m /= n);
+        x.iter().for_each(|row| (0..8).for_each(|i| scale[i] += (row[i] - mean[i]) * (row[i] - mean[i])));
+        scale.iter_mut().for_each(|s| *s = 1.0 / (*s / n + NORM_EPS).sqrt());
+        for ((row, g), b) in x.iter_mut().zip(&self.gain).zip(&self.bias) {
+            (0..8).for_each(|i| row[i] = (row[i] - mean[i]) * scale[i] * g + b);
         }
     }
 }
@@ -213,6 +253,12 @@ impl Mlp {
         let mut mid = self.0.run(x);
         silu(&mut mid);
         self.1.run(&mid)
+    }
+
+    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
+        let mut mid = self.0.run_wide(x);
+        silu(mid.as_flattened_mut());
+        self.1.run_wide(&mid)
     }
 }
 
@@ -331,10 +377,35 @@ impl SuphxNet {
         self.heads(self.trunk(&obs), &rows, None)
     }
 
-    pub fn win_prob(&self, state: &GameState, seat: usize) -> f32 {
-        let mut obs = [0.0; OBS_DIM];
-        encode_obs(state, seat, &mut obs);
-        softmax(&self.win_head.run(&self.trunk(&obs)))[0]
+    /// `seat`'s win odds in each state.
+    pub(crate) fn win_probs(&self, states: &[GameState], seat: usize) -> Vec<f64> {
+        let mut out = Vec::with_capacity(states.len());
+        for group in states.chunks(8) {
+            let mut x = [[0.0; 8]; OBS_DIM];
+            for (i, state) in group.iter().enumerate() {
+                let mut obs = [0.0; OBS_DIM];
+                encode_obs(state, seat, &mut obs);
+                x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
+            }
+            let logits = self.win_head.run_wide(&self.trunk_wide(&x));
+            out.extend((0..group.len()).map(|i| {
+                softmax(&logits.iter().map(|row| row[i]).collect::<Vec<_>>())[0] as f64
+            }));
+        }
+        out
+    }
+
+    fn trunk_wide(&self, obs: &[Wide]) -> Vec<Wide> {
+        let mut x = self.input.run_wide(obs);
+        self.input_norm.run_wide(&mut x);
+        silu(x.as_flattened_mut());
+        for (norm, mlp) in &self.residual {
+            let mut y = x.clone();
+            norm.run_wide(&mut y);
+            x.as_flattened_mut().iter_mut().zip(mlp.run_wide(&y).as_flattened()).for_each(|(a, b)| *a += b);
+        }
+        self.trunk_norm.run_wide(&mut x);
+        x
     }
 
     fn trunk(&self, obs: &[f32; OBS_DIM]) -> Vec<f32> {
@@ -403,8 +474,30 @@ fn inputs(state: &GameState, seat: usize, legal: &[Action]) -> ([f32; OBS_DIM], 
 
 /// A line this likely to win now is played without asking the network.
 const SURE_LETHAL: f64 = 0.70;
+/// Hidden hands sampled for each search. Every candidate meets the same ones.
+const WORLDS: usize = 16;
+const CANDIDATES: usize = 4;
+/// Moves whose score trails the leader's by more than this are not searched.
+const WINDOW: f64 = 0.6;
+/// A rival must beat the leader by this much, plus one standard error, plus a share of its score gap.
+const MARGIN: f64 = 0.01;
+const GAP_SHARE: f64 = 0.05;
+/// A flip must add this much before a wild moves, and never more than `FLIP_LIMIT` times between plays.
+const FLIP_GAIN: f64 = 0.02;
+const FLIP_LIMIT: u8 = 4;
 /// Share of the network's win odds in the blend with the planner's.
 const NET_WIN_SHARE: f64 = 0.65;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Planner and policy blend alone.
+    Baseline,
+    /// DealFish as it shipped before the reply search.
+    Previous,
+    Search,
+    /// `Search` thinking a layout through: a leading wild flip is taken without a second look.
+    Roam,
+}
 
 /// Who stands behind an evaluation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,6 +539,19 @@ pub struct Rating {
     pub(crate) planner_wp: Vec<f64>,
 }
 
+fn is_flip(a: Action) -> bool {
+    matches!(a, Action::FlipWild { .. })
+}
+
+/// Mean of `a - b` over the same worlds, with its standard error.
+fn paired(a: &[f64], b: &[f64]) -> (f64, f64) {
+    let n = a.len() as f64;
+    let gaps: Vec<f64> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+    let mean = gaps.iter().sum::<f64>() / n;
+    let spread: f64 = gaps.iter().map(|g| (g - mean).powi(2)).sum();
+    (mean, (spread / (n * (n - 1.0))).sqrt())
+}
+
 fn logit(p: f64) -> f64 {
     let p = p.clamp(1e-4, 1.0 - 1e-4);
     (p / (1.0 - p)).ln()
@@ -472,7 +578,7 @@ impl Rating {
     pub(crate) fn masked_wp(&self, state: &GameState, indices: &[usize], masked: &SuphxEval) -> Vec<f64> {
         let mut logits = self.eval.as_ref().unwrap().action_logits.clone();
         for (i, v) in logits.iter_mut().enumerate() {
-            if let Some(j) = indices.iter().position(|&t| t == self.twin[i]) {
+            if let Some(j) = indices.iter().position(|&t| t == self.twin[i]).filter(|_| v.is_finite()) {
                 *v = masked.action_logits[j];
             }
         }
@@ -567,27 +673,179 @@ impl DealFishBot {
             let mut next = world.clone();
             next.step(legal[i]);
             if next.is_terminal() || next.decision_player() != me { continue; }
-            let delta = logit(net.win_prob(&next, me) as f64) - logit(eval.win_prob as f64);
+            let delta = logit(net.win_probs(std::slice::from_ref(&next), me)[0]) - logit(eval.win_prob as f64);
             score[i] += weight * value * delta.clamp(-1.0, 1.0);
         }
     }
 
-    /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
-    pub fn rate(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> Rating {
-        self.rate_inner(state, legal, focus, false)
+    /// Rates the plays as if no wild could move. Flips are free and come by the dozen, so rated together
+    /// they crowd the real plays out of the planner's and the network's attention.
+    fn rate_apart(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> (MoveRatings, Option<SuphxEval>) {
+        let mut still = state.clone();
+        still.flips_left = 0;
+        let plays: Vec<usize> = (0..legal.len()).filter(|&i| !is_flip(legal[i])).collect();
+        let acts: Vec<Action> = plays.iter().map(|&i| legal[i]).collect();
+        let (bare, eval) = self.look(&still, &acts, focus);
+        let mut all = self.apex.rate_moves(state, legal, focus);
+        for (k, &i) in plays.iter().enumerate() {
+            (all.utility[i], all.deep[i], all.twin[i]) = (bare.utility[k], bare.deep[k], plays[bare.twin[k]]);
+        }
+        let odds = |l: &Option<(Action, f64)>| l.map_or(0.0, |(_, p)| p);
+        if odds(&bare.lethal) >= odds(&all.lethal) {
+            all.lethal = bare.lethal;
+        }
+        let eval = eval.map(|mut e| {
+            let mut logits = vec![f32::NEG_INFINITY; legal.len()];
+            plays.iter().zip(&e.action_logits).for_each(|(&i, &v)| logits[i] = v);
+            e.action_probs = softmax(&logits);
+            e.action_logits = logits;
+            e
+        });
+        (all, eval)
     }
 
-    fn rate_inner(&self, state: &GameState, legal: &[Action], focus: &[Action], baseline: bool) -> Rating {
-        let seat = state.decision_player();
-        let eval = self.net.as_ref().filter(|n| n.fits(state)).map(|n| n.evaluate(state, seat, legal));
-
+    /// Both raters' view of `legal`, with the network's favorites always looked at closely.
+    fn look(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> (MoveRatings, Option<SuphxEval>) {
+        let eval = self.net.as_ref().filter(|n| n.fits(state)).map(|n| n.evaluate(state, state.decision_player(), legal));
         let mut focus = focus.to_vec();
         if let Some(e) = &eval {
             let mut order: Vec<usize> = (0..legal.len()).collect();
             order.sort_by(|&a, &b| e.action_probs[b].total_cmp(&e.action_probs[a]));
             focus.extend(order.iter().take(3).map(|&i| legal[i]));
         }
-        let apex = self.apex.rate_moves(state, legal, &focus);
+        (self.apex.rate_moves(state, legal, &focus), eval)
+    }
+
+    /// Scores each flip by how much its layout adds to the best play. A flip can be undone, so without this a
+    /// wild goes back and forth until no flips are left.
+    fn judge_flips(&self, state: &GameState, legal: &[Action], apex: &MoveRatings, score: &mut [f64], neural: bool) {
+        let plays = (0..legal.len()).filter(|&i| apex.deep[i] && !is_flip(legal[i]));
+        let Some(top) = plays.max_by(|&a, &b| score[a].total_cmp(&score[b])) else { return };
+        let flips: Vec<usize> = (0..legal.len()).filter(|&i| is_flip(legal[i])).collect();
+        let bar = self.apex.win_logit(state, apex.utility[top]);
+        let mut lifts: Vec<f64> = flips.iter().map(|&i| self.apex.win_logit(state, apex.utility[i]) - bar).collect();
+        if let Some(net) = self.net.as_deref().filter(|_| neural) {
+            let mut still = state.clone();
+            still.flips_left = 0;
+            let mut layouts = vec![still.clone()];
+            layouts.extend(flips.iter().map(|&i| {
+                let mut next = state.clone();
+                next.step(legal[i]);
+                next.flips_left = 0;
+                next
+            }));
+            let odds: Vec<f64> = net.win_probs(&layouts, state.decision_player()).into_iter().map(logit).collect();
+            for (lift, after) in lifts.iter_mut().zip(&odds[1..]) {
+                *lift = (1.0 - NET_WIN_SHARE) * *lift + NET_WIN_SHARE * (after - odds[0]);
+            }
+        }
+        let tired = MAX_FLIPS_PER_TURN - state.flips_left >= FLIP_LIMIT;
+        for (&i, lift) in flips.iter().zip(lifts) {
+            score[i] = score[top] + if tired || lift < FLIP_GAIN { lift.min(-0.02) } else { lift };
+        }
+    }
+
+    /// Plays `best` and its closest rivals out in the same sampled worlds and returns the move to play.
+    /// Only a clear lead replaces `best`.
+    fn search(
+        &self,
+        state: &GameState,
+        legal: &[Action],
+        apex: &MoveRatings,
+        best: usize,
+        score: &mut [f64],
+        neural: bool,
+        question_flips: bool,
+    ) -> usize {
+        let flip = is_flip(legal[best]);
+        if (flip && !question_flips) || matches!(state.decision, PendingDecision::PayDebt { .. }) {
+            return best;
+        }
+        let close = |&i: &usize| {
+            i != best && apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]) && score[i] > score[best] - WINDOW
+        };
+        let mut picks: Vec<usize> = (0..legal.len()).filter(close).collect();
+        // A flip always has to beat the best real play, however far ahead it looks.
+        if picks.is_empty() && flip {
+            let plays = (0..legal.len()).filter(|&i| apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]));
+            picks.extend(plays.max_by(|&a, &b| score[a].total_cmp(&score[b])));
+        }
+        if picks.is_empty() {
+            return best;
+        }
+        picks.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
+        picks.truncate(CANDIDATES - 1);
+        picks.insert(0, best);
+        let net = self.net.as_deref().filter(|_| neural);
+        let values = self.apex.reply_values(state, legal, &picks, WORLDS, net);
+
+        let base = score[best];
+        let p = from_logit(base).clamp(0.05, 0.95);
+        let (mut winner, mut lead) = (best, 0.0);
+        for (&i, v) in picks.iter().zip(&values).skip(1) {
+            let (gain, error) = paired(v, &values[0]);
+            let gap = base - score[i];
+            let sure = gain - MARGIN - GAP_SHARE * gap - error;
+            if sure > lead {
+                (winner, lead) = (i, sure);
+            }
+            score[i] = base + 0.5 * (gain / (p * (1.0 - p)) - gap);
+        }
+        let rest = picks.iter().filter(|&&i| i != winner).map(|&i| score[i]).fold(f64::NEG_INFINITY, f64::max);
+        score[winner] = score[winner].max(rest + 0.01);
+        winner
+    }
+
+    /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
+    pub fn rate(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> Rating {
+        self.rate_inner(state, legal, focus, Mode::Search)
+    }
+
+    /// Lets the wilds move freely in thought until a real play leads, then returns the move that heads straight
+    /// for that layout, or that play once the wilds stand right.
+    fn roam(&self, state: &GameState, legal: &[Action], stale: &[bool], score: &[f64]) -> Option<usize> {
+        let me = state.decision_player();
+        let mut s = state.clone();
+        let mut play = None;
+        while s.winner.is_none() && play.is_none() && s.active_player == me && matches!(s.decision, PendingDecision::MainTurn) {
+            s.flip_trail.clear();
+            let options = s.legal_actions();
+            let a = options[self.rate_inner(&s, &options, &[], Mode::Roam).best];
+            match is_flip(a) {
+                true => s.step(a),
+                false => play = Some(twin_key(&s, a)),
+            }
+        }
+        let open = || (0..legal.len()).filter(|&i| !stale[i]);
+        let ahead = |&i: &usize| match legal[i] {
+            Action::FlipWild { from_color, card_idx, to_color } => {
+                let id = state.players[me].sets[from_color.idx()][card_idx as usize];
+                s.players[me].sets[to_color.idx()].contains(&id)
+            }
+            _ => false,
+        };
+        let moved = s.layout_key(me) != state.layout_key(me);
+        let flip = open().filter(|i| moved && ahead(i)).max_by(|&a, &b| score[a].total_cmp(&score[b]));
+        flip.or_else(|| open().find(|&i| Some(twin_key(state, legal[i])) == play))
+    }
+
+    fn rate_inner(&self, state: &GameState, legal: &[Action], focus: &[Action], mode: Mode) -> Rating {
+        let baseline = mode == Mode::Baseline;
+        let seat = state.decision_player();
+        let stale: Vec<bool> = legal.iter().map(|&a| mode == Mode::Search && state.retraces(a)).collect();
+        let mut focus = focus.to_vec();
+        if mode == Mode::Search && legal.iter().any(|&a| is_flip(a)) {
+            focus.push(Action::EndTurn);
+        }
+        let focus = &focus[..];
+        let flips = mode == Mode::Search
+            && (state.ruleset, state.num_players) == (Ruleset::Classic, 2)
+            && legal.iter().any(|&a| is_flip(a))
+            && state.winning_flip().is_none();
+        let (mut apex, eval) = match flips {
+            true => self.rate_apart(state, legal, focus),
+            false => self.look(state, legal, focus),
+        };
 
         let mut score: Vec<f64> = apex.utility.iter().map(|&u| self.apex.win_logit(state, u)).collect();
         let neural_prob = eval.as_ref().map(|e| pooled_policy(&apex.twin, &e.action_probs));
@@ -598,18 +856,24 @@ impl DealFishBot {
             }
         }
 
-        let lethal = apex.lethal.and_then(|(a, p)| Some((apex.twin[legal.iter().position(|&b| b == a)?], p)));
+        if flips {
+            self.judge_flips(state, legal, &apex, &mut score, eval.is_some());
+        }
+        let lethal = apex
+            .lethal
+            .filter(|&(a, _)| !(flips && is_flip(a)))
+            .and_then(|(a, p)| Some((apex.twin[legal.iter().position(|&b| b == a)?], p)));
         let leader = |scores: &[f64]| {
             let mut best = 0;
             for i in 1..legal.len() {
-                if apex.deep[i] && apex.twin[i] == i && (!apex.deep[best] || scores[i] > scores[best] + 1e-9) {
+                if apex.deep[i] && apex.twin[i] == i && !stale[i] && (!apex.deep[best] || scores[i] > scores[best] + 1e-9) {
                     best = i;
                 }
             }
             best
         };
         let mut best = leader(&score);
-        if let Some(e) = eval.as_ref().filter(|_| !baseline && legal.len() > 1
+        if let Some(e) = eval.as_ref().filter(|_| mode == Mode::Previous && legal.len() > 1
             && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL)) {
             let mut adjusted = score.clone();
             self.tactics(state, legal, &apex, e, &mut adjusted);
@@ -619,6 +883,23 @@ impl DealFishBot {
                 best = next;
                 score = adjusted;
             }
+        }
+        // Pinning a wild after one move cost No Mercy 2P over a point, so there the bot looks further first.
+        let roams = mode == Mode::Search
+            && (state.ruleset, state.num_players) == (Ruleset::NoMercy, 2)
+            && (0..legal.len())
+                .filter(|&i| apex.deep[i] && apex.twin[i] == i)
+                .max_by(|&a, &b| score[a].total_cmp(&score[b]))
+                .is_some_and(|i| is_flip(legal[i]));
+        if let Some(i) = roams.then(|| self.roam(state, legal, &stale, &score)).flatten() {
+            best = apex.twin[i];
+            apex.deep[best] = true;
+            let rest = (0..legal.len()).filter(|&j| j != best).map(|j| score[j]).fold(f64::NEG_INFINITY, f64::max);
+            score[best] = score[best].max(rest + 0.01);
+        }
+        let settled_play = roams && !is_flip(legal[best]);
+        if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL) && apex.utility[best].abs() < 0.9999 {
+            best = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
         }
         if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
@@ -631,11 +912,13 @@ impl DealFishBot {
         let (slope, bias) = if baseline || eval.is_none() || settled {
             (1.0, 0.0)
         } else {
-            match (state.ruleset, state.num_players) {
-                (Ruleset::Classic, 2) => (0.75, 0.0),
-                (Ruleset::Classic, 4) => (0.75, 0.75),
-                (Ruleset::NoMercy, 2) => (1.0, 0.5),
-                (Ruleset::NoMercy, 4) => (0.5, 0.0),
+            match (state.ruleset, state.num_players, mode) {
+                (Ruleset::Classic, 2, Mode::Previous) => (0.75, 0.0),
+                (Ruleset::Classic, 4, Mode::Previous) => (0.75, 0.75),
+                (Ruleset::NoMercy, 4, Mode::Previous) => (0.5, 0.0),
+                (Ruleset::Classic, 2, _) => (1.0, 0.25),
+                (Ruleset::Classic, 4, _) => (1.0, 1.0),
+                (Ruleset::NoMercy, 2 | 4, _) => (1.0, 0.5),
                 _ => (1.0, 0.0),
             }
         };
@@ -962,7 +1245,7 @@ pub(crate) mod tests {
                 });
             }
             let legal = state.legal_actions();
-            let old = bot.rate_inner(&state, &legal, &[], true);
+            let old = bot.rate_inner(&state, &legal, &[], Mode::Baseline);
             let new = bot.rate(&state, &legal, &[]);
             assert_eq!(new.best, old.best);
             changed |= new.scores != old.scores;

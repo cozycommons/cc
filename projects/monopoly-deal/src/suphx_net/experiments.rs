@@ -18,17 +18,24 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     let players = count(args.next(), "players")?;
     let games = count(args.next(), "deals or games")?;
-    let threads = if bench { count(args.next(), "threads")?.min(4) } else { 1 };
+    let threads = if bench { count(args.next(), "threads")?.min(8) } else { 1 };
     let mut model = None;
     let mut out = None;
     let mut seed = 20261226;
-    let mut baseline = false;
+    let (mut hero, mut field) = (Player::Fish(Mode::Search), Player::Apex);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("missing value for {flag}"));
         match flag {
             "--model" => model = Some(value()?),
             "--seed" => seed = value()?.parse().map_err(|_| "invalid seed")?,
-            "--baseline" if bench => baseline = true,
+            "--baseline" if bench => hero = Player::Fish(Mode::Baseline),
+            "--opponent" if bench => {
+                field = match value()? {
+                    "apex" => Player::Apex,
+                    "previous" => Player::Fish(Mode::Previous),
+                    _ => return Err("expected --opponent apex or previous".into()),
+                }
+            }
             "--out" if !bench => out = Some(value()?),
             _ => return Err(format!("unexpected argument {flag}")),
         }
@@ -40,7 +47,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     }
     let fish = DealFishBot::new("DealFish", Some(Arc::new(net)), ApexBot::new("Apex Champion", 0));
     let report =
-        if bench { benchmark(&fish, games, threads, seed, baseline) } else { explain(&fish, games, seed) };
+        if bench { benchmark(&fish, games, threads, seed, hero, field) } else { explain(&fish, games, seed) };
     match out {
         Some(file) => fs::write(file, report).map_err(|e| e.to_string())?,
         None => println!("{report}"),
@@ -48,21 +55,50 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Player {
+    Apex,
+    Fish(Mode),
+}
+
+impl Player {
+    fn name(self) -> &'static str {
+        match self {
+            Player::Apex => "Apex Champion",
+            Player::Fish(Mode::Baseline) => "DealFish policy blend",
+            Player::Fish(Mode::Previous) => "previous DealFish",
+            Player::Fish(Mode::Search | Mode::Roam) => "DealFish",
+        }
+    }
+
+    fn choose(self, fish: &DealFishBot, state: &GameState, legal: &[Action], rng: &mut Rng) -> (Action, Option<f64>) {
+        match self {
+            Player::Apex => (fish.apex.choose_action(state, legal, rng), None),
+            Player::Fish(mode) => {
+                let rating = fish.rate_inner(state, legal, &[], mode);
+                (legal[rating.best], Some(rating.win_prob))
+            }
+        }
+    }
+}
+
+/// One deal, with the hero in every seat in turn.
 #[derive(Default)]
 struct Results {
     wins: usize,
     draws: usize,
     behind: usize,
     saved: usize,
-    decisions: usize,
     brier: f64,
-    ms: f64,
+    /// Brier sum and count over the first look at each position, so repeated wild flips do not pile up.
+    fresh: (f64, usize),
+    ms: Vec<f64>,
 }
 
-fn deal(fish: &DealFishBot, seed: u64, baseline: bool) -> Results {
+fn deal(fish: &DealFishBot, seed: u64, hero: Player, field: Player) -> Results {
     let net = fish.net.as_ref().unwrap();
     let mut result = Results::default();
-    for hero in 0..net.num_players {
+    for hero_seat in 0..net.num_players {
         let mut state = GameState::new(net.ruleset, net.num_players, seed);
         let mut rng = Rng::from_seed(seed);
         let mut odds = Vec::new();
@@ -75,41 +111,49 @@ fn deal(fish: &DealFishBot, seed: u64, baseline: bool) -> Results {
             let seat = state.decision_player();
             let action = if legal.len() == 1 {
                 legal[0]
-            } else if hero == seat {
+            } else if hero_seat == seat {
                 behind |= Phase::of(&state, seat).behind;
                 let start = Instant::now();
-                let rating = fish.rate_inner(&state, &legal, &[], baseline);
-                result.ms += start.elapsed().as_secs_f64() * 1000.0;
-                odds.push(rating.win_prob);
-                legal[rating.best]
+                let (action, win_prob) = hero.choose(fish, &state, &legal, &mut rng);
+                result.ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                odds.extend(win_prob.map(|p| (p, state.flips_left == MAX_FLIPS_PER_TURN)));
+                action
             } else {
-                fish.apex.choose_action(&state, &legal, &mut rng)
+                field.choose(fish, &state, &legal, &mut rng).0
             };
             state.step(action);
         }
-        let won = state.winner == Some(hero);
+        let won = state.winner == Some(hero_seat);
         result.wins += won as usize;
         result.draws += state.winner.is_none() as usize;
         result.behind += behind as usize;
         result.saved += (won && behind) as usize;
-        result.decisions += odds.len();
-        result.brier += odds.iter().map(|p| (p - won as u8 as f64).powi(2)).sum::<f64>();
+        for (p, fresh) in odds {
+            let miss = (p - won as u8 as f64).powi(2);
+            result.brier += miss;
+            if fresh {
+                result.fresh = (result.fresh.0 + miss, result.fresh.1 + 1);
+            }
+        }
     }
     result
 }
 
-fn benchmark(fish: &DealFishBot, deals: usize, threads: usize, seed: u64, baseline: bool) -> String {
-    let net = fish.net.as_ref().unwrap();
-    let n = net.num_players;
+fn deals(fish: &DealFishBot, count: usize, threads: usize, seed: u64, hero: Player, field: Player) -> Vec<Results> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
     let mut rows = Vec::new();
     std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.min(deals))
-            .map(|t| {
-                scope.spawn(move || {
-                    (t..deals)
-                        .step_by(threads)
-                        .map(|i| (i, deal(fish, seed.wrapping_add(i as u64), baseline)))
-                        .collect::<Vec<_>>()
+        let workers: Vec<_> = (0..threads.min(count))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut rows = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= count {
+                            return rows;
+                        }
+                        rows.push((i, deal(fish, seed.wrapping_add(i as u64), hero, field)));
+                    }
                 })
             })
             .collect();
@@ -118,27 +162,59 @@ fn benchmark(fish: &DealFishBot, deals: usize, threads: usize, seed: u64, baseli
         }
     });
     rows.sort_by_key(|r| r.0);
-    let sum = |f: fn(&Results) -> usize| rows.iter().map(|(_, r)| f(r)).sum::<usize>();
-    let wins = sum(|r| r.wins);
-    let games = deals * n;
-    let wr = wins as f64 / games as f64;
-    let ss = rows.iter().map(|(_, r)| (r.wins as f64 / n as f64 - wr).powi(2)).sum::<f64>();
-    let ci = if deals > 1 {
-        format!("± {:.2} pp", 196.0 * (ss / (deals as f64 * (deals - 1) as f64)).sqrt())
-    } else {
-        "unavailable".into()
-    };
-    let elo = if wins == 0 || wins == games {
-        "unbounded".to_string()
-    } else {
-        format!("{:+.1}", 400.0 * ((n - 1) as f64 * wr / (1.0 - wr)).log10())
-    };
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Mean and 95% half-width in percentage points, one observation per deal.
+fn interval(values: &[f64]) -> (f64, f64) {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let ss = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>();
+    (100.0 * mean, 196.0 * (ss / (n * (n - 1.0).max(1.0))).sqrt())
+}
+
+/// Brier score over every decision, and over the first look at each position.
+fn brier(rows: &[Results]) -> (f64, f64) {
+    let sum = |f: fn(&Results) -> f64| rows.iter().map(f).sum::<f64>();
+    (sum(|r| r.brier) / sum(|r| r.ms.len() as f64), sum(|r| r.fresh.0) / sum(|r| r.fresh.1 as f64))
+}
+
+fn benchmark(fish: &DealFishBot, count: usize, threads: usize, seed: u64, hero: Player, field: Player) -> String {
+    let net = fish.net.as_ref().unwrap();
+    let n = net.num_players;
+    let seats = n as f64;
+    let rows = deals(fish, count, threads, seed, hero, field);
+    let games = count * n;
+    let sum = |f: fn(&Results) -> usize| rows.iter().map(f).sum::<usize>();
+    let (wins, draws) = (sum(|r| r.wins), sum(|r| r.draws));
+    // Were the field to play the hero's seat too, it would win every deal once, bar draws.
+    let paired = |r: &Results| r.wins as f64 / seats - (seats - r.draws as f64) / (seats * seats);
+    let edge: Vec<f64> = rows.iter().map(paired).collect();
+    let (gain, half) = interval(&edge);
+    let elo = |rate: f64| 400.0 * ((seats - 1.0) * rate / (1.0 - rate)).log10();
+    let rate = wins as f64 / games as f64;
+    let mut ms: Vec<f64> = rows.iter().flat_map(|r| r.ms.iter().copied()).collect();
+    ms.sort_unstable_by(f64::total_cmp);
     let (behind, saved) = (sum(|r| r.behind), sum(|r| r.saved));
-    let salvage = if behind > 0 { format!("{:.2}%", 100.0 * saved as f64 / behind as f64) } else { "n/a".into() };
-    let decisions = sum(|r| r.decisions);
-    let avg = |f: fn(&Results) -> f64| rows.iter().map(|(_, r)| f(r)).sum::<f64>() / decisions as f64;
-    format!("{:?} {n}p {} seed={seed} deals={deals} vs Apex Champion: {wins}/{games} wins ({:.2}%, 95% CI {ci}), {} draws, ΔElo {elo}, salvage {saved}/{behind} ({salvage}), Brier {:.5}, {:.3} ms/decision ({decisions})",
-        net.ruleset, if baseline {"baseline"} else {"hybrid"}, wr*100.0, sum(|r| r.draws), avg(|r| r.brier), avg(|r| r.ms))
+    let mut out = format!(
+        "{:?} {n}p seed={seed} deals={count}: {} against {}: {wins}/{games} wins ({:.2}%), {draws} draws, paired {gain:+.2} pp, 95% CI [{:+.2}, {:+.2}], ΔElo {:+.1}, salvage {saved}/{behind}, Brier {:.5} ({:.5} fresh), {:.2} ms/decision, p95 {:.2} ({})",
+        net.ruleset, hero.name(), field.name(), 100.0 * rate, gain - half, gain + half, elo(rate),
+        brier(&rows).0, brier(&rows).1,
+        ms.iter().sum::<f64>() / ms.len() as f64, ms[ms.len() * 95 / 100], ms.len()
+    );
+    let previous = Player::Fish(Mode::Previous);
+    if hero != previous && field != previous {
+        let old = deals(fish, count, threads, seed, previous, field);
+        let lift: Vec<f64> = rows.iter().zip(&old).map(|(a, b)| (a.wins as f64 - b.wins as f64) / seats).collect();
+        let (gain, half) = interval(&lift);
+        write!(
+            out,
+            "\n  same deals, previous DealFish in the hero seat: {}/{games} wins, lift {gain:+.2} pp, 95% CI [{:+.2}, {:+.2}], Brier {:.5} ({:.5} fresh)",
+            old.iter().map(|r| r.wins).sum::<usize>(), gain - half, gain + half,
+            brier(&old).0, brier(&old).1
+        ).unwrap();
+    }
+    out
 }
 
 #[derive(Default, Clone, Copy)]

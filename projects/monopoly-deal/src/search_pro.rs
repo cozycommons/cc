@@ -719,6 +719,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
         active_player: state.active_player,
         plays_left: state.plays_left,
         flips_left: state.flips_left,
+        flip_trail: state.flip_trail.clone(),
         debts_due: state.debts_due,
         turn_number: state.turn_number,
         decision: state.decision.clone(),
