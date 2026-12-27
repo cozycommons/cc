@@ -1,6 +1,6 @@
 import { test } from "vitest";
 import assert from "node:assert/strict";
-import { allowedEmbedOrigin, boltCycle, burstVictim, nameplateSlot, drawDuration, roundWeapons, gaitTrack, weaponName, placeName, deployAge, punchAt, recoilAt, scopeFov, verticalFov, viewMotion, blindWindows, bombAt, killTags, radarLevel, radarUV, rosterSlots, stateAt } from "./source-replay.js";
+import { allowedEmbedOrigin, boltCycle, burstVictim, nameplateSlot, drawDuration, roundWeapons, gaitTrack, weaponName, placeName, deployAge, evalAim, evalView, punchAt, recoilAt, scopeFov, verticalFov, viewMotion, blindWindows, bombAt, killTags, radarLevel, radarUV, rosterSlots, stateAt } from "./source-replay.js";
 
 test("seeking uses the last discrete transition, including ties, without carrying future state", () => {
   const rows = [[0, "knife", 100], [1, "awp", 100], [1, "awp", 75, 92, true, true, 0, "Site", true, false],
@@ -200,4 +200,43 @@ test("embed bridge accepts only same-origin, loopback and tailnet origins", () =
   assert.equal(allowedEmbedOrigin("https://evil.example.com", "https://viewer.example.ts.net:8453"), false);
   assert.equal(allowedEmbedOrigin("null", "http://127.0.0.1:8777"), false);
   assert.equal(allowedEmbedOrigin("javascript:alert(1)", "http://127.0.0.1:8777"), false);
+});
+
+test("aim sampling owns endpoints, clears old punch and keeps simultaneous camera samples separate", () => {
+  const keys = [[0, 0, 1, 2, 3, 4, 0], [0.2, 2, 3, 4, 5, 6, 1], [1, 3, 4, 5, 6, 7, 0],
+    [1.1, 12, 4, 5, 6, 7, 0]].map(row => Object.freeze(row));
+  const track = { keys, ticks: [[0, 0, 0, 0, 0, 0, 0, 1, 2], [0.2]] };
+  const main = [], other = [];
+  assert.equal(evalAim(track, 0.1, main), main);
+  assert.deepEqual(main, [0.1, 1, 2, 3, 4, 5, 0.5, 0.5, 1]);
+  const snapshot = evalAim(track, 0.1);
+  assert.equal(evalAim(track, 1.1, other), other);
+  assert.deepEqual(other, [...keys[3], 0, 0]);
+  assert.equal(evalView(track, 1.05, other), other);
+  assert.deepEqual(other, keys[2]);
+  assert.equal(evalAim(track, -1, other), other);
+  assert.deepEqual(other, keys[0]);
+  assert.equal(evalView(track, 0.6, other), other);
+  assert.equal(other[1], 2.5);
+  assert.deepEqual(main, snapshot);
+  const motion = {};
+  assert.equal(viewMotion((t, out) => evalAim(track, t, out), 0.1, main, motion, [[], []]), motion);
+  assert.deepEqual(main, snapshot);
+  assert.deepEqual(motion, viewMotion(t => evalAim(track, t), 0.1, snapshot));
+  evalView(track, 0, main)[1] = 99;
+  assert.equal(keys[0][1], 0);
+  assert.equal(snapshot[1], 1);
+  assert.equal(evalAim(null, 0, other), null);
+});
+
+test("state scratch drops optional values after a backward seek without changing retained results", () => {
+  const rows = [[0, "knife", 100], [1, "awp", 70, 60, true, true, 3, "Site", true, true, 500, 40]];
+  const snapshot = stateAt(rows, 1), out = {};
+  assert.equal(stateAt(rows, 1, out), out);
+  assert.deepEqual(out, snapshot);
+  assert.equal(stateAt(rows, 0, out), out);
+  assert.deepEqual(out, stateAt(rows, 0));
+  assert.equal(snapshot.money, 500);
+  assert.equal(snapshot.scoped, true);
+  assert.equal(stateAt(rows, -1, out), null);
 });

@@ -1,7 +1,7 @@
+import { HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
+import { createGroundProbe } from "./replay-ground.js";
 import * as THREE from "three";
 
-const RECORDED = 0xff9d47;
-const HYPOTHETICAL = 0x4ef2a1;
 const APPROACH_SECONDS = 2.5;
 const TRACK_GAP = 0.5;
 const SHORTER_PEEK_METRES = 0.5;
@@ -85,7 +85,7 @@ function flight(flash, W) {
 }
 
 function marker(name, geometry, color, options = {}) {
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...options }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...WORLD_FX, ...options }));
   mesh.name = name;
   return mesh;
 }
@@ -100,7 +100,7 @@ function trail(name, points, color, radius, height = 0) {
   if (!segments.length) return null;
   const mesh = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(radius, radius, 1, 8),
-    new THREE.MeshBasicMaterial({ color }),
+    new THREE.MeshBasicMaterial({ color, ...WORLD_FX }),
     segments.length,
   );
   mesh.name = name;
@@ -120,7 +120,7 @@ function trail(name, points, color, radius, height = 0) {
   return mesh;
 }
 
-export function createStudyScene({ scene, camera, W, controls, walls = () => [] }) {
+export function createStudyScene({ scene, camera, W, controls, walls, ground = createGroundProbe() }) {
   let overlay = null;
   let prior = null;
   let comparison = null;
@@ -132,8 +132,8 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
   const ahead = new THREE.Vector3();
   const arm = new THREE.Vector3();
   const candidate = new THREE.Vector3();
-  const cameraRay = new THREE.Raycaster();
-  const cameraHits = [];
+  const cameraRay = new THREE.Ray(target, arm);
+  let shoulder = null, lastTime = -Infinity;
 
   function clear() {
     if (overlay) {
@@ -148,52 +148,60 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     prior = null;
     comparison = null;
     animate = null;
+    shoulder = null;
   }
 
   function add(item) {
-    if (item) overlay.add(item);
+    if (item) {
+      item.renderOrder = item.isInstancedMesh || item.isLine ? ORDER.path : ORDER.guide;
+      overlay.add(item);
+    }
     return item;
   }
 
-  function cameraReach(back, side, height, blockers) {
+  function cameraReach(back, side, height) {
     arm.copy(forward).multiplyScalar(-back);
     arm.x += forward.z * side;
     arm.z -= forward.x * side;
     arm.y = height;
     let reach = arm.length();
     arm.divideScalar(reach);
-    if (blockers.length) {
-      cameraRay.set(target, arm);
-      cameraRay.far = reach + 0.18;
-      cameraRay.intersectObjects(blockers, false, cameraHits);
-      const hit = cameraHits[0];
-      if (hit) reach = Math.min(reach, Math.max(0.025, hit.distance - 0.18));
-      cameraHits.length = 0;
-    }
+    reach = Math.max(0.025, ground.rayDistance(cameraRay, reach + 0.18) - 0.18);
     candidate.copy(target).addScaledVector(arm, reach);
     return reach;
   }
 
   function placeCamera(back, side, height) {
-    const blockers = walls();
-    let reach = cameraReach(back, side, height, blockers);
+    if (walls) ground.indexWalls(walls());
+    let reach = cameraReach(back, side, height);
     camera.position.copy(candidate);
-    // Try the other shoulder or look back from ahead when a wall makes the
-    // default view too tight. Keep the same subject and choose by clear reach.
-    if (reach < 1.3) {
-      const other = cameraReach(back, -side, height, blockers);
-      if (other > reach) {
+    let next = "default";
+    // Hold the current shoulder down to 1.2 m. Reclaim a preferred one at 1.4 m.
+    if (reach < threshold("default")) {
+      const other = cameraReach(back, -side, height);
+      if (other >= threshold("other") || other > reach + bias("default", "other")) {
         camera.position.copy(candidate);
         reach = other;
+        next = "other";
       }
-      if (reach < 1.3 && cameraReach(-back, side, height, blockers) > reach) {
+      if (reach < threshold(next) && cameraReach(-back, side, height) > reach + bias(next, "front")) {
         camera.position.copy(candidate);
+        next = "front";
       }
     }
+    shoulder = next;
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
     camera.updateMatrixWorld();
     controls?.target.copy(target);
+  }
+
+  function threshold(side) {
+    return shoulder == null ? 1.3 : shoulder === side ? 1.2 : 1.4;
+  }
+
+  function bias(current, alternative) {
+    return shoulder === current ? 0.1 : shoulder === alternative ? -0.1 : 0;
   }
 
   function face(a, b) {
@@ -218,7 +226,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     const stop = alternative ? shorterStop(points) : null;
     if (stop) {
       const ghost = add(marker("Hypothetical shorter peek", new THREE.CapsuleGeometry(0.23, 1.29, 5, 12),
-        HYPOTHETICAL, { wireframe: true, transparent: true, opacity: 0.55, depthWrite: false }));
+        HYPOTHETICAL, { wireframe: true, opacity: 0.55 }));
       ghost.position.copy(stop);
       const stopRing = add(marker("Hypothetical stop", new THREE.RingGeometry(0.16, 0.21, 24), HYPOTHETICAL,
         { side: THREE.DoubleSide }));
@@ -229,7 +237,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
         comparison = { end, stop, opponent, eye };
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([stop.clone().add(eye), opponent.clone().add(eye)]),
-          new THREE.LineDashedMaterial({ color: HYPOTHETICAL, dashSize: 0.23, gapSize: 0.15 }),
+          new THREE.LineDashedMaterial({ color: HYPOTHETICAL, ...WORLD_FX, dashSize: 0.23, gapSize: 0.15 }),
         );
         line.name = "Hypothetical sightline at contact";
         line.computeLineDistances();
@@ -260,7 +268,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     const orb = add(marker(name + " projectile", new THREE.SphereGeometry(0.13, 12, 8), color));
     const burst = popTime == null ? null : add(marker(name + " pop",
       new THREE.SphereGeometry(0.28, 16, 12), color,
-      { transparent: true, opacity: 0.8, depthWrite: false }));
+      { opacity: 0.8 }));
     if (burst) burst.position.copy(points.at(-1).position);
     return {
       ...data,
@@ -313,7 +321,11 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
         utility(flash, preview, alternative);
       if (animate) scene.add(overlay);
     }
-    if (Number.isFinite(t)) animate?.(t);
+    if (Number.isFinite(t)) {
+      if (t < lastTime || t - lastTime > TRACK_GAP) shoulder = null;
+      lastTime = t;
+      animate?.(t);
+    }
   }
 
   return { update, clear, get tracking() { return !!animate; }, get comparison() { return comparison; } };

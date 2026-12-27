@@ -1,3 +1,4 @@
+import { utilityWindow } from "./replay-events.js";
 import { coachFetch, resolveBridgeAssetUrl } from "./coachBridge.js";
 // CS:GO GOTV / VCT-style observer HUD: live 2D tactical minimap radar with
 // sound rings, "How could I have known?" / "What timing instead?" intel panel,
@@ -170,7 +171,7 @@ export function createObserverHud({
   let renderedFightKey = "";
 
   // Dirty-checking for radar redraws
-  let lastRadarKey = "";
+  let lastRadarKey = "", lastRadarTime = -Infinity, lastRadarPlayer, wasPlaying, radarUtility;
   let radarSize = 200;
 
   function cacheMinimapImage(url) {
@@ -550,6 +551,10 @@ export function createObserverHud({
   function drawRadar(t, state) {
     if (!ctx || !radarWrap || radarWrap.hidden || !hasRadarData() || !round) return;
 
+    const vp = state.vp || "";
+    const now = state.now ?? performance.now();
+    if (source && lastRadarKey && state.playing && wasPlaying && vp === lastRadarPlayer
+      && now - lastRadarTime < 33) return;
     const targetSize = Math.min(window.innerWidth < 840 ? 156 : 204, Math.max(80, Math.floor(window.innerHeight * 0.3)));
     if (targetSize !== radarSize) {
       radarSize = targetSize;
@@ -566,7 +571,6 @@ export function createObserverHud({
       lastRadarKey = "";
     }
 
-    const vp = state.vp || "";
     const enemy = state.activeEnemy || "";
     if (minimap.levels) {
       const feet = state.players.find(p => p.id === vp)?.feet;
@@ -577,8 +581,11 @@ export function createObserverHud({
       else if (radarWrap.dataset.level !== label) radarWrap.dataset.level = label;
     }
     const radarKey = `${source ? t : t.toFixed(2)}|${vp}|${enemy}|${imgUrl || ""}|${imgReady ? 1 : 0}|${radarSize}`;
-    if (radarKey === lastRadarKey) return;
+    if (radarKey === lastRadarKey && wasPlaying === state.playing) return;
     lastRadarKey = radarKey;
+    lastRadarPlayer = vp;
+    lastRadarTime = now;
+    wasPlaying = state.playing;
 
     const S = radarSize;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -626,12 +633,11 @@ export function createObserverHud({
     }
 
     // 1.5. Active tactical utility (smokes, walls, mollies, knife scan) on radar
-    const utilList = round.grenades?.length ? round.grenades : round.utility || [];
+    const utilList = radarUtility(t);
     if (utilList.length) {
       const pxPerUnit = Math.abs(minimap.xm) * S;
       for (let i = 0; i < utilList.length; i++) {
-        const u = utilList[i];
-        if (t < u.t || t > u.end || !Array.isArray(u.at)) continue;
+        const u = utilList[i].row;
         const [ux, uy] = toPx(u.at[0], u.at[1], S);
         const rem = Math.max(0, u.end - t);
         const fade = rem < 1.0 ? Math.max(0.2, rem) : 1.0;
@@ -784,6 +790,7 @@ export function createObserverHud({
 
   function setRound(R, opts = {}) {
     round = R;
+    radarUtility = utilityWindow(R?.grenades?.length ? R.grenades : R?.utility, true);
     source = !!opts.source && !!R.id && !isReference;
     unitsPerMetre = opts.unitsPerMetre || 100;
     _myTeam = opts.myTeam ?? null;
