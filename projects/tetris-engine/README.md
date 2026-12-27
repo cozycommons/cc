@@ -39,7 +39,6 @@ Both lines are replayed through the kernel first, and the report keeps three thi
 - `estimated_advantage` is the search's opinion, and `unexplained` is the part no fact covers.
 
 A fact or line that would depend on a hidden garbage hole is left out. Near-equal moves get no advice.
-
 `js/loader.mjs` runs the `.wasm` in a browser worker or Node. `src/wasm.rs` documents the requests.
 
 ```sh

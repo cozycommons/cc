@@ -65,6 +65,8 @@ pub struct Report {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
     pub depth: u8,
+    /// Placements behind each score: `depth` plus any that an unstable position was played on for.
+    pub horizon: u8,
     /// Placements evaluated for `best` and for `played`. `SearchConfig::nodes` limits each.
     pub nodes: [u64; 2],
     pub best: RootMove,
@@ -115,7 +117,7 @@ pub fn analyze_choice(
         if played.eval.score > best.eval.score {
             best = played.clone();
         }
-        choice = Some(Choice { depth, nodes, best, played });
+        choice = Some(Choice { depth, horizon: depth + extra as u8, nodes, best, played });
     }
     choice
 }

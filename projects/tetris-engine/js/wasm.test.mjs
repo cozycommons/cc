@@ -20,7 +20,6 @@ const position = (board, active, queue, more) => ({
   ruleset: 'tetris_friends', board, active, queue: [...queue], hold_available: false, ...more,
 })
 
-// The played move is given by the columns, bottom row and spin that a player would see.
 const POSITIONS = {
   'covers the garbage hole': {
     state: position(['##......##', ...well(5, '####.#####')], 'O', 'SZOIL', { garbage_rows: 5 }),
@@ -59,8 +58,7 @@ for (const [name, { state, move, rank, topic, says, fact }] of Object.entries(PO
 
     const choice = engine.analyzeChoice(request)
     assert.equal(choice.best.eval.score - choice.played.eval.score, report.estimated_advantage.score_delta)
-    const { moves } = engine.search({ state, top: 1 })
-    assert.deepEqual(moves[0].placement.path, report.best_line[0].path)
+    assert.deepEqual(engine.search({ state, top: 1 }).moves[0].placement.path, report.best_line[0].path)
   })
 }
 

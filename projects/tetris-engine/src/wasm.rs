@@ -26,15 +26,13 @@ struct Position {
     speed_milli: Option<NonZeroU32>,
     /// Rows from the top, `#` for filled and `.` for empty. Empty rows above may be left out.
     board: Vec<String>,
-    #[serde(default)]
-    garbage_rows: u8,
+    garbage_rows: Option<u8>,
     active: Piece,
     hold: Option<Piece>,
     hold_available: Option<bool>,
     queue: Vec<Piece>,
     combo: Option<i16>,
-    #[serde(default)]
-    b2b: u16,
+    b2b: Option<u16>,
     #[serde(default)]
     garbage: Vec<PendingBatch>,
     /// The hole column of the last garbage that rose, counting from zero.
@@ -58,12 +56,12 @@ impl Position {
         let mut state = GameState::new(rules, 0);
         state.board = Board::from_columns(columns);
         let mut holes = self.garbage.iter().filter_map(|b| b.hole_hint).chain(self.last_hole);
-        let garbage_rows = usize::from(self.garbage_rows);
+        let garbage_rows = self.garbage_rows.unwrap_or(0);
         let problems = [
             (self.ruleset != Ruleset::TetrisFriends, "unsupported ruleset"),
             (self.board.len() > 40, "the board has more than 40 rows"),
             (state.board.clear_full_rows() != 0, "the board has a full row"),
-            (garbage_rows > self.board.len().min(20), "garbage_rows is too high"),
+            (garbage_rows as usize > self.board.len().min(20), "garbage_rows is too high"),
             (holes.any(|hole| hole as usize >= WIDTH), "a garbage hole is outside the well"),
             (self.garbage.iter().any(|batch| batch.lines == 0), "a garbage batch is empty"),
             (self.combo.is_some_and(|combo| combo < -1), "combo is below -1"),
@@ -71,12 +69,12 @@ impl Position {
         if let Some((_, problem)) = problems.iter().find(|problem| problem.0) {
             return Err((*problem).into());
         }
-        state.garbage_rows = self.garbage_rows;
+        state.garbage_rows = garbage_rows;
         state.hold = self.hold;
         state.hold_available = self.hold_available != Some(false);
         state.queue = self.queue.iter().copied().collect();
         state.combo = self.combo.unwrap_or(-1);
-        state.b2b = self.b2b;
+        state.b2b = self.b2b.unwrap_or(0);
         state.garbage = GarbageQueue::seen(self.garbage.iter().copied(), self.last_hole);
         state.spawn(self.active);
         state.top_out.map_or(Ok(state), |_| Err("the game is already lost".into()))
@@ -115,23 +113,19 @@ fn answer<T: Serialize>(
     reply.to_string()
 }
 
-const TOO_SHORT: &str = "the node limit ended the search before one whole depth";
-
-/// The best moves of `search`, best first.
 pub fn search_json(request: &str) -> String {
     answer(request, |request, state| {
-        let mut report = search(state, &request.config, &mut || false).ok_or(TOO_SHORT)?;
+        let mut report = search(state, &request.config, &mut || false).ok_or("SearchTooShort")?;
         report.moves.truncate(request.top.unwrap_or(8));
         Ok(report)
     })
 }
 
-/// `analyze_choice` for `played`.
 pub fn analyze_choice_json(request: &str) -> String {
     answer(request, |request, state| {
         let played = request.played.ok_or("played is missing")?;
         analyze_choice(state, &played, &request.config, &mut || false)
-            .ok_or_else(|| format!("illegal move, or {TOO_SHORT}"))
+            .ok_or_else(|| "IllegalMove or SearchTooShort".into())
     })
 }
 

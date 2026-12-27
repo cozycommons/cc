@@ -5,24 +5,20 @@ use std::cmp::Reverse;
 
 use serde::{Deserialize, Serialize};
 
-use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::eval::{evaluate, Earned, Features, SPAWN_COLUMNS};
-use crate::piece::{ActivePiece, Piece, Spin};
-use crate::reach::{placements, Move, Placement, Reach};
+use crate::piece::{Piece, Spin};
+use crate::reach::{lock, placements, Move, Placement, Reach};
 use crate::ruleset::{friends_attack, Rules};
 use crate::search::{analyze_choice, concealed, RootMove, SearchConfig, Stop};
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
-/// What the player is ready to work on. Each tier also hears about everything below it.
+/// What the player is ready to work on, from D and C up. `topics!` lists what each tier hears
+/// about, on top of everything below it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum RankTier {
-    /// D and C: holes, flat stacking and clean Quads.
     DC,
-    /// B and A: digging, basic T-Spin Doubles, using the previews and back-to-back.
     BA,
-    /// T slots, clean wells, parity and planning three pieces ahead.
     S,
-    /// Cancel timing, defence and attack.
     SSU,
 }
 
@@ -69,7 +65,6 @@ facts! {
     LinesSent: attack_sent,
     /// Garbage rows that rose at this lock.
     GarbageRowsRising,
-    /// Garbage rows in the well.
     GarbageRows,
     /// Rows that must clear before the hole of the top garbage row is open.
     GarbageAccess: garbage_access_depth,
@@ -86,7 +81,6 @@ facts! {
     SpawnHeight,
     /// Lines that a T could clear next with a full spin, found by moving one there.
     TSpinLines: tspin_slot_potential,
-    /// One once the game is lost.
     ToppedOut: top_out,
 }
 
@@ -94,7 +88,6 @@ facts! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct ProvenFact {
     pub kind: FactKind,
-    /// Before either move.
     pub before: i32,
     pub played: i32,
     pub best: i32,
@@ -135,7 +128,6 @@ pub struct Continuation {
     pub placement: u8,
     /// Lines cleared, or garbage rows for `GarbageDug`.
     pub lines: u8,
-    /// Attack before cancelling.
     pub attack: u16,
 }
 
@@ -153,15 +145,14 @@ pub struct EstimatedAdvantage {
     pub grade: Grade,
     /// How far the best move is ahead, never negative.
     pub score_delta: i32,
-    /// The moves are equal as far as the search can tell.
     pub about_equal: bool,
     /// Where the difference is at the end of the search. These add up to `score_delta`.
     pub terms: Vec<(&'static str, i32)>,
-    /// The points of the proven facts.
     pub explained: i32,
     /// What is left of `score_delta`: later placements and anything that is not a fact here.
     pub unexplained: i32,
-    pub depth: u8,
+    /// Placements behind each score, as in `Choice`.
+    pub horizon: u8,
     pub nodes: [u64; 2],
 }
 
@@ -213,7 +204,6 @@ pub struct Reason {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CoachingReport {
     pub rank: RankTier,
-    /// One sentence saying why the best move is better.
     pub headline: Reason,
     /// Everything else this rank should hear, most important first. Empty for equal moves.
     pub bullets: Vec<Reason>,
@@ -231,7 +221,6 @@ pub struct CoachingReport {
 pub enum ExplainError {
     UnsupportedRuleset,
     IllegalMove,
-    /// The limits in the config, or `stop`, ended the search before one whole depth.
     SearchTooShort,
     /// The kernel disagreed with the search, so there is nothing safe to say.
     ReplayMismatch,
@@ -289,11 +278,12 @@ pub fn explain_move(
         terms: terms.filter(|term| term.1 != 0).collect(),
         explained,
         unexplained: score_delta - explained,
-        depth: choice.depth,
+        horizon: choice.horizon,
         nodes: choice.nodes,
     };
     let [first, second] = [&choice.best, &choice.played].map(|root| &root.placement.choice);
-    let name = name(first, name(first, false) == name(second, false));
+    let exact = name(first, false, rank) == name(second, false, rank);
+    let name = name(first, exact, rank);
     let compared = Compared { facts: &proven_facts, best: &best, played: &played, name };
     let (headline, bullets) = compared.speak(rank, &estimated_advantage);
     let live_hint = headline.topic.hint().filter(|_| grade >= Grade::Mistake);
@@ -357,25 +347,20 @@ fn measure(
             FactKind::HeightDanger => counts.nonlinear_height_danger,
             FactKind::PeakHeight => tallest(&heights),
             FactKind::SpawnHeight => tallest(&heights[SPAWN_COLUMNS]),
-            FactKind::TSpinLines => t_spin_lines(&state.board),
+            FactKind::TSpinLines => t_spin_lines(state),
             FactKind::ToppedOut => state.top_out.is_some().into(),
         })
     })
 }
 
-/// The most lines a T could clear right now with a full spin.
-fn t_spin_lines(board: &Board) -> i32 {
-    let start = ActivePiece::new(Piece::T, WIDTH as i8 / 2 - 1, VISIBLE_HEIGHT as i8);
-    if !board.fits(&start.cells()) {
-        return 0;
-    }
-    let spins = Reach::landings_from(board, start).into_iter().filter(|t| t.spin == Spin::Full);
-    let clear = |t: ActivePiece| {
-        let mut board = *board;
-        board.place(&t.cells());
-        board.clear_full_rows().count_ones() as i32
-    };
-    spins.map(clear).max().unwrap_or(0)
+/// The most lines a T could clear with a full spin if it spawned right now.
+fn t_spin_lines(state: &GameState) -> i32 {
+    let mut state = state.clone();
+    state.spawn(Piece::T);
+    let Some(start) = state.active.filter(|_| state.top_out.is_none()) else { return 0 };
+    let landings = Reach::landings_from(&state.board, start).into_iter();
+    let locked = landings.filter_map(|t| lock(&mut state.clone(), t, 0));
+    locked.filter(|o| o.spin == Spin::Full).map(|o| o.lines.into()).max().unwrap_or(0)
 }
 
 /// Plays the inputs one at a time. `None` unless each of them does something and the last locks.
@@ -383,9 +368,8 @@ fn replay(state: &GameState, path: &[Action], ms: u32) -> Option<(GameState, Loc
     let mut state = state.clone();
     state.apply(Action::Elapse { ms }).ok()?;
     let (last, steering) = path.split_last()?;
-    if !steering.iter().all(|&input| state.apply(input) == Ok(Transition::Done)) {
-        return None;
-    }
+    let done = steering.iter().all(|&input| state.apply(input) == Ok(Transition::Done));
+    done.then_some(())?;
     match state.apply(*last) {
         Ok(Transition::Locked(outcome)) => Some((state, outcome)),
         _ => None,
@@ -406,8 +390,7 @@ struct Replay {
 impl Replay {
     /// `None` if the kernel does not confirm the line.
     fn follow(start: &GameState, root: &RootMove, side: Side, ms: u32) -> Option<Self> {
-        let mut now = start.clone();
-        let mut first = None;
+        let (mut now, mut first) = (start.clone(), None);
         let (mut steps, mut events) = (Vec::new(), Vec::new());
         let (mut dug, mut last_dig) = (0, None);
         for choice in &root.line {
@@ -462,14 +445,14 @@ fn clear_kind(outcome: &LockOutcome) -> Option<ContinuationKind> {
     })
 }
 
-/// Names a move by its columns, or by its exact pose.
-fn name(choice: &Move, exact: bool) -> String {
+/// Names a move by its columns, or by its exact pose. `DC` has not met the T-Spin yet.
+fn name(choice: &Move, exact: bool, rank: RankTier) -> String {
     let cells = choice.piece.shape();
     let play = if choice.hold { "holding, then playing" } else { "playing" };
     let piece = match choice.piece.spin {
-        Spin::None => format!("{:?}", choice.piece.piece),
+        spin if spin == Spin::None || rank == RankTier::DC => format!("{:?}", choice.piece.piece),
         Spin::Mini => "T-Spin Mini".into(),
-        Spin::Full => "T-Spin".into(),
+        _ => "T-Spin".into(),
     };
     let columns = match (cells[0].0 + 1, cells[3].0 + 1) {
         (left, right) if left == right => format!("column {left}"),
@@ -478,7 +461,8 @@ fn name(choice: &Move, exact: bool) -> String {
     let turned = ["unturned", "turned right", "upside down", "turned left"];
     let turned = turned[choice.piece.rotation as usize];
     let row = cells.iter().map(|cell| cell.1 + 1).min().unwrap_or(0);
-    let pose = if exact { format!(" {turned} down in row {row}") } else { String::new() };
+    let last = if choice.piece.spin == Spin::None { "" } else { " by turning it last" };
+    let pose = if exact { format!(" {turned} in row {row}{last}") } else { String::new() };
     format!("{play} the {piece} in {columns}{pose}")
 }
 
@@ -517,7 +501,7 @@ impl Compared<'_> {
             *points = points.saturating_mul(1 + i32::from(reason.topic.tier() == rank));
         }
         reasons.sort_by_key(|(points, _)| Reverse(*points));
-        let placements = count(estimate.depth, "placement");
+        let placements = count(estimate.horizon, "placement");
         let lost = estimate.terms.iter().any(|&(name, points)| name == "top_out" && points > 0);
         let cost = verdict(if lost {
             format!("Within {placements} the search expects your move to lose sooner than {name}.")
@@ -550,7 +534,9 @@ impl Compared<'_> {
 
         // Only facts where the played move is worse. `sign` is 1 if more is worse, -1 if less is.
         let mut worse = |kind, sign: i32, topic, say: &dyn Fn(i32, i32, i32) -> String| {
-            let fact = self.fact(kind).filter(|fact| fact.delta * sign > 0 && fact.points > 0);
+            // Parity is worth nothing to the evaluator, so it can only ever be a bullet.
+            let counts = |fact: &&ProvenFact| fact.points > 0 || kind == Fact::Parity;
+            let fact = self.fact(kind).filter(|fact| fact.delta * sign > 0).filter(counts);
             if let Some(&ProvenFact { before, played, best, points, .. }) = fact {
                 add(points, topic, say(before, played, best));
             }
@@ -580,8 +566,7 @@ impl Compared<'_> {
             format!("The garbage hole is {clears} away after your move; after {name} {there}.")
         });
         worse(Fact::BackToBack, -1, Topic::BackToBack, &|before, _, _| {
-            let [quad, plain] =
-                [true, false].map(|b2b| friends_attack(4, Spin::None, b2b, 0, false));
+            let [quad, plain] = [true, false].map(|b| friends_attack(4, Spin::None, b, 0, false));
             let kept = match before {
                 0 => format!("{start} starts a back-to-back chain"),
                 _ => format!("Your move breaks your back-to-back chain; {name} keeps it"),
@@ -603,8 +588,7 @@ impl Compared<'_> {
             )
         });
         worse(Fact::LinesCancelled, -1, Topic::Cancel, &|_, played, best| {
-            let [rise, risen] =
-                [self.best, self.played].map(|replay| replay.steps[0].outcome.garbage_risen);
+            let [rise, risen] = [self.best, self.played].map(|r| r.steps[0].outcome.garbage_risen);
             let lines = count(best, "garbage line");
             format!(
                 "{start} cancels {lines} and lets {rise} rise; your move cancels {played} and \
@@ -615,19 +599,16 @@ impl Compared<'_> {
             format!("{start} sends {} now; your move sends {played}.", count(best, "line"))
         });
         worse(Fact::HeightDanger, 1, Topic::Height, &|_, _, _| {
-            let [stack, spawn] = [Fact::PeakHeight, Fact::SpawnHeight]
-                .map(|kind| self.fact(kind).map_or([0; 2], |fact| [fact.played, fact.best]));
+            let at = |kind| self.fact(kind).map_or((0, 0), |fact| (fact.played, fact.best));
+            let ((stack, best), (spawn, low)) = (at(Fact::PeakHeight), at(Fact::SpawnHeight));
             format!(
-                "With queued garbage your stack would reach row {} and row {} where pieces spawn, \
-                 against {} and {} after {name}.",
-                stack[0], spawn[0], stack[1], spawn[1]
+                "With queued garbage your stack would reach row {stack} and row {spawn} where \
+                 pieces spawn, against {best} and {low} after {name}."
             )
         });
-        if let Some(parity) = self.fact(Fact::Parity).filter(|fact| fact.delta >= 2) {
-            let (yours, best) = (parity.played, parity.best);
-            let text = format!("Your parity is {yours} cells off, against {best} after {name}.");
-            add(0, Topic::Parity, text);
-        }
+        worse(Fact::Parity, 1, Topic::Parity, &|_, played, best| {
+            format!("Your parity is {played} cells off, against {best} after {name}.")
+        });
 
         let most = self.played.steps.iter().map(|step| step.outcome.attack).max().unwrap_or(0);
         for event in &self.best.events {

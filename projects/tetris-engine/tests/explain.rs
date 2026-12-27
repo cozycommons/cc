@@ -74,8 +74,7 @@ fn recount(kind: FactKind, start: &GameState, state: &GameState, outcome: &LockO
 
 /// Replays a line input by input on the real state, whose hidden holes `explain` never saw.
 fn follow(state: &GameState, side: Side, line: &[Step]) -> (Vec<Continuation>, GameState) {
-    let (mut now, mut first, mut found) = (state.clone(), None, Vec::new());
-    let mut dug = None;
+    let (mut now, mut first, mut found, mut dug) = (state.clone(), None, Vec::new(), None);
     for (index, Step { placement, outcome }) in line.iter().enumerate() {
         let before = now.clone();
         now.apply(Action::Elapse { ms: 600 }).unwrap();
@@ -149,6 +148,7 @@ fn explain(state: &GameState, played: &Move, rank: RankTier) -> CoachingReport {
     for reason in report.bullets.iter().chain([&report.headline]) {
         assert!(reason.topic.tier() <= rank, "{reason:?} at {rank:?}");
         for (words, backed) in [
+            ("T-Spin", rank > DC),
             ("bur", delta(FactKind::CoveredHoles) > 0),
             ("I-piece", delta(FactKind::IDependency) > 0),
             ("garbage hole", delta(FactKind::GarbageAccess) > 0),
@@ -221,6 +221,7 @@ fn the_same_mistake_is_explained_for_the_rank() {
     let played = find(&state, |after| evaluate(after, Earned::default()).counts.covered_holes > 3);
     let [low, middle, high] = [DC, BA, SSU].map(|rank| explain(&state, &played, rank));
     assert_eq!(low.proven_facts, high.proven_facts);
+    assert!(low.headline.text.contains("after playing the T in columns 4-6"), "{low:?}");
     let topics = [&low, &middle, &high].map(|report| report.headline.topic);
     assert_eq!(topics, [Topic::Holes, Topic::TSpin, Topic::Cancel]);
     assert_eq!(high.live_hint, Some("Cancel the garbage now."));
@@ -234,15 +235,21 @@ fn equal_moves_are_left_alone() {
     assert!(grades.contains(&Grade::Optimal) && grades.contains(&Grade::NearEqual), "{grades:?}");
 }
 
+/// Lethal garbage that rises at the second lock, and a move that does not prepare for it.
+fn siege() -> (GameState, Move) {
+    let mut state = with_active(game(&["#########."; 14], 1), Piece::I);
+    state.rules.speed_milli = 500.try_into().unwrap();
+    state.apply(Action::Receive { lines: 8, hole_hint: Some(0) }).unwrap();
+    let doomed = find(&state, |after| after.board.columns()[9] == 1 << 14);
+    (state, doomed)
+}
+
 #[test]
 fn a_lost_game_outranks_everything() {
     let mut state = with_active(game(&["#########."; 14], 1), Piece::I);
-    let mut siege = state.clone();
     state.apply(Action::Receive { lines: 8, hole_hint: None }).unwrap();
-    siege.rules.speed_milli = 500.try_into().unwrap();
-    siege.apply(Action::Receive { lines: 8, hole_hint: Some(0) }).unwrap();
     let fatal = find(&state, |after| after.top_out.is_some());
-    let doomed = find(&siege, |after| after.board.columns()[9] == 1 << 14);
+    let (siege, doomed) = siege();
     let cases = [(&state, fatal, "tops out at once"), (&siege, doomed, "tops out on placement 2")];
     for (rank, (state, played, says)) in [DC, SSU].into_iter().flat_map(|r| cases.map(|c| (r, c))) {
         let CoachingReport { headline, live_hint, .. } = explain(state, &played, rank);
@@ -250,6 +257,25 @@ fn a_lost_game_outranks_everything() {
         assert!(headline.text.contains(says), "{headline:?}");
         assert!(headline.text.contains("letting 8 garbage rows rise"), "{headline:?}");
     }
+}
+
+#[test]
+fn a_t_slot_counts_only_if_a_t_can_get_there_from_its_spawn() {
+    // A T could spin in from the row above, but it spawns one lower, between the walls.
+    let mut rows = vec!["......#..#", "......#...", "##.#..#.#.", "#.##..#..."];
+    rows.extend(["#########."; 16]);
+    let state = game(&rows, 1);
+    let facts = explain(&state, &placements(&state)[0].choice, SSU).proven_facts;
+    assert!(facts.iter().any(|fact| fact.kind == FactKind::TSpinLines && fact.before == 0));
+}
+
+#[test]
+fn placements_played_on_for_count_in_the_horizon() {
+    let (state, doomed) = siege();
+    let config = SearchConfig { depth: 1, ..quick() };
+    let report = explain_move(&state, &doomed, &config, DC, &mut || false).unwrap();
+    assert_eq!((report.played_line.len(), report.estimated_advantage.horizon), (1, 2));
+    assert!(report.headline.text.starts_with("Within 2 placements"), "{:?}", report.headline);
 }
 
 #[test]
@@ -282,7 +308,6 @@ fn bad_requests_are_refused() {
         let reply = search_json(&base.replacen(from, to, 1));
         assert!(reply.starts_with(r#"{"error":"#), "{from} -> {to}: {reply}");
     }
-    for call in [analyze_choice_json, explain_move_json] {
-        assert!(call(base).contains("is missing"), "{}", call(base));
-    }
+    let missing = [analyze_choice_json, explain_move_json].map(|call| call(base));
+    assert!(missing.iter().all(|reply| reply.contains("is missing")), "{missing:?}");
 }
