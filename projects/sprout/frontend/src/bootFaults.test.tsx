@@ -123,6 +123,8 @@ describe("a Fridge list that fails", () => {
     expect(keptLibraries(USER)).toEqual([library(WATCH_FEED_LABEL)]);
     expect([...kept.keys()].filter((url) => /(feed|bites)\.json$/.test(url))).toHaveLength(2);
     expect(button("Start today")?.disabled).toBe(false);
+    expect(bitesFixture.bites.some(({ title }) => container.textContent?.includes(title))).toBe(true);
+    expect(savedBites()).toBeNull();
   });
 
   test("says so, keeps every page usable, and recovers on its own", async () => {
@@ -207,7 +209,6 @@ describe("Start today", () => {
     const ids = JSON.parse(savedBites() ?? "{}").bites.map(({ biteId }: { biteId: string }) => biteId);
     expect(ids.some((id: string) => bitesFixture.bites.some((bite) => bite.id === id))).toBe(true);
   });
-
 });
 
 describe("a family's bites", () => {
@@ -268,14 +269,16 @@ describe("a family's bites", () => {
     ["graph.json", `${FILES}graph.json`, 500],
     ["a failing list", "/_commons/fridge/library", 503],
     ["a missing list", "/_commons/fridge/library", 404],
-  ])("are not locked to starter bites by %s until one is played", async (_, path, status) => {
+    ["a slow list", "/_commons/fridge/library", null],
+  ])("are not locked to starter bites by %s until one is played, even with an empty kept list", async (_, path, status) => {
+    keepLibraries(USER, []);
     answers["/_commons/fridge/library"] = () => Response.json({ items: [library(WATCH_FEED_LABEL)] });
-    answers[path] = () => new Response("", { status });
+    answers[path] = () => (status ? new Response("", { status }) : hang());
     answers[bitesPath] = () => Response.json(family);
     await open();
     await pass(30_000);
-    expect(button("Start today")?.disabled).toBe(false);
     expect(locks()).toBe(0);
+    expect(button("Start today")?.disabled).toBe(false);
     await act(async () => button("Start today")?.click());
     expect(locks()).toBe(1);
   });

@@ -36,6 +36,8 @@ const PlayCorner = lazy(() => import("../kids/PlayCorner").then((m) => ({ defaul
 export interface JourneyViewProps extends ShellProps {
   feedLibrary: FridgeLibraryItem | null | undefined;
   fridgeFailed: boolean;
+  /** The list came from Fridge on this visit, not from the copy kept on the device. */
+  fridgeLive: boolean;
   courseItems: FridgeLibraryItem[] | null;
   screening: FridgeLibraryItem | null;
   completedLessons: readonly string[];
@@ -70,6 +72,7 @@ export function JourneyView({
   onStateChanged,
   feedLibrary,
   fridgeFailed,
+  fridgeLive,
   courseItems,
   screening,
   completedLessons,
@@ -99,15 +102,15 @@ export function JourneyView({
     const timer = setTimeout(() => setWaited(true), Math.max(BITES_MIN_WAIT_MS, BITES_WAIT_MS - performance.now()));
     return () => clearTimeout(timer);
   }, []);
-  const settled = ready && !published.failed && progress.settled;
+  const loaded = ready && !published.failed && progress.settled;
   const table = useTable({
     lane,
     userId,
     prefs,
     companion,
     bites: published.bites,
-    ready: settled || waited || fridgeFailed || published.failed,
-    settled,
+    ready: loaded || waited || fridgeFailed || published.failed,
+    settled: loaded && fridgeLive,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),

@@ -617,6 +617,7 @@ export default function SproutApp() {
                   {...shell}
                   feedLibrary={fridgeList ? feedLibrary : undefined}
                   fridgeFailed={fridgeTroubled || fridge === "absent"}
+                  fridgeLive={fridge === "ready"}
                   courseItems={fridgeSettled ? courseItems : null}
                   screening={libraryFor(SCREENING_LABEL)}
                   completedLessons={state.completed_lessons ?? []}

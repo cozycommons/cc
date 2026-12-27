@@ -41,7 +41,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const [link, setLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const locking = useRef<{ key: string; winner: Promise<TableDetail> } | null>(null);
-  const provisional = useRef(false);
+  const provisional = useRef<BiteItem[] | null>(null);
   const pollError = useRef<string | null>(null);
   const kids = prefs.audience_preset === "kids";
 
@@ -126,10 +126,10 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
 
   useEffect(() => {
     if (!alone || !ready) return;
-    if (solo?.lane === lane && solo.day === today && !(settled && provisional.current)) return;
+    if (solo?.lane === lane && solo.day === today && !(provisional.current && (settled || provisional.current !== bites))) return;
     const saved = loadSolo(userId, lane, today);
     const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {} };
-    provisional.current = !saved && !settled;
+    provisional.current = saved || settled ? null : bites;
     if (!saved && settled) saveSolo(userId, next);
     setSolo(next);
   });
@@ -242,7 +242,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
         return serveLatest.current(winner, slot);
       }
       if (!family && solo && provisional.current) {
-        provisional.current = false;
+        provisional.current = null;
         saveSolo(userId, solo);
       }
       return serve(current, slot);
