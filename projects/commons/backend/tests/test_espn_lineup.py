@@ -1400,7 +1400,7 @@ def test_mcp_run_lineup_and_get_lineup_runs(monkeypatch):
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "service-key")
     db = FakeSupabase()
     client = StatefulClient(_full_coverage_payload())
-    monkeypatch.setattr(mcp_server, "create_client", lambda url, key: db)
+    monkeypatch.setattr(mcp_server, "shared_service_client", lambda: db)
 
     def fake_get_account(supabase, token):
         if token == "cce_test":

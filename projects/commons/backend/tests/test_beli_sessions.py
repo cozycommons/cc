@@ -223,7 +223,7 @@ def test_sink_and_legacy_mcp_share_account_session(monkeypatch):
     assert used == [client]
     monkeypatch.setenv('SUPABASE_URL', 'http://127.0.0.1:54321')
     monkeypatch.setenv('SUPABASE_SERVICE_KEY', 'synthetic')
-    monkeypatch.setattr(mcp_server, 'create_client', lambda *_: object())
+    monkeypatch.setattr(mcp_server, 'shared_service_client', object)
     monkeypatch.setattr(accounts, 'get_account_by_token', lambda *_: dict(who))
     assert mcp_server._client_for_token('ccb_synthetic') is client
 

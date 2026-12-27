@@ -93,8 +93,8 @@ def main(argv=None) -> int:
         parser.error('SUPABASE_URL and SUPABASE_SERVICE_KEY are required')
     if host not in LOOPBACK and args.host != host:
         parser.error(f'SUPABASE_URL points at {host}; pass --host {host} to confirm')
-    from supabase import create_client
-    result = rotate(create_client(url, key), args.project, args.apply)
+    from supabase_http import create_resilient_supabase_client
+    result = rotate(create_resilient_supabase_client(url, key), args.project, args.apply)
     print(result)
     return 1 if result['undecryptable'] or result['changed'] else 0
 

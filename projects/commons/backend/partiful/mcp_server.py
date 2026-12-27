@@ -12,10 +12,9 @@ Read-only: no write tools.
 from __future__ import annotations
 
 import json
-import os
 
 from mcp_validation import FastMCP
-from supabase import create_client
+from supabase_http import shared_service_client
 
 from . import accounts
 from .accounts import AccountError
@@ -25,9 +24,7 @@ mcp = FastMCP("partiful")
 
 
 def _client_for_token(api_token: str):
-    supabase = create_client(
-        os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
-    )
+    supabase = shared_service_client()
     try:
         account = accounts.get_account_by_token(supabase, api_token)
     except AccountError as e:

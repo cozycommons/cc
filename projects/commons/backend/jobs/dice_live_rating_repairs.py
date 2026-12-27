@@ -6,7 +6,7 @@ import logging
 import os
 
 from dotenv import load_dotenv
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from dice.repository import (
     list_pending_live_rating_repairs,
@@ -42,5 +42,5 @@ def run_job() -> None:
     key = os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
         raise RuntimeError("Dice live rating repair requires Supabase service credentials")
-    repaired = repair_pending_live_ratings(create_client(url, key))
+    repaired = repair_pending_live_ratings(create_resilient_supabase_client(url, key))
     logger.info("Dice live rating repair processed %s matches", repaired)
