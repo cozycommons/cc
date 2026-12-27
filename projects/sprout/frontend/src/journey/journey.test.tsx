@@ -71,6 +71,7 @@ describe("JourneyView", () => {
   let inviteStatus: number;
   let seated: boolean;
   let saveFeedback = false;
+  let [mastered, lockedDay]: [string[], unknown] = [[], null];
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
   const onOpenGraph = vi.fn();
@@ -147,12 +148,14 @@ describe("JourneyView", () => {
     requests = [];
     inviteStatus = 200;
     seated = true;
+    [mastered, lockedDay] = [[], null];
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
       requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (url.endsWith("/api/sprout/graph/progress")) return Response.json({ nodes: [], due_node_ids: [] });
+      if (url.endsWith("/api/sprout/graph/progress")) return Response.json({ nodes: mastered.map((node_id) => ({ node_id, mastery: 3, updated_at: now })), due_node_ids: [] });
+      if (url.endsWith("/bites/day")) return Response.json({ bites: (lockedDay ??= JSON.parse(String(init?.body)).bites) });
       if (url.endsWith("/api/sprout/tables")) {
         return Response.json({ tables: table && seated ? [{ id: TABLE, name: table.name, tz: "UTC", joinedAt: now }] : [] });
       }
@@ -366,5 +369,21 @@ describe("JourneyView", () => {
     expect(container.querySelectorAll('.jn-bite[data-done="true"]')).toHaveLength(3);
     expect(container.querySelector(".jn-today")?.textContent).toContain("Done for today");
     expect(container.querySelector(".jn-traveler .sf-avatar")?.getAttribute("data-mood")).toBe("cheer");
+  });
+
+  test("a second device shows the same solo bites after the learner's mastery changes", async () => {
+    const bites = () => JSON.parse(window.localStorage.getItem("sprout:u1:bites:cantonese")!).bites;
+    const openOnNewDevice = async () => {
+      act(() => root.unmount());
+      window.localStorage.clear();
+      root = createRoot(container);
+      await render(true);
+      return bites();
+    };
+    const first = await openOnNewDevice();
+    mastered = stops.slice(0, 6).flatMap((stop) => stop.cantonese.nodes);
+    expect(await openOnNewDevice()).toEqual(first);
+    lockedDay = null;
+    expect(await openOnNewDevice()).not.toEqual(first);
   });
 });

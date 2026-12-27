@@ -4,16 +4,15 @@ import { Lane, MemberPath, Slug } from "./watch.ts";
 export const CURRICULUM_FILE = "curriculum.json";
 
 const Title = z.string().trim().min(1).max(160);
+/** Progress is saved as `<curriculum>/<lesson>`, which the API caps at 128 characters. */
+const ProgressSlug = Slug.max(63);
 const Prose = z.string().trim().max(1000);
 
 export const CurriculumLanguage = z.strictObject({
   code: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/).describe("BCP 47, such as yue-Hant-HK, ja or es-MX."),
   name: Title,
   reading: z.enum(["jyutping", "pinyin", "kana", "romaji", "romaja", "none"]),
-  speech: z
-    .strictObject({ lane: Lane })
-    .optional()
-    .describe("The scorer to speak with. Leave out when Sprout cannot score the language, and lessons hide speaking checks."),
+  speech: z.strictObject({ lane: Lane }).optional().describe("The scorer to speak with. Leave out when Sprout cannot score the language, and lessons hide speaking checks."),
 });
 
 export const CurriculumPhrase = z.strictObject({
@@ -28,14 +27,8 @@ export type CurriculumPhrase = z.infer<typeof CurriculumPhrase>;
 const PhrasePack = z.strictObject({ id: Slug, title: Title, note: Prose.optional(), phrases: z.array(CurriculumPhrase).min(1).max(60) });
 
 const DialogueNode = z.strictObject({
-  id: Slug,
-  speaker: Slug,
-  line: CurriculumPhrase,
-  choices: z
-    .array(z.strictObject({ line: CurriculumPhrase, next: Slug }))
-    .max(6)
-    .default([])
-    .describe("What the learner can answer. Leave empty to go straight to next."),
+  id: Slug, speaker: Slug, line: CurriculumPhrase,
+  choices: z.array(z.strictObject({ line: CurriculumPhrase, next: Slug })).max(6).default([]).describe("What the learner can answer. Leave empty to go straight to next."),
   next: Slug.nullable().default(null).describe("Null with no choices ends the dialogue."),
 });
 
@@ -43,26 +36,21 @@ export const CurriculumDialogue = z.strictObject({ id: Slug, title: Title, start
 export type CurriculumDialogue = z.infer<typeof CurriculumDialogue>;
 
 export const CurriculumRoleplay = z.strictObject({
-  id: Slug,
-  title: Title,
-  scene: Prose,
+  id: Slug, title: Title, scene: Prose,
   learner: Slug.describe("The character the learner plays."),
   turns: z.array(z.strictObject({ speaker: Slug, line: CurriculumPhrase, hint: Prose.optional() })).min(2).max(40),
 });
 export type CurriculumRoleplay = z.infer<typeof CurriculumRoleplay>;
 
 const Lesson = z.strictObject({
-  id: Slug,
-  title: Title,
-  minutes: z.int().min(1).max(60),
-  intro: Prose,
+  id: ProgressSlug, title: Title, intro: Prose, minutes: z.int().min(1).max(60),
   steps: z.array(z.strictObject({ kind: z.enum(["phrases", "dialogue", "roleplay"]), ref: Slug })).min(1).max(12),
 });
 
 export const CurriculumManifest = z
   .strictObject({
     version: z.literal(1),
-    id: Slug,
+    id: ProgressSlug,
     title: Title,
     license: z.string().trim().min(1).max(300),
     language: CurriculumLanguage,

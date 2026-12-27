@@ -48,19 +48,29 @@ afterEach(() => {
 });
 
 test("a broken package is refused, is never kept, and leaves the last working one in place", async () => {
-  expect(await loadCurriculum(library("one"))).toMatchObject({ stale: false, curriculum: { id: "starter-stall" } });
+  expect(await loadCurriculum(library("one"), "u1")).toMatchObject({ stale: false, curriculum: { id: "starter-stall" } });
   for (const [id, broken] of Object.entries({
     text: "not a package", empty: {}, link: { ...fixture, dialogues: [{ ...fixture.dialogues[0], start: "gone" }] },
   })) {
     served[id] = broken;
     keepLibraries("u1", [library(id)]);
     await vi.waitFor(() => expect([...files.keys()].some((url) => url.includes("/_kept/one/"))).toBe(false));
-    expect(await loadCurriculum(library(id)), id).toMatchObject({ stale: true, curriculum: { id: "starter-stall" } });
+    expect(await loadCurriculum(library(id), "u1"), id).toMatchObject({ stale: true, libraryId: "one", curriculum: { id: "starter-stall" } });
     expect([...files.keys()].some((url) => url.includes(`/_kept/${id}/`)), id).toBe(false);
   }
   keepLibraries("u1", []);
   await vi.waitFor(() => expect(files.size).toBe(0));
-  await expect(loadCurriculum(library("link"))).rejects.toThrow();
+  await expect(loadCurriculum(library("link"), "u1")).rejects.toThrow();
+});
+
+test("a second account on the same browser never gets the first account's lessons", async () => {
+  await loadCurriculum(library("one"), "u1");
+  await expect(loadCurriculum(library("two"), "u2")).rejects.toThrow();
+  await expect(loadCurriculum(library("two"), null)).rejects.toThrow();
+  expect(await loadCurriculum(library("two"), "u1")).toMatchObject({ stale: true });
+  keepLibraries("u2", [library("two")]);
+  await vi.waitFor(() => expect(files.size).toBe(0));
+  await expect(loadCurriculum(library("two"), "u1")).rejects.toThrow();
 });
 
 const button = (name: string) =>
@@ -72,11 +82,8 @@ const click = async (name: string) => {
 const onDone = vi.fn(async () => {});
 const onShadow = vi.fn();
 const show = async (id: string) => {
-  await act(async () => root.render(<CurriculumShelf library={library(id)} completedLessons={[]} onToggleLessonDone={onDone} onShadow={onShadow} />));
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    expect(container.textContent).not.toContain("Loading your lessons");
-  });
+  await act(async () => root.render(<CurriculumShelf userId="u1" library={library(id)} completedLessons={[]} onToggleLessonDone={onDone} onShadow={onShadow} />));
+  await vi.waitFor(() => act(async () => {}).then(() => expect(container.textContent).not.toContain("Loading your lessons")));
 };
 
 test("a lesson goes from phrases through a branching talk to a roleplay", async () => {
@@ -97,6 +104,19 @@ test("a lesson goes from phrases through a branching talk to a roleplay", async 
   expect(container.textContent).toContain("我要一包橘子");
   await click("Finish lesson");
   expect(onDone).toHaveBeenCalledWith("starter-stall/buy-fruit", "starter-stall", true);
+});
+
+test("older lessons play and score with the audio of the library they came from", async () => {
+  await loadCurriculum(library("one"), "u1");
+  await show("two");
+  expect(container.textContent).toContain("these are the last ones that did");
+  await click("Buy some fruit");
+  await click("Say it");
+  expect(onShadow.mock.lastCall![0]).toMatchObject({ audio: { libraryId: "one" } });
+  vi.mocked(fetch).mockClear();
+  clearFridgeDataCache();
+  await click("Play I'd like one");
+  await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/ticket"))).toEqual([expect.stringContaining("/one/")]));
 });
 
 test("a language Sprout cannot score has lessons and no speaking checks", async () => {

@@ -23,7 +23,9 @@ test("the content that ships has no errors", () => {
 const defects: [string, unknown[], Rule][] = [
   ["a missing syllable", [cmn("我要一個", "wǒ yào yí")], "count"],
   ["an extra syllable", [yue("唔該", "m4 goi1 saai3")], "count"],
-  ["a phrase with no reading", [cmn("你好", "")], "count"],
+  ["a phrase with an empty reading", [cmn("你好", "")], "missing-reading"],
+  ["a Mandarin phrase that leaves its reading out", [{ language: { code: "zh-Hant-TW" }, phrases: [{ text: "我要一個", english: "I'd like one" }] }], "missing-reading"],
+  ["a Cantonese line that leaves its jyutping out", [{ canto_trad: "唔該", en: "Thanks" }], "missing-reading"],
   ["a sound pinyin does not have", [cmn("北京", "běi jīg")], "syllable"],
   ["an initial that cannot take its final", [cmn("風", "fōng")], "syllable"],
   ["tone numbers in pinyin", [cmn("你好", "ni3 hao3")], "syllable"],
@@ -59,7 +61,7 @@ const fine: [string, unknown[]][] = [
   ["一 in dictionary form throughout", [cmn("一杯", "yī bēi"), cmn("一份", "yī fèn")]],
   ["得 in all three readings", [cmn("你得走了", "nǐ děi zǒu le"), cmn("得到", "dé dào"), cmn("聽得到", "tīng de dào")]],
   ["a light 不 and an r ending", [cmn("差不多", "chà bu duō"), cmn("這兒", "zhèr")]],
-  ["Latin words and prices", [cmn("我用 LINE 付", "wǒ yòng LINE fù"), cmn("60 元", "liù shí yuán")]],
+  ["Latin words, prices and English notes", [cmn("我用 LINE 付", "wǒ yòng LINE fù"), cmn("60 元", "liù shí yuán"), { lane: "mandarin", text: "Mandarin uses 說 here." }]],
   ["a scene that picks its next step while it runs", [{ start: "a", nodes: { a: { choices: [{ next: "$later" }] }, b: { next: null } } }]],
   ["languages without these rules", [{ language: { code: "ja" }, text: "日本語", reading: "にほんご", english: "Japanese" }]],
 ];

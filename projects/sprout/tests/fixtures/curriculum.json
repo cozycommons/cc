@@ -6,71 +6,8 @@
   "language": {"code": "zh-Hant-TW", "name": "Taiwan Mandarin", "reading": "pinyin", "speech": {"lane": "mandarin"}},
   "characters": [{"id": "vendor", "name": "Fruit seller", "about": "Sells fruit from a made-up cart."}, {"id": "guest", "name": "You", "about": "A hungry visitor."}],
   "arcs": [{"id": "first-errand", "title": "Your first errand", "goal": "Buy fruit without switching to English.", "lessonIds": ["buy-fruit"]}],
-  "lessons": [
-    {
-      "id": "buy-fruit",
-      "title": "Buy some fruit",
-      "minutes": 4,
-      "intro": "Learn two lines, then use them.",
-      "steps": [{"kind": "phrases", "ref": "stall-lines"}, {"kind": "dialogue", "ref": "stall-talk"}, {"kind": "roleplay", "ref": "stall-roleplay"}]
-    }
-  ],
-  "phrasePacks": [
-    {
-      "id": "stall-lines",
-      "title": "Two lines to know",
-      "phrases": [
-        {"id": "want-one", "text": "我要一個", "reading": "wǒ yào yí ge", "english": "I'd like one", "audio": {"path": "audio/want-one.mp3", "durationMs": 900}},
-        {"id": "how-much", "text": "多少錢？", "reading": "duō shǎo qián", "english": "How much is it?", "audio": null}
-      ]
-    }
-  ],
-  "dialogues": [
-    {
-      "id": "stall-talk",
-      "title": "Which fruit?",
-      "start": "ask",
-      "nodes": [
-        {
-          "id": "ask",
-          "speaker": "vendor",
-          "line": {"id": "ask-line", "text": "你要買什麼？", "reading": "nǐ yào mǎi shén me", "english": "What would you like to buy?", "audio": null},
-          "choices": [
-            {"line": {"id": "say-apple", "text": "我要買蘋果。", "reading": "wǒ yào mǎi píng guǒ", "english": "I'd like to buy apples.", "audio": null}, "next": "apple"},
-            {"line": {"id": "say-look", "text": "我先看一看。", "reading": "wǒ xiān kàn yi kàn", "english": "I'll just look first.", "audio": null}, "next": "look"}
-          ]
-        },
-        {
-          "id": "apple",
-          "speaker": "vendor",
-          "line": {"id": "apple-line", "text": "蘋果很甜！", "reading": "píng guǒ hěn tián", "english": "The apples are sweet!", "audio": null},
-          "choices": [],
-          "next": null
-        },
-        {
-          "id": "look",
-          "speaker": "vendor",
-          "line": {"id": "look-line", "text": "好，慢慢看。", "reading": "hǎo màn màn kàn", "english": "Sure, take your time.", "audio": null},
-          "choices": [],
-          "next": "ask"
-        }
-      ]
-    }
-  ],
-  "roleplays": [
-    {
-      "id": "stall-roleplay",
-      "title": "Your turn to buy",
-      "scene": "You are next in line.",
-      "learner": "guest",
-      "turns": [
-        {"speaker": "vendor", "line": {"id": "next-please", "text": "下一位！", "reading": "xià yí wèi", "english": "Next, please!", "audio": null}},
-        {
-          "speaker": "guest",
-          "line": {"id": "one-bag", "text": "我要一包橘子。", "reading": "wǒ yào yì bāo jú zi", "english": "I'd like a bag of tangerines.", "audio": null},
-          "hint": "Ask for a bag of tangerines."
-        }
-      ]
-    }
-  ]
+  "lessons": [{"id": "buy-fruit", "title": "Buy some fruit", "minutes": 4, "intro": "Learn two lines, then use them.", "steps": [{"kind": "phrases", "ref": "stall-lines"}, {"kind": "dialogue", "ref": "stall-talk"}, {"kind": "roleplay", "ref": "stall-roleplay"}]}],
+  "phrasePacks": [{"id": "stall-lines", "title": "Two lines to know", "phrases": [{"id": "want-one", "text": "我要一個", "reading": "wǒ yào yí ge", "english": "I'd like one", "audio": {"path": "audio/want-one.mp3", "durationMs": 900}}, {"id": "how-much", "text": "多少錢？", "reading": "duō shǎo qián", "english": "How much is it?", "audio": null}]}],
+  "dialogues": [{"id": "stall-talk", "title": "Which fruit?", "start": "ask", "nodes": [{"id": "ask", "speaker": "vendor", "line": {"id": "ask-line", "text": "你要買什麼？", "reading": "nǐ yào mǎi shén me", "english": "What would you like to buy?", "audio": null}, "choices": [{"line": {"id": "say-apple", "text": "我要買蘋果。", "reading": "wǒ yào mǎi píng guǒ", "english": "I'd like to buy apples.", "audio": null}, "next": "apple"}, {"line": {"id": "say-look", "text": "我先看一看。", "reading": "wǒ xiān kàn yi kàn", "english": "I'll just look first.", "audio": null}, "next": "look"}]}, {"id": "apple", "speaker": "vendor", "line": {"id": "apple-line", "text": "蘋果很甜！", "reading": "píng guǒ hěn tián", "english": "The apples are sweet!", "audio": null}, "choices": [], "next": null}, {"id": "look", "speaker": "vendor", "line": {"id": "look-line", "text": "好，慢慢看。", "reading": "hǎo màn màn kàn", "english": "Sure, take your time.", "audio": null}, "choices": [], "next": "ask"}]}],
+  "roleplays": [{"id": "stall-roleplay", "title": "Your turn to buy", "scene": "You are next in line.", "learner": "guest", "turns": [{"speaker": "vendor", "line": {"id": "next-please", "text": "下一位！", "reading": "xià yí wèi", "english": "Next, please!", "audio": null}}, {"speaker": "guest", "line": {"id": "one-bag", "text": "我要一包橘子。", "reading": "wǒ yào yì bāo jú zi", "english": "I'd like a bag of tangerines.", "audio": null}, "hint": "Ask for a bag of tangerines."}]}]
 }

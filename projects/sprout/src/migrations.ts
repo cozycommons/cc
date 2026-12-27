@@ -89,13 +89,10 @@ export const sproutMigrations: readonly SproutMigration[] = [
     name: "bite_history",
     statements: [
       `CREATE TABLE IF NOT EXISTS bite_history (
-        bite_id TEXT NOT NULL,
-        day TEXT NOT NULL,
-        lane TEXT NOT NULL,
-        feedback TEXT CHECK (feedback IN ('again', 'boring', 'too_hard')),
-        seen_at TEXT NOT NULL,
-        PRIMARY KEY (bite_id, day)
+        bite_id TEXT NOT NULL, day TEXT NOT NULL, lane TEXT NOT NULL, seen_at TEXT NOT NULL,
+        feedback TEXT CHECK (feedback IN ('again', 'boring', 'too_hard')), PRIMARY KEY (bite_id, day)
       )`,
+      "CREATE TABLE IF NOT EXISTS solo_days (lane TEXT NOT NULL, day TEXT NOT NULL, bites TEXT NOT NULL, PRIMARY KEY (lane, day))",
     ],
   },
 ];

@@ -108,12 +108,7 @@ export function LibraryHub({
         <TabsPanel value="courses">
           {curriculum && (
             <LazyBoundary>
-              <CurriculumShelf
-                library={curriculum}
-                completedLessons={state.completed_lessons ?? []}
-                onToggleLessonDone={onToggleLessonDone}
-                onShadow={onShadow}
-              />
+              <CurriculumShelf library={curriculum} userId={userId} completedLessons={state.completed_lessons ?? []} onToggleLessonDone={onToggleLessonDone} onShadow={onShadow} />
             </LazyBoundary>
           )}
           {(!curriculum || courseItems.length > 0) && <CoursesView

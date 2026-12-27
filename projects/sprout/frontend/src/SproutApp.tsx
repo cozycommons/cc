@@ -391,9 +391,7 @@ export default function SproutApp() {
   }
 
   function handleBitePlayed(bite: RecentBite) {
-    setState((prev) =>
-      prev ? { ...prev, recent_bites: [bite, ...(prev.recent_bites ?? []).filter(({ id }) => id !== bite.id)] } : prev,
-    );
+    setState((prev) => prev && { ...prev, recent_bites: [bite, ...(prev.recent_bites ?? []).filter(({ id }) => id !== bite.id)] });
   }
 
   async function handleBridgeToggle(checked: boolean) {

@@ -226,7 +226,7 @@ export function JourneyView({
       <div className="tb">
         {alert}
         {playing.substituted && (
-          <p className="tb-note">Your family picked a clip you cannot open yet, so here is another bite for now.</p>
+          <p className="tb-note">Today's bite cannot open on this device yet, so here is another one for now.</p>
         )}
         <BitePlayer
           key={`${playing.slot} ${playing.bite.id}`}
@@ -264,7 +264,7 @@ export function JourneyView({
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
-      {opening && <p className="sf-offline" role="status">Opening your family's bites.</p>}
+      {opening && <p className="sf-offline" role="status">Opening {table.family ? "your family's" : "your"} bites.</p>}
       {published.failed || courses.failed ? (
         <p className="sf-offline" role="status">
           Some of your Fridge did not load. You can still start today.{" "}

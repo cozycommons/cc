@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Check, ChevronLeft, Mic, Volume2 } from "lucide-react";
-import type {
-  CurriculumDialogue, CurriculumManifest, CurriculumPhrase, CurriculumRoleplay,
-} from "../../../src/contracts/curriculum.ts";
+import type { CurriculumDialogue, CurriculumManifest, CurriculumPhrase, CurriculumRoleplay } from "../../../src/contracts/curriculum.ts";
 import type { FridgeLibraryItem } from "../api";
 import { sayRequest } from "../lesson/drill";
 import type { ShellProps } from "../shell";
@@ -13,13 +11,14 @@ import { loadCurriculum, screensOf, type LoadedCurriculum, type Screen } from ".
 
 interface CurriculumShelfProps extends Pick<ShellProps, "onShadow"> {
   library: FridgeLibraryItem;
+  userId: string | null;
   completedLessons: readonly string[];
   onToggleLessonDone: (lessonId: string, courseId: string, completed: boolean) => Promise<void>;
 }
 
 type LineView = (phrase: CurriculumPhrase, mine?: boolean) => ReactNode;
 
-export function CurriculumShelf({ library, completedLessons, onToggleLessonDone, onShadow }: CurriculumShelfProps) {
+export function CurriculumShelf({ library, userId, completedLessons, onToggleLessonDone, onShadow }: CurriculumShelfProps) {
   const [loaded, setLoaded] = useState<LoadedCurriculum | "failed" | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [lessonId, setLessonId] = useState<string | null>(null);
@@ -27,35 +26,22 @@ export function CurriculumShelf({ library, completedLessons, onToggleLessonDone,
   useEffect(() => {
     let active = true;
     setLoaded(null);
-    loadCurriculum(library).then(
-      (next) => active && setLoaded(next),
-      () => active && setLoaded("failed"),
-    );
-    return () => {
-      active = false;
-    };
-  }, [library.library_id, library.label, attempt]);
+    loadCurriculum(library, userId).then((next) => active && setLoaded(next), () => active && setLoaded("failed"));
+    return () => void (active = false);
+  }, [library.library_id, library.label, userId, attempt]);
 
   if (loaded === null) return <p className="sf-loading" role="status">Loading your lessons</p>;
   if (loaded === "failed") {
-    return (
-      <p className="sf-offline" role="status">
-        Your lessons did not load. <Button onClick={() => setAttempt(attempt + 1)}>Try again</Button>
-      </p>
-    );
+    return <p className="sf-offline" role="status">Your lessons did not load. <Button onClick={() => setAttempt(attempt + 1)}>Try again</Button></p>;
   }
 
-  const { curriculum, stale } = loaded;
+  const { curriculum, libraryId, stale } = loaded;
   const doneId = (id: string) => `${curriculum.id}/${id}`;
   const lesson = curriculum.lessons.find(({ id }) => id === lessonId);
   if (lesson) {
     return (
       <LessonPlayer
-        key={lesson.id}
-        curriculum={curriculum}
-        lesson={lesson}
-        library={library}
-        onShadow={onShadow}
+        key={lesson.id} curriculum={curriculum} lesson={lesson} library={{ ...library, library_id: libraryId }} onShadow={onShadow}
         onDone={() => onToggleLessonDone(doneId(lesson.id), curriculum.id, true)}
         onClose={() => setLessonId(null)}
       />
@@ -109,22 +95,16 @@ function LessonPlayer({ curriculum, lesson, library, onShadow, onDone, onClose }
       library.label,
       () => undefined,
     );
+    const play = () => void audio.play({ label: library.label, path: sound!.path }).catch(() => setProblem("Audio is not available right now."));
+    const say = () => request && onShadow({ ...request, audio: request.audio && { ...request.audio, libraryId: library.library_id } });
     return (
       <div className="tb-phrase" data-mine={mine}>
         <strong lang={code}>{phrase.text}</strong>
         {phrase.reading && <span className="tb-reading">{phrase.reading}</span>}
         <span>{phrase.english}</span>
         <div className="tb-row">
-          {sound && (
-            <Button
-              className="sf-icon-btn"
-              aria-label={`Play ${phrase.english}`}
-              onClick={() => void audio.play({ label: library.label, path: sound.path }).catch(() => setProblem("Audio is not available right now."))}
-            >
-              <Volume2 size={20} aria-hidden="true" />
-            </Button>
-          )}
-          {request && <Button className="tb-ghost" onClick={() => onShadow(request)}>Say it <Mic size={18} aria-hidden="true" /></Button>}
+          {sound && <Button className="sf-icon-btn" aria-label={`Play ${phrase.english}`} onClick={play}><Volume2 size={20} aria-hidden="true" /></Button>}
+          {request && <Button className="tb-ghost" onClick={say}>Say it <Mic size={18} aria-hidden="true" /></Button>}
         </div>
       </div>
     );
@@ -153,31 +133,23 @@ function drawScreen(screen: Screen, line: LineView, names: ReadonlyMap<string, s
   if (screen.kind === "roleplay") return <Roleplay roleplay={screen.roleplay} line={line} names={names} />;
   const { title, note, phrases } = screen.pack;
   return (
-    <>
-      <h3>{title}</h3>
-      {note && <p>{note}</p>}
-      {phrases.map((phrase) => <div key={phrase.id}>{line(phrase)}</div>)}
-    </>
+    <><h3>{title}</h3>{note && <p>{note}</p>}{phrases.map((phrase) => <div key={phrase.id}>{line(phrase)}</div>)}</>
   );
 }
 
-interface TalkProps {
-  line: LineView;
-  names: ReadonlyMap<string, string>;
-}
+interface TalkProps { line: LineView; names: ReadonlyMap<string, string> }
 
 function Dialogue({ dialogue, line, names }: TalkProps & { dialogue: CurriculumDialogue }) {
   const [at, setAt] = useState(dialogue.start);
-  const node = dialogue.nodes.find(({ id }) => id === at)!;
-  const { next } = node;
+  const { speaker, line: said, choices, next } = dialogue.nodes.find(({ id }) => id === at)!;
   return (
     <>
       <h3>{dialogue.title}</h3>
-      <p className="tb-eyebrow">{names.get(node.speaker)}</p>
-      {line(node.line)}
-      {node.choices.length > 0 && (
+      <p className="tb-eyebrow">{names.get(speaker)}</p>
+      {line(said)}
+      {choices.length > 0 ? (
         <ul className="tb-options" aria-label="Your answer">
-          {node.choices.map((choice) => (
+          {choices.map((choice) => (
             <li key={choice.line.id}>
               <Button className="tb-option" onClick={() => setAt(choice.next)}>
                 <strong>{choice.line.text}</strong> <span className="tb-gloss">{choice.line.english}</span>
@@ -185,8 +157,7 @@ function Dialogue({ dialogue, line, names }: TalkProps & { dialogue: CurriculumD
             </li>
           ))}
         </ul>
-      )}
-      {node.choices.length === 0 && (
+      ) : (
         <Button className="tb-ghost" onClick={() => setAt(next ?? dialogue.start)}>{next ? "Go on" : "Start over"}</Button>
       )}
     </>
@@ -209,9 +180,7 @@ function Roleplay({ roleplay, line, names }: TalkProps & { roleplay: CurriculumR
                 <span>{turn.hint ?? turn.line.english}</span>
                 <Button className="tb-text" onClick={() => setShown(new Set([...shown, i]))}>Show the line</Button>
               </div>
-            ) : (
-              line(turn.line, mine)
-            )}
+            ) : line(turn.line, mine)}
           </div>
         );
       })}

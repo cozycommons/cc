@@ -7,13 +7,13 @@ const ATTEMPTS = 6;
 const WAIT_MS = 1_200;
 const EXPIRED = [401, 403, 410];
 
-export async function loadLineAudio({ label, path }: MediaRef, signal: AbortSignal): Promise<ArrayBuffer | null> {
+export async function loadLineAudio({ label, path }: MediaRef, signal: AbortSignal, from?: string): Promise<ArrayBuffer | null> {
   try {
-    const library = newestPerLabel(await fridgeApi.library()).find((item) => item.label === label);
-    if (!library) return null;
+    const libraryId = from ?? newestPerLabel(await fridgeApi.library()).find((item) => item.label === label)?.library_id;
+    if (!libraryId) return null;
     let renewTicket = false;
     for (let attempt = 0; attempt < ATTEMPTS && !signal.aborted; attempt++) {
-      const ticket = await getFridgeTicket(library.library_id, renewTicket);
+      const ticket = await getFridgeTicket(libraryId, renewTicket);
       const url = safeFridgeMemberUrl(ticket.base_url, path);
       if (!url) return null;
       const response = await fetch(url, { mode: "cors", credentials: "omit", signal });
@@ -21,7 +21,7 @@ export async function loadLineAudio({ label, path }: MediaRef, signal: AbortSign
       renewTicket = EXPIRED.includes(response.status);
       if (renewTicket) continue;
       if (response.status < 500 && response.status !== 409) return null;
-      if (attempt === 0) void fridgeApi.warm(library.library_id, [path]).catch(() => undefined);
+      if (attempt === 0) void fridgeApi.warm(libraryId, [path]).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
     }
   } catch {

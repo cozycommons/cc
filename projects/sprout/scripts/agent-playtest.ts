@@ -28,11 +28,9 @@ async function loadBites(): Promise<Bites> {
 
 async function play(app: Bites, runtime: Miniflare, { name, lane, library, history, days, user }: Scenario) {
   const hits: Hit[] = [];
-  const deadEnds: string[] = [];
-  const exercises: string[] = [];
   const lastShown = new Map<string, number>();
-  const newPerDay: number[] = [];
-  const [shown, repeats, gaps] = [[] as string[], [] as string[], [] as number[]];
+  const [deadEnds, exercises, shown, repeats] = [[], [], [], []] as string[][];
+  const [newPerDay, gaps] = [[], []] as number[][];
   let [silent, phraseSteps, now, reviews] = [0, 0, START, 0];
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -43,8 +41,9 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
     });
     hits.push({ method, path, status: response.status });
     const text = await response.text();
-    if (!response.ok) deadEnds.push(`${method} ${path}: ${response.status} ${text.slice(0, 200)}`);
-    return (response.ok ? JSON.parse(text) : {}) as T;
+    if (response.ok) return JSON.parse(text) as T;
+    deadEnds.push(`${method} ${path}: ${response.status} ${text.slice(0, 200)}`);
+    return {} as T;
   }
 
   const seedLibrary = app.feedPool(library ? app.openPool.flat() : []);
@@ -65,14 +64,13 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
     const diner = { feed: seedLibrary, open: app.openPool, lane, kids: false, day, seed: `${user} ${day}`, prefer, seen };
     const today = app.proposeDishes(diner);
     if (new Set(today.map(({ biteId }) => biteId)).size !== 3) deadEnds.push(`day ${on + 1}: the same bite was offered twice`);
+    const lock = (bites: typeof today) => call<{ bites: typeof today }>("POST", "/api/sprout/bites/day", { lane, day, bites });
+    await lock(today);
     let fresh = 0;
 
     for (const dish of today) {
       const { bite, substituted } = app.dishFor(dish, diner);
-      if (substituted || bite.kind === "clip") {
-        deadEnds.push(`day ${on + 1}: ${dish.biteId} cannot be opened`);
-        continue;
-      }
+      if (substituted || bite.kind === "clip") throw new Error(`day ${on + 1}: ${dish.biteId} cannot be opened`);
       now += 60_000;
       await call("POST", "/api/sprout/bites/seen", { bite_id: bite.id, lane, day });
       const steps = app.stepsFor(bite, [], app.openPool);
@@ -104,6 +102,8 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
       await call("POST", "/api/sprout/bites/seen", { bite_id: bite.id, lane, day, feedback });
     }
     newPerDay.push(fresh);
+    const second = await lock(app.proposeDishes({ ...diner, prefer: [], seed: "another device" }));
+    if (JSON.stringify(second.bites) !== JSON.stringify(today)) deadEnds.push(`day ${on + 1}: a second device got other bites`);
 
     const queue = await call<State>("GET", "/api/sprout/state");
     for (const card of (queue.ear_cards ?? []).filter(({ due_at }) => due_at <= now)) {
@@ -129,12 +129,10 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
     shortest_repeat_gap_days: gaps.length === 0 ? null : Math.min(...gaps),
     longest_same_exercise_streak: longest,
     new_phrases_per_day: newPerDay,
-    reviews,
-    requests: hits.length,
+    reviews, requests: hits.length,
     status_5xx: hits.filter(({ status }) => status >= 500).length,
     unexpected_4xx: hits.filter(({ status }) => status >= 400 && status < 500).length,
-    dead_ends: deadEnds,
-    steps_without_audio: `${silent} of ${phraseSteps}`,
+    dead_ends: deadEnds, steps_without_audio: `${silent} of ${phraseSteps}`,
   };
 }
 

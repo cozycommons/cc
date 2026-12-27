@@ -19,7 +19,8 @@ export interface ShadowRequest {
   text: string;
   english: string;
   syllables: ShadowSyllable[];
-  audio: { ref: MediaRef; leadMs: number; durationMs: number } | null;
+  /** Set `libraryId` when the audio is not in the newest library with its label. */
+  audio: { ref: MediaRef; leadMs: number; durationMs: number; libraryId?: string } | null;
   f0: F0Track | null;
   courseRefs?: CourseRef[];
   recall?: boolean;

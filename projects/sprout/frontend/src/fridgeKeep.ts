@@ -26,8 +26,8 @@ export async function holdJson(libraryId: string, path: string, data: unknown): 
   await (await openCache())?.put(urlOf(libraryId, path), Response.json(data)).catch(() => undefined);
 }
 
-/** Holds a label's last working file. It outlives a republish and goes when the label leaves the list. */
-export const lastGoodId = (label: string) => `last-good-${encodeURIComponent(label)}`;
+/** Holds a learner's last working file for a label. It outlives a republish and goes when the label leaves their list or someone else signs in. */
+export const lastGoodId = (userId: string, label: string) => `last-good-${encodeURIComponent(userId)}~${encodeURIComponent(label)}`;
 
 export function keptLibraries(userId: string | null): FridgeLibraryItem[] | null {
   try {
@@ -45,7 +45,7 @@ export function keepLibraries(userId: string | null, libraries: FridgeLibraryIte
   } catch {
     window.localStorage.removeItem(listKey(userId));
   }
-  const wanted = libraries.flatMap(({ library_id, label }) => [library_id, lastGoodId(label)]);
+  const wanted = libraries.flatMap(({ library_id, label }) => [library_id, ...(userId === null ? [] : [lastGoodId(userId, label)])]);
   void dropFiles((url) => !wanted.some((id) => url.includes(`/_kept/${id}/`)));
 }
 

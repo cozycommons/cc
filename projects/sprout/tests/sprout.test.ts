@@ -90,6 +90,16 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     expect(tables.bite_history.map(({ feedback }) => feedback).sort()).toEqual(["again", "too_hard", null].sort());
   });
 
+  test("the first device picks a solo learner's bites for the day, per lane and per day", async () => {
+    const bites = (id: string) => [1, 2, 3].map((slot) => ({ slot, biteId: `${id}-${slot}`, title: id }));
+    const pick = async (id: string, lane = "mandarin", day = "2026-12-27", user = "10000000-0000-4000-8000-0000000000b2") =>
+      ((await (await req("/api/sprout/bites/day", { method: "POST", user, body: { lane, day, bites: bites(id) } })).json()) as { bites: unknown }).bites;
+    expect(await Promise.all([pick("phone"), pick("laptop")])).toEqual([bites("phone"), bites("phone")]);
+    expect(await pick("laptop", "cantonese")).toEqual(bites("laptop"));
+    expect(await pick("laptop", "mandarin", "2026-12-28")).toEqual(bites("laptop"));
+    expect(await pick("laptop", "mandarin", "2026-12-27", "10000000-0000-4000-8000-0000000000b3")).toEqual(bites("laptop"));
+  });
+
   test("serves /health and fails closed on missing or invalid X-Commons-App-User", async () => {
     const health = await req("/health");
     expect(health.status).toBe(200);

@@ -278,22 +278,16 @@ const feedbackNames: Record<BiteFeedback, string> = { again: "I'd play it again"
 
 function Feedback({ onFeedback }: Pick<BitePlayerProps, "onFeedback">) {
   const [sent, setSent] = useState<"none" | "sending" | "saved" | "failed">("none");
+  const send = (value: BiteFeedback) => {
+    setSent("sending");
+    onFeedback(value).then(() => setSent("saved"), () => setSent("failed"));
+  };
   if (sent === "saved") return <p role="status">Thanks, noted.</p>;
   return (
     <div className="tb-row" role="group" aria-label="How was it?">
       <span>How was it?</span>
       {(Object.keys(feedbackNames) as BiteFeedback[]).map((value) => (
-        <Button
-          key={value}
-          className="tb-ghost"
-          disabled={sent === "sending"}
-          onClick={() => {
-            setSent("sending");
-            onFeedback(value).then(() => setSent("saved"), () => setSent("failed"));
-          }}
-        >
-          {feedbackNames[value]}
-        </Button>
+        <Button key={value} className="tb-ghost" disabled={sent === "sending"} onClick={() => send(value)}>{feedbackNames[value]}</Button>
       ))}
       {sent === "failed" && <p role="status">That did not save. Try again.</p>}
     </div>

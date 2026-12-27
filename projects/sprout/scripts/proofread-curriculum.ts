@@ -2,11 +2,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { hanOf, toneless } from "../src/contracts/watch.ts";
 import { problems } from "./contracts.ts";
 
 export type Rule =
-  | "schema" | "count" | "syllable" | "tone-mark" | "yi" | "bu" | "de" | "word-reading" | "reading-conflict" | "gloss-conflict"
+  | "schema" | "count" | "missing-reading" | "syllable" | "tone-mark" | "yi" | "bu" | "de" | "word-reading" | "reading-conflict" | "gloss-conflict"
   | "missing-audio" | "dialogue-link" | "dialogue-unreachable";
 export interface Finding { rule: Rule; severity: "error" | "warning"; at: string; message: string }
 export interface Source { name: string; data: unknown; root?: string }
@@ -59,7 +60,7 @@ const words: { language: Language; pattern: RegExp; at: number; readings: string
   { language: "cmn", pattern: /看家人/g, at: 0, readings: ["kàn"], rule: "word-reading" },
   { language: "yue", pattern: /看家人/g, at: 0, readings: ["hon3"], rule: "word-reading" },
   { language: "cmn", pattern: /看(?:家(?!人)|守|護|护|管)/g, at: 0, readings: ["kān"], rule: "word-reading" },
-  { language: "cmn", pattern: /還有|还有|還是|还是|還沒|还没/g, at: 0, readings: ["hái"], rule: "word-reading" },
+  { language: "cmn", pattern: /[還还](?=[有是沒没])/g, at: 0, readings: ["hái"], rule: "word-reading" },
   { language: "cmn", pattern: /銀行|银行/g, at: 1, readings: ["háng"], rule: "word-reading" },
   { language: "cmn", pattern: /睡覺|睡觉/g, at: 1, readings: ["jiào"], rule: "word-reading" },
   { language: "cmn", pattern: /覺得|觉得/g, at: 0, readings: ["jué"], rule: "word-reading" },
@@ -110,14 +111,21 @@ export function proofread(sources: readonly Source[]) {
     if (Array.isArray(value)) return value.forEach((item, i) => visit(item, `${at}[${str(isFields(item) ? item.id : "") || i}]`, inherited, source));
     if (!isFields(value)) return;
     const language = languageOf(value.lane) ?? languageOf(value.language) ?? inherited;
-    const syllables = Array.isArray(value.syllables) ? value.syllables.filter(isFields).map((syllable) => str(syllable.reading)).join(" ") : "";
+    const list = (item: unknown, key: string) => (isFields(item) && Array.isArray(item[key]) ? item[key].filter(isFields) : []);
+    const syllables = [value, ...list(value, "words")].flatMap((word) => list(word, "syllables")).map(({ reading }) => str(reading)).join(" ");
+    const gloss = str(value.english) || str(value.en) || str(value.gloss);
+    const unread = new Set<string>();
     for (const [textKey, readingKey, fixed] of lineKeys) {
       const [text, reading] = [str(value[textKey]), str(value[readingKey]) || (textKey === "text" ? syllables : "")];
       const spoken = fixed ?? language ?? guess(reading);
-      if (hanOf(text) && (reading || (readingKey === "reading" && readingKey in value && spoken !== "other"))) {
-        lines.push({ at, text, reading, language: spoken, gloss: str(value.english) || str(value.en) || str(value.gloss) });
-      }
+      if (!hanOf(text)) continue;
+      if (reading) lines.push({ at, text, reading, language: spoken, gloss });
+      // Text with a meaning, or in a named language, is there to be learned. A bare label or an English note is not.
+      const taught = readingKey in value || (textKey !== "label" && !/[a-z] [a-z]/.test(text) && (gloss || (language && readingKey === "reading")));
+      const readElsewhere = lineKeys.some(([other, key]) => other === textKey && str(value[key]));
+      if (!reading && !readElsewhere && taught && spoken !== "other") unread.add(text);
     }
+    for (const text of unread) report("missing-reading", at, `${text} has no reading`);
     for (const [key, item] of Object.entries(value)) {
       if (!/^audio(?:_\w+)?$/.test(key) || Array.isArray(item)) continue;
       const path = str(item) || (isFields(item) ? str(item.path) || str(isFields(item.ref) ? item.ref.path : "") : "");
@@ -166,7 +174,7 @@ export function proofread(sources: readonly Source[]) {
       if (problem) report(problem[0], at, `${problem[1]} (${text})`);
     }
     if (chars.length !== readings.length) {
-      if (!/\d/.test(text)) report("count", at, `${text} has ${chars.length} characters and ${readings.length} syllables: ${reading || "no reading"}`);
+      if (!/\d/.test(text)) report("count", at, `${text} has ${chars.length} characters and ${readings.length} syllables: ${reading}`);
       continue;
     }
     const han = chars.join("");
@@ -204,15 +212,14 @@ export function proofread(sources: readonly Source[]) {
 }
 
 function main(args: string[]): number {
-  const rootAt = args.indexOf("--root");
-  const root = rootAt < 0 ? undefined : args[rootAt + 1];
-  const files = args.filter((arg, i) => arg !== "--quiet" && (rootAt < 0 || (i !== rootAt && i !== rootAt + 1)));
-  if (files.length === 0 || (rootAt >= 0 && !root)) {
+  const { values: { root, quiet }, positionals: files } =
+    parseArgs({ args, allowPositionals: true, options: { root: { type: "string" }, quiet: { type: "boolean" } } });
+  if (files.length === 0) {
     console.error("Usage: npm run proofread -- [--root <folder with the audio>] [--quiet] <file.json...>");
     return 2;
   }
   const { lines, findings } = proofread(files.map((name) => ({ name, data: JSON.parse(readFileSync(name, "utf8")) as unknown, root })));
-  if (!args.includes("--quiet")) for (const { severity, rule, at, message } of findings) console.log(`${severity} ${rule} ${at}\n  ${message}`);
+  if (!quiet) for (const { severity, rule, at, message } of findings) console.log(`${severity} ${rule} ${at}\n  ${message}`);
   const errors = findings.filter(({ severity }) => severity === "error").length;
   const counts = Object.fromEntries([...Map.groupBy(findings, ({ rule }) => rule)].map(([rule, found]) => [rule, found.length]));
   console.log(JSON.stringify({ files: files.length, lines, errors, warnings: findings.length - errors, counts }));

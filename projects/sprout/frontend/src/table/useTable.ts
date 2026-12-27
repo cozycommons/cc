@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TABLE_JOIN_PATH } from "../../../src/contracts/limits.ts";
-import type { AvatarId, RecentBite, TableDetail, TableSummary } from "../../../src/contracts/table.ts";
+import type { AvatarId, RecentBite, TableBiteSlot, TableDetail, TableSummary } from "../../../src/contracts/table.ts";
 import type { BiteItem } from "../../../src/contracts/watch.ts";
 import type { ShellProps } from "../shell";
 import { tablesApi } from "../clients/tables";
@@ -8,7 +8,7 @@ import { dishFor, feedPool, proposeDishes } from "./bites";
 import { lockBites } from "./client";
 import { openPool } from "./openBites";
 import type { SeatChoice } from "./SeatForm";
-import { loadSolo, saveSolo, soloDay, type SoloDay } from "./solo";
+import { loadSolo, lockSolo, saveSolo, soloDay, withLocked, type SoloDay } from "./solo";
 
 const POLL_MS = 20_000;
 const tableKey = (userId: string | null) => `sprout:${userId}:table`;
@@ -43,6 +43,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const [problem, setProblem] = useState<string | null>(null);
   const locking = useRef<{ key: string; winner: Promise<TableDetail> } | null>(null);
   const provisional = useRef<BiteItem[] | null>(null);
+  const soloLock = useRef<{ key: string; winner: Promise<TableBiteSlot[]> | null } | null>(null);
   const pollError = useRef<string | null>(null);
   const kids = prefs.audience_preset === "kids";
 
@@ -132,10 +133,34 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
     if (!alone || !ready) return;
     if (solo?.lane === lane && solo.day === today && !(provisional.current && (settled || provisional.current !== bites))) return;
     const saved = loadSolo(userId, lane, today);
-    const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {} };
+    const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {}, locked: false };
     provisional.current = saved || settled ? null : bites;
-    if (!saved && settled) saveSolo(userId, next);
     setSolo(next);
+  });
+
+  useEffect(() => {
+    if (solo && !provisional.current) saveSolo(userId, solo);
+  }, [solo, userId]);
+
+  /** Without an answer the learner still plays, with this device's own bites. The next bite asks again. */
+  async function settleSolo(mine: SoloDay): Promise<TableBiteSlot[]> {
+    if (mine.locked) return mine.bites;
+    const key = `${mine.lane} ${mine.day}`;
+    const lock = soloLock.current?.key === key && soloLock.current.winner ? soloLock.current : { key, winner: lockSolo(mine) };
+    soloLock.current = lock;
+    try {
+      const bites = await lock.winner!;
+      setSolo((shown) => (shown?.lane === mine.lane && shown.day === mine.day && !shown.locked ? withLocked(shown, bites) : shown));
+      return bites;
+    } catch {
+      lock.winner = null;
+      return mine.bites;
+    }
+  }
+
+  useEffect(() => {
+    if (!alone || !settled || !solo || solo.locked || provisional.current) return;
+    if (soloLock.current?.key !== `${solo.lane} ${solo.day}`) void settleSolo(solo);
   });
 
   const mine = userId ?? "me";
@@ -245,18 +270,17 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
         const winner = await lock(unlocked).catch(() => null);
         return serveLatest.current(winner, slot);
       }
-      if (!family && solo && provisional.current) {
+      if (!family && solo && own) {
         provisional.current = null;
         saveSolo(userId, solo);
+        return serveLatest.current({ ...own, bites: await settleSolo(solo) }, slot);
       }
       return serve(current, slot);
     },
     async finish(slot: number, day: string, score: number | null) {
       if (!family) {
         if (!solo) return;
-        const next = { ...solo, done: { [slot]: score, ...solo.done } };
-        saveSolo(userId, next);
-        setSolo(next);
+        setSolo((shown) => shown && { ...shown, done: { [slot]: score, ...shown.done } });
         setProblem(null);
         return;
       }
