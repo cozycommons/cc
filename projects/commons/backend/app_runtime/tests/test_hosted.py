@@ -1303,7 +1303,7 @@ def test_portal_parser_detects_mixed_case_scripts():
         parser.feed("<SCRIPT>unexpected()</SCRIPT>")
 
 
-def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
+def test_portal_uses_commons_design_and_current_agent_guidance(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
     html_pages = (
@@ -1340,8 +1340,8 @@ def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
             dict(re.findall(r"(--[a-z-]+):\s*(#[\da-f]{6});", block))
             for block in re.findall(r":root\s*\{([^}]+)}", response.text)
         ]
-        assert (light["--background"], light["--card"], light["--primary"]) == ("#f2eadb", "#faf6ee", "#465243")
-        assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#2d2422", "#372b25", "#b5c39f")
+        assert (light["--background"], light["--card"], light["--primary"]) == ("#f7f8fa", "#ffffff", "#0e1117")
+        assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#0b0d12", "#131720", "#f3f5f8")
         for palette in (light, dark):
             for text, surface in (
                 ("--foreground", "--background"), ("--foreground", "--card"),

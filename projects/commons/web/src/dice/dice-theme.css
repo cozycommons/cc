@@ -781,6 +781,11 @@
   min-width: 40px;
 }
 
+.jk-dice .jk-dice-header :is(.cc-projects .cc-projects-trigger, .cc-account-signin) {
+  border-radius: 999px;
+  font: 600 13px/1 var(--sans);
+}
+
 .jk-dice .jk-dice-header .cc-account-trigger,
 .jk-dice .jk-dice-header .cc-account-placeholder {
   width: 40px;

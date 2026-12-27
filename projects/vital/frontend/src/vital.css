@@ -1,6 +1,6 @@
 @layer ui-sdk;
-@import "@cozy/design-system/cozy-wabi/components.css";
-@import "@cozy/design-system/cozy-wabi/spacing.css";
+@import "@cozy/design-system/commons/components.css";
+@import "@cozy/design-system/commons/spacing.css";
 @import "../../../commons/web/src/design/commons-theme.css";
 
 .commons-theme:root {

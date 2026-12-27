@@ -17,7 +17,6 @@ import AdminEntry from './AdminEntry.jsx';
 import Boundary from './Boundary.jsx';
 import Basketball from './Basketball.jsx';
 import { Confetti, MotionLink, GameStatus, OddsBar, Score, sharedName } from './motion.jsx';
-import '@cozy/design-system/cozy-wabi/components.css';
 import './fantasy.css';
 
 const FantasyAdmin = lazyWithRecovery(() => import('./FantasyAdmin.jsx'));
@@ -215,6 +214,10 @@ function Fantasy() {
     setRevision(value => value + 1);
     return fetchOwners(apiUrl, data?.year, undefined, true).then(setOwners);
   };
+  useEffect(() => {
+    document.body.classList.add('commons-theme');
+    return () => document.body.classList.remove('commons-theme');
+  }, []);
   const closeAdmin = () => { setAdminOpenFor(null); adminEntry.current?.focus(); };
   return (
     <div className="fx-page">
@@ -235,7 +238,7 @@ function Fantasy() {
         </div>
 
         {status === 'empty' && <p className="fx-status">No predictions yet.</p>}
-        {status === 'error' && <div className="fx-status" role="alert"><p>Could not load predictions.</p><button className="cc-button" onClick={() => { setState({ status: 'loading' }); setAttempt(value => value + 1); }}>Try again</button></div>}
+        {status === 'error' && <div className="fx-status" role="alert"><p>Could not load predictions.</p><button className="fx-toggle" onClick={() => { setState({ status: 'loading' }); setAttempt(value => value + 1); }}>Try again</button></div>}
         {(data || status === 'loading') && (
           <>
             <OwnersContext.Provider value={owners}><LeagueLinksContext.Provider value={links?.season === data?.year ? links : null}>

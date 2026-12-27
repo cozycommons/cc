@@ -13,7 +13,6 @@ import ConnectAgent from './ConnectAgent.jsx';
 import Usage from './Usage.jsx';
 import { useSwipe } from './useSwipe.js';
 import '../design/commons-theme.css';
-import '@cozy/design-system/cozy-wabi/quiet.css';
 import './admin.css';
 
 const sections = { access: 'Access', analytics: 'Usage' };
@@ -102,7 +101,7 @@ export default function Admin() {
     } catch (err) { setError(err.message); }
   }
 
-  return <div className="commons-theme commons-quiet admin-workspace" data-theme="light">
+  return <div className="commons-theme admin-workspace" data-theme="light">
     <SiteHeader product="Admin" to="/admin" icon={<ChartColumn size={22} />} />
     <main className="admin-main">
       {!connect && <h1 className="sr-only">Admin</h1>}

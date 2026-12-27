@@ -1,4 +1,4 @@
-/* Tape — Cozy Wabi Paper (aligned to Cozy Commons shared Wabi tokens) */
+/* Tape — custom palette */
 
 .coach-shell,
 .coach-cue-page {
@@ -387,13 +387,13 @@
 }
 
 .coach-btn-accent {
-  background: var(--coach-terra);
-  color: #fffaf2;
-  border-color: var(--coach-walnut);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
 }
 
 .coach-btn-accent:hover:not(:disabled) {
-  background: #c67652;
+  background: var(--commons-primary-hover);
 }
 
 .coach-btn-gold {
@@ -699,7 +699,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 1.5px solid #faf6ee;
+  border: 1.5px solid var(--coach-surface);
   background: #1b222c;
   object-fit: cover;
   display: block;
@@ -892,8 +892,8 @@
 }
 
 .coach-code {
-  background: #2c241d;
-  color: #faf6ee;
+  background: var(--coach-tint);
+  color: var(--coach-ink);
   border-radius: 11px;
   padding: 12px;
   overflow-x: auto;

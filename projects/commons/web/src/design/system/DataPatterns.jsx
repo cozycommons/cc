@@ -39,9 +39,9 @@ export function ComparisonBar({ label, value, total, leftLabel, rightLabel }) {
         <span>{leftLabel}</span>
         <span>{rightLabel}</span>
       </div>
-      <div className="h-3 w-full overflow-hidden rounded-full border border-border bg-muted">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--commons-track)]">
         <div
-          className="h-full rounded-full bg-[var(--chart-1)] transition-all duration-300"
+          className="h-full rounded-full bg-[var(--chart-1)] transition-[width] duration-300 motion-reduce:transition-none"
           style={{ width: `${percent}%` }}
         />
       </div>
@@ -61,7 +61,7 @@ export function DataRow({ title, subtitle, value, defaultOpen = false, children 
           {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
         </div>
         <div className="flex items-center gap-2">
-          <span className="font-mono text-sm font-semibold tabular-nums text-foreground">{value}</span>
+          <span className="text-sm font-semibold tabular-nums text-foreground">{value}</span>
           <ChevronDown
             className="size-4 text-muted-foreground transition-transform [[data-open]_&]:rotate-180"
             aria-hidden="true"

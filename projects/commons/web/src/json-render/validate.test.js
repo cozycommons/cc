@@ -16,7 +16,7 @@ const chain = length => ({
     [String(i), i === length - 1 ? divider : element('Stack', {}, [String(i + 1)])])),
 });
 
-describe('Cozy Wabi spec validation', () => {
+describe('Commons spec validation', () => {
   it.each(fixtures)('shares the MCP contract for $name', ({ spec: input, valid }) => {
     expect(validateSpec(input).ok).toBe(valid);
   });

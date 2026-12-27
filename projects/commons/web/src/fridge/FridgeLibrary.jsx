@@ -48,7 +48,7 @@ import { useLivePreviewPref } from './vod/vodLivePreview.js';
 import { useRecentSearches } from './vod/vodSearchHistory.js';
 import { useFridgeTheme } from './vod/vodTheme.js';
 import { useWatchlist, watchlistKeyForLibrary, watchlistKeyForTitle } from './vod/vodWatchlist.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
 import '../account/account.css';
 import './fridge.css';
 

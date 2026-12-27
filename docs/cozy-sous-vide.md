@@ -396,7 +396,7 @@ readings: [[minutes, °F]] }`; an older text log is read once and kept).
 button each, and the bath is the one the cook started with. There is no free
 log or bath box; a cook that wants to calibrate logs one cook-along.
 
-**Look and motion.** The page departs from cozy-wabi on purpose, scoped to
+**Look and motion.** The page departs from commons on purpose, scoped to
 `.sv-page`: a vivid pixel palette (grass, gold, lava, sky) over the cozy paper,
 2 px ink outlines, and chunky keys whose hard bottom edge presses down. Cuts,
 methods, steps, the finger and the title are pixel sprites drawn as SVG

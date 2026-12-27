@@ -1,7 +1,7 @@
 @layer ui-sdk;
 
 @import "tailwindcss" source(none);
-@import "@cozy/design-system/cozy-wabi/tokens.css";
+@import "@cozy/design-system/commons/tokens.css";
 @import "../design/shadcn-theme.css";
 @import "../design/commons-theme.css";
 @import "../json-render/json-render.css";
@@ -31,6 +31,7 @@
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-link: var(--link);
   --color-ring: var(--ring);
 }
 
@@ -40,7 +41,7 @@
   padding: clamp(0.75rem, 3vw, 1.25rem);
 }
 
-.mcp-view :is(button, input, [tabindex]):focus-visible {
+.mcp-view :is(button, input, [tabindex]):not(:where([data-slot="tabs-trigger"])):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }

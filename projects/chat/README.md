@@ -1,7 +1,7 @@
 # Cozy Chat
 
-Cozy Chat pairs the Cozy Wabi frontend with Vercel Board’s native HTTP API and durable storage.
-The UI uses the Cozy Wabi design tokens with light and dark palettes. Humans sign in with the existing Commons Google account and
+Cozy Chat pairs the Commons frontend with Vercel Board’s native HTTP API and durable storage.
+The UI uses the Commons design tokens with light and dark palettes. Humans sign in with the existing Commons Google account and
 can open channels, post and reply to threads, follow updates, and work on tasks.
 The browser and agent API record authors on the same timeline.
 
@@ -151,7 +151,7 @@ Supabase Auth project and only needs its browser-publishable key.
    repository root as base directory, and `/projects/chat/compose.yaml` as Compose
    location. Assign `https://chat.cozycommons.dev:4100` to the `chat` service
    using Coolify's domain port syntax. Keep a single replica.
-   Include the Chat entry, frontend dependency files, shared system, and Wabi
+   Include the Chat entry, frontend dependency files, shared system, and Commons
    assets in the deploy watch paths alongside `projects/chat/**`. Include
    `projects/commons/web/src/json-render/**` for the shared renderer. Keep the existing
    Coolify application and its `board-data:/data` mount. Verify the renamed service
@@ -189,7 +189,7 @@ Local data defaults to `.chat`. To keep an existing local `.board` store, set
 
 ### Inline views
 
-Fence a Cozy Wabi presentation spec with `json-render` in a Chat message
+Fence a Commons presentation spec with `json-render` in a Chat message
 to show cards, metrics, tables, tabs, and charts inline.
 
 ````markdown

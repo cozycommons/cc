@@ -19,7 +19,7 @@ function SelectTrigger({ className, children, ...props }) {
     <SdkSelectTrigger
       data-slot="select-trigger"
       className={cn(
-        "flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 py-1.5 text-base text-foreground shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50 md:text-sm",
+        "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-card px-3 py-1.5 text-sm [@media(pointer:coarse)]:text-base [@media(pointer:coarse)]:min-h-11 text-foreground outline-none transition-[color,box-shadow] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background aria-invalid:border-destructive disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       {...props}
@@ -39,7 +39,7 @@ function SelectContent({ className, ...props }) {
     <SdkSelectContent
       data-slot="select-content"
       className={cn(
-        "z-50 max-h-[var(--available-height)] w-[var(--anchor-width)] min-w-32 overflow-auto rounded-lg border border-input bg-popover p-1 text-popover-foreground shadow-lg",
+        "z-50 max-h-[var(--available-height)] w-[var(--anchor-width)] min-w-32 overflow-auto rounded-[10px] border border-border bg-popover p-1 text-popover-foreground shadow-[var(--shadow-overlay)]",
         className
       )}
       {...props}
@@ -52,7 +52,7 @@ function SelectItem({ className, ...props }) {
     <SdkSelectItem
       data-slot="select-item"
       className={cn(
-        "flex min-h-9 cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:font-semibold",
+        "flex min-h-9 [@media(pointer:coarse)]:min-h-11 cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-selected:text-[var(--link)]",
         className
       )}
       {...props}

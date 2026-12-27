@@ -55,7 +55,6 @@ import Apartment3DView from './Apartment3DView';
 import FloorPlanOverlay from './FloorPlanOverlay';
 import TelemetryCharts from './TelemetryCharts';
 import '../design/commons-theme.css';
-import '@cozy/design-system/cozy-wabi/quiet.css';
 import './simulator.css';
 
 const VALID_LAYERS = new Set(['all', 'climate', 'lighting', 'air', 'cutover']);
@@ -456,7 +455,7 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
 
   if (authLoading && mode === 'live') {
     return (
-      <div className="commons-theme commons-quiet sh-page">
+      <div className="commons-theme sh-page">
         {header}
         <main className="sh-shell">
           <div className="sh-skeleton-stack" role="status" aria-label="Loading Smart Home">
@@ -473,7 +472,7 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
 
   if (!user && mode === 'live') {
     return (
-      <div className="commons-theme commons-quiet sh-page">
+      <div className="commons-theme sh-page">
         {header}
         <main className="sh-shell sh-signin">
           <section className="sh-card sh-signin-card">
@@ -527,7 +526,7 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
     .filter(Boolean);
 
   return (
-    <div className="commons-theme commons-quiet sh-page">
+    <div className="commons-theme sh-page">
       {header}
       <main className="sh-shell">
         <div className="sh-toolbar">

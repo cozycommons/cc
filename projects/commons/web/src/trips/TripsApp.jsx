@@ -12,7 +12,8 @@ import VenmoConfirmation from './VenmoConfirmation.jsx';
 import { clearInvitation, readInvitation } from './invitation.js';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import SiteHeader from '../components/SiteHeader.jsx';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './trips.css';
 
 export { ExpenseForm } from './ExpenseForm.jsx';
@@ -170,9 +171,9 @@ export default function TripsApp() {
   useEffect(() => { window.scrollTo(0, 0); }, [tripId, joinId, auth.user?.id]);
   useEffect(() => { setProfileOpen(false); }, [auth.user?.id]);
   useEffect(() => {
-    document.body.classList.add('trips-body');
+    document.body.classList.add('commons-theme', 'trips-body');
     const title = document.title; document.title = 'Cozy Trips · Cozy Commons';
-    return () => { document.body.classList.remove('trips-body'); document.title = title; };
+    return () => { document.body.classList.remove('commons-theme', 'trips-body'); document.title = title; };
   }, []);
   // Save fragment secrets before Google OAuth uses the URL fragment for its callback.
   if (joinId) {

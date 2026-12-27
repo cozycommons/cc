@@ -6,7 +6,7 @@ import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
 import { useNeed } from './Mode.jsx';
 import { decodePlaceParam, useGeo, usePolling } from './live.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
 import './bikes.css';
 
 const TABS = [{ key: 'near', label: 'Map' }, { key: 'explore', label: 'Explore' }];

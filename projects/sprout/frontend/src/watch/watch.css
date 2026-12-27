@@ -52,7 +52,9 @@
   inset: 0 8px auto;
   height: 72px;
   overflow: hidden;
-  border-radius: 20px 20px 0 0;
+  border-radius: 20px;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
   background: var(--card);
   transition: opacity 160ms;
 }
@@ -978,11 +980,15 @@ button.wt-rail-btn:not([aria-pressed]) {
   }
 
   .wt-slide[data-orientation="portrait"]::before {
-    border-radius: 20px 20px 0 0;
+    border-radius: 20px;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
   }
 
   .wt-slide[data-orientation="portrait"]::after {
-    border-radius: 0 0 20px 20px;
+    border-radius: 20px;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
   }
 }
 

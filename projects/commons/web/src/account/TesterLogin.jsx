@@ -4,7 +4,8 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
 import { getClient } from '../supabase.js';
 import { refreshCommonsIdentity, safeReturnTo } from '../components/commonsIdentity.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './account.css';
 
 const defaultNavigate = (url) => window.location.replace(url);
@@ -25,6 +26,10 @@ function safeNext(raw) {
 }
 
 export default function TesterLogin({ navigate = defaultNavigate } = {}) {
+  useEffect(() => {
+    document.body.classList.add('commons-theme', 'cc-account-body');
+    return () => document.body.classList.remove('commons-theme', 'cc-account-body');
+  }, []);
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
   const [existingEmail, setExistingEmail] = useState('');

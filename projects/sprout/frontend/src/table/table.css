@@ -177,7 +177,7 @@
   justify-content: center;
   gap: 8px;
   padding: 10px 16px;
-  border-radius: 20px 20px 20px 4px;
+  border-radius: 20px;
   background: #e2efe7;
   color: #173c2f;
 }
@@ -187,7 +187,6 @@
 }
 
 .tb-bubble[data-mine="true"] {
-  border-radius: 20px 20px 4px 20px;
   background: var(--accent-soft);
   color: var(--text);
 }

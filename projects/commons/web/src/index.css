@@ -10,8 +10,8 @@
   display: grid;
   place-items: center;
   margin: 0;
-  color: #8a8178;
-  font: 600 18px system-ui, sans-serif;
+  color: var(--muted-foreground);
+  font: 600 18px var(--sans);
   animation: boot-in 0.2s 0.5s both;
 }
 

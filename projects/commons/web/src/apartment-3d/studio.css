@@ -43,7 +43,7 @@
   min-height: 38px;
   min-width: 40px;
   padding: 0 12px;
-  font: 560 13px/1.2 system-ui, sans-serif;
+  font: 560 13px/1.2 var(--sans);
   color: var(--studio-ink);
   background: transparent;
   border: 0;

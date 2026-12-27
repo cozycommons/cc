@@ -136,10 +136,11 @@ follow [connectors](docs/connectors.md).
 
 ## UI
 
-- Follow [Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and Jason's
+- Follow [Commons design](.agents/skills/commons-design/SKILL.md) and Jason's
   preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
-  Crowdset's current scope. New apps use the Quiet style (`commons-theme commons-quiet`);
-  existing apps keep theirs. Use `.commons-theme` and its semantic tokens from
+  Crowdset's current scope. Use Commons for new and shared UI.
+  Cozy Wabi and Quiet are retired and banned. Preserve the distinct identities of
+  Dice, Bikes, Fridge, Arcade, Workout and Perf. Use `.commons-theme` and its semantic tokens from
   `projects/commons/web/src/design/commons-theme.css`.
 - Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not
   cover in the project's directory, styled with semantic tokens.

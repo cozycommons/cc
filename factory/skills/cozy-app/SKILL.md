@@ -7,6 +7,8 @@ description: Design, build, migrate, or review standalone Cozy Apps (Cloudflare 
 
 Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before designing or wiring a standalone Cozy App, and use [`projects/workout`](../../../projects/workout/README.md) as the reference implementation.
 
+Follow [Commons design](../commons-design/SKILL.md) for every new interface. Reject any return to the retired Cozy Wabi or Quiet styles.
+
 ## SDK workflow
 
 For new signed-in Cozy Apps, follow the [SDK guide](../../../docs/apps/SDK.md). Run `npm run cozy:create -- <slug>` (defaults to `--scope singleton`; pass `--scope user` selectively only when physical per-user DB isolation is warranted). Omit the owner for a local project. Keep the generated Worker entry, edit the app definition, frontend and tests, then run the project's `npm run deploy:check` and the local verification harness.

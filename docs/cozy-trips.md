@@ -161,7 +161,7 @@ Friends share a trip ledger: add named members, invite each friend to claim thei
 place using the existing Supabase login, add/edit/delete expenses, split equally
 among selected people or by exact amounts, see balances and suggested repayments,
 and record or undo repayments. A trip uses one currency with two decimal places.
-Use the existing Wabi tokens and shared sign-in session. All members can manage
+Use the existing Commons tokens and shared sign-in session. All members can manage
 expenses; the trip creator manages member invitations. Recorded repayments do
 not initiate payments.
 
@@ -490,7 +490,7 @@ remains on `efbaf35`. Final release evidence is in `cozy-trips-tests.md`.
 ## Verification and handoff
 
 2026-10-22: implemented locally on `feat/cozy-trips`; no remote push or production
-database change. Uses the shared Wabi tokens, raised keys, typography and shelf
+database change. Uses the shared design tokens, buttons, typography and shelf
 link. Dice loads lazily so entering Trips does not load Dice's full module graph.
 No additional model provider was configured; Claude was unavailable in the shells.
 

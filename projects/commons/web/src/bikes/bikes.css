@@ -1,7 +1,6 @@
-@import "@cozy/design-system/cozy-wabi/spacing.css";
-@import "@cozy/design-system/cozy-wabi/quiet.css";
+@import "@cozy/design-system/commons/spacing.css";
 
-/* Cozy Bikes wears a cool, crisp transit look instead of the site's paper. Shared pieces
+/* Bikes uses a cool transit palette. Shared pieces
    (header, buttons, notices) follow because their own tokens are re-valued here. */
 .bk-page{
   --paper-bright:#fff;--paper-light:#f8fafc;--paper:#f8fafc;--paper-deep:#e2e8f0;

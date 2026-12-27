@@ -6,7 +6,9 @@
   display: grid;
   grid-template-rows: clamp(132px, 24dvh, 260px) auto;
   overflow: hidden;
-  border-radius: 24px 24px 0 0;
+  border-radius: 24px;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 .ob-stage {

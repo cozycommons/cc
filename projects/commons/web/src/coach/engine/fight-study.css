@@ -1,4 +1,4 @@
-/* Fight Study mode — shares #tape-hdr, Cozy Wabi Dark Espresso tokens, and Bot Lab transport feel */
+/* Fight Study mode — shares #tape-hdr, Tape replay palette, and Bot Lab transport feel */
 .coach-engine-root.study {
   --mint: var(--accent);
   --sage: var(--accent);
@@ -420,7 +420,7 @@
 }
 
 .coach-engine-root .fs-copy h2 {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--sans, system-ui);
   margin: 4px 0;
   font-size: clamp(16px, 1.5vw, 22px);
   line-height: 1.18;
@@ -582,7 +582,7 @@
 .coach-engine-root #fs-shell #fs-chapters [aria-pressed="true"] { border-color: var(--accent); background: linear-gradient(transparent, var(--accent-deep)); color: var(--text); }
 .coach-engine-root #fs-practice { display: grid; grid-template-columns: 1fr auto; gap: 10px 24px; align-items: center; padding: 14px 16px; background: var(--panel); border-top: 1px solid var(--line); }
 .coach-engine-root #fs-practice small { color: var(--accent); text-transform: uppercase; white-space: pre; }
-.coach-engine-root #fs-practice h2 { font-family: Georgia, "Times New Roman", serif; font-size: 20px; margin: 4px 0; color: var(--text); }
+.coach-engine-root #fs-practice h2 { font-family: var(--sans, system-ui); font-size: 20px; margin: 4px 0; color: var(--text); }
 .coach-engine-root #fs-practice p { font-size: 14px; line-height: 1.45; color: var(--muted); margin: 0; max-width: 65ch; }
 .coach-engine-root .practice-actions,
 .coach-engine-root #fs-practice footer { display: flex; gap: 8px; }
@@ -615,7 +615,7 @@
 .coach-engine-root #fs-coverage details { color: var(--muted); font-size: 13px; margin: 10px 0; }
 .coach-engine-root .cv-focus { margin: 10px 0; border-left: 3px solid var(--cv); padding-left: 12px; }
 .coach-engine-root .cv-focus small { color: var(--cv); font-weight: 600; }
-.coach-engine-root .cv-focus h2 { font-family: Georgia, "Times New Roman", serif; font-size: 19px; margin: 4px 0; color: var(--text); }
+.coach-engine-root .cv-focus h2 { font-family: var(--sans, system-ui); font-size: 19px; margin: 4px 0; color: var(--text); }
 .coach-engine-root .cv-focus p,
 .coach-engine-root #fs-coverage details p { line-height: 1.45; color: #d6cbbd; margin: 4px 0; }
 .coach-engine-root .cv-grid { display: grid; grid-template-columns: minmax(0, 340px) 1fr; gap: 16px; }

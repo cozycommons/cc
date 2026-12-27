@@ -25,7 +25,7 @@ function ProgressTrack({ className, ...props }) {
   return (
     <SdkProgressTrack
       data-slot="progress-track"
-      className={cn("relative h-2.5 w-full overflow-hidden rounded-full bg-muted", className)}
+      className={cn("relative h-1.5 w-full overflow-hidden rounded-full bg-[var(--commons-track)]", className)}
       {...props}
     />
   )
@@ -35,7 +35,7 @@ function ProgressIndicator({ className, ...props }) {
   return (
     <SdkProgressIndicator
       data-slot="progress-indicator"
-      className={cn("h-full bg-primary transition-[width] motion-reduce:transition-none", className)}
+      className={cn("h-full bg-[var(--link)] transition-[width] motion-reduce:transition-none", className)}
       {...props}
     />
   )

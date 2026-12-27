@@ -6,7 +6,7 @@ import { useCommonsIdentity } from '../components/commonsIdentity.js';
 import { COOKS_KEY, forgetCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
 import { CALIBRATION_KEY, LiveForecast, Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
 import { disconnect, offProbe, readProbe, subscribeProbe, canBluetooth, connectBluetooth, reconnectBluetooth } from '../sousvide/probe.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
 import '../sousvide/sousvide.css';
 import './chefs.css';
 

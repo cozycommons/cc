@@ -3046,7 +3046,7 @@ function SharedCoachView() {
             <div className="coach-brand-icon-wrap">
               <TapeMark size={46} />
             </div>
-            <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Shared Replay Unavailable</h1>
+            <h1 style={{ margin: 0 }}>Shared Replay Unavailable</h1>
             <p className="coach-muted" style={{ margin: 0 }}>
               {error || 'This replay link is unavailable.'}
             </p>
@@ -3169,7 +3169,7 @@ function AuthenticatedCoachApp() {
                   <div className="coach-brand-icon-wrap">
                     <TapeMark size={46} />
                   </div>
-                  <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Tape Sticky Note</h1>
+                  <h1 style={{ margin: 0 }}>Tape Sticky Note</h1>
                   <p className="coach-muted" style={{ margin: 0 }}>
                     Sign in to sync your personal pre-round cues.
                   </p>
