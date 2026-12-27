@@ -3,7 +3,9 @@ import hashlib
 import json
 import re
 import time
+from html.parser import HTMLParser
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi import FastAPI
@@ -92,6 +94,29 @@ def importmap(html: str) -> dict:
 
 def config(html: str) -> dict:
     return json.loads(re.search(r'id="cozy-kids-blobs">(.*?)</script>', html).group(1))
+
+
+class Scripts(HTMLParser):
+    """The text of every script in a page."""
+
+    def __init__(self, html: str):
+        super().__init__()
+        self.found, self.inside = [], False
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.inside = True
+            self.found.append("")
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.inside = False
+
+    def handle_data(self, data):
+        if self.inside:
+            self.found[-1] += data
 
 
 def test_a_release_keeps_the_address_of_every_file_it_did_not_change(arcade):
@@ -203,10 +228,11 @@ def test_the_warm_page_runs_only_its_own_script_inside_commons(arcade, monkeypat
     monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://commons.example")
     page = arcade.client.get("/arcade/w/kids-warm")
     policy = page.headers["content-security-policy"]
-    script = re.search(r"<script>(.*?)</script>", page.text).group(1)
+    [script] = Scripts(page.text).found
     assert arcade_routes._script_hash(script) in policy and "unsafe-inline" not in policy
     assert "default-src 'none'" in policy and "connect-src" not in policy
-    assert "https://commons.example" in policy.split("frame-ancestors ")[1]
+    parents = [urlsplit(parent) for parent in policy.split("frame-ancestors ")[1].split(";")[0].split()]
+    assert any((parent.scheme, parent.netloc) == ("https", "commons.example") for parent in parents)
 
 
 def test_the_player_origin_serves_the_new_addresses():
