@@ -12,6 +12,7 @@ Then get a five-minute, single-use sign-in link or an API token:
   python3 scripts/cozy-tester.py --target sprout
   python3 scripts/cozy-tester.py --target commons --next /fridge
   python3 scripts/cozy-tester.py --account "Player 1" --target commons --next /arcade
+  python3 scripts/cozy-tester.py --key-env COZYCOMMONS_TESTER_KEY --target chefs
   python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
 """
 from __future__ import annotations
@@ -33,6 +34,21 @@ import urllib.request
 DEFAULT_API_URL = 'https://api.cozycommons.dev'
 DEFAULT_KEY_FILE = Path.home() / '.config' / 'cozy-commons' / 'tester.key'
 ACCOUNTS_DIR = DEFAULT_KEY_FILE.parent / 'testers'
+DEFAULT_KEY_ENV_VARS = ('COZYCOMMONS_TESTER_KEY', 'COZY_TESTER_KEY')
+
+
+def _validate_key(raw: str, source: str) -> str:
+    cleaned = raw.strip()
+    if not cleaned.startswith('cct_'):
+        raise SystemExit(f'{source} does not contain a valid cct_ test account key.')
+    return cleaned
+
+
+def _read_key_env(env_name: str) -> str:
+    raw = os.environ.get(env_name, '').strip()
+    if not raw:
+        raise SystemExit(f'Environment variable {env_name} is not set.')
+    return _validate_key(raw, f'Environment variable {env_name}')
 
 
 def _read_key(path: Path) -> str:
@@ -44,10 +60,19 @@ def _read_key(path: Path) -> str:
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
         print(f'Warning: {path} is readable by group/others (mode {oct(mode)}); run: chmod 600 "{path}"', file=sys.stderr)
-    raw = path.read_text(encoding='utf-8').strip()
-    if not raw.startswith('cct_'):
-        raise SystemExit(f'File {path} does not contain a valid cct_ test account key.')
-    return raw
+    return _validate_key(path.read_text(encoding='utf-8'), f'File {path}')
+
+
+def _resolve_key(*, key_file: Path, key_env: str | None, explicit_key_file: bool, has_account: bool) -> str:
+    if key_env:
+        return _read_key_env(key_env)
+    if key_file.is_file() or explicit_key_file or has_account:
+        return _read_key(key_file)
+    for env_name in DEFAULT_KEY_ENV_VARS:
+        raw = os.environ.get(env_name, '').strip()
+        if raw:
+            return _validate_key(raw, f'Environment variable {env_name}')
+    return _read_key(key_file)
 
 
 def _validate_api_url(raw: str) -> str:
@@ -167,15 +192,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--target', default='sprout', help='Destination: sprout, commons, workout, chefs, or any Cozy App slug.')
     parser.add_argument('--mode', choices=('link', 'token'), default='link', help='Return a 5-min single-use browser sign-in link or an API bearer token.')
     parser.add_argument('--next', dest='next_path', default=None, help='Optional relative path when --target commons (e.g. /fridge).')
-    parser.add_argument('--key-file', default=os.environ.get('COZY_TESTER_KEY_FILE', str(DEFAULT_KEY_FILE)),
+    parser.add_argument('--key-file', default=None,
                         help='Path to file holding the cct_ key (default ~/.config/cozy-commons/tester.key).')
+    parser.add_argument('--key-env', default=None, metavar='VAR',
+                        help='Environment variable holding the cct_ key (e.g. COZYCOMMONS_TESTER_KEY).')
     parser.add_argument('--api-url', default=os.environ.get('COZY_API_URL', DEFAULT_API_URL),
                         help=f'Commons API origin (default {DEFAULT_API_URL}).')
     parser.add_argument('--out', default=None, help='Write the resulting link or token to this file (mode 0600) instead of stdout.')
     parser.add_argument('--json', dest='as_json', action='store_true', help='Print full JSON response.')
     args = parser.parse_args(argv)
 
-    key_file = Path(args.key_file).expanduser()
+    env_key_file = os.environ.get('COZY_TESTER_KEY_FILE')
+    explicit_key_file = args.key_file is not None or bool(env_key_file)
+    key_file = Path(args.key_file or env_key_file or str(DEFAULT_KEY_FILE)).expanduser()
     if args.command == 'connect':
         connect(api_url=args.api_url, key_file=key_file, accounts=args.account, name=args.name, replace=args.replace)
         return 0
@@ -184,7 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.account:
         key_file = _account_key_file(args.account[0])
 
-    key = _read_key(key_file)
+    key = _resolve_key(
+        key_file=key_file,
+        key_env=args.key_env,
+        explicit_key_file=explicit_key_file,
+        has_account=bool(args.account),
+    )
     result = exchange(
         api_url=args.api_url,
         key=key,
