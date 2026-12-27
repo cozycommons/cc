@@ -61,6 +61,9 @@ and every `*_CREDENTIALS_KEY`.
   `CC_MCP_STORAGE_ENCRYPTION_KEY`. Never log, return or embed a secret in an
   exception message, and never present the agent-supplied `client_name` as
   verified (show `redirect_host` beside it).
+- The Apps manager image has no Commons code, so it seals its own sign-ins
+  (`projects/commons/backend/app_runtime/sessions.py`) with a Fernet key derived from
+  `APPS_MANAGER_CALLER_SECRET`. It stores a hash of the browser's key, never the key.
 - Prove ownership with the third-party login itself. Identifiers are printable
   ASCII and only ASCII is case-folded (see `login_key`). Match phone numbers by
   digits.

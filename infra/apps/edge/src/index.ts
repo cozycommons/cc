@@ -16,8 +16,12 @@ type Env = {
 const edgeAuth = "X-Commons-Edge-Auth";
 const edgeHost = "X-Commons-Edge-Host";
 const privateCache = { "Cache-Control": "private, no-store" };
-const managerTimeoutMs = 12_000;
+// The manager answers within 5 seconds, so it is always heard. A repeat starts within 2 seconds or not at all.
+const managerTimeoutMs = 8_000;
 const authorizeRetryMs = [250, 750];
+const retryWindowMs = 2_000;
+// The edge sends a relayed request once, so the browser may repeat it soon.
+const relayRetryS = 1;
 const sessionCookie = "__Host-commons-session";
 const loginCookie = "__Host-commons-login";
 
@@ -30,6 +34,7 @@ const decisionSchema = z.discriminatedUnion("action", [
     user_id: z.nullable(z.uuid()),
     public_route: z.boolean(),
     caller: z.optional(z.enum(["browser", "mcp"])),
+    test_account: z.optional(z.boolean()),
   }),
 ]);
 
@@ -84,21 +89,24 @@ async function relay(request: Request, url: URL, manager: URL, secret: string) {
     redirect: "manual",
     signal: AbortSignal.timeout(managerTimeoutMs),
   });
-  return response.status >= 500 ? unavailable(request) : response;
+  return response.status >= 500 ? unavailable(request, relayRetryS) : response;
 }
 
 async function askManager(target: URL, init: RequestInit) {
-  for (const wait of [...authorizeRetryMs, null]) {
+  const started = Date.now();
+  const signal = AbortSignal.timeout(managerTimeoutMs);
+  for (const wait of authorizeRetryMs) {
+    const late = () => signal.aborted || Date.now() - started + wait > retryWindowMs;
     try {
-      const response = await fetch(target, { ...init, signal: AbortSignal.timeout(managerTimeoutMs) });
-      if (wait === null || ![502, 503, 504].includes(response.status)) return response;
+      const response = await fetch(target, { ...init, signal });
+      if (![502, 503, 504].includes(response.status) || late()) return response;
       await response.body?.cancel();
     } catch (error) {
-      if (wait === null || (error instanceof Error && error.name === "TimeoutError")) throw error;
+      if (late()) throw error;
     }
     await new Promise((resolve) => setTimeout(resolve, wait));
   }
-  throw new Error("Manager unavailable");
+  return fetch(target, { ...init, signal });
 }
 
 const buildFilePath = /^\/assets\/[\w.-]+-[\w-]{8}\.[a-z0-9]+$/;
@@ -273,6 +281,9 @@ export default {
           headers.set("X-Commons-App-Role", decision.role);
           if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
+          if (decision.user_id && decision.test_account && decision.caller !== "mcp") {
+            headers.set("X-Commons-App-Test-Account", "1");
+          }
           const forwarded = new Request(request, { headers, redirect: "manual" });
           const service = env[app.binding];
           if (!service || typeof service === "string") return unavailable(request);
@@ -282,7 +293,7 @@ export default {
         }
       }
     } catch {
-      return unavailable(request);
+      return unavailable(request, url.pathname.startsWith("/_commons/") ? relayRetryS : undefined);
     }
   },
 };

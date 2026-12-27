@@ -1,7 +1,9 @@
-"""PKCE browser sign-in and host-bound sessions. No tokens are persisted.
+"""PKCE browser sign-in and host-bound sessions.
 
-Supabase access tokens stay in bounded process memory; cookies/tickets contain
-only random references. Restart signs browsers out. No refresh tokens are kept.
+Cookies and tickets contain only random references. Supabase tokens stay sealed in
+`sessions.py`, survive a restart and are renewed before they expire. Every request still
+asks Supabase Auth, so a revoked sign-in stops at once. A sign-in is refused only when
+Supabase refuses it. When Supabase cannot answer, the request gets a 503.
 """
 import asyncio
 import base64
@@ -20,6 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.concurrency import run_in_threadpool
 
 from .core import route_for_host
+from .sessions import LONGEST_S
 
 SESSION = '__Host-commons-session'
 LOGIN = '__Host-commons-login'
@@ -27,6 +30,12 @@ EDGE_AUTH = 'x-commons-edge-auth'
 EDGE_HOST = 'x-commons-edge-host'
 CALLER = 'x-commons-apps-caller'
 CALLER_REJECTED = 'Apps caller not recognized'
+AUTH_UNAVAILABLE = 'Sign-in could not be checked; retry shortly'
+# The edge waits 8 seconds. Answer first, so it hears the reason instead of giving up.
+ANSWER_S = 5
+UPSTREAM_TIMEOUT = httpx.Timeout(4, connect=2)
+RENEW_EARLY_S = 300
+REFUSED = {400, 401, 403, 404}
 PRIVATE_HEADERS = {
     "Cache-Control": "private, no-store",
     "Cross-Origin-Resource-Policy": "same-origin",
@@ -142,6 +151,31 @@ def cookie(response, name, value, ttl):
     return response
 
 
+async def answer_within(seconds, work, *args):
+    """Run blocking work, and stop waiting for it in time to answer the edge."""
+    running = asyncio.ensure_future(run_in_threadpool(work, *args))
+    running.add_done_callback(lambda done: done.cancelled() or done.exception())
+    try:
+        return await asyncio.wait_for(asyncio.shield(running), seconds)
+    except TimeoutError:
+        raise HTTPException(503, 'Commons took too long to answer; retry shortly') from None
+
+
+def signed_in_tokens(data):
+    """The parts of a Supabase token answer that a sign-in keeps."""
+    if not isinstance(data, dict):
+        raise ValueError('Invalid sign-in answer')
+    token, refresh_token, expires_in = data.get('access_token'), data.get('refresh_token'), data.get('expires_in', 3600)
+    if not isinstance(token, str) or not isinstance(refresh_token, str | None) or not isinstance(expires_in, int):
+        raise ValueError('Invalid sign-in answer')
+    return {'token': token, 'refresh_token': refresh_token, 'expires_in': expires_in}
+
+
+class VerifiedUser(str):
+    """A user ID that Supabase Auth just confirmed."""
+    test_account = False
+
+
 async def form_fields(request):
     if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
         raise HTTPException(415, "Unsupported form")
@@ -160,38 +194,100 @@ async def form_fields(request):
 
 
 class HostedAuth:
-    def __init__(self, settings, store):
-        self.settings, self.store = settings, store
-        self.pending, self.sessions, self.tickets = Ephemeral(), Ephemeral(), Ephemeral()
-        self.families = Ephemeral()
+    def __init__(self, settings, store, sessions):
+        self.settings, self.store, self.sessions = settings, store, sessions
+        self.pending, self.tickets = Ephemeral(), Ephemeral()
         self.login_budget, self.auth_budget = Budget(600), Budget(6000)
         self.tester_budget = Budget(120)
         # Each slot is a blocking Supabase call; stay well under the 40-thread pool.
         self.auth_slots = threading.BoundedSemaphore(16)
         self.tester_slots = threading.BoundedSemaphore(4)
         self.checks = {}
+        # A refresh token works once, so one sign-in is never renewed twice at the same time.
+        self.renewals = [threading.Lock() for _ in range(16)]
 
-    def new_session(self, host, token, family=None):
-        if family is None:
-            family = self.families.put(True, 3600)
-        if not self.families.get(family):
+    def new_session(self, host, token, family=None, *, refresh_token=None, expires_in=3600):
+        key = (self.sessions.join(host, family) if family
+               else self.sessions.open(host, token, refresh_token, expires_in))
+        if not key:
             raise HTTPException(401, 'Sign-in expired')
-        return self.sessions.put({'host': host, 'token': token, 'family': family,
-                                  'csrf': secrets.token_urlsafe(32)}, 3600)
+        return key
 
-    def user(self, token):
-        if not token or len(token) > 16384:
-            return None
+    def session_cookie(self, response, key):
+        session = self.sessions.get(key)
+        if not session:
+            raise HTTPException(401, 'Sign-in expired')
+        # The manager ends an idle sign-in sooner. The cookie only has to last as long as it could.
+        ends = session['started_at'] + LONGEST_S if session['refresh_token'] else session['expires_at']
+        return cookie(response, SESSION, key, max(1, int(ends - time.time())))
+
+    def ask_auth(self, method, path, **request):
+        """One bounded call to Supabase Auth. Raises 503 when it gave no usable answer."""
         self.auth_budget.take()
         if not self.auth_slots.acquire(blocking=False):
             raise HTTPException(503, 'Sign-in is busy; retry shortly')
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
-                result = client.get(self.settings.supabase_url + '/auth/v1/user', headers={
-                    'apikey': self.settings.publishable_key, 'Authorization': 'Bearer ' + token})
-            if result.status_code != 200:
-                return None
-            data = result.json()
+            with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
+                result = getattr(client, method)(self.settings.supabase_url + path, **request)
+            return result.status_code, result.json() if result.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(503, AUTH_UNAVAILABLE) from None
+        finally:
+            self.auth_slots.release()
+
+    def renewed_token(self, session):
+        """The sign-in's access token, renewed when it is about to expire. None when it has ended."""
+        def fresh(tokens):
+            return not tokens['refresh_token'] or tokens['token_expires_at'] - time.time() > RENEW_EARLY_S
+
+        if fresh(session):
+            return session['token']
+        family = session['family']
+        lock = self.renewals[hash(family) % len(self.renewals)]
+        if not lock.acquire(timeout=ANSWER_S):
+            raise HTTPException(503, AUTH_UNAVAILABLE)
+        try:
+            held = self.sessions.tokens(family)
+            if not held or fresh(held):
+                return held and held['token']
+            try:
+                status, data = self.ask_auth('post', '/auth/v1/token?grant_type=refresh_token',
+                                             headers={'apikey': self.settings.publishable_key},
+                                             json={'refresh_token': held['refresh_token']})
+                # A 401 here refuses the manager's own API key, which says nothing about the learner.
+                if status in {400, 403}:
+                    self.sessions.close_family(family)
+                    return None
+                if status != 200:
+                    raise HTTPException(503, AUTH_UNAVAILABLE)
+                renewal = signed_in_tokens(data)
+            except (HTTPException, ValueError):
+                if held['token_expires_at'] > time.time():
+                    return held['token']
+                raise HTTPException(503, AUTH_UNAVAILABLE) from None
+            return renewal['token'] if self.sessions.renew(family, **renewal) else None
+        finally:
+            lock.release()
+
+    def check(self, session):
+        """Who the sign-in belongs to right now, and the token to use for them."""
+        token = self.renewed_token(session)
+        who = self.user(token) if token else None
+        if who:
+            self.sessions.slide(session)
+        return who, token
+
+    def user(self, token):
+        """The confirmed user, None when Supabase refused the token, or a 503 when it could not say."""
+        if not token or len(token) > 16384:
+            return None
+        status, data = self.ask_auth('get', '/auth/v1/user', headers={
+            'apikey': self.settings.publishable_key, 'Authorization': 'Bearer ' + token})
+        if status in REFUSED:
+            return None
+        if status != 200:
+            raise HTTPException(503, AUTH_UNAVAILABLE)
+        try:
             if data.get('is_anonymous') or data.get('role') != 'authenticated':
                 return None
             user_id = str(UUID(data['id']))
@@ -205,11 +301,11 @@ class HostedAuth:
             client_id = claims.get('client_id')
             if client_id is not None and client_id != self.settings.mcp_client_id:
                 return None
-            return user_id
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+            who = VerifiedUser(user_id)
+            who.test_account = (data.get('app_metadata') or {}).get('commons_test_account') is True
+            return who
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             return None
-        finally:
-            self.auth_slots.release()
 
     def is_admin(self, token, user_id):
         # Check Commons admin status on every privileged operation.
@@ -218,7 +314,7 @@ class HostedAuth:
         if not self.auth_slots.acquire(blocking=False):
             raise HTTPException(503, 'Admin check is busy; retry shortly')
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
                 result = client.get('https://api.' + self.settings.domain + '/admin/session',
                                     headers={'Authorization': 'Bearer ' + token})
             data = result.json() if result.status_code == 200 else None
@@ -236,7 +332,7 @@ class HostedAuth:
         if not self.auth_slots.acquire(blocking=False):
             raise HTTPException(503, unavailable)
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
                 result = client.post(
                     f'https://api.{self.settings.domain}/admin/internal/{endpoint}',
                     json=payload,
@@ -302,7 +398,7 @@ class HostedAuth:
         if isinstance(client_ip, str) and client_ip.strip() and len(client_ip.strip()) <= 64 and client_ip.isascii():
             body['client_ip'] = client_ip.strip()
         try:
-            with httpx.Client(timeout=10, follow_redirects=False) as client:
+            with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
                 result = client.post(
                     f'{api_base}/admin/internal/tester-redeem',
                     json=body,
@@ -399,7 +495,7 @@ class HostedAuth:
     def session(self, request):
         host = self.host(request)
         entry = self.sessions.get(request.cookies.get(SESSION, ''))
-        return entry if entry and entry['host'] == host and self.families.get(entry['family']) else None
+        return entry if entry and entry['host'] == host else None
 
     def identify(self, request):
         headers = request.headers.getlist('authorization')
@@ -411,9 +507,15 @@ class HostedAuth:
             raise HTTPException(401, CALLER_REJECTED)
         return self.user(headers[0][7:])
 
+    def confirmed(self, request, session, who, token):
+        current = self.session(request)
+        if not who or not current or current['id'] != session['id']:
+            return None
+        session['token'] = token
+        return who
+
     def browser_user(self, request, session):
-        who = self.user(session['token']) if session else None
-        return who if who and self.session(request) is session else None
+        return self.confirmed(request, session, *self.check(session)) if session else None
 
     async def shared_browser_user(self, request, session):
         """browser_user, with one live check for requests that arrive together.
@@ -432,10 +534,13 @@ class HostedAuth:
 
         check = self.checks.get(token)
         if check is None:
-            check = self.checks[token] = asyncio.ensure_future(run_in_threadpool(self.user, token))
+            check = self.checks[token] = asyncio.ensure_future(run_in_threadpool(self.check, session))
             check.add_done_callback(finished)
-        who = await asyncio.shield(check)
-        return who if who and self.session(request) is session else None
+        try:
+            who, token = await asyncio.wait_for(asyncio.shield(check), ANSWER_S)
+        except TimeoutError:
+            raise HTTPException(503, AUTH_UNAVAILABLE) from None
+        return self.confirmed(request, session, who, token)
 
     async def portal_form(self, request):
         if request.headers.getlist('origin') != [self.settings.url(self.settings.portal)]:
@@ -482,17 +587,17 @@ class HostedAuth:
             if not pending or 'verifier' not in pending:
                 raise HTTPException(400, 'Sign-in expired; start again')
             try:
-                with httpx.Client(timeout=10, follow_redirects=False) as client:
+                with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
                     result = client.post(self.settings.supabase_url + '/auth/v1/token?grant_type=pkce',
                         headers={'apikey': self.settings.publishable_key},
                         json={'auth_code': code, 'code_verifier': pending['verifier']})
                 result.raise_for_status()
-                token = result.json()['access_token']
-                if not self.user(token):
+                tokens = signed_in_tokens(result.json())
+                if not self.user(tokens['token']):
                     raise ValueError('Invalid user')
-            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            except (httpx.HTTPError, ValueError):
                 raise HTTPException(401, 'Sign-in failed; start again') from None
-            session = self.new_session(self.settings.portal, token)
+            session = self.new_session(self.settings.portal, **tokens)
             destination = '/'
             app_state = pending.get('app_state')
             continuation = self.pending.get(app_state) if isinstance(app_state, str) else None
@@ -500,7 +605,7 @@ class HostedAuth:
                 destination = '/_commons/authorize?' + urlencode({
                     'target': continuation['host'], 'state': app_state,
                 })
-            response = cookie(RedirectResponse(destination, status_code=303, headers=BROWSER_HEADERS), SESSION, session, 3600)
+            response = self.session_cookie(RedirectResponse(destination, status_code=303, headers=BROWSER_HEADERS), session)
             response.delete_cookie(LOGIN, path='/', secure=True, httponly=True, samesite='lax')
             return response
 
@@ -512,9 +617,9 @@ class HostedAuth:
             if not pending or pending.get('host') != target:
                 raise HTTPException(400, 'Sign-in expired; reopen the app')
             session = self.session(request)
-            if not session or not self.user(session['token']):
+            if not self.browser_user(request, session):
                 return RedirectResponse('/_commons/login?' + urlencode({'app_state': state}), headers=BROWSER_HEADERS)
-            ticket = self.tickets.put({'host': target, 'state': state, 'token': session['token'], 'family': session['family']}, 60)
+            ticket = self.tickets.put({'host': target, 'state': state, 'family': session['family']}, 60)
             return RedirectResponse(self.settings.url(target) + '/_commons/complete?' + urlencode({'code': ticket}), status_code=303, headers=BROWSER_HEADERS)
 
         @app.get('/_commons/complete')
@@ -528,8 +633,8 @@ class HostedAuth:
                 raise HTTPException(401, 'Sign-in expired; reopen the app')
             if not self.pending.get(state, consume=True):
                 raise HTTPException(401, 'Sign-in expired; reopen the app')
-            key = self.new_session(host, entry['token'], entry['family'])
-            response = cookie(RedirectResponse('/', status_code=303, headers=BROWSER_HEADERS), SESSION, key, 3600)
+            key = self.new_session(host, None, entry['family'])
+            response = self.session_cookie(RedirectResponse('/', status_code=303, headers=BROWSER_HEADERS), key)
             response.delete_cookie(LOGIN, path='/', secure=True, httponly=True, samesite='lax')
             return response
 
@@ -561,9 +666,9 @@ class HostedAuth:
             client_ip = (request.headers.get('cf-connecting-ip') or '').strip() or (
                 request.client.host if request.client and request.client.host else None
             )
-            token = await run_in_threadpool(self.redeem_tester_code, host, code, client_ip)
+            token = await answer_within(ANSWER_S, self.redeem_tester_code, host, code, client_ip)
             key = self.new_session(host, token)
-            response = cookie(JSONResponse({'ok': True, 'redirect': '/'}, headers=BROWSER_HEADERS), SESSION, key, 3600)
+            response = self.session_cookie(JSONResponse({'ok': True, 'redirect': '/'}, headers=BROWSER_HEADERS), key)
             response.delete_cookie(LOGIN, path='/', secure=True, httponly=True, samesite='lax')
             return response
 
@@ -579,14 +684,13 @@ class HostedAuth:
                 if not secrets.compare_digest(fields.get("csrf", "").encode(), session["csrf"].encode()):
                     raise HTTPException(403, "Invalid form token")
             if session:
-                self.sessions.get(key, consume=True)
+                self.sessions.close(key)
             if session and host == self.settings.portal:
                 family = session['family']
                 # Live family checks also reject a ticket/session issued by an
                 # in-flight request after this deletion. Snapshot deletion alone
                 # would race a slow upstream user verification.
-                self.families.get(family, consume=True)
-                self.sessions.delete_where(lambda entry: entry.get('family') == family)
+                self.sessions.close_family(family)
                 self.tickets.delete_where(lambda entry: entry.get('family') == family)
             if host == self.settings.portal and request.query_params.get("return_to_portal") == "1":
                 response = RedirectResponse("/", status_code=303, headers=BROWSER_HEADERS)

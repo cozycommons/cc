@@ -41,6 +41,17 @@ python3 scripts/cozy-tester.py --target commons --next /fridge
 python3 scripts/cozy-tester.py --mode token --out /tmp/tester-token.txt
 ```
 
+## Test Sprout's first visit
+
+`POST /api/sprout/test/reset` empties the signed-in test account's own Sprout data and gives up
+its family seats. The Apps manager marks a test account from `app_metadata.commons_test_account`
+in Supabase's live answer, and the edge passes that mark to the app as
+`X-Commons-App-Test-Account`. Everyone else, admins and agents included, gets a 403. To reset and time first and return visits:
+
+```bash
+cd projects/sprout && npm run cold-load
+```
+
 ## What it can open
 
 **All my Fridge files** is on for new test accounts. It gives read-only access to
