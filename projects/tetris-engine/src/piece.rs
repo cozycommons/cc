@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use crate::board::Board;
 
 /// Declared in the order the Friends bag numbers its pieces.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Piece {
     Z,
     L,
@@ -46,7 +48,8 @@ impl Piece {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Rotation {
     North,
     East,
@@ -84,7 +87,8 @@ const SHAPES: [[[(i8, i8); 4]; 4]; 7] = {
     shapes
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Spin {
     #[default]
     None,
@@ -92,7 +96,7 @@ pub enum Spin {
     Full,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ActivePiece {
     pub piece: Piece,
     pub rotation: Rotation,
@@ -100,8 +104,10 @@ pub struct ActivePiece {
     pub x: i8,
     pub y: i8,
     /// The T-spin this piece scores if it locks without moving again.
+    #[serde(default)]
     pub spin: Spin,
     /// The T got here through kick index 4. Turning in place afterwards keeps this set.
+    #[serde(default)]
     pub fifth_kick: bool,
 }
 

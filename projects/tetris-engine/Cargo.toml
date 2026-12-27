@@ -5,5 +5,12 @@ edition = "2021"
 publish = false
 description = "Deterministic falling-block rules kernel for native and WebAssembly callers"
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
 [profile.test]
 opt-level = 2

@@ -1,7 +1,8 @@
 # Tetris engine
 
 A deterministic rules kernel and placement search for bots, coaches and simulations. It has no
-dependencies, clock, I/O or UI. A game advances only through `GameState::apply(Action)`.
+clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game advances only through
+`GameState::apply(Action)`.
 
 - `Rules::tetris_friends()` plays the full Friends battle rules. `TetrioLeague` has types and state
   fields only: every League action returns `UnsupportedRuleset`.
@@ -28,10 +29,23 @@ dependencies, clock, I/O or UI. A game advances only through `GameState::apply(A
   holes, and moves before the rise are chosen without knowing which. Ten samples try every column.
 - `ms_per_piece` decides when queued garbage rises, so set it to the player's real pace.
 
+## Coaching
+
+`explain_move` says why the best move beats the one played, for a rank (`DC`, `BA`, `S` or `SSU`).
+Both lines are replayed through the kernel first, and the report keeps three things apart:
+
+- `proven_facts` are measured on the boards right after each move, as `played - best`.
+- `verified_continuations` happen when the search's line is replayed with the visible pieces.
+- `estimated_advantage` is the search's opinion, and `unexplained` is the part no fact covers.
+
+A fact or line that would depend on a hidden garbage hole is left out. Near-equal moves get no advice.
+
+`js/loader.mjs` runs the `.wasm` in a browser worker or Node. `src/wasm.rs` documents the requests.
+
 ```sh
 cargo test --locked
 cargo run --release --example bench
-cargo build --release --target wasm32-unknown-unknown
+node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
 ```
 
 `tests/differential.rs` plays 100,000 placements against a separate row-grid implementation in

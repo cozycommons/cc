@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::eval::{evaluate, Earned, EvalBreakdown};
 use crate::piece::Piece;
 use crate::reach::{branches, lock, placements, Move, Placement, Reach};
@@ -9,7 +11,8 @@ use crate::state::GameState;
 /// Returns true once the search should end.
 pub type Stop<'a> = &'a mut dyn FnMut() -> bool;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SearchConfig {
     /// Placements to look ahead. The search stops earlier once the visible pieces run out.
     pub depth: u8,
@@ -40,7 +43,7 @@ impl Default for SearchConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RootMove {
     pub placement: Placement,
     /// The best play found from here, averaged over the guessed holes.
@@ -50,7 +53,7 @@ pub struct RootMove {
 }
 
 /// The last completed depth of a search.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub depth: u8,
     pub nodes: u64,
@@ -59,7 +62,7 @@ pub struct Report {
 }
 
 /// Two first moves searched separately with the same settings, to the same depth.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
     pub depth: u8,
     /// Placements evaluated for `best` and for `played`. `SearchConfig::nodes` limits each.
@@ -117,7 +120,7 @@ pub fn analyze_choice(
     choice
 }
 
-fn concealed(state: &GameState) -> GameState {
+pub(crate) fn concealed(state: &GameState) -> GameState {
     let mut state = state.clone();
     state.garbage.conceal();
     state

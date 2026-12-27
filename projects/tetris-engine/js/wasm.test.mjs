@@ -1,0 +1,94 @@
+// Builds the real `.wasm` and plays tactical positions through it: `node --test js/wasm.test.mjs`.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { loadEngine } from './loader.mjs'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const target = 'wasm32-unknown-unknown'
+execFileSync('cargo', ['build', '--locked', '--release', '--target', target, '-j', '2'], {
+  cwd: root,
+  env: { ...process.env, CARGO_TARGET_DIR: `${root}target` },
+  stdio: 'inherit',
+})
+const engine = await loadEngine(await readFile(`${root}target/${target}/release/tetris_engine.wasm`))
+
+const well = (rows, row = '#########.') => Array(rows).fill(row)
+const position = (board, active, queue, more) => ({
+  ruleset: 'tetris_friends', board, active, queue: [...queue], hold_available: false, ...more,
+})
+
+// The played move is given by the columns, bottom row and spin that a player would see.
+const POSITIONS = {
+  'covers the garbage hole': {
+    state: position(['##......##', ...well(5, '####.#####')], 'O', 'SZOIL', { garbage_rows: 5 }),
+    move: { x: 4, y: 6 }, rank: 'BA', topic: 'garbage_access', says: /garbage hole is 2 line clears away/, fact: ['garbage_access', 1],
+  },
+  'breaks back-to-back': {
+    state: position(['#######...', ...well(4)], 'J', 'IOSZT', { b2b: 1 }),
+    move: { x: 8, y: 5, rotation: 'south' }, rank: 'BA', topic: 'back_to_back', says: /breaks your back-to-back/, fact: ['back_to_back', -1],
+  },
+  'misses a T-Spin Double': {
+    state: position(['####......', '###...####', '####.#####'], 'T', 'SZOZS'),
+    move: { x: 7, y: 2 }, rank: 'BA', topic: 't_spin', says: /is a T-Spin Double right now/, fact: ['lines_sent', -4],
+  },
+  'ignores lethal garbage': {
+    state: position(well(14), 'I', 'SZOLJ', { garbage: [{ lines: 8, grace_ms: 0 }] }),
+    move: { x: 4, y: 14 }, rank: 'SSU', topic: 'survival', says: /tops out at once.*letting 8 garbage rows rise/, fact: ['topped_out', 1],
+  },
+  'is about as good': {
+    state: position([], 'O', 'SZOZS'),
+    move: { x: 0, y: 0 }, rank: 'SSU', topic: 'verdict', says: /^About equal/, fact: ['covered_holes', 0],
+  },
+}
+const played = (state, { x, y, rotation = 'north' }) => ({ piece: state.active, x, y, rotation })
+
+for (const [name, { state, move, rank, topic, says, fact }] of Object.entries(POSITIONS)) {
+  test(`explains a move that ${name}`, (t) => {
+    const request = { state, played: played(state, move) }
+    const report = engine.explainMove({ ...request, rank })
+    t.diagnostic(`${report.headline.text} [${report.live_hint}]`)
+    assert.equal(report.headline.topic, topic)
+    assert.match(report.headline.text, says)
+    const proven = report.proven_facts.find(({ kind }) => kind === fact[0])
+    assert.equal(Math.sign(proven.delta), Math.sign(fact[1]))
+    if (topic === 'verdict') assert.deepEqual([report.bullets, report.live_hint], [[], null])
+    else assert.ok(['mistake', 'blunder'].includes(report.estimated_advantage.grade))
+
+    const choice = engine.analyzeChoice(request)
+    assert.equal(choice.best.eval.score - choice.played.eval.score, report.estimated_advantage.score_delta)
+    const { moves } = engine.search({ state, top: 1 })
+    assert.deepEqual(moves[0].placement.path, report.best_line[0].path)
+  })
+}
+
+test('refuses bad requests and keeps working', () => {
+  const { state } = POSITIONS['misses a T-Spin Double']
+  assert.throws(() => engine.search({}), /missing field/)
+  const buried = { state, played: played(state, { x: 1, y: 0 }), rank: 'S' }
+  assert.throws(() => engine.explainMove(buried), /IllegalMove/)
+  assert.equal(engine.search({ state, top: 3 }).moves.length, 3)
+})
+
+test('measures warm latency', (t) => {
+  const cases = Object.values(POSITIONS).map((each) => {
+    return { ...each, state: { ...each.state, hold: 'L', hold_available: true } }
+  })
+  const time = (label, run) => {
+    cases.forEach(run)
+    const times = Array.from({ length: 60 }, (_, index) => {
+      const start = performance.now()
+      run(cases[index % cases.length])
+      return performance.now() - start
+    }).sort((a, b) => a - b)
+    t.diagnostic(`${label}: p50 ${times[29].toFixed(1)} ms, p95 ${times[56].toFixed(1)} ms`)
+  }
+  const live = { depth: 3, width: 60, extension: 1 }
+  for (const [label, config] of [['default', {}], ['live', live]]) {
+    time(`search_json, ${label}`, ({ state }) => engine.search({ state, config }))
+    time(`explain_move_json, ${label}`, ({ state, move, rank }) =>
+      engine.explainMove({ state, played: played(state, move), rank, config }))
+  }
+})
