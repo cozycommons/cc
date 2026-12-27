@@ -1,4 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import gzip
+import threading
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -7,10 +9,14 @@ import pytest
 from bikes import conditions, gbfs, routes
 from bikes.wait import Dock, decide, minutes, nearby
 
+REAL_FORECAST, REAL_CACHED = conditions.forecast, conditions.cached_forecast
+
+
 @pytest.fixture(autouse=True)
 def no_live_weather(monkeypatch):
     # Tests never call Open-Meteo; a test that wants weather passes its own Forecast.
     monkeypatch.setattr(conditions, 'forecast', lambda: None)
+    monkeypatch.setattr(conditions, 'cached_forecast', lambda: None)
 
 
 # Weekday 17:00 is busy (60 departures/hour, one a minute); 03:00 has one an hour.
@@ -58,6 +64,7 @@ def client(monkeypatch):
     gbfs.reset_cache()
     monkeypatch.setattr(gbfs, '_fetch', lambda feed: feeds[feed])
     monkeypatch.setattr(routes, 'load_model', lambda: MODEL)
+    monkeypatch.setattr(routes, 'load_days', dict)
     # Routes read the real clock; on a holiday every answer would end with its name.
     monkeypatch.setattr(conditions, 'holiday', lambda day: None)
     app = FastAPI()
@@ -276,7 +283,6 @@ def test_low_odds_are_spelled_out_and_a_rarely_refilled_station_still_counts():
 
 
 def test_plan_accepts_the_depart_format_the_page_sends(client):
-    from datetime import timezone
     http, _ = client
     soon = (datetime.now(timezone.utc) + timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%MZ')
     later = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime('%Y-%m-%dT%H:%MZ')
@@ -746,3 +752,226 @@ def test_station_hours_give_both_directions_without_live_data(client, monkeypatc
     body = http.get('/bikes/stations/6230.04/hours').json()
     assert (body['departures'][17], body['arrivals'][3], len(body['departures']), len(body['arrivals'])) == (60, 1, 48, 48)
     assert http.get('/bikes/stations/nope/hours').status_code == 404
+
+
+def hours_model(**extra):
+    return {**MODEL, 'month_factor': [round(0.5 + m / 12, 3) for m in range(12)], 'weather': WEATHER, **extra}
+
+
+def test_station_hours_split_days_only_as_far_as_the_model_does(client, monkeypatch):
+    http, _ = client
+
+    def hours(model):
+        monkeypatch.setattr(routes, 'load_model', lambda: model)
+        return http.get('/bikes/stations/6230.04/hours').json()
+
+    v1 = hours(hours_model())
+    assert v1['granularity'] == 'weekday_weekend'
+    assert [d['short'] for d in v1['days']] == ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+    assert [d['group'] for d in v1['days']] == ['Mon–Fri'] * 5 + ['Sat–Sun'] * 2
+    assert v1['days'][0]['departures'] == v1['days'][4]['departures'] == v1['departures'][:24]
+    assert v1['days'][6]['arrivals'] == v1['arrivals'][24:]
+
+    slots = [1.0] * 24 + [2.0] * 24 + [3.0] * 24
+    profiles = {'6230.04': {'stations': slots, 'arrivals': slots[::-1]}}
+    split = hours(hours_model(schema_version=2, profiles=profiles))
+    assert split['granularity'] == 'fri_split'
+    assert [d['departures'][8] for d in split['days']] == [1, 1, 1, 1, 2, 3, 3]
+    assert [d['arrivals'][8] for d in split['days']] == [3, 3, 3, 3, 2, 1, 1]
+    assert [d['group'] for d in split['days']][3:6] == ['Mon–Thu', 'Friday', 'Sat–Sun']
+    assert split['departures'] == v1['departures']
+
+    week = [100 * day + hour for day in range(7) for hour in range(24)]
+    dow = {'stations': {'6230.04': week}, 'arrivals': {'6230.04': week[::-1]}}
+    daily = hours(hours_model(schema_version=2, profiles=profiles, dow=dow))
+    assert daily['granularity'] == 'dow'
+    assert [d['departures'][18] for d in daily['days']] == [0.18, 1.18, 2.18, 3.18, 4.18, 5.18, 6.18]
+    assert daily['days'][0]['group'] == 'Monday' and daily['days'][4]['group'] == 'Friday'
+
+    # The page's own rates come first, but only for the window the model was fitted on.
+    ours = {'window': MODEL['window'], 'stations': {'6230.04': [200] * 168}, 'arrivals': {'6230.04': [100] * 168}}
+    monkeypatch.setattr(routes, 'load_days', lambda: ours)
+    assert hours(hours_model())['granularity'] == 'dow'
+    assert hours(hours_model(dow=dow))['days'][4]['departures'] == [2.0] * 24
+    assert hours(hours_model(dow=dow, window=['2026-01', '2026-12']))['days'][4]['departures'][18] == 4.18
+    assert hours(hours_model(window=['2026-01', '2026-12']))['granularity'] == 'weekday_weekend'
+    # Too new for seven days: its own season-adjusted weekday and weekend.
+    ours.update(stations={'6230.04': [300] * 24 + [500] * 24}, arrivals={'6230.04': [100] * 48})
+    new = hours(hours_model())
+    assert new['granularity'] == 'weekday_weekend' and [d['departures'][8] for d in new['days']] == [3] * 5 + [5] * 2
+    assert hours(hours_model(profiles=profiles))['granularity'] == 'fri_split'
+    monkeypatch.setattr(routes, 'load_days', dict)
+
+    # A station too new for its own days still answers from the coarser profile.
+    assert hours(hours_model(profiles=profiles, dow={'stations': {}, 'arrivals': {}}))['granularity'] == 'fri_split'
+
+
+def test_station_hours_give_new_yorks_day_hour_month_and_holiday(client, monkeypatch):
+    http, _ = client
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 9, 8, 3, 30, tzinfo=timezone.utc).astimezone(tz)
+    monkeypatch.setattr(routes, 'datetime', Clock)
+    from bikes.features import holiday
+    monkeypatch.setattr(conditions, 'holiday', holiday)
+    body = http.get('/bikes/stations/6230.04/hours').json()
+    assert body['now'] == {'day': 0, 'hour': 23, 'holiday': 'Labor Day'}
+    assert body['season'] == {'month': 'September', 'factor': 1.167}
+
+
+def test_station_hours_say_what_weather_does(client, monkeypatch):
+    http, _ = client
+    table = {'by_sky': {'dry': 1.067, 'drizzle': 0.785, 'rain': 0.426, 'heavy rain': 0.26, 'snow': 0.361},
+             'by_sky_heat': {'dry|below 0C': 0.817, 'snow|below 0C': 0.17, 'snow|0-10C': 0.634}, 'after_snow': 0.585}
+    model = hours_model(weather=table)
+    monkeypatch.setattr(routes, 'load_model', lambda: model)
+    weather = http.get('/bikes/stations/6230.04/hours').json()['weather']
+    assert weather['live'] is None  # no forecast: neutral, never a guess
+    assert [(s['key'], s['pct']) for s in weather['scenarios']] == [
+        ('clear', 107), ('drizzle', 79), ('rain', 43), ('heavy_rain', 26), ('freezing', 82), ('snow', 63),
+        ('freezing_snow', 17), ('after_snow', 59)]
+    assert weather['scenarios'][2] == {'key': 'rain', 'label': 'Rain', 'factor': 0.426, 'pct': 43, 'wait_multiplier': 2.35}
+
+    now = datetime.now(routes.NEW_YORK)
+
+    def live(*hour):
+        # Hours either side too, so the test may cross one.
+        sky = conditions.Forecast({(now + timedelta(hours=h)).strftime('%Y-%m-%dT%H'): hour for h in (0, 1)})
+        for source in ('forecast', 'cached_forecast'):
+            monkeypatch.setattr(conditions, source, lambda: sky)
+        return http.get('/bikes/stations/6230.04/hours').json()
+    rain = live(12.0, 1.0, 0.0)
+    assert rain['weather']['live'] == {
+        'label': 'Rain', 'factor': 0.426, 'sky': 'rain', 'temp_c': 12, 'precip_mm': 1.0, 'snow_cm': 0.0, 'unusual': True,
+        'note': 'Rain, 12°C: about 57% fewer trips than usual, so refills are slower.'}
+    # This hour's rate, by season and live weather, is the wait the station's own answer gives.
+    today = rain['days'][rain['now']['day']]['arrivals'][rain['now']['hour']]
+    wait = 60 / (today * rain['season']['factor'] * rain['weather']['live']['factor'])
+    assert http.get('/bikes/stations/6230.04').json()['wait_if_empty_min'] == pytest.approx(wait, abs=0.06)
+    clear = live(18.0, 0.0, 0.0)['weather']['live']
+    assert (clear['label'], clear['unusual'], clear['note']) == ('Clear', False, None)
+
+    def now_is(*hour):
+        weather = live(*hour)['weather']
+        return weather['live']['label'], weather['live']['factor']
+    # Every live label is a pill, at that pill's factor; the temperature is read before rounding.
+    pills = {s['label']: s['factor'] for s in weather['scenarios']}
+    for hour, label in (((-4.0, 0.0, 0.0), 'Below 32°F'), ((-0.4, 0.0, 0.0), 'Below 32°F'), ((0.0, 0.0, 0.0), 'Clear'),
+                        ((2.0, 0.0, 1.0), 'Snow, above 32°F'), ((-0.4, 0.0, 1.0), 'Snow, below 32°F'),
+                        ((9.0, 0.2, 0.0), 'Drizzle'), ((9.0, 6.0, 0.0), 'Heavy rain')):
+        assert now_is(*hour) == (label, pills[label])
+    # Snow still on the ground outweighs drizzle, as in the factor, but not rain.
+    monkeypatch.setattr(conditions.Forecast, 'snow_72h', lambda self, when: 6.0)
+    monkeypatch.setattr(conditions, 'snow_history', lambda hours: ((key, 6.0) for key in hours))
+    assert now_is(3.0, 0.2, 0.0) == ('Snow on ground', 0.585)
+    assert live(3.0, 0.2, 0.0)['weather']['live']['note'].startswith('Snow on the ground, 3°C')
+    assert now_is(3.0, 1.0, 0.0) == ('Rain', 0.426)
+    # An empty profile table falls back to the averages' one, for pills and live alike.
+    model['profile_weather'] = {}
+    assert now_is(3.0, 1.0, 0.0) == ('Rain', 0.426)
+
+    # A model fitted without weather offers no scenarios.
+    monkeypatch.setattr(routes, 'load_model', lambda: MODEL)
+    assert http.get('/bikes/stations/6230.04/hours').json()['weather']['scenarios'] == []
+
+
+def test_station_hours_answer_from_the_committed_model(client, monkeypatch):
+    from bikes.wait import load_model
+    http, _ = client
+    monkeypatch.setattr(routes, 'load_model', load_model)
+    station = next(iter(load_model()['stations']))
+    body = http.get(f'/bikes/stations/{station}/hours').json()
+    assert len(body['days']) == 7 and all(len(d[k]) == 24 for d in body['days'] for k in ('departures', 'arrivals'))
+    assert len(body['weather']['scenarios']) == 8
+
+
+@pytest.fixture
+def cold_weather(monkeypatch):
+    """The real forecast cache, empty, with every fetch held until `release` is set."""
+    fetches, release, entered = [], threading.Event(), threading.Event()
+
+    def fetch():
+        fetches.append(threading.current_thread())
+        entered.set()
+        assert release.wait(10)
+        hour = datetime.now(routes.NEW_YORK).replace(minute=0)
+        return conditions.Forecast({(hour + timedelta(hours=h)).strftime('%Y-%m-%dT%H'): (12.0, 1.0, 0.0) for h in (0, 1)})
+    monkeypatch.setattr(conditions, 'forecast', REAL_FORECAST)
+    monkeypatch.setattr(conditions, 'cached_forecast', REAL_CACHED)
+    monkeypatch.setattr(conditions, '_fetch', fetch)
+    conditions.reset_cache()
+    yield fetches, release, entered
+    release.set()
+    for thread in fetches:
+        thread.join(10)
+    conditions.reset_cache()
+
+
+def test_station_hours_never_wait_for_the_weather(client, monkeypatch, cold_weather):
+    http, _ = client
+    fetches, release, entered = cold_weather
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    # The forecast is still being fetched when all three answers are back.
+    for _ in range(3):
+        body = http.get('/bikes/stations/6230.04/hours').json()
+        assert body['weather']['live'] is None and body['weather']['scenarios'] and len(body['days']) == 7
+    assert entered.wait(10) and len(fetches) == 1 and fetches[0].name == 'bikes-weather'
+    release.set()
+    fetches[0].join(10)
+    assert http.get('/bikes/stations/6230.04/hours').json()['weather']['live']['label'] == 'Rain'
+    assert len(fetches) == 1
+
+
+def test_a_failed_forecast_is_not_asked_for_again_at_once(monkeypatch, cold_weather):
+    calls = []
+
+    def fail():
+        calls.append(1)
+        raise OSError('down')
+    monkeypatch.setattr(conditions, '_fetch', fail)
+    conditions._refresh()
+    assert conditions.cached_forecast() is None and calls == [1]
+    assert not any(t.name == 'bikes-weather' for t in threading.enumerate())
+
+
+def test_unreadable_day_profiles_leave_the_models_own_averages(tmp_path, monkeypatch):
+    from bikes import model
+    from bikes.wait import load_days
+    for body in (None, b'not gzip', gzip.compress(b'{"window": 1}'), gzip.compress(b'{}' * 999)[:20]):
+        path = tmp_path / 'days.json.gz'
+        if body is not None:
+            path.write_bytes(body)
+        monkeypatch.setattr(model, 'DAYS_PATH', path)
+        load_days.cache_clear()
+        assert load_days() == {}
+    load_days.cache_clear()
+
+
+def test_the_committed_day_profiles_tell_monday_from_friday(client, monkeypatch):
+    from bikes import model
+    from bikes.wait import load_days, load_model
+    http, _ = client
+    served, days = load_model(), model.read_days()
+    # Right shape, for these stations and this window, with no NaN and nothing below zero.
+    model.check_days({'stations': served['stations'], 'dow': days})
+    assert days['window'] == served['window']
+    lengths = [len(slots) for slots in days['stations'].values()]
+    assert lengths.count(168) >= 0.97 * len(served['stations']) and len(lengths) >= 0.99 * len(served['stations'])
+    assert model.DAYS_PATH.stat().st_size < 1_100_000
+
+    monkeypatch.setattr(routes, 'load_model', load_model)
+    monkeypatch.setattr(routes, 'load_days', load_days)
+    # 8 Ave & W 31 St, by Penn Station and Midtown's offices.
+    body = http.get('/bikes/stations/6450.05/hours').json()
+    assert body['granularity'] == 'dow' and [d['group'] for d in body['days']] == list(model.DAY_GROUPS['dow'])
+    assert len({tuple(d[key]) for d in body['days'] for key in ('departures', 'arrivals')}) == 14
+    monday, wednesday, friday, saturday = (body['days'][d]['departures'] for d in (0, 2, 4, 5))
+    # The evening rush home is much smaller on Fridays, and Wednesdays outdo Mondays.
+    assert monday[18] > 1.4 * friday[18] and wednesday[18] > 1.15 * monday[18] and saturday[8] < 0.3 * monday[8]
+    # The seven days average out to the model's own weekday and weekend, whose season they share.
+    for key in ('departures', 'arrivals'):
+        for part, group in ((body[key][:24], range(5)), (body[key][24:], range(5, 7))):
+            assert sum(sum(body['days'][d][key]) for d in group) / len(group) == pytest.approx(sum(part), rel=0.1)

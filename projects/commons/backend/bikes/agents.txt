@@ -50,8 +50,17 @@ GET /stations/{station_id}
    (until someone takes one)
 
 GET /stations/{station_id}/hours
--> model_window, departures[48], arrivals[48]: mean trips per hour over a year, 24
-   weekday hours then 24 weekend hours. History only, no live feed.
+-> days[7], Monday first: departures[24], arrivals[24], mean trips per hour over a
+   year. `granularity` says which days this station tells apart: `dow` all seven
+   (nearly every station), `fri_split` Mon-Thu, Fri and Sat-Sun, `weekday_weekend`
+   only those two; days in one `group` are the same average, so do not call them
+   different.
+   now.{day,hour,holiday}: a holiday rides like a weekend. Multiply rates by
+   season.factor for this month, and by weather.live.factor or a
+   weather.scenarios[].factor (clear, rain, snow...; citywide) for the weather. The
+   usual wait in minutes at an empty station is 60 / arrivals, at a full one
+   60 / departures. Also departures[48], arrivals[48]: 24 weekday, then 24 weekend
+   hours. No live docks needed. weather.live is null until a forecast is in hand.
 
 ## Nearest stations: where do I get a bike (or dock)?
 

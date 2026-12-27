@@ -10,13 +10,14 @@ the fitted factor for an hour; holidays use the weekend profile.
 Live weather comes from Open-Meteo's forecast (no key, CC BY 4.0), cached for 30
 minutes. If it is unavailable, rates are unadjusted and answers say so.
 """
+from http.client import HTTPException
 import json
 import logging
 import threading
 import time
 import urllib.request
 
-from .features import SNOW_AFTER_CM, holiday, hour_key, multiplier, sky, snow_history
+from .features import condition, holiday, hour_key, multiplier, sky, snow_history, weather_factors
 from .features import day_type as day_type
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ class Forecast:
         return self._snow.get(hour_key(when), 0.0)
 
     def factors(self, model):
-        key = id(model.get('profile_weather', model.get('weather'))), model.get('schema_version')
+        key = id(weather_factors(model)), model.get('schema_version')
         if key not in self._factors:
             out = {}
             for hour, (temp, precip, snow) in self.hours.items():
@@ -64,7 +65,7 @@ class Forecast:
 
 
 _lock = threading.Lock()
-_cache = {'at': None, 'forecast': None, 'failed_at': None}
+_cache = {'at': None, 'forecast': None, 'failed_at': None, 'refreshing': False}
 
 
 def _fetch():
@@ -86,20 +87,51 @@ def forecast():
         return cached if at is not None and now - at < MAX_STALE_S else None
     try:
         result = _fetch()
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
         logger.warning('Weather forecast unavailable: %s', type(error).__name__)
         with _lock:
             _cache['failed_at'] = now
         return cached if at is not None and now - at < MAX_STALE_S else None
     with _lock:
-        _cache.update(at=now, forecast=result, failed_at=None)
+        if _cache['at'] is None or now >= _cache['at']:
+            _cache.update(at=now, forecast=result, failed_at=None)
+        else:
+            result = _cache['forecast']
     return result
+
+
+def cached_forecast():
+    """The forecast in hand, without waiting for Open-Meteo: None when there is none yet.
+    A missing or old one is refreshed in the background, one request at a time."""
+    now = time.monotonic()
+    with _lock:
+        at, cached, failed = _cache['at'], _cache['forecast'], _cache['failed_at']
+        fresh = at is not None and now - at < TTL_S
+        cooling = failed is not None and now - failed < FAIL_COOLDOWN_S
+        refresh = not (fresh or cooling or _cache['refreshing'])
+        if refresh:
+            _cache['refreshing'] = True
+    if refresh:
+        try:
+            threading.Thread(target=_refresh, name='bikes-weather', daemon=True).start()
+        except Exception:
+            with _lock:
+                _cache['refreshing'] = False
+    return cached if at is not None and now - at < MAX_STALE_S else None
+
+
+def _refresh():
+    try:
+        forecast()
+    finally:
+        with _lock:
+            _cache['refreshing'] = False
 
 
 def reset_cache():
     """Forget the cached forecast (tests only)."""
     with _lock:
-        _cache.update(at=None, forecast=None, failed_at=None)
+        _cache.update(at=None, forecast=None, failed_at=None, refreshing=False)
 
 
 def with_conditions(model, now, source=None):
@@ -117,8 +149,12 @@ def with_conditions(model, now, source=None):
         summary.update(factor=factor, weather={
             'sky': sky(precip, snow), 'temp_c': round(temp), 'precip_mm': precip, 'snow_cm': snow,
             'snow_72h_cm': round(current.snow_72h(now), 1),
+            'condition': condition(model, temp, precip, snow, current.snow_72h(now)),
         })
     return {**model, 'live_factors': factors}, summary
+
+
+CONDITION_WORDS = {'clear': '', 'freezing_snow': 'snow', 'after_snow': 'snow on the ground'}
 
 
 def describe(summary):
@@ -126,8 +162,7 @@ def describe(summary):
     parts = []
     weather = summary.get('weather')
     if weather:
-        label = weather['sky'] if weather['sky'] != 'dry' else (
-            'snow on the ground' if weather['snow_72h_cm'] >= SNOW_AFTER_CM else 'freezing' if weather['temp_c'] < 0 else '')
+        label = CONDITION_WORDS.get(weather['condition'], weather['condition'].replace('_', ' '))
         if label:
             parts.append(f"{label[0].upper()}{label[1:]}, {weather['temp_c']}°C")
     if summary.get('holiday'):

@@ -40,8 +40,12 @@ describe('explore', () => {
     expect(screen.getByRole('table', { name: 'Busiest docks at 3 AM' })).toBeTruthy();
 
     fireEvent.click(within(table).getByRole('button', { name: 'E 134 St & Willis Ave' }));
-    expect(screen.getByRole('heading', { name: 'E 134 St & Willis Ave' })).toBeTruthy();
-    expect(screen.getByText(/a dock usually opens\s+in 120 min/)).toBeTruthy();
+    // Only the name is announced, not the panel's 168 heatmap cells.
+    const heading = screen.getByRole('heading', { name: 'E 134 St & Willis Ave' });
+    expect(heading.getAttribute('aria-live')).toBe('polite');
+    expect(heading.parentElement.closest('[aria-live]')).toBeNull();
+    // One wait, at this month's pace, not a yearly one beside it.
+    expect(screen.queryByText(/a dock usually opens/)).toBeNull();
     expect(screen.getByText('3.3M trips since 2025-12.')).toBeTruthy();
   });
 
@@ -70,6 +74,14 @@ describe('explore', () => {
     expect(await screen.findByRole('heading', { name: 'W 33 St & 7 Ave' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Weekday' }));
     expect(await screen.findByText('Usually gains bikes 5 PM–6 PM (about 10 bikes).')).toBeTruthy();
+    // The day tabs and Explore's own controls stay in step, both ways.
+    fireEvent.click(screen.getByRole('tab', { name: /^Saturday/ }));
+    expect(screen.getByRole('tab', { name: 'Weekend' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: 'Weekday' }));
+    expect(screen.getByRole('tab', { name: /^Saturday/ }).getAttribute('aria-selected')).toBe('false');
+    fireEvent.change(screen.getByRole('slider', { name: 'Hour of day' }), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next hour' }));
+    expect(screen.getByRole('slider', { name: 'Hour of day' }).value).toBe('4');
     fireEvent.click(screen.getByRole('button', { name: /Back to map/ }));
     expect(onBack).toHaveBeenCalled();
     unmount();

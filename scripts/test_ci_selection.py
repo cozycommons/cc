@@ -267,7 +267,7 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["bikes"])
         shared = ["backend-tests", "backend-container", "bikes"]
-        for path, jobs in [("projects/commons/backend/bikes/routes.py", ["backend-tests", "backend-container"]), *((f"projects/commons/backend/bikes/{name}.py", shared) for name in ("features", "forecast", "calibration", "conditions", "gbfs", "model", "plan", "recorder", "wait")), ("projects/commons/backend/bikes/wait_model.json", shared)]:
+        for path, jobs in [("projects/commons/backend/bikes/routes.py", ["backend-tests", "backend-container"]), *((f"projects/commons/backend/bikes/{name}.py", shared) for name in ("features", "forecast", "calibration", "conditions", "gbfs", "model", "plan", "recorder", "wait")), *((f"projects/commons/backend/bikes/{name}", shared) for name in ("wait_model.json", "day_profiles.json.gz"))]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)

@@ -17,9 +17,10 @@ from fastapi.responses import FileResponse, PlainTextResponse, Response
 
 from . import conditions, gbfs, maplink, places, render
 from .forecast import HORIZON_MIN, availability
-from .model import SERVICE_AREA
+from .features import weather_factors
+from .model import DAY_GROUPS, SERVICE_AREA, day_profiles
 from .plan import plan
-from .wait import decide, distance_m, expected_wait_min, load_model, minutes_or_none, nearby, options_at
+from .wait import decide, distance_m, expected_wait_min, load_days, load_model, minutes_or_none, nearby, options_at
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -179,16 +180,68 @@ def station(station_id: str):
             'wait_if_full_min': minutes_or_none(expected_wait_min(model, dock.short_name, now, 'stations'))}
 
 
+# Weather a rider can preview: (features.condition, label, model table, its key).
+SCENARIOS = (
+    ('clear', 'Clear', 'by_sky', 'dry'),
+    ('drizzle', 'Drizzle', 'by_sky', 'drizzle'),
+    ('rain', 'Rain', 'by_sky', 'rain'),
+    ('heavy_rain', 'Heavy rain', 'by_sky', 'heavy rain'),
+    ('freezing', 'Below 32°F', 'by_sky_heat', 'dry|below 0C'),
+    ('snow', 'Snow, above 32°F', 'by_sky_heat', 'snow|0-10C'),
+    ('freezing_snow', 'Snow, below 32°F', 'by_sky_heat', 'snow|below 0C'),
+    ('after_snow', 'Snow on ground', 'after_snow', None),
+)
+CONDITION_LABELS = {key: label for key, label, _, _ in SCENARIOS}
+
+
+def weather_scenarios(model):
+    """The model's fitted trip multipliers, by condition. One it never fitted is left out."""
+    table = weather_factors(model) or {}
+    found = []
+    for key, label, name, entry in SCENARIOS:
+        factor = table.get(name) if entry is None else table.get(name, {}).get(entry)
+        if factor:
+            found.append({'key': key, 'label': label, 'factor': factor, 'pct': int(factor * 100 + 0.5),
+                          'wait_multiplier': round(1 / factor, 2)})
+    return found
+
+
+def weather_now(summary):
+    """This hour's live weather and its multiplier, or None without a forecast."""
+    weather = summary['weather']
+    if weather is None:
+        return None
+    return {'label': CONDITION_LABELS[weather['condition']], 'factor': summary['factor'], 'note': conditions.describe(summary) or None,
+            **{key: weather[key] for key in ('sky', 'temp_c', 'precip_mm', 'snow_cm')},
+            'unusual': not 0.9 <= summary['factor'] <= 1.1}
+
+
 @router.get('/stations/{station_id}/hours')
 def station_hours(station_id: str):
-    """A station's usual bikes taken out and brought back per hour: hours 0-23 on weekdays,
-    then hours 0-23 on weekends. A year's average; no live data, vans not counted."""
+    """A station's usual bikes taken out and brought back per hour, and what weather does to them.
+
+    `days` has 24 hours for each of Monday to Sunday; `granularity` says which of them the model
+    tells apart. `departures` and `arrivals` are hours 0-23 on weekdays, then on weekends. All are a
+    year's averages with no vans counted: multiply by `season.factor` for this month and by a
+    `weather` factor for a condition. Needs no live docks and waits for no forecast: `weather.live`
+    is null when none is in hand."""
     model = load_model()
     if station_id not in model['stations']:
         raise HTTPException(404, 'No trip history for that station.')
+    now = datetime.now(NEW_YORK)
+    _, summary = conditions.with_conditions(model, now, conditions.cached_forecast)
+    granularity, departures, arrivals = day_profiles(model, station_id, load_days())
     return {'station_id': station_id, 'model_window': model['window'],
             'departures': [n / 100 for n in model['stations'][station_id]],
-            'arrivals': [n / 100 for n in model['arrivals'].get(station_id, [0] * 48)]}
+            'arrivals': [n / 100 for n in model['arrivals'].get(station_id, [0] * 48)],
+            'granularity': granularity,
+            'days': [{'day': day, 'short': name[:3], 'name': name, 'group': DAY_GROUPS[granularity][day],
+                      'departures': departures[day], 'arrivals': arrivals[day]}
+                     for day, name in enumerate(DAY_GROUPS['dow'])],
+            # A holiday rides like a weekend day, whatever `day` it falls on.
+            'now': {'day': now.weekday(), 'hour': now.hour, 'holiday': summary['holiday']},
+            'season': {'month': f'{now:%B}', 'factor': model['month_factor'][now.month - 1]},
+            'weather': {'live': weather_now(summary), 'scenarios': weather_scenarios(model)}}
 
 
 def new_york(at):

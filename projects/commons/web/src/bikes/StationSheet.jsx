@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ArrowUpRight, Briefcase, ChartColumn, Home, MapPin, Navigation, Route, X } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import DecisionCard from './DecisionCard.jsx';
 import { isFaster, isSafer, mapsDirectionsUrl, mins, odds, reportedLabel, totalMin } from './live.js';
+import StationHours from './StationHours.jsx';
 import { arrivalOdds, Counts, OddsPill, StationWarnings, VerdictPill } from './StationParts.jsx';
 
 const KEY = { bike: 'bikes', ebike: 'ebikes', dock: 'open_docks' };
@@ -56,7 +57,8 @@ export function comparison(result) {
 // against moving; one that will likely run out before you get there leads with a better bet.
 // `arrival` is this station and `nearBest` the best one, both as seen from where you start.
 export default function StationSheet({
-  result, need, arrival = null, nearBest = null, saved = {}, onSavePlace, onClose, onSelectStation, onStartHere, onPlan, onTypicalHours,
+  result, need, arrival = null, nearBest = null, saved = {}, onSavePlace, onClose, onSelectStation, onStartHere, onPlan, onShowHours, onExplore,
+  picks = null, onPicks = null,
 }) {
   const here = result.station;
   const place = { name: here.station, lat: here.lat, lng: here.lng, station: here.station_id };
@@ -71,6 +73,22 @@ export default function StationSheet({
   const better = !risky ? null : isSafer(nearBest, arrival) ? 'Safer'
     : isFaster(totalMin(nearBest), totalMin(arrival)) ? 'Faster' : null;
   const rest = stuck ? others.filter((o) => o.station_id !== move?.station_id) : others;
+  const hours = useRef(null);
+  const showHours = () => {
+    onShowHours?.();
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    hours.current.focus({ preventScroll: true });
+    hours.current.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+  };
+  // Stuck, the other ways out come before the averages; else they are a footnote.
+  const alternatives = rest.length > 0 && (
+    <details className="bk-alts" open={stuck}>
+      <summary>{stuck ? 'Other options' : 'Nearby alternatives'} ({rest.length})</summary>
+      <ol className="bk-options">
+        {rest.map((o) => <Option key={o.station_id} option={o} need={need} onSelect={onSelectStation} />)}
+      </ol>
+    </details>
+  );
   const slots = [['home', 'Home', Home], ['work', 'Work', Briefcase]];
 
   return (
@@ -107,11 +125,9 @@ export default function StationSheet({
           target="_blank" rel="noopener noreferrer">
           <Navigation size={16} aria-hidden="true" /> Directions
         </a>
-        {onTypicalHours && (
-          <button type="button" className="bk-cta bk-cta--quiet" onClick={() => onTypicalHours(place)}>
-            <ChartColumn size={16} aria-hidden="true" /> Typical hours
-          </button>
-        )}
+        <button type="button" className="bk-cta bk-cta--quiet" onClick={showHours}>
+          <ChartColumn size={16} aria-hidden="true" /> Typical hours
+        </button>
       </div>
       <div className="bk-action-row">
         <button type="button" className="bk-chip-btn" onClick={() => onPlan('to', place)}>
@@ -124,15 +140,6 @@ export default function StationSheet({
           <MapPin size={15} aria-hidden="true" /> Nearby
         </button>
       </div>
-
-      {rest.length > 0 && (
-        <details className="bk-alts" open={stuck}>
-          <summary>{stuck ? 'Other options' : 'Nearby alternatives'} ({rest.length})</summary>
-          <ol className="bk-options">
-            {rest.map((o) => <Option key={o.station_id} option={o} need={need} onSelect={onSelectStation} />)}
-          </ol>
-        </details>
-      )}
       {onSavePlace && (
         <div className="bk-pin-slots" role="group" aria-label="Save station as Home or Work">
           {slots.map(([slot, label, Icon]) => {
@@ -146,6 +153,13 @@ export default function StationSheet({
           })}
         </div>
       )}
+
+      {stuck && alternatives}
+      <section ref={hours} className="bk-sheet__hours" tabIndex={-1} aria-label="Typical hours and weather">
+        <StationHours station={here.station_id} need={need} picks={picks} onPicks={onPicks}
+          onExplore={onExplore && (() => onExplore(place))} />
+      </section>
+      {!stuck && alternatives}
     </div>
   );
 }

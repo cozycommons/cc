@@ -21,7 +21,7 @@ BIKES_OFFLINE = {BIKES + name for name in (
 # The API runs these, and the offline suite (bikes/tests) tests them too.
 BIKES_SHARED = {BIKES + name for name in (
     "calibration.py", "conditions.py", "features.py", "forecast.py", "gbfs.py", "model.py", "plan.py", "recorder.py", "wait.py",
-    "wait_model.json",
+    "wait_model.json", "day_profiles.json.gz",
 )}
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts

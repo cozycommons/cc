@@ -22,26 +22,34 @@ bikes.backtest has evaluated.
 Both keep only departures per station, day and hour plus a histogram of ride
 speeds, so the S3 build's memory stays small; its disk holds one archive at a time.
 
+With --days-out either source writes only day_profiles.json.gz, the Monday to Sunday rates the
+page shows, for the window, stations and month factors of the served wait_model.json, which it
+leaves alone.
+
 With --explore-out both also write projects/commons/web/public/bikes/explore.json for the
 /bikes explorer: station names, places and hourly profiles from the same window, plus
 trips per month. The last year is what the wait model and map need; trips per month covers every
 ingested year, so only the Parquet build writes it and the S3 build keeps it.
 """
 import argparse
+from contextlib import contextmanager
 import datetime as dt
+import gzip
 import hashlib
 import json
 import math
 from collections import defaultdict
 import os
 from pathlib import Path
+import sys
 import tempfile
 import urllib.request
 
-from .features import FEATURE_VERSION, SNOW_AFTER_CM, calendar_group, heat, multiplier, recency, sky, snow_history
+from .features import FEATURE_VERSION, SNOW_AFTER_CM, calendar_group, heat, holiday, multiplier, recency, sky, snow_history
 
 MODEL_PATH = Path(__file__).with_name('wait_model.json')
 CANDIDATE_PATH = Path(__file__).with_name('wait_model.v2.json')
+DAYS_PATH = Path(__file__).with_name('day_profiles.json.gz')
 # (south, north, west, east): New York and Jersey City. The trip files also carry
 # Lyft's test stations, such as "LA Metro Demo 2" in Los Angeles.
 SERVICE_AREA = (40.45, 40.95, -74.30, -73.70)
@@ -245,6 +253,7 @@ def finalize(con, window, weather=None, capacities=None):
         model['weather'] = weather_table(con, window, rows, legacy=True)
         model['profile_weather'] = weather_table(con, window, rows)
     fit_profiles(con, model, places, capacities or {}, first_day, last_day, rows)
+    model['dow'] = fit_days(con, model['stations'], first_day, last_day, model['month_factor'])
     return model, places
 
 
@@ -345,6 +354,97 @@ def fit_profiles(con, model, places, capacities, first, last, rows):
                  profiles=profiles, priors={'system': system, 'peer_days': 12, 'station_days': 4, 'share_trips': 40})
 
 
+# A station needs this many of every weekday before its Mondays and Fridays are told apart.
+MIN_DAYS_EACH = 4
+# Days of its group's average (Mon-Thu, Fri, Sat-Sun) that each weekday starts from.
+DAY_PRIOR = 4
+WORKDAYS, WEEKEND = range(5), range(5, 7)
+DAY_PEERS = [range(4)] * 4 + [range(4, 5)] + [WEEKEND] * 2
+
+
+def hundredths(rate):
+    """A rate in hundredths of a trip, no finer than the counts support: to 0.05 from 1 an hour, 0.1 from 10."""
+    n, step = 100 * rate, 1 if rate < 1 else 5 if rate < 10 else 10
+    return step * round(n / step)
+
+
+def fit_days(con, stations, first, last, month_factor):
+    """Mean trips per hour for each day of the week, in hundredths: slot 24 * weekday + hour, Monday first.
+
+    Counts are divided by the month factors of the days they were seen on, not by the number of days:
+    the page multiplies by the current month's factor, and a station opened in June would otherwise
+    count its summer twice. Federal holidays ride like weekends, so they count toward no weekday.
+    A station without MIN_DAYS_EACH of every weekday gets 48 slots instead, its Mon-Fri and Sat-Sun
+    averages. The page reads this; forecasts use `profiles`.
+    """
+    dates = [first + dt.timedelta(days=i) for i in range((last - first).days + 1)]
+    ordinary = [d for d in dates if not holiday(d)]
+    con.execute('CREATE OR REPLACE TEMP TABLE ordinary (day DATE, weekday INTEGER, factor DOUBLE)')
+    con.execute('INSERT INTO ordinary SELECT unnest(?), unnest(?), unnest(?)',
+                [ordinary, [d.weekday() for d in ordinary], [month_factor[d.month - 1] for d in ordinary]])
+    seen = defaultdict(lambda: [0] * 7)
+    exposure = defaultdict(lambda: [0.0] * 7)
+    for station, weekday, days, factor in con.execute('''
+        WITH opened AS (SELECT station, min(day) AS first FROM hourly GROUP BY station)
+        SELECT station, weekday, count(*), sum(factor) FROM opened JOIN ordinary ON day >= first GROUP BY ALL
+    ''').fetchall():
+        seen[station][weekday], exposure[station][weekday] = days, factor
+    counts = {s: ([0] * 168, [0] * 168) for s in stations
+              if all(any(exposure[s][d] for d in group) for group in (WORKDAYS, WEEKEND))}
+    for station, kind, weekday, hour, n in con.execute('''
+        SELECT station, kind, weekday, hour, sum(n) FROM hourly JOIN ordinary USING (day) GROUP BY ALL
+    ''').fetchall():
+        if station in counts:
+            counts[station][kind == 'a'][24 * weekday + hour] = n
+
+    def rates(station, trips):
+        days = exposure[station]
+
+        def pooled(group, hour):
+            return sum(trips[24 * d + hour] for d in group) / sum(days[d] for d in group)
+        if min(seen[station]) < MIN_DAYS_EACH:
+            return [hundredths(pooled(group, hour)) for group in (WORKDAYS, WEEKEND) for hour in range(24)]
+        return [hundredths((trips[24 * d + hour] + DAY_PRIOR * pooled(peers, hour)) / (days[d] + DAY_PRIOR))
+                for d, peers in enumerate(DAY_PEERS) for hour in range(24)]
+
+    return {key: {s: rates(s, both[k]) for s, both in sorted(counts.items())}
+            for k, key in enumerate(('stations', 'arrivals'))}
+
+
+def served_days(con, model):
+    """day_profiles.json.gz for the served `model`, from aggregates of its window."""
+    days = {'window': model['window'],
+            **fit_days(con, model['stations'], *window_days(served_window(model)), model['month_factor'])}
+    check_days({'stations': model['stations'], 'dow': days})
+    return days
+
+
+# How finely a model tells days apart: the label each of Monday to Sunday goes by.
+DAY_GROUPS = {
+    'dow': ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'),
+    'fri_split': ('Mon–Thu',) * 4 + ('Friday',) + ('Sat–Sun',) * 2,
+    'weekday_weekend': ('Mon–Fri',) * 5 + ('Sat–Sun',) * 2,
+}
+
+
+def day_profiles(model, station, days=None):
+    """(granularity, departures, arrivals) from the finest rates there are for `station`: seven lists
+    of 24 mean trips an hour each way, Monday first. `days` is day_profiles.json.gz, which counts
+    only for the window it was built from; then the model's own `dow`, `profiles` and averages."""
+    tables = [t for t in (days, model.get('dow')) if t and t.get('window', model['window']) == model['window']]
+    own = next((t for t in tables if station in t['stations']), None)
+    profile = model.get('profiles', {}).get(station) or {}
+    if own and len(own['stations'][station]) == 168:
+        granularity, starts, scale, source = 'dow', [24 * d for d in range(7)], 100, own
+    elif profile.get('stations') and profile.get('arrivals'):
+        granularity, starts, scale = 'fri_split', [0] * 4 + [24] + [48] * 2, 1
+        source = {key: {station: profile[key]} for key in ('stations', 'arrivals')}
+    else:
+        granularity, starts, scale, source = 'weekday_weekend', [0] * 5 + [24] * 2, 100, own or model
+    slots = source['stations'][station], source['arrivals'].get(station) or [0] * 48
+    return granularity, *([[round(n / scale, 2) for n in table[i:i + 24]] for i in starts] for table in slots)
+
+
 def history(con):
     """Trips per month and system over every ingested year."""
     rows = con.execute('SELECT year, month, system, count(*) FROM trips GROUP BY ALL ORDER BY ALL').fetchall()
@@ -371,6 +471,10 @@ def explore(model, places, monthly):
     }
 
 
+def stored_trips(window):
+    return f"SELECT * FROM trips WHERE year * 100 + month IN ({', '.join(map(str, window))})"
+
+
 def build(con, months=12, weather=None, capacities=None):
     """From a connection with the bikes.ingest `trips` view."""
     last = con.execute('SELECT max(year * 100 + month) FROM trips WHERE ride_id IS NOT NULL').fetchone()[0]
@@ -378,28 +482,35 @@ def build(con, months=12, weather=None, capacities=None):
         raise ValueError('No trips with ride IDs; run bikes.ingest first')
     window = month_window(last, months)
     start_aggregates(con)
-    aggregate(con, f"SELECT * FROM trips WHERE year * 100 + month IN ({', '.join(map(str, window))})", window)
+    aggregate(con, stored_trips(window), window)
     return (*finalize(con, window, weather, capacities), history(con))
 
 
-def build_from_source(months=12, memory_limit='1GB', threads=2, workdir=None, log=print, weather=None):
-    """Stream the latest monthly archives from S3 through an in-memory DuckDB."""
+def served_window(model):
+    """The months `model` was fitted on, as month_window gives them."""
+    (y0, m0), (y1, m1) = (map(int, month.split('-')) for month in model['window'])
+    return month_window(y1 * 100 + m1, 12 * (y1 - y0) + m1 - m0 + 1)
+
+
+@contextmanager
+def streamed(window=None, months=12, memory_limit='1GB', threads=2, workdir=None, log=print):
+    """(connection, window) holding the aggregates of monthly S3 archives, read one at a time:
+    `window`, or the latest `months` published."""
     import duckdb
     from .ingest import download, extract_csvs, list_archives, normalized, sql_literal
     monthly = [a for a in list_archives() if a.period[0] == a.period[1]]
-    last = max(int(a.period[0]) for a in monthly if a.system == 'nyc')
-    window = month_window(last, months)
+    window = window or month_window(max(int(a.period[0]) for a in monthly if a.system == 'nyc'), months)
     archives = [a for a in monthly if int(a.period[0]) in window]
     missing = set(window) - {int(a.period[0]) for a in archives if a.system == 'nyc'}
     if missing:
         raise ValueError(f'No monthly NYC archive for {sorted(missing)}; use the Parquet build')
-    con = duckdb.connect()
-    con.execute(f'SET memory_limit = {sql_literal(memory_limit)}')
-    con.execute(f'SET threads = {int(threads)}')
-    start_aggregates(con)
-    with tempfile.TemporaryDirectory(dir=workdir) as tmp:
+    # The connection closes before its spill directory goes.
+    with tempfile.TemporaryDirectory(dir=workdir) as tmp, duckdb.connect() as con:
         tmp = Path(tmp)
+        con.execute(f'SET memory_limit = {sql_literal(memory_limit)}')
+        con.execute(f'SET threads = {int(threads)}')
         con.execute(f"SET temp_directory = {sql_literal(str(tmp / 'spill'))}")
+        start_aggregates(con)
         for archive in sorted(archives, key=lambda a: a.key):
             log(f'streaming {archive.key}')
             zip_path = tmp / archive.key
@@ -408,7 +519,13 @@ def build_from_source(months=12, memory_limit='1GB', threads=2, workdir=None, lo
                 if read:
                     aggregate(con, normalized(con, csv_path), window)
             zip_path.unlink()
-    return finalize(con, window, weather)
+        yield con, window
+
+
+def build_from_source(months=12, memory_limit='1GB', threads=2, workdir=None, log=print, weather=None):
+    """Stream the latest monthly archives from S3 through an in-memory DuckDB."""
+    with streamed(None, months, memory_limit, threads, workdir, log) as (con, window):
+        return finalize(con, window, weather)
 
 
 def main(argv=None):
@@ -424,6 +541,9 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, default=CANDIDATE_PATH)
     parser.add_argument('--explore-out', type=Path, nargs='?', const=EXPLORE_PATH,
                         help='also write the explorer payload (default path: the committed explore.json)')
+    parser.add_argument('--days-out', type=Path, nargs='?', const=DAYS_PATH, metavar='DAYS',
+                        help='write only the Monday to Sunday rates the page shows, for the served model '
+                             '(default path: the committed day_profiles.json.gz)')
     parser.add_argument('--promote', type=Path, metavar='CANDIDATE',
                         help='install an evaluated candidate as the served wait_model.json, without building')
     args = parser.parse_args(argv)
@@ -433,6 +553,23 @@ def main(argv=None):
         except (OSError, ValueError) as error:
             parser.error(str(error))
         print(f'{args.promote} -> {MODEL_PATH}')
+        return
+    if args.days_out:
+        if args.days_out.suffix != '.gz':
+            parser.error('--days-out writes gzipped JSON, so name it .json.gz')
+        served = json.loads(MODEL_PATH.read_text())
+        window = served_window(served)
+        if args.source == 's3':
+            with streamed(window, memory_limit=args.memory_limit, threads=args.threads, workdir=args.workdir) as (con, _):
+                days = served_days(con, served)
+        else:
+            with duckdb.connect(str(Path(args.data_dir) / 'bikes.duckdb'), read_only=True) as con:
+                con.execute(f'SET threads = {min(args.threads, 2)}')
+                start_aggregates(con)
+                aggregate(con, stored_trips(window), window)
+                days = served_days(con, served)
+        write_days(args.days_out, days)
+        print(f"{len(days['stations'])} stations, {' to '.join(days['window'])} -> {args.days_out}")
         return
     if args.out.resolve() == MODEL_PATH.resolve():
         parser.error('A build is not evaluated yet. Write a candidate, run bikes.backtest, then use --promote')
@@ -489,9 +626,26 @@ def check_tables(model):
         raise ValueError('ride_mps must be a positive speed')
     if not finite(model['month_factor'], 12, 1e-6):
         raise ValueError('month_factor needs 12 positive factors')
+    check_days(model)
     check_priors(model)
     check_weather(model)
     check_corrections(model)
+
+
+def check_days(model):
+    """The day of week rates, optional: older v2 candidates do without. A station too new for seven days has two."""
+    dow = model.get('dow')
+    if dow is None:
+        return
+    tables = [dow.get(key) for key in ('stations', 'arrivals')] if isinstance(dow, dict) else []
+    if (not tables or not all(isinstance(t, dict) for t in tables) or set(tables[0]) != set(tables[1])
+            or not set(tables[0]) <= set(model['stations'])):
+        raise ValueError('dow must list the same known stations both ways')
+    for key, table in zip(('stations', 'arrivals'), tables):
+        bad = next((s for s, slots in table.items()
+                    if not finite(slots, 48 if len(tables[0][s]) == len(tables[1][s]) == 48 else 168)), None)
+        if bad is not None:
+            raise ValueError(f'dow {key}: {bad} needs 168 finite rates of zero or more, or 48 both ways')
 
 
 def check_priors(model):
@@ -604,7 +758,29 @@ def promote(candidate):
         smoke_check(model)
     except ValueError as error:
         raise ValueError(f'{candidate}: {error}') from error
+    if not model.get('dow') and days_window() != model['window']:
+        print(f'{candidate} has no dow rates and {DAYS_PATH.name} is from another window, so the page will not '
+              'tell Monday from Friday. Rebuild it with --days-out.', file=sys.stderr)
     write_json(MODEL_PATH, model)
+
+
+def read_days(path=None):
+    with gzip.open(path or DAYS_PATH, 'rt', encoding='utf-8') as file:
+        return json.load(file)
+
+
+def days_window():
+    try:
+        return read_days()['window']
+    except FileNotFoundError:
+        return None
+
+
+def write_days(path, days):
+    partial = path.with_suffix('.part')
+    # No timestamp, so the same rates make the same bytes.
+    partial.write_bytes(gzip.compress(json.dumps(days, separators=(',', ':'), allow_nan=False).encode(), 9, mtime=0))
+    partial.replace(path)
 
 
 def write_json(path, value):
