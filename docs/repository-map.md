@@ -83,7 +83,6 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
-| `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
 | `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): Rust rules, search bots and network inference for Classic and No Mercy, built to WebAssembly |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
