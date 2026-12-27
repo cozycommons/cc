@@ -35,6 +35,12 @@ trailing slashes and encoded path segments. nginx selects using its decoded,
 normalized original URI before serving `index.html`. Named SPA fallback preserves
 that selection; cache headers and CSP are both retained on 200/304/error responses.
 
+`/fantasy` has the general policy but its own document, `fantasy.html`, so changes to
+the shared app cannot grow its first load. `scripts/check-bundle-size.js` gives each
+document its own budget. Links from
+Fantasy to another project load that project from the server. Links into Fantasy from the
+shared app stay in the shared document.
+
 Credential documents allow connections only to the exact configured API's
 `/account` and `/account/` subtree, the Cozy Fridge browser routes
 (`/fridge/nodes`, `/fridge/nodes/`, `/fridge/enrollments/` and

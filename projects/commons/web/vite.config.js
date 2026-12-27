@@ -100,7 +100,7 @@ export default defineConfig(({ mode }) => {
   hashSources(cozyPerf);
   hashSources(workoutFrontend);
   for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
-  for (const filename of ['index.html', 'workout-canvas.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
+  for (const filename of ['index.html', 'fantasy.html', 'workout-canvas.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
   buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness, perfIngestUrl]));
   const buildId = buildHash.digest('hex').slice(0, 16);
 
@@ -144,7 +144,7 @@ export default defineConfig(({ mode }) => {
       target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       manifest: true,
       rollupOptions: {
-        input: ['index.html', 'workout-canvas.html'].map((name) => path.resolve(__dirname, name)),
+        input: ['index.html', 'fantasy.html', 'workout-canvas.html'].map((name) => path.resolve(__dirname, name)),
         output: {
           manualChunks(id) {
             // Shared CJS helpers must not make the entry preload Supabase.

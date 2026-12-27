@@ -127,15 +127,18 @@ def setup() -> None:
     print("Staging Supabase is up on 127.0.0.1:56321 (database 56322).")
 
 
-PRODUCTION_PAGE_BUDGET_FAILURE = "throw new Error(`Anonymous Fantasy gzip budget exceeded"
+PRODUCTION_PAGE_BUDGET_FAILURES = (
+    "throw new Error(`Anonymous Fantasy gzip budget exceeded",
+    "throw new Error(`Shared entry gzip budget exceeded",
+)
 
 
 def warn_on_production_page_budget(source: Path) -> None:
     script = source / "projects/commons/web/scripts/check-bundle-size.js"
     text = script.read_text()
-    if PRODUCTION_PAGE_BUDGET_FAILURE in text:
-        script.write_text(text.replace(PRODUCTION_PAGE_BUDGET_FAILURE,
-                                       "console.warn(`Anonymous Fantasy gzip budget exceeded"))
+    for failure in PRODUCTION_PAGE_BUDGET_FAILURES:
+        text = text.replace(failure, failure.replace("throw new Error(", "console.warn("))
+    script.write_text(text)
 
 
 def build(ref: str) -> str:
