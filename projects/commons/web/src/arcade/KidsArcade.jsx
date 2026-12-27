@@ -801,7 +801,7 @@ function KidsArcade({session}) {
           if (err?.requestId) record.requestId = err.requestId;
           sendLoadTelemetry(record, 'shelf_error', {error: String(err?.message || 'shelf failed').slice(0, 160)});
           setNotice((prev) => prev || {
-            text: err?.message || 'Could not load Cozy Kids shelf.', incident, retry: retryShelf,
+            text: 'The games did not load this time. You can try again.', incident, retry: retryShelf,
           });
         }
       }
@@ -829,7 +829,7 @@ function KidsArcade({session}) {
           sendLoadTelemetry(rec, 'stuck', {error: 'game_error'});
         }
         setNotice({
-          text: 'This game paused unexpectedly. Try it again, or tap another game.',
+          text: 'The game stopped. You can try again or pick another game.',
           incident,
           retry: () => retryGameRef.current(launch.source),
         });
@@ -1023,7 +1023,7 @@ function KidsArcade({session}) {
         error: String(err?.message || 'launch failed').slice(0, 160),
       });
       setNotice({
-        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : err?.message || 'Could not start this game right now.',
+        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : 'The game did not open this time. You can try again.',
         incident: {
           ...incident,
           details: describeLaunch({signedIn: !guest, ...record, sessionMs: null, waitedMs: record.sessionMs, error: incident.errorClass}),
@@ -1148,6 +1148,8 @@ function KidsArcade({session}) {
   }, [exitGame, launch, reopen, retryGame, waiting]);
 
   const [nudge, setNudge] = useState(0);
+  const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}
+    : loading.stage === 'stuck' ? {...loading, more: 'The game did not open this time. You can try again.'} : loading;
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
   useGameEntry(Boolean(launch || openingId), () => {
     if (locked) setNudge((count) => count + 1);
@@ -1170,15 +1172,15 @@ function KidsArcade({session}) {
             allow="autoplay; fullscreen; gamepad"
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
-            <GameLoading game={launch.source} loading={reopening ? {stage: 'opening', at: 0, more: 'Trying again…'} : loading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
-              {!reopening && failure && <IncidentStamp {...failure} />}
+            <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
+              {!reopening && failure && <GrownUpDetails key={failure.code} {...failure} />}
             </GameLoading>
           )}
           {loading.stage === 'unsure' && (
             <div className="kids-retry" role="status">
-              <span>Can’t see the game?</span>
+              <span>Is the game still loading?</span>
               <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
-              {failure && <IncidentStamp {...failure} />}
+              {failure && <GrownUpDetails key={failure.code} {...failure} />}
             </div>
           )}
           <HoldButton
@@ -1250,7 +1252,7 @@ function KidsArcade({session}) {
             <div className="kids-notice" role="status">
               <span>{message}</span>
               {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
-              {trouble?.incident && <IncidentStamp code={trouble.incident.code} at={trouble.incident.at} details={trouble.incident.details} />}
+              {trouble?.incident && <GrownUpDetails key={trouble.incident.code} {...trouble.incident} />}
             </div>
           )}
         </main>
@@ -1366,3 +1368,12 @@ function KidsArcade({session}) {
 }
 
 export default perArcadeAccount(KidsArcade);
+
+function GrownUpDetails({code, at, details}) {
+  return (
+    <details className="kids-help">
+      <summary>Help for grown-ups</summary>
+      <IncidentStamp code={code} at={at} details={details} />
+    </details>
+  );
+}

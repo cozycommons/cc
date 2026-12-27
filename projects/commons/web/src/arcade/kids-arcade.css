@@ -213,6 +213,30 @@
   max-width: calc(100% - 28px);
 }
 
+.kids-stage .cozy-load-more { text-wrap: balance; }
+
+.kids-help {
+  position: relative;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.kids-help summary {
+  list-style: none;
+  padding: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.kids-help summary::-webkit-details-marker { display: none; }
+.kids-help[open] { overflow-y: auto; max-height: 42dvh; touch-action: pan-y; }
+.kids-stage .cozy-load.is-failed { touch-action: pan-y; overflow-y: auto; justify-content: safe center; }
+.kids-stage .cozy-load:has(.kids-help[open]) .cozy-load-art { display: none; }
+
 .kids-exit-btn {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));

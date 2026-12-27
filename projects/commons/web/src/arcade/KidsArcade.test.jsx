@@ -443,6 +443,9 @@ describe('KidsArcade', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(20500); });
       expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+      expect(screen.getByText(/^CZ-/)).not.toBeVisible();
+      fireEvent.click(screen.getByText('Help for grown-ups'));
+      expect(screen.getByText(/^CZ-/)).toBeVisible();
       expect(shownCode()).toMatchObject({stage: 'download', errorClass: 'stalled'});
       const stuck = reports().find((sent) => sent.outcome === 'stuck');
       expect(stuck.photo_code).toBe(decodePhotoCode(screen.getByText(/^CZ-/).textContent.slice(0, 12)).normalized);
@@ -465,7 +468,7 @@ describe('KidsArcade', () => {
     try {
       await screen.findByTitle('Bath Time game');
       act(() => { vi.advanceTimersByTime(20500); });
-      expect(screen.getByText('Trying again…')).toBeInTheDocument();
+      expect(screen.getByText('We are trying again.')).toBeInTheDocument();
       act(() => { vi.advanceTimersByTime(8500); });
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
       expect(shownCode()).toMatchObject({stage: 'download'});
@@ -699,7 +702,8 @@ describe('KidsArcade', () => {
     });
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     const retryBtn = await screen.findByRole('button', {name: 'Try again'});
-    expect(screen.getByText('Shelf temporarily unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('Shelf temporarily unavailable')).toBeNull();
+    expect(screen.getByText(/The games did not load/)).toBeInTheDocument();
     expect(shownCode()).toMatchObject({stage: 'manifest', errorClass: 'overloaded'});
     const packageIds = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/package')).map(([, options]) => options.headers['X-Request-ID']);
     expect(new Set(packageIds).size).toBe(2);
@@ -718,7 +722,7 @@ describe('KidsArcade', () => {
     vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
     say('arcade-ready');
     say('arcade-error');
-    expect(screen.getByText(/paused unexpectedly/)).toBeInTheDocument();
+    expect(screen.getByText(/The game stopped/)).toBeInTheDocument();
     expect(shownCode()).toMatchObject({stage: 'play', errorClass: 'game_error'});
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     expect(await screen.findByTitle('Silly Head game')).toBeInTheDocument();
