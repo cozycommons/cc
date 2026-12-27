@@ -9,7 +9,6 @@ on:
       - projects/commons/web/src/design/commons-theme.css
       - '!projects/chat/**'
       - '!projects/coach-client/**'
-      - '!projects/courtside/**'
       - '!projects/espn-connector/**'
       - '!projects/fridge/**'
       - '!projects/maple-shipper/**'
