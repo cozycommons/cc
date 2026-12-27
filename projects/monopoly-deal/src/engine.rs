@@ -472,8 +472,8 @@ impl GameState {
                 }
             }
             CardKind::ForcedDebt => {
-                for t in 0..self.num_players {
-                    if t != p && self.players[t].debt_chips_available > 0 {
+                for (t, opp) in self.players.iter().enumerate() {
+                    if t != p && opp.debt_chips_available > 0 {
                         out.push(Action::PlayForcedDebt {
                             hand_idx,
                             target: t as u8,
@@ -497,8 +497,8 @@ impl GameState {
                 }
             }
             CardKind::TaxCollector => {
-                for t in 0..self.num_players {
-                    if t != p && self.players[t].bank.len() >= 2 {
+                for (t, opp) in self.players.iter().enumerate() {
+                    if t != p && opp.bank.len() >= 2 {
                         out.push(Action::PlayTaxCollector {
                             hand_idx,
                             target: t as u8,
@@ -521,8 +521,8 @@ impl GameState {
                 }
             }
             CardKind::Repossession => {
-                for t in 0..self.num_players {
-                    if t != p && self.players[t].total_properties() >= 2 {
+                for (t, opp) in self.players.iter().enumerate() {
+                    if t != p && opp.total_properties() >= 2 {
                         out.push(Action::PlayRepossession {
                             hand_idx,
                             target: t as u8,
@@ -531,8 +531,8 @@ impl GameState {
                 }
             }
             CardKind::ToughLuck => {
-                for t in 0..self.num_players {
-                    if t != p && !self.players[t].hand.is_empty() {
+                for (t, opp) in self.players.iter().enumerate() {
+                    if t != p && !opp.hand.is_empty() {
                         for cat in [
                             CardCategory::Property,
                             CardCategory::Action,

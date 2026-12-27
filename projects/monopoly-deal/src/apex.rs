@@ -3926,11 +3926,11 @@ impl ApexBot {
         let total = read.belief.unseen.len();
         let threats = read.belief.threats;
         let mut opponents = Vec::with_capacity(state.num_players.saturating_sub(1));
-        for o in 0..state.num_players {
+        for (o, opp) in state.players.iter().enumerate() {
             if o == me {
                 continue;
             }
-            let hand_len = state.players[o].hand.len();
+            let hand_len = opp.hand.len();
             opponents.push(OpponentThreat {
                 seat: o,
                 hand_len,
