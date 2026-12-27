@@ -1,24 +1,33 @@
 import React from 'react';
 import { ArrowRight, Bike, Navigation, Zap } from 'lucide-react';
-import { isFaster, mapsDirectionsUrl, mins, totalMin } from './live.js';
+import { isFaster, mapsDirectionsUrl, mins, reach, totalMin, wayTo } from './live.js';
 import { arrivalOdds, Counts, OddsPill, StationWarnings, VerdictPill, verdictOf } from './StationParts.jsx';
 
-// The answer first: where to go, how long in all, and whether it will still be there.
-export default function HeroPick({ station, need, here = false, why = null, onInspect }) {
-  const walk = mins(station.walk_min);
-  const total = totalMin(station);
-  const waits = isFaster(station.walk_min, total);
-  const [time, unit] = mins(total).split(' ');
+const BEST = { bike: 'Best to get a bike', ebike: 'Best for an e-bike', dock: 'Best to park' };
+
+// The line under the big figure: what it measures.
+function measure(station, need, here, fromYou) {
+  const total = totalMin(station), way = wayTo(station, need, fromYou);
+  if (total == null) return `${way}, wait unknown`;
+  if (need === 'dock' && fromYou) return station.status === 'full' ? `wait, ${way}` : 'away';
+  if (isFaster(station.walk_min, total)) return `${here ? 'here' : way} + likely wait`;
+  if (need === 'dock') return here ? 'at your destination' : 'walk from dock';
+  return here ? 'you are here' : 'walk';
+}
+
+// The answer first: where to go, how far or how long in all, and whether it will still be there.
+export default function HeroPick({ station, need, here = false, fromYou = false, why = null, onInspect }) {
+  const [time, unit] = reach(station, need, fromYou).replace('Wait ', '').split(' ');
   return (
-    <article className={`bk-hero bk-tone--${verdictOf(station, true).tone}`} aria-label={`Best pick: ${station.station}`}>
+    <article className={`bk-hero bk-tone--${verdictOf(station, true).tone}`} aria-label={`${BEST[need]}: ${station.station}`}>
       <div className="bk-hero__top">
         <div className="bk-hero__name">
-          <p className="bk-hero__kicker"><VerdictPill station={station} waitHere /><span>Best pick</span></p>
+          <p className="bk-hero__kicker"><VerdictPill station={station} waitHere /><b>{BEST[need]}</b></p>
           <h2>{station.station}</h2>
         </div>
         <p className="bk-hero__time">
           <b>{time}</b>{unit && <span> {unit}</span>}
-          <small>{total == null ? `${walk} walk, wait unknown` : waits ? `${here ? 'here' : `${walk} walk`} + likely wait` : here ? 'you are here' : 'walk'}</small>
+          <small>{measure(station, need, here, fromYou)}</small>
         </p>
       </div>
       <OddsPill p={station.chance}>{arrivalOdds(station, need)}</OddsPill>
@@ -49,7 +58,7 @@ export function OtherBike({ result, onSwitch }) {
       <Icon size={17} aria-hidden="true" />
       <span className="bk-other__body">
         <b>{electric ? 'E-bike instead' : 'Any bike instead'}</b>
-        <span>{best ? `${count} at ${best.station} · ${arrivalOdds(best, need).toLowerCase()}` : 'None nearby soon'}</span>
+        <span>{best ? `${count} at ${best.station}\u00a0· ${arrivalOdds(best, need).toLowerCase()}` : 'None nearby soon'}</span>
       </span>
       {best && <span className="bk-other__time">{mins(totalMin(best))}</span>}
     </button>

@@ -24,6 +24,7 @@ export function VerdictPill({ station, waitHere = false }) {
   return <span className={`bk-badge bk-tone--${tone}`}>{label}</span>;
 }
 
+export const NOUN = { bike: 'bike', ebike: 'e-bike', dock: 'dock' };
 const LASTS = { bike: 'a bike lasts', ebike: 'an e-bike lasts', dock: 'a dock stays open' };
 const RETURNS = { bike: 'a bike is back in time', ebike: 'an e-bike is back in time', dock: 'a dock opens in time' };
 
@@ -31,13 +32,13 @@ const RETURNS = { bike: 'a bike is back in time', ebike: 'an e-bike is back in t
 export function arrivalOdds(station, need) {
   const gone = station.status === 'empty' || station.status === 'full';
   if (gone && (station.chance ?? 0) < 0.05) {
-    return station.wait_min == null ? 'Rarely any at this hour' : `Next one in about ${mins(station.wait_min)}`;
+    return station.wait_min == null ? 'Rarely any at this hour' : `Next ${NOUN[need]} in about ${mins(station.wait_min)}`;
   }
   if (station.chance == null) return 'No live odds';
   return `${sentence(odds(station.chance))} ${(gone ? RETURNS : LASTS)[need]}`;
 }
 
-// "Any bike" can mean paying e-bike rates: say so when few classic bikes are left among them.
+// "Get a bike" can mean paying e-bike rates: say so when few classic bikes are left among them.
 export function classicCue(station, need) {
   if (need !== 'bike' || !station.ebikes) return null;
   const classic = Math.max(0, station.bikes - station.ebikes);
@@ -63,7 +64,7 @@ export function Counts({ station, need }) {
     ['ebike', Zap, station.ebikes, 'E-bikes'],
     ['dock', SquareParking, station.open_docks, 'Docks'],
   ];
-  // Any bike is either kind, so it lights up both counts.
+  // Without the E-bike filter either kind will do, so both counts light up.
   const active = need === 'bike' ? ['bike', 'ebike'] : [need];
   const cue = classicCue(station, need);
   return (

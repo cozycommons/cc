@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BikesApp from './BikesApp.jsx';
@@ -26,14 +26,14 @@ const LIVE = {
   },
 };
 const station = (over) => ({
-  station: 'W 31 St & 7 Ave', station_id: '6331.01', walk_min: 1, bikes: 0, ebikes: 0, open_docks: 40,
+  station: 'W 31 St & 7 Ave', station_id: '6331.01', distance_m: 60, walk_min: 1, bikes: 0, ebikes: 0, open_docks: 40,
   status: 'empty', chance: 0.2, wait_min: 8, expected_min: 7.4, reported_s: 140, docks_disabled: 0,
   verdict: { tone: 'skip', text: 'Empty: a bike in about 8 minutes' }, lat: 40.74916, lng: -73.9916, ...over,
 });
 const WAIT = {
   need: 'bike', live: true, feed_updated_at: new Date(Date.now() - 30000).toISOString(), age_s: 10,
   message: 'Walk to W 37 St & Broadway, a 7-minute walk: 6 bikes now. The nearest, W 31 St & 7 Ave, is empty: about 7 minutes expected.',
-  stations: [station(), station({ station: 'W 37 St & Broadway', station_id: '6364.07', walk_min: 7, bikes: 6, ebikes: 4,
+  stations: [station(), station({ station: 'W 37 St & Broadway', station_id: '6364.07', distance_m: 420, walk_min: 7, bikes: 6, ebikes: 4,
     open_docks: 2, status: 'available', chance: 0.97, wait_min: 12, expected_min: 7.3, lat: 40.7546, lng: -73.9876,
     verdict: { tone: 'go', text: 'Go: it will be there' } })],
 };
@@ -57,6 +57,12 @@ const PLAN = {
 
 // A search result's pick button.
 const result = async (name) => (await screen.findByText(name, { selector: '.bk-search__name' })).closest('button');
+
+// The two-way switch, the E-bike filter beside it, and which of the two is on.
+const pill = (name) => screen.getByRole('radio', { name });
+const ebikeSwitch = () => screen.getByRole('switch', { name: 'E-bike' });
+const mode = () => within(screen.getByRole('radiogroup', { name: 'What do you need?' })).getAllByRole('radio')
+  .filter((n) => n.getAttribute('aria-checked') === 'true').map((n) => n.textContent);
 
 // One leg of the trip timeline, as text.
 const tripLeg = async (end) => (await waitFor(() => {
@@ -132,21 +138,22 @@ describe('Cozy Bikes', () => {
     window.history.replaceState({}, '', '/bikes');
   });
 
-  it('starts on the map collapsed in the saved mode, and switches cleanly between Bikes, E-bikes and Docks', async () => {
+  it('starts on the map collapsed in the saved mode, and switches cleanly between Get a bike, E-bike and Park', async () => {
     const calls = api();
     window.localStorage.setItem('cozy-bikes.need', 'dock');
     locate({ latitude: 40.750212, longitude: -73.991612 });
     view();
     expect(document.querySelector('.bk-page.is-map')).toBeTruthy();
     expect(document.querySelector('.bk-sheet2.is-collapsed')).toBeTruthy();
-    expect(document.querySelector('.bk-mode__pill--dock').getAttribute('aria-checked')).toBe('true');
+    expect(mode()).toEqual(['Park']);
+    expect(screen.getByText('Where are you parking?', { selector: 'b' })).toBeTruthy();
     const locateBtns = await screen.findAllByText('Use my location');
     fireEvent.click(locateBtns[0].closest('button'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=dock&limit=5'));
-    fireEvent.click(document.querySelector('.bk-mode__pill--bike'));
+    fireEvent.click(pill('Get a bike'));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=bike&limit=5'));
     expect(window.localStorage.getItem('cozy-bikes.need')).toBe('bike');
-    fireEvent.click(document.querySelector('.bk-mode__pill--ebike'));
+    fireEvent.click(ebikeSwitch());
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=ebike&limit=5'));
   });
 
@@ -158,7 +165,7 @@ describe('Cozy Bikes', () => {
     expect(await screen.findByText(WAIT.message)).toBeTruthy();
     const rows = [...document.querySelectorAll('.bk-sheet2 .bk-station')];
     expect(rows.map((r) => r.querySelector('b').textContent)).toEqual(['W 31 St & 7 Ave']);
-    const hero = screen.getByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    const hero = screen.getByRole('article', { name: 'Best to get a bike: W 37 St & Broadway' });
     expect(within(hero).getByText('Go')).toBeTruthy();
     expect(within(hero).getByText('Very likely a bike lasts')).toBeTruthy();
     expect(hero.querySelector('.bk-hero__time').textContent).toBe('7 minwalk');
@@ -184,7 +191,7 @@ describe('Cozy Bikes', () => {
     expect(document.querySelector('.bk-results.is-stale')).toBeTruthy();
     vi.stubGlobal('fetch', working);
 
-    fireEvent.click(document.querySelector('.bk-mode__pill--dock'));
+    fireEvent.click(pill('Park'));
     expect(document.querySelector('.bk-page').dataset.mode).toBe('dock');
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7359&lng=-73.9911&need=dock&limit=5'));
   });
@@ -222,7 +229,9 @@ describe('Cozy Bikes', () => {
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7546&lng=-73.9876&need=dock&limit=5'));
     // Only for this visit: tomorrow still opens on bikes.
     expect(window.localStorage.getItem('cozy-bikes.need')).toBeNull();
-    fireEvent.click(document.querySelector('.bk-mode__pill--ebike'));
+    expect(mode()).toEqual(['Park']);
+    fireEvent.click(pill('Get a bike'));
+    fireEvent.click(ebikeSwitch());
     expect(window.localStorage.getItem('cozy-bikes.need')).toBe('ebike');
   });
 
@@ -252,7 +261,7 @@ describe('Cozy Bikes', () => {
     const sides = [...decide.querySelectorAll('.bk-decide__side')].map((n) => n.textContent);
     expect(sides).toEqual([
       'Best moveFaster6 min totalWalk 4 min → W 31 St & 7 AveAbout 8 in 10 a bike lasts',
-      'Wait here~13 minNext one in about 13 min Usual time at this hour',
+      'Wait here~13 minNext bike in about 13 min Usual time at this hour',
     ]);
     expect(within(decide).getByRole('link', { name: 'Directions to W 31 St & 7 Ave' }).getAttribute('href')).toContain('40.74916%2C-73.9916');
     expect(within(sheet).getByRole('link', { name: 'Directions to W 37 St & Broadway' }).getAttribute('href')).toContain('40.7546%2C-73.9876');
@@ -340,13 +349,13 @@ describe('rider stories in three taps or fewer', () => {
   it('shows the best pick with directions in no taps, and keeps it in the lowered panel', async () => {
     api();
     open();
-    const hero = await screen.findByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    const hero = await screen.findByRole('article', { name: 'Best to get a bike: W 37 St & Broadway' });
     expect(within(hero).getByRole('link', { name: 'Directions' }).getAttribute('href')).toContain('40.7546%2C-73.9876');
     expect(taps).toBe(0);
     const handle = screen.getByRole('button', { name: 'Raise the panel' });
     fireEvent.click(handle, { detail: 0 });
     fireEvent.click(handle, { detail: 0 });
-    expect(document.querySelector('.bk-sheet2__peek').textContent).toBe('GoBest: W 37 St & Broadway7 min6 bikes · mostly e-bikes · very likely a bike lasts');
+    expect(document.querySelector('.bk-sheet2__peek').textContent).toBe('GoBike at: W 37 St & Broadway7 min6 bikes · mostly e-bikes · very likely a bike lasts');
   });
 
   it('answers wait or move at an empty station in one tap', async () => {
@@ -455,7 +464,7 @@ describe('rider stories in three taps or fewer', () => {
       ? { ok: false, status: 503, json: async () => ({ detail: 'Live Citi Bike dock data is unavailable.' }) } : base(url))));
     open();
     await screen.findByRole('article');
-    tap(document.querySelector('.bk-mode__pill--dock'));
+    tap(pill('Park'));
     expect(screen.queryByRole('article')).toBeNull();
     expect((await screen.findByRole('alert')).textContent).toBe('Live Citi Bike dock data is unavailable.');
     expect(screen.queryByRole('article')).toBeNull();
@@ -498,15 +507,323 @@ describe('rider stories in three taps or fewer', () => {
     const calls = api();
     open();
     await screen.findByRole('article');
-    tap(document.querySelector('.bk-mode__pill--ebike'));
+    tap(ebikeSwitch());
     await waitFor(() => expect(calls.some((u) => u.includes('need=ebike'))).toBe(true));
     expect(taps).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: 'Plan a trip' }));
-    const toggle = await screen.findByRole('switch', { name: 'E-bike' });
+    await screen.findByRole('region', { name: 'Plan a trip' });
+    const toggle = ebikeSwitch();
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
-    expect(document.querySelector('.bk-mode__pill--bike').getAttribute('aria-checked')).toBe('true');
+    expect(mode()).toEqual(['Get a bike']);
+    expect(ebikeSwitch().getAttribute('aria-checked')).toBe('false');
+  });
+
+  describe('getting a bike or parking', () => {
+    // Every mode answers with its own need, as the API does.
+    const byNeed = () => {
+      const calls = api();
+      const base = globalThis.fetch;
+      vi.stubGlobal('fetch', vi.fn(async (url) => {
+        const u = new URL(url, 'https://site.test');
+        if (u.pathname !== '/bikes/wait') return base(url);
+        calls.push(url);
+        return { ok: true, status: 200, json: async () => ({ ...WAIT, need: u.searchParams.get('need') }) };
+      }));
+      return calls;
+    };
+    const kept = () => window.localStorage.getItem('cozy-bikes.need');
+    const lower = () => {
+      const handle = screen.getByRole('button', { name: 'Raise the panel' });
+      fireEvent.click(handle, { detail: 0 });
+      fireEvent.click(handle, { detail: 0 });
+      return document.querySelector('.bk-sheet2__peek').textContent;
+    };
+    const active = () => [...document.querySelectorAll('.bk-hero .bk-stat.is-active span')].map((n) => n.textContent);
+    const legend = () => [...document.querySelectorAll('.bk-legend--ramp li')].map((n) => n.textContent);
+
+    it('asks one question with two answers, and offers E-bike only for a bike', async () => {
+      byNeed();
+      open();
+      expect(within(screen.getByRole('radiogroup', { name: 'What do you need?' })).getAllByRole('radio').map((n) => n.textContent))
+        .toEqual(['Get a bike', 'Park']);
+      expect(mode()).toEqual(['Get a bike']);
+      expect(ebikeSwitch().getAttribute('aria-checked')).toBe('false');
+      tap(ebikeSwitch());
+      expect([mode(), ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual([['Get a bike'], 'true', 'ebike']);
+      tap(ebikeSwitch());
+      expect([ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual(['false', 'bike']);
+      tap(pill('Park'));
+      expect([mode(), kept()]).toEqual([['Park'], 'dock']);
+      expect(screen.queryByRole('switch', { name: 'E-bike' })).toBeNull();
+      expect(taps).toBe(3);
+    });
+
+    it('goes back from Park to the bike you had, even on another day', async () => {
+      byNeed();
+      open();
+      tap(ebikeSwitch());
+      tap(pill('Park'));
+      tap(pill('Get a bike'));
+      expect([mode(), ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual([['Get a bike'], 'true', 'ebike']);
+      tap(pill('Park'));
+      cleanup();
+      open();
+      expect(mode()).toEqual(['Park']);
+      tap(pill('Get a bike'));
+      expect(ebikeSwitch().getAttribute('aria-checked')).toBe('true');
+      tap(ebikeSwitch());
+      tap(pill('Park'));
+      tap(pill('Get a bike'));
+      expect(ebikeSwitch().getAttribute('aria-checked')).toBe('false');
+    });
+
+    it.each([['bike', 'Get a bike', 'false'], ['ebike', 'Get a bike', 'true'], ['dock', 'Park', undefined]])(
+      'opens ?need=%s on %s without changing the saved choice', async (need, name, ebike) => {
+        const calls = byNeed();
+        window.localStorage.setItem('cozy-bikes.need', need === 'dock' ? 'ebike' : 'dock');
+        window.history.replaceState({}, '', `/bikes?need=${need}`);
+        open();
+        expect(mode()).toEqual([name]);
+        expect(screen.queryByRole('switch', { name: 'E-bike' })?.getAttribute('aria-checked')).toBe(ebike);
+        await waitFor(() => expect(calls.some((u) => u.includes(`need=${need}`))).toBe(true));
+        expect(kept()).toBe(need === 'dock' ? 'ebike' : 'dock');
+      });
+
+    it.each([
+      ['bike', 'Best to get a bike', 'GoBike at: W 37 St & Broadway', ['Classic', 'E-bikes'], ['3+ bikes', '1–2 bikes', 'No bikes'], 'Other bikes nearby'],
+      ['ebike', 'Best for an e-bike', 'GoE-bike at: W 37 St & Broadway', ['E-bikes'], ['3+ e-bikes', '1–2 e-bikes', 'No e-bikes'], 'Other e-bikes nearby'],
+      ['dock', 'Best to park', 'GoPark at: W 37 St & Broadway', ['Docks'], ['3+ open docks', '1–2 open docks', 'Full'], 'Other docks nearby'],
+    ])('names the %s errand everywhere it answers', async (need, best, peek, counts, levels, others) => {
+      byNeed();
+      window.history.replaceState({}, '', `/bikes?need=${need}`);
+      open();
+      const hero = await screen.findByRole('article', { name: `${best}: W 37 St & Broadway` });
+      expect(within(hero).getByText(best)).toBeTruthy();
+      expect(active()).toEqual(counts);
+      expect(legend()).toEqual([...levels, 'Closed', 'Not reporting']);
+      await waitFor(() => expect(document.querySelector('.bk-key')?.textContent).toBe(`Numbers: ${levels[0].slice(3)}`));
+      expect(screen.getByText(others)).toBeTruthy();
+      // The other kind of bike is no answer to where to park.
+      await waitFor(() => expect(document.querySelectorAll('.bk-other')).toHaveLength(need === 'dock' ? 0 : 1));
+      expect(lower()).toContain(peek);
+    });
+
+    it('moves e-bikes over from before the two choices were kept apart', () => {
+      byNeed();
+      window.localStorage.setItem('cozy-bikes.need', 'ebike');
+      open();
+      tap(pill('Park'));
+      expect([kept(), window.localStorage.getItem('cozy-bikes.bike')]).toEqual(['dock', 'ebike']);
+      cleanup();
+      open();
+      tap(pill('Get a bike'));
+      expect(ebikeSwitch().getAttribute('aria-checked')).toBe('true');
+    });
+
+    it('moves between Get a bike and Park with the arrow keys, as one tab stop', () => {
+      byNeed();
+      open();
+      const stops = () => ['Get a bike', 'Park'].map((name) => pill(name).tabIndex);
+      expect(stops()).toEqual([0, -1]);
+      pill('Get a bike').focus();
+      fireEvent.keyDown(document.activeElement, { key: 'ArrowRight' });
+      expect([mode(), stops(), document.activeElement]).toEqual([['Park'], [-1, 0], pill('Park')]);
+      fireEvent.keyDown(document.activeElement, { key: 'ArrowLeft' });
+      expect([mode(), stops(), document.activeElement]).toEqual([['Get a bike'], [0, -1], pill('Get a bike')]);
+      fireEvent.keyDown(document.activeElement, { key: 'Enter' });
+      expect(mode()).toEqual(['Get a bike']);
+    });
+
+    it('gives distances while you look for a dock, and the walk left at a destination', async () => {
+      byNeed();
+      open();
+      tap(pill('Park'));
+      const hero = async () => (await screen.findByRole('article', { name: 'Best to park: W 37 St & Broadway' }));
+      const pills = () => [...document.querySelectorAll('.bk-pill-time')].map((n) => n.textContent);
+      expect((await hero()).querySelector('.bk-hero__time').textContent).toBe('0.3 miaway');
+      const directions = within(await hero()).getByRole('link', { name: 'Directions' }).href;
+      expect(directions).toContain('travelmode=bicycling');
+      expect(document.querySelector('.bk-station').textContent).toContain('200 ft away · 40 open docks, 0 bikes');
+      expect(pills()).toContain('0.3 mi');
+      expect(document.querySelector('.bk-results').textContent).not.toMatch(/min walk|Walk to/);
+      const search = screen.getByLabelText('Search an address, place or station');
+      fireEvent.change(search, { target: { value: '350 5th' } });
+      fireEvent.click(await result('350 5th Avenue'));
+      await waitFor(async () => expect((await hero()).querySelector('.bk-hero__time').textContent).toBe('7 minwalk from dock'));
+      expect(document.querySelector('.bk-station').textContent).toContain('1 min walk from dock · 40 open docks');
+      expect(pills()).toContain('7 min');
+      expect(lower()).toContain('2 open docks · 7 min walk from dock');
+    });
+
+    it('explains the map\'s numbers only while there are some', async () => {
+      byNeed();
+      open();
+      const key = () => document.querySelector('.bk-key')?.textContent;
+      // Before an answer the map is zoomed out to bare dots.
+      expect(key()).toBeUndefined();
+      await screen.findByRole('article');
+      await waitFor(() => expect(key()).toBe('Numbers: bikes'));
+      fireEvent.click(screen.getByRole('button', { name: 'Plan a trip' }));
+      expect(key()).toBeUndefined();
+    });
+
+    describe('from a trip', () => {
+      const trip = async (start) => {
+        const calls = byNeed();
+        const base = globalThis.fetch;
+        // Every station asked about is well stocked, for whatever was asked.
+        vi.stubGlobal('fetch', vi.fn(async (url) => {
+          const u = new URL(url, 'https://site.test');
+          if (u.pathname !== '/bikes/options') return base(url);
+          const [id, need] = [u.searchParams.get('station'), u.searchParams.get('need')];
+          const here = station({ station: LIVE.stations.name[LIVE.stations.id.indexOf(id)], station_id: id, how: 'here', travel_min: 0, walk_back_min: 0,
+            bikes: 12, ebikes: 5, open_docks: 9, status: 'available', chance: 1, expected_min: 0, verdict: { tone: 'go' } });
+          return { ok: true, status: 200, json: async () => ({ need, station: here, options: [here], best: here }) };
+        }));
+        window.localStorage.setItem('cozy-bikes.need', start);
+        window.localStorage.setItem('cozy-bikes.bike', 'ebike');
+        window.localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home: HOME }));
+        open();
+        await screen.findByRole('article');
+        fireEvent.click(screen.getByRole('button', { name: 'Trip to Home' }));
+        await tripLeg('end');
+        return calls;
+      };
+      const inspect = async (end) => {
+        fireEvent.click(document.querySelector(`.bk-step--${end} .bk-step__btn`));
+        return within(await screen.findByRole('region', { name: /^At / }));
+      };
+      const travel = (card, name) => new URL(card.getByRole('link', { name: `Directions to ${name}` }).href).searchParams.get('travelmode');
+
+      it.each(['ebike', 'dock'])('opens the pickup as a place to get a bike, coming from %s', async (start) => {
+        await trip(start);
+        const card = await inspect('start');
+        expect(card.getByText('Take an e-bike here')).toBeTruthy();
+        expect(card.getByText('7 min walk · very likely an e-bike lasts')).toBeTruthy();
+        expect(travel(card, 'W 37 St & Broadway')).toBe('walking');
+        expect(await card.findByText(/if empty \(any bike\)/)).toBeTruthy();
+        expect([mode(), ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual([['Get a bike'], 'true', start]);
+      });
+
+      it.each(['ebike', 'dock'])('opens the dropoff as a place to park, coming from %s', async (start) => {
+        const calls = await trip(start);
+        const base = globalThis.fetch;
+        vi.stubGlobal('fetch', vi.fn((url) => base(url.replace('/stations/5492.05/hours', '/stations/6364.07/hours'))));
+        const card = await inspect('end');
+        expect(card.getByText('Dock here')).toBeTruthy();
+        // The trip's own odds, for when you get there: not a walk from where you are now.
+        expect(card.getByText('2 min walk from dock · about 8 in 10 a dock stays open')).toBeTruthy();
+        expect(travel(card, 'Washington Pl & Greene St')).toBe('bicycling');
+        expect(await card.findByText(/~\d+ min if full/)).toBeTruthy();
+        expect(calls.length).toBeGreaterThan(0);
+        expect([mode(), kept()]).toEqual([['Park'], start]);
+        fireEvent.click(pill('Get a bike'));
+        expect(ebikeSwitch().getAttribute('aria-checked')).toBe('true');
+      });
+
+      it('says nothing of a dropoff\'s odds when the trip had none, least of all from where you are', async () => {
+        const known = PLAN.best.end.chance;
+        PLAN.best.end.chance = null;
+        try {
+          await trip('dock');
+          const card = await inspect('end');
+          expect(card.getByText('Dock here')).toBeTruthy();
+          expect(card.queryByText(/away|walk/)).toBeNull();
+        } finally { PLAN.best.end.chance = known; }
+      });
+
+      describe('once you look away from a dropoff', () => {
+        const NAME = 'Washington Pl & Greene St';
+        // Live, the same dock is half a mile off and likely to fill; the trip said 8 in 10.
+        const low = station({ station: NAME, station_id: '5492.05', distance_m: 800, walk_min: 10, bikes: 12, ebikes: 5, open_docks: 9,
+          status: 'available', chance: 0.3, wait_min: 12, expected_min: 18, lat: 40.7318, lng: -73.9963, verdict: { tone: 'skip', text: 'Unlikely' } });
+        const TRIP = '2 min walk from dock · about 8 in 10 a dock stays open';
+        const LIVE_ODDS = '0.5 mi away · about 3 in 10 a dock stays open';
+        const sheet = () => within(screen.getByRole('region', { name: `At ${NAME}` }));
+        const better = () => screen.queryByRole('region', { name: 'This station or a better bet' });
+        const dropoff = async (before = () => {}) => {
+          await trip('dock');
+          const base = globalThis.fetch;
+          vi.stubGlobal('fetch', vi.fn(async (url) => {
+            const u = new URL(url, 'https://site.test');
+            return u.pathname === '/bikes/wait'
+              ? { ok: true, status: 200, json: async () => ({ ...WAIT, need: u.searchParams.get('need'), stations: [low, WAIT.best] }) } : base(url);
+          }));
+          await before();
+          const card = await inspect('end');
+          expect(card.getByText('Dock here')).toBeTruthy();
+          expect(card.getByText(TRIP)).toBeTruthy();
+          // The live answer is in, and still does not speak over the trip's.
+          await act(async () => {});
+          expect([sheet().queryByText(TRIP) != null, better()]).toEqual([true, null]);
+        };
+        const expectLive = async (text = LIVE_ODDS) => {
+          expect(await screen.findByText(text)).toBeTruthy();
+          expect(screen.queryByText(TRIP)).toBeNull();
+          expect(within(better()).getByRole('heading', { name: 'Safer: W 37 St & Broadway' })).toBeTruthy();
+        };
+
+        it('answers live when it is closed and opened again from the Park list', async () => {
+          await dropoff();
+          fireEvent.click(sheet().getByRole('button', { name: 'Close' }));
+          expect(mode()).toEqual(['Park']);
+          fireEvent.click(await screen.findByText(NAME, { selector: '.bk-station b' }));
+          await screen.findByRole('region', { name: `At ${NAME}` });
+          await expectLive();
+        });
+
+        it('answers live after a change of mode, even back on Park', async () => {
+          await dropoff();
+          fireEvent.click(pill('Get a bike'));
+          expect(screen.queryByText(TRIP)).toBeNull();
+          fireEvent.click(pill('Park'));
+          await expectLive();
+        });
+
+        it('answers live when the same station is searched for', async () => {
+          await dropoff();
+          const search = screen.getByLabelText('Search an address, place or station');
+          fireEvent.change(search, { target: { value: 'washington greene' } });
+          fireEvent.click(await result(NAME));
+          expect(screen.queryByText(TRIP)).toBeNull();
+          await expectLive('10 min walk from dock · about 3 in 10 a dock stays open');
+        });
+
+        it('answers live from where you are after leaving a searched place', async () => {
+          await dropoff(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+            const search = await screen.findByLabelText('Search an address, place or station');
+            fireEvent.change(search, { target: { value: '350 5th' } });
+            fireEvent.click(await result('350 5th Avenue'));
+            fireEvent.click(screen.getByRole('button', { name: 'Trip to Home' }));
+            await tripLeg('end');
+          });
+          fireEvent.click(document.querySelector('.bk-map2__controls .bk-locate'));
+          expect(screen.queryByText(TRIP)).toBeNull();
+          await expectLive();
+        });
+      });
+
+      it('goes back to Park after changing the bike for the trip', async () => {
+        await trip('dock');
+        fireEvent.click(ebikeSwitch());
+        expect(ebikeSwitch().getAttribute('aria-checked')).toBe('false');
+        fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+        expect([mode(), kept()]).toEqual([['Park'], 'dock']);
+        fireEvent.click(pill('Get a bike'));
+        expect(ebikeSwitch().getAttribute('aria-checked')).toBe('false');
+      });
+    });
+
+    it('keeps e-bikes on when a shared e-bike trip opens one of its stations', async () => {
+      byNeed();
+      window.history.replaceState({}, '', '/bikes?tab=plan&from=40.75021,-73.99161,Start&to=40.7546,-73.9876,End&ebike=1');
+      open();
+      fireEvent.click((await screen.findByText('W 37 St & Broadway', { selector: '.bk-step--start b' })).closest('button'));
+      expect([mode(), ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual([['Get a bike'], 'true', null]);
+    });
   });
 
   it('offers the other kind of bike beside the pick', async () => {
@@ -520,9 +837,9 @@ describe('rider stories in three taps or fewer', () => {
     }));
     open();
     const other = await screen.findByRole('button', { name: /E-bike instead/ });
-    expect(other.textContent).toBe('E-bike instead4 at W 37 St & Broadway · very likely an e-bike lasts7 min');
+    expect(other.textContent).toBe('E-bike instead4 at W 37 St & Broadway\u00a0· very likely an e-bike lasts7 min');
     tap(other);
-    expect(document.querySelector('.bk-mode__pill--ebike').getAttribute('aria-checked')).toBe('true');
+    expect(ebikeSwitch().getAttribute('aria-checked')).toBe('true');
     expect(taps).toBe(1);
   });
 
@@ -555,18 +872,23 @@ describe('rider stories in three taps or fewer', () => {
 
   it('keeps the day, hour and weather for a station while the mode changes', async () => {
     api();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url.includes('/bikes/options')
+      ? { ok: true, status: 200, json: async () => ({ ...OPTIONS, need: new URL(url).searchParams.get('need') }) } : base(url))));
     open();
     tap(await screen.findByRole('button', { name: 'Inspect' }));
     fireEvent.click(await screen.findByTitle('Mon 8 AM: 18 rides/hr, draining'));
     fireEvent.click(screen.getByRole('button', { name: 'Rain' }));
     const shown = () => [document.querySelector('.bk-tod__readout p').textContent, document.querySelector('.bk-hours__badge')?.textContent];
     const before = shown();
-    expect(before[0]).toContain('Mon 8 AM');
-    for (const mode of ['ebike', 'dock', 'bike']) {
+    expect(before[0]).toContain('Mon 8 AM · ~35 min if empty');
+    // E-bike on, Park, back to the e-bike, E-bike off.
+    for (const [press, wait] of [[ebikeSwitch, '~35 min if empty (any bike)'], [() => pill('Park'), '~10 min if full'],
+      [() => pill('Get a bike'), '~35 min if empty (any bike)'], [ebikeSwitch, '~35 min if empty']]) {
       const asked = fetch.mock.calls.length;
-      fireEvent.click(document.querySelector(`.bk-mode__pill--${mode}`));
+      fireEvent.click(press());
       await waitFor(() => expect(fetch.mock.calls.slice(asked).some(([url]) => url.includes('/hours'))).toBe(true));
-      await waitFor(() => expect(shown()).toEqual(before));
+      await waitFor(() => expect(shown()).toEqual([before[0].replace('~35 min if empty', wait), before[1]]));
     }
     fireEvent.click(within(screen.getByRole('region', { name: 'At W 37 St & Broadway' })).getByRole('button', { name: 'Close' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Inspect' }));
@@ -682,7 +1004,7 @@ describe('live location', () => {
 
   it('keeps the best pick on screen through every GPS fix, and drops it for a new place', async () => {
     const { held, watch, move } = walkAbout();
-    const pick = () => screen.queryByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    const pick = () => screen.queryByRole('article', { name: 'Best to get a bike: W 37 St & Broadway' });
     await waitFor(() => expect(pick()).toBeTruthy());
     await watch();
     for (let n = 1; n <= 8; n += 1) {
@@ -693,9 +1015,9 @@ describe('live location', () => {
       if (n % 3 === 0) await act(async () => { await held[n - 1].answer(); });
       expect(pick()).toBeTruthy();
     }
-    fireEvent.click(document.querySelector('.bk-mode__pill--dock'));
+    fireEvent.click(pill('Park'));
     expect(pick()).toBeNull();
-    fireEvent.click(document.querySelector('.bk-mode__pill--bike'));
+    fireEvent.click(pill('Get a bike'));
     await act(async () => { await Promise.all(held.map((h) => h.answer())); });
     await waitFor(() => expect(pick()).toBeTruthy());
     const search = screen.getByLabelText('Search an address, place or station');

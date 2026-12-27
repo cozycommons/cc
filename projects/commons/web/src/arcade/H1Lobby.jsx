@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { registerPageAgent } from '@/components/ui/agent';
+import { useSupabase } from '../contexts/SupabaseContext';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -8,7 +9,7 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { getUrl } from '../api';
-import { KICKED, ROOM_LOST, pollRoom } from './codLobby.jsx';
+import { KICKED, copyText, useMatchRequest, useMatchRoom, usePageTitle } from './codLobby.jsx';
 import {
   FPS_CONTROL_PRESETS,
   computeCmPer360,
@@ -169,14 +170,14 @@ function H1Lobby({ session, onLaunchUri }) {
 
   const coverOf = useArcadeCovers();
   const [meta, setMeta] = useState(null);
-  const [presets, setPresets] = useState(DEFAULT_PRESETS);
+  const presets = meta?.presets?.length ? meta.presets : DEFAULT_PRESETS;
   const [activePreset, setActivePreset] = useState('');
-  const [room, setRoom] = useState(null);
-  const [roomProblem, setRoomProblem] = useState(null);
-  const [rejoins, setRejoins] = useState(0);
-  const stopPollingRef = useRef(() => null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { supabase } = useSupabase();
+  usePageTitle('Modern Warfare Remastered');
+  const [metaError, setMetaError] = useState('');
+  const [copyError, setCopyError] = useState(null);
+  const copyTimer = useRef(null);
+  const copyId = useRef(0);
   const [copied, setCopied] = useState('');
 
   const [mapName, setMapName] = useState('mp_crash');
@@ -197,87 +198,43 @@ function H1Lobby({ session, onLaunchUri }) {
   }, []);
 
   const apiBase = getUrl().replace(/\/$/, '');
-  const token = session?.access_token || '';
   const currentUserId = session?.user?.id || '';
 
-  const apiFetch = useCallback(
-    async (path, options = {}) => {
-      const headers = { Authorization: `Bearer ${token}` };
-      if (options.body) headers['Content-Type'] = 'application/json';
-      if (options.headers) Object.assign(headers, options.headers);
-      const resp = await fetch(`${apiBase}${path}`, {
-        ...options,
-        headers,
-      });
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const { detail } = payload;
-        const message = typeof detail === 'string' ? detail : detail?.message;
-        throw Object.assign(new Error(message || payload.error?.message || `Request failed (${resp.status})`), {
-          status: resp.status,
-          code: detail?.code,
-        });
-      }
-      return payload;
-    },
-    [apiBase, token],
-  );
+  const request = useMatchRequest(supabase, currentUserId);
+  const roomPath = currentUserId && code ? `h1/rooms/${encodeURIComponent(code)}` : '';
+  const { room, setRoom, roomProblem, error, busy, run, retry, leave } = useMatchRoom(roomPath, request, 4000);
 
   useEffect(() => {
-    if (!token) return;
-    let active = true;
-    apiFetch('/arcade/h1/meta')
-      .then((data) => {
-        if (!active) return;
-        setMeta(data);
-        if (Array.isArray(data?.presets) && data.presets.length > 0) {
-          setPresets(data.presets);
-        }
-      })
-      .catch((err) => {
-        if (active) setError(err.message);
-      });
-    apiFetch('/arcade/h1/presets')
-      .then((data) => {
-        if (active && Array.isArray(data?.presets) && data.presets.length > 0) {
-          setPresets(data.presets);
-        }
-      })
-      .catch(() => {
-        // Fallback to meta presets or defaults silently.
-      });
-    return () => {
-      active = false;
-    };
-  }, [token, apiFetch]);
-
-  useEffect(() => {
-    setRoomProblem(null);
-    if (!token || !code) {
-      setRoom(null);
-      return undefined;
-    }
-    const stop = pollRoom(async (polling) => {
+    if (!currentUserId) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let retryTimer;
+    let loading = false;
+    const refresh = async () => {
+      if (document.hidden || loading) return;
+      clearTimeout(retryTimer);
+      loading = true;
       try {
-        const data = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(code)}`);
-        if (polling.stopped) return;
-        setRoom(data);
-        setError('');
+        const data = await request('h1/meta', 'GET', undefined, signal);
+        if (signal.aborted) return;
+        setMeta(data);
+        setMetaError('');
       } catch (err) {
-        if (polling.stopped) return;
-        if (ROOM_LOST.has(err.status)) {
-          polling.stop();
-          setRoom(null);
-          setError('');
-          setRoomProblem(err);
-        } else {
-          setError(err.message);
-        }
+        if (signal.aborted) return;
+        setMetaError(err.message);
+        retryTimer = setTimeout(refresh, 4000);
+      } finally {
+        loading = false;
       }
-    }, 4000);
-    stopPollingRef.current = stop;
-    return () => { stop(); };
-  }, [token, code, apiFetch, rejoins]);
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      controller.abort();
+      clearTimeout(retryTimer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [currentUserId, request]);
 
   const applyPresetToForm = (preset) => {
     setActivePreset(preset.id);
@@ -288,202 +245,84 @@ function H1Lobby({ session, onLaunchUri }) {
     if (preset.max_clients) setMaxClients(preset.max_clients);
   };
 
-  const handleCreate = async (e) => {
+  const handleCreate = (e) => {
     e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const created = await apiFetch('/arcade/h1/rooms', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...(activePreset ? { preset: activePreset } : {}),
-          map: mapName,
-          gametype,
-          bots_count: Number(botsCount),
-          bot_difficulty: Number(botDifficulty),
-          max_clients: Number(maxClients),
-        }),
+    return run(async (send) => {
+      const created = await send('h1/rooms', 'POST', {
+        ...(activePreset ? { preset: activePreset } : {}),
+        map: mapName,
+        gametype,
+        bots_count: Number(botsCount),
+        bot_difficulty: Number(botDifficulty),
+        max_clients: Number(maxClients),
       });
-      setRoom(created);
       navigate(`/arcade/h1/${created.code}`);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const handlePatch = async (patch) => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      setRoom(updated);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const changeRoom = (suffix, body) => run(async (send) => {
+    setRoom(await send(roomPath + suffix, suffix ? 'POST' : 'PATCH', body));
+  });
+  const handlePatch = (patch) => changeRoom('', patch);
+  const handleReady = (ready) => changeRoom('/ready', { ready });
+  const handleKick = (userId) => changeRoom('/kick', { user_id: userId });
+  const handleTransferHost = (userId) => changeRoom('/transfer-host', { user_id: userId });
+  const handleStart = () => changeRoom('/start');
+  const handleReset = () => changeRoom('/reset');
+  const handleLeave = () => leave('/leave', () => navigate('/arcade/h1'));
+  const handleRejoin = () => run(async (send) => {
+    await send(`${roomPath}/join`, 'POST');
+    retry();
+  });
 
-  const handleReady = async (nextReady) => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/ready`, {
-        method: 'POST',
-        body: JSON.stringify({ ready: nextReady }),
-      });
-      setRoom(updated);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
+  const handleThinLaunch = () => run(async (send) => {
+    const controlsPayload = {
+      apply: Boolean(fpsControls.apply),
+      sensitivity: Number(fpsControls.sensitivity) || 3.0,
+      fov: Number(fpsControls.fov) || 90,
+      fps_cap: Number(fpsControls.fps_cap) || 0,
+      raw_mouse: Boolean(fpsControls.raw_mouse),
+      invert_y: Boolean(fpsControls.invert_y),
+      ads_mode: fpsControls.ads_mode || 'unchanged',
+    };
+    const issued = await send(`${roomPath}/launch-ticket`, 'POST', { controls: controlsPayload });
+    const uri = buildCozyLauncherUri({
+      game: 'h1',
+      room: issued.room || room.code,
+      ticket: issued.ticket,
+      apiBase,
+    });
+    if (!uri) throw new Error('Could not build Cozy launcher URI.');
+    if (typeof onLaunchUri === 'function') {
+      onLaunchUri(uri);
+    } else {
+      rememberGame('h1');
+      window.location.assign(uri);
     }
-  };
+  });
 
-  const handleKick = async (targetUserId) => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/kick`, {
-        method: 'POST',
-        body: JSON.stringify({ user_id: targetUserId }),
-      });
-      setRoom(updated);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleTransferHost = async (targetUserId) => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const updated = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/transfer-host`, {
-        method: 'POST',
-        body: JSON.stringify({ user_id: targetUserId }),
-      });
-      setRoom(updated);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStart = async () => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const started = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/start`, {
-        method: 'POST',
-      });
-      setRoom(started);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReset = async () => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const reset = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/reset`, {
-        method: 'POST',
-      });
-      setRoom(reset);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleLeave = async () => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    await stopPollingRef.current();
-    await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/leave`, { method: 'POST' }).catch(() => {});
-    setRoom(null);
-    setBusy(false);
-    navigate('/arcade/h1');
-  };
-
-  const handleRejoin = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(code)}/join`, { method: 'POST' });
-      setRejoins((n) => n + 1);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleThinLaunch = async () => {
-    if (!room) return;
-    setBusy(true);
-    setError('');
-    try {
-      const controlsPayload = {
-        apply: Boolean(fpsControls.apply),
-        sensitivity: Number(fpsControls.sensitivity) || 3.0,
-        fov: Number(fpsControls.fov) || 90,
-        fps_cap: Number(fpsControls.fps_cap) || 0,
-        raw_mouse: Boolean(fpsControls.raw_mouse),
-        invert_y: Boolean(fpsControls.invert_y),
-        ads_mode: fpsControls.ads_mode || 'unchanged',
-      };
-      const issued = await apiFetch(`/arcade/h1/rooms/${encodeURIComponent(room.code)}/launch-ticket`, {
-        method: 'POST',
-        body: JSON.stringify({ controls: controlsPayload }),
-      });
-      const uri = buildCozyLauncherUri({
-        game: 'h1',
-        room: issued.room || room.code,
-        ticket: issued.ticket,
-        apiBase,
-      });
-      if (!uri) throw new Error('Could not build Cozy launcher URI.');
-      if (typeof onLaunchUri === 'function') {
-        onLaunchUri(uri);
-      } else {
-        rememberGame('h1');
-        window.location.assign(uri);
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+  useEffect(() => {
+    setCopied('');
+    setCopyError(null);
+    return () => { copyId.current += 1; clearTimeout(copyTimer.current); };
+  }, [code]);
 
   const handleCopy = async (label, text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(label);
-      setTimeout(() => setCopied(''), 2000);
-    } catch {
-      setCopied('');
-    }
+    const id = ++copyId.current;
+    const ok = await copyText(text);
+    if (id !== copyId.current) return;
+    clearTimeout(copyTimer.current);
+    setCopied(ok ? label : '');
+    setCopyError(ok ? null : {
+      label,
+      message: label === 'invite' ? text : 'Could not copy. Select the text above the button to copy it manually.',
+    });
+    if (ok) copyTimer.current = setTimeout(() => setCopied(''), 2000);
   };
+
+  const copyFeedback = (label) => copyError?.label === label && (
+    <p className="halo-toast" role="status">{copyError.message}</p>
+  );
 
   const maps = meta?.maps || DEFAULT_MAPS;
   const gametypes = meta?.gametypes || DEFAULT_GAMETYPES;
@@ -502,7 +341,7 @@ function H1Lobby({ session, onLaunchUri }) {
   );
 
   const hero = (
-    <header className="cod-hero">
+    <header className={`cod-hero ${session ? 'cod-hero-small' : ''}`}>
       <div>
         <p className="cod-hero-game">Call of Duty</p>
         <h1>Modern Warfare <em>Remastered</em></h1>
@@ -539,7 +378,7 @@ function H1Lobby({ session, onLaunchUri }) {
       <div className="halo-lobby-wrap">
         {hero}
 
-        {error && <p className="halo-error" role="alert">{error}</p>}
+        {(error || metaError) && <p className="halo-error" role="alert">{error || metaError}</p>}
 
         {roomProblem ? (
           <section className="halo-card">
@@ -553,6 +392,11 @@ function H1Lobby({ session, onLaunchUri }) {
               <Link to="/arcade/h1" className="halo-btn halo-btn-primary">Open your own room</Link>
               {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={handleRejoin} disabled={busy}>Join again</button>}
             </div>
+          </section>
+        ) : code && !room ? (
+          <section className="halo-card">
+            <p role="status">Joining room <code>{code}</code>…</p>
+            <Link className="halo-btn" to="/arcade/h1">Back to lobby</Link>
           </section>
         ) : !room ? (
           <form className="halo-card" onSubmit={handleCreate}>
@@ -622,6 +466,12 @@ function H1Lobby({ session, onLaunchUri }) {
               </label>
             </div>
 
+            <div className="halo-lobby-actions">
+              <button type="submit" className="halo-btn halo-btn-primary" disabled={busy}>
+                {busy ? 'Opening…' : 'Open private room'}
+              </button>
+            </div>
+
             <div className="halo-card" data-testid="h1-byo-notice">
               <h3>What each player needs</h3>
               <ol className="cod-steps">
@@ -644,12 +494,6 @@ function H1Lobby({ session, onLaunchUri }) {
                 </a>
               </div>
             </div>
-
-            <div className="halo-lobby-actions">
-              <button type="submit" className="halo-btn halo-btn-primary" disabled={busy}>
-                {busy ? 'Opening…' : 'Open private room'}
-              </button>
-            </div>
           </form>
         ) : (
           <section className={`halo-card ${room.status === 'in_progress' ? 'halo-card-live' : ''}`}>
@@ -669,13 +513,14 @@ function H1Lobby({ session, onLaunchUri }) {
               </div>
             </div>
 
+            {copyFeedback('invite')}
             <p>
               <strong>{room.settings.map_label}</strong> · {room.settings.gametype_label} ·{' '}
               {room.settings.bots_count} bots ({room.settings.bot_difficulty_label}) · Up to {room.settings.max_clients} players
             </p>
 
             {room.is_host && room.status === 'waiting' && (
-              <div className="halo-host-controls">
+              <div className="cod-lobby-stack">
                 <div role="group" aria-label="Quick presets" className="halo-pill-row">
                   {presets.map((p) => (
                     <button
@@ -813,7 +658,7 @@ function H1Lobby({ session, onLaunchUri }) {
                 </div>
                 <div className="halo-card" data-testid="h1-fps-controls">
                   <h4>FPS Controls &amp; Sensitivity (Shared Profile)</h4>
-                  <div className="halo-preset-grid">
+                  <div className="halo-pill-row">
                     {FPS_CONTROL_PRESETS.map((p) => (
                       <button
                         key={p.id}
@@ -840,6 +685,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       <label className="halo-field">
                         <span>Mouse DPI (cm/360° helper)</span>
                         <input
+                          className="halo-select"
                           type="number"
                           min={100}
                           max={25600}
@@ -857,6 +703,7 @@ function H1Lobby({ session, onLaunchUri }) {
                             : ''}
                         </span>
                         <input
+                          className="halo-select"
                           type="number"
                           min={0.1}
                           max={30}
@@ -869,6 +716,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       <label className="halo-field">
                         <span>FOV (cg_fov)</span>
                         <input
+                          className="halo-select"
                           type="number"
                           min={65}
                           max={120}
@@ -881,6 +729,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       <label className="halo-field">
                         <span>FPS Cap (0 = uncapped)</span>
                         <input
+                          className="halo-select"
                           type="number"
                           min={0}
                           max={300}
@@ -893,6 +742,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       <label className="halo-field">
                         <span>ADS Mode (MOUSE2)</span>
                         <select
+                          className="halo-select"
                           aria-label="ADS Mode"
                           value={fpsControls.ads_mode}
                           onChange={(e) => updateFpsControls({ ads_mode: e.target.value })}
@@ -943,6 +793,7 @@ function H1Lobby({ session, onLaunchUri }) {
                   >
                     {copied === 'tunnel' ? 'Copied tunnel command' : 'Copy tunnel command'}
                   </button>
+                  {copyFeedback('tunnel')}
                 </div>
 
                 {room.launch.role === 'host' && room.launch.server_cfg && (
@@ -960,6 +811,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       >
                         {copied === 'cfg' ? 'Copied cozy_h1.cfg' : 'Copy cozy_h1.cfg'}
                       </button>
+                      {copyFeedback('cfg')}
                     </div>
                     <p>2. Launch your private local dedicated server:</p>
                     <pre>{serverCmd}</pre>
@@ -971,6 +823,7 @@ function H1Lobby({ session, onLaunchUri }) {
                       >
                         {copied === 'server' ? 'Copied host command' : 'Copy host command'}
                       </button>
+                      {copyFeedback('server')}
                     </div>
                     {room.launch.bot_spawn_cmd && (
                       <>
@@ -993,6 +846,7 @@ function H1Lobby({ session, onLaunchUri }) {
                   >
                     {copied === 'client' ? 'Copied join command' : 'Copy join command'}
                   </button>
+                  {copyFeedback('client')}
                 </div>
               </div>
             )}
