@@ -146,4 +146,11 @@ describe('SiteHeader account', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(identity.signIn).toHaveBeenCalledWith('/arcade?game=mw2');
   });
+
+  it('shows the projects menu by default and can hide it on the home page', () => {
+    const { rerender } = render(<MemoryRouter><SiteHeader /></MemoryRouter>);
+    expect(screen.getByRole('button', { name: 'All projects' })).toBeInTheDocument();
+    rerender(<MemoryRouter><SiteHeader projects={false} /></MemoryRouter>);
+    expect(screen.queryByRole('button', { name: 'All projects' })).not.toBeInTheDocument();
+  });
 });

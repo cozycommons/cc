@@ -17,5 +17,6 @@ describe('home shelves', () => {
       'https://sprout.cozycommons.dev', 'https://ping.cozycommons.dev', '/canvas',
     ]);
     expect(screen.queryByRole('link', { name: 'Open Cozy Apps directory' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'All projects' })).not.toBeInTheDocument();
   });
 });
