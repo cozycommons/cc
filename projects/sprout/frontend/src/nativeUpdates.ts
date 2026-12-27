@@ -31,7 +31,8 @@ async function serverVersion(signal: AbortSignal): Promise<string | null> {
 export function watchNativeUpdates(bridge: NativeBridge, canReload: () => boolean): () => void {
   if (!bridge.available || !bridge.liveUpdates) return () => undefined;
   const watching = new AbortController();
-  let wanted = "";
+  /** Null until the server first names a build, so a build the shell already holds is kept until then. */
+  let wanted: string | null = null;
   let ready = "";
   let applied = "";
   let lastInput = Date.now();
@@ -59,9 +60,9 @@ export function watchNativeUpdates(bridge: NativeBridge, canReload: () => boolea
     void check();
   };
   const stopReady = bridge.on("assets.ready", ({ version }) => {
-    if (version && version !== wanted) return;
-    ready = version;
-    if (!version) applied = "";
+    if (version && version !== (wanted ?? version)) return;
+    ready = version === bridge.shellVersion ? "" : version;
+    applied = "";
   });
   for (const name of inputEvents) window.addEventListener(name, touched, { capture: true, passive: true });
   document.addEventListener("visibilitychange", visible);

@@ -77,7 +77,23 @@ test("a withdrawn build is not applied", async () => {
   expect(applied()).toHaveLength(0);
 });
 
-test("a late answer for an older build is ignored, and the newest build is applied once", async () => {
+test.each([
+  ["the same build", () => Response.json({ version: "b2" }), [{ type: "assets.apply", version: "b2" }]],
+  ["a newer build", () => Response.json({ version: "c3" }), [{ type: "assets.check", version: "c3" }]],
+  ["the running build", () => Response.json({ version: "a1" }), []],
+  ["no build", () => new Response(null, { status: 503 }), [{ type: "assets.apply", version: "b2" }]],
+])("a build that is ready before the server first names %s", async (_name, response, messages) => {
+  let answer: (response: Response) => void = () => undefined;
+  fetch.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  const { sent, receive } = start();
+  receive({ type: "assets.ready", version: "b2" });
+  await seconds(5);
+  answer(response());
+  await seconds(30);
+  expect(sent()).toEqual(messages);
+});
+
+test("a late answer for an older build is ignored, and the newest build is applied once each time it is ready", async () => {
   const { sent, receive, applied } = start();
   await seconds(1);
   version = () => Response.json({ version: "c3" });
@@ -85,9 +101,14 @@ test("a late answer for an older build is ignored, and the newest build is appli
   expect(sent()).toEqual(["b2", "c3"].map((version) => ({ type: "assets.check", version })));
   for (const version of ["c3", "b2"]) receive({ type: "assets.ready", version });
   await seconds(6);
+  const apply = { type: "assets.apply", version: "c3" };
+  expect(applied()).toEqual([apply]);
+  receive({ type: "assets.ready", version: "b2" });
+  await seconds(6);
+  expect(applied()).toEqual([apply]);
   receive({ type: "assets.ready", version: "c3" });
   await seconds(30);
-  expect(applied()).toEqual([{ type: "assets.apply", version: "c3" }]);
+  expect(applied()).toEqual([apply, apply]);
 });
 
 test.each([["a newer build", "c3", ["c3"]], ["a return to the running build", "a1", []]])("%s on the server replaces a ready one", async (_name, next, wanted) => {
