@@ -54,7 +54,7 @@ shared app through Coolify ([deployment](docs/deployment.md)). Read
   `src/projects/projectCatalog.js`, which feeds the home shelves and projects menu.
 - `projects/commons/backend/`: shared FastAPI API, one package per feature.
 - `projects/<slug>/`: standalone apps and clients. Courtside is not here; it lives
-  in the private `homatthew/courtside` repository ([pointer](docs/cozy-courtside.md)).
+  in a standalone repository ([pointer](docs/cozy-courtside.md)).
 - `packages/`: design system and Cozy App SDK. `infra/`: edge Worker, apps hosting,
   API egress and local Supabase. `scripts/`: development and verification tooling.
 

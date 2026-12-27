@@ -94,8 +94,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `vpn/` | [Cozy VPN](../projects/vpn/README.md) |
 | `workout/` | [Reference Cozy App](../projects/workout/README.md): Cloudflare Workers + Static Assets, one SQLite Durable Object per signed-in user, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`). Blueprint: [Cozy Apps](apps/COZY-APP.md) |
 
-Courtside, the self-hosted fantasy basketball lab, lives in the standalone `homatthew/courtside` repository
-([pointer](cozy-courtside.md)).
+Courtside, the self-hosted fantasy basketball lab, lives in a standalone repository ([pointer](cozy-courtside.md)).
 
 ## Shared packages and infrastructure
 
