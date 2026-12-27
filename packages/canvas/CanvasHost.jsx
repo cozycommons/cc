@@ -4,7 +4,7 @@ import { isTrustedCanvasOrigin } from './runtime.js';
 import './canvas.css';
 
 const VIEWPORTS = {
-  mobile: { label: 'Mobile 390', width: 390, defaultHeight: 780 },
+  mobile: { label: 'Mobile 390', width: 390, defaultHeight: 844 },
   desktop: { label: 'Desktop 1120', width: 1120, defaultHeight: 820 },
 };
 
@@ -13,7 +13,7 @@ const ROW_GAP = 84;
 const SWIMLANE_GAP = 140;
 const SWIMLANE_PAD_TOP = 64;
 
-function buildFrameUrl(screen, stateId, stateDef, frameId, baseUrl = '') {
+function buildFrameUrl(screen, stateId, stateDef, frameId, baseUrl = '', { viewportHeight } = {}) {
   const base = screen.route || '/';
   const [pathname, existingQuery] = base.split('?');
   const params = new URLSearchParams(existingQuery || '');
@@ -29,6 +29,8 @@ function buildFrameUrl(screen, stateId, stateDef, frameId, baseUrl = '') {
   params.set('__canvas_frame', frameId);
   params.set('__canvas_screen', screen.id);
   params.set('__canvas_state', stateId);
+  if (viewportHeight) params.set('__canvas_vh', String(viewportHeight));
+  if (screen?.heightMode === 'viewport') params.set('__canvas_height_mode', 'viewport');
   return `${baseUrl}${pathname}?${params.toString()}`;
 }
 
@@ -156,11 +158,14 @@ export default function CanvasHost({ projects: propProjects }) {
       const rowHeights = new Map();
       for (const node of layout.nodes) {
         const fid = `${flow.id}::${node.id}::${viewportKey}`;
+        const effectiveMode = heightMode === 'viewport' || node.screen?.heightMode === 'viewport'
+          ? 'viewport'
+          : 'full';
         const h = node.screen?.status === 'planned'
           ? 340
-          : heightMode === 'viewport'
+          : effectiveMode === 'viewport'
             ? vp.defaultHeight
-            : (frameHeights.get(fid) || vp.defaultHeight);
+            : Math.max(vp.defaultHeight, frameHeights.get(fid) || vp.defaultHeight);
         rowHeights.set(node.row, Math.max(rowHeights.get(node.row) || 0, h + 44));
       }
 
@@ -173,14 +178,18 @@ export default function CanvasHost({ projects: propProjects }) {
 
       const nodes = layout.nodes.map((node) => {
         const fid = `${flow.id}::${node.id}::${viewportKey}`;
+        const effectiveMode = heightMode === 'viewport' || node.screen?.heightMode === 'viewport'
+          ? 'viewport'
+          : 'full';
         const height = node.screen?.status === 'planned'
           ? 340
-          : heightMode === 'viewport'
+          : effectiveMode === 'viewport'
             ? vp.defaultHeight
-            : (frameHeights.get(fid) || vp.defaultHeight);
+            : Math.max(vp.defaultHeight, frameHeights.get(fid) || vp.defaultHeight);
         return {
           ...node,
           frameId: fid,
+          effectiveHeightMode: effectiveMode,
           x: node.col * (vp.width + COL_GAP),
           y: rowOffsets.get(node.row) || SWIMLANE_PAD_TOP,
           width: vp.width,
@@ -196,14 +205,23 @@ export default function CanvasHost({ projects: propProjects }) {
     });
   }, [visibleFlows, vp, viewportKey, heightMode, frameHeights]);
 
-  // Sync DOM-anchored pins to each mounted iframe so pins move with elements on layout changes
-  const syncPinsToFrames = useCallback(() => {
+  // Sync runtime config (heightMode, viewportHeight) and DOM-anchored pins to each mounted iframe
+  const syncFrames = useCallback(() => {
     const targetOrigin = resolveTargetOrigin(project?.baseUrl);
     for (const lane of swimlanes) {
       for (const node of lane.nodes) {
         if (node.screen?.status === 'planned') continue;
         const iframe = iframeRefs.current.get(node.frameId);
         if (!iframe?.contentWindow) continue;
+        iframe.contentWindow.postMessage(
+          {
+            type: 'cozy-canvas:config',
+            frameId: node.frameId,
+            heightMode: node.effectiveHeightMode,
+            viewportHeight: vp.defaultHeight,
+          },
+          targetOrigin,
+        );
         const matching = pins.filter(
           (p) => p.screenId === node.screen.id && p.stateId === node.state && p.flowId === lane.flow.id,
         );
@@ -213,11 +231,11 @@ export default function CanvasHost({ projects: propProjects }) {
         );
       }
     }
-  }, [swimlanes, pins, project?.baseUrl]);
+  }, [swimlanes, pins, project?.baseUrl, vp.defaultHeight]);
 
   useEffect(() => {
-    syncPinsToFrames();
-  }, [syncPinsToFrames]);
+    syncFrames();
+  }, [syncFrames]);
 
   const fitToScreen = useCallback(() => {
     const el = viewportRef.current;
@@ -294,7 +312,7 @@ export default function CanvasHost({ projects: propProjects }) {
       const data = event.data;
       if (!data?.type) return;
       if (data.type === 'cozy-canvas:resize' && typeof data.frameId === 'string') {
-        const next = Math.min(Math.max(Math.ceil(data.height), 320), 2200);
+        const next = Math.min(Math.max(Math.ceil(data.height), 320), 2400);
         setFrameHeights((prev) => {
           if (Math.abs((prev.get(data.frameId) || 0) - next) < 8) return prev;
           const copy = new Map(prev);
@@ -308,7 +326,7 @@ export default function CanvasHost({ projects: propProjects }) {
           copy.set(data.frameId, data.pathname);
           return copy;
         });
-        syncPinsToFrames();
+        syncFrames();
       } else if (data.type === 'cozy-canvas:picked' && pendingPickRef.current?.requestId === data.requestId) {
         const base = pendingPickRef.current.draft;
         pendingPickRef.current = null;
@@ -338,7 +356,7 @@ export default function CanvasHost({ projects: propProjects }) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [applyWheelDelta, handleShortcut, syncPinsToFrames]);
+  }, [applyWheelDelta, handleShortcut, syncFrames]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -517,6 +535,12 @@ export default function CanvasHost({ projects: propProjects }) {
       next.delete(frameId);
       return next;
     });
+    setFrameHeights((prev) => {
+      if (!prev.has(frameId)) return prev;
+      const next = new Map(prev);
+      next.delete(frameId);
+      return next;
+    });
   };
 
   const driftedFrameIds = useMemo(() => {
@@ -539,6 +563,11 @@ export default function CanvasHost({ projects: propProjects }) {
       return next;
     });
     setFrameRoutes((prev) => {
+      const next = new Map(prev);
+      for (const fid of driftedFrameIds) next.delete(fid);
+      return next;
+    });
+    setFrameHeights((prev) => {
       const next = new Map(prev);
       for (const fid of driftedFrameIds) next.delete(fid);
       return next;
@@ -699,7 +728,11 @@ export default function CanvasHost({ projects: propProjects }) {
                   const screen = node.screen;
                   const stateDef = screen?.states?.[node.state] || {};
                   const isPlanned = screen?.status === 'planned';
-                  const frameUrl = isPlanned ? null : buildFrameUrl(screen, node.state, stateDef, node.frameId, project.baseUrl);
+                  const frameUrl = isPlanned
+                    ? null
+                    : buildFrameUrl(screen, node.state, stateDef, node.frameId, project.baseUrl, {
+                      viewportHeight: vp.defaultHeight,
+                    });
                   const intendedPath = (screen.route || '/').split('?')[0];
                   const actualPath = frameRoutes.get(node.frameId);
                   const isDrifted = Boolean(!isPlanned && actualPath && actualPath !== intendedPath);
@@ -763,7 +796,7 @@ export default function CanvasHost({ projects: propProjects }) {
                               if (el) iframeRefs.current.set(node.frameId, el);
                               else iframeRefs.current.delete(node.frameId);
                             }}
-                            onLoad={syncPinsToFrames}
+                            onLoad={syncFrames}
                             title={`${screen.title} (${node.state})`}
                             src={frameUrl}
                             className="cc-iframe"

@@ -241,7 +241,7 @@
   position: relative;
   border-radius: 12px;
   overflow: visible;
-  background: #fff;
+  background: #e8e2d8;
   box-shadow: 0 10px 30px rgba(44, 38, 33, 0.12), 0 0 0 1px rgba(44, 38, 33, 0.08);
 }
 
@@ -249,7 +249,7 @@
   display: block;
   border: 0;
   border-radius: 12px;
-  background: #fff;
+  background: transparent;
   pointer-events: auto;
 }
 

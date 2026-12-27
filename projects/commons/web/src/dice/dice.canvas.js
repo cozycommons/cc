@@ -12,6 +12,7 @@ import {
 } from '@cozy/canvas';
 
 const NOW = '2026-12-24T19:00:00Z';
+const FIXTURE_CLOCK = '2026-12-24T19:02:38Z';
 
 const PROFILES = [
   { user_id: 'u-jason', display_name: 'Jason', elo_rating: 1642, is_provisional: false, games_played: 34, wins: 24, losses: 10, total_sinks: 19, total_self_sinks: 2, is_admin: true },
@@ -82,11 +83,19 @@ const TOURNAMENTS = [
   },
 ];
 
+const LIVE_EVENTS = [
+  { id: 'ev-1', kind: 'observation', outcome: 'point', thrower_id: 'u-jason', sequence: 1 },
+  { id: 'ev-2', kind: 'observation', outcome: 'caught', thrower_id: 'u-jaycee', catcher_id: 'u-bea', sequence: 2 },
+  { id: 'ev-3', kind: 'observation', outcome: 'sink', thrower_id: 'u-bea', sequence: 3 },
+  { id: 'ev-4', kind: 'observation', outcome: 'point', thrower_id: 'u-charlie', sequence: 4 },
+];
+
 const LIVE_GAME_BASE = {
   id: 'match-1',
   team_order: ['blue', 'clay'],
   created_at: NOW,
   ranked: true,
+  rules_snapshot: { target_score: 5, win_by: 1 },
   teams: { blue: ['u-jason', 'u-bea'], clay: ['u-jaycee', 'u-charlie'] },
   score: [3, 2],
   status: 'active',
@@ -96,7 +105,13 @@ const LIVE_GAME_BASE = {
     score: [3, 2],
     status: 'active',
     coverage: 'complete',
-    stats: { point: 5, sink: 2, self_sink: 1, invalid: 0 },
+    stats: { point: 3, sink: 2, self_sink: 0, invalid: 0 },
+    player_stats: {
+      'u-jason': { outcomes: { point: 2, sink: 0, self_sink: 0, miss: 1, caught: 1 }, table_catches: 1, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0, fifa_saves: 0 },
+      'u-bea': { outcomes: { point: 0, sink: 1, self_sink: 0, miss: 1, caught: 0 }, table_catches: 2, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 1, fifa_saves: 0 },
+      'u-jaycee': { outcomes: { point: 1, sink: 0, self_sink: 0, miss: 1, caught: 1 }, table_catches: 1, fifa_goals: 1, fifa_kicks: 1, fifa_catches: 0, fifa_saves: 0 },
+      'u-charlie': { outcomes: { point: 1, sink: 0, self_sink: 0, miss: 2, caught: 0 }, table_catches: 0, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0, fifa_saves: 1 },
+    },
   },
   player_names: {
     'u-jason': 'Jason',
@@ -106,16 +121,26 @@ const LIVE_GAME_BASE = {
   },
   player_avatars: {},
   referees: [{ user_id: 'u-jason', left_at: null }],
-  events: [
-    { id: 'ev-1', kind: 'observation', outcome: 'point', thrower_id: 'u-jason', sequence: 1 },
-    { id: 'ev-2', kind: 'observation', outcome: 'sink', thrower_id: 'u-jaycee', sequence: 2 },
-  ],
+  events: LIVE_EVENTS,
+  ui_hints: {
+    active_events: LIVE_EVENTS,
+    latest_active_event_id: 'ev-4',
+    suggested_thrower_id: 'u-jason',
+    retossed_event_ids: [],
+    score_by_event_id: {
+      'ev-1': [2, 1],
+      'ev-2': [2, 1],
+      'ev-3': [3, 1],
+      'ev-4': [3, 2],
+    },
+  },
 };
 
 // --- Fixtures (API Contract + Auth) ---
 
 export const dicePlayerFixture = defineFixture('dice.player', {
   label: 'Signed-in Player',
+  now: FIXTURE_CLOCK,
   auth: {
     user: { id: 'u-jason', email: 'jason@cozycommons.dev' },
     token: 'canvas-mock-token',
@@ -161,7 +186,13 @@ export const dicePlayerFixture = defineFixture('dice.player', {
       team1_win_probability: 0.68,
       team2_win_probability: 0.32,
     })),
-    http.get('*/dice/live/games/:id/pulse', () => json({ points: [] })),
+    http.get('*/dice/live/games/:id/pulse', () => json({
+      match_version: 9,
+      points: [
+        { match_version: 0, score: [0, 0], team1_win_probability: 0.5, team2_win_probability: 0.5 },
+        { match_version: 9, score: [3, 2], team1_win_probability: 0.68, team2_win_probability: 0.32 },
+      ],
+    })),
   ],
 });
 
@@ -185,6 +216,13 @@ export const diceLiveTiedFixture = extendFixture(dicePlayerFixture, 'dice.live-t
       team1_win_probability: 0.51,
       team2_win_probability: 0.49,
     })),
+    http.get('*/dice/live/games/:id/pulse', () => json({
+      match_version: 14,
+      points: [
+        { match_version: 0, score: [0, 0], team1_win_probability: 0.5, team2_win_probability: 0.5 },
+        { match_version: 14, score: [4, 4], team1_win_probability: 0.51, team2_win_probability: 0.49 },
+      ],
+    })),
   ],
 });
 
@@ -201,12 +239,19 @@ export const diceLiveCompletedFixture = extendFixture(dicePlayerFixture, 'dice.l
         status: 'completed',
         score: [5, 4],
         player_stats: {
-          'u-jason': { outcomes: { point: 3, sink: 1, self_sink: 0, fifa: 0 }, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0 },
-          'u-bea': { outcomes: { point: 2, sink: 0, self_sink: 0, fifa: 0 }, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 1 },
-          'u-jaycee': { outcomes: { point: 2, sink: 1, self_sink: 1, fifa: 0 }, fifa_goals: 1, fifa_kicks: 1, fifa_catches: 0 },
-          'u-charlie': { outcomes: { point: 2, sink: 0, self_sink: 0, fifa: 0 }, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0 },
+          'u-jason': { outcomes: { point: 3, sink: 1, self_sink: 0, fifa: 0 }, table_catches: 1, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0, fifa_saves: 0 },
+          'u-bea': { outcomes: { point: 2, sink: 0, self_sink: 0, fifa: 0 }, table_catches: 2, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 1, fifa_saves: 0 },
+          'u-jaycee': { outcomes: { point: 2, sink: 1, self_sink: 1, fifa: 0 }, table_catches: 1, fifa_goals: 1, fifa_kicks: 1, fifa_catches: 0, fifa_saves: 0 },
+          'u-charlie': { outcomes: { point: 2, sink: 0, self_sink: 0, fifa: 0 }, table_catches: 0, fifa_goals: 0, fifa_kicks: 0, fifa_catches: 0, fifa_saves: 1 },
         },
       },
+    })),
+    http.get('*/dice/live/games/:id/pulse', () => json({
+      match_version: 16,
+      points: [
+        { match_version: 0, score: [0, 0], team1_win_probability: 0.5, team2_win_probability: 0.5 },
+        { match_version: 16, score: [5, 4], team1_win_probability: 1, team2_win_probability: 0 },
+      ],
     })),
   ],
 });
@@ -257,6 +302,7 @@ export const LiveLobbyScreen = defineScreen('dice.live-lobby', {
 export const LiveGameScreen = defineScreen('dice.live-game', {
   title: 'Live Game',
   route: '/dice/live/match-1',
+  heightMode: 'viewport',
   states: {
     inProgress: { fixture: dicePlayerFixture },
     statsDrawer: {

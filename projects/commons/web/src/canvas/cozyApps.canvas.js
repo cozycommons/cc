@@ -73,6 +73,7 @@ export const PingCanvasProject = defineProject('ping', {
 const WorkoutScreen = defineScreen('workout.app', {
   title: 'Workout',
   route: '/workout-canvas.html',
+  heightMode: 'viewport',
   states: {
     builder: { fixture: 'workout.signed-in' },
     library: { fixture: 'workout.signed-in' },

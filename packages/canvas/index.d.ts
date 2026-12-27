@@ -28,6 +28,7 @@ export interface FixtureConfig {
   auth?: Record<string, unknown> | null;
   handlers?: HttpHandler[];
   storage?: Record<string, unknown> | null;
+  now?: string | number | Date | null;
 }
 
 export interface Fixture extends FixtureConfig {
@@ -46,6 +47,7 @@ export interface ScreenConfig {
   status?: 'live' | 'planned';
   spec?: string;
   defaultViewport?: string | null;
+  heightMode?: 'viewport' | 'full' | null;
   states?: Record<string, ScreenState>;
 }
 
