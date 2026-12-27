@@ -7,7 +7,7 @@ const page = (target: string) => `<!doctype html>
 <meta http-equiv="refresh" content="${target ? `5;url=${target}` : "5"}">
 <title>Back in a moment</title>
 <style>
-:root { color-scheme: light dark; --canvas: #f7f8fa; --ink: #0e1117; --dim: #4f5969; --on-action: #fff; --ring: #1d4ed8; }
+:root { color-scheme: light dark; --canvas: #f5f0e6; --ink: #141210; --dim: #59534b; --on-action: #fff; --ring: #1d4ed8; }
 @media (prefers-color-scheme: dark) { :root { --canvas: #0b0d12; --ink: #f3f5f8; --dim: #a5b0c2; --on-action: #0b0d12; --ring: #8fb4ff; } }
 body { display: grid; min-height: 100vh; min-height: 100dvh; margin: 0; place-items: center; background: var(--canvas); color: var(--ink); font: 17px/1.5 system-ui, sans-serif; text-align: center; }
 main { max-width: 360px; padding: 24px; }

@@ -8,21 +8,21 @@ COMMONS_URL = "https://cozycommons.dev"
 PORTAL_CSS = """
     :root {
       color-scheme: light;
-      --background: #f7f8fa;
+      --background: #f5f0e6;
       --card: #ffffff;
-      --muted: #eef0f4;
+      --muted: #ece5d8;
       --input: #ffffff;
-      --foreground: #0e1117;
-      --heading: #0e1117;
-      --muted-foreground: #4f5969;
-      --primary: #0e1117;
-      --primary-hover: #252c38;
-      --primary-active: #05070a;
+      --foreground: #141210;
+      --heading: #141210;
+      --muted-foreground: #59534b;
+      --primary: #141210;
+      --primary-hover: #2b2723;
+      --primary-active: #080706;
       --primary-foreground: #ffffff;
       --destructive: #b81d34;
       --destructive-foreground: #ffffff;
-      --border: #dfe3ea;
-      --control: #6c7689;
+      --border: #e0d8ca;
+      --control: #736c61;
       --link: #1d4ed8;
       --secondary: var(--muted);
       --sans: 'Geist Variable', system-ui, sans-serif;
