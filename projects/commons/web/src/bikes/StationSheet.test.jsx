@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HeroPick from './HeroPick.jsx';
 import StationHours, { flowOf, habit, impact, outlook, typicalWeek, usualWait, waitLine, waits, weatherChoices } from './StationHours.jsx';
@@ -52,7 +52,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function sheet(here, others, best, props = {}) {
-  render(<StationSheet need="bike" result={{ need: 'bike', station: here, options: [here, ...others], best, conditions: props.conditions }}
+  render(<StationSheet need="bike" result={{ need: props.need ?? 'bike', station: here, options: [here, ...others], best, conditions: props.conditions }}
     onClose={() => {}} onSelectStation={() => {}} onPlan={() => {}} onStartHere={() => {}} {...props} />);
   const region = screen.getByRole('region', { name: `At ${here.station}` });
   return { region, pill: region.querySelector('.bk-badge').textContent,
@@ -92,7 +92,7 @@ describe('station sheet', () => {
     const here = at({ wait_min: 4, expected_min: 4 });
     const { pill, badges } = sheet(here, [there({ expected_min: 9 })], here);
     expect(pill).toBe('Wait');
-    expect(screen.getByRole('heading', { name: 'Wait here, about 4 min' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Wait here for a bike, about 4 min' })).toBeTruthy();
     expect(badges).toEqual(['Faster']);
   });
 
@@ -132,6 +132,80 @@ describe('station sheet', () => {
     expect(within(region).getByRole('button', { name: 'Typical hours' })).toBeTruthy();
     expect(within(region).getByText('Heavy rain, 12°C · slower refills')).toBeTruthy();
     expect(within(region).getByText('Only 1 classic')).toBeTruthy();
+  });
+});
+
+describe('station sheet while parking', () => {
+  const kicker = (region) => region.querySelector('.bk-hero__kicker').textContent;
+  const full = { status: 'full', open_docks: 0, bikes: 20 };
+
+  it.each([['bike', 'GoTake a bike hereReported just now', ['Classic', 'E-bikes']], ['ebike', 'GoTake an e-bike hereReported just now', ['E-bikes']],
+    ['dock', 'GoDock hereReported just now', ['Docks']]])('says what the card is for: %s', (need, line, counts) => {
+    const here = at({ status: 'available', bikes: 9, ebikes: 8, chance: 1, expected_min: 0, verdict: { tone: 'go' } });
+    const { region } = sheet(here, [], here, { need });
+    expect(kicker(region)).toBe(line);
+    expect([...region.querySelectorAll('.bk-stat.is-active span')].map((n) => n.textContent)).toEqual(counts);
+    // Paying e-bike rates is no worry for someone with a bike to leave.
+    expect(within(region).queryAllByText('Only 1 classic')).toHaveLength(need === 'bike' ? 1 : 0);
+  });
+
+  it('sends a parker on, or keeps them waiting for a dock', () => {
+    const move = there({ how: 'ride', walk_back_min: 3, open_docks: 9 });
+    const { region, pill } = sheet(at(full), [move], move, { need: 'dock' });
+    expect([pill, kicker(region)]).toEqual(['Full', 'FullParkingReported just now']);
+    expect(within(region).getByRole('heading', { name: 'Ride to State St' })).toBeTruthy();
+    cleanup();
+    const here = at({ ...full, wait_min: 4, expected_min: 4 });
+    const waiting = sheet(here, [there({ expected_min: 9 })], here, { need: 'dock' }).region;
+    expect(within(waiting).getByRole('heading', { name: 'Wait here for a dock, about 4 min' })).toBeTruthy();
+    expect(within(waiting).getByText('Next dock in about 4 min')).toBeTruthy();
+  });
+});
+
+describe('parking in words', () => {
+  const dock = (over) => there({ station: 'State St', how: undefined, travel_min: undefined, distance_m: 76, walk_min: 1.3, open_docks: 9, bikes: 3, expected_min: 1.3, ...over });
+  const time = () => document.querySelector('.bk-hero__time').textContent;
+  const go = (name) => new URL(screen.getByRole('link', { name }).href).searchParams.get('travelmode');
+
+  it.each([
+    ['a distance from the saddle', {}, true, '250 ftaway'],
+    ['miles when it is far', { distance_m: 330 }, true, '0.2 miaway'],
+    ['the wait when it is full', { status: 'full', open_docks: 0, wait_min: 5, expected_min: 5 }, true, '~5 minwait, 250 ft away'],
+    ['no made-up wait', { status: 'full', open_docks: 0, wait_min: null, expected_min: 60 }, true, '—250 ft away, wait unknown'],
+    ['the walk left at a destination', {}, false, '1 minwalk from dock'],
+    ['that walk and a wait', { expected_min: 4 }, false, '4 min1 min walk from dock + likely wait'],
+  ])('gives %s', (_, over, fromYou, text) => {
+    render(<HeroPick station={dock(over)} need="dock" fromYou={fromYou} onInspect={() => {}} />);
+    expect(time()).toBe(text);
+    expect(go('Directions')).toBe('bicycling');
+  });
+
+  it('still walks you to a bike', () => {
+    render(<HeroPick station={dock()} need="bike" fromYou onInspect={() => {}} />);
+    expect([time(), go('Directions')]).toEqual(['1 minwalk', 'walking']);
+  });
+
+  it.each([
+    [true, ['Better betSafer250 ftState StVery likely', 'This station500 ft1 open dock'], '500 ft away'],
+    [false, ['Better betSafer1 minState St1 min walk from dockVery likely', 'This station~3 min2 min walk from dock'], '2 min walk from dock'],
+  ])('compares docks to ride to, never to walk to (from you: %s)', (fromYou, sides, way) => {
+    const here = at({ status: 'available', open_docks: 1, chance: 0.5, distance_m: 150, walk_min: 2.4, expected_min: 3, verdict: { tone: 'risky' } });
+    const { region } = sheet(here, [], here, { need: 'dock', arrival: here, nearBest: dock({ chance: 1 }), fromYou });
+    const said = [...region.querySelectorAll('.bk-decide__side')].map((n) => n.textContent);
+    sides.forEach((side, i) => expect(said[i].startsWith(side), said[i]).toBe(true));
+    expect([go('Directions to State St'), go('Directions to Broadway & Morris St')]).toEqual(['bicycling', 'bicycling']);
+    expect(within(region).getByText(`${way} · about 5 in 10 a dock stays open`)).toBeTruthy();
+    expect(region.textContent).not.toMatch(/Walk \d/);
+  });
+
+  it('never shows legs that add up to more than the total', () => {
+    const move = there({ how: 'ride', travel_min: 0.4, walk_back_min: 0.9, expected_min: 1.3, open_docks: 9 });
+    const far = there({ station: 'Pine St', station_id: 'c', how: 'ride', travel_min: 1.6, walk_back_min: 1.6, expected_min: 3.2, open_docks: 9 });
+    const { region } = sheet(at({ status: 'full', open_docks: 0 }), [move, far], move, { need: 'dock' });
+    const side = region.querySelector('.bk-decide__side').textContent;
+    expect(side).toContain('1 min totalRide <1 min → State St+1 min walk back');
+    expect(within(region).getByText(/^Ride 1 min, walk 2 min back/)).toBeTruthy();
+    expect(go('Directions to State St')).toBe('bicycling');
   });
 });
 
@@ -189,7 +263,7 @@ describe('inline typical hours and weather', () => {
     expect(tabs.map((t) => t.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
     expect(card.getByRole('tab', { name: 'Friday, today' }).getAttribute('aria-selected')).toBe('true');
     for (const name of ['Typical by hour', 'Typical week', 'Weather impact']) expect(card.getByRole('heading', { name })).toBeTruthy();
-    expect(readout()).toBe('Fri 6 PM (now) · ~12m if empty · ~7m if full14 rides/hr · draining (5 in, 9 out)');
+    expect(readout()).toBe('Fri 6 PM (now) · ~12 min if empty14 rides/hr · draining (5 in, 9 out)');
     expect(region.querySelectorAll('.bk-tod__now')).toHaveLength(1);
     expect(bars().map((n) => n.classList[1]).filter((flow) => flow !== 'is-steady')).toEqual(['is-draining']);
     expect([...region.querySelectorAll('.bk-tod__legend li')].map((n) => n.textContent)).toEqual(['Steady', 'Filling', 'Draining']);
@@ -266,6 +340,8 @@ describe('inline typical hours and weather', () => {
     expect(document.querySelectorAll('.bk-tod__usual')).toHaveLength(24);
     expect(screen.getByText('Normal weather')).toBeTruthy();
     expect(document.querySelector('.bk-hours__badge').textContent).toBe('Rain · −57%');
+    // The summary is still a normal day's, so it says so beside the smaller numbers below it.
+    expect(document.querySelector('.bk-hours__habit').textContent).toBe('Busiest 6–7 PM (normally ~14 rides/hr) · drains evenings');
     expect(screen.getByText(/Weather effects are citywide/).closest('details')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Monday' }));
     fireEvent.click(screen.getByTitle('Mon 8 AM: 6.8 rides/hr, draining'));
@@ -276,6 +352,7 @@ describe('inline typical hours and weather', () => {
     expect(said()).toContain('Snow below 32°F · 83% fewer rides (~5.9× waits)');
     await pick('Normal');
     expect(document.querySelector('.bk-hours__badge')).toBeNull();
+    expect(document.querySelector('.bk-hours__habit').textContent).toBe('Busiest 8–9 AM (~16 rides/hr) · drains mornings');
     expect(document.querySelector('.bk-tod__usual')).toBeNull();
     expect(readout()).toContain('16 rides/hr');
     // Every condition side by side, one tap away.
@@ -307,6 +384,12 @@ describe('inline typical hours and weather', () => {
     expect(said()).toContain('Fri 6 PM: ~16 min if full (vs ~7 min normal)');
   });
 
+  it('says an hour-long figure is a wait', () => {
+    expect([waits(0.5, 0.5, 'dock'), waits(0.5, 0.5, 'bike'), waits(6, 6, 'dock')]).toEqual([['~2 hr wait if full'], ['~2 hr wait if empty'], ['~10 min if full']]);
+    // Side by side there is only room for the times.
+    expect(waitLine(waits(0.5, 0.25))).toBe('~2h if empty · ~4h if full');
+  });
+
   it('opens a holiday on its own weekend-like day, beside an ordinary Monday', async () => {
     vi.setSystemTime(new Date('2026-09-07T16:30:00Z')); // Labor Day, 12:30 PM
     serve(hoursBody({ now: { day: 0, hour: 12, holiday: 'Labor Day' } }));
@@ -335,6 +418,7 @@ describe('inline typical hours and weather', () => {
     expect(habit(day(hourly({ 14: 20, 15: 22 }, 5), hourly({ 5: 8, 6: 9, 14: 12, 15: 12 }, 5))))
       .toBe('Busiest 2–4 PM (~34 rides/hr) · drains early mornings, fills afternoons');
     expect(habit(day(hourly({}, 0.5)), 'Sundays')).toBe('Quiet Sundays · under 2 rides/hr');
+    expect(habit(day(hourly({}, 0.5)), 'Sundays', true)).toBe('Quiet Sundays · normally under 2 rides/hr');
     expect(habit(day(hourly({}, 0)))).toBe('Quiet today · under 2 rides/hr');
   });
 
@@ -348,8 +432,9 @@ describe('inline typical hours and weather', () => {
     const line = (...hour) => waitLine(waits(...hour));
     expect([line(5.8, 6.3, 'bike'), line(5.8, 6.3, 'dock'), line(5.8, 6.3, 'ebike')])
       .toEqual(['~10 min if empty', '~10 min if full', '~10 min if empty (any bike)']);
-    expect([line(10, 4, 'bike'), line(10, 4, 'dock'), line(10, 4, 'ebike')])
-      .toEqual(['~6m if empty · ~15m if full', '~6m if empty · ~15m if full', '~6 min if empty (any bike)']);
+    // Each errand gets its own wait; with none picked, both when they are far apart.
+    expect([line(10, 4, 'bike'), line(10, 4, 'dock'), line(10, 4, 'ebike'), line(10, 4)])
+      .toEqual(['~6 min if empty', '~15 min if full', '~6 min if empty (any bike)', '~6m if empty · ~15m if full']);
     expect([line(0.05, 6, 'bike'), line(0.05, 6, 'dock')]).toEqual(['rarely refills', '~10 min if full']);
     // A dead hour is a long wait, not none.
     expect(['bike', 'ebike', 'dock'].map((need) => line(0, 0, need))).toEqual(['rarely refills', 'rarely refills', 'rarely opens']);

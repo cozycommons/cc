@@ -140,11 +140,13 @@ Linked from the home shelf. Mobile first and map first: the Map tab fills the
 viewport and unifies dock browsing, station inspection, and door-to-door trip
 planning on one live map. A search bar (with a one-tap **Trip** toggle and
 overlay autocomplete that deduplicates OSM station entries and remembers recent
-places), a three-way **Any bike / E-bikes / Docks** switch and a quick-trip strip
-float at the top; zoom and locate controls sit in the bottom-right thumb zone
+places), a two-way **Get a bike / Park** switch with an **E-bike** on/off filter beside
+it, and a quick-trip strip float at the top; zoom and locate controls sit in the bottom-right thumb zone
 above a 3-state draggable bottom sheet (collapsed peek, half, and full). Explore
-sits in the header. A tap on the switch is remembered on the device, and
-`?need=bike|ebike|dock` sets it in a link.
+sits in the header. Any open dock takes any bike, so the filter is gone while parking, and
+**Get a bike** goes back to the kind of bike last picked. A tap on the switch or the filter
+is remembered on the device (`cozy-bikes.need`, with the bike kind in `cozy-bikes.bike`), and
+`?need=bike|ebike|dock` sets both in a link without changing what is remembered.
 
 The page has its own look instead of the site's paper: white cards on `#f8fafc`,
 thin gray lines, and one accent per mode (emerald bikes, indigo e-bikes, amber
@@ -156,14 +158,21 @@ are the darker `--bk-solid` step, for contrast.
   live map immediately. Start from your location, a searched place, a station,
   or a pin dropped by tapping an empty spot (**Check nearby** or **Plan trip
   here**). Lines run from there to the five nearest stations with collision-free
-  time pills, the best one bold. The sheet opens on the **best pick**: total
+  time pills, the best one bold. The sheet opens on the best pick, named for
+  the errand (**Best to get a bike**, **Best for an e-bike**, **Best to park**): total
   minutes, a verdict pill (Go, Likely, Risky, Unlikely, or the station's state; Wait
   only where waiting is the advice), the odds, a cue when few classic bikes are left,
-  live counts, **Directions** and **Inspect**. The lowered sheet keeps its name,
+  live counts with the ones that matter lit, **Directions** and **Inspect**. While the
+  map shows counts, a key beside the quick trips says what they count (bikes, e-bikes or open docks). The lowered sheet keeps its name,
   verdict, time and odds. Below it, one tap switches to the other kind of bike
-  (`need=ebike` or `bike` from the same spot), then the other stations follow.
+  (`need=ebike` or `bike` from the same spot; not while parking), then the other stations follow.
 
-  The station card shows live classic, e-bike and dock counts, broken docks and a
+  Nobody walks to a dock with a bike, so **Park** never says so. From your location it gives the
+  distance to ride ("250 ft away"), or the wait at a full dock; around a searched place it gives
+  the walk left after you park ("1 min walk from dock"). Its directions are always cycling ones.
+
+  The station card says what it is for ("Dock here", "Take a bike here", or "Parking" over
+  a better place to go) and shows live classic, e-bike and dock counts, broken docks and a
   silent station's age. When a station is empty, full or closed, it leads with
   **wait or move**: both times side by side and directions to the better one.
   When it will likely run out before you arrive, it names a safer or faster one.
@@ -178,11 +187,13 @@ are the darker `--bk-solid` step, for contrast.
     difference is at least 1.5 bikes and a fifth of its trips, else **steady**. A dot marks
     the current hour. The arrows, a tap, a sideways drag or the arrow keys pick an hour and
     give its rides and usual wait. A wait always says when it applies: "~2 min if empty", "~10 min
-    if full" in dock mode, or both when one is at least 1.5 times the other. E-bike mode gives
+    if full" or "~2 hr wait if full" while parking. Explore has no errand, so it gives both when one is at least 1.5
+    times the other. With E-bike on it gives
     the wait for any bike and says so. Under about one ride in 9.5 hours it says "rarely refills"
     or "rarely opens" instead.
   - **Weather impact**: Normal, Rain, Heavy, <32°F and Snow (below 32°F). Tapping one shrinks
-    the bars against a normal day and gives the wait before and after. **Live** joins them
+    the bars against a normal day, marks the summary's peak "normally", and gives the wait
+    before and after. **Live** joins them
     only when this hour's weather moves trips over 10%. **All weather conditions** lists
     every fitted one. The factors are citywide, not fitted per station, and the card says so.
   - A Monday to Sunday by hour heatmap of the same activity, on one scale for the week. A
@@ -200,10 +211,12 @@ are the darker `--bk-solid` step, for contrast.
   open `?tab=plan` (optionally with `&from=lat,lng,name&to=lat,lng,name&ebike=1`)
   to switch the top card into a compact From/To bar with a swap button,
   departure offset (`Now`, `15m`, `30m`, `1h`), and an `E-bike` toggle that is the
-  same choice as the mode switch. The sheet compares riding with walking, gives
+  same choice as the map's E-bike filter. The sheet compares riding with walking, gives
   each leg's count and arrival odds, and offers pickup Maps directions, **Share**,
-  alternative dock pairs and riding tips. **Watch docks** on the dropoff leg
-  switches the live map to Docks mode (this visit only) centered on your destination with live GPS
+  alternative dock pairs and riding tips. Tapping the pickup opens it as a place to get a bike
+  and the dropoff as a place to park, for this visit only, with the trip's own odds. A trip
+  opened from **Park** closes back onto it. **Watch docks** on the dropoff leg
+  switches the live map to **Park** (this visit only) centered on your destination with live GPS
   tracking (`watchPosition`).
 - **Home and Work**: the strip under the mode switch plans a trip to either in one
   tap, from the place on screen or your location. Set them there (search, or tap a

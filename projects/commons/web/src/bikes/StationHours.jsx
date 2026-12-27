@@ -45,15 +45,16 @@ function strongestPart(trips, flow) {
 }
 
 // A normal day in one line: when it is busiest and how busy, then which way the bikes go.
-export function habit(trips, day = 'today') {
+// `usually` marks the numbers as an ordinary day's, for when the chart below shows other weather.
+export function habit(trips, day = 'today', usually = false) {
   const total = HOURS.map((h) => trips.into[h] + trips.out[h]);
   const peak = Math.max(...total);
-  if (peak < 2) return `Quiet ${day} · under 2 rides/hr`;
+  if (peak < 2) return `Quiet ${day} · ${usually ? 'normally ' : ''}under 2 rides/hr`;
   const top = total.indexOf(peak);
   let from = top, to = top + 1;
   while (from > 0 && total[from - 1] >= peak * 0.75) from -= 1;
   while (to < 24 && total[to] >= peak * 0.75) to += 1;
-  const busiest = `${to - from > 18 ? 'Busy around the clock' : `Busiest ${hourSpan(from, to)}`} (~${activity(trips.into[top], trips.out[top]).rate})`;
+  const busiest = `${to - from > 18 ? 'Busy around the clock' : `Busiest ${hourSpan(from, to)}`} (${usually ? 'normally ' : ''}~${activity(trips.into[top], trips.out[top]).rate})`;
   const [strong, weak] = ['draining', 'filling'].map((flow) => strongestPart(trips, flow)).sort((a, b) => b.bikes - a.bikes);
   if (!strong.bikes) return `${busiest} · steady all day`;
   // A trickle back beside a rush out is not worth a clause.
@@ -66,19 +67,22 @@ export const usualWait = (rate, rare = 'rarely refills') => (rate > 0 && 60 / ra
 const waitFor = (into, out, need) => (need === 'dock' ? usualWait(out, 'rarely opens') : usualWait(into));
 const isTime = (wait) => wait.startsWith('~');
 
-// A wait only happens at an empty station, or a full one for a dock, so no time goes without its "if".
-const waitIf = (wait, need) => (isTime(wait) ? `${wait} ${need === 'dock' ? 'if full' : 'if empty'}` : wait);
+// "~10 min if full" reads as a wait; "~2 hr if full" could be a time limit, so hours say the word.
+const spelled = (wait) => (wait.endsWith(' hr') ? `${wait} wait` : wait);
 
-// One wait when a bike and a dock take about as long, else both. An e-bike rider gets the one for a
-// bike, marked as any bike: rides are not split by kind.
+// A wait only happens at an empty station, or a full one for a dock, so no time goes without its "if".
+const waitIf = (wait, need) => (isTime(wait) ? `${spelled(wait)} ${need === 'dock' ? 'if full' : 'if empty'}` : wait);
+
+// The wait for what the rider needs. An e-bike rider gets the one for a bike, marked as any bike:
+// rides are not split by kind. With no need picked (Explore), both when they are far apart.
 export function waits(into, out, need) {
   const bike = usualWait(into), dock = usualWait(out), wait = waitIf(waitFor(into, out, need), need);
   if (need === 'ebike') return [isTime(wait) ? `${wait} (any bike)` : wait];
-  const apart = isTime(bike) && isTime(dock) && Math.max(into, out) >= 1.5 * Math.min(into, out);
+  const apart = !need && isTime(bike) && isTime(dock) && Math.max(into, out) >= 1.5 * Math.min(into, out);
   return apart ? [waitIf(bike, 'bike'), waitIf(dock, 'dock')] : [wait];
 }
 
-const short = (wait) => wait.replace(' min', 'm').replace(' hr', 'h');
+const short = (wait) => wait.replace(' min', 'm').replace(' hr wait', 'h');
 export const waitLine = (list) => (list.length > 1 ? list.map(short).join(' · ') : list[0]);
 
 // The parts are rounded first, so they always add up to the total beside them.
@@ -110,6 +114,11 @@ export function typicalWeek(body) {
 const GROUP_NOTES = {
   weekday_weekend: 'No averages by day for this station yet: Mon–Fri share one, and Sat–Sun another.',
   fri_split: 'Mon–Thu share one average. Friday has its own, and Sat–Sun share one.',
+};
+
+const WAIT_NOTES = {
+  bike: 'a bike when the station is empty', ebike: 'any bike when the station is empty', dock: 'a dock when the station is full',
+  either: 'a bike when the station is empty, or a dock when it is full',
 };
 
 function DayTabs({ day, today, onDay, panel }) {
@@ -316,7 +325,7 @@ function Weather({ weather, choices, chosen, onPick, trips, day, hour, need, sta
   const before = waitFor(trips.into[hour], trips.out[hour], need);
   const after = waitFor(trips.into[hour] * chosen.factor, trips.out[hour] * chosen.factor, need);
   const title = !normal ? impact(chosen) : live ? impact(live) : 'Normal conditions';
-  const said = need === 'ebike' && isTime(after) ? `${after} for any bike if empty` : waitIf(after, need);
+  const said = need === 'ebike' && isTime(after) ? `${spelled(after)} for any bike if empty` : waitIf(after, need);
   const detail = !normal ? null : live ? 'Tap Live to see it on the chart.' : outlook(weather.scenarios);
   return (
     <section className="bk-wx" aria-label="Weather impact">
@@ -364,7 +373,7 @@ function Weather({ weather, choices, chosen, onPick, trips, day, hour, need, sta
 // `picks` and `onPicks` keep the day, hour and weather chosen when it unmounts. Explore drives the
 // hour and the day type with its own controls: `hour`/`onHour`, `weekend`/`onDay`.
 export default function StationHours({
-  station, need = 'bike', picks = null, onPicks = null, weekend = null, hour = null, onHour, onDay, onExplore,
+  station, need = null, picks = null, onPicks = null, weekend = null, hour = null, onHour, onDay, onExplore,
 }) {
   const [state, setState] = useState({ station: null, body: null });
   // 'none' when the station has no history yet, which no retry can fix.
@@ -463,7 +472,7 @@ export default function StationHours({
       <DayTabs day={day} today={today} onDay={pickDay} panel={panel} />
       {GROUP_NOTES[body.granularity] && <p className="bk-hours__note">{GROUP_NOTES[body.granularity]}</p>}
       <div id={panel} role="tabpanel" aria-label={`${dayName(day)} by hour`} className="bk-hours__day">
-        <p className="bk-hours__habit">{habit(trips, day === today ? 'today' : `${DAY_NAMES[day]}s`)}</p>
+        <p className="bk-hours__habit">{habit(trips, day === today ? 'today' : `${DAY_NAMES[day]}s`, chosen !== NORMAL)}</p>
         <DayChart day={day} trips={trips} flows={flows} factor={factor} need={need} hour={at} nowHour={nowHour} onHour={pickHour} />
         {(directional || factor < 1) && (
           <ul className="bk-legend bk-tod__legend">
@@ -480,8 +489,7 @@ export default function StationHours({
         note={body.granularity === 'weekday_weekend' ? 'Mon–Fri rows are one average' : null}
         onPick={(d, h) => { pickDay(d); if (h != null) pickHour(h); }} />
       <p className="cc-caption">
-        Averages from a year of rides, not live counts or van moves. Waits are for {need === 'ebike' ? 'any bike' : 'a bike'} when
-        the station is empty, or a dock when it is full. Weather effects are citywide.
+        Averages from a year of rides, not live counts or van moves. Waits are for {WAIT_NOTES[need] ?? WAIT_NOTES.either}. Weather effects are citywide.
         {season && ` Scaled to ${season.month}, which runs at ${seasonPct}% of the yearly average.`}
       </p>
       {onExplore && (

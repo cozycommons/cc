@@ -1,28 +1,33 @@
 import React, { useRef } from 'react';
-import { ArrowUpRight, Briefcase, ChartColumn, Home, MapPin, Navigation, Route, X } from 'lucide-react';
+import { ArrowUpRight, Bike, Briefcase, ChartColumn, Home, MapPin, Navigation, Route, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import DecisionCard from './DecisionCard.jsx';
-import { isFaster, isSafer, mapsDirectionsUrl, mins, odds, reportedLabel, totalMin } from './live.js';
+import { isFaster, isSafer, legs, mapsDirectionsUrl, mins, odds, reportedLabel, totalMin, wayTo } from './live.js';
 import StationHours from './StationHours.jsx';
-import { arrivalOdds, Counts, OddsPill, StationWarnings, VerdictPill } from './StationParts.jsx';
+import { arrivalOdds, Counts, NOUN, OddsPill, StationWarnings, VerdictPill } from './StationParts.jsx';
 
 const KEY = { bike: 'bikes', ebike: 'ebikes', dock: 'open_docks' };
-const NOUN = { bike: 'bike', ebike: 'e-bike', dock: 'dock' };
+const HERE = { bike: 'Take a bike here', ebike: 'Take an e-bike here', dock: 'Dock here' };
+const DOING = { bike: 'Getting a bike', ebike: 'Getting an e-bike', dock: 'Parking' };
+const ICON = { bike: Bike, ebike: Zap, dock: SquareParking };
+const ONE = { bike: 'a bike', ebike: 'an e-bike', dock: 'a dock' };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // The call, in a few words: take one, wait, or go where.
 export function headline(result) {
   const { station: here, best, need } = result;
-  if (here.status === 'available') return need === 'dock' ? 'Dock here' : 'Take one here';
+  if (here.status === 'available') return HERE[need];
   // The best of a bad lot can be a station that rarely refills: do not send anyone there.
   if (!best || totalMin(best) == null) return `No ${NOUN[need]} nearby soon`;
-  if (best.station_id === here.station_id) return `Wait here, about ${mins(here.wait_min)}`;
+  if (best.station_id === here.station_id) return `Wait here for ${ONE[need]}, about ${mins(here.wait_min)}`;
   return need === 'dock' ? `Ride to ${best.station}` : `Walk to ${best.station}`;
 }
 
 function Option({ option, need, onSelect }) {
+  const riding = option.how === 'ride';
+  const [go, back] = legs(riding ? [option.travel_min, option.walk_back_min] : [option.travel_min], totalMin(option));
   const facts = [
-    option.how === 'ride' ? `Ride ${mins(option.travel_min)}, walk ${mins(option.walk_back_min)} back` : `Walk ${mins(option.travel_min)}`,
+    riding ? `Ride ${go}, walk ${back} back` : `Walk ${go}`,
     `${plural(option[KEY[need]], NOUN[need])} now`,
   ];
   if (option.chance != null && option.status === 'available') facts.push(`${odds(option.chance)} one is left`);
@@ -55,9 +60,10 @@ export function comparison(result) {
 
 // Action-first station card. An empty, full, closed or silent station leads with waiting
 // against moving; one that will likely run out before you get there leads with a better bet.
-// `arrival` is this station and `nearBest` the best one, both as seen from where you start.
+// `arrival` is this station and `nearBest` the best one, both as seen from where you start, or
+// from where you are when `fromYou`.
 export default function StationSheet({
-  result, need, arrival = null, nearBest = null, saved = {}, onSavePlace, onClose, onSelectStation, onStartHere, onPlan, onShowHours, onExplore,
+  result, need, arrival = null, nearBest = null, fromYou = false, saved = {}, onSavePlace, onClose, onSelectStation, onStartHere, onPlan, onShowHours, onExplore,
   picks = null, onPicks = null,
 }) {
   const here = result.station;
@@ -89,6 +95,8 @@ export default function StationSheet({
       </ol>
     </details>
   );
+  const way = arrival && (arrival.walk_min >= 0.5 || (need === 'dock' && fromYou)) ? wayTo(arrival, need, fromYou) : null;
+  const Icon = ICON[need];
   const slots = [['home', 'Home', Home], ['work', 'Work', Briefcase]];
 
   return (
@@ -97,14 +105,15 @@ export default function StationSheet({
         <div className="bk-sheet__title">
           <p className="bk-hero__kicker">
             <VerdictPill station={stuck ? here : arrival ?? here} waitHere={waitHere} />
-            <span>{here.reported_s == null || here.status === 'unknown' ? 'Station' : reportedLabel(here.reported_s)}</span>
+            <b><Icon size={14} aria-hidden="true" />{stuck || better ? DOING[need] : HERE[need]}</b>
+            {here.reported_s != null && here.status !== 'unknown' && <span>{reportedLabel(here.reported_s)}</span>}
           </p>
           <h2>{here.station}</h2>
         </div>
         <button type="button" className="bk-from__clear" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
       </div>
-      {!stuck && arrival && arrival.walk_min >= 0.5 && (
-        <OddsPill p={arrival.chance}>{`${mins(arrival.walk_min)} walk · ${arrivalOdds(arrival, need).toLowerCase()}`}</OddsPill>
+      {!stuck && arrival && (way || need === 'dock') && (
+        <OddsPill p={arrival.chance}>{way ? `${way} · ${arrivalOdds(arrival, need).toLowerCase()}` : arrivalOdds(arrival, need)}</OddsPill>
       )}
       <StationWarnings station={here} />
 
@@ -113,7 +122,7 @@ export default function StationSheet({
           moveWins={moveWins} onSelect={onSelectStation} />
       )}
       {better && (
-        <DecisionCard arrival heading={`${better}: ${nearBest.station}`} move={nearBest} stay={arrival} need={need}
+        <DecisionCard arrival fromYou={fromYou} heading={`${better}: ${nearBest.station}`} move={nearBest} stay={arrival} need={need}
           moveWins onSelect={onSelectStation} />
       )}
       <Counts station={here} need={need} />
@@ -142,12 +151,12 @@ export default function StationSheet({
       </div>
       {onSavePlace && (
         <div className="bk-pin-slots" role="group" aria-label="Save station as Home or Work">
-          {slots.map(([slot, label, Icon]) => {
+          {slots.map(([slot, label, SlotIcon]) => {
             const isSaved = saved[slot]?.name === place.name;
             return (
               <button key={slot} type="button" className={`bk-slot-btn${isSaved ? ' is-saved' : ''}`} aria-pressed={isSaved}
                 onClick={() => onSavePlace(slot, isSaved ? null : place)}>
-                <Icon size={13} aria-hidden="true" /> {isSaved ? `Saved as ${label}` : `Save as ${label}`}
+                <SlotIcon size={13} aria-hidden="true" /> {isSaved ? `Saved as ${label}` : `Save as ${label}`}
               </button>
             );
           })}
