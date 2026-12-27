@@ -8,7 +8,7 @@ export function home3DAdapter(layout, cooking) {
   }));
   const anchors = {};
   for (const rect of rects) {
-    const { id, name, left, right, top, bottom } = rect;
+    const { id, name, left, top } = rect;
     const shared = (edge, opposite, start, end) => {
       const other = rects.find((r) => r !== rect && Math.abs(r[opposite] - rect[edge]) <= 2.05 &&
         Math.min(r[end], rect[end]) > Math.max(r[start], rect[start]));
