@@ -210,6 +210,24 @@ describe('a launch that hangs or fails', () => {
     expect(launches.filter(({open}) => open)).toEqual([]);
   });
 
+  it.each([[true], [false]])('calls off a request whose answer is still being read (touched first: %s)', async (touched) => {
+    let signal;
+    const usual = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => {
+      if (!url.endsWith('/arcade/sessions')) return usual(url, options);
+      signal = options.signal;
+      return Promise.resolve({ok: true, json: () => new Promise(() => {})});
+    });
+    await openShelf();
+    if (touched) fireEvent.pointerDown(play('bath-time'));
+    await wait();
+    fireEvent.click(play('bath-time'));
+    await wait(1300);
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(homeButton());
+    expect(signal.aborted).toBe(true);
+  });
+
   it.each([[true], [false]])('never lets a late answer replace a newer ticket (touched first: %s)', async (touched) => {
     // An answer that was already on its way in when the request was called off.
     let late;

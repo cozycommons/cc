@@ -645,7 +645,7 @@ function KidsArcade({session}) {
         ]);
         const requestId = response.headers?.get?.('x-request-id') || null;
         if (requestId && onMeta) onMeta({requestId});
-        if (response.ok) return response.json();
+        if (response.ok) return await response.json();
         const err = await response.json().catch(() => ({}));
         const error = new Error(typeof err.detail === 'string' ? err.detail : 'Could not complete request.');
         error.status = response.status;
