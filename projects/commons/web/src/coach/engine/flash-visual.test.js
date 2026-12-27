@@ -78,3 +78,21 @@ test("a known pop without a recorded path has no invented flight", () => {
   update(null,8.08);
   assert.equal(pool.visible,false);
 });
+
+test("disposing the flash detaches its pool and frees each shared resource once", () => {
+  const { pool, dispose } = setup();
+  const released = new Map();
+  pool.traverse(object => {
+    for (const resource of [object.material, object.material?.map, !object.isSprite && object.geometry,
+      object.isInstancedMesh && object]) {
+      if (!resource || released.has(resource)) continue;
+      released.set(resource, 0);
+      resource.addEventListener("dispose", () => released.set(resource, released.get(resource) + 1));
+    }
+  });
+  dispose();
+  dispose();
+  assert.equal(pool.parent, null);
+  assert.equal([...released.keys()].filter(r => r.isTexture).length, 2);
+  for (const count of released.values()) assert.equal(count, 1);
+});

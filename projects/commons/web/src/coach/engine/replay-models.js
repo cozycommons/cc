@@ -149,6 +149,18 @@ function weaponKind(name) {
 }
 
 const weaponCache = new Map();
+let assetUsers = 0;
+
+function releaseAssets() {
+  if (--assetUsers) return;
+  for (const weapon of weaponCache.values()) weapon.geometry.dispose();
+  weaponCache.clear();
+  weaponMaterial.dispose();
+  shadowGeo.dispose();
+  sharedShadowMat?.map.dispose();
+  sharedShadowMat?.dispose();
+  sharedShadowMat = null;
+}
 
 function buildWeapon(kind, withHands) {
   const parts = [];
@@ -700,15 +712,13 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
     box([0.40, -0.09, -0.03], [0.086, 0.078, 0.08], GLOVE),
   ]);
 
-  let weapon = options.weapon || "vandal", player;
-  let gunMesh;
-  if (!options.models) {
-    gunMesh = new THREE.Mesh(getWeapon(weapon, false).geometry, weaponMaterial);
-    gunMesh.position.set(0.20, -0.045, 0);
-    gunMesh.renderOrder = 2;
-    options.trackMesh?.(gunMesh, "actors");
-    gunPivot.add(gunMesh);
-  }
+  let weapon = options.weapon || "vandal", player, disposed = false;
+  ++assetUsers;
+  const gunMesh = new THREE.Mesh(getWeapon(weapon, false).geometry, weaponMaterial);
+  gunMesh.position.set(0.20, -0.045, 0);
+  gunMesh.renderOrder = 2;
+  options.trackMesh?.(gunMesh, "actors");
+  gunPivot.add(gunMesh);
 
   // Soft ground contact shadow disc (stays flat on floor regardless of body fall)
   const shadow = new THREE.Mesh(shadowGeo, groundShadowMaterial());
@@ -720,8 +730,8 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
   return {
     body: root,
     setWeapon(name) {
+      if (weapon === name) return;
       weapon = name;
-      if (!gunMesh) return;
       const next = getWeapon(name || "vandal", false);
       if (gunMesh.geometry !== next.geometry) gunMesh.geometry = next.geometry;
     },
@@ -734,7 +744,7 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
     pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt, shotAge = Infinity, abilityAnim = null) {
       if (options.models) {
         if (!player) {
-          player = options.models.player(options.team, xrayMat, options.trackMesh);
+          player = options.models.player(options.team, xrayMat, options.trackMesh, gunMesh);
           if (player) {
             root.add(player.root);
             rig.visible = false;
@@ -756,11 +766,8 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
 
       // 3rd-person ability throw/cast silhouette & arm wind-up/release telegraphing
       const activeCast = !fall && abilityAnim && abilityAnim.dt >= -0.46 && abilityAnim.dt <= 0.34 ? abilityAnim : null;
-      if (gunMesh) {
-        const wantName = activeCast && activeCast.dt < 0.24 ? activeCast.kind : (weapon || "vandal");
-        const nextGeo = getWeapon(wantName, false).geometry;
-        if (gunMesh.geometry !== nextGeo) gunMesh.geometry = nextGeo;
-      }
+      const wantName = activeCast && activeCast.dt < 0.24 ? activeCast.kind : (weapon || "vandal");
+      gunMesh.geometry = getWeapon(wantName, false).geometry;
 
       const recoilKick = shotAge >= 0 && shotAge < 0.14 ? (1 - shotAge / 0.14) ** 2 : 0;
       let castPitch = 0;
@@ -819,7 +826,10 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       }
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       scene.remove(root);
+      releaseAssets();
       player?.dispose();
       coat.dispose();
       xrayMat.dispose();
@@ -873,8 +883,8 @@ export function gunOverlay(renderer, models) {
 
   const rig = new THREE.Group();
   scene.add(rig);
-  const model = new THREE.Mesh(undefined, weaponMaterial);
-  rig.add(model);
+  ++assetUsers;
+  let model;
   const flash = createMuzzleFlash();
   flash.visible = false;
   rig.add(flash);
@@ -896,12 +906,13 @@ export function gunOverlay(renderer, models) {
   let lastKind = null, activeView = null, activeArms, merged;
   let lastAspect = -1;
 
-  return (aspect, name, age, state = null) => {
+  let disposed = false;
+  function draw(aspect, name, age, state = null) {
+    if (disposed) return;
     const ab = !models ? state?.abilityAnim || null : null;
     const drawName = ab && ab.dt < 0.28 ? ab.kind : name;
     const kind = weaponKind(drawName);
     const view = models?.view(drawName, state?.team);
-    if (models && !view) return;
     if (view !== activeView || activeArms !== view?.arms) {
       merged?.removeFromParent();
       activeArms = view?.arms;
@@ -909,7 +920,7 @@ export function gunOverlay(renderer, models) {
       if (merged) rig.add(merged);
       activeView?.scene.removeFromParent();
       activeView = view;
-      model.visible = !view;
+      if (model) model.visible = !view;
       if (view) {
         rig.add(view.scene);
         flash.position.fromArray(view.muzzle);
@@ -918,7 +929,10 @@ export function gunOverlay(renderer, models) {
     }
     if (!view && kind !== lastKind) {
       const gun = getWeapon(drawName, true);
-      model.geometry = gun.geometry;
+      if (!model) {
+        model = new THREE.Mesh(gun.geometry, weaponMaterial);
+        rig.add(model);
+      } else model.geometry = gun.geometry;
       flash.position.set(gun.tip + 0.01, 0.012, 0);
       lastKind = kind;
     }
@@ -1154,8 +1168,24 @@ export function gunOverlay(renderer, models) {
 
     const clear = renderer.autoClear;
     renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(scene, camera);
-    renderer.autoClear = clear;
+    try {
+      renderer.clearDepth();
+      renderer.render(scene, camera);
+    } finally {
+      renderer.autoClear = clear;
+    }
+  }
+
+  draw.dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    merged?.removeFromParent();
+    activeView?.scene.removeFromParent();
+    flash.lobe.material.map.dispose();
+    for (const sprite of flash.children) sprite.material.dispose();
+    castGlowMat.dispose();
+    releaseAssets();
+    scene.clear();
   };
+  return draw;
 }

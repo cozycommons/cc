@@ -1,3 +1,5 @@
+import { disposeObjects } from "./replay-resources.js";
+
 // An original replay effect. All animation is a function of the round clock:
 // the recorded and hypothetical passes can alternate on this same pool.
 const TAIL_SECONDS = 0.085;
@@ -140,5 +142,9 @@ export function createFlashVisual(THREE, parent, setW) {
     }
     tail.instanceMatrix.needsUpdate=true;
   }
-  return { update, hide };
+  function dispose() {
+    if (!pool.parent) return;
+    disposeObjects([pool]);
+  }
+  return { update, hide, dispose };
 }

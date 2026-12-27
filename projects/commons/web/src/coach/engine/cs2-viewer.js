@@ -1,3 +1,5 @@
+import { disposeObjects } from "./replay-resources.js";
+import { throughSmoke } from "./replay-visibility.js";
 import * as THREE from "three";
 import { coachFetch, registerBridgeCacheClearer } from "./coachBridge.js";
 import { sourceCamera } from "./source-camera.js";
@@ -83,45 +85,12 @@ function createMap(source, viewer) {
   let extraTextures = [];
   let disposed = false;
 
-  function disposeObject(root) {
-    if (!root) return;
-    const textures = new Set();
-    root.traverse((o) => {
-      o.geometry?.dispose?.();
-      for (const m of [o.material].flat()) {
-        if (!m) continue;
-        for (const key of ["map", "lightMap", "emissiveMap", "alphaMap", "bumpMap", "normalMap", "roughnessMap", "metalnessMap"]) {
-          if (m[key] && !textures.has(m[key])) {
-            textures.add(m[key]);
-            m[key].dispose?.();
-          }
-        }
-        m.dispose?.();
-      }
-    });
-  }
-
   function clearLoaded() {
     walls.length = 0;
-    if (foreground) {
-      scene.remove(foreground);
-      disposeObject(foreground);
-      foreground = null;
-    }
-    if (backdrop) {
-      disposeObject(cube);
-      disposeObject(city);
-      cube.clear();
-      city.clear();
-      backdrop.clear();
-      backdrop = null;
-    }
-    if (floorGrid) {
-      scene.remove(floorGrid);
-      disposeObject(floorGrid);
-      floorGrid = null;
-    }
-    for (const tex of extraTextures) tex?.dispose?.();
+    disposeObjects([foreground, backdrop, floorGrid], extraTextures);
+    foreground = backdrop = floorGrid = null;
+    cube.clear();
+    city.clear();
     extraTextures = [];
     environment = null;
     worldFog = null;
@@ -182,7 +151,7 @@ function createMap(source, viewer) {
         const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
         const gltf = await new GLTFLoader().parseAsync(await res.arrayBuffer(), "");
         if (disposed) {
-          disposeObject(gltf.scene);
+          disposeObjects([gltf.scene]);
           return;
         }
         // Source 2 Viewer and geometry/source_bsp.py export (y, z, x) metres. Replay space uses (x, z, -y).
@@ -216,6 +185,10 @@ function createMap(source, viewer) {
         for (const idx of detailIndices) {
           try {
             const tex = await gltf.parser.getDependency("texture", idx);
+            if (disposed) {
+              tex?.dispose();
+              return;
+            }
             if (tex) {
               tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
               // Source $detail modulate (mode 0) multiplies by raw sRGB byte * 2 so mid-grey 0.5 stays 1.0.
@@ -227,11 +200,7 @@ function createMap(source, viewer) {
             }
           } catch { /* ignore unavailable detail texture */ }
         }
-        if (disposed) {
-          disposeObject(gltf.scene);
-          clearLoaded();
-          return;
-        }
+        if (disposed) return;
         gltf.scene.traverse(o => {
           if (o.isLight) lights.push(o);
           if (!o.isMesh) return;
@@ -479,14 +448,8 @@ function sourceEffects(scene, models) {
     for (let i = count; i < pool.length; i++) pool[i].visible = false;
   }
 
-  const segment = new THREE.Line3(), nearest = new THREE.Vector3();
   function obscures(eye, target) {
-    segment.set(eye, target);
-    for (const core of smoke) {
-      segment.closestPointToPoint(core.position, true, nearest);
-      if (nearest.distanceToSquared(core.position) < core.userData.radius ** 2) return true;
-    }
-    return false;
+    return throughSmoke(smoke, eye, target);
   }
 
   function dispose() {

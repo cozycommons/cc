@@ -1,3 +1,4 @@
+import { disposeObjects } from "./replay-resources.js";
 import { coachFetch } from "./coachBridge.js";
 import * as THREE from "three";
 
@@ -75,21 +76,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     full.skyDome = null;
     full.fog = null;
     if (!mapGroup) return;
-    scene.remove(mapGroup);
-    const seenTextures = new Set();
-    mapGroup.traverse((o) => {
-      o.geometry?.dispose();
-      for (const m of [o.material].flat()) {
-        if (m?.map && !seenTextures.has(m.map)) {
-          seenTextures.add(m.map);
-          if (typeof m.map.image?.close === "function") {
-            try { m.map.image.close(); } catch {}
-          }
-          m.map.dispose();
-        }
-        m?.dispose();
-      }
-    });
+    disposeObjects([mapGroup]);
     mapGroup = null;
   }
 
@@ -166,6 +153,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
 
     async function tier(n) {
       const buf = await (await get(`scene${n}.bin.gz`)).arrayBuffer();
+      if (disposed || abort.signal.aborted) return;
       const geometries = new Map();
       const reflect = new THREE.Matrix4().makeScale(-1, 1, 1);
       const raw = new THREE.Matrix4(), box = new THREE.Box3();
@@ -251,9 +239,10 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     await enableAO();
+    if (disposed || abort.signal.aborted) return;
 
     // These local collision triangles restore missing cover. Only their
     // shape is recorded, so use solid colours rather than a guessed texture.
@@ -344,6 +333,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     const response = await coachFetch(`/api/maps3d/${encodeURIComponent(name)}/mesh`);
     if (!response.ok) throw new Error(`Geometry: ${response.status}`);
     const positions = new Float32Array(await response.arrayBuffer());
+    if (disposed) return;
     if (positions.length !== M.mesh.triangles * 9) throw new Error("Geometry size mismatch");
     for (let i = 0; i < positions.length; i += 3) {
       const y = positions[i + 1];
@@ -354,7 +344,9 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     geometry.computeVertexNormals();
     clearMap();
     mapGroup = new THREE.Group();
-    mapGroup.add(new THREE.Mesh(geometry, cutaway(new THREE.MeshLambertMaterial({ color: 0x667681, side: THREE.DoubleSide }))));
+    const mesh = new THREE.Mesh(geometry, cutaway(new THREE.MeshLambertMaterial({ color: 0x667681, side: THREE.DoubleSide })));
+    mapGroup.add(mesh);
+    walls.push(mesh);
     scene.add(mapGroup);
     // Centre the camera on played space, not distant decorative scenery.
     placeCallouts(M);
@@ -385,6 +377,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     if (mapName === name) return;
     mapDetails = Promise.resolve();
     const M = await (await coachFetch(`/api/maps3d/${encodeURIComponent(name)}`)).json();
+    if (disposed) return;
     mapMinimap = M.minimap || null;
     playBounds = null;
     realGeometry = false;
@@ -410,6 +403,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     let alpha = () => 0;
     try { alpha = await minimapAlpha(M.minimap); } catch { /* no fill without the minimap */ }
 
+    if (disposed) return;
     // Known floors per cell, lowest first.
     const known = new Map();
     for (const [ix, iy, z] of M.floors) {

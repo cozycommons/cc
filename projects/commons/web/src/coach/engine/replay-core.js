@@ -1,3 +1,6 @@
+import { replayPerformance } from "./replay-performance.js";
+import { disposeObjects } from "./replay-resources.js";
+import { labelOcclusion, withCameraActors } from "./replay-visibility.js";
 import { coachFetch } from "./coachBridge.js";
 import { soldier, gunOverlay } from "./replay-models.js";
 import { csgoModels } from "./csgo-models.js";
@@ -48,7 +51,7 @@ export function runViewer(game, opening = null, options = {}) {
   };
   const lifecycle = new AbortController();
   let disposed = false;
-  let animId = 0;
+  let animId = null;
   let modeSeq = 0;
   const guided = game.flashLessons && qs.get("lesson") === "flashes";
   let guide = null;
@@ -229,8 +232,7 @@ export function runViewer(game, opening = null, options = {}) {
   let stageW = Math.max(1, stage.clientWidth || 1);
   let stageH = Math.max(1, stage.clientHeight || 1);
   const baseDpr = () => (reference || small || stageW < 700) ? 1 : Math.min(devicePixelRatio || 1, 1.5);
-  let adaptiveDpr = baseDpr();
-  let currentDpr = adaptiveDpr;
+  let currentDpr = baseDpr();
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: !reference, powerPreference: "high-performance" });
   renderer.info.autoReset = false;
@@ -264,6 +266,7 @@ export function runViewer(game, opening = null, options = {}) {
   renderer.toneMappingExposure = 1.06;
   stage.prepend(renderer.domElement);
   const scene = new THREE.Scene();
+  const performanceStats = replayPerformance(stats, scene, renderer.info, currentDpr);
   scene.background = new THREE.Color(0x0b0d11);
   const camera = new THREE.PerspectiveCamera(FOV_OVERVIEW, 1, 0.1, 2000);
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -274,7 +277,7 @@ export function runViewer(game, opening = null, options = {}) {
     const hits = ray.intersectObjects(map.walls, false);
     return hits.find(h => h.object.visible && h.distance > camera.near &&
       !h.object.material.clippingPlanes?.some(p => p.distanceToPoint(h.point) < 0))?.point;
-  });
+  }, lifecycle.signal);
   const sky = new THREE.HemisphereLight(0xdfe6ff, 0x30343c, 1.6);
   scene.add(sky);
   const sun = new THREE.DirectionalLight(0xffffff, 1.4);
@@ -446,25 +449,20 @@ export function runViewer(game, opening = null, options = {}) {
     if (punch?.roll) pipCamera.rotateZ(punch.roll);
     pipCamera.updateMatrixWorld();
 
-    const vpActor = actors.get(vp);
-    const pipActor = actors.get(activePipTarget);
-    const savedVpVis = vpActor?.body.visible;
-    const savedPipVis = pipActor?.body.visible;
-    if (vpActor && vpActor.hasPose) vpActor.body.visible = true;
-    if (pipActor) pipActor.body.visible = false;
-
     const vx = Math.max(0, stageW - margin - pipW);
     const vy = Math.max(0, stageH - margin - pipH);
     renderer.setScissorTest(true);
-    renderer.setViewport(vx, vy, pipW, pipH);
-    renderer.setScissor(vx, vy, pipW, pipH);
-    if (map.renderWorld) map.renderWorld(pipCamera);
-    else renderer.render(scene, pipCamera);
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, stageW, stageH);
-
-    if (vpActor) vpActor.body.visible = savedVpVis;
-    if (pipActor) pipActor.body.visible = savedPipVis;
+    try {
+      renderer.setViewport(vx, vy, pipW, pipH);
+      renderer.setScissor(vx, vy, pipW, pipH);
+      withCameraActors(actors, pipEye, sourceFx, activePipTarget, vp, () => {
+        if (map.renderWorld) map.renderWorld(pipCamera);
+        else renderer.render(scene, pipCamera);
+      });
+    } finally {
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, stageW, stageH);
+    }
   }
 
   function draw(skyOnly = false) {
@@ -511,19 +509,26 @@ export function runViewer(game, opening = null, options = {}) {
     const shown = body?.visible;
     if (body) body.visible = false;
     camera.updateMatrixWorld();
-    for (const update of overlays) update();
-    measuringMain = true;
-    const flat = flatView();
-    if (map.renderWorld) map.renderWorld(camera, { cutaway: flat, flat, skyOnly });
-    else if (!study && composer && !playing && !moment && !vp && stageW >= 700) composer.render();
-    else renderer.render(scene, camera);
-    measuringMain = false;
+    function renderMain() {
+      for (const update of overlays) update();
+      measuringMain = true;
+      const flat = flatView();
+      if (map.renderWorld) map.renderWorld(camera, { cutaway: flat, flat, skyOnly });
+      else if (!study && composer && !playing && !moment && !vp && stageW >= 700) composer.render();
+      else renderer.render(scene, camera);
+    }
+    try {
+      if (vp && sourceFx) withCameraActors(actors, camera.position, sourceFx, vp, null, renderMain);
+      else renderMain();
+    } finally {
+      measuringMain = false;
+      if (body) body.visible = shown;
+      if (moved) { camera.position.copy(saved); camera.updateMatrixWorld(); }
+    }
     countPass(stats.world);
     stats.world.calls -= stats.actors.calls + stats.xray.calls;
     stats.world.triangles -= stats.actors.triangles + stats.xray.triangles;
     if (vp && !scoped && !gunState.dead && !study?.tucked && !guide?.casting(T, vp) && !study?.casting(T)) drawGun(camera.aspect, heldWeapon, shotAge, gunState);
-    if (body) body.visible = shown;
-    if (moved) { camera.position.copy(saved); camera.updateMatrixWorld(); }
     countPass(stats.gun);
     renderPip(vp);
     countPass(stats.pip);
@@ -583,9 +588,9 @@ export function runViewer(game, opening = null, options = {}) {
   };
 
   function applyDpr(next) {
-    if (Math.abs(next - currentDpr) < 0.02) return;
+    if (next === currentDpr) return;
     frozenFrame = "";
-    currentDpr = next;
+    stats.dpr = currentDpr = next;
     renderer.setPixelRatio(currentDpr);
     renderer.setSize(stageW, stageH, false);
     composer?.setPixelRatio?.(currentDpr);
@@ -594,12 +599,11 @@ export function runViewer(game, opening = null, options = {}) {
 
   let redrawReference;
   function resize() {
+    if (disposed) return;
     const r = stage.getBoundingClientRect();
     stageW = Math.max(1, r.width);
     stageH = Math.max(1, r.height);
-    const maxDpr = baseDpr();
-    adaptiveDpr = reference ? 1 : Math.min(adaptiveDpr, maxDpr);
-    currentDpr = reference ? 1 : (playing ? adaptiveDpr : maxDpr);
+    stats.dpr = currentDpr = performanceStats.target(playing, baseDpr());
     renderer.setPixelRatio(currentDpr);
     renderer.setSize(stageW, stageH, false);
     composer?.setPixelRatio?.(currentDpr);
@@ -642,7 +646,7 @@ export function runViewer(game, opening = null, options = {}) {
   controls.addEventListener("change", () => { frozenFrame = ""; });
   renderer.domElement.addEventListener("pointermove", e => {
     if (e.pointerType === "touch") frozenFrame = "";
-  });
+  }, { signal: lifecycle.signal });
   let openSeq = 0;
   let R = null, T = 0, playing = false, speed = 1, follow = null, myTeam = null, meP = null, roundKiller = null;
   const actors = new Map();  // puuid -> {body, pose, setWeapon, setXray, dispose, look, label, team, baseLabel, hasPose}
@@ -1302,9 +1306,11 @@ export function runViewer(game, opening = null, options = {}) {
   }
 
   async function listRounds() {
-    const res = await coachFetch("/api/viewer-rounds");
+    const res = await coachFetch("/api/viewer-rounds", { signal: lifecycle.signal });
     if (!res.ok) throw new Error("The round list is unavailable.");
-    catalog = (await res.json()).rounds.filter(r => !r.game || r.game === "csgo");
+    const data = await res.json();
+    if (disposed) return;
+    catalog = data.rounds.filter(r => !r.game || r.game === "csgo");
     catalog.sort((a, b) => (a.stem || a.id).localeCompare(b.stem || b.id) || a.round - b.round);
     if (R) renderRoundOptions();
     const list = $("round-list");
@@ -1345,8 +1351,8 @@ export function runViewer(game, opening = null, options = {}) {
     const context=[round.map,Number.isInteger(round.round)?"Round "+(round.round+1):""].filter(Boolean).join(" · ");
     opening?.advance(3,"Loading the map",context);
     await Promise.all([map.load(round), models?.preload(round)]);
-    opening?.advance(4,"Setting up the replay",context);
     if (disposed || seq !== loadSeq) return;
+    opening?.advance(4,"Setting up the replay",context);
     const switching = game.source && !!R;
     const roundChanged = R ? R.round !== round.round : autoStudy && round.round > 0;
     n = round.round;
@@ -2247,61 +2253,7 @@ export function runViewer(game, opening = null, options = {}) {
     }
   }
 
-  // Test only on-screen nameplates against solid map meshes. Try the last
-  // blocker first, and sample both shoulders when the head is behind cover.
-  const sight = new THREE.Raycaster(), sightDir = new THREE.Vector3(), hits = [];
-  function blocked(a, side) {
-    sightDir.subVectors(a.body.position, camera.position);
-    sightDir.y += side ? 0.48 : EYE;
-    if (side) {
-      const x = sightDir.x, z = sightDir.z;
-      const offset = side * 0.22 / (Math.hypot(x, z) || 1);
-      sightDir.x += z * offset;
-      sightDir.z -= x * offset;
-    }
-    sight.near = camera.near;
-    const dist = sightDir.length() - 0.05;
-    sight.far = dist;
-    sight.set(camera.position, sightDir.normalize());
-    // Active smoke spheres occlude non-X-ray nameplates cleanly
-    for (let i = 0; i < activeSmokes.length; i++) {
-      const sm = activeSmokes[i];
-      const ox = sm.x - camera.position.x;
-      const oy = sm.y - camera.position.y;
-      const oz = sm.z - camera.position.z;
-      const proj = ox * sightDir.x + oy * sightDir.y + oz * sightDir.z;
-      if (proj < 0 || proj > dist) continue;
-      const dx = ox - sightDir.x * proj;
-      const dy = oy - sightDir.y * proj;
-      const dz = oz - sightDir.z * proj;
-      if (dx * dx + dy * dy + dz * dz < sm.r * sm.r) return true;
-    }
-    hits.length = 0;
-    if (a.blocker?.visible && sight.intersectObject(a.blocker, false, hits).length) return true;
-    for (const wall of map.walls) {
-      if (wall === a.blocker || !wall.visible) continue;
-      if (sight.intersectObject(wall, false, hits).length) {
-        a.blocker = wall;
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function occluded(a) {
-    const pos = a.body.position;
-    const cache = a.sight ??= { eye: new THREE.Vector3(), target: new THREE.Vector3() };
-    if (cache.walls === map.walls.length &&
-        ((cache.eye.equals(camera.position) && cache.target.equals(pos)) ||
-         (playing && T >= cache.t && T - cache.t < 0.1))) return cache.hidden;
-    cache.eye.copy(camera.position);
-    cache.target.copy(pos);
-    cache.t = T;
-    cache.walls = map.walls.length;
-    cache.hidden = blocked(a, 0) && blocked(a, -1) && blocked(a, 1);
-    return cache.hidden;
-  }
-
+  const occluded = labelOcclusion(camera, map, EYE, activeSmokes);
   const placedNames = [];
   function project(v, el, actor, player = false) {
     projVec.copy(v).project(camera);
@@ -2316,7 +2268,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (st.vis !== false) { el.style.display = "none"; st.vis = false; }
       return;
     }
-    if (actor && occluded(actor)) { hideLabel(el); return; }
+    if (actor && occluded(actor, T, playing)) { hideLabel(el); return; }
     if (st.vis !== true) { el.style.display = ""; st.vis = true; }
     if (player && csgoReplay) {
       if (st.text !== el.textContent) {
@@ -2369,7 +2321,7 @@ export function runViewer(game, opening = null, options = {}) {
     if (!R || moment) return;
     placedNames.length = 0;
     const showNames = elNames.checked;
-    const checkWalls = !xrayOn && map.walls.length && !$("naming")?.checked;
+    const checkWalls = !xrayOn && (map.walls.length || activeSmokes.length) && !$("naming")?.checked;
     let order = actors;
     if (csgoReplay && showNames) {
       const radar = $("obs-radar-wrap").getBoundingClientRect();
@@ -2520,7 +2472,6 @@ export function runViewer(game, opening = null, options = {}) {
   const fps = qs.get("fps") === "1" ? stage.appendChild(Object.assign(document.createElement("div"), { id: "fps" })) : null;
   let fpsFrom = performance.now(), fpsCount = 0, fpsWorst = 0, fpsLast = fpsFrom;
   let last = performance.now();
-  let emaFrameMs = 16, slowDprSec = 0, fastDprSec = 0;
 
   // Scratch maps reused each frame for active blinds.
   const blind = new Map();
@@ -2612,52 +2563,32 @@ export function runViewer(game, opening = null, options = {}) {
     }
   }
 
-  function frame(now) {
-    if (disposed) return;
-    animId = requestAnimationFrame(frame);
-    const frameMs = now - fpsLast;
-    fpsLast = now;
+  function skipFrame() {
+    performanceStats.skip();
+    fpsLast = null;
+  }
+
+  function present(now, start, hudStart, skyOnly = false) {
+    const renderStart = performance.now();
+    if (study?.trial) drawTrial(study.trial);
+    draw(skyOnly);
+    study?.detail(renderer.domElement, ink, stageW, stageH);
+    performanceStats.present(now, start, hudStart, renderStart, performance.now(), playing, baseDpr());
     if (fps) {
-      fpsCount++; fpsWorst = Math.max(fpsWorst, frameMs);
+      if (fpsLast == null) { fpsFrom = now; fpsCount = fpsWorst = 0; }
+      else { fpsCount++; fpsWorst = Math.max(fpsWorst, now - fpsLast); }
+      fpsLast = now;
       if (now - fpsFrom >= 1000) {
         fps.textContent = Math.round(fpsCount * 1000 / (now - fpsFrom)) + " fps · slowest " + Math.round(fpsWorst) + " ms";
         fpsFrom = now; fpsCount = 0; fpsWorst = 0;
       }
     }
+  }
 
-    // Lightweight adaptive DPR scaling during active playback (with hysteresis, never in reference mode).
-    if (!reference) {
-      const maxDpr = baseDpr();
-      if (playing && maxDpr > 1.01) {
-        if (frameMs > 0 && frameMs < 200) {
-          emaFrameMs = emaFrameMs * 0.9 + frameMs * 0.1;
-          if (emaFrameMs > 22) {
-            slowDprSec += frameMs * 0.001;
-            fastDprSec = 0;
-            if (slowDprSec >= 0.8 && adaptiveDpr > 1.0) {
-              adaptiveDpr = Math.max(1.0, Math.round((adaptiveDpr - 0.25) * 100) / 100);
-              applyDpr(adaptiveDpr);
-              slowDprSec = 0;
-              emaFrameMs = 16;
-            }
-          } else if (emaFrameMs < 13 && adaptiveDpr < maxDpr) {
-            fastDprSec += frameMs * 0.001;
-            slowDprSec = 0;
-            if (fastDprSec >= 3.0) {
-              adaptiveDpr = Math.min(maxDpr, Math.round((adaptiveDpr + 0.25) * 100) / 100);
-              applyDpr(adaptiveDpr);
-              fastDprSec = 0;
-            }
-          } else {
-            slowDprSec = Math.max(0, slowDprSec - frameMs * 0.0005);
-            fastDprSec = 0;
-          }
-        }
-      } else if (!playing && currentDpr !== maxDpr) {
-        applyDpr(maxDpr);
-      }
-    }
-
+  function frame(now) {
+    if (disposed) return;
+    animId = requestAnimationFrame(frame);
+    const start = performance.now();
     const elapsed = (now - last) / 1000;
     const dt = Math.min(elapsed, 0.1);
     last = now;
@@ -2758,16 +2689,17 @@ export function runViewer(game, opening = null, options = {}) {
         lastClipProgVal = frac;
       }
     }
+    applyDpr(performanceStats.target(playing, baseDpr()));
     if (!R) {
       controls.update();
-      if (sandbox && !flashAnimActive && frozenFrame === "sandbox") return;
-      draw();
+      if (sandbox && !flashAnimActive && frozenFrame === "sandbox") return skipFrame();
+      present(now, start, performance.now());
       frozenFrame = sandbox && !flashAnimActive ? "sandbox" : "";
       return;
     }
     const idle = !playing && !flashInspectMode && !flashAnimActive && !guide && !$("naming")?.checked;
     const key = idle ? `${index}/${T.toFixed(3)}/${eyes}/${pov}/${customPov || ""}/${xrayOn}/${pipOn}/${elNames.checked}/${elCalls.checked}/${observerHud.radarOn}/${observerHud.intelOn}/${window.kayo3d.fullView || 0}` : "";
-    if (key && key === frozenFrame) return;
+    if (key && key === frozenFrame) return skipFrame();
     frozenFrame = key;
 
     // Diffed seek ribbon, playhead, clock and event feed updates.
@@ -3065,7 +2997,8 @@ export function runViewer(game, opening = null, options = {}) {
             smokeOverlayCol = col;
           }
         }
-        activeSmokes.push({ x: sm.grp.position.x, y: sm.grp.position.y, z: sm.grp.position.z, r: rM * 0.92 });
+        sm.grp.userData.radius = rM * 0.92;
+        activeSmokes.push(sm.grp);
         const baseOpacity = camInside ? 0.24 : xrayOn ? 0.56 : 0.88;
         sm.dome.material.opacity = baseOpacity * fade;
         sm.core.material.opacity = (camInside ? 0.12 : xrayOn ? 0.38 : 0.72) * fade;
@@ -3412,6 +3345,7 @@ export function runViewer(game, opening = null, options = {}) {
     for (let i = crIdx; i < castRingPool.length; i++) castRingPool[i].visible = false;
 
     let kNow = null;
+    const hudStart = performance.now();
     if (vp) {
       const shot = lastShotAt(myShots, T);
       shotAge = shot ? T - shot.t : Infinity;
@@ -3442,13 +3376,6 @@ export function runViewer(game, opening = null, options = {}) {
       }
       kNow = placeEyes(vp, shot);
       for (const update of beforeCamera) update();
-      if (sourceFx && kNow) {
-        for (const [id, actor] of actors) {
-          if (id !== vp && actor.body.visible && sourceFx.obscures(camera.position, actor.body.position)) {
-            actor.body.visible = false;
-          }
-        }
-      }
       const vpSpeed = kNow ? speedOfAim(T, kNow) : 0;
       gunState.t = T;
       gunState.speed = vpSpeed;
@@ -3548,9 +3475,7 @@ export function runViewer(game, opening = null, options = {}) {
     const listener=listening ? {x:listening[1],y:listening[2],yaw:listening[4]} : audioListener;
     replayAudio.update(T, playing, playRate, listener, vp || follow || (moment ? moment.me : meP),
       actual, actual && gameFlight(altAudio ? altAudio.f : actual,altAudio ? study.trialKind : actual.kind));
-    if (study?.trial) drawTrial(study.trial);
-    draw();
-    study?.detail(renderer.domElement, ink, stageW, stageH);
+    present(now, start, hudStart);
     if (firstFramePending) {
       firstFramePending = false;
       opening.finish();
@@ -4144,7 +4069,7 @@ export function runViewer(game, opening = null, options = {}) {
       ? momentTargetId()
       : (target?.id || activePipTarget || observerHud.activeFight()?.enemy || roundKiller || (vp && kNow ? nearestThreatFor(vp, kNow)?.id : null));
     const foe = targetId && actors.get(targetId);
-    if (moment && foe?.body.visible) {
+    if (moment && foe?.body.visible && !sourceFx?.obscures(camera.position, foe.body.position)) {
       labelPoint.copy(foe.body.position); labelPoint.y += EYE;
       const at = px(labelPoint);
       if (at) {
@@ -5451,36 +5376,119 @@ export function runViewer(game, opening = null, options = {}) {
     if (e.code === "ArrowRight") { e.preventDefault(); if (e.shiftKey) stepBy(0.1); else jumpEvent(1); }
   }, { signal: lifecycle.signal });
 
+  const kayo3dHandle = window.kayo3d;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    loadSeq++;
+    modeSeq++;
+    lifecycle.abort();
+    stageResizeObserver.disconnect();
+    if (animId !== null) cancelAnimationFrame(animId);
+    if (reelHoldTimer) clearTimeout(reelHoldTimer);
+    if (window.kayo3d === kayo3dHandle) delete window.kayo3d;
+    try { studyInstance?.deactivate?.(); } catch {}
+    try { map?.dispose?.(); } catch {}
+    try { sourceFx?.dispose?.(); } catch {}
+    sandbox?.dispose();
+    try { flashLab?.dispose?.(); } catch {}
+    flashVisual?.dispose();
+    drawGun.dispose();
+    for (const actor of actors.values()) {
+      actor.dispose();
+      actor.label.remove();
+    }
+    actors.clear();
+    ringGeo?.dispose();
+    if (ringMats) for (const material of Object.values(ringMats)) material.dispose();
+    models?.dispose();
+    disposeObjects([scene], [worldGlowTex]);
+    scene.clear();
+    composer?.dispose?.();
+    fps?.remove();
+    try { controls.dispose(); } catch {}
+    try { replayAudio?.dispose?.(); } catch {}
+    try {
+      renderer.dispose();
+      renderer.forceContextLoss();
+      renderer.domElement.remove();
+    } catch {}
+    if (createdHudSpeed && elHudSpeed) elHudSpeed.remove();
+    hostEl.querySelector("#fs-shell")?.remove();
+    hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
+  }
+  dispose.reviewClip = () => study?.reviewClip();
+  dispose.dispose = dispose;
+  dispose.setViewerMode = setViewerMode;
+  dispose.getShareState = () => {
+    if (study && studying) return study.getShareState();
+    return {
+      round: R?.round ?? 0,
+      t: Number(T.toFixed(2)),
+      mode: flashLab?.isOpen && flashLab?.tab === "lab" ? "lab" : "round",
+    };
+  };
+  dispose.seek = seek;
+  dispose.jumpTo = async (roundNum, tSec) => {
+    if (disposed) return;
+    const targetRound = Number(roundNum);
+    const targetT = Number(tSec);
+    if (moment) setMode(false);
+    if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
+      await loadRound(targetRound);
+      if (disposed) return;
+    }
+    if (R && Number.isFinite(targetT)) {
+      playing = false;
+      setPlayButton(false);
+      seek(targetT);
+      setPauseReason(`Jumped to ${clockPrecise(T)} · Space to play`);
+    }
+  };
+  dispose.play = (on) => {
+    if (disposed || !R) return;
+    playing = !!on;
+    setPlayButton(playing);
+    frozenFrame = "";
+  };
+
   if (reference) {
     hostEl.classList.add("reference");
     controls.enabled = false;
     controls.disconnect();
+    const renderReference = (skyOnly = false) => {
+      const now = performance.now();
+      present(now, now, now, skyOnly);
+    };
     const pose = (value, drawNow = true) => {
+      if (disposed) return;
       const { eye, angles, verticalFov } = game.sourceCamera(value);
       camera.position.copy(W(...eye));
       camera.lookAt(camera.position.clone().add(dir(...angles)));
       camera.fov = verticalFov;
       camera.updateProjectionMatrix();
       for (const update of beforeCamera) update();
-      if (drawNow) draw();
+      if (drawNow) renderReference();
     };
     // The headless runner reuses the decoded map and reads the canvas in the same
     // task as the draw. This avoids a fixed wait and preserveDrawingBuffer.
     window.kayo3d.reference = (async () => {
       await map.load({ map: qs.get("map"), tracks: {} });
+      if (disposed) return null;
       resize();
       pose(qs.get("cam"));
-      redrawReference = draw;
+      redrawReference = renderReference;
       return {
         pose,
         png(skyOnly = false) {
-          draw(skyOnly);
+          if (disposed) return null;
+          renderReference(skyOnly);
           return renderer.domElement.toDataURL("image/png");
         },
       };
     })();
-    window.kayo3d.reference.catch(showError);
-    return;
+    window.kayo3d.reference.catch(err => { if (!disposed) showError(err); });
+    return dispose;
   }
   if (game.csgo) {
     $("browse-rounds").hidden = false;
@@ -5488,7 +5496,7 @@ export function runViewer(game, opening = null, options = {}) {
       for (const btn of $("round-list").querySelectorAll("button")) btn.setAttribute("aria-current", String(btn.dataset.id === matchId));
       $("round-picker").showModal();
     };
-    listRounds().catch(e => { $("round-list").textContent = e.message; });
+    listRounds().catch(e => { if (!disposed) $("round-list").textContent = e.message; });
   }
   resize();
   animId = requestAnimationFrame(frame);
@@ -5539,73 +5547,5 @@ export function runViewer(game, opening = null, options = {}) {
     frozenFrame = "";
   }).catch((err) => { if (!disposed) showError(err); });
 
-  const kayo3dHandle = window.kayo3d;
-  function dispose() {
-    if (disposed) return;
-    disposed = true;
-    loadSeq++;
-    modeSeq++;
-    lifecycle.abort();
-    stageResizeObserver.disconnect();
-    if (animId) cancelAnimationFrame(animId);
-    if (reelHoldTimer) clearTimeout(reelHoldTimer);
-    if (window.kayo3d === kayo3dHandle) delete window.kayo3d;
-    try { studyInstance?.deactivate?.(); } catch {}
-    try { map?.dispose?.(); } catch {}
-    try { sourceFx?.dispose?.(); } catch {}
-    sandbox?.dispose();
-    try { flashLab?.dispose?.(); } catch {}
-    try {
-      scene.traverse((o) => {
-        o.geometry?.dispose?.();
-        for (const m of [o.material].flat()) m?.dispose?.();
-      });
-    } catch {}
-    try { worldGlowTex.dispose(); } catch {}
-    try { controls.dispose(); } catch {}
-    try { replayAudio?.dispose?.(); } catch {}
-    try {
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
-    } catch {}
-    if (createdHudSpeed && elHudSpeed) elHudSpeed.remove();
-    hostEl.querySelector("#fs-shell")?.remove();
-    hostEl.classList.remove("study", "moments", "guided", "gotv", "embed", "embed-roster", "reference", "focus-clean", "coach-open", "map-only", "quiz-hidden", "drawer-open", "expanded");
-  }
-  dispose.reviewClip = () => study?.reviewClip();
-  dispose.dispose = dispose;
-  dispose.setViewerMode = setViewerMode;
-  dispose.getShareState = () => {
-    if (study && studying) return study.getShareState();
-    return {
-      round: R?.round ?? 0,
-      t: Number(T.toFixed(2)),
-      mode: flashLab?.isOpen && flashLab?.tab === "lab" ? "lab" : "round",
-    };
-  };
-  dispose.seek = seek;
-  dispose.jumpTo = async (roundNum, tSec) => {
-    if (disposed) return;
-    const targetRound = Number(roundNum);
-    const targetT = Number(tSec);
-    if (moment) setMode(false);
-    if (R && Number.isInteger(targetRound) && targetRound !== R.round) {
-      await loadRound(targetRound);
-      if (disposed) return;
-    }
-    if (R && Number.isFinite(targetT)) {
-      playing = false;
-      setPlayButton(false);
-      seek(targetT);
-      setPauseReason(`Jumped to ${clockPrecise(T)} · Space to play`);
-    }
-  };
-  dispose.play = (on) => {
-    if (!R) return;
-    playing = !!on;
-    setPlayButton(playing);
-    frozenFrame = "";
-  };
   return dispose;
 }
