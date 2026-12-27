@@ -1,0 +1,109 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isFaster, isSafer, mins, spotKey, totalMin, usePolling } from './live.js';
+
+vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
+
+// Every request waits until the test answers it.
+let requests;
+const answer = (i, body, ok = true) => act(async () => {
+  requests[i].resolve({ ok, status: ok ? 200 : 503, json: async () => body });
+});
+const poll = (params, question) => renderHook(
+  (props) => usePolling('wait', props.params, true, props.question), { initialProps: { params, question } },
+);
+
+describe('usePolling', () => {
+  beforeEach(() => {
+    requests = [];
+    vi.stubGlobal('fetch', vi.fn((url) => new Promise((resolve) => { requests.push({ url, resolve }); })));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('drops the old mode\'s answer as soon as the mode changes', async () => {
+    const { result, rerender } = poll({ lat: 1, need: 'bike' });
+    expect(result.current.status).toBe('loading');
+    await answer(0, { need: 'bike' });
+    expect(result.current.data).toEqual({ need: 'bike' });
+    rerender({ params: { lat: 1, need: 'dock' } });
+    expect(result.current).toMatchObject({ status: 'loading' });
+    expect(result.current.data).toBeUndefined();
+    await answer(1, { need: 'dock' });
+    expect(result.current.data).toEqual({ need: 'dock' });
+  });
+
+  it('ignores an old destination\'s answer that arrives late', async () => {
+    const { result, rerender } = poll({ to: 'a' });
+    rerender({ params: { to: 'b' } });
+    await answer(0, { to: 'a' });
+    expect(result.current.data).toBeUndefined();
+    await answer(1, { to: 'b' });
+    expect(result.current.data).toEqual({ to: 'b' });
+  });
+
+  it('shows the error, not the old answer, when the new question fails', async () => {
+    const { result, rerender } = poll({ to: 'a' });
+    await answer(0, { to: 'a' });
+    rerender({ params: { to: 'b' } });
+    await answer(1, { detail: 'Citi Bike is down.' }, false);
+    expect(result.current).toMatchObject({ status: 'error', message: 'Citi Bike is down.' });
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it('keeps the answer through a refresh of the same question, and when that fails', async () => {
+    const { result } = poll({ to: 'a' });
+    await answer(0, { to: 'a' });
+    act(() => result.current.refresh());
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(result.current).toMatchObject({ status: 'refreshing', data: { to: 'a' } });
+    await answer(1, {}, false);
+    expect(result.current).toMatchObject({ status: 'error', data: { to: 'a' } });
+  });
+
+  it('fetches again but keeps the answer when only a detail outside the question changes', async () => {
+    const { result, rerender } = poll({ to: 'a', depart: '10:00' }, { to: 'a', leave: 30 });
+    await answer(0, { to: 'a' });
+    rerender({ params: { to: 'a', depart: '10:01' }, question: { to: 'a', leave: 30 } });
+    expect(requests).toHaveLength(2);
+    expect(result.current.data).toEqual({ to: 'a' });
+    rerender({ params: { to: 'a', depart: '10:31' }, question: { to: 'a', leave: 60 } });
+    expect(result.current.data).toBeUndefined();
+  });
+
+  it('shows each answer as it lands while the details move faster than the API', async () => {
+    const question = { from: 'you' };
+    const { result, rerender } = poll({ lat: 1 }, question);
+    rerender({ params: { lat: 2 }, question });
+    rerender({ params: { lat: 3 }, question });
+    // The first answer is already old, but it is the best there is.
+    await answer(0, { lat: 1 });
+    expect(result.current).toMatchObject({ status: 'refreshing', data: { lat: 1 } });
+    await answer(2, { lat: 3 });
+    expect(result.current).toMatchObject({ status: 'ready', data: { lat: 3 } });
+    // An answer overtaken by a later one never comes back.
+    await answer(1, { lat: 2 });
+    expect(result.current).toMatchObject({ status: 'ready', data: { lat: 3 } });
+  });
+
+  it('asks from one place for as long as it is you', () => {
+    expect([{ kind: 'you', lat: 1, lng: 2 }, { kind: 'you', lat: 3, lng: 4 }, { lat: 1, lng: 2 }, null].map(spotKey)).toEqual(['you', 'you', '1,2', null]);
+  });
+});
+
+describe('times', () => {
+  it('says long waits in hours', () => {
+    expect([null, 0.2, 12.4, 90, 91, 120, 210, 418].map(mins)).toEqual(
+      ['—', '1 min', '12 min', '90 min', '1.5 hr', '2 hr', '3.5 hr', '7 hr']);
+  });
+
+  it('has no total for a station that rarely refills, and never ranks an unknown time', () => {
+    expect(totalMin({ status: 'empty', wait_min: null, expected_min: 60 })).toBeNull();
+    expect(totalMin({ status: 'closed', wait_min: null, expected_min: null })).toBeNull();
+    expect(totalMin({ status: 'available', wait_min: null, expected_min: 6 })).toBe(6);
+    expect([isFaster(6, 13), isFaster(6.1, 6.4), isFaster(6, null), isFaster(null, 6)]).toEqual([true, false, false, false]);
+    expect([isSafer({ chance: 0.9 }, { chance: 0.4 }), isSafer({ chance: 0.4 }, { chance: 0.4 }),
+      isSafer({ chance: 0.9 }, { chance: null })]).toEqual([true, false, false]);
+    // Both read "about 4 in 10".
+    expect([isSafer({ chance: 0.42 }, { chance: 0.38 }), isSafer({ chance: 0.96 }, { chance: 0.94 })]).toEqual([false, true]);
+  });
+});

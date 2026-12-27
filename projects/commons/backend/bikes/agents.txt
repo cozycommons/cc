@@ -49,6 +49,10 @@ GET /stations/{station_id}
    of service), wait_if_empty_min (until someone returns a bike), wait_if_full_min
    (until someone takes one)
 
+GET /stations/{station_id}/hours
+-> model_window, departures[48], arrivals[48]: mean trips per hour over a year, 24
+   weekday hours then 24 weekend hours. History only, no live feed.
+
 ## Nearest stations: where do I get a bike (or dock)?
 
 GET /wait?lat=40.7497&lng=-73.9915&need=bike        need: bike | ebike | dock
@@ -78,7 +82,10 @@ GET /options?station=6331.01&need=dock     full here (on a bike): wait, or ride 
 GET /plan?from_lat=40.7497&from_lng=-73.9915&to_station=5492.05
 GET /plan?from_station=6331.01&to_lat=40.7295&to_lng=-73.9965&depart=2026-11-06T08:30&ebike=true
 -> best: {start, end (each with walk_min, live counts, chance), ride_min, expected_min},
-   alternatives, walk_only_min, message. Live odds cover departures up to an hour ahead.
+   alternatives, walk_only_min, message. Live odds cover arrivals up to an hour ahead.
+   The destination odds allow for a likely wait at the start, at most 30 minutes.
+   If any choice for a leg lands past the hour, that leg has null odds and adds no
+   waiting time to expected_min.
 
 ## Every station at once
 
@@ -112,6 +119,8 @@ GET /map.png?station=6331.01,5492.05&radius=1500          centers on the first s
 
 ## Notes
 
+- A refill wait is time to the first return or departure. A bike or dock can
+  disappear again before arrival. A null wait means no reliable estimate.
 - Odds come from a year of trips (arrivals and departures by station, hour, day
   type and season) applied to the live count. Rebalancing vans are not in the data.
 - Station reports are usually 1-4 minutes old. A station silent for 15 minutes is

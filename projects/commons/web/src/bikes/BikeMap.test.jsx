@@ -1,7 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import BikeMap, { fitView, project, unproject } from './BikeMap.jsx';
+import BikeMap, { fitView, LEVELS, project, unproject } from './BikeMap.jsx';
 
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
 
@@ -76,7 +76,7 @@ describe('interactive map', () => {
     expect(onSelect).toHaveBeenCalledWith('b');
     pointer(svg, 'pointerDown', 40, 380);
     pointer(svg, 'pointerUp', 40, 380);
-    fireEvent.click(await screen.findByRole('button', { name: 'Check from here' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check nearby' }));
     const spot = unproject({ ...HOME, r: 700 }, 40, 380);
     expect(onPin).toHaveBeenCalledWith({ lat: Number(spot.lat.toFixed(5)), lng: Number(spot.lng.toFixed(5)) });
   });
@@ -89,6 +89,40 @@ describe('interactive map', () => {
     });
     expect(document.querySelector('.bk-dot.is-selected')).toBeTruthy();
     expect(document.querySelector('.bk-local__from')).toBeNull();
+  });
+
+  it('keeps the wait time off the name of the station it belongs to', () => {
+    const at = (i) => ({ id: STATIONS.id[i], lat: STATIONS.lat[i], lng: STATIONS.lng[i] });
+    setup({ selected: 'a', routes: { from: at(0), to: [{ ...at(0), label: 'Wait 31 min' }, { ...at(1), label: '5 min', best: true, tone: 'go' }] } });
+    const name = [...document.querySelectorAll('.bk-dot__name')].find((n) => n.textContent === STATIONS.name[0]);
+    const pill = [...document.querySelectorAll('.bk-pill-time')].find((n) => n.textContent === 'Wait 31 min');
+    const pillY = Number(pill.getAttribute('transform').match(/ ([-\d.]+)\)/)[1]);
+    expect(Math.abs(Number(name.getAttribute('y')) - pillY)).toBeGreaterThan(17);
+  });
+
+  it('names the best pick even zoomed out, where other names are left off', () => {
+    const at = (i) => ({ id: STATIONS.id[i], lat: STATIONS.lat[i], lng: STATIONS.lng[i] });
+    setup({ routes: { from: at(0), to: [{ ...at(0), label: '9 min' }, { ...at(1), label: '5 min', best: true, tone: 'go' }] } });
+    expect([...document.querySelectorAll('.bk-dot__name')].map((n) => n.textContent)).toEqual(['W 37 St & Broadway']);
+  });
+
+  it('leaves the count off a dimmed dot', () => {
+    const at = (i) => ({ id: STATIONS.id[i], lat: STATIONS.lat[i], lng: STATIONS.lng[i] });
+    setup({ highlight: STATIONS.id, routes: { from: at(0), to: [{ ...at(1), label: '5 min', best: true, tone: 'go' }] } });
+    const dimmed = [...document.querySelectorAll('.bk-dot.is-dim')];
+    expect(dimmed.length).toBeGreaterThan(0);
+    expect(dimmed.filter((n) => n.querySelector('text'))).toEqual([]);
+    expect(document.querySelector('.bk-dot:not(.is-dim) text')).toBeTruthy();
+  });
+
+  it('keeps counts readable on every dot color, and "1–2" apart from "No" by lightness alone', () => {
+    const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+    for (const { key, color, ink = '#ffffff' } of LEVELS) expect(contrast(color, ink), key).toBeGreaterThanOrEqual(4.5);
+    const color = Object.fromEntries(LEVELS.map((l) => [l.key, l.color]));
+    expect(contrast(color.low, color.out)).toBeGreaterThanOrEqual(3);
   });
 
   it('draws a full walk-ride-walk trip on the map', () => {

@@ -40,7 +40,7 @@ export default function LineChart({ series, xLabels, xTicks, formatY, height = 2
             </g>
           ))}
           {xTicks.map((i) => (
-            <text key={i} className="bk-axis" x={x(i)} y={height - 8} textAnchor="middle">{tickLabel(xLabels[i])}</text>
+            <text key={i} className="bk-axis" x={x(i)} y={height - 8} textAnchor={i === n - 1 ? 'end' : 'middle'}>{tickLabel(xLabels[i])}</text>
           ))}
           {series.map((s) => (
             <polyline key={s.key} fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round"

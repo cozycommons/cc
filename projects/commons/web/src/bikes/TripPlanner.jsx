@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpDown, Briefcase, Check, Clock, Compass, ExternalLink, Home, Link2, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, ExternalLink, Footprints, Home, Link2, LocateFixed, MapPin, Share2, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
-import { mapsDirectionsUrl, mins, odds } from './live.js';
+import { mapsDirectionsUrl, mins } from './live.js';
 import { isMapLink } from './mapLink.js';
-import { usePlaceResults } from './PlaceSearch.jsx';
+import { PasteLinkRow, usePlaceResults } from './PlaceSearch.jsx';
+import { classicCue, OddsPill, toneOf } from './StationParts.jsx';
 import { ridingTips } from './tips.js';
 
 export const LEAVE = [
@@ -16,7 +17,7 @@ export const LEAVE = [
 
 // Single compact field inside the floating From/To trip bar, with overlay autocomplete.
 function TripField({
-  id, label, placeholder, value, stations, near, you, geo, onLocate, recents, saved = {}, autoFocus, onPick, onImportLink,
+  id, label, placeholder, value, other = null, stations, near, you, geo, onLocate, recents, saved = {}, autoFocus, onPick, onImportLink,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
@@ -60,19 +61,22 @@ function TripField({
     saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
     saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
   ].filter(Boolean);
-  const showMyLocation = focused && !text && (you || onLocate);
+  // A trip from where you are to where you are is no trip.
+  const showMyLocation = focused && !text && (you || onLocate) && other?.kind !== 'you';
   const showSaved = focused && !text && savedEntries.length > 0;
   const showRecents = focused && !text && recents.length > 0;
   const showResults = focused && results.length > 0;
-  const showDropdown = linkDetected || showMyLocation || showSaved || showRecents || showResults;
+  const showPaste = focused && !text && Boolean(onImportLink);
+  const showDropdown = linkDetected || showMyLocation || showSaved || showRecents || showResults || showPaste;
+  const shown = value?.kind === 'you' ? 'My location' : value?.name;
 
   return (
     <div className="bk-tripfield" ref={wrap}>
       <span className={`bk-tripfield__dot bk-tripfield__dot--${id}`} aria-hidden="true" />
       {!focused && value ? (
-        <button type="button" className="bk-tripfield__picked" aria-label={`${label}: ${value.name}. Change`}
+        <button type="button" className="bk-tripfield__picked" aria-label={`${label}: ${shown}. Change`}
           onClick={() => { setFocused(true); setTimeout(() => input.current?.focus(), 0); }}>
-          <span>{value.name}</span>
+          <span>{shown}</span>
         </button>
       ) : (
         <input ref={input} id={`bk-trip-${id}`} className="bk-tripfield__input" type="search" autoComplete="off"
@@ -128,6 +132,7 @@ function TripField({
                 </button>
               </li>
             ))}
+            {showPaste && <PasteLinkRow onImport={importText} />}
             {(showResults ? results : showRecents ? recents : []).map((r) => (
               <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
                 <button type="button" className="bk-search__pick" onClick={() => choose(r)}>
@@ -156,11 +161,11 @@ export function TripBar({
           <ArrowLeft size={18} aria-hidden="true" />
         </button>
         <div className="bk-tripbar__fields">
-          <TripField id="from" label="From" placeholder="Starting point or Maps link" value={from}
+          <TripField id="from" label="From" placeholder={geo?.status === 'locating' ? 'Finding you…' : 'Start, or paste a Maps link'} value={from} other={to}
             stations={stations} near={you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
-            autoFocus={!from} onPick={onFrom} onImportLink={onImportLink} />
+            autoFocus={!from && geo?.status !== 'locating'} onPick={onFrom} onImportLink={onImportLink} />
           <div className="bk-tripbar__divider" aria-hidden="true" />
-          <TripField id="to" label="To" placeholder="Where to, or paste Maps link" value={to}
+          <TripField id="to" label="To" placeholder="Where to? Or paste a Maps link" value={to} other={from}
             stations={stations} near={from ?? you} you={you} geo={geo} onLocate={onLocate} recents={recents} saved={saved}
             autoFocus={Boolean(from && !to)} onPick={onTo} onImportLink={onImportLink} />
         </div>
@@ -189,12 +194,13 @@ export function TripBar({
 function TripLeg({ kind, station, noun, onInspect, action }) {
   const count = noun === 'dock' ? station.open_docks : noun === 'ebike' ? station.ebikes : station.bikes;
   const what = noun === 'dock' ? 'docks' : noun === 'ebike' ? 'e-bikes' : 'bikes';
+  const cue = classicCue(station, noun);
   return (
     <li className={`bk-step bk-step--${kind}`}>
       <div className="bk-step__row">
         <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station.station_id)}>
           <b>{station.station}</b>
-          <span>{count} {what} now{station.chance != null ? ` · odds on arrival ${odds(station.chance)}` : ''}</span>
+          <span className="bk-step__facts">{count} {what} now{cue && `, ${cue[0].toLowerCase()}${cue.slice(1)}`} <OddsPill p={station.chance} /></span>
         </button>
         {action}
       </div>
@@ -202,9 +208,39 @@ function TripLeg({ kind, station, noun, onInspect, action }) {
   );
 }
 
-// Bottom-sheet trip result with selectable dock pairs, Maps directions, share link, and "Watch destination docks".
+// The two ways there, to scale.
+function Compare({ ride, walk, ebike }) {
+  const kind = ebike ? 'e-bike' : 'bike';
+  const saved = Math.round(walk) - Math.round(ride);
+  const longest = Math.max(ride, walk);
+  const rows = [[ebike ? Zap : Bike, ebike ? 'E-bike' : 'Bike', ride, 'ride'], [Footprints, 'Walk', walk, 'walk']];
+  return (
+    <div className="bk-compare">
+      <p className="bk-compare__line">
+        {saved > 0 ? (
+          <><b>{mins(ride)}</b> by {kind} <span className="bk-badge bk-tone--go">saves {mins(saved)} vs walking</span></>
+        ) : saved === 0 ? (
+          <><b>{mins(ride)}</b> by {kind} <span className="bk-badge bk-tone--unknown">About the same as walking</span></>
+        ) : (
+          <><b>{mins(walk)}</b> on foot <span className="bk-badge bk-tone--risky">Walking is faster</span></>
+        )}
+      </p>
+      <ul className="bk-compare__bars">
+        {rows.map(([Icon, label, value, key]) => (
+          <li key={key} className={`is-${key}`}>
+            <Icon size={15} aria-hidden="true" /><span>{label}</span>
+            <i><i style={{ width: `${Math.max(4, (value / longest) * 100)}%` }} /></i>
+            <b>{mins(value)}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Bottom-sheet trip result: bike against walking, each leg's odds, Maps directions, dock pairs and sharing.
 export function TripSheet({
-  from, to, geo, planState, activeOption, altIndex, ebike, shareUrl,
+  from, to, geo, planState, activeOption, altIndex, ebike, shareUrl, quickTrips = null,
   onSelectAlt, onInspectStation, onWatchDestinationDocks,
 }) {
   const [copied, setCopied] = useState(false);
@@ -224,14 +260,16 @@ export function TripSheet({
   };
 
   if (!from || !to) {
+    const locating = !from && geo?.status === 'locating';
     return (
       <div className="bk-trip-empty">
-        <p className="bk-verdict">{!from ? 'Pick a starting point' : 'Where are you headed?'}</p>
+        <p className="bk-verdict">{locating ? 'Finding you…' : !from ? 'Pick a starting point' : 'Where are you headed?'}</p>
         <p className="bk-data">
           {!from
-            ? 'Type an address above, tap My location, tap any dock, or paste a Google/Apple Maps link.'
-            : 'Type a destination above, tap a dock, or paste a Google/Apple Maps link to see pickup and dropoff docks.'}
+            ? 'Type an address above, tap My location, tap any dock, or paste a Google or Apple Maps link.'
+            : 'Type a destination above, tap a dock, or paste a Google or Apple Maps link to see pickup and dropoff docks.'}
         </p>
+        {!to && quickTrips}
         {geo?.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
       </div>
     );
@@ -247,19 +285,13 @@ export function TripSheet({
     return <p className="cc-body">{result.answer ?? result.message}</p>;
   }
 
-  const walkFaster = result.walk_only_min <= activeOption.expected_min;
+  const unscored = [activeOption.start, activeOption.end].filter((leg) => leg.chance == null);
   const tips = ridingTips(activeOption.start, activeOption.end);
 
   return (
     <div className={`bk-results bk-trip-sheet${planState.status === 'error' ? ' is-stale' : ''}`} aria-live="polite">
       <div className="bk-trip-sheet__head">
-        <div className="bk-trip-sheet__summary">
-          <p className="bk-plan__total">
-            <b>{mins(activeOption.expected_min)}</b> by {ebike ? 'e-bike' : 'bike'}
-            <span> · {mins(result.walk_only_min)} walk</span>
-          </p>
-          {walkFaster && <span className="bk-pill bk-pill--walk">Walking is faster</span>}
-        </div>
+        <Compare ride={activeOption.expected_min} walk={result.walk_only_min} ebike={ebike} />
         {shareUrl && (
           <button type="button" className="bk-trip-share" onClick={shareTrip} aria-label="Share trip link">
             {copied ? <Check size={15} aria-hidden="true" /> : <Share2 size={15} aria-hidden="true" />}
@@ -268,26 +300,48 @@ export function TripSheet({
         )}
       </div>
 
-      <Conditions conditions={result.conditions} compact />
-
       <ol className="bk-steps">
         <li className="bk-step bk-step--walk">Walk {mins(activeOption.start.walk_min)}</li>
         <TripLeg kind="start" station={activeOption.start} noun={ebike ? 'ebike' : 'bike'} onInspect={onInspectStation}
           action={(
             <a className="bk-step__action" href={mapsDirectionsUrl(activeOption.start, { from, mode: 'walking' })}
-              target="_blank" rel="noopener noreferrer" aria-label={`Directions to ${activeOption.start.station}`}>
+              target="_blank" rel="noopener noreferrer" aria-label={`Maps directions to ${activeOption.start.station}`}>
               <ExternalLink size={13} aria-hidden="true" /> Maps
             </a>
           )} />
         <li className="bk-step bk-step--ride">Ride {mins(activeOption.ride_min)}</li>
         <TripLeg kind="end" station={activeOption.end} noun="dock" onInspect={onInspectStation}
           action={(
-            <button type="button" className="bk-step__action bk-step__action--dock" onClick={() => onWatchDestinationDocks(to)}>
-              <SquareParking size={13} aria-hidden="true" /> Nearby docks
+            <button type="button" className="bk-step__action bk-step__action--dock" onClick={() => onWatchDestinationDocks(to)}
+              aria-label="Watch docks at your destination">
+              <SquareParking size={13} aria-hidden="true" /> Watch docks
             </button>
           )} />
         <li className="bk-step bk-step--walk">Walk {mins(activeOption.end.walk_min)}</li>
       </ol>
+
+      <Conditions conditions={result.conditions} compact />
+
+      {allOptions.length > 1 && (
+        <div className="bk-trip-alts">
+          <p className="bk-sheet__kicker">Dock pairs</p>
+          <ol className="bk-options">
+            {allOptions.map((o, idx) => {
+              const known = [o.start.chance, o.end.chance].filter((p) => p != null);
+              return (
+                <li key={`${o.start.station_id}-${o.end.station_id}`} className={`bk-option${idx === altIndex ? ' is-best' : ''}`}>
+                  <i className={`bk-option__dot bk-tone--${toneOf(known.length ? Math.min(...known) : null)}`} aria-hidden="true" />
+                  <button type="button" className="bk-option__body" aria-pressed={idx === altIndex} onClick={() => onSelectAlt(idx)}>
+                    <b>{idx === 0 ? 'Best · ' : ''}{o.start.station} → {o.end.station}</b>
+                    <span>{o.start[ebike ? 'ebikes' : 'bikes']} {ebike ? 'e-bikes' : 'bikes'} · {o.end.open_docks} docks</span>
+                  </button>
+                  <span className="bk-option__total">{mins(o.expected_min)}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
 
       {tips.length > 0 && (
         <ul className="bk-tips" aria-label="Riding tips">
@@ -297,26 +351,12 @@ export function TripSheet({
         </ul>
       )}
 
-      {!result.live && <p className="cc-caption">More than an hour out: timing only, no live odds.</p>}
-
-      {allOptions.length > 1 && (
-        <div className="bk-trip-alts">
-          <p className="bk-sheet__kicker">Dock pairs</p>
-          <ol className="bk-options">
-            {allOptions.map((o, idx) => (
-              <li key={`${o.start.station_id}-${o.end.station_id}`} className={`bk-option${idx === altIndex ? ' is-best' : ''}`}>
-                <i className={`bk-option__dot bk-verdict--${idx === 0 ? 'go' : 'likely'}`} aria-hidden="true" />
-                <button type="button" className="bk-option__body" onClick={() => onSelectAlt(idx)}>
-                  <b>{idx === 0 ? 'Best · ' : ''}{o.start.station} → {o.end.station}</b>
-                  <span>{o.start[ebike ? 'ebikes' : 'bikes']} {ebike ? 'e-bikes' : 'bikes'} · {o.end.open_docks} docks</span>
-                </button>
-                <span className="bk-option__total">{mins(o.expected_min)}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
+      {unscored.length > 0 && (
+        <p className="cc-caption">
+          {`Too far ahead for live odds${unscored.length === 2 ? ''
+            : ` at the ${unscored[0] === activeOption.start ? 'pickup' : 'dropoff'} dock`} — timing only.`}
+        </p>
       )}
-
       {result.live && <Freshness state={planState} />}
     </div>
   );

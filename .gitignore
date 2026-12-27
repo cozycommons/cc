@@ -1,6 +1,7 @@
 .DS_Store
 projects/commons/backend/.venv/
 projects/commons/backend/.env.local
+projects/commons/backend/bikes/wait_model.v2.json
 projects/commons/web/.env.local
 projects/commons/web/public/config.json
 projects/commons/web/dist/

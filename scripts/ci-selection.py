@@ -12,6 +12,17 @@ import subprocess
 
 FRONTEND_PROJECTS = ("arcade", "bikes", "chefs", "coach", "crowdset", "dice", "design", "trips", "floor-planner", "fridge", "sousvide")
 BACKEND_PROJECTS = ("api_egress", "arcade", "beli", "bikes", "cc_mcp", "chefs", "coach", "commons", "dice", "espn", "floor_planner", "fridge", "maple", "partiful", "resy", "sousvide", "spotify", "trips")
+BIKES = "projects/commons/backend/bikes/"
+# The offline ingest and evaluation have their own DuckDB lockfile; main:app does not import them.
+BIKES_OFFLINE = {BIKES + name for name in (
+    "backtest.py", "basemap.py", "benchmark.py", "ingest.py", "metrics.py", "status_history.py", "synthetic.py",
+    "weather_history.py",
+)} | {"projects/commons/backend/requirements-bikes.in", "projects/commons/backend/requirements-bikes.txt"}
+# The API runs these, and the offline suite (bikes/tests) tests them too.
+BIKES_SHARED = {BIKES + name for name in (
+    "calibration.py", "conditions.py", "features.py", "forecast.py", "gbfs.py", "model.py", "plan.py", "recorder.py", "wait.py",
+    "wait_model.json",
+)}
 # A project whose suites also run when these projects change, because it imports them.
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
@@ -150,11 +161,9 @@ def select(paths, test_files):
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):
                 crowdset = True
-        elif path.startswith(("projects/commons/backend/bikes/tests/", "projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py")) or path in {"projects/commons/backend/requirements-bikes.in", "projects/commons/backend/requirements-bikes.txt"}:
-            # The offline ingest has its own DuckDB lockfile; main:app does not import it.
+        elif path.startswith(BIKES + "tests/") or path in BIKES_OFFLINE:
             bikes = True
-        elif path == "projects/commons/backend/bikes/model.py":
-            # Builds the model offline; the API reads its output path.
+        elif path in BIKES_SHARED:
             bikes = True
             backend.add("bikes")
         elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("projects/commons/backend/crowdset/") or path in {"projects/commons/backend/requirements-crowdset.in", "projects/commons/backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):

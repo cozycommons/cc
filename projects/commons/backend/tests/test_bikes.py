@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -174,7 +174,7 @@ def test_stale_feed_is_served_while_one_refresh_runs(monkeypatch):
     gbfs.reset_cache()
 
 
-from bikes.forecast import chance, distribution
+from bikes.forecast import chance, distributions
 from bikes.plan import plan
 from bikes.recorder import Recorder
 
@@ -184,7 +184,7 @@ DRAIN = {**MODEL, 'stations': {'d': [0] * 17 + [12000] + [0] * 30}, 'arrivals': 
 
 def test_forecast_drains_a_busy_station_and_stops_at_empty():
     five_pm = WEDNESDAY.replace(hour=17)
-    p = distribution(DRAIN, 'd', 3, 10, five_pm, 5)
+    p = distributions(DRAIN, 'd', 3, 10, five_pm, [5])[5]
     assert abs(sum(p) - 1) < 1e-9 and p[0] > 0.9  # ten expected departures, three bikes
     one = Dock('d', 'Drain', 40.75, -73.99, 7, True, bikes=3, ebikes=1)
     assert chance(DRAIN, one, 'bike', five_pm, 0) == 1.0
@@ -210,6 +210,23 @@ def test_plan_picks_the_pair_with_the_lowest_expected_time():
     later = plan(model, [near_empty, stocked, end], origin, destination,
                  WEDNESDAY.replace(hour=12), WEDNESDAY.replace(hour=15), live=False)
     assert later['best']['start']['chance'] is None and later['best']['expected_min'] == later['best']['minutes']
+
+
+def test_a_start_past_the_live_hour_does_not_beat_an_empty_one_at_the_door():
+    origin, destination = (40.7500, -73.9900), (40.7800, -73.9700)
+    door = Dock('a', 'Door', 40.7500, -73.9900, 9, True, bikes=0)
+    further = Dock('b', 'Further', 40.7516, -73.9900, 9, True, bikes=0)  # a 3-minute walk
+    end = Dock('c', 'End', 40.7800, -73.9700, 9, True, bikes=1)
+    model = {**MODEL, 'stations': {}, 'arrivals': {'a': [250] * 48, 'b': [250] * 48}}
+    noon = WEDNESDAY.replace(hour=12)
+    # The page's "1h" drops the seconds, so it asks a little under an hour ahead.
+    for lead in (59.4, 61):
+        best = plan(model, [door, further, end], origin, destination, noon, noon + timedelta(minutes=lead), True)['best']
+        assert best['start']['station'] == 'Door' and best['start']['chance'] is None
+        assert best['expected_min'] == best['minutes']
+    # With every choice inside the hour, the odds count again.
+    near = plan(model, [door, further, end], origin, destination, noon, noon + timedelta(minutes=20), True)['best']
+    assert near['start']['chance'] is not None and near['expected_min'] > near['minutes']
 
 
 def test_plan_needs_a_station_at_each_end(client):
@@ -259,7 +276,7 @@ def test_low_odds_are_spelled_out_and_a_rarely_refilled_station_still_counts():
 
 
 def test_plan_accepts_the_depart_format_the_page_sends(client):
-    from datetime import datetime, timedelta, timezone
+    from datetime import timezone
     http, _ = client
     soon = (datetime.now(timezone.utc) + timedelta(minutes=30)).strftime('%Y-%m-%dT%H:%MZ')
     later = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime('%Y-%m-%dT%H:%MZ')
@@ -506,6 +523,7 @@ def test_each_station_gets_a_verdict_and_a_picked_station_is_answered_from_the_s
     assert verdict({'status': 'available', 'chance': 0.55, 'wait_min': 3}, 'bike')['text'] == 'Toss-up: have a backup'
     assert verdict({'status': 'full', 'chance': 0.1, 'wait_min': 4}, 'dock') == \
         {'tone': 'risky', 'text': 'Full: an open dock in about 4 minutes'}
+    assert verdict({'status': 'empty', 'chance': 0, 'wait_min': 418}, 'bike')['text'] == 'Empty: a bike in about 7 hours'
     assert [odds(p) for p in (0.99, 0.71, 0.04)] == ['very likely', 'about 7 in 10', 'very unlikely']
 
 
@@ -650,3 +668,81 @@ def test_map_png_refuses_when_every_render_slot_is_taken(client, monkeypatch):
     assert response.status_code == 503 and response.headers['retry-after'] == '2'
     render._renders.release()
     assert http.get('/bikes/map.png', params={'lat': PENN.lat, 'lng': PENN.lng, 'radius': 2999}).status_code == 200
+
+
+def test_history_uses_the_feeds_own_time_and_ignores_repeats(monkeypatch):
+    import io
+    import json as js
+    base = int(datetime.now().timestamp()) - 1200
+    info = [{'station_id': 'a', 'short_name': 'a', 'name': 'A', 'lat': 40.75, 'lon': -73.99}]
+    sent = {}
+
+    def urlopen(url, timeout):
+        stations = info if 'station_information' in url else [
+            {'station_id': 'a', 'is_installed': 1, 'is_returning': 1, 'is_renting': 1, 'num_docks_available': 20,
+             'num_bikes_available': sent['bikes'], 'last_reported': sent['at']}]
+        return io.BytesIO(js.dumps({'last_updated': sent['at'], 'data': {'stations': stations}}).encode())
+
+    def poll(minute, bikes):
+        sent.update(at=base + 60 * minute, bikes=bikes)
+        if gbfs._cache:
+            gbfs._store('station_status')
+        return gbfs.docks()[0]
+
+    monkeypatch.setattr(gbfs.urllib.request, 'urlopen', urlopen)
+    gbfs.reset_cache()
+    assert poll(0, 10).delta_5m is None
+    assert poll(5, 7).delta_5m == -3
+    # The same copy again, then an older one from a lagging node: neither is new.
+    assert (poll(5, 7).bikes, len(gbfs._history.snapshots)) == (7, 2)
+    assert (poll(4, 9).bikes, gbfs.feed_updated_at(gbfs.docks())) == (7, base + 300)
+    assert [stamp for stamp, _ in gbfs._history.snapshots] == [base, base + 300]
+    assert poll(10, 12).delta_5m == 5
+    # One copy from far back, even repeated, or with a good copy in between, changes nothing.
+    for minute in (-60, -60):
+        assert (poll(minute, 3).bikes, gbfs.feed_updated_at(gbfs.docks())) == (12, base + 600)
+    assert poll(11, 13).bikes == 13 and poll(-59, 3).bikes == 13
+    assert len(gbfs._history.snapshots) == 4
+    # A second one that moved on from it is a clock reset, which starts the history over.
+    assert (poll(-58, 2).bikes, gbfs.feed_updated_at(gbfs.docks())) == (2, base - 58 * 60)
+    assert len(gbfs._history.snapshots) == 1
+    gbfs.reset_cache()
+
+
+def test_an_unstamped_copy_does_not_let_an_older_one_in(monkeypatch):
+    base = 1_783_000_000
+    copies = iter([(10000, 1), (9900, 2), (None, 3), (9800, 4), (None, 5), (10000, 6), (10060, 7)])
+
+    def fetch(feed):
+        stamp, bikes = next(copies)
+        return gbfs.Feed([{'bikes': bikes}], None if stamp is None else base + stamp)
+    monkeypatch.setattr(gbfs, '_fetch', fetch)
+    gbfs.reset_cache()
+    assert [gbfs._store('station_status')[0]['bikes'] for _ in range(7)] == [1, 1, 3, 3, 5, 5, 7]
+    assert gbfs.feed_updated_at(gbfs._feed('station_status')) == base + 10060
+    gbfs.reset_cache()
+
+
+def test_counts_keep_the_time_of_the_copy_they_came_from():
+    rows = {'station_information': [{'station_id': 'a', 'short_name': 'a', 'name': 'A', 'lat': 40.75, 'lon': -73.99}],
+            'station_status': [{'station_id': 'a', 'is_installed': 1, 'num_bikes_available': 5}]}
+    gbfs.reset_cache()
+    for feed, stations in rows.items():
+        gbfs._cache[feed] = (gbfs.time.monotonic(), gbfs.Feed(stations, 1_783_000_000))
+    held = gbfs.docks()
+    # A refresh lands while a request still holds the earlier docks.
+    gbfs._cache['station_status'] = (gbfs.time.monotonic(), gbfs.Feed(rows['station_status'], 1_783_000_060))
+    assert datetime.fromisoformat(routes.freshness(held)['feed_updated_at']).timestamp() == 1_783_000_000
+    assert (held.updated, gbfs.docks().updated) == (1_783_000_000, 1_783_000_060)
+    gbfs.reset_cache()
+
+
+def test_station_hours_give_both_directions_without_live_data(client, monkeypatch):
+    http, _ = client
+
+    def down():
+        raise AssertionError('typical hours must not need the live feed')
+    monkeypatch.setattr(gbfs, 'docks', down)
+    body = http.get('/bikes/stations/6230.04/hours').json()
+    assert (body['departures'][17], body['arrivals'][3], len(body['departures']), len(body['arrivals'])) == (60, 1, 48, 48)
+    assert http.get('/bikes/stations/nope/hours').status_code == 404

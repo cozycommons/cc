@@ -3,7 +3,7 @@ import SiteHeader from '../components/SiteHeader.jsx';
 import { registerPageAgent } from '../components/ui/agent.js';
 import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
-import { modeOf, useNeed } from './Mode.jsx';
+import { useNeed } from './Mode.jsx';
 import { decodePlaceParam, useGeo, usePolling } from './live.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import './bikes.css';
@@ -26,7 +26,7 @@ function initialRoute() {
   const to = decodePlaceParam(query.get('to'));
   const ebike = query.get('ebike') === '1' || query.get('ebike') === 'true';
   const imported = query.get('import') || query.get('import_text') || null;
-  if (tab === 'explore') return { tab: 'explore', trip: false, from: null, to: null, ebike: false, imported: null };
+  if (tab === 'explore') return { tab: 'explore', trip: false, from: null, to: null, ebike: false, imported: null, typical: query.get('station') };
   if (tab === 'plan' || from || to || imported) return { tab: 'near', trip: true, from, to, ebike, imported };
   return { tab: 'near', trip: false, from: null, to: null, ebike: false, imported: null };
 }
@@ -50,6 +50,15 @@ export default function BikesApp() {
   }, []);
   const [start] = useState(initialRoute);
   const [tab, setTab] = useState(start.tab);
+  // The station whose typical hours Explore opens on.
+  const [typical, setTypical] = useState(start.typical ?? null);
+  // The map stays mounted behind Explore, so its trip and open station are there on the way back.
+  const [mapSeen, setMapSeen] = useState(start.tab === 'near');
+  const openTab = (next) => {
+    if (next === 'near') setMapSeen(true);
+    else setTypical(null);
+    setTab(next);
+  };
   const [focus] = useState(initialFocus);
   const [need, setNeed] = useNeed();
   const [geo, locate, gps] = useGeo();
@@ -65,24 +74,26 @@ export default function BikesApp() {
   // One live feed for the map, station search, and trip planning; Explore does not need it.
   const live = usePolling('live', {}, tab !== 'explore');
   return (
-    <div className={`bk-page${tab === 'near' ? ' is-map' : ''}`} data-mode={modeOf(need)}>
+    <div className={`bk-page${tab === 'near' ? ' is-map' : ''}`} data-mode={need}>
       <SiteHeader product="Bikes" to="/bikes" icon="🚲">
         <nav className="bk-tabs" role="tablist" aria-label="Cozy Bikes">
           {TABS.map((t) => (
             <button key={t.key} type="button" role="tab" className="bk-tab"
-              aria-selected={tab === t.key} onClick={() => setTab(t.key)}>{t.label}</button>
+              aria-selected={tab === t.key} onClick={() => openTab(t.key)}>{t.label}</button>
           ))}
         </nav>
       </SiteHeader>
       <main className="bk-main">
-        {tab === 'near' && (
-          <NearMe origin={origin} you={you} geo={geo} watching={gps.watching}
+        {mapSeen && (
+          <NearMe active={tab === 'near'} onTypicalHours={(place) => { setTypical(place.station); setTab('explore'); }} origin={origin} you={you} geo={geo} watching={gps.watching}
             locate={locateHere} onStartWatch={gps.startWatch} onOrigin={setPlace}
             need={need} setNeed={setNeed} live={live} focus={focus}
             initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to}
             initialEbike={start.ebike} initialImport={start.imported} />
         )}
-        {tab === 'explore' && <Explore />}
+        {tab === 'explore' && (
+          <Explore key={typical ?? 'all'} initialStation={typical} onBack={typical && mapSeen ? () => openTab('near') : null} />
+        )}
       </main>
     </div>
   );
