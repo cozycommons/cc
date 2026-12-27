@@ -2,13 +2,27 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SousVideApp, {
-  CUTS, doneness, fmtClock, fmtCount, fmtDepth, fmtF, fmtInches, fmtMinutes, forgetPlans, readLog, recommended, screenFor, shade, sizedIn,
+  CUTS, LiveForecast, doneness, downsampleReadings, fmtClock, fmtCount, fmtDepth, fmtF, fmtInches, fmtMinutes, forgetPlans, readLog, recommended, screenFor, shade, sizedIn,
   sliceEarly, stepValue, summary,
 } from './SousVideApp.jsx';
 import { probeTemps } from './probe.js';
 
 vi.mock('../components/SiteHeader.jsx', () => ({ default: () => null }));
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.test' }));
+
+it.each([120, 360, 600])('samples %i readings for tuning without editing the stored log', (count) => {
+  const readings = Array.from({ length: count }, (_, i) => [i, i / 10]);
+  const copy = structuredClone(readings);
+  for (const minute of [42, 42.5]) {
+    const sampled = downsampleReadings(readings, [minute, 54.5]);
+    expect(sampled).toHaveLength(60);
+    expect(sampled).toEqual(downsampleReadings(readings, [minute, 54.5]));
+    expect(sampled[0]).toEqual(copy[0]);
+    expect(sampled.at(-1)).toEqual(copy.at(-1));
+    expect(sampled).toEqual(expect.arrayContaining(copy.slice(Math.ceil(minute) - 1, 44)));
+  }
+  expect(readings).toEqual(copy);
+});
 
 const row = (strategy, bath_c, minutes, extra = {}) => ({
   strategy, bath_c, minutes, switch_minutes: null, pull_core_c: 51, core_peak_c: 54, core_peak_range_c: [53.5, 54.4],
@@ -54,6 +68,47 @@ const back = () => act(async () => { fireEvent.click(screen.getByRole('button', 
 describe('Sous vide', () => {
   afterEach(() => {
     vi.unstubAllGlobals(); vi.useRealTimers(); forgetPlans(); localStorage.clear(); window.history.replaceState(null, '', '/');
+  });
+
+  it('updates the pull estimate from fresh readings in C while keeping the stored log in F', async () => {
+    const fetch = vi.fn(async (url) => ({ ok: true, json: async () => url.endsWith('/forecast') ? {
+      fallback: false, fit_quality: { status: 'updated' }, pull_minutes: 17, prediction_interval: { remaining_minutes: [4, 9] },
+    } : PLAN }));
+    vi.stubGlobal('fetch', fetch);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
+    withProbe();
+    await act(async () => { render(<SousVideApp />); });
+    await toPlan();
+    await tap('Start cook');
+    const forecasts = () => fetch.mock.calls.filter(([url]) => url.endsWith('/sousvide/forecast'));
+    for (const minute of [0, 5, 10]) {
+      act(() => {
+        vi.setSystemTime(new Date(2026, 10, 27, 18, minute));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await tap('Log');
+      if (minute < 10) expect(forecasts()).toHaveLength(0);
+    }
+    expect(screen.getByText(/Probe estimate/)).toHaveTextContent('6:17 PM. Estimated range 6:14 PM to 6:19 PM');
+    await tap('Log');
+    expect(forecasts()).toHaveLength(1);
+    const body = JSON.parse(forecasts()[0][1].body);
+    expect(body.readings[0]).toEqual([0, 5]);
+    expect(body.curve).toEqual([[0, 5], [12.5, 40], [25, 51]]);
+    expect(JSON.parse(localStorage.getItem('sousvide.log')).readings[0]).toEqual([0, 41]);
+    expect(localStorage.getItem('sousvide.calibration')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => /tune|calibrate/.test(url))).toBe(false);
+  });
+
+  it.each([18, 20])('keeps a cooling or stalled reading at %i C and skips sensor spikes', async (latest) => {
+    const calculate = vi.fn(async () => ({ fallback: true, fit_quality: { status: 'off_track' } }));
+    const cook = { startedAt: Date.now(), forecast: { minutes: 60, curve: [[0, 5], [60, 54]] } };
+    const readings = [[-1, 5], [0, 5], [5, 20], [6, 101], [7, -6], [10, latest], [601, 54]];
+    await act(async () => { render(<LiveForecast cook={cook} readings={readings} calculate={calculate} />); });
+    expect(calculate.mock.calls[0][0].readings).toEqual([[0, 5], [5, 20], [10, latest]]);
+    expect(screen.getByRole('alert')).toHaveTextContent('Not heating as planned');
+    expect(screen.queryByText(/Original plan for pull/)).toBeNull();
   });
 
   it('formats temperatures, thickness and durations for a US kitchen', () => {
@@ -341,13 +396,15 @@ describe('Sous vide', () => {
       await tap('Start cook');
       await tap('Use the home thermometer');
       expect(streams[0].url).toBe('https://api.test/sousvide/probe/stream');
-      act(() => streams[0].onmessage({ data: JSON.stringify({ f: 101.3, probe: 'probe' }) }));
+      const at = JSON.parse(localStorage.getItem('sousvide.cook')).startedAt / 1000 - 3600;
+      act(() => streams[0].onmessage({ data: JSON.stringify({ f: 101.3, probe: 'probe', at }) }));
       expect(document.querySelector('.sv-probe').textContent).toContain('Home thermometer101.3°F');
-      expect(JSON.parse(localStorage.getItem('sousvide.log')).readings).toHaveLength(1);
+      act(() => streams[0].onmessage({ data: JSON.stringify({ f: 103, probe: 'probe', at: at + 150 }) }));
+      expect(JSON.parse(localStorage.getItem('sousvide.log')).readings).toEqual([[0, 101.3], [2.5, 103]]);
       act(() => streams[0].onerror());
       expect(document.querySelector('.sv-probe').textContent).toContain('Lost the home bridge');
       await tap('End cook');
-      await tap('End, keep 1 reading');
+      await tap('End, keep 2 readings');
       expect(streams[0].closed).toBe(true);
     } finally {
       meta.remove();

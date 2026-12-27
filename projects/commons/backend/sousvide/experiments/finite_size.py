@@ -7,7 +7,7 @@ from __future__ import annotations
 from sousvide import model
 from sousvide.model import Body, Finish, Steak
 
-from .common import PHYSICS, classic_minutes, depth_over_mm, everywhere, meat_section, pct, section, table
+from .common import PHYSICS, SHARES, defaults, shares, classic_minutes, depth_over_mm, everywhere, meat_section, pct, section, table
 from .solver2d import Sides
 
 TARGET = 54.5
@@ -18,7 +18,7 @@ def slab_error() -> None:
     """How much the infinite slab overstates the time, by width / thickness."""
     def pull(steak: Steak) -> float:
         return model.hot_and_pull(steak, TARGET, 3.0, Finish(45)).minutes
-    for name, minutes in (('classic, core within 0.5 C', classic_minutes), ('hot bath +3 C, pulled for a 45 s sear', pull)):
+    for name, minutes in ((f'classic, core within {model.READY_WITHIN_C:g} C', classic_minutes), ('hot bath +3 C, pulled for a 45 s sear', pull)):
         rows = []
         for t in (20, 38, 50, 65):
             slab = minutes(Steak(t))
@@ -35,35 +35,41 @@ def against_2d() -> None:
     """The product solution and the finish's side approximation, against a direct 2-D solve."""
     p = PHYSICS
     rows = []
+    errors = []
     for t, w, axi in ((38, 38, False), (38, 57, False), (38, 76, False), (38, 114, False), (25, 50, False),
                       (50, 65, True), (40, 60, True), (65, 65, True)):
         steak = Steak(t, 'puck' if axi else 'slab', width_mm=w)
         for boost in (0.0, 3.0):
             cook = (model.classic if not boost else lambda s, c, f: model.hot_and_pull(s, c, boost, f))(steak, TARGET, Finish(45))
             # 2-D: the same bath for the same time, then a sear on the faces with the edge in air, then air all round.
-            s = meat_section(t, w, steak.start_c, axisymmetric=axi)
-            s.run(everywhere(p.h_bath, cook.bath_c), cook.minutes * 60, model.BATH_STEP_S, track_peak=True)
+            s = meat_section(t, w, steak.start_c, nx=41, nz=61, axisymmetric=axi)
+            s.run(everywhere(p.h_bath, cook.bath_c), cook.minutes * 60, model.BATH_STEP_S / 2, track_peak=True)
             pulled_2d = s.T[0][0]
-            s.run(Sides(x1=(p.h_air, p.air_c), z1=(p.h_sear, p.sear_surface_c)), 45, model.SEAR_STEP_S, track_peak=True)
+            s.run(Sides(x1=(p.h_air, p.air_c), z1=(p.h_sear, p.sear_surface_c)), 45, model.SEAR_STEP_S / 2, track_peak=True)
             top, rested = s.T[0][0], 0.0
             while rested < model.REST_MAX_S:
                 before = s.T[0][0]
-                s.step(everywhere(p.h_air, p.air_c), model.REST_STEP_S, track_peak=True)
-                rested += model.REST_STEP_S
+                s.step(everywhere(p.h_air, p.air_c), model.REST_STEP_S / 2, track_peak=True)
+                rested += model.REST_STEP_S / 2
                 top = max(top, s.T[0][0])
                 if s.T[0][0] < before and rested >= 60:
                     break
             line = s.peak[0]
             done = cook.finished
+            gray = depth_over_mm(s.zs, line, model.GRAY_C)
+            errors.append((abs(cook.core_peak_c - top), abs(done.depth_over_mm(model.GRAY_C) - gray)))
             rows.append([f'{t} x {w}' + (' puck' if axi else ''), f'+{boost:g}', round(cook.minutes),
                          round(cook.pulled.core, 2), round(pulled_2d, 2), round(cook.core_peak_c, 2), round(top, 2),
-                         round(done.depth_over_mm(TARGET + 2), 1), round(depth_over_mm(s.zs, line, TARGET + 2), 1),
-                         round(done.depth_over_mm(model.GRAY_C), 1), round(depth_over_mm(s.zs, line, model.GRAY_C), 1)])
+                         round(done.depth_over_mm(TARGET + model.OVERCOOKED_BY_C), 1), round(depth_over_mm(s.zs, line, TARGET + model.OVERCOOKED_BY_C), 1),
+                         round(done.depth_over_mm(model.GRAY_C), 1), round(gray, 1), *shares(s, s.peak, TARGET)])
+    peak_error, gray_error = map(max, zip(*errors))
+    print(f'Maximum absolute errors across {len(rows)} cases: peak {peak_error:.5f} C, gray depth {gray_error:.5f} mm.\n')
     section('Shipped product model against a direct 2-D solve',
             table(['steak mm', 'bath', 'bath min', 'pull core model', 'pull core 2-D', 'core peak model', 'core peak 2-D',
-                   'past target mm model', '2-D', 'gray mm model', '2-D'], rows),
-            'Same bath time in both. The 2-D finish sears the faces only, with the edge in 22 C air; the model '
-            'insulates the edge during the sear. Depths are along the middle line.')
+                   'past target mm model', '2-D', 'gray mm model', '2-D', *SHARES], rows),
+            f'Same bath time in both. The 2-D finish sears the faces only, with the edge in {p.air_c:g} C air. The model '
+            'insulates the edge during the sear. ADI uses 41 × 61 nodes and half the planner time steps. '
+            'Depths use the shipped layer counts versus interpolated ADI crossings on the middle line.')
 
 
 def outline() -> None:
@@ -100,16 +106,14 @@ def edges() -> None:
             cook = model.hot_and_pull(steak, TARGET, boost, Finish(0))
             s = meat_section(t, w, steak.start_c)
             s.run(everywhere(p.h_bath, cook.bath_c), cook.minutes * 60, model.BATH_STEP_S, track_peak=True)
-            total = sum(sum(row) for row in s.C)
-            over = sum(c for crow, prow in zip(s.C, s.peak) for c, pk in zip(crow, prow) if pk > TARGET + 2)
-            rows.append([f'{t} x {w}', f'+{boost:g}', round(cook.minutes), round(100 * cook.pulled.share_over(TARGET + 2), 1),
-                         round(100 * over / total, 1)])
+            rows.append([f'{t} x {w}', f'+{boost:g}', round(cook.minutes), *shares(s, s.peak, TARGET)])
     section('Past target out of the bath: the middle line against the whole cross-section',
-            table(['steak mm', 'bath', 'min', '% of middle line', '% of cross-section'], rows))
+            table(['steak mm', 'bath', 'min', *SHARES], rows))
 
 
 if __name__ == '__main__':
     print('# Finite size\n')
+    defaults()
     slab_error()
     against_2d()
     outline()

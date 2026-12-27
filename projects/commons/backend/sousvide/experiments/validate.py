@@ -9,12 +9,12 @@ against the brief's targets:
 
 Then it fits alpha (and h when the log pins it) to one bath dataset with
 sousvide/calibrate.py and scores every other bath dataset with that fit.
+Separately, fit_cooks learns alpha from all other constant-bath sources.
 
 A cook is rebuilt twice where it has a sear:
 
-- "planner": model.Body, the code the API runs. It is symmetric about the
-  mid-plane, so a sear of a seconds on one face and b on the other becomes both
-  faces at once for (a + b) / 2, which is what model.Finish assumes.
+- "planner": model.Body, as the API runs it. v1 compresses two contacts
+  into one simultaneous sear. v2 follows the actual flip clock.
 - "as cooked": the experiments' 2-D solver on the width x thickness section,
   one face on the pan at a time and the others in air. The length is ignored.
 
@@ -42,7 +42,7 @@ import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from sousvide import calibrate, model
+from sousvide import calibrate, model, thermal
 from sousvide.model import Body, Physics, Steak
 
 from .common import PHYSICS, section, table
@@ -55,21 +55,14 @@ BATH_RMS_C, BATH_TIME_PCT = 1.5, 10.0
 RISE_C, PEAK_MIN = 1.5, 5.0
 NUMBER = r'(?:unknown\s*\(\s*)?(-?\d+(?:\.\d+)?)'
 
-# (label, h toward a surface temperature). The first is what ships; the rest test it.
-SEARS: list[tuple[str, dict[str, float]]] = [
-    ('shipped: h 400 to 100 C', {}),
-    ('h 800 to 100 C', {'h_sear': 800.0}),
-    ('surface pinned at 100 C', {'h_sear': 1e5}),
-    ('h 400 to 125 C', {'sear_surface_c': 125.0}),
-    ('h 400 to 150 C', {'sear_surface_c': 150.0}),
-    ('h 400 to 200 C', {'sear_surface_c': 200.0}),
-    ('h 120 to 215 C (Moya et al. contact, no evaporation)', {'h_sear': 120.0, 'sear_surface_c': 215.0}),
-    ('shipped sear, alpha 1.44e-7 (top of the sourced range)', {'diffusivity': 1.44e-7}),
+SEARS = [
+    {}, {'h_sear': 800.0}, {'h_sear': 1e5},
+    *({'sear_surface_c': t} for t in (125.0, 150.0, 200.0)),
+    {'h_sear': 120.0, 'sear_surface_c': 215.0}, {'diffusivity': 1.44e-7},
 ]
 
-# Bath coefficients to try at the shipped alpha and at the top of its sourced range.
-BATH_H = (95.0, 200.0, 400.0, 1000.0, 1e4)
-BATH_ALPHA = (1.2e-7, 1.44e-7)
+BATH_H = (95.0, 200.0, PHYSICS.h_bath, 1000.0, 1e4)
+BATH_ALPHA = (PHYSICS.diffusivity, 1.44e-7)
 BATH_LIMIT_FACTOR = 4.0  # the model may take this many times the logged bath before "never reached"
 
 
@@ -100,6 +93,7 @@ class Dataset:
     air_c: float
     reading_time_known: bool = True
     assumed: list[str] = field(default_factory=list)
+    pan_c: float = thermal.PAN_C
 
     def of(self, *phases: str) -> list[Row]:
         return [r for r in self.rows if r.phase in phases]
@@ -182,7 +176,7 @@ def load(path: Path) -> Dataset:
                 steps.append(Step(phase, mine[-1].minute - clock, bath_c=bath_c if phase == 'bath' else None))
                 clock = mine[-1].minute
     return Dataset(path.stem, steak, rows, steps, bath_c, number('air_c') or PHYSICS.air_c,
-                   not re.search(r'\breading_time:\s*unknown', head), assumed)
+                   not re.search(r'\breading_time:\s*unknown', head), assumed, number('pan_c') or thermal.PAN_C)
 
 
 def load_all(folder: Path = DATA) -> list[Dataset]:
@@ -202,18 +196,27 @@ def bath_at(data: Dataset, step: Step, minute: float) -> float:
     return next((c for m, c in reversed(logged) if m <= minute + 1e-9), logged[0][1])
 
 
-def planner(data: Dataset, physics: Physics = PHYSICS) -> Trace:
+def planner(data: Dataset, physics: Physics = PHYSICS, model_version: thermal.ModelVersion = 'v1') -> Trace:
     """The cook through model.Body, as the API would run it."""
     body = Body(replace(data.steak, physics=physics))
     trace, t = [(0.0, body.core)], 0.0
+    air = thermal.air(data.air_c, physics.h_air)
+    pan = thermal.pan(physics.h_sear, data.pan_c)
     steps = list(data.steps)
     while steps:
         step = steps.pop(0)
         end = t + step.minutes * 60
-        if step.phase == 'bath':
+        if model_version == 'v2' and step.phase != 'bath':
+            sear = step.phase == 'sear'
+            for dt in thermal.intervals(step.minutes * 60, model.SEAR_STEP_S if sear else model.REST_STEP_S):
+                body.advance(pan if sear else air, dt, step.face, air)
+                t += dt
+                trace.append((t, body.core))
+        elif step.phase == 'bath':
             while t < end - 1e-6:
-                body.step(bath_at(data, step, t / 60), physics.h_bath, model.BATH_STEP_S)
-                t += model.BATH_STEP_S
+                dt = min(end - t, model.BATH_STEP_S)
+                body.step(bath_at(data, step, t / 60), physics.h_bath, dt)
+                t += dt
                 trace.append((t, body.core))
         elif step.phase == 'sear':
             # model.Finish's convention: a sear given per face runs on both faces at once, for half as long.
@@ -234,7 +237,7 @@ def planner(data: Dataset, physics: Physics = PHYSICS) -> Trace:
     return trace
 
 
-def as_cooked(data: Dataset, physics: Physics = PHYSICS) -> Trace:
+def as_cooked(data: Dataset, physics: Physics = PHYSICS, model_version: thermal.ModelVersion = 'v1') -> Trace:
     """The cook on the width x thickness section, the pan under one face at a time."""
     steak = data.steak
     round_ = steak.shape == 'puck'
@@ -251,9 +254,17 @@ def as_cooked(data: Dataset, physics: Physics = PHYSICS) -> Trace:
     trace, t = [(0.0, solver.T[0][mid])], 0.0
     air = (physics.h_air, data.air_c)
     pan = (physics.h_sear, physics.sear_surface_c)
+    room = thermal.air(data.air_c, physics.h_air)
+    contact = thermal.pan(physics.h_sear, data.pan_c)
     for step in data.steps:
         end = t + step.minutes * 60
         dt = {'bath': model.BATH_STEP_S, 'sear': model.SEAR_STEP_S, 'rest': model.REST_STEP_S}[step.phase]
+        if model_version == 'v2' and step.phase != 'bath':
+            for interval in thermal.intervals(step.minutes * 60, dt):
+                solver.advance(contact if step.phase == 'sear' else room, interval, step.face, room, bool(width))
+                t += interval
+                trace.append((t, solver.T[0][mid]))
+            continue
         while t < end - 1e-6:
             if step.phase == 'bath':
                 wet = (physics.h_bath, bath_at(data, step, t / 60))
@@ -294,12 +305,12 @@ def rms(errors: list[float]) -> float:
 
 # ---- scoring -----------------------------------------------------------------------------------
 
-def bath_score(data: Dataset, physics: Physics = PHYSICS) -> dict:
+def bath_score(data: Dataset, physics: Physics = PHYSICS, model_version: thermal.ModelVersion = 'v1') -> dict:
     rows = data.of('bath')
     steps = [s for s in data.steps if s.phase == 'bath']
     # Keep the model in the last bath past the end of the log, so a slow model still gets a time.
     steps.append(Step('bath', (BATH_LIMIT_FACTOR - 1) * sum(s.minutes for s in steps), bath_c=steps[-1].bath_c))
-    trace = planner(replace_steps(data, steps), physics)
+    trace = planner(replace_steps(data, steps), physics, model_version)
     errors = [at(trace, r.minute) - r.core_c for r in rows]
     target = data.bath_c if data.bath_c is not None else rows[-1].bath_c
     top = max(r.core_c for r in rows)
@@ -307,13 +318,13 @@ def bath_score(data: Dataset, physics: Physics = PHYSICS) -> dict:
     measured = first_minute([(r.minute, r.core_c) for r in rows], level)
     modelled = first_minute([(t / 60, c) for t, c in trace], level)
     off = None if not measured or modelled is None else 100 * (modelled - measured) / measured
-    return {'rms': rms(errors), 'bias': sum(errors) / len(errors), 'level': level, 'reached': reached,
+    return {'rms': rms(errors), 'mae': sum(map(abs, errors)) / len(errors), 'bias': sum(errors) / len(errors), 'level': level, 'reached': reached,
             'measured_min': measured, 'model_min': modelled, 'time_pct': off,
             'ok': rms(errors) <= BATH_RMS_C and off is not None and abs(off) <= BATH_TIME_PCT}
 
 
 def replace_steps(data: Dataset, steps: list[Step]) -> Dataset:
-    return Dataset(data.slug, data.steak, data.rows, steps, data.bath_c, data.air_c, data.reading_time_known, data.assumed)
+    return replace(data, steps=steps)
 
 
 def finish_score(data: Dataset, trace: Trace) -> dict:
@@ -332,7 +343,9 @@ def finish_score(data: Dataset, trace: Trace) -> dict:
     best = max(rows, key=lambda r: r.core_c)
     window = [(t / 60, c) for t, c in trace if pull_min * 60 <= t <= end_min * 60 + 1e-6]
     peak_min, peak_c = max(window, key=lambda p: p[1])
-    out = {'measured_rise': best.core_c - base_measured, 'rms': rms([at(trace, r.minute) - r.core_c for r in rows]),
+    errors = [at(trace, r.minute) - r.core_c for r in rows]
+    out = {'measured_rise': best.core_c - base_measured, 'rms': rms(errors),
+           'mae': sum(map(abs, errors)) / len(errors), 'bias': sum(errors) / len(errors),
            'model_peak_rise': peak_c - base_model, 'model_peak_after_min': peak_min - pull_min, 'peak_error_min': None}
     if data.reading_time_known:
         out['model_rise'] = max(at(trace, r.minute) for r in rows) - base_model
@@ -367,16 +380,21 @@ def report_bath(baths: list[Dataset]) -> None:
     rows = []
     for data in baths:
         s = bath_score(data)
+        if bath_score(data, model_version='v2') != s:
+            raise ValueError(f'{data.slug}: the sealed bath must agree across versions')
         steak = data.steak
         size = f'{steak.thickness_mm:g}' + (f' x {steak.width_mm:.0f}' if steak.width_mm else '') + (
             f' x {steak.length_mm:.0f}' if steak.length_mm else '')
-        rows.append([data.slug, size, len(data.of('bath')), f(s['rms'], 2), f(s['bias'], 2),
+        rows.append([data.slug, size, len(data.of('bath')), f(s['rms'], 2), f(s['mae'], 2), f(s['bias'], 2),
                      f"{s['level']:.1f}" + ('' if s['reached'] else ' (log stops short of bath - 1)'),
                      f(s['measured_min']), f(s['model_min']), f(s['time_pct']), verdict(s['ok'])])
-    section('Bath, shipped constants', table(
-        ['dataset', 'mm', 'readings', 'core RMS C', 'mean model - measured C', 'time to reach C', 'measured min',
+    passes = sum(row[-1] == 'pass' for row in rows)
+    section('Sealed bath, identical v1 and v2 scores', table(
+        ['dataset', 'mm', 'readings', 'RMSE C', 'MAE C', 'bias C', 'time to reach C', 'measured min',
          'model min', 'time off %', f'RMS <= {BATH_RMS_C} and time within {BATH_TIME_PCT:g} %'], rows),
-        'The core through model.Body with alpha 1.2e-7, k 0.46, h_bath 95, the logged bath where there is a bath column. '
+        f'{passes} of {len(rows)} sources meet both targets. '
+        f'Alpha {PHYSICS.diffusivity:g} m²/s, k {PHYSICS.conductivity:g}, h_bath {PHYSICS.h_bath:g}. '
+        'The model uses logged water temperatures when available. Bias is model minus measured. '
         'The time is to the bath target minus 1 C, or to the highest logged core when the log stops before that; '
         f'n/a means the model had not got there in {BATH_LIMIT_FACTOR:g} times the logged bath.')
 
@@ -393,54 +411,112 @@ def report_bath_h(baths: list[Dataset]) -> None:
         'Nothing fitted: the same scoring with h_bath and alpha set by hand. h 1e4 is a surface at bath temperature.')
 
 
-def report_finish(finishes: list[Dataset]) -> None:
-    rows = []
+def finish_scores(finishes: list[Dataset], weak: bool):
     for data in finishes:
-        for label, run in (('planner', planner), ('as cooked', as_cooked)):
-            s = finish_score(data, run(data))
-            rows.append([data.slug, label, len(data.of('sear', 'rest')), f(s['measured_rise']), f(s['model_rise']), f(s['error']),
-                         f(s['rms']) if data.reading_time_known else 'n/a', f(s['model_peak_rise']), f(s['model_peak_after_min']),
-                         f(s['peak_error_min']), verdict(s['ok'])])
-    section('Sear and rest, shipped constants', table(
-        ['dataset', 'rebuilt', 'readings', 'measured rise C', 'model rise C', 'rise error C', 'core RMS C',
-         'model peak rise C', 'model peak, min after the pull', 'peak time error min', f'rise within {RISE_C} C'], rows),
-        'Rise is the core above its temperature when the sear began. "Model rise" is at the reading times; where the source does '
-        'not say when it read the core, it is the model\'s range over the scheduled rest and the error is the distance to that range. '
-        'Peak time is scored only with three or more rest readings.')
+        if (data.slug == 'sear_moya2021_34mm_done') != weak:
+            continue
+        for label, run in (('1D', planner), ('2D', as_cooked)):
+            yield data, label, [finish_score(data, run(data, model_version=v)) for v in ('v1', 'v2')]
 
+
+def report_finish(finishes: list[Dataset]) -> None:
+    for weak in (False, True):
+        rows = []
+        for data, label, scores in finish_scores(finishes, weak):
+            for version, s in zip(('v1', 'v2'), scores):
+                rows.append([data.slug, label, version, len(data.of('sear', 'rest')), f(s['measured_rise']),
+                             f(s['model_rise'], 3), f(s['error'], 3),
+                             *(f(s[k], 2) if data.reading_time_known else 'n/a' for k in ('rms', 'mae', 'bias')),
+                             f(s['model_peak_rise']), f(s['model_peak_after_min']),
+                             f(s['peak_error_min']), verdict(s['ok'])])
+        if rows:
+            section('Questionable Moya 34 mm trace' if weak else 'Sear and rest', table(
+                ['dataset', 'solver', 'model', 'readings', 'measured rise C', 'model rise C', 'rise error C', 'RMSE C',
+                 'MAE C', 'bias C', 'model peak rise C', 'model peak min after pull', 'peak error min', 'result'], rows),
+                'The 34 mm curve flattens while still heating, suggesting probe or orientation uncertainty. '
+                'Excluded from the gate and aggregate errors.' if weak else
+                'Rise is relative to the core at pull. Signed error uses the logged times, or distance to the range '
+                'over the scheduled rest for an untimed reading. Pass requires absolute rise error ≤1.5 C and, '
+                'with three or more rest readings, peak time error ≤5 min. A pass on an untimed range is weak evidence. '
+                'The development gate halves both 19 and 26 mm done absolute errors for each solver and requires '
+                '19 mm veryrare within 1.5 C. The 2D section omits length.')
+
+    regular = [d for d in finishes if d.slug != 'sear_moya2021_34mm_done']
+    if not regular:
+        return
     rows = []
-    for label, changes in SEARS:
+    for changes in SEARS:
         physics = replace(PHYSICS, **changes)
-        errors = [finish_score(data, as_cooked(data, physics))['error'] for data in finishes]
+        label = f'h {physics.h_sear:g} to {physics.sear_surface_c:g} C'
+        if not changes:
+            label = 'shipped: ' + label
+        elif 'diffusivity' in changes:
+            label += f', alpha {physics.diffusivity:g}'
+        elif 'h_sear' in changes and 'sear_surface_c' in changes:
+            label += ' (Moya et al. contact, no evaporation)'
+        errors = [finish_score(data, as_cooked(data, physics))['error'] for data in regular]
         rows.append([label, *(f(e) for e in errors), f(rms(errors))])
-    section('The sear boundary, tested directly', table(['sear (as cooked)', *(d.slug for d in finishes), 'RMS of the errors'], rows),
-            'Rise error in C (model - measured) with only the pan contact changed. A positive number means the model heats too much.')
+    section('v1 sear boundary sensitivity', table(['sear (as cooked)', *(d.slug for d in regular), 'RMS of the errors'], rows),
+            'Rise error in C (model minus measured). The last row varies diffusivity.')
 
 
 def report_fits(baths: list[Dataset]) -> None:
-    fits = {}
+    logs = {}
     for data in baths:
-        if data.bath_varies or len(data.of('bath')) < 5:
+        if data.bath_varies or data.bath_c is None:
+            continue
+        if any(s.phase == 'bath' and s.bath_c != data.bath_c for s in data.steps):
             continue
         readings = [(r.minute, r.core_c) for r in data.of('bath')]
-        fits[data.slug] = calibrate.fit(data.steak, data.bath_c, readings, fit_h=True)
-    if len(baths) < 2 or not fits:
-        section('Leave-one-out fit', 'Needs two bath datasets, one of them at a constant bath temperature.')
+        logs[data.slug] = calibrate.CookLog(data.steak, data.bath_c, readings)
+    if len(logs) < 2:
+        section('Transfer and leave-one-source-out', 'At least two constant-bath sources are needed.')
         return
-    rows = []
-    for slug, fit in fits.items():
+    headers = ['alpha 1e-7 m²/s', 'h_bath', 'RMSE C', 'MAE C', 'bias C', 'threshold C',
+               'measured min', 'model min', 'time off %', 'result']
+
+    def score(data: Dataset, physics: Physics) -> list:
+        s = bath_score(data, physics)
+        return [f(physics.diffusivity * 1e7, 3), f(physics.h_bath),
+                *(f(s[k], 2) for k in ('rms', 'mae', 'bias')),
+                *(f(s[k]) for k in ('level', 'measured_min', 'model_min', 'time_pct')), verdict(s['ok'])]
+
+    transfer = []
+    for slug, log in logs.items():
+        fit = calibrate.fit(log.steak, log.bath_c, log.readings, fit_h=True)
         physics = replace(PHYSICS, diffusivity=fit['alpha'], h_bath=fit['h_bath'])
-        scores = {d.slug: bath_score(d, physics) for d in baths}
-        others = [s for name, s in scores.items() if name != slug]
-        rows.append([slug, f"{fit['alpha'] * 1e7:.2f}" + (' (on a bound)' if fit['alpha_on_bound'] else ''),
-                     f"{fit['h_bath']:g}" + (' fitted' if fit['h_fitted'] else ''), f(fit['default_rms_c'], 2), f(fit['rms_c'], 2),
-                     *(f"{f(s['rms'], 2)} / {f(s['time_pct'])}" if name != slug else 'fitted on' for name, s in scores.items()),
-                     f'{sum(s["ok"] for s in others)} of {len(others)}'])
-    section('Leave-one-out fit', table(
-        ['fitted on', 'alpha 1e-7 m2/s', 'h_bath', 'own RMS before C', 'own RMS after C',
-         *(f'{d.slug}: RMS C / time off %' for d in baths), 'held-out passes'], rows),
-        'calibrate.fit on one bath log (h kept only when the log pins it), then every other bath dataset scored with that fit. '
-        'A log with a varying bath is scored but never fitted on: calibrate.fit takes one bath temperature.')
+        for data in baths:
+            if data.slug != slug:
+                transfer.append([slug, data.slug, f(fit['default_rms_c'], 2), f(fit['rms_c'], 2), *score(data, physics)])
+    section('Single-source transfer', table(['trained on', 'tested on', 'train RMSE before C', 'after C', *headers], transfer),
+            f'{sum(row[-1] == "pass" for row in transfer)} of {len(transfer)} transfers meet both targets. '
+            'Fit one constant-bath log with calibrate.fit, then score each other source separately. '
+            'The fit keeps h only when identifiable.')
+
+    held_out, varying = [], []
+    for data in baths:
+        training = [log for slug, log in logs.items() if slug != data.slug]
+        if training:
+            fit = calibrate.fit_cooks(training)
+            row = [data.slug, len(training), *score(data, replace(PHYSICS, diffusivity=fit['alpha']))]
+            (held_out if data.slug in logs else varying).append(row)
+    columns = ['tested on', 'training sources', *headers]
+    section('Leave-one-source-out', table(columns, held_out),
+            f'{sum(row[-1] == "pass" for row in held_out)} of {len(held_out)} held-out sources meet both targets. '
+            f'For each constant-bath source, calibrate.fit_cooks fits alpha on the other {len(logs) - 1} sources '
+            f'with h fixed at {PHYSICS.h_bath:g}. Only the excluded log is scored.')
+    if varying:
+        section('Varying-bath transfer', table(columns, varying),
+                'Fit all constant-bath sources together. The varying bath is only used for testing.')
+
+
+def protocol() -> None:
+    section('Evidence needed before changing the default', """v1 remains the default. Moya is development data from raw strips. Stefan gives sparse or untimed endpoints. We have no independent, synchronized oven, pan and rest series that locates the carryover peak. Recipe times and simulated dry rests are sanity checks only.
+
+1. Freeze both versions before collecting held-out cooks. Use at least three independent pieces per condition. Include 19, 26 and 50 mm steaks from a bath and a low oven, and a 140 mm roast in a 225, 325 and 450 F oven. Include a no-sear control, single-flip 45 and 60 s per side finishes, and a repeated-flip finish.
+2. Record cut, shape, three dimensions in mm, bone and fat thickness, weights in g before cooking, at pull and after rest, initial core, pat drying, bag removal, oil, contact pressure, rack or plate, cover, fan, room temperature and relative humidity. Calibrate probes together and record uncertainty. Photograph tip locations, verify the centre within 1 mm after cutting and flag displaced probes.
+3. On one monotonic clock sample core, both face temperatures, bath or oven air at rack height and pan surface in C every second. Start before heating. Timestamp pull, transfers, each face contact and release, flips, and rest start to the second. Continue through at least ten minutes of falling core. Retain raw traces and record gaps.
+4. Export one CSV per cook with elapsed seconds, phase, contacting face, core, faces, medium, pan and ambient temperatures, plus metadata and the event log. With no refit, publish paired timing, core RMSE, surface error, rise and peak-time errors by condition. Require better hot-oven timing and surface error, no low-oven regression, core RMSE ≤1.5 C, time within 10%, rise within 1.5 C and peak within 5 min before promotion. Keep questionable traces separate.""")
 
 
 def main() -> None:
@@ -449,7 +525,14 @@ def main() -> None:
     finishes = [d for d in datasets if d.of('sear', 'rest')]
     print('# Validation against measured cooks\n')
     print(f'{len(datasets)} datasets in data/: {len(baths)} with a bath log, {len(finishes)} with sear or rest readings. '
-          'Sources and their quality: data/SOURCES.md.\n')
+          'See [source quality and assumptions](../data/SOURCES.md).\n')
+    print('v2 uses the logged pan temperature or assumes 215 C, contact h 140 and separate air-exposed faces. '
+          'Both versions share sealed-bath conduction. v1 compresses two face contacts into one symmetric sear in 1D. '
+          'v2 uses the actual flip clock in both solvers.\n')
+    print(f'The v1 sear uses h {PHYSICS.h_sear:g} toward {PHYSICS.sear_surface_c:g} C. '
+          f'Rest defaults to air at {PHYSICS.air_c:g} C with h {PHYSICS.h_air:g}. '
+          'No source provides a timed series adequate to validate the rest peak. '
+          'Long raw pan sears and single readings with unknown timing give limited evidence for a short post-bath sear.\n')
     assumed = [[d.slug, ', '.join(d.assumed)] for d in datasets if d.assumed]
     if assumed:
         section('Values the sources do not give', table(['dataset', 'assumed in the header'], assumed))
@@ -459,6 +542,7 @@ def main() -> None:
     if finishes:
         report_finish(finishes)
     report_fits(baths)
+    protocol()
 
 
 if __name__ == '__main__':
