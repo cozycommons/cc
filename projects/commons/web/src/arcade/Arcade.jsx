@@ -574,8 +574,11 @@ export default function Arcade() {
   }, [requestedGame, invite]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
-  const padSupported = !classicLaunch || boxheadCabinet;
+  const shooter = launch?.kind === 'flash' && Boolean(launch.input?.targets?.jump);
+  const classicPad = boxheadCabinet || shooter;
+  const padSupported = !classicLaunch || classicPad;
   const padOn = shell ? shellPad : touch;
+  const showPadToggle = (shell || (classicPad && (isTouchDevice || padOn))) && touchAvailable;
   const togglePad = () => (shell ? setShellPad(value => !value) : setTouch(value => !value));
   const showPad = padOn && padSupported && touchAvailable && inputReady && !finished;
   useEffect(() => {
@@ -997,7 +1000,8 @@ export default function Arcade() {
           </>}
         </Portal> : <div className="arcade-layout" data-touch={padSupported && padOn && touchAvailable || undefined} data-centered={unifiedCabinet || undefined}>
         <div className="arcade-stage" ref={stage} data-touch={padSupported && padOn && touchAvailable || undefined}
-          data-shell-pad={(shell || boxheadCabinet) && touchAvailable || undefined}
+          data-shell-pad={showPadToggle || undefined}
+          data-shooter={shooter || undefined}
           data-immersive={immersive || undefined}
           data-portrait-fill={shell || undefined}
           style={aspectStyle(launch?.aspect || current?.aspect)}>
@@ -1024,7 +1028,7 @@ export default function Arcade() {
             {standalone && <button type="button" className="arcade-immersive-btn" onMouseDown={event => event.preventDefault()}
               onClick={goToCatalog} disabled={launching}>← Games</button>}
             <div className="arcade-immersive-actions">
-              {(shell || (boxheadCabinet && (isTouchDevice || padOn))) && touchAvailable && <button type="button" className="arcade-immersive-btn"
+              {showPadToggle && <button type="button" className="arcade-immersive-btn"
                 aria-pressed={padOn} onMouseDown={event => event.preventDefault()}
                 onClick={togglePad}>{padOn ? 'Hide pad' : 'Show pad'}</button>}
               {!standalone && <button type="button" className="arcade-exit-fullscreen" onMouseDown={event => event.preventDefault()}
@@ -1032,7 +1036,7 @@ export default function Arcade() {
             </div>
           </div>
           {padSupported && showPad && <TouchControls key={launch.id} targets={launch.input.targets} onInput={touchInput} onAim={boxheadCabinet ? touchAim : undefined} haptics={haptics}/>}
-          {(shell || (boxheadCabinet && (isTouchDevice || padOn))) && touchAvailable && <div className="arcade-shell-pad-toggle">
+          {showPadToggle && <div className="arcade-shell-pad-toggle">
             <button type="button" aria-expanded={padOn} onMouseDown={event => event.preventDefault()}
               onClick={togglePad}>{padOn ? 'Hide buttons' : 'Show buttons'}</button>
           </div>}
@@ -1047,7 +1051,9 @@ export default function Arcade() {
           <p className="arcade-shell-keys">1–4 Modes · F Friend Room · H Help · Esc Pause</p>
         </section> : classicCabinet ? <section className="arcade-shell-strip arcade-classic-strip" aria-label={(launch.title || 'Game') + ' controls and status'}>
           <div className="arcade-classic-meta">
-            {boxheadCabinet ? (
+            {shooter && padOn ? (
+              <p className="arcade-shell-keys">Touch the game to aim and shoot.</p>
+            ) : boxheadCabinet ? (
               <p className="arcade-shell-keys">
                 {isBoxheadSolo
                   ? `WASD Move · Space${classicDisplay.mouseAssist ? ' / Right-click' : ''} Shoot · ${boxheadKey === 'boxhead-2play' || boxheadKey === 'boxhead-zombie-wars' ? 'Q/E' : '1–9'}${classicDisplay.mouseAssist ? ' / Scroll' : ''} Weapons · 0–9 Direct · P Pause`

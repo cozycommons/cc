@@ -15,6 +15,15 @@ BOXHEAD_ZOMBIE_WARS = "boxhead-zombie-wars"
 BOXHEAD_MORE_ROOMS = "boxhead-more-rooms"
 BOXHEAD_ROOMS = "boxhead-rooms"
 BOXHEAD_HALLOWEEN = "boxhead-halloween"
+ARMOR_MAYHEM = "armor-mayhem"
+STRIKE_FORCE_HEROES_2 = "strike-force-heroes-2"
+SHOOTER_ACTIONS = {"left": "Move left", "right": "Move right", "jump": "Jump",
+                   "swap": "Swap weapon", "pause": "Pause"}
+SHOOTER_KEYS = {"left": 65, "right": 68, "jump": 87, "swap": 81}
+SHOOTER_GAME_KEYS = {
+    ARMOR_MAYHEM: {**SHOOTER_KEYS, "pickup": 83, "orders": 69, "scoreboard": 82, "adrenaline": 32, "pause": 27},
+    STRIKE_FORCE_HEROES_2: {**SHOOTER_KEYS, "crouch": 83, "reload": 82, "killstreak": 69, "pause": 80},
+}
 SPRINT_ACTIONS = {"left": "Move left", "right": "Move right", "soft": "Soft drop", "hard": "Hard drop",
                   "cw": "Rotate right", "ccw": "Rotate left", "hold": "Hold"}
 BOXHEAD_ACTIONS = {"up": "Move up", "down": "Move down", "left": "Move left", "right": "Move right",
@@ -27,6 +36,9 @@ ACTIONS = {
     "sprint": SPRINT_ACTIONS,
     "marathon": SPRINT_ACTIONS,
     "battle": SPRINT_ACTIONS,
+    ARMOR_MAYHEM: {**SHOOTER_ACTIONS, "pickup": "Pick up", "orders": "Squad orders", "scoreboard": "Scoreboard",
+                   "adrenaline": "Adrenaline"},
+    STRIKE_FORCE_HEROES_2: {**SHOOTER_ACTIONS, "crouch": "Crouch", "reload": "Reload", "killstreak": "Killstreak"},
     BOXHEAD: BOXHEAD_ACTIONS,
     BOXHEAD_ZOMBIE_WARS: BOXHEAD_ACTIONS,
     BOXHEAD_MORE_ROOMS: BOXHEAD_CLASSIC_ACTIONS,
@@ -89,7 +101,7 @@ def default_binding(game: str = SPRINT) -> dict:
         return {"keys": dict(BOXHEAD_ZW_DEFAULT_KEYS), "pad": dict(BOXHEAD_DEFAULT_PAD)}
     if game in BOXHEAD_GAMES:
         return {"keys": dict(BOXHEAD_CLASSIC_DEFAULT_KEYS), "pad": dict(BOXHEAD_CLASSIC_DEFAULT_PAD)}
-    if game in ACTIONS:
+    if game in ACTIONS and game not in SHOOTER_GAME_KEYS:
         return {"keys": dict(DEFAULT_KEYS), "pad": dict(DEFAULT_PAD)}
     return {"keys": {}, "pad": {}}
 
@@ -102,6 +114,8 @@ def game_keys_for(game: str, legacy_keys: dict[str, int]) -> dict[str, int]:
         return dict(BOXHEAD_ZW_GAME_KEYS)
     if game in BOXHEAD_GAMES:
         return dict(BOXHEAD_CLASSIC_GAME_KEYS)
+    if game in SHOOTER_GAME_KEYS:
+        return dict(SHOOTER_GAME_KEYS[game])
     if game in ACTIONS or game in ("practice", "battle-practice", "blocks-shell", ""):
         return legacy_keys
     return {}

@@ -730,6 +730,32 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
 });
 
+it('shows the shooter pad on touch devices once the classic frame accepts input', async () => {
+ vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
+ const game = {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'};
+ shared.bundle = {installed: true, games: [game]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({...game, game: game.id, id: 'classic-1', input: {targets: {jump: {code: 'KeyW'}}}})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: game.title}));
+ const frame = await screen.findByTitle('Armor Mayhem game');
+ const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ expect(screen.queryByLabelText('Jump')).toBeNull();
+ fireEvent(window, new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'},
+ }));
+ fireEvent.pointerDown(await screen.findByLabelText('Jump'), {pointerId: 1, button: 0});
+ expect(post).toHaveBeenCalledWith({type: 'arcade-touch', action: 'jump', down: true}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'Hide buttons'}));
+ expect(post).toHaveBeenCalledWith({type: 'arcade-touch', action: 'jump', down: false}, 'http://localhost:8000');
+ expect(screen.queryByLabelText('Jump')).toBeNull();
+ expect(frame.closest('.arcade-stage')).toHaveAttribute('data-shooter');
+ expect(frame.closest('.arcade-stage')).not.toHaveAttribute('data-touch');
+});
+
 it('starts a classic from its card once, and leaves the player on its page', async () => {
  shared.bundle = {installed: true, games: [...shellGames, {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'}]};
  const base = fetch.getMockImplementation();
