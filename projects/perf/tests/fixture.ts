@@ -31,7 +31,22 @@ export class PerfDO extends RealPerfDO {
   private postsFail = false;
   private wakes: number[] = [];
 
-  protected wake(at: number) { this.wakes.push(at); }
+  private realAlarm = false;
+
+  protected async wake(at: number) {
+    this.wakes.push(at);
+    if (this.realAlarm) await super.wake(at);
+  }
+
+  /** From here the object wakes itself, as it does when deployed. */
+  async setRealAlarm(on: boolean) {
+    this.realAlarm = on;
+    if (!on) await this.ctx.storage.deleteAlarm();
+  }
+
+  lastWake() { return this.wakes.at(-1) ?? null; }
+
+  sent() { return this.posts.length; }
 
   protected async post(url: string, body: object) {
     this.posts.push({ url, body: { ...body } });

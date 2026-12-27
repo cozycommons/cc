@@ -114,6 +114,77 @@ test("one failure, or any number from people signed out, never calls the fixer",
   expect(titles(await ring())).not.toContain(FIXER);
 });
 
+test("a server error on the same trace does not hide the failure a player saw", async () => {
+  const seen = stuck({ stage: "connect", status: "error", outcome: "session_error", error_class: "http_5xx" });
+  await perf.ingest({ source: "api", build: OLD, lost: 0, invalid: 0, events: [
+    { v: 1, at: NOW, event: "server_error", route: "/arcade/sessions", status: 500, request_id: `cz-${seen.trace}-1` },
+  ] });
+  await send([seen]);
+  expect(titles(await ring())).toEqual(["snow-friends did not open"]);
+});
+
+test("a failure pages even when the limits drop its event", async () => {
+  await perf.setLimits({ verified: { burst: 1, perMinute: 1 } });
+  expect(await send([stuck({ game: "a" }), stuck({ game: "b" })])).toMatchObject({ accepted: 1, dropped: 1 });
+  expect((await perf.pager())).toMatchObject({ pages: [{ count: 2 }] });
+  await perf.clear();
+  await perf.setPager({ NTFY_TOPIC: "topic" });
+  await perf.setLimits({ rowWritesPerDay: 0, reservedWrites: 0 });
+  expect(await send([stuck()])).toMatchObject({ accepted: 0 });
+  expect(titles(await ring())).toEqual(["snow-friends did not open"]);
+});
+
+test("a copy that comes after its page closed does not page again", async () => {
+  const told = stuck();
+  await send([told]);
+  await ring();
+  await ring(11 * MINUTE);
+  await send([told]);
+  expect((await ring(12 * MINUTE)).posts).toEqual([]);
+});
+
+test("a game that may be playing pages quietly and never calls the fixer", async () => {
+  const unsure = (game: string) => stuck({ game, outcome: "unsure", status: "slow", stage: "warm" });
+  await send([unsure("a"), unsure("b"), unsure("c")]);
+  const { posts } = await ring();
+  expect(posts).toMatchObject([{ body: { title: "c may not have opened", priority: 3 } }]);
+});
+
+test("people signed out are gathered for half an hour", async () => {
+  await send([stuck()], null);
+  await ring();
+  await send([stuck()], null);
+  expect(await ring(6 * MINUTE)).toEqual({ posts: [], wake: NOW + 30 * MINUTE });
+});
+
+test("the page says what the browser saw", async () => {
+  await send([stuck({
+    browser: "Safari 27", probe: "both", game_status: 200, cover: "missing", retries: 1, nav_type: "back_forward", page_age_s: 720, session_ms: 345,
+  })]);
+  const { posts: [{ body }] } = await ring();
+  expect(body.message).toContain("Safari 27, game page never came, server and game page answer, picture missing, try 2, page opened by back_forward, tab open 12 min");
+  expect(await perf.pager()).toMatchObject({ pages: [{ launches: [{ evidence: { session_ms: 345 } }] }] });
+});
+
+test("the object wakes itself to send a page", async () => {
+  await perf.setClock(null);
+  await perf.setRealAlarm(true);
+  try {
+    await send([stuck({ at: Date.now() })]);
+    await expect.poll(() => perf.sent(), { timeout: 5_000 }).toBe(1);
+  } finally {
+    await perf.setRealAlarm(false);
+  }
+});
+
+test("asking about the pager mends an open page that lost its alarm", async () => {
+  await send([stuck()]);
+  await ring();
+  expect(await perf.lastWake()).toBeNull();
+  await perf.pager();
+  expect(await perf.lastWake()).toBe(NOW + 10 * MINUTE);
+});
+
 test("the fixer is called at most three times a day", async () => {
   let calls = 0;
   for (let n = 0; n < 5; n += 1) {

@@ -14,6 +14,9 @@
     "session_error", "session_timeout", "shelf_error", "aborted", "reloaded"
   ],
   "cacheStates": ["hit", "partial", "miss", "evicted", "unknown"],
+  "navTypes": ["navigate", "reload", "back_forward", "prerender", "restored", "unknown"],
+  "probes": ["both", "api_only", "game_only", "neither"],
+  "covers": ["shown", "missing", "drawn"],
   "stageLimitsMs": { "connect": 5000, "auth": 6000, "manifest": 8000, "download": 10000, "warm": 20000 },
   "limits": { "beaconBytes": 4096, "outboxEvents": 20 },
   "photoCode": {
@@ -64,7 +67,18 @@
       "warm_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
       "transfer_bytes": { "type": "integer", "minimum": 0 },
       "request_count": { "type": "integer", "minimum": 0 },
-      "cached_count": { "type": "integer", "minimum": 0 }
+      "cached_count": { "type": "integer", "minimum": 0 },
+      "session_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "html_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "probe": { "x-enum": "probes" },
+      "api_probe_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "game_probe_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "game_status": { "type": "integer", "minimum": 100, "maximum": 599 },
+      "cover": { "x-enum": "covers" },
+      "nav_type": { "x-enum": "navTypes" },
+      "retries": { "type": "integer", "minimum": 0, "maximum": 20 },
+      "page_age_s": { "type": "integer", "minimum": 0, "maximum": 2592000 },
+      "browser": { "type": "string", "pattern": "^[A-Za-z ]{2,20} [0-9]{1,4}$" }
     }
   },
   "ServerEvent": {

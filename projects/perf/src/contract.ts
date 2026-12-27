@@ -38,6 +38,18 @@ export interface LoadEvent {
   transfer_bytes?: number;
   request_count?: number;
   cached_count?: number;
+  session_ms?: number;
+  html_ms?: number;
+  /** Whether the API and the game's page answered plain requests while the screen was still waiting. */
+  probe?: string;
+  api_probe_ms?: number;
+  game_probe_ms?: number;
+  game_status?: number;
+  cover?: string;
+  nav_type?: string;
+  retries?: number;
+  page_age_s?: number;
+  browser?: string;
 }
 
 export interface ServerEvent {

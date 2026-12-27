@@ -18,8 +18,11 @@ export function useArcadeLoad(session, group = 'unknown') {
     let requestId = null;
     let sessionMs = null;
     let done = false;
-    const report = (outcome, extra) => {
-      if (done) return;
+    let failed = false;
+    // A failure after the game was ready is still one that someone sees.
+    const report = (outcome, extra, failure = false) => {
+      if (failure ? failed : done) return;
+      failed ||= failure;
       done = true;
       postLoadReport({
         api: getUrl().replace(/\/+$/, ''),
@@ -43,7 +46,7 @@ export function useArcadeLoad(session, group = 'unknown') {
         const found = makeIncident(stage, errorClassOf(error), trace);
         const outcome = sessionMs !== null ? 'stuck' : found.errorClass === 'timeout' ? 'session_timeout' : 'session_error';
         if (sessionMs === null) sessionMs = elapsed();
-        report(outcome, {photo_code: found.code, error: String(message || 'launch failed').slice(0, 160)});
+        report(outcome, {photo_code: found.code, error: String(message || 'launch failed').slice(0, 160)}, true);
         setIncident({...found, message});
       },
     };

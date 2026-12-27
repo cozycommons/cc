@@ -24,3 +24,22 @@ export function traceIds(trace = newTraceId()) {
   let seq = 0;
   return {trace, next: () => requestIdFor(trace, ++seq)};
 }
+
+export function browserLabel() {
+  try {
+    const ua = navigator?.userAgent || '';
+    const match = /(Edg|OPR|Firefox)\/(\d+)/.exec(ua) || /(Chrome|CriOS|FxiOS)\/(\d+)/.exec(ua)
+      || /(Version)\/(\d+).*Safari/.exec(ua);
+    if (!match) return undefined;
+    const names = {Edg: 'Edge', OPR: 'Opera', CriOS: 'Chrome iOS', FxiOS: 'Firefox iOS', Version: 'Safari'};
+    return `${names[match[1]] ?? match[1]} ${match[2]}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The device's side of a failure, for the line under every photo code. */
+export function deviceLine() {
+  const minutes = Math.round(performance.now() / 60_000);
+  return [browserLabel(), navigator.onLine === false ? 'offline' : 'online', `page open ${minutes || '<1'} min`].filter(Boolean).join(' · ');
+}

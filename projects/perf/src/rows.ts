@@ -33,7 +33,14 @@ export interface Shown {
   /** How long the launch spent in each stage. A stage it skipped, or a page that does not measure them, has none. */
   stages_ms?: Partial<Record<(typeof TIMED_STAGES)[number], number>>;
   phases_ms?: Partial<Record<(typeof THAW_PHASES)[number], number>>;
+  evidence?: Evidence;
 }
+
+/** What the browser knew about a load. Numbers and words from fixed lists only. */
+const EVIDENCE = [
+  "session_ms", "html_ms", "probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "nav_type", "retries", "page_age_s", "browser",
+] as const;
+export type Evidence = Pick<LoadEvent, (typeof EVIDENCE)[number]>;
 
 export interface Row {
   key: string;
@@ -80,6 +87,11 @@ function timesOf<Name extends string>(event: { [K in `${Name}_ms`]?: number }, n
   return Object.keys(times).length ? times : null;
 }
 
+function evidenceOf(event: LoadEvent): Evidence | null {
+  const known = EVIDENCE.flatMap((name) => (event[name] === undefined ? [] : [[name, event[name]]]));
+  return known.length ? Object.fromEntries(known) : null;
+}
+
 function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue"] {
   const errorClass = event.error_class ?? "unknown";
   const { stage } = event;
@@ -99,6 +111,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
   const [stuck, failed] = [STUCK.has(outcome), FAILED.has(outcome)];
   const [app, surface, name, build] = [event.app ?? "unknown", event.surface ?? "commons", event.game ?? "", event.build ?? null];
   const stages = timesOf(event, TIMED_STAGES);
+  const evidence = evidenceOf(event);
   const success = COMPLETED.has(outcome) || outcome === "loading";
   return {
     // One launch has at most one of each outcome in each stage, so a beacon sent twice counts once.
@@ -116,6 +129,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
       ...(event.transfer_bytes === undefined ? {} : { transfer_bytes: event.transfer_bytes }),
       ...(event.ready_ms === undefined || event.first_frame_ms === undefined ? {} : { ready_ms: Math.round(event.ready_ms) }),
       ...(stages && { stages_ms: stages }),
+      ...(evidence && { evidence }),
     },
   };
 }

@@ -1,4 +1,4 @@
-import { MINUTE, type Row } from "./rows";
+import { DAY, EVENT_DAYS, MINUTE, type Evidence, type Row } from "./rows";
 
 /** Set with `wrangler secret put`. Without a topic failures are still kept, and `GET /v1/pager` says that nobody is told. */
 export interface PagerEnv {
@@ -9,6 +9,8 @@ export interface PagerEnv {
 
 export const PAGER = {
   repeatMs: 5 * MINUTE,
+  /** When nobody signed in is among them, so a stranger cannot keep a phone ringing. */
+  strangersRepeatMs: 30 * MINUTE,
   quietMs: 10 * MINUTE,
   retryMs: MINUTE / 2,
   longestRetryMs: 10 * MINUTE,
@@ -16,6 +18,8 @@ export const PAGER = {
   fixesPerDay: 3,
   fixerTries: 3,
   mostLaunches: 100,
+  /** Longer than an event may wait in a browser, so a late copy never pages twice. */
+  rememberMs: (EVENT_DAYS + 1) * DAY,
 };
 export const NTFY_URL = "https://ntfy.sh/";
 
@@ -33,9 +37,13 @@ export const PAGES_SCHEMA = `
     closed_at INTEGER,
     launches TEXT NOT NULL
   );
+  CREATE TABLE paged (trace TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
 `;
 
-export interface Launch { trace: string; name: string; at: number; player: string | null; stage: string; error: string; code: string | null; build: string | null }
+export interface Launch {
+  trace: string; name: string; at: number; player: string | null; stage: string; error: string; code: string | null; build: string | null;
+  surface: string; sure: boolean; evidence?: Evidence;
+}
 export type Page = {
   id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number;
   fixer_at: number | null; fixer_tries: number; closed_at: number | null; launches: string;
@@ -49,11 +57,13 @@ export function sawFailure({ issue, shown, stuck, failed, trace }: Row) {
 
 export const launchOf = ({ trace, name, player, build, shown }: Row, now: number): Launch => ({
   trace: trace ?? "", name: name || shown.surface, at: now, player, build, stage: shown.stage, error: shown.error_class ?? "unknown", code: shown.photo_code,
+  // Silence after the page came may still be a game that plays, so nobody is sent to fix it.
+  surface: shown.surface, sure: shown.outcome !== "unsure", ...(shown.evidence && { evidence: shown.evidence }),
 });
 
 /** Signed-in failures of more than one player or game, close together. People signed out can page, but never start a fix. */
 export function confirmed(launches: Launch[]) {
-  const known = launches.filter(({ player }) => player !== null);
+  const known = launches.filter(({ player, sure, surface }) => player !== null && sure && surface !== "commons");
   return known.some(({ at }) => {
     const close = known.filter((each) => each.at >= at && each.at <= at + PAGER.confirmMs);
     const [players, names] = [new Set(close.map(({ player }) => player)), new Set(close.map(({ name }) => name))];
@@ -61,18 +71,31 @@ export function confirmed(launches: Launch[]) {
   });
 }
 
+const PROBES: Record<string, string> = {
+  both: "server and game page answer", api_only: "server answers, game page does not", game_only: "game page answers, server does not", neither: "nothing answers",
+};
+
+function evidenceLine({ html_ms: html, probe, game_status: status, cover, nav_type: from, retries, page_age_s: age, browser }: Evidence) {
+  return [
+    browser, html === undefined && "game page never came", probe && PROBES[probe], status !== undefined && status >= 400 && `game page said ${status}`,
+    cover === "missing" && "picture missing", retries && `try ${retries + 1}`,
+    from && !["navigate", "unknown"].includes(from) && `page opened by ${from}`, age !== undefined && `tab open ${Math.round(age / 60)} min`,
+  ].filter(Boolean).join(", ");
+}
+
 export function failureMessage({ id, count, told }: Page, launches: Launch[]) {
   const names = Map.groupBy(launches, ({ name }) => name);
   const last = launches[launches.length - 1];
   const signedOut = launches.filter(({ player }) => player === null).length;
   return {
-    title: told ? `Still failing: ${count} loads` : `${last.name} did not open`,
+    title: told ? `Still failing: ${count} loads` : `${last.name} ${last.sure ? "did not open" : "may not have opened"}`,
     message: [
       [...names].slice(0, 6).map(([name, list]) => `${name} ×${list.length}`).join(", "),
       `${last.error} in ${last.stage}${last.build ? `, build ${last.build.slice(0, 7)}` : ""}${signedOut ? `, ${signedOut} signed out` : ""}`,
+      last.evidence && evidenceLine(last.evidence),
       `${last.code ?? "No photo code"} · page ${id}`,
-    ].join("\n"),
-    priority: confirmed(launches) ? 5 : 4,
+    ].filter(Boolean).join("\n"),
+    priority: confirmed(launches) ? 5 : launches.some(({ sure }) => sure) ? 4 : 3,
     tags: ["rotating_light"],
   };
 }
@@ -84,8 +107,10 @@ export const quietMessage = ({ id, count }: Page) => ({
 });
 
 /** When a page next has something to say. `tried_at` is the last try, sent or not. */
-export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last_at: last }: Page) {
+export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last_at: last, launches }: Page) {
   const retry = failed && tried !== null ? tried + Math.min(PAGER.longestRetryMs, PAGER.retryMs * 2 ** (failed - 1)) : 0;
   if (count === told) return Math.max(last + PAGER.quietMs, retry);
-  return failed ? retry : tried === null ? 0 : tried + PAGER.repeatMs;
+  if (failed) return retry;
+  const known = (JSON.parse(launches) as Launch[]).some(({ player }) => player !== null);
+  return tried === null ? 0 : tried + (known ? PAGER.repeatMs : PAGER.strangersRepeatMs);
 }

@@ -101,7 +101,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
 
   protected now() { return Date.now(); }
 
-  ingest(batch: Batch): IngestResult {
+  async ingest(batch: Batch): Promise<IngestResult> {
     const now = this.now();
     const today = this.today(now);
     const before = total(today.dropped);
@@ -129,14 +129,15 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     try {
       this.db.transaction(() => {
         accepted = this.store(rows, now, drop);
-        paged = this.page(accepted, now);
+        // All that came, not only what the limits let in: an event may be dropped, but someone still saw that screen.
+        paged = this.page(sent, now);
         if (accepted.length) this.saveCounts(now);
       });
     } catch (error) {
       this.counts = null;
       throw error;
     }
-    if (paged) this.wake(now);
+    if (paged) await this.wake(now);
     this.saveCountsSometimes(now);
     this.broadcast(accepted, now);
     return { accepted: accepted.length, dropped: total(this.today(now).dropped) - before, retryAfter: null };
@@ -191,7 +192,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     return accepted;
   }
 
-  protected wake(at: number) { void this.ctx.storage.setAlarm(at); }
+  protected async wake(at: number) { await this.ctx.storage.setAlarm(at); }
 
   protected async post(url: string, body: object, headers: Record<string, string> = {}) {
     try {
@@ -207,11 +208,14 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
 
   private openPage() { return this.db.query<Page>("SELECT * FROM pages WHERE closed_at IS NULL ORDER BY id DESC LIMIT 1").toArray()[0]; }
 
-  /** Written with the events themselves, so a failure that was accepted is always told, even after a restart. */
+  /** Written with the events themselves, so a failure that came in is always told, even after a restart. */
   private page(rows: Row[], now: number) {
+    const spent = this.today(now).writes > this.limits.rowWritesPerDay - this.limits.reservedWrites;
     const failures = rows.filter(sawFailure);
     if (!failures.length) return false;
     const open = this.openPage();
+    // Under a flood one open page says enough, and what is kept back for the counts stays theirs.
+    if (spent && open) return false;
     const launches: Launch[] = open ? JSON.parse(open.launches) : [];
     let count = open?.count ?? 0;
     for (const row of failures) {
@@ -221,16 +225,15 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
         held.player ??= row.player;
         continue;
       }
-      const [{ n }] = this.db.query<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM incidents WHERE trace_prefix = ? AND json_extract(body, '$.trace') = ?", row.trace?.slice(0, 7) ?? "", row.trace).toArray();
-      // An older page already told of this launch, unless its other events came in just now.
-      if (n > failures.filter(({ trace }) => trace === row.trace).length) continue;
+      // An older page already told of this launch.
+      if (!this.write("INSERT OR IGNORE INTO paged (trace, at) VALUES (?, ?)", row.trace, now)) continue;
       launches.push(launchOf(row, now));
       count += 1;
     }
     const kept = JSON.stringify(launches.slice(-PAGER.mostLaunches));
     if (open) this.write("UPDATE pages SET last_at = ?, count = ?, launches = ? WHERE id = ?", count > open.count ? now : open.last_at, count, kept, open.id);
     else if (count) {
+      this.write("DELETE FROM paged WHERE at < ?", now - PAGER.rememberMs);
       this.write("INSERT INTO pages (opened_at, last_at, count, told, failed_sends, fixer_tries, launches) VALUES (?, ?, ?, 0, 0, 0, ?)", now, now, count, kept);
     }
     return count > 0;
@@ -241,10 +244,12 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const page = this.openPage();
     if (!page) return;
     const now = this.now();
+    this.today(now);
     if (dueAt(page) <= now) await this.tell(page, now);
     await this.callFixer(page, now);
     const next = this.openPage();
-    if (next) this.wake(Math.max(dueAt(next), this.now() + SECOND));
+    if (next) await this.wake(Math.max(dueAt(next), this.now() + SECOND));
+    this.saveCountsSometimes(now);
   }
 
   private async tell(page: Page, now: number) {
@@ -269,7 +274,10 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     this.write("UPDATE pages SET fixer_tries = fixer_tries + 1, fixer_at = ? WHERE id = ?", called ? now : null, page.id);
   }
 
-  pager() {
+  async pager() {
+    const open = this.openPage();
+    // The watchdog asks every few minutes, which also mends an open page that lost its alarm.
+    if (open && await this.ctx.storage.getAlarm() === null) await this.wake(Math.max(dueAt(open), this.now()));
     const pages = this.db.query<Page>("SELECT * FROM pages ORDER BY id DESC LIMIT 10").toArray();
     return {
       configured: Boolean(this.env.NTFY_TOPIC), fixer: Boolean(this.env.PAGER_FIXER_URL),

@@ -28,6 +28,13 @@ describe('the loading screen of a game', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('draws the game when its picture does not come', () => {
+    const {container} = render(<GameLoading game={GAME} art={<i data-testid="drawn" />} />);
+    expect(screen.queryAllByTestId('drawn')).toHaveLength(0);
+    fireEvent.error(container.querySelector('.cozy-load-lit'));
+    expect(screen.getAllByTestId('drawn')).toHaveLength(2);
+  });
+
   it('shows the picture, the name and how far along the game is', () => {
     const {container} = render(<Stage />);
     expect(screen.getByText('Bath Time')).toBeInTheDocument();

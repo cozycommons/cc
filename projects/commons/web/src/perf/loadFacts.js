@@ -1,4 +1,4 @@
-import {buildSha} from './incident.js';
+import {browserLabel, buildSha} from './incident.js';
 import {reporter} from './perfReports.js';
 
 export function makeLaunchId() {
@@ -13,19 +13,6 @@ function connectionType() {
     return ['4g', '3g', '2g', 'slow-2g'].includes(type) ? type : 'unknown';
   } catch {
     return 'unknown';
-  }
-}
-
-function browserLabel() {
-  try {
-    const ua = navigator?.userAgent || '';
-    const match = /(Edg|OPR|Firefox)\/(\d+)/.exec(ua) || /(Chrome|CriOS|FxiOS)\/(\d+)/.exec(ua)
-      || /(Version)\/(\d+).*Safari/.exec(ua);
-    if (!match) return undefined;
-    const names = {Edg: 'Edge', OPR: 'Opera', CriOS: 'Chrome iOS', FxiOS: 'Firefox iOS', Version: 'Safari'};
-    return `${names[match[1]] ?? match[1]} ${match[2]}`;
-  } catch {
-    return undefined;
   }
 }
 

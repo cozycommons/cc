@@ -141,6 +141,7 @@ def summarize(rows: list[dict]) -> dict:
             "worst": sorted(lines, key=lambda line: line["lost_ms_per_minute"] or 0, reverse=True)[:SHOWN]}
 
 
+LOAD_EVIDENCE = ("probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "page_age_s")
 LOAD_COLUMNS = "event_id,created_at,user_id,label,metadata"
 
 
@@ -290,6 +291,7 @@ def _load_line(row: dict) -> dict:
         "photo_code": meta.get("photo_code"),
         "build": meta.get("build"),
         "error": meta.get("error"),
+        **{name: meta[name] for name in LOAD_EVIDENCE if name in meta},
     }
 
 

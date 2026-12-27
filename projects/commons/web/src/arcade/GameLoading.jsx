@@ -55,7 +55,12 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
   const look = {...PLAIN, ...game?.loading};
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
-  const thumb = resolveThumb(game);
+  const [came, setCame] = useState(false);
+  const [lost, setLost] = useState(false);
+  const stuck = loading.stage === 'stuck';
+  const link = resolveThumb(game);
+  // Drawn here instead when the picture did not come either.
+  const thumb = art && (lost || (stuck && !came)) ? null : link;
   useEffect(() => {
     const began = performance.now();
     const creep = setInterval(() => setAsked(FIRST_STEP * (1 - Math.exp((began - performance.now()) / 1500))), 200);
@@ -66,12 +71,11 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
   best.current = Math.max(best.current, asked, loading.at);
   const at = best.current;
   const whole = Math.round(at * 100);
-  const stuck = loading.stage === 'stuck';
   const step = loading.label || look.says[Math.min(look.says.length - 1, Math.floor(at * look.says.length))];
   const more = loading.more
     || (stuck ? 'The game did not open. Check your internet, then try again.' : slow && 'Still loading. The first time takes the longest.');
   const colours = Object.fromEntries(COLOURS.map((name) => [`--load-${name}`, look[name]]));
-  const picture = (name) => (thumb ? <img className={name} src={thumb} alt="" /> : <div className={name}>{art}</div>);
+  const picture = (name) => (thumb ? <img className={name} src={thumb} alt="" onLoad={() => setCame(true)} onError={() => setLost(true)} /> : <div className={name}>{art}</div>);
   return (
     <div className={`cozy-load${stuck ? ' is-failed' : ''}`} style={{...colours, '--load-at': at}}>
       {thumb && look.ink === '#FFFFFF' && <img className="cozy-load-back" src={thumb} alt="" />}

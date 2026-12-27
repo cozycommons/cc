@@ -214,7 +214,9 @@ it('reports a launch once, on the trace its requests carried',async()=>{
  expect(reports()[0].request_id).toMatch(new RegExp(`^cz-${reports()[0].trace}-`));
  say('arcade-error');
  expect(screen.getByRole('alert')).toHaveTextContent(/Start a new game to retry\. CZ-/);
- expect(reports()).toHaveLength(1);
+ say('arcade-error');
+ expect(reports()).toHaveLength(2);
+ expect(reports()[1]).toMatchObject({outcome:'stuck',trace:reports()[0].trace,launch_id:reports()[0].launch_id,photo_code:expect.stringMatching(/^CZ-/)});
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();

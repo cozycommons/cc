@@ -1194,6 +1194,12 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
 - **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
   and so does a page whose code did not download. The page makes the code itself, so it works without a network.
   `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **What the screen adds.** Under the code are sign-in, how long the ticket and the game's page took, whether the server and
+  that page answer a plain request, the picture, the try, the browser and how long the page has been open. **Copy** takes it all.
+- **A frame that never comes.** On 2026-12-27 every new frame in one Safari tab stayed blank until the page was loaded again.
+  Kids now reports it, loads the page again by itself at most every 5 minutes, and comes back to the game.
+- **Someone is told.** Each of these screens [pages](../projects/perf/README.md#the-pager). A game that opens as its own page,
+  and the Halo and Modern Warfare lobbies, do not report their failures yet.
 - **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
   stamp shows the bundle hash and its report leaves the build out.
 - **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.

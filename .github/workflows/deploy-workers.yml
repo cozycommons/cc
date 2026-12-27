@@ -175,6 +175,24 @@ jobs:
             (cd "$project_dir" && npx wrangler deploy --config wrangler.jsonc)
           done <<< "$directories"
 
+      - name: Set the pager of the perf Worker
+        if: contains(fromJSON(steps.select.outputs.projects), 'projects/perf')
+        working-directory: projects/perf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PAGER_FIXER_URL: ${{ secrets.PAGER_FIXER_URL }}
+        run: |
+          set -euo pipefail
+          for name in NTFY_TOPIC NTFY_TOKEN PAGER_FIXER_URL; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name" --config wrangler.jsonc
+            fi
+          done
+
       # After the perf app, because it is bound to an entrypoint of it, and before the edge, whose wait depends on the VPS.
       - name: Deploy cc-perf-ingest Worker
         if: steps.select.outputs.perf_ingest == 'true'

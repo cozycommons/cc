@@ -29,6 +29,8 @@ NTFY = 'https://ntfy.sh/'
 CONFIG = tester.DEFAULT_KEY_FILE.parent
 STATE = Path.home() / '.local/state/cozy-commons/arcade-watch.json'
 INTERVAL = 300
+# The pager gathers failures of people signed out for half an hour before it tells of more.
+OVERDUE = 45 * 60
 
 
 class Failure(Exception):
@@ -117,7 +119,7 @@ def check_pager(now):
             since = page['opened_at']
             if launches:
                 since = launches[max(0, len(launches) - pending)]['at']
-            if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > 900:
+            if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > OVERDUE:
                 raise Failure('delivery overdue')
 
 
