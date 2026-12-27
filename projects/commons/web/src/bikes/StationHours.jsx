@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowRight, ChevronLeft, ChevronRight, Cloud, CloudDrizzle, CloudRain, CloudRainWind, RefreshCw, Snowflake, Sun, ThermometerSnowflake,
 } from 'lucide-react';
+import { hasPassed } from './Conditions.jsx';
 import { getJson, mins, useNow } from './live.js';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
@@ -300,8 +301,10 @@ export function weatherChoices({ live, scenarios }) {
 }
 
 // What a condition does to rides, and so to waits, in a few words.
-export function impact({ key, label, factor }) {
-  const title = key === 'live' ? `Now: ${midSentence(label)}` : TITLES[key] ?? label;
+export function impact({ key, label, factor, ...weather }) {
+  const falling = /^(drizzle|rain|heavy rain|snow, )/i.exec(label) && (label.startsWith('Snow') ? 'snow' : 'rain');
+  const title = key !== 'live' ? TITLES[key] ?? label
+    : falling && hasPassed(weather) ? `Earlier ${falling}` : `Now: ${midSentence(label)}`;
   const pct = cut(factor);
   if (Math.abs(pct) < 5) return `${title} · about as many rides as usual`;
   return `${title} · ${Math.abs(pct)}% ${pct > 0 ? 'fewer' : 'more'} rides (${slower(factor)})`;
@@ -324,7 +327,9 @@ function Weather({ weather, choices, chosen, onPick, trips, day, hour, need, sta
   const slot = `${shortDay(day)} ${hourName(hour)}`;
   const before = waitFor(trips.into[hour], trips.out[hour], need);
   const after = waitFor(trips.into[hour] * chosen.factor, trips.out[hour] * chosen.factor, need);
-  const title = !normal ? impact(chosen) : live ? impact(live) : 'Normal conditions';
+  const now = weather.live;
+  const title = !normal ? impact(chosen) : live ? impact(live)
+    : now?.temp_f != null ? `Now in NYC: ${now.temp_f}°F, ${now.summary} · normal ride volume` : 'Normal conditions';
   const said = need === 'ebike' && isTime(after) ? `${spelled(after)} for any bike if empty` : waitIf(after, need);
   const detail = !normal ? null : live ? 'Tap Live to see it on the chart.' : outlook(weather.scenarios);
   return (

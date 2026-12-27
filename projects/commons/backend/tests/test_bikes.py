@@ -932,7 +932,7 @@ def test_a_failed_forecast_is_not_asked_for_again_at_once(monkeypatch, cold_weat
         calls.append(1)
         raise OSError('down')
     monkeypatch.setattr(conditions, '_fetch', fail)
-    conditions._refresh()
+    assert conditions.forecast() is None
     assert conditions.cached_forecast() is None and calls == [1]
     assert not any(t.name == 'bikes-weather' for t in threading.enumerate())
 
@@ -975,3 +975,395 @@ def test_the_committed_day_profiles_tell_monday_from_friday(client, monkeypatch)
     for key in ('departures', 'arrivals'):
         for part, group in ((body[key][:24], range(5)), (body[key][24:], range(5, 7))):
             assert sum(sum(body['days'][d][key]) for d in group) / len(group) == pytest.approx(sum(part), rel=0.1)
+
+
+WEATHER_NOW = WEDNESDAY.replace(hour=16, minute=20)
+
+
+def weather_body(start=WEATHER_NOW, hours=None, quarters=None, count=15):
+    """An Open-Meteo answer from `start`'s hour: dry, 10°C and breezy, except `hours` (offset -> changes)
+    and `quarters` (slot -> mm, or (mm, cm)); slot 0 is the 15 minutes under way. As Open-Meteo stamps
+    them, an hour's rain is what fell in the hour before it: offset 1 is the hour under way."""
+    top = start.replace(minute=0)
+    rows = [{'temperature_2m': 10.0, 'apparent_temperature': 6.0, 'precipitation': 0.0, 'snowfall': 0.0,
+             'precipitation_probability': 5, 'wind_speed_10m': 20.0, 'weather_code': 0, 'is_day': 1, **(hours or {}).get(h, {})}
+            for h in range(count)]
+    slot = start.replace(minute=start.minute // 15 * 15)
+    body = {
+        'hourly': {'time': [(top + timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M') for h in range(count)],
+                   **{name: [row[name] for row in rows] for name in rows[0]}},
+        'daily': {'time': [start.date().isoformat()], 'temperature_2m_max': [14.4], 'temperature_2m_min': [5.0]},
+    }
+    if quarters is not None:
+        slots = [quarters.get(i, 0.0) for i in range(12)]
+        slots = [s if isinstance(s, tuple) else (s, 0.0) for s in slots]
+        # Stamped with the time each ends, as Open-Meteo does.
+        body['minutely_15'] = {'time': [(slot + timedelta(minutes=15 * (i + 1))).strftime('%Y-%m-%dT%H:%M') for i in range(12)],
+                               'precipitation': [mm for mm, _ in slots], 'snowfall': [cm for _, cm in slots]}
+    return body
+
+
+def rider(now=WEATHER_NOW, **body):
+    parsed = conditions.Forecast.parse(weather_body(now, **body))
+    return conditions.with_conditions({**MODEL, 'weather': WEATHER}, now, source=lambda: parsed)[1]['weather']
+
+
+def test_riding_weather_reads_the_enriched_forecast():
+    body = weather_body(hours={1: {'temperature_2m': 9.0, 'precipitation_probability': 12},
+                               2: {'weather_code': 61, 'precipitation': 1.0, 'precipitation_probability': 70}})
+    body['current'] = {'time': '2026-07-15T16:15', 'interval': 900, 'temperature_2m': 11.2, 'apparent_temperature': 7.8,
+                       'precipitation': 0.0, 'snowfall': 0.0, 'wind_speed_10m': 25.0, 'weather_code': 2, 'is_day': 1}
+    parsed = conditions.Forecast.parse(body)
+    model = {**MODEL, 'weather': WEATHER}
+
+    def at(now):
+        return conditions.with_conditions(model, now, source=lambda: parsed)[1]['weather']
+    now = at(WEATHER_NOW)
+    assert (now['temp_f'], now['feels_like_f'], now['wind_mph'], now['summary']) == (52, 46, 16, 'Partly cloudy')
+    assert (now['high_f'], now['low_f'], now['precip_prob'], now['location']) == (58, 41, 12, 'Central Park, NYC')
+    # The older keys, which the rates and the note use, are still the hour's.
+    assert (now['temp_c'], now['sky'], now['condition']) == (10, 'dry', 'clear')
+    # 5 PM's own temperature and wind, and the rain of 5 to 6 PM, which Open-Meteo stamps 6 PM.
+    assert now['next_hours'][0] == {'time': '2026-07-15T17:00-04:00', 'hour': 17, 'label': '5 PM', 'temp_f': 48, 'precip_prob': 70, 'precip_mm': 1.0, 'snow_cm': 0.0,
+                                    'sky': 'rain', 'summary': 'Rain', 'wind_mph': 12, 'is_day': True}
+    # Next hour the "current" reading is old, so that hour's own forecast answers.
+    later = at(WEATHER_NOW + timedelta(hours=1))
+    assert (later['temp_f'], later['feels_like_f'], later['wind_mph'], later['summary']) == (48, 43, 12, 'Rain')
+
+
+def test_a_forecast_of_only_temperature_rain_and_snow_still_works():
+    full = weather_body(hours={0: {'precipitation': 1.0}, 1: {'precipitation': 1.0}})
+    bare = {'hourly': {k: full['hourly'][k] for k in ('time', 'temperature_2m', 'precipitation', 'snowfall')}}
+    model = {**MODEL, 'weather': WEATHER}
+    old, new = (conditions.Forecast.parse(body) for body in (bare, full))
+    assert old.hours == new.hours and old.factors(model) == new.factors(model)
+    summary = conditions.with_conditions(model, WEATHER_NOW, source=lambda: old)[1]
+    weather = summary['weather']
+    assert (weather['temp_f'], weather['summary']) == (50, 'Rain')
+    assert [weather[k] for k in ('feels_like_f', 'wind_mph', 'weather_code', 'precip_prob', 'high_f', 'low_f')] == [None] * 6
+    assert set(routes.weather_now(summary)) == {'label', 'factor', 'note', 'sky', 'temp_c', 'precip_mm', 'snow_cm', 'unusual'}
+    one_hour = conditions.Forecast({WEATHER_NOW.strftime('%Y-%m-%dT%H'): (12.0, 0.0, 0.0)})
+    alone = conditions.with_conditions(model, WEATHER_NOW, source=lambda: one_hour)[1]['weather']
+    assert alone['next_precip'] is None and alone['next_hours'] == []
+    # Blocks that arrive empty or null are as good as missing.
+    odd = conditions.Forecast.parse({**bare, 'current': None, 'minutely_15': None, 'daily': {'time': None}})
+    assert conditions.riding_weather(odd, WEATHER_NOW)['temp_f'] == 50
+
+
+RAIN = {'precipitation': 1.0, 'precipitation_probability': 80}
+SNOW = {'precipitation': 0.5, 'snowfall': 0.4, 'temperature_2m': -1.0, 'precipitation_probability': 60}
+
+
+def soon(kind, in_min, at, prob, text):
+    return {'state': 'soon', 'kind': kind, 'in_min': in_min, 'at': at, 'prob': prob, 'text': text}
+
+
+def possible(at, prob, text, kind='rain'):
+    return {'state': 'possible', 'kind': kind, 'at': at, 'prob': prob, 'text': text}
+
+
+def active(kind, until_hour, until, text):
+    return {'state': 'active', 'kind': kind, 'until_hour': until_hour, 'until': until, 'text': text}
+
+
+DRY = {'state': 'dry', 'text': 'Dry next 12h'}
+
+
+@pytest.mark.parametrize('body, expected', [
+    ({}, DRY),
+    ({'quarters': {}}, DRY),
+    ({'count': 6}, None),  # too short to promise 12 dry hours
+    # Dry now: the 15-minute forecast is exact, the hourly one says "around".
+    ({'quarters': {3: 0.3}, 'hours': {2: RAIN}}, soon('rain', 40, '5 PM', 80, 'Rain in ~40 min')),
+    ({'quarters': {7: 0.3}, 'hours': {3: RAIN}}, soon('rain', 100, '6 PM', 80, 'Rain around 6 PM')),
+    # A 4:30 shower takes its chance from 4 to 5 PM, stamped 5 PM.
+    ({'quarters': {1: 0.3}, 'hours': {0: {'precipitation_probability': 0}, 1: RAIN}}, soon('rain', 10, '4:30 PM', 80, 'Rain in ~10 min')),
+    # Light steady rain is announced when it starts, not when it is heavier.
+    ({'quarters': {2: 0.05, 3: 0.05, 4: 0.3}, 'hours': {1: RAIN, 2: RAIN}}, soon('rain', 25, '4:45 PM', 80, 'Rain in ~25 min')),
+    ({'hours': {4: RAIN}}, soon('rain', 160, '7 PM', 80, 'Rain around 7 PM')),
+    ({'hours': {4: SNOW}}, soon('snow', 160, '7 PM', 60, 'Snow around 7 PM')),
+    ({'hours': {4: {'precipitation': 0.2, 'precipitation_probability': 45}}}, soon('rain', 160, '7 PM', 45, 'Rain around 7 PM')),
+    # Without a chance to go by, the amount alone decides.
+    ({'hours': {4: {'precipitation': 0.2, 'precipitation_probability': None}}}, soon('rain', 160, '7 PM', None, 'Rain around 7 PM')),
+    # Not likely enough to announce, or too likely to call dry.
+    ({'hours': {7: {'precipitation': 0.5, 'precipitation_probability': 12}}}, possible('10 PM', 12, 'Slight chance of rain around 10 PM (12%)')),
+    ({'quarters': {3: 0.3}, 'hours': {2: {'precipitation': 0.3, 'precipitation_probability': 12}}},
+     possible('5 PM', 12, 'Slight chance of rain around 5 PM (12%)')),
+    ({'hours': {3: {'precipitation_probability': 70}}}, possible('6 PM', 70, '70% chance of rain around 6 PM')),
+    ({'quarters': {}, 'hours': {3: {'precipitation_probability': 80}}}, possible('6 PM', 80, '80% chance of rain around 6 PM')),
+    ({'hours': {1: {'precipitation_probability': 70}}}, possible('5 PM', 70, '70% chance of rain before 5 PM')),
+    ({'hours': {3: {'precipitation_probability': 70, 'temperature_2m': -3.0}, 2: {'temperature_2m': -3.0}}},
+     possible('6 PM', 70, '70% chance of snow around 6 PM', 'snow')),
+    ({'hours': {2: {'precipitation_probability': 32}, 5: {'precipitation_probability': 75}}}, possible('8 PM', 75, '75% chance of rain around 8 PM')),
+    ({'hours': {4: {'precipitation': 0.1, 'precipitation_probability': 29}}}, DRY),
+    ({'hours': {4: {'precipitation': 0.1, 'precipitation_probability': 29, 'weather_code': 51}}}, possible('7 PM', 29, 'Slight chance of rain around 7 PM (29%)')),
+    # Conflicting hourly rain in a covered dry-quarter hour stays possible, never dry.
+    ({'quarters': {}, 'hours': {2: {'precipitation': 0.5, 'precipitation_probability': 12}}},
+     possible('5 PM', 12, 'Slight chance of rain around 5 PM (12%)')),
+    ({'quarters': {}, 'hours': {2: RAIN}}, possible('5 PM', 80, '80% chance of rain around 5 PM')),
+    # A slight chance does not hide the real thing behind it.
+    ({'hours': {2: {'precipitation': 0.3, 'precipitation_probability': 15}, 6: RAIN}}, soon('rain', 280, '9 PM', 80, 'Rain around 9 PM')),
+    ({'hours': {14: RAIN}}, DRY),
+    # Falling now. Rows stamped 5 and 6 PM are rain from 4 to 6.
+    ({'hours': {1: RAIN, 2: RAIN}}, active('rain', 18, '6 PM', 'Rain until ~6 PM')),
+    ({'hours': {1: SNOW}}, active('snow', 17, '5 PM', 'Snow until ~5 PM')),
+    ({'hours': {h: RAIN for h in range(15)}}, active('rain', None, None, 'Rain for 12+ hrs')),
+    ({'hours': {0: RAIN, 1: RAIN}, 'count': 2}, active('rain', None, None, 'Rain now')),
+    ({'hours': {1: RAIN, 2: RAIN}, 'quarters': {0: 0.4, 1: 0.4}}, active('rain', 16, '4:45 PM', 'Rain until ~4:45 PM')),
+    ({'hours': {1: SNOW}, 'quarters': {0: (0.1, 0.1)}}, active('snow', 16, '4:30 PM', 'Snow until ~4:30 PM')),
+    # Rain through the whole 15-minute forecast cannot end before it does.
+    ({'hours': {1: RAIN, 2: RAIN, 3: RAIN}, 'quarters': {i: 0.4 for i in range(12)}}, active('rain', 19, '7 PM', 'Rain until ~7 PM')),
+    # It rained earlier in this hour, or in the one before, but has stopped.
+    ({'hours': {1: RAIN}, 'quarters': {}}, DRY),
+    ({'hours': {0: RAIN}}, DRY),
+])
+def test_next_precip_says_when_rain_or_snow_starts_or_stops(body, expected):
+    assert rider(**body)['next_precip'] == expected
+
+
+def test_hourly_and_15_minute_rows_tell_the_same_shower():
+    # Rain from 6 to 7 PM: the hourly row stamped 7 PM, and four quarters stamped 6:15 to 7.
+    hours, quarters = {3: RAIN}, {7: 0.25, 8: 0.25, 9: 0.25, 10: 0.25}
+    hourly, exact = rider(hours=hours), rider(hours=hours, quarters=quarters)
+    assert hourly['next_precip'] == exact['next_precip'] == soon('rain', 100, '6 PM', 80, 'Rain around 6 PM')
+    wet = [h['label'] for h in hourly['next_hours'] if h['precip_mm']]
+    assert wet == ['6 PM'] and hourly['next_hours'][1]['precip_prob'] == 80
+    # Once it is falling, both say it stops at 7.
+    six = WEATHER_NOW.replace(hour=18, minute=5)
+    hourly, exact = rider(six, hours={1: RAIN}), rider(six, hours={1: RAIN}, quarters=dict.fromkeys(range(4), 0.25))
+    assert hourly['next_precip'] == exact['next_precip'] == active('rain', 19, '7 PM', 'Rain until ~7 PM')
+    assert hourly['precip_prob'] == exact['precip_prob'] == 80
+
+
+def with_reading(now=WEATHER_NOW, taken='2026-07-15T16:15', reading=None, **body):
+    raw = weather_body(now, **body)
+    raw['current'] = {'time': taken, 'interval': 900, 'temperature_2m': 10.0, 'precipitation': 0.0, 'snowfall': 0.0, 'weather_code': 0, **(reading or {})}
+    parsed = conditions.Forecast.parse(raw)
+    return conditions.with_conditions({**MODEL, 'weather': WEATHER}, now, source=lambda: parsed)[1]
+
+
+@pytest.mark.parametrize('reading, summary, kind', [
+    ({'precipitation': 0.3, 'weather_code': 61}, 'Rain', 'rain'), ({'precipitation': 0.3, 'weather_code': 3}, 'Rain', 'rain'),
+    ({'weather_code': 80}, 'Rain', 'rain'), ({'precipitation': 0.1, 'snowfall': 0.07, 'weather_code': 73}, 'Snow', 'snow'),
+])
+@pytest.mark.parametrize('quarters', [None, {}])
+def test_rain_that_just_started_is_never_called_dry(reading, summary, kind, quarters):
+    weather = with_reading(reading=reading, quarters=quarters)['weather']
+    assert (weather['summary'], weather['next_precip']['state'], weather['next_precip']['kind']) == (summary, 'active', kind)
+    assert weather['next_precip']['text'] == f'{kind.capitalize()} ' + ('until ~5 PM' if quarters is None else 'ending soon')
+
+
+def test_rain_that_just_stopped_is_over_though_the_hour_still_counts_it():
+    summary = with_reading(hours={0: RAIN, 1: RAIN}, quarters={})
+    weather = summary['weather']
+    assert (weather['summary'], weather['next_precip']) == ('Clear', DRY)
+    assert weather['condition'] == 'rain' and summary['factor'] < 0.9
+    # The rates' own words are unchanged.
+    assert conditions.describe(summary).startswith('Rain, 10°C: about')
+
+
+def test_an_old_reading_gives_way_to_the_15_minute_forecast():
+    now = WEATHER_NOW.replace(minute=50)
+    old = with_reading(now, reading={'precipitation': 0.3, 'weather_code': 61}, hours={1: RAIN}, quarters={})['weather']
+    assert old['next_precip'] == DRY and old['summary'] == 'Clear'
+
+
+@pytest.mark.parametrize('block, value', [
+    ('minutely_15', {'time': ['soon', None, 7, '2026-07-15T16:45'], 'precipitation': ['wet', {}, 1, 'x'], 'snowfall': 3}),
+    ('minutely_15', [1, 2]), ('current', {'time': 'now', 'weather_code': 'rain'}), ('current', {'time': '2026-07-15T16:15', 'weather_code': [61]}),
+    ('current', 'wet'), ('daily', {'time': 5, 'temperature_2m_max': ['hot']}), ('utc_offset_seconds', 'EST'),
+])
+def test_malformed_extras_do_not_cost_the_rates_their_weather(block, value):
+    good = weather_body(hours={0: RAIN})
+    model = {**MODEL, 'weather': WEATHER}
+    parsed = conditions.Forecast.parse({**good, block: value})
+    assert parsed.factors(model) == conditions.Forecast.parse(good).factors(model)
+    served, summary = conditions.with_conditions(model, WEATHER_NOW, source=lambda: parsed)
+    assert conditions.hour_factor(served, WEATHER_NOW) == summary['factor'] < 0.9
+    assert summary['weather']['temp_f'] == 50 and summary['weather']['next_precip'] == DRY
+
+
+def test_words_that_fail_leave_the_factor(monkeypatch):
+    def broken(*_):
+        raise TypeError('odd')
+    monkeypatch.setattr(conditions, 'riding_weather', broken)
+    summary = with_reading(hours={0: RAIN})
+    assert summary['factor'] < 0.9 and summary['weather']['condition'] == 'rain' and 'temp_f' not in summary['weather']
+    assert routes.weather_now(summary)['label'] == 'Rain'
+
+
+@pytest.mark.parametrize('start, offset, labels, first', [
+    # 2 AM never comes on March 8, and 1 AM comes twice on November 1.
+    (datetime(2026, 3, 8, 0, 20), -5, ['1 AM', '3 AM', '4 AM', '5 AM', '6 AM', '7 AM'], '2026-03-08T01:00-05:00'),
+    (datetime(2026, 11, 1, 0, 20), -4, ['1 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM'], '2026-11-01T01:00-04:00'),
+])
+def test_the_strip_crosses_a_clock_change(start, offset, labels, first):
+    # Open-Meteo writes the whole answer in one offset, so its stamps run on without a jump.
+    body = {**weather_body(start, hours={h: {'temperature_2m': float(h)} for h in range(15)} | {3: {**RAIN, 'temperature_2m': 3.0}}),
+            'utc_offset_seconds': offset * 3600}
+    parsed = conditions.Forecast.parse(body)
+    weather = conditions.riding_weather(parsed, start.replace(tzinfo=routes.NEW_YORK))
+    strip = weather['next_hours']
+    assert [h['label'] for h in strip] == labels and strip[0]['time'] == first
+    assert len({h['time'] for h in strip}) == 6
+    stamps = [datetime.fromisoformat(h['time']).timestamp() for h in strip]
+    assert [b - a for a, b in zip(stamps, stamps[1:])] == [3600] * 5
+    # One real hour per column, and the rain stamped three hours on falls in the third.
+    assert [h['temp_f'] for h in strip] == [round(h * 1.8 + 32) for h in range(1, 7)]
+    assert [bool(h['precip_mm']) for h in strip] == [False, True, False, False, False, False]
+    assert weather['next_precip']['text'] == f'Rain around {labels[1]}'
+
+
+def test_the_next_hours_run_past_midnight():
+    late = WEDNESDAY.replace(hour=22, minute=40)
+    weather = rider(late, hours={4: RAIN})
+    assert [(h['hour'], h['label']) for h in weather['next_hours']] == [
+        (23, '11 PM'), (0, '12 AM'), (1, '1 AM'), (2, '2 AM'), (3, '3 AM'), (4, '4 AM')]
+    assert weather['next_precip']['text'] == 'Rain around 1 AM'
+
+
+def test_the_forecast_is_one_small_request(monkeypatch):
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self, limit):
+            import json
+            return json.dumps(weather_body()).encode()[:limit]
+    monkeypatch.setattr(conditions.urllib.request, 'urlopen', lambda url, timeout: calls.append(url) or Response())
+    conditions.reset_cache()
+    try:
+        assert all(REAL_FORECAST() is not None and REAL_CACHED() is not None for _ in range(3))
+    finally:
+        conditions.reset_cache()
+    assert len(calls) == 1 and 'latitude=40.7812&longitude=-73.9665' in calls[0]
+    assert 'forecast_minutely_15=12' in calls[0] and 'apikey' not in calls[0]
+
+
+def test_live_never_waits_for_the_weather(client, monkeypatch, cold_weather):
+    http, _ = client
+    fetches, release, entered = cold_weather
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    for _ in range(3):
+        body = http.get('/bikes/live').json()
+        assert body['weather'] is None and body['stations']['id'] == [PENN.short_name]
+    assert entered.wait(10) and len(fetches) == 1
+    release.set()
+    fetches[0].join(10)
+    weather = http.get('/bikes/live').json()['weather']
+    assert (weather['temp_f'], weather['summary'], weather['unusual']) == (54, 'Rain', True)
+    assert weather['note'].startswith('Rain, 12°C') and len(fetches) == 1
+
+
+def test_weather_route_and_station_hours_carry_the_riding_weather(client, monkeypatch):
+    http, _ = client
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    down = http.get('/bikes/weather').json()
+    assert (down['weather'], down['factor'], down['note']) == (None, 1.0, None)
+
+    parsed = conditions.Forecast.parse(weather_body(datetime.now(routes.NEW_YORK), hours={0: RAIN, 1: RAIN}))
+    for source in ('forecast', 'cached_forecast'):
+        monkeypatch.setattr(conditions, source, lambda: parsed)
+    body = http.get('/bikes/weather').json()
+    assert body['attribution'] == 'Central Park, NYC · Open-Meteo' and body['factor'] == body['weather']['factor'] < 0.9
+    assert (body['weather']['temp_f'], body['weather']['wind_mph']) == (50, 12) and len(body['weather']['next_hours']) == 6
+    live = http.get('/bikes/stations/6230.04/hours').json()['weather']['live']
+    assert live['label'] == 'Rain' and live['unusual'] is True
+    assert all(live[key] == body['weather'][key] for key in routes.RIDING)
+    answer = http.get('/bikes/wait', params={'lat': PENN.lat, 'lng': PENN.lng}).json()
+    assert answer['conditions']['weather']['feels_like_f'] == 43
+
+
+def test_overlapping_answers_share_one_cold_fetch(client, monkeypatch, cold_weather):
+    http, _ = client
+    fetches, release, entered = cold_weather
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    place, answers = {'lat': PENN.lat, 'lng': PENN.lng}, []
+    # The map starts a fetch and does not wait for it.
+    assert http.get('/bikes/live').json()['weather'] is None
+    assert entered.wait(10)
+    asking = [threading.Thread(target=lambda: answers.append(http.get('/bikes/wait', params=place).json())) for _ in range(2)]
+    for thread in asking:
+        thread.start()
+    asking[0].join(0.3)
+    assert not answers  # held until that same fetch lands
+    assert http.get('/bikes/live').json()['weather'] is None
+    release.set()
+    for thread in asking:
+        thread.join(10)
+    assert [a['conditions']['weather']['summary'] for a in answers] == ['Rain', 'Rain']
+    assert len(fetches) == 1
+    assert http.get('/bikes/live').json()['weather']['fetched_at'][:10] == datetime.now(routes.NEW_YORK).date().isoformat()
+
+
+def test_a_later_departure_gets_the_weather_for_then(client, monkeypatch):
+    http, _ = client
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    now = datetime.now(routes.NEW_YORK)
+    raw = weather_body(now, hours={h: RAIN for h in range(4, 15)}, count=30)
+    raw['current'] = {'time': now.strftime('%Y-%m-%dT%H:%M'), 'temperature_2m': 30.0, 'weather_code': 95}
+    parsed = conditions.Forecast.parse(raw)
+    monkeypatch.setattr(conditions, 'forecast', lambda: parsed)
+    trip = {'from_lat': PENN.lat, 'from_lng': PENN.lng, 'to_lat': OPEN.lat, 'to_lng': OPEN.lng}
+
+    def leaving(minutes):
+        depart = (now + timedelta(minutes=minutes)).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+        return http.get('/bikes/plan', params={**trip, 'depart': depart}).json()['conditions']['weather']
+    soon_enough, later = leaving(10), leaving(60)
+    assert 'at' not in soon_enough and soon_enough['summary'] == 'Storm'
+    then = now + timedelta(minutes=60)
+    assert later['at'].startswith(f"At {then.hour % 12 or 12}") and later['at'].split()[2] == f'{then:%p}'
+    assert (later['temp_f'], later['summary']) == (50, 'Clear')
+    six, body = WEATHER_NOW.replace(hour=18, minute=30), weather_body(WEATHER_NOW, hours={3: RAIN, 4: RAIN}, quarters={7: 0.3})
+    text = conditions.riding_weather(conditions.Forecast.parse(body), six - timedelta(minutes=40), ahead=True)['next_precip']['text']
+    assert text == 'Rain around 6 PM'
+
+
+def test_a_missing_quarter_does_not_mark_a_wet_hour_covered_or_dry():
+    # Drop the 5:30 PM quarter (index 5) while 5:45 PM stays present: 5–6 PM is not continuously covered.
+    raw = weather_body(hours={2: {'precipitation': 0.5, 'precipitation_probability': 12}}, quarters={})
+    for key in ('time', 'precipitation', 'snowfall'):
+        del raw['minutely_15'][key][5]
+    low = conditions.riding_weather(conditions.Forecast.parse(raw), WEATHER_NOW)['next_precip']
+    assert low == possible('5 PM', 12, 'Slight chance of rain around 5 PM (12%)')
+
+    raw_likely = weather_body(hours={2: RAIN}, quarters={})
+    for key in ('time', 'precipitation', 'snowfall'):
+        del raw_likely['minutely_15'][key][5]
+    likely = conditions.riding_weather(conditions.Forecast.parse(raw_likely), WEATHER_NOW)['next_precip']
+    assert likely == soon('rain', 40, '5 PM', 80, 'Rain around 5 PM')
+
+
+@pytest.mark.parametrize('rain_hour, expected_text', [
+    ({'precipitation': 0.5, 'precipitation_probability': 12}, 'Slight chance of rain before 6 PM (12%)'),
+    (RAIN, '80% chance of rain before 6 PM'),
+])
+def test_hour_boundary_conflict_stays_possible_instead_of_dry(rain_hour, expected_text):
+    # At 5:00 PM, none of the 5-6 PM hour's rain could have fallen earlier, so dry quarters stay possible, not dry.
+    five = WEATHER_NOW.replace(hour=17, minute=0)
+    at_five = rider(five, hours={1: rain_hour}, quarters={})['next_precip']
+    assert at_five['state'] == 'possible' and at_five['text'] == expected_text
+
+
+def test_live_model_uses_real_elapsed_time_across_dst_fall_back(monkeypatch):
+    # 1:30 AM EDT (fold=0) -> 1:15 AM EST (fold=1) is 45 real minutes ahead, though wall time looks 15 min behind.
+    now_edt = datetime(2026, 11, 1, 1, 30, tzinfo=routes.NEW_YORK, fold=0)
+    later_est = datetime(2026, 11, 1, 1, 15, tzinfo=routes.NEW_YORK, fold=1)
+    seen = []
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now_edt
+
+    monkeypatch.setattr(routes, 'datetime', FakeDatetime)
+    monkeypatch.setattr(routes, 'load_model', hours_model)
+    monkeypatch.setattr(routes.gbfs, 'alerts', lambda _: [])
+    monkeypatch.setattr(conditions, 'with_conditions', lambda model, when, ahead=False: (seen.append(ahead), (model, {'weather': None, 'factor': 1.0, 'holiday': None}))[1])
+    routes.live_model(later_est)
+    assert seen == [True]

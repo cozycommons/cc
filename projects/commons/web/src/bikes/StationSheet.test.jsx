@@ -378,6 +378,15 @@ describe('inline typical hours and weather', () => {
     expect(screen.queryByRole('button', { name: /^Live/ })).toBeNull();
   });
 
+  it('says what it is like in New York now on an ordinary day', async () => {
+    serve(hoursBody({ live: { ...LIVE_RAIN, label: 'Clear', factor: 1.03, unusual: false, temp_f: 54, summary: 'Clear' } }));
+    render(<StationHours station="a" />);
+    expect((await screen.findByRole('group', { name: 'Preview weather' })).textContent).toBe('NormalRainHeavy<32°FSnow');
+    expect(said()).toBe('Now in NYC: 54°F, Clear · normal ride volumeRain cuts rides by ~57% (~2.3× waits), snow by ~37–83%.');
+    fireEvent.click(screen.getByRole('button', { name: 'Rain' }));
+    expect(said()).toContain('Rain · 57% fewer rides');
+  });
+
   it('says what weather does to the wait for a dock when a dock is what you need', async () => {
     render(<StationHours station="a" need="dock" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Rain' }));
@@ -474,6 +483,11 @@ describe('inline typical hours and weather', () => {
     expect([week[0].out[8], week[4].into[18]]).toEqual([6.5, 2.5]);
     expect(week).toHaveLength(8);
     expect(impact({ key: 'x', label: 'Fog', factor: 1 })).toBe('Fog · about as many rides as usual');
+    const wet = { key: 'live', label: 'Rain', factor: 0.426 };
+    expect(impact({ ...wet, summary: 'Rain', next_precip: { state: 'active' } })).toBe('Now: rain · 57% fewer rides (~2.3× waits)');
+    expect(impact({ ...wet, summary: 'Clear', next_precip: { state: 'dry' } })).toBe('Earlier rain · 57% fewer rides (~2.3× waits)');
+    expect(impact({ ...wet, label: 'Snow, below 32°F', summary: 'Cloudy' })).toBe('Earlier snow · 57% fewer rides (~2.3× waits)');
+    expect(impact({ ...wet, label: 'Snow on ground', summary: 'Clear' })).toBe('Now: snow on ground · 57% fewer rides (~2.3× waits)');
     expect(impact(SCENARIOS[0])).toBe('Clear · 7% more rides (~0.9× waits)');
   });
 
