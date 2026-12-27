@@ -251,8 +251,7 @@ def test_fresh_app_sign_in_returns_to_requested_app(edge, monkeypatch, fetch_met
     oauth_state = central_login.cookies[LOGIN]
 
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'access_token': 'owner-token'}
 
@@ -297,8 +296,7 @@ def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
     api.hosted_auth.pending.get(app_state, consume=True)
 
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'access_token': 'owner-token'}
 
@@ -322,8 +320,7 @@ def test_pkce_callback_requires_matching_browser_and_seals_tokens(hosted, monkey
     assert 'code_challenge_method=s256' in start.headers['location']
     assert c.get('/_commons/callback?code=code', headers={'Cookie': ''}).status_code == 400
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'access_token': 'owner-token', 'refresh_token': 'sealed-refresh', 'expires_in': 3600}
     def post(self, url, **kwargs):
@@ -1616,24 +1613,24 @@ class Supabase:
     """Supabase Auth and Fridge as the manager sees them, with answers a test can break."""
 
     def __init__(self, api, monkeypatch):
-        self.api, self.calls, self.issued = api, [], 0
-        self.user, self.refresh, self.metadata = None, None, {}  # an HTTP status, or an exception to raise
+        self.api, self.issued = api, 0
+        self.user, self.refresh, self.metadata = None, None, {}  # an HTTP status, a 200 body, or an exception to raise
         claims = {'sub': OWNER, 'iss': 'https://project.supabase.co/auth/v1', 'aud': 'authenticated', 'role': 'authenticated'}
         self.body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')
 
         def answer(request):
-            self.calls.append(request.url.path)
             broken = self.user if request.url.path.endswith('/user') else self.refresh
             if isinstance(broken, Exception):
                 raise broken
-            if broken:
+            if isinstance(broken, int):
                 return httpx.Response(broken, json={})
+            if broken is not None:
+                return httpx.Response(200, content=json.dumps(broken))
             if request.url.path.endswith('/user'):
                 return httpx.Response(200, json={'id': OWNER, 'role': 'authenticated', 'app_metadata': self.metadata,
                                                  'user_metadata': {'commons_test_account': True}})
             self.issued += 1
-            return httpx.Response(200, json={
-                'access_token': self.token(self.issued), 'refresh_token': f'refresh-{self.issued}', 'expires_in': 3600})
+            return httpx.Response(200, json=self.renewal(self.issued))
 
         client = httpx.Client
         monkeypatch.setattr(sys.modules['app_runtime.hosted_auth'].httpx, 'Client',
@@ -1642,6 +1639,10 @@ class Supabase:
 
     def token(self, number):
         return f'header.{self.body}.{number}'
+
+    def renewal(self, number, **changes):
+        return {'access_token': self.token(number), 'refresh_token': f'refresh-{number}', 'expires_in': 3600,
+                'user': {'id': OWNER}, **changes}
 
     def sign_in(self, **options):
         return f'{SESSION}=' + self.api.hosted_auth.new_session(TRIP_HOST, self.token(0), **options)
@@ -1659,7 +1660,12 @@ SOON = {'refresh_token': 'refresh-0', 'expires_in': 60}
 LATE = {'refresh_token': 'refresh-0', 'expires_in': -1}
 
 
-@pytest.mark.parametrize('broken', [429, 500, 503, httpx.ReadTimeout('slow'), httpx.ConnectError('down')])
+@pytest.mark.parametrize('broken', [
+    429, 500, 503, httpx.ReadTimeout('slow'), httpx.ConnectError('down'), [], 'user', {}, {'id': OWNER},
+    {'role': 'authenticated'}, {'id': 'nobody', 'role': 'authenticated'}, {'id': 7, 'role': 'authenticated'},
+    {'id': OWNER, 'role': None}, {'id': VIEWER, 'role': 'authenticated'},
+    {'id': OWNER, 'role': 'authenticated', 'app_metadata': 'none'},
+])
 def test_an_upstream_failure_is_a_503_and_never_a_sign_out(supabase, broken):
     c, _, auth = supabase
     cookie = auth.sign_in()
@@ -1751,7 +1757,7 @@ def test_only_supabase_app_metadata_marks_a_test_account(supabase):
         assert edge_check(c, cookie=cookie).json().get('test_account', False) is marked
 
 
-@pytest.mark.parametrize('stuck', ['user', 'fridge'])
+@pytest.mark.parametrize('stuck', ['user', 'fridge', 'sign-in'])
 def test_the_manager_answers_before_the_edge_gives_up(supabase, monkeypatch, stuck):
     c, api, auth = supabase
     cookie, release = auth.sign_in(), Event()
@@ -1759,11 +1765,45 @@ def test_the_manager_answers_before_the_edge_gives_up(supabase, monkeypatch, stu
         assert module.ANSWER_S < 8
         monkeypatch.setattr(module, 'ANSWER_S', 0.2)
     hang = lambda *_: release.wait(5) and (200, b'{}')  # noqa: E731
-    if stuck == 'user':
-        monkeypatch.setattr(api.hosted_auth, 'user', hang)
-    else:
-        monkeypatch.setattr(api, '_fridge_upstream', hang)
+    c.get('/_commons/login')
+    target, name = {'user': (api.hosted_auth, 'user'), 'fridge': (api, '_fridge_upstream'),
+                    'sign-in': (api.hosted_auth, 'exchange_code')}[stuck]
+    monkeypatch.setattr(target, name, hang)
     started = time.monotonic()
-    answer = c.get('/_commons/fridge/library', headers={**relay_headers(), 'Cookie': cookie})
+    answer = (c.get('/_commons/callback?code=code') if stuck == 'sign-in' else
+              c.get('/_commons/fridge/library', headers={**relay_headers(), 'Cookie': cookie}))
     assert (answer.status_code, time.monotonic() - started < 2) == (503, True)
     release.set()
+
+
+
+@pytest.mark.parametrize('changes', [
+    {'access_token': ''}, {'access_token': None}, {'access_token': 'not-a-jwt'}, {'access_token': 'a.W10.b'},
+    {'refresh_token': ''}, {'refresh_token': None}, {'user': None}, {'user': {}}, {'user': {'id': VIEWER}},
+    {'expires_in': 0}, {'expires_in': '3600'},
+])
+def test_an_incomplete_renewal_never_replaces_working_tokens(supabase, changes):
+    c, api, auth = supabase
+    soon, late = auth.sign_in(**SOON), auth.sign_in(**LATE)
+    auth.refresh = auth.renewal(9, **changes)
+    assert edge_check(c, cookie=soon).json() == SIGNED_IN
+    assert edge_check(c, cookie=late).status_code == 503
+    for cookie in (soon, late):
+        held = api.hosted_auth.sessions.get(cookie.split('=', 1)[1])
+        assert (held['token'], held['refresh_token']) == (auth.token(0), 'refresh-0')
+    auth.refresh = None
+    assert edge_check(c, cookie=late).json() == SIGNED_IN
+
+
+@pytest.mark.parametrize(('exchange', 'user', 'status'), [
+    (429, None, 503), (500, None, 503), (503, None, 503), (401, None, 503), ({}, None, 503),
+    (httpx.ReadTimeout('slow'), None, 503), (httpx.ConnectError('down'), None, 503),
+    (None, 503, 503), (None, {}, 503), (400, None, 401), (404, None, 401), (None, 403, 401), (None, None, 303),
+])
+def test_an_outage_while_signing_in_is_a_503(supabase, exchange, user, status):
+    c, _, auth = supabase
+    c.get('/_commons/login')
+    auth.refresh, auth.user = exchange, user
+    answer = c.get('/_commons/callback?code=code')
+    assert answer.status_code == status
+    assert (SESSION in answer.cookies) is (status == 303)

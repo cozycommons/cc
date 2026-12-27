@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { SproutApp } from "./app";
 import { directSqlExecutor } from "./direct-sql";
-import { failureResponse, logFailure, startTwice, unavailable } from "./failures";
+import { failureResponse, logFailure, READ_AGAIN_S, startTwice, unavailable } from "./failures";
 import { runSproutMigrations } from "./migrations";
 import { route } from "./routing";
 import { SpeechBrokerDO } from "./speechBroker";
@@ -51,7 +51,7 @@ export class SproutAppDO extends DurableObject<Env> {
       this.app ??= startTwice(() => this.start());
     } catch (error) {
       logFailure("startup", error, { status: 503 }, request);
-      return unavailable();
+      return unavailable(READ_AGAIN_S);
     }
     if (new URL(request.url).pathname === testResetPath) return this.reset(request);
     return this.app.fetch(request);

@@ -46,7 +46,8 @@ function errorName(error: unknown): string {
   return typeof name === "string" && ERROR_NAMES.has(name) ? name : "Other";
 }
 
-const READ_AGAIN_S = 5;
+/** Longer than the browser keeps repeating a read, for work that was already repeated here. */
+export const READ_AGAIN_S = 5;
 
 type Outcome = { status: number } | { retrying: true };
 

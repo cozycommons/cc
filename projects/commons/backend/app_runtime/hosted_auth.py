@@ -166,9 +166,33 @@ def signed_in_tokens(data):
     if not isinstance(data, dict):
         raise ValueError('Invalid sign-in answer')
     token, refresh_token, expires_in = data.get('access_token'), data.get('refresh_token'), data.get('expires_in', 3600)
-    if not isinstance(token, str) or not isinstance(refresh_token, str | None) or not isinstance(expires_in, int):
+    if (not isinstance(token, str) or not token or refresh_token == '' or not isinstance(refresh_token, str | None)
+            or type(expires_in) is not int or expires_in <= 0):
         raise ValueError('Invalid sign-in answer')
     return {'token': token, 'refresh_token': refresh_token, 'expires_in': expires_in}
+
+
+def token_claims(token):
+    """What a token says. Nothing here is verified, so ask Supabase about the token first."""
+    try:
+        encoded = token.split('.')[1]
+        claims = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
+    except IndexError:
+        raise ValueError('Invalid token') from None
+    if not isinstance(claims, dict):
+        raise ValueError('Invalid token')
+    return claims
+
+
+def renewed_tokens(data, held):
+    """A complete renewal for the same user. Anything less must not replace tokens that still work."""
+    renewal = signed_in_tokens(data)
+    user = data.get('user')
+    owner = token_claims(held['token']).get('sub')
+    if (not renewal['refresh_token'] or not owner or not isinstance(user, dict) or user.get('id') != owner
+            or token_claims(renewal['token']).get('sub') != owner):
+        raise ValueError('Incomplete renewal')
+    return renewal
 
 
 class VerifiedUser(str):
@@ -260,7 +284,7 @@ class HostedAuth:
                     return None
                 if status != 200:
                     raise HTTPException(503, AUTH_UNAVAILABLE)
-                renewal = signed_in_tokens(data)
+                renewal = renewed_tokens(data, held)
             except (HTTPException, ValueError):
                 if held['token_expires_at'] > time.time():
                     return held['token']
@@ -288,24 +312,41 @@ class HostedAuth:
         if status != 200:
             raise HTTPException(503, AUTH_UNAVAILABLE)
         try:
-            if data.get('is_anonymous') or data.get('role') != 'authenticated':
-                return None
-            user_id = str(UUID(data['id']))
+            user_id, role, metadata = str(UUID(data['id'])), data['role'], data.get('app_metadata') or {}
             # Decode only AFTER Auth has validated this exact access token. No
             # unverified claim or user_metadata can establish identity/access.
-            encoded = token.split('.')[1]
-            claims = json.loads(base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)))
-            if (claims.get('sub') != user_id or claims.get('iss') != self.settings.supabase_url + '/auth/v1'
-                    or claims.get('aud') != 'authenticated' or claims.get('role') != 'authenticated'):
-                return None
-            client_id = claims.get('client_id')
-            if client_id is not None and client_id != self.settings.mcp_client_id:
-                return None
-            who = VerifiedUser(user_id)
-            who.test_account = (data.get('app_metadata') or {}).get('commons_test_account') is True
-            return who
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+            claims = token_claims(token)
+            if not isinstance(role, str) or not isinstance(metadata, dict) or claims.get('sub') != user_id:
+                raise ValueError('Invalid user answer')
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Supabase accepted the token, but the answer names no usable user. That is not a refusal.
+            raise HTTPException(503, AUTH_UNAVAILABLE) from None
+        client_id = claims.get('client_id')
+        if (data.get('is_anonymous') or role != 'authenticated'
+                or claims.get('iss') != self.settings.supabase_url + '/auth/v1'
+                or claims.get('aud') != 'authenticated' or claims.get('role') != 'authenticated'
+                or (client_id is not None and client_id != self.settings.mcp_client_id)):
             return None
+        who = VerifiedUser(user_id)
+        who.test_account = metadata.get('commons_test_account') is True
+        return who
+
+    def exchange_code(self, code, verifier):
+        """Tokens for a finished Google sign-in. A 401 only when Supabase refused the code or its user."""
+        status, data = self.ask_auth('post', '/auth/v1/token?grant_type=pkce',
+                                     headers={'apikey': self.settings.publishable_key},
+                                     json={'auth_code': code, 'code_verifier': verifier})
+        if status in {400, 403, 404}:
+            raise HTTPException(401, 'Sign-in failed; start again')
+        try:
+            if status != 200:
+                raise ValueError('No answer')
+            tokens = signed_in_tokens(data)
+        except ValueError:
+            raise HTTPException(503, 'Sign-in could not be finished; start again') from None
+        if not self.user(tokens['token']):
+            raise HTTPException(401, 'Sign-in failed; start again')
+        return tokens
 
     def is_admin(self, token, user_id):
         # Check Commons admin status on every privileged operation.
@@ -580,23 +621,13 @@ class HostedAuth:
             return cookie(RedirectResponse(url, headers=BROWSER_HEADERS), LOGIN, state, 300)
 
         @app.get('/_commons/callback')
-        def callback(request: Request, code: str = ''):
+        async def callback(request: Request, code: str = ''):
             if self.host(request) != self.settings.portal or not code or len(code) > 4096:
                 raise HTTPException(400, 'Invalid sign-in callback')
             pending = self.pending.get(request.cookies.get(LOGIN, ''), consume=True)
             if not pending or 'verifier' not in pending:
                 raise HTTPException(400, 'Sign-in expired; start again')
-            try:
-                with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
-                    result = client.post(self.settings.supabase_url + '/auth/v1/token?grant_type=pkce',
-                        headers={'apikey': self.settings.publishable_key},
-                        json={'auth_code': code, 'code_verifier': pending['verifier']})
-                result.raise_for_status()
-                tokens = signed_in_tokens(result.json())
-                if not self.user(tokens['token']):
-                    raise ValueError('Invalid user')
-            except (httpx.HTTPError, ValueError):
-                raise HTTPException(401, 'Sign-in failed; start again') from None
+            tokens = await answer_within(ANSWER_S, self.exchange_code, code, pending['verifier'])
             session = self.new_session(self.settings.portal, **tokens)
             destination = '/'
             app_state = pending.get('app_state')

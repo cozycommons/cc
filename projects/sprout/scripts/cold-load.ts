@@ -35,7 +35,6 @@ export async function runColdLoad(link: string, runs: number, send: Send = fetch
     return { ...hit, body, headers: response.headers };
   }
   const read = (body: string) => JSON.parse(body) as { prefs: { bridge_visible: boolean }; stats: { total_cards: number } };
-  const isNew = (body: string) => read(body).prefs.bridge_visible && read(body).stats.total_cards === 0;
 
   const signIn = await ask("/_commons/tester-login", [200], {
     method: "POST",
@@ -75,7 +74,7 @@ export async function runColdLoad(link: string, runs: number, send: Send = fetch
     kept.clear();
     if ((await ask(RESET, [200], { method: "POST" })).status !== 200) throw new Error("The test account could not be reset");
     const { state: first, ...cold } = await visit();
-    check("reset-starts-over", isNew(first));
+    check("reset-starts-over", read(first).prefs.bridge_visible && read(first).stats.total_cards === 0);
     await change("/api/sprout/prefs", "PATCH", { bridge_visible: false }, 200);
     await change("/api/sprout/cards", "POST", { canto_trad: "早晨", english: "Synthetic card" }, 201);
     const { state: second, ...warm } = await visit();
