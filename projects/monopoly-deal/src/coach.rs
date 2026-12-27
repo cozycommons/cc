@@ -4,7 +4,7 @@
 //! Everything here is worked out from the table, the deciding player's own hand and public memory.
 //! The advice quotes findings from `STRATEGY_GUIDE.md`.
 
-use crate::apex::Phase;
+use crate::apex::{attack_targets, ApexBot, Phase};
 use crate::cards::{CardCategory, CardKind, Color, Ruleset};
 use crate::describe::{card_display_name, card_for_hand_slot, describe_action, describe_effect};
 use crate::features::{encode_action, ACT_DIM};
@@ -12,7 +12,7 @@ use crate::json::{json_f64, json_str};
 use crate::search_pro::Belief;
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState};
 use crate::suphx::{is_steal, is_wild, BELIEF_PER_OPP};
-use crate::suphx_net::{Rating, SuphxEval};
+use crate::suphx_net::{from_logit, Concept, Probe, Rating, SuphxEval};
 
 const TOP_MOVES: usize = 4;
 /// Gap between the network's Just Say No read and card counting that is worth a remark.
@@ -264,6 +264,18 @@ fn cues(state: &GameState, me: usize, read: &OpponentRead, known: &[u16], neural
     out
 }
 
+pub(crate) fn empties_hand(s: &GameState, a: Action) -> bool {
+    if !matches!(s.decision, PendingDecision::MainTurn) || crate::apex::action_kind(s, a).is_none() {
+        return false;
+    }
+    let spent = match a {
+        Action::PlayPassGo { .. } | Action::PlayToughLuck { .. } => return false,
+        Action::PlayRent { double_count, .. } => 1 + double_count as usize,
+        _ => 1,
+    };
+    s.players[s.decision_player()].hand.len() == spent
+}
+
 /// The most valuable group one card short of a full set.
 fn one_short(ps: &PlayerState, state: &GameState) -> Option<Color> {
     Color::ALL
@@ -277,6 +289,12 @@ fn one_short(ps: &PlayerState, state: &GameState) -> Option<Color> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
+pub struct Driver {
+    pub factor: &'static str,
+    pub impact_wp: f64,
+}
+
+#[derive(Clone, Debug)]
 pub struct MoveLine {
     pub action_idx: usize,
     pub label: String,
@@ -285,6 +303,10 @@ pub struct MoveLine {
     pub neural_prob: Option<f64>,
     pub grade: Grade,
     pub why: String,
+    pub risk_level: &'static str,
+    pub risk_tags: Vec<&'static str>,
+    pub if_blocked_wp: Option<f64>,
+    pub drivers: Vec<Driver>,
 }
 
 #[derive(Clone, Debug)]
@@ -314,6 +336,7 @@ impl CoachReport {
             }
             if top_moves.iter().all(|m| m.label != label) {
                 let delta_wp = rating.move_wp[i] - rating.win_prob;
+                let (risk_level, risk_tags, if_blocked_wp) = coach.risks(i);
                 top_moves.push(MoveLine {
                     action_idx: i,
                     label,
@@ -322,9 +345,14 @@ impl CoachReport {
                     neural_prob: rating.neural_prob.as_ref().map(|p| p[i]),
                     grade: Grade::of(delta_wp),
                     why: coach.why(i),
+                    risk_level,
+                    risk_tags,
+                    if_blocked_wp,
+                    drivers: Vec::new(),
                 });
             }
         }
+        coach.attribute(&mut top_moves);
         let danger = coach.danger();
         let tip = coach.tip(danger);
         Self { source: rating.source.name(), win_prob: rating.win_prob, danger, top_moves, opponent_radar: radar, tip }
@@ -347,15 +375,23 @@ pub fn top_moves_json(moves: &[MoveLine]) -> String {
     let rows: Vec<String> = moves
         .iter()
         .map(|m| {
+            let tags = m.risk_tags.iter().map(|t| json_str(t)).collect::<Vec<_>>().join(",");
+            let drivers = m.drivers.iter().map(|d| {
+                let polarity = if d.impact_wp < 0.0 { "risk" } else { "pro" };
+                format!(r#"{{"factor":{},"impact_wp":{},"polarity":"{polarity}"}}"#,
+                    json_str(d.factor), json_f64(d.impact_wp))
+            }).collect::<Vec<_>>().join(",");
             format!(
-                r#"{{"action_idx":{},"label":{},"win_prob":{},"delta_wp":{},"neural_prob":{},"grade":{},"why":{}}}"#,
+                r#"{{"action_idx":{},"label":{},"win_prob":{},"delta_wp":{},"neural_prob":{},"grade":{},"why":{},"risk_level":{},"risk_tags":[{tags}],"if_blocked_wp":{},"drivers":[{drivers}]}}"#,
                 m.action_idx,
                 json_str(&m.label),
                 json_f64(m.win_prob),
                 json_f64(m.delta_wp),
                 m.neural_prob.map_or("null".into(), json_f64),
                 json_str(m.grade.name()),
-                json_str(&m.why)
+                json_str(&m.why),
+                json_str(m.risk_level),
+                m.if_blocked_wp.map_or("null".into(), json_f64)
             )
         })
         .collect();
@@ -561,6 +597,116 @@ impl Coach<'_> {
             out += " One more finishes it, and the rent climbs already.";
         }
         out
+    }
+
+    fn risks(&self, i: usize) -> (&'static str, Vec<&'static str>, Option<f64>) {
+        let s = self.state;
+        let a = self.legal[i];
+        let mut f = [0.0; ACT_DIM];
+        encode_action(s, self.me, a, &mut f);
+        let mut tags = Vec::new();
+        let hits = attack_targets(s, a);
+        let attack = hits.contains(&true);
+        let shield = 1.0 - self.radar.iter().filter(|r| hits[r.seat]).map(|r| 1.0 - r.jsn).product::<f64>();
+        let blocked = attack.then(|| from_logit(ApexBot::new("coach", 0).blocked_logit(s, a)));
+        if self.rating.lethal.is_some_and(|(j, p)| i == j && p >= 1.0 - 1e-9) {
+            return ("low", vec!["Exact Lethal"], blocked);
+        }
+        let mut risk = 0;
+        if attack {
+            if shield >= 0.2 {
+                tags.push("JSN Risk");
+                risk = if shield >= 0.5 { 2 } else { 1 };
+                let cost = match a { Action::PlayRent { double_count, .. } => 1 + double_count, _ => 1 };
+                if s.active_player == self.me && s.plays_left <= cost {
+                    tags.push("Last-Play Trap");
+                    risk = 2;
+                } else if matches!(a, Action::PlayRent { .. } | Action::PlayBirthday { .. } | Action::PlayDebtCollector { .. })
+                    && [CardKind::DealBreaker, CardKind::SuperSlyDeal, CardKind::Repossession].iter().any(|&k| self.holds(k) > 0) {
+                    tags.push("JSN Bait");
+                }
+            }
+            if Phase::of(s, self.me).behind { tags.push("Salvage Gamble"); }
+            if f[37] > 0.0 { tags.push("Breaks a Set"); }
+            if f[46] > 0.0 { tags.push("Debt Pressure"); }
+        }
+        match a {
+            Action::BankCard { .. } if f[54] == 0.0 => tags.push("Safe Bank"),
+            Action::BankCard { .. } => {
+                tags.push("Gives Up Action");
+                risk = if f[53] > 0.75 { 2 } else { 1 };
+            }
+            Action::PlayProperty { .. } | Action::FlipWild { .. } => {
+                let theft = if f[35] > 0.0 { self.any(|r| r.deal_breaker) } else { self.any(|r| r.steal_bomb) };
+                if theft >= 0.25 {
+                    tags.push("Steal Risk");
+                    risk = if theft > 0.6 { 2 } else { 1 };
+                }
+                if f[35] < 0.0 { tags.push("Breaks Your Set"); risk = 2; }
+            }
+            Action::SettleDebt { debt_idx, .. } => {
+                let creditor = self.mine().debt_owed_to[debt_idx as usize] as usize;
+                if self.sets_of(creditor) >= 2 { tags.push("Feeds Leader"); risk = 2; }
+                tags.push("Debt Settlement");
+                if f[47] >= 0.5 { risk = 2; tags.push("Dangerous Gift"); }
+            }
+            Action::PayProp { .. } if f[49] > 0.0 => { tags.push("Breaks Your Set"); risk = 2; }
+            Action::PlayJsn { .. } => { tags.push("Spends Shield"); risk = 1; }
+            Action::EndTurn if self.no_mercy() && self.mine().bank.is_empty() => {
+                tags.push("Debt-Chip Risk"); risk = 1;
+            }
+            Action::EndTurn => tags.push("Hold Cards"),
+            Action::PlayPassGo { .. } => tags.push("Fresh Cards"),
+            _ => {}
+        }
+        if f[35] >= 1.0 { tags.push(if attack { "Set if Unblocked" } else { "Set Complete" }); }
+        if empties_hand(s, a) { tags.push("Draw-5 Push"); }
+        if tags.is_empty() {
+            tags.push(if attack { "Attack" } else if f[44] > 0.0 { "Build a Set" } else { "Win Race" });
+        }
+        tags.truncate(3);
+        (["low", "medium", "high"][risk], tags, blocked)
+    }
+
+    fn attribute(&self, moves: &mut [MoveLine]) {
+        let r = self.rating;
+        if let Some(net) = r.net.as_ref().filter(|_| !moves.is_empty()) {
+            let indices: Vec<_> = moves.iter().take(2).map(|m| m.action_idx).collect();
+            let actions: Vec<_> = indices.iter().map(|&i| self.legal[i]).collect();
+            let probe = Probe::new(net, self.state, &actions);
+            let debt = self.state.players.iter().any(|p| !p.debt_owed_to.is_empty());
+            let groups = [
+                Concept::Threat,
+                if debt { Concept::Debt } else { Concept::Bank },
+                if self.mine().total_properties() > 0 { Concept::Sets } else { Concept::Cards },
+                if actions.iter().any(|&a| attack_targets(self.state, a).contains(&true)) {
+                    Concept::Blocks
+                } else { Concept::Theft },
+            ];
+            for group in groups {
+                let masked = probe.without(group);
+                let odds = r.masked_wp(self.state, &indices, &masked);
+                for (m, wp) in moves.iter_mut().zip(odds) {
+                    let impact_wp = m.win_prob - wp;
+                    if impact_wp.abs() >= 0.00001 {
+                        m.drivers.push(Driver { factor: group.name(), impact_wp });
+                    }
+                }
+            }
+        }
+        for m in moves {
+            m.drivers.sort_by(|a,b| b.impact_wp.abs().total_cmp(&a.impact_wp.abs()));
+            m.drivers.truncate(3);
+            if m.drivers.is_empty() {
+                let best_other = (0..r.twin.len()).filter(|&j| r.deep[j] && r.twin[j] != m.action_idx)
+                    .map(|j| r.planner_wp[j]).max_by(f64::total_cmp);
+                let (factor, reference) = match best_other {
+                    Some(p) => ("Planner edge over other moves", p),
+                    None => ("Planner outlook vs even odds", 1.0 / self.state.num_players as f64),
+                };
+                m.drivers.push(Driver { factor, impact_wp: r.planner_wp[m.action_idx] - reference });
+            }
+        }
     }
 
     fn why(&self, index: usize) -> String {

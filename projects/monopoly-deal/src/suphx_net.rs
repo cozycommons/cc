@@ -37,14 +37,20 @@
 //! `f32` scales, then `out * in` `i8` steps with `weight = scale[row] * step`. Biases and norms
 //! stay `f32`.
 
-use crate::apex::{ApexBot, Phase};
+use crate::apex::{attack_targets, ApexBot, MoveRatings, Phase};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
+use crate::coach::opponent_radar;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rng::Rng;
-use crate::state::{Action, GameState, MAX_PLAYERS};
+use crate::state::{Action, GameState, PendingDecision, MAX_FLIPS_PER_TURN, MAX_PLAYERS};
 use crate::suphx::{BELIEF_DIM, BELIEF_PER_OPP};
 use std::sync::Arc;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod experiments;
+mod probes;
+pub(crate) use probes::{Concept, Probe};
 
 const MAGIC: &[u8; 5] = b"MDSW1";
 const VERSION: u8 = 1;
@@ -241,6 +247,13 @@ pub struct SuphxEval {
     pub action_probs: Vec<f32>,
 }
 
+impl std::fmt::Debug for SuphxNet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SuphxNet").field("ruleset", &self.ruleset)
+            .field("players", &self.num_players).finish_non_exhaustive()
+    }
+}
+
 impl SuphxNet {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes: data, quant: Quant::F32 };
@@ -314,20 +327,17 @@ impl SuphxNet {
     ///
     /// The network knows one table size, so check `fits` first.
     pub fn evaluate(&self, state: &GameState, seat: usize, legal: &[Action]) -> SuphxEval {
-        let mut obs = [0.0f32; OBS_DIM];
-        encode_obs(state, seat, &mut obs);
-        let rows: Vec<[f32; ACT_DIM]> = legal
-            .iter()
-            .map(|&a| {
-                let mut row = [0.0f32; ACT_DIM];
-                encode_action(state, seat, a, &mut row);
-                row
-            })
-            .collect();
-        self.forward(&obs, &rows)
+        let (obs, rows) = inputs(state, seat, legal);
+        self.heads(self.trunk(&obs), &rows, None)
     }
 
-    fn forward(&self, obs: &[f32; OBS_DIM], acts: &[[f32; ACT_DIM]]) -> SuphxEval {
+    pub fn win_prob(&self, state: &GameState, seat: usize) -> f32 {
+        let mut obs = [0.0; OBS_DIM];
+        encode_obs(state, seat, &mut obs);
+        softmax(&self.win_head.run(&self.trunk(&obs)))[0]
+    }
+
+    fn trunk(&self, obs: &[f32; OBS_DIM]) -> Vec<f32> {
         let mut x = self.input.run(obs);
         self.input_norm.run(&mut x);
         silu(&mut x);
@@ -337,7 +347,10 @@ impl SuphxNet {
             x.iter_mut().zip(mlp.run(&y)).for_each(|(a, b)| *a += b);
         }
         self.trunk_norm.run(&mut x);
+        x
+    }
 
+    fn heads(&self, mut x: Vec<f32>, acts: &[[f32; ACT_DIM]], mask: Option<Concept>) -> SuphxEval {
         let mut belief_probs = [0.0f32; BELIEF_DIM];
         let live = (self.num_players - 1) * BELIEF_PER_OPP;
         for (p, logit) in belief_probs[..live].iter_mut().zip(self.belief_head.run(&x)) {
@@ -345,6 +358,9 @@ impl SuphxNet {
         }
         let seat_win_probs = softmax(&self.win_head.run(&x));
 
+        if let Some(group) = mask {
+            group.mask_belief(&mut belief_probs);
+        }
         x.extend_from_slice(&belief_probs);
         let query = self.state_proj.run(&x);
         let action_logits: Vec<f32> = acts
@@ -368,6 +384,17 @@ impl SuphxNet {
             action_logits,
         }
     }
+}
+
+fn inputs(state: &GameState, seat: usize, legal: &[Action]) -> ([f32; OBS_DIM], Vec<[f32; ACT_DIM]>) {
+    let mut obs = [0.0; OBS_DIM];
+    encode_obs(state, seat, &mut obs);
+    let rows = legal.iter().map(|&a| {
+        let mut row = [0.0; ACT_DIM];
+        encode_action(state, seat, a, &mut row);
+        row
+    }).collect();
+    (obs, rows)
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +440,10 @@ pub struct Rating {
     /// First move of a line that may win this turn, and its odds.
     pub lethal: Option<(usize, f64)>,
     pub eval: Option<SuphxEval>,
+    pub(crate) net: Option<Arc<SuphxNet>>,
+    scores: Vec<f64>,
+    calibration: (f64, f64),
+    pub(crate) planner_wp: Vec<f64>,
 }
 
 fn logit(p: f64) -> f64 {
@@ -420,8 +451,42 @@ fn logit(p: f64) -> f64 {
     (p / (1.0 - p)).ln()
 }
 
-fn from_logit(x: f64) -> f64 {
+pub(crate) fn from_logit(x: f64) -> f64 {
     1.0 / (1.0 + (-x).exp())
+}
+
+fn pooled_policy(twins: &[usize], probs: &[f32]) -> Vec<f64> {
+    let mut pooled = vec![0.0; twins.len()];
+    for (&t, &p) in twins.iter().zip(probs) {
+        pooled[t] += p as f64;
+    }
+    twins.iter().map(|&t| pooled[t]).collect()
+}
+
+fn policy_terms(policy: &[f64], weight: f64) -> impl Iterator<Item = f64> + '_ {
+    let top = policy.iter().copied().fold(1e-4, f64::max).ln();
+    policy.iter().map(move |&p| weight * (p.max(1e-4).ln() - top))
+}
+
+impl Rating {
+    pub(crate) fn masked_wp(&self, state: &GameState, indices: &[usize], masked: &SuphxEval) -> Vec<f64> {
+        let mut logits = self.eval.as_ref().unwrap().action_logits.clone();
+        for (i, v) in logits.iter_mut().enumerate() {
+            if let Some(j) = indices.iter().position(|&t| t == self.twin[i]) {
+                *v = masked.action_logits[j];
+            }
+        }
+        let new = pooled_policy(&self.twin, &softmax(&logits));
+        let weight = DealFishBot::policy_weight(state, state.decision_player());
+        let old_terms = policy_terms(self.neural_prob.as_ref().unwrap(), weight);
+        let scores: Vec<_> = self.scores.iter().zip(old_terms).zip(policy_terms(&new, weight))
+            .map(|((&score, old), new)| score + (new - old)).collect();
+        let best = (0..scores.len()).filter(|&i| self.deep[i] && self.twin[i] == i)
+            .map(|i| scores[i]).fold(f64::NEG_INFINITY, f64::max);
+        let anchor = NET_WIN_SHARE * logit(masked.win_prob as f64) + (1.0 - NET_WIN_SHARE) * best;
+        let (slope, bias) = self.calibration;
+        indices.iter().map(|&i| from_logit(slope * (anchor + scores[i] - best) + bias).clamp(0.001, 0.999)).collect()
+    }
 }
 
 /// ApexBot's planner and exact lethal check, steered by a DealSuphx network when one is loaded.
@@ -443,8 +508,76 @@ impl DealFishBot {
         base * if Phase::of(state, seat).behind { 1.5 } else { 1.0 }
     }
 
+    fn tactics(&self, s: &GameState, legal: &[Action], apex: &MoveRatings, eval: &SuphxEval, score: &mut [f64]) {
+        if !matches!(s.decision, PendingDecision::MainTurn | PendingDecision::DebtCardPlay { .. }) {
+            return;
+        }
+        let me = s.decision_player();
+        let mine = &s.players[me];
+        let phase = Phase::of(s, me);
+        if !phase.behind || s.flips_left < MAX_FLIPS_PER_TURN || s.plays_left == 0 {
+            return;
+        }
+
+        let reads = opponent_radar(s, me, Some(eval));
+        let peak = |f: fn(&crate::coach::OpponentRead) -> f64| reads.iter().map(f).fold(0.0, f64::max);
+        let danger = peak(|r| r.steal_bomb);
+        let breaker = peak(|r| r.deal_breaker);
+        let pressure = peak(|r| r.tempo_bomb + 0.5 * r.wild);
+        let shield = mine.has_jsn(&s.catalog);
+        let weight = 0.35;
+        let mut order = Vec::new();
+        for (i, &a) in legal.iter().enumerate() {
+            if !apex.deep[i] || apex.twin[i] != i || apex.utility[i].abs() >= 0.9999 { continue; }
+            if matches!(a, Action::FlipWild { .. }) { continue; }
+            let risk = match a {
+                Action::PlayPassGo { .. } if s.plays_left > 1 => -0.3,
+                Action::PlayGoAgain { .. } if s.plays_left == 1 => -0.3,
+                _ if crate::coach::empties_hand(s, a) => -0.22,
+                Action::BankCard { .. } if mine.bank_value(&s.catalog) < 6 => -0.06 * pressure,
+                Action::PlayProperty { color, .. } => {
+                    let mut f = [0.0; ACT_DIM];
+                    encode_action(s, me, a, &mut f);
+                    let exposure = if f[35] > 0.0 { breaker } else if mine.is_complete_set(color, &s.catalog) {
+                        0.0
+                    } else { danger };
+                    exposure * 0.025
+                }
+                _ => {
+                    let hits = attack_targets(s, a);
+                    let counter = shield && s.plays_left > 1;
+                    let block = reads.iter().filter(|r| hits[r.seat])
+                        .map(|r| if counter { r.two_plus_jsn } else { r.jsn })
+                        .fold(0.0, f64::max);
+                    block * if s.plays_left == 1 { 0.18 } else { 0.09 }
+                }
+            };
+            score[i] -= weight * risk;
+            order.push(i);
+        }
+        order.sort_by(|&i, &j| score[j].total_cmp(&score[i]));
+        let Some(&first) = order.first() else { return; };
+        let cutoff = score[first] - 0.6;
+        let mut rng = Rng::from_seed(s.turn_number as u64 * 31 + s.plays_left as u64);
+        let world = crate::search_pro::Belief::with_memory(s, me, true).sample_world(s, &mut rng);
+        let net = self.net.as_ref().unwrap();
+        let value = if s.ruleset == Ruleset::Classic { 0.14 } else { 0.23 };
+        for &i in order.iter().take(3) {
+            if score[i] < cutoff || legal[i] == Action::EndTurn { continue; }
+            let mut next = world.clone();
+            next.step(legal[i]);
+            if next.is_terminal() || next.decision_player() != me { continue; }
+            let delta = logit(net.win_prob(&next, me) as f64) - logit(eval.win_prob as f64);
+            score[i] += weight * value * delta.clamp(-1.0, 1.0);
+        }
+    }
+
     /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
     pub fn rate(&self, state: &GameState, legal: &[Action], focus: &[Action]) -> Rating {
+        self.rate_inner(state, legal, focus, false)
+    }
+
+    fn rate_inner(&self, state: &GameState, legal: &[Action], focus: &[Action], baseline: bool) -> Rating {
         let seat = state.decision_player();
         let eval = self.net.as_ref().filter(|n| n.fits(state)).map(|n| n.evaluate(state, seat, legal));
 
@@ -457,26 +590,34 @@ impl DealFishBot {
         let apex = self.apex.rate_moves(state, legal, &focus);
 
         let mut score: Vec<f64> = apex.utility.iter().map(|&u| self.apex.win_logit(state, u)).collect();
-        let neural_prob = eval.as_ref().map(|e| {
-            let mut pooled = vec![0.0f64; legal.len()];
-            for (i, &p) in e.action_probs.iter().enumerate() {
-                pooled[apex.twin[i]] += p as f64;
-            }
-            apex.twin.iter().map(|&t| pooled[t]).collect::<Vec<f64>>()
-        });
+        let neural_prob = eval.as_ref().map(|e| pooled_policy(&apex.twin, &e.action_probs));
         if let Some(policy) = &neural_prob {
-            let weight = Self::policy_weight(state, seat);
-            let top = policy.iter().copied().fold(1e-4, f64::max).ln();
-            for (s, &p) in score.iter_mut().zip(policy) {
-                *s += weight * (p.max(1e-4).ln() - top);
+            let terms = policy_terms(policy, Self::policy_weight(state, seat));
+            for (s, term) in score.iter_mut().zip(terms) {
+                *s += term;
             }
         }
 
         let lethal = apex.lethal.and_then(|(a, p)| Some((apex.twin[legal.iter().position(|&b| b == a)?], p)));
-        let mut best = 0;
-        for i in 1..legal.len() {
-            if apex.deep[i] && apex.twin[i] == i && (!apex.deep[best] || score[i] > score[best] + 1e-9) {
-                best = i;
+        let leader = |scores: &[f64]| {
+            let mut best = 0;
+            for i in 1..legal.len() {
+                if apex.deep[i] && apex.twin[i] == i && (!apex.deep[best] || scores[i] > scores[best] + 1e-9) {
+                    best = i;
+                }
+            }
+            best
+        };
+        let mut best = leader(&score);
+        if let Some(e) = eval.as_ref().filter(|_| !baseline && legal.len() > 1
+            && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL)) {
+            let mut adjusted = score.clone();
+            self.tactics(state, legal, &apex, e, &mut adjusted);
+            let next = leader(&adjusted);
+            let preserve_race = state.ruleset == Ruleset::Classic && state.num_players == 2;
+            if !preserve_race || next == best {
+                best = next;
+                score = adjusted;
             }
         }
         if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
@@ -487,13 +628,24 @@ impl DealFishBot {
         let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= 0.9999)
             || lethal.is_some_and(|(_, p)| p >= SURE_LETHAL);
         let planner = score.get(best).copied().unwrap_or(0.0);
+        let (slope, bias) = if baseline || eval.is_none() || settled {
+            (1.0, 0.0)
+        } else {
+            match (state.ruleset, state.num_players) {
+                (Ruleset::Classic, 2) => (0.75, 0.0),
+                (Ruleset::Classic, 4) => (0.75, 0.75),
+                (Ruleset::NoMercy, 2) => (1.0, 0.5),
+                (Ruleset::NoMercy, 4) => (0.5, 0.0),
+                _ => (1.0, 0.0),
+            }
+        };
         let position = match &eval {
             Some(e) if !settled => {
                 NET_WIN_SHARE * logit(e.win_prob as f64) + (1.0 - NET_WIN_SHARE) * planner
             }
             _ => planner,
         };
-        let odds = |s: f64| from_logit(position + s - planner).clamp(0.001, 0.999);
+        let odds = |s: f64| from_logit(slope * (position + s - planner) + bias).clamp(0.001, 0.999);
         Rating {
             source: match (&eval, legal.len()) {
                 (None, _) => Source::Apex,
@@ -507,6 +659,10 @@ impl DealFishBot {
             deep: apex.deep,
             twin: apex.twin,
             lethal,
+            net: self.net.clone().filter(|_| eval.is_some() && !settled),
+            scores: score,
+            calibration: (slope, bias),
+            planner_wp: apex.utility.iter().map(|&u| from_logit(self.apex.win_logit(state, u))).collect(),
             eval,
         }
     }
@@ -775,7 +931,50 @@ pub(crate) mod tests {
             let r = bot.rate(&s, &s.legal_actions(), &[]);
             assert_eq!(s.legal_actions()[r.best], Action::PlayProperty { hand_idx: 1, color: DarkBlue });
             assert!(r.win_prob > 0.99);
+            let report = crate::coach::CoachReport::new(&s, &s.legal_actions(), &r, &["A".into(), "B".into()]);
+            assert_eq!(report.top_moves[0].risk_tags, ["Exact Lethal"]);
+            assert_eq!(report.top_moves[0].risk_level, "low");
         }
+    }
+
+    #[test]
+    fn lookahead_changes_scores_and_unmasked_heads_reproduce_move_odds() {
+        let bot = fish(Ruleset::Classic, 2);
+        let mut changed = false;
+        for seed in 1..=10 {
+            let mut state = GameState::new(Ruleset::Classic, 2, seed);
+            for color in [crate::cards::Color::Brown, crate::cards::Color::Utility] {
+                for ps in &mut state.players {
+                    let mut keep = Vec::new();
+                    for id in ps.hand.drain(..) {
+                        if state.catalog[id as usize].kind == CardKind::Property(color) {
+                            state.draw_pile.push(id);
+                        } else {
+                            keep.push(id);
+                        }
+                    }
+                    ps.hand = keep;
+                }
+                state.draw_pile.retain(|&id| {
+                    if state.catalog[id as usize].kind != CardKind::Property(color) { return true; }
+                    state.players[1].sets[color.idx()].push(id);
+                    false
+                });
+            }
+            let legal = state.legal_actions();
+            let old = bot.rate_inner(&state, &legal, &[], true);
+            let new = bot.rate(&state, &legal, &[]);
+            assert_eq!(new.best, old.best);
+            changed |= new.scores != old.scores;
+            let indices: Vec<_> = (0..legal.len()).filter(|&i| new.deep[i] && new.twin[i] == i).take(2).collect();
+            let acts: Vec<_> = indices.iter().map(|&i| legal[i]).collect();
+            let intact = bot.net.as_ref().unwrap().evaluate(&state, 0, &acts);
+            let wp = new.masked_wp(&state, &indices, &intact);
+            for (&i, value) in indices.iter().zip(wp) {
+                assert!((new.move_wp[i] - value).abs() < 1e-9);
+            }
+        }
+        assert!(changed);
     }
 
     #[test]

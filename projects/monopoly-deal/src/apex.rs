@@ -1667,7 +1667,7 @@ pub(crate) fn action_kind(s: &GameState, action: Action) -> Option<CardKind> {
     action_card(s, action).map(|id| s.catalog[id as usize].kind)
 }
 
-fn attack_targets(s: &GameState, action: Action) -> [bool; MAX_PLAYERS] {
+pub(crate) fn attack_targets(s: &GameState, action: Action) -> [bool; MAX_PLAYERS] {
     let me = s.decision_player();
     let mut out = [false; MAX_PLAYERS];
     let mut all_where = |f: &dyn Fn(&PlayerState) -> bool| {
@@ -3563,6 +3563,22 @@ impl ApexBot {
         out
     }
 
+    pub(crate) fn blocked_logit(&self, state: &GameState, a: Action) -> f64 {
+        let me = state.decision_player();
+        let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
+        let blind = blind_state(state, me);
+        let mut planner = Planner::new(&read);
+        planner.limit = (self.plan_budget / self.root_width.max(1)).max(8);
+        let outcome = planner.outcome(&blind, a, &read.belief.jsn);
+        let (spent, beliefs) = outcome.blocked.unwrap_or_else(|| (planner.spent(&blind, a), read.belief.jsn));
+        let value = if spent.decision_player() == me && matches!(spent.decision, PendingDecision::MainTurn) {
+            planner.plan(&spent, &beliefs)
+        } else {
+            planner.utility(&spent)
+        };
+        self.win_logit(state, value)
+    }
+
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
     /// the slope and offset per table were fitted to who won 2,800 games between champions.
     pub fn win_logit(&self, state: &GameState, utility: f64) -> f64 {
@@ -4480,6 +4496,20 @@ mod tests {
 
     fn decide(bot: &ApexBot, s: &GameState) -> ApexDecision {
         bot.decide(s, &s.legal_actions(), &mut Rng::from_seed(3))
+    }
+
+    #[test]
+    fn a_blocked_debt_gift_returns_control_to_the_debtor() {
+        let mut s = Setup::new(Ruleset::NoMercy, 2)
+            .hand(0, &[CardKind::Yoink, CardKind::Money(2)])
+            .done();
+        s.players[0].debt_owed_to.push(1);
+        s.players[0].debt_chips_available -= 1;
+        s.debts_due = 1;
+        s.step(Action::SettleDebt { hand_idx: 0, debt_idx: 0 });
+        assert_eq!(s.decision_player(), 1);
+        let a = s.legal_actions().into_iter().find(|a| matches!(a, Action::PlayYoink { .. })).unwrap();
+        assert!(ApexBot::new("coach", 0).blocked_logit(&s, a).is_finite());
     }
 
     fn variants(simulations: usize) -> [ApexBot; 4] {

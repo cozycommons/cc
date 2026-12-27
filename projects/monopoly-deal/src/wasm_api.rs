@@ -847,7 +847,20 @@ mod tests {
         assert!((1..=4).contains(&top.len()));
         assert_eq!(top[0].get_str("grade"), Some("Best"));
         for m in top {
-            has_fields(m, "action_idx label win_prob delta_wp neural_prob grade why");
+            has_fields(m, "action_idx label win_prob delta_wp neural_prob grade why risk_level risk_tags if_blocked_wp drivers");
+            assert!(["low", "medium", "high"].contains(&m.get_str("risk_level").unwrap()));
+            assert!((1..=3).contains(&rows(m, "risk_tags").len()));
+            if m.get("if_blocked_wp") != Some(&JsonVal::Null) {
+                assert!((0.0..=1.0).contains(&num(m, "if_blocked_wp")));
+            }
+            let drivers = rows(m, "drivers");
+            assert!((1..=3).contains(&drivers.len()));
+            for d in drivers {
+                has_fields(d, "factor impact_wp polarity");
+                assert!(!d.get_str("factor").unwrap().is_empty());
+                assert!((-1.0..=1.0).contains(&num(d, "impact_wp")));
+                assert!(["pro", "risk"].contains(&d.get_str("polarity").unwrap()));
+            }
             assert!((num(m, "action_idx") as usize) < moves);
             assert!(num(m, "delta_wp") <= 0.0);
             assert!(!m.get_str("why").unwrap().is_empty());
@@ -1007,6 +1020,30 @@ mod tests {
                 snap = step(&mut engine, pick);
             }
         }
+    }
+
+    #[test]
+    fn live_drivers_and_blocked_odds_survive_hidden_hand_swaps() {
+        let mut engine = Engine::default();
+        let model = synthetic_model(Ruleset::NoMercy, 4, Quant::Int8PerRow, 41);
+        engine.models.insert(SuphxNet::from_bytes(&model).unwrap());
+        let mut blocked = false;
+        let mut neural = false;
+        for seed in 1..=30 {
+            let snap = new_game(&mut engine, "no_mercy", 4, 3, seed, true);
+            let moves = rows(snap.get("coach").unwrap(), "top_moves");
+            let session = engine.session.as_mut().unwrap();
+            session.state.players.swap(1, 2);
+            session.state.draw_pile.reverse();
+            session.view = None;
+            let again = ask(&mut engine, r#"{"cmd":"analyze"}"#);
+            assert_eq!(moves, rows(again.get("coach").unwrap(), "top_moves"));
+            for m in moves {
+                blocked |= m.get("if_blocked_wp") != Some(&JsonVal::Null);
+                neural |= rows(m, "drivers").iter().any(|d| !d.get_str("factor").unwrap().starts_with("Planner"));
+            }
+        }
+        assert!(blocked && neural);
     }
 
     #[test]

@@ -33,6 +33,12 @@ fn main() {
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("help");
 
     match cmd {
+        "dealfish-bench" | "dealfish-explain" => {
+            if let Err(message) = monopoly_deal::suphx_net::experiments::run(cmd, &args[2..]) {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
         "verify" => cmd_verify(),
         "bench" => cmd_bench(),
         "tournament" => cmd_tournament(&args[2..]),
@@ -69,6 +75,8 @@ fn main() {
         "analyze" => cmd_analyze(&args[2..]),
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
+            eprintln!("  dealfish-bench <classic|no_mercy> <players> <deals> <threads> --model FILE [--seed N] [--baseline]");
+            eprintln!("  dealfish-explain <classic|no_mercy> <players> <games> --model FILE [--seed N] [--out FILE]");
             eprintln!("  play <classic|no_mercy> [players=2] [bot=apex_rl]            Interactive terminal tabletop & Apex Coach");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
             eprintln!("  verify                                                       Exhaustive rule & invariant fuzzing");

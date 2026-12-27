@@ -1,4 +1,4 @@
-//! C-ABI bridge (`cdylib`) so Python / PyTorch CUDA RL trainers on formd-t1 (RTX 4090)
+//! C-ABI bridge (`cdylib`) so Python / PyTorch CUDA RL trainers
 //! and GHOST-S1 (RTX 2070 Super) can step thousands of Monopoly Deal games/sec with zero drift!
 
 use crate::apex::ApexBot;
