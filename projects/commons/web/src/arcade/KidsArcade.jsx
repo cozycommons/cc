@@ -11,6 +11,7 @@ import KidsMeadow, {glide} from './KidsMeadow.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
+import {useGameEntry} from './kidsHistory.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import IncidentStamp from '../perf/IncidentStamp.jsx';
@@ -33,12 +34,13 @@ const DEFAULT_KIDS_SETTINGS = {
 };
 const HOLD_MS = 1200;
 const HOLD_HINT_MS = 1100;
-const OPENING_MS = 250;
+const SHELF_SOUND_TAIL_MS = 900;
+const WARM_AFTER_MS = 300;
 const PROGRESS_UNITS = 10000;
 const SLOW_MS = 1200;
 const SESSION_LIMIT_MS = 30000;
 // [say it is slow, offer another go]. The launch request has its own limit, so connect only reaches the first.
-const LAUNCH_LIMITS = {connect: [7000, SESSION_LIMIT_MS + 1000], download: [7000, 20000], warm: [4000, 8000]};
+const LAUNCH_LIMITS = {connect: [4000, SESSION_LIMIT_MS + 1000], download: [7000, 20000], warm: [4000, 8000]};
 const SHELF_LIMITS = {auth: [7000, 20000], manifest: [7000, 20000]};
 const ATTEMPT_LIMIT_MS = 12000;
 const SESSION_CHECK_LIMIT_MS = 6000;
@@ -171,9 +173,10 @@ function saveCachedBundle(games, owner) {
 }
 
 // A thumb covers the button it holds, so the ring fills in the middle of the screen.
-function HoldButton({requireHold = true, onComplete, className, ariaLabel, buttonRef, icon: Icon, says, children}) {
+function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaLabel, buttonRef, icon: Icon, says, children}) {
   const [hold, setHold] = useState('');
   const rafRef = useRef(null);
+  const nudged = useRef(nudge);
 
   const stop = useCallback(() => {
     if (!rafRef.current) return;
@@ -183,7 +186,13 @@ function HoldButton({requireHold = true, onComplete, className, ariaLabel, butto
   }, []);
 
   useEffect(() => {
-    if (hold !== 'short') return undefined;
+    if (nudged.current === nudge) return;
+    nudged.current = nudge;
+    setHold('nudge');
+  }, [nudge]);
+
+  useEffect(() => {
+    if (!hold || hold === 'on') return undefined;
     const timer = setTimeout(() => setHold(''), HOLD_HINT_MS);
     return () => clearTimeout(timer);
   }, [hold]);
@@ -246,12 +255,12 @@ function HoldButton({requireHold = true, onComplete, className, ariaLabel, butto
     >
       {children}
       {hold && createPortal(
-        <div className={`kids-holding is-${hold}`} style={{'--hold-ms': `${HOLD_MS}ms`}} aria-hidden="true">
+        <div className={`kids-holding is-${hold === 'on' ? 'on' : 'short'}`} style={{'--hold-ms': `${HOLD_MS}ms`}} aria-hidden="true">
           <div className="kids-holding-dial">
             <svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" /><circle className="kids-holding-fill" cx="60" cy="60" r="52" pathLength="1" /></svg>
             <Icon size={64} strokeWidth={2.4} />
           </div>
-          <p>{hold === 'on' ? `Keep holding ${says}` : `Hold a bit longer ${says}`}</p>
+          <p>{{on: 'Keep holding', short: 'Hold a bit longer', nudge: 'Hold the house'}[hold]} {says}</p>
         </div>,
         document.body,
       )}
@@ -279,7 +288,8 @@ function KidsArcade({session}) {
   const {load: shelfLoad, begin: beginShelf, fail: failShelf} = useCozyLoad(SHELF_LIMITS);
   const [shelfRetry, setShelfRetry] = useState(0);
   const frameRef = useRef(null);
-  const openingRef = useRef(false);
+  // The launch being asked for, so that Home, Back and Try again can call it off.
+  const openingRef = useRef(null);
   const editedRef = useRef(false);
   const launchCacheRef = useRef(new Map());
   const warmingRef = useRef(new Map());
@@ -544,35 +554,35 @@ function KidsArcade({session}) {
     };
   }, [openingId]);
 
+  // A request that a launch has taken over ends with that launch instead.
+  const cancelWarming = useCallback((keep) => {
+    for (const [cacheKey, entry] of warmingRef.current) {
+      if (entry === keep) continue;
+      if (!entry.taken) entry.controller.abort();
+      warmingRef.current.delete(cacheKey);
+    }
+  }, []);
+
   useEffect(() => {
     launchCacheRef.current.clear();
-    warmingRef.current.clear();
+    cancelWarming();
     warmedRef.current.clear();
-  }, [session?.user?.id, bundle?.version]);
+  }, [cancelWarming, session?.user?.id, bundle?.version]);
 
-  // Quietly prewarm shared immutable blobs (such as three.js and cozy-kids-boost.js) while the child is in the meadow.
+  useEffect(() => () => {
+    openingRef.current?.abort();
+    openingRef.current = null;
+    cancelWarming();
+  }, [cancelWarming]);
+
+  // Fetches the scripts most games share while the child is still choosing, from a page on the games' own origin.
+  const [warmUrl, setWarmUrl] = useState(null);
+  const preload = Array.isArray(bundle?.kids_preload) ? bundle.kids_preload.join() : '';
   useEffect(() => {
-    const urls = Array.isArray(bundle?.kids_preload) ? bundle.kids_preload : [];
-    if (launch || urls.length === 0) return undefined;
-    const added = [];
-    const inject = () => {
-      for (const path of urls) {
-        const href = playerAssetUrl(path);
-        if (!href) continue;
-        const link = document.createElement('link');
-        link.rel = 'prefetch';
-        link.as = 'script';
-        link.href = href;
-        document.head.append(link);
-        added.push(link);
-      }
-    };
-    const timer = setTimeout(inject, 300);
-    return () => {
-      clearTimeout(timer);
-      added.forEach((link) => link.remove());
-    };
-  }, [bundle?.kids_preload, launch]);
+    if (!preload) return undefined;
+    const timer = setTimeout(() => setWarmUrl(`${playerAssetUrl('/arcade/w/kids-warm')}#${preload}`), WARM_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [preload]);
 
   const accessToken = useCallback(async () => {
     const cached = freshJwtToken(session?.access_token);
@@ -598,7 +608,7 @@ function KidsArcade({session}) {
     }
   }, [session, supabase]);
 
-  const request = useCallback(async (path, method = 'GET', body, {retries = 0, timeoutMs = ATTEMPT_LIMIT_MS, ids, onMeta} = {}) => {
+  const request = useCallback(async (path, method = 'GET', body, {retries = 0, timeoutMs = ATTEMPT_LIMIT_MS, ids, onMeta, signal} = {}) => {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
     const isGuestPath = path.startsWith('guest/');
     if (!isGuestPath) {
@@ -609,7 +619,10 @@ function KidsArcade({session}) {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     let lastError;
     for (let attempt = 0; attempt <= retries; attempt += 1) {
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      signal?.throwIfAborted();
+      const controller = new AbortController();
+      const callOff = () => controller.abort();
+      signal?.addEventListener('abort', callOff);
       let timer = null;
       const sentId = ids?.next();
       if (sentId) onMeta?.({requestId: sentId});
@@ -619,11 +632,11 @@ function KidsArcade({session}) {
             method,
             headers: sentId ? {...headers, 'X-Request-ID': sentId} : headers,
             ...(payload === undefined ? {} : {body: payload}),
-            ...(controller ? {signal: controller.signal} : {}),
+            signal: controller.signal,
           }),
           new Promise((_, reject) => {
             timer = setTimeout(() => {
-              controller?.abort();
+              controller.abort();
               const timeoutError = new Error('Request timed out.');
               timeoutError.code = 'timeout';
               reject(timeoutError);
@@ -632,7 +645,7 @@ function KidsArcade({session}) {
         ]);
         const requestId = response.headers?.get?.('x-request-id') || null;
         if (requestId && onMeta) onMeta({requestId});
-        if (response.ok) return response.json();
+        if (response.ok) return await response.json();
         const err = await response.json().catch(() => ({}));
         const error = new Error(typeof err.detail === 'string' ? err.detail : 'Could not complete request.');
         error.status = response.status;
@@ -652,6 +665,7 @@ function KidsArcade({session}) {
         }
         throw err;
       } finally {
+        signal?.removeEventListener('abort', callOff);
         if (timer) clearTimeout(timer);
       }
     }
@@ -842,13 +856,16 @@ function KidsArcade({session}) {
     if (existing && (!existing.expires_at || existing.expires_at * 1000 - Date.now() > TICKET_BUFFER_MS)) return;
     if (warmingRef.current.has(cacheKey)) return;
     const ids = traceIds();
-    const entry = {ids, requestId: null};
+    const entry = {ids, requestId: null, controller: new AbortController()};
     entry.pending = request('sessions', 'POST', {game: game.id}, {
       retries: 1,
       ids,
+      signal: entry.controller.signal,
       onMeta: ({requestId}) => { entry.requestId = requestId; },
     })
       .then((next) => {
+        // A late answer must not replace the ticket of a newer request.
+        if (warmingRef.current.get(cacheKey) !== entry) return next;
         if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
           launchCacheRef.current.set(cacheKey, next);
           warmedRef.current.set(cacheKey, entry);
@@ -856,7 +873,7 @@ function KidsArcade({session}) {
         return next;
       })
       .finally(() => {
-        warmingRef.current.delete(cacheKey);
+        if (warmingRef.current.get(cacheKey) === entry) warmingRef.current.delete(cacheKey);
       });
     entry.pending.catch(() => {});
     warmingRef.current.set(cacheKey, entry);
@@ -864,15 +881,18 @@ function KidsArcade({session}) {
 
   const playGame = useCallback(async (game, {fresh = false, immediateCover = false, retries = 0, entrySource = 'direct'} = {}) => {
     if (openingRef.current) return;
-    openingRef.current = true;
+    const opening = new AbortController();
+    openingRef.current = opening;
     setOpeningId(game.id);
     if (immediateCover) setSlowId(game.id);
     setNotice(null);
     const cacheKey = `${session?.user?.id || 'guest'}:${bundle?.version || ''}:${game.id}`;
-    if (fresh) for (const cache of [launchCacheRef, warmingRef, warmedRef]) cache.current.delete(cacheKey);
-    const warming = guest ? null : warmingRef.current.get(cacheKey);
+    if (fresh) for (const cache of [launchCacheRef, warmedRef]) cache.current.delete(cacheKey);
+    const warming = guest || fresh ? null : warmingRef.current.get(cacheKey);
+    cancelWarming(warming);
     const early = [warming, warmedRef.current.get(cacheKey)].find((entry) => entry && !entry.taken);
     if (early) early.taken = true;
+    if (warming) opening.signal.addEventListener('abort', () => warming.controller.abort());
     const ids = early?.ids || traceIds();
     const tracker = beginLaunch({trace: ids.trace});
     trackerRef.current = tracker;
@@ -916,7 +936,6 @@ function KidsArcade({session}) {
         : null;
       const warmed = validCached ? null : warming;
       const endpoint = guest ? 'guest/sessions' : 'sessions';
-      const delayMs = immediateCover ? 0 : OPENING_MS;
       let limitTimer = null;
       const sessionStart = performance.now();
       const sessionPromise = validCached
@@ -925,9 +944,11 @@ function KidsArcade({session}) {
           warmed?.pending || request(endpoint, 'POST', {game: game.id}, {
             retries: 1,
             ids,
+            signal: opening.signal,
             onMeta: ({requestId}) => { record.requestId = requestId; },
           }),
           new Promise((_, reject) => {
+            opening.signal.addEventListener('abort', () => reject(opening.signal.reason));
             limitTimer = setTimeout(() => {
               const err = new Error(`${game.title} is taking too long. Tap it to try again.`);
               err.code = 'timeout';
@@ -935,20 +956,16 @@ function KidsArcade({session}) {
             }, SESSION_LIMIT_MS);
           }),
         ]).finally(() => { if (limitTimer) clearTimeout(limitTimer); });
-      const [next] = await Promise.all([
-        sessionPromise.then((res) => {
-          record.sessionMs = validCached ? 0 : Math.max(0, performance.now() - sessionStart);
-          if (warmed) record.requestId = warmed.requestId;
-          return res;
-        }),
-        delayMs > 0 ? new Promise((resolve) => { setTimeout(resolve, delayMs); }) : Promise.resolve(),
-      ]);
+      const next = await sessionPromise;
+      if (opening.signal.aborted) return;
+      record.sessionMs = validCached ? 0 : Math.max(0, performance.now() - sessionStart);
+      if (warmed) record.requestId = warmed.requestId;
       if (!guest && next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         launchCacheRef.current.set(cacheKey, next);
       }
       attemptRef.current += 1;
       const attempt = attemptRef.current;
-      quietKidsSound();
+      quietKidsSound(SHELF_SOUND_TAIL_MS);
       tracker.stage('download', {label: `Opening ${game.title}…`});
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
@@ -963,6 +980,10 @@ function KidsArcade({session}) {
         setLaunch({...next, attempt, source: game, title: game.title});
       }
     } catch (err) {
+      // A request that never answered must not be waited for again on the next tap.
+      warming?.controller.abort();
+      if (warming && warmingRef.current.get(cacheKey) === warming) warmingRef.current.delete(cacheKey);
+      if (opening.signal.aborted) return;
       record.completed = true;
       writePendingLoad(null);
       record.sessionMs = Math.max(0, performance.now() - tapAt);
@@ -979,11 +1000,13 @@ function KidsArcade({session}) {
         retry: () => retryGameRef.current(game),
       });
     } finally {
-      openingRef.current = false;
-      setOpeningId(null);
-      setSlowId(null);
+      if (openingRef.current === opening) {
+        openingRef.current = null;
+        setOpeningId(null);
+        setSlowId(null);
+      }
     }
-  }, [bundle?.version, guest, beginLaunch, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
+  }, [bundle?.version, guest, beginLaunch, cancelWarming, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
 
   const retryGame = useCallback((game) => {
     const retries = (telemetryRef.current?.retries || 0) + 1;
@@ -1003,6 +1026,11 @@ function KidsArcade({session}) {
   }, [request]);
 
   const exitGame = useCallback(() => {
+    openingRef.current?.abort();
+    openingRef.current = null;
+    cancelWarming();
+    setOpeningId(null);
+    setSlowId(null);
     if (telemetryRef.current && !telemetryRef.current.completed && !telemetryRef.current.sentFinal) {
       telemetryRef.current.abandonedMs = Math.max(0, performance.now() - telemetryRef.current.tapAt);
       sendLoadTelemetry(telemetryRef.current, 'aborted');
@@ -1011,7 +1039,7 @@ function KidsArcade({session}) {
     endLaunch();
     setLaunch(null);
     setNotice(null);
-  }, [endLaunch, sendLoadTelemetry]);
+  }, [cancelWarming, endLaunch, sendLoadTelemetry]);
 
   useEffect(() => {
     playInSilentMode(!kidsSettings.muted);
@@ -1053,10 +1081,19 @@ function KidsArcade({session}) {
 
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
   const retryLaunch = useCallback(() => {
-    if (!launch || openingRef.current) return;
+    const game = launch?.source || waiting;
+    if (!game) return;
     exitGame();
-    retryGame(launch.source);
-  }, [exitGame, launch, retryGame]);
+    retryGame(game);
+  }, [exitGame, launch, retryGame, waiting]);
+
+  const [nudge, setNudge] = useState(0);
+  const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
+  useGameEntry(Boolean(launch || openingId), () => {
+    if (locked) setNudge((count) => count + 1);
+    else exitGame();
+    return !locked;
+  });
 
   return (
     <div className="kids-shell">
@@ -1086,6 +1123,7 @@ function KidsArcade({session}) {
           )}
           <HoldButton
             requireHold={kidsSettings.hold_to_exit}
+            nudge={nudge}
             onComplete={exitGame}
             className="kids-exit-btn"
             ariaLabel={kidsSettings.hold_to_exit ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
@@ -1158,7 +1196,21 @@ function KidsArcade({session}) {
         </main>
       )}
 
-      {waiting && <div className="kids-stage"><GameLoading game={waiting} art={<GameArt id={waiting.id} />} /></div>}
+      {waiting && (
+        <div className="kids-stage" role="region" aria-label={waiting.title}>
+          <GameLoading
+            game={waiting}
+            loading={{stage: 'opening', at: 0, again: load?.status === 'slow'}}
+            art={<GameArt id={waiting.id} />}
+            onRetry={retryLaunch}
+          />
+          <button type="button" className="kids-exit-btn" aria-label="Back to Cozy Kids" onClick={exitGame}>
+            <Home size={21} className="kids-exit-glyph" aria-hidden="true" />
+            <span className="kids-exit-tip">Home</span>
+          </button>
+        </div>
+      )}
+      {warmUrl && <iframe className="kids-warm" title="Getting games ready" src={warmUrl} hidden aria-hidden="true" tabIndex={-1} />}
 
       {/* PARENT CORNER MODAL (ONLY REACHABLE VIA HOLD) */}
       {parentOpen && (
@@ -1182,7 +1234,7 @@ function KidsArcade({session}) {
               <label className="kids-toggle">
                 <span>
                   <strong>Hold-to-Exit Game Lock</strong>
-                  <small>Require holding Home for 1.8s so toddlers don&rsquo;t leave mid-game.</small>
+                  <small>Require holding Home for {HOLD_MS / 1000}s so toddlers don&rsquo;t leave mid-game.</small>
                 </span>
                 <input
                   type="checkbox"

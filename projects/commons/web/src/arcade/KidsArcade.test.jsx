@@ -642,12 +642,11 @@ describe('KidsArcade', () => {
     }
   });
 
-  it('prewarms shared blobs on the meadow, warms tickets on pointerDown, and reports painted load telemetry', async () => {
+  it('warms tickets on pointerDown, and reports painted load telemetry', async () => {
     const originalBundle = shared.bundle;
     shared.bundle = {
       ...originalBundle,
       version: 'a'.repeat(64),
-      kids_preload: ['/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js'],
     };
     const answer = fetch.getMockImplementation();
     const telemetryPosts = [];
@@ -665,11 +664,6 @@ describe('KidsArcade', () => {
     try {
       render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
       const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
-      await waitFor(() => {
-        const prefetch = document.head.querySelector('link[rel="prefetch"]');
-        expect(prefetch?.getAttribute('href')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js');
-      });
-
       // pointerDown warms the session ticket; subsequent click reuses the in-flight/cached ticket (1 POST total).
       fireEvent.pointerDown(playBtn);
       fireEvent.click(playBtn);

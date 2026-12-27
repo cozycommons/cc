@@ -318,7 +318,7 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
           ))}
         </div>
       </div>
-      {more && <KidsWorld cars={cars} day={day} openingId={openingId} onPlay={play} onOpenFridge={onOpenFridge} />}
+      {more && <KidsWorld cars={cars} day={day} openingId={openingId} onPlay={play} onWarm={onWarm} onOpenFridge={onOpenFridge} />}
     </div>
   );
 }

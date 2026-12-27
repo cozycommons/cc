@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from arcade import kids_files
 from arcade.package import Package
 from arcade.package_store import check_games, summary
 from arcade.routes import current_user, package, router, store
@@ -347,8 +348,8 @@ def test_kids_shared_blobs_importmap_boost_and_blob_isolation(tmp_path, monkeypa
     client = TestClient(app)
 
     pkg = client.get("/arcade/package").json()
-    three_url = f"/arcade/v/{bundle.digest}/b/{three_sha}.js"
-    boost_url = f"/arcade/v/{bundle.digest}/cozy-kids-boost.js"
+    three_url = f"/arcade/b/{three_sha}.js"
+    boost_url = kids_files.BOOST_URL
     assert three_url in pkg["kids_preload"]
     assert boost_url in pkg["kids_preload"]
 
@@ -357,8 +358,8 @@ def test_kids_shared_blobs_importmap_boost_and_blob_isolation(tmp_path, monkeypa
     assert page.status_code == 200
     assert '<script type="importmap">' in page.text
     assert three_url in page.text
-    assert f'src="/arcade/v/{bundle.digest}/b/{words_sha}.js"' in page.text
-    assert f'"call-cat.mp3":"/arcade/v/{bundle.digest}/b/{cat_sha}.mp3"' in page.text
+    assert f'src="/arcade/b/{words_sha}.js"' in page.text
+    assert f'"call-cat.mp3":"{cat_sha}"' in page.text
     assert f'<script src="{boost_url}"></script>' in page.text
     assert "'sha256-" in page.headers["content-security-policy"]
     assert "'unsafe-inline'" not in page.headers["content-security-policy"].split("script-src ")[1].split(";")[0]
@@ -375,5 +376,9 @@ def test_kids_shared_blobs_importmap_boost_and_blob_isolation(tmp_path, monkeypa
     assert "cozy-kids-blobs" in got_boost.text
     assert "immutable" in got_boost.headers["cache-control"]
 
+    # Pages opened before the move still ask for both by version.
+    assert client.get(f"/arcade/v/{bundle.digest}/b/{three_sha}.js").content == three_js
+    assert client.get(f"/arcade/v/{bundle.digest}/cozy-kids-boost.js").content == kids_files.BOOST
+    assert client.get(f"/arcade/b/{swf_sha}.js").status_code == 404
     assert client.get(f"/arcade/v/{bundle.digest}/b/{swf_sha}.js").status_code == 404
     assert client.get(f"/arcade/v/{bundle.digest}/b/{swf_sha}.swf").status_code == 404

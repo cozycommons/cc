@@ -177,7 +177,7 @@ app.state.spotify_supabase: Client = _service_supabase
 app.state.smart_home_supabase: Client = _service_supabase
 
 
-_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets/|player/|b/|cozy-kids-boost\.js$)")
+_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/(?:b/|v/[0-9a-f]{64}/(?:assets/|player/|b/|cozy-kids-(?:boost\.js|voices\.json)$))")
 _ARCADE_PUBLIC_PATHS = frozenset({"/arcade/guest/catalog"})
 
 

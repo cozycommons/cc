@@ -1491,7 +1491,12 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
   - Colours and words are in `game_web/cozy-load-themes.json`. A game without a line there still gets its picture and plain words.
   - `/arcade/kids` and the Flash cabinet draw the same screen (`GameLoading.jsx`) from the messages `cozy-game-progress`, `cozy-game-ready` and `cozy-game-failed`. `frame.js` sends them for Flash games.
   - Halo, Battlefront and Modern Warfare draw their own until their page has that `<meta>`. Black Ops has its own page.
-- **Kids games stay on the device:** their pages load code from `/arcade/v/{digest}/assets/`, which browsers keep, so a second visit downloads almost nothing.
+- **Kids games stay on the device, across releases too:** `kids_files.py` moves the scripts, styles and voice clips a Kids page starts with to `/arcade/b/{sha256}.{ext}`, so a new release downloads only the files it changed.
+  - An import map sends each moved module's own imports on. The page's entry module (`game.js`) stays at `/arcade/v/{digest}/assets/`, so browsers without import maps still work. So does any script that uses `import.meta`, `import()` or `currentScript`.
+  - `/arcade/b/` serves only files of Kids games in a loaded or active package. Everything else needs its package version.
+  - `cozy-kids-boost.js` keeps voice clips in `CacheStorage`. The chosen language comes first, and the others wait until it is complete. Once per release, a page of the active version drops the clips missing from `/arcade/v/{digest}/cozy-kids-voices.json`. Before each one it asks `/arcade/v/{digest}/cozy-kids-active` whether its version is still active, and stops if a newer one has gone live.
+  - The shelf preloads the scripts most games share through a hidden frame, `/arcade/w/kids-warm`, because Safari has no `rel=prefetch`.
+- **Leaving a Kids game:** the shelf always shows Home, also while it waits for a game to answer, and Try again once that is slow. An open game has its own history entry, so Back returns to the shelf. With the hold-to-exit lock on, Back keeps a running game open and says to hold Home.
 - **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**
