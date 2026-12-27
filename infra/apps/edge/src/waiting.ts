@@ -39,8 +39,8 @@ function isPageVisit(request: Request) {
   return destination ? destination === "document" : (request.headers.get("accept")?.includes("text/html") ?? false);
 }
 
-export function unavailable(request: Request) {
-  const headers = { "Cache-Control": "private, no-store", "Retry-After": "5" };
+export function unavailable(request: Request, retryAfterS = 5) {
+  const headers = { "Cache-Control": "private, no-store", "Retry-After": String(retryAfterS) };
   if (!isPageVisit(request)) return new Response("Service Unavailable", { status: 503, headers });
   const signingIn = new URL(request.url).pathname.startsWith("/_commons/");
   return new Response(page(signingIn ? "/" : ""), {

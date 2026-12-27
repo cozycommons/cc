@@ -80,7 +80,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     expect(await health.json()).toEqual({ status: "ok", app: "sprout" });
 
     expect((await req("/api/sprout/state")).status).toBe(401);
-    expect((await req("/api/sprout/state", { user: "not-a-uuid" })).status).toBe(401);
+    expect((await req("/api/sprout/state", { user: "not-a-uuid" })).status).toBe(503);
     expect(
       (
         await req("/api/sprout/state", {

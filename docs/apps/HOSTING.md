@@ -13,7 +13,7 @@ data. See [Cozy Apps architecture](COZY-APP.md) for app development.
 Use [hosted Compose](../../infra/apps/hosted/compose.yaml) in Coolify raw
 Compose mode with the repository root as the project directory. Build
 `manager` and `proxy`. Keep one manager process and its disabled access log
-because sign-in state lives in that process. The proxy waits for the manager's
+because a sign-in in progress lives in that process. The proxy waits for the manager's
 loopback health check.
 
 Set `APPS_DOMAIN=cozycommons.dev` plus the hosted Supabase origin
@@ -32,6 +32,15 @@ proxy and manager ports unpublished. If the deployment uses Traefik's file
 provider, apply the exact portal match in
 [traefik-dynamic.yaml](../../infra/apps/hosted/traefik-dynamic.yaml) in place of
 the equivalent Docker router definition.
+
+Finished sign-ins are in `/state/sessions.sqlite3` and survive a restart. A sign-in
+ends 14 days after its last use and 30 days after it started at the latest. The manager renews its Supabase tokens
+before they expire. The tokens are sealed with a key derived from
+`APPS_MANAGER_CALLER_SECRET`, so changing that secret signs everyone out of the apps.
+Do not back this file up. Deleting it while the manager is stopped also signs everyone out.
+
+The manager answers 401 or `public` only when Supabase refuses a sign-in. When Supabase
+is slow or down it answers 503 within 5 seconds, and the sign-in is kept.
 
 Preserve the named volumes `cc-apps-hosted-state`,
 `cc-apps-hosted-caddy-data`, and `cc-apps-hosted-caddy-config`. Keep a

@@ -1,7 +1,7 @@
 import type { LaneType } from "../../src/contracts/watch.ts";
 import type { ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
 import { isLibraryList } from "./libraries";
-import { SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
+import { isRead, REQUEST_MS, SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
 
 export type Lane = LaneType;
 
@@ -177,13 +177,19 @@ export function setAccountScope(userId: string | null): void {
   accountHeader = userId ? userId.toLowerCase() : null;
 }
 
-export async function api<T>(path: string, init?: RequestInit, repeatable?: boolean): Promise<T> {
-  const headers = new Headers(init?.headers);
+export function api<T>(path: string, init: RequestInit = {}, repeatable = isRead(init)): Promise<T> {
+  if (!repeatable) return sendRequest<T>(path, init, false);
+  return within(REQUEST_MS, init.signal, (signal) => sendRequest<T>(path, { ...init, signal }, true));
+}
+
+async function sendRequest<T>(path: string, init: RequestInit, repeatable: boolean): Promise<T> {
+  const headers = new Headers(init.headers);
   if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
-  if (init?.body && !headers.has("Content-Type")) {
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const response = await steadyFetch(path, { ...init, headers }, repeatable);
+  // Only a confirmed sign-out is a 401. A sign-in that could not be checked is a 503.
   if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -319,10 +325,8 @@ export interface FridgeTicket {
   content_origin_isolated?: boolean;
 }
 
-const FRIDGE_REQUEST_MS = 12_000;
-
 function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  return within(FRIDGE_REQUEST_MS, init?.signal, (signal) => sendFridgeRequest<T>(path, { ...init, signal }));
+  return within(REQUEST_MS, init?.signal, (signal) => sendFridgeRequest<T>(path, { ...init, signal }));
 }
 
 async function sendFridgeRequest<T>(path: string, init: RequestInit): Promise<T> {

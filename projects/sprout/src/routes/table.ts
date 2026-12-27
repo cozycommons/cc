@@ -76,6 +76,13 @@ async function listTables(storage: SproutStorage, services: SproutServices, user
   return { tables: tables.flatMap((table) => (table.status === "fulfilled" && table.value ? [table.value] : [])) };
 }
 
+export async function leaveTables(sql: SqlStorage, tables: SproutServices["tables"], userId: string): Promise<void> {
+  for (const { table_id } of sql.exec<{ table_id: string }>("SELECT table_id FROM my_tables").toArray()) {
+    const response = await ask({ tables }, table_id, "leave", { userId });
+    if (response.status >= 500) throw new Error("A family table did not let the learner leave");
+  }
+}
+
 export const tableRoutes: RouteHandler = async ({ request, path, method, userId, storage, services, now }) => {
   if (!under(path, base)) return null;
 

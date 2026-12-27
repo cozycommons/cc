@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -23,16 +24,17 @@ from request_validation import install as install_validation
 from . import portal
 from .core import Store, allowed, canonical_role, hostname, in_maintenance, role_for, route_for_host, service_name, slug
 from .edge_apps import reconcile_edge_apps
-from .hosted_auth import BROWSER_HEADERS, PRIVATE_HEADERS, HostedAuth
+from .hosted_auth import ANSWER_S, BROWSER_HEADERS, PRIVATE_HEADERS, UPSTREAM_TIMEOUT, HostedAuth, VerifiedUser, answer_within
 from .portal_assets import router as portal_assets_router
 from .portal_content import landing_page, router as portal_content_router
+from .sessions import Sessions
 from .settings import Settings
 
 settings = Settings.load()
 state = Path(os.environ.get("APPS_STATE", "/state"))
 state.mkdir(parents=True, exist_ok=True)
 store = Store(state / "registry.sqlite3")
-hosted_auth = HostedAuth(settings, store) if settings.hosted else None
+hosted_auth = HostedAuth(settings, store, Sessions(state / "sessions.sqlite3", settings.caller_secret)) if settings.hosted else None
 
 users_path = os.environ.get("APPS_USERS")
 users = json.loads(Path(users_path).read_text()) if not settings.hosted and users_path else {}
@@ -145,7 +147,7 @@ async def edge_authorize(browser: EdgeRequest):
             authorization = browser.authorization or ""
             if not authorization.startswith("Bearer ") or not authorization[7:].strip():
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
-            who = await run_in_threadpool(hosted_auth.user, authorization[7:])
+            who = await answer_within(ANSWER_S, hosted_auth.user, authorization[7:])
             if not who:
                 raise HTTPException(401, "Sign in to Cozy Commons Apps")
             record, route = route_for_host(store, browser.host, settings) or (None, None)
@@ -166,7 +168,8 @@ async def edge_authorize(browser: EdgeRequest):
     if in_maintenance(record):
         raise HTTPException(503, "App is under maintenance")
     return {"action": "allow", "role": (role_for(record, who) or "member") if who else "public",
-            "user_id": who, "public_route": route.get("public", False)}
+            "user_id": who, "public_route": route.get("public", False),
+            **({"test_account": True} if isinstance(who, VerifiedUser) and who.test_account else {})}
 
 
 @app.middleware("http")
@@ -608,7 +611,7 @@ FRIDGE_RELAY_MAX_BODY = 65536
 
 def _fridge_upstream(method: str, url: str, headers: dict[str, str], payload: bytes | None) -> tuple[int, bytes]:
     try:
-        with httpx.Client(timeout=15, follow_redirects=False) as client:
+        with httpx.Client(timeout=UPSTREAM_TIMEOUT, follow_redirects=False) as client:
             upstream = client.request(method, url, headers=headers, content=payload)
         return upstream.status_code, upstream.content
     except httpx.HTTPError:
@@ -616,6 +619,7 @@ def _fridge_upstream(method: str, url: str, headers: dict[str, str], payload: by
 
 
 async def relay_fridge(request: Request, method: str, target_path: str, *, with_body: bool = False) -> Response:
+    started = time.monotonic()
     if not hosted_auth or not settings.api_url:
         raise HTTPException(404, "Not found")
     host = hosted_auth.host(request)
@@ -652,8 +656,8 @@ async def relay_fridge(request: Request, method: str, target_path: str, *, with_
             raw.extend(chunk)
         payload = bytes(raw) if raw else b"{}"
         headers["Content-Type"] = "application/json"
-    status_code, content = await run_in_threadpool(
-        _fridge_upstream, method, settings.api_url + target_path, headers, payload
+    status_code, content = await answer_within(
+        ANSWER_S - (time.monotonic() - started), _fridge_upstream, method, settings.api_url + target_path, headers, payload
     )
     return Response(content=content, status_code=status_code, media_type="application/json", headers=PRIVATE_HEADERS)
 

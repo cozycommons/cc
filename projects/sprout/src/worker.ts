@@ -1,12 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { SproutApp } from "./app";
 import { directSqlExecutor } from "./direct-sql";
-import { logFailure, startTwice, unavailable } from "./failures";
+import { failureResponse, logFailure, READ_AGAIN_S, startTwice, unavailable } from "./failures";
 import { runSproutMigrations } from "./migrations";
 import { route } from "./routing";
 import { SpeechBrokerDO } from "./speechBroker";
-import { sproutIndexes, sproutSchemaStatements, type SproutStorage, type SqlRow, type SqlValue } from "./storage";
+import { json, sproutIndexes, sproutSchemaStatements, type SproutStorage, type SqlRow, type SqlValue } from "./storage";
 import { SproutTableDO } from "./tableObject";
+import { leaveTables } from "./routes/table";
+import { refuseTestReset, testResetPath } from "./testReset";
 
 export { SpeechBrokerDO, SproutTableDO };
 
@@ -49,9 +51,27 @@ export class SproutAppDO extends DurableObject<Env> {
       this.app ??= startTwice(() => this.start());
     } catch (error) {
       logFailure("startup", error, { status: 503 }, request);
-      return unavailable();
+      return unavailable(READ_AGAIN_S);
     }
+    if (new URL(request.url).pathname === testResetPath) return this.reset(request);
     return this.app.fetch(request);
+  }
+
+  /** Makes a test account a new learner again. Its next request creates and migrates empty storage. */
+  private async reset(request: Request): Promise<Response> {
+    const refusal = refuseTestReset(request);
+    if (refusal) return refusal;
+    const { ctx, env } = this;
+    try {
+      await leaveTables(ctx.storage.sql, env.TABLES, request.headers.get("X-Commons-App-User")?.toLowerCase() ?? "");
+      await ctx.blockConcurrencyWhile(async () => {
+        this.app = undefined;
+        await ctx.storage.deleteAll();
+      });
+    } catch (error) {
+      return failureResponse(error, request);
+    }
+    return json({ reset: true });
   }
 }
 
