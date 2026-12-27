@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from route_usage import mark_verified_user
-from gotrue.errors import AuthApiError
+from gotrue.errors import AuthApiError, AuthError
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from postgrest.exceptions import APIError
 
@@ -113,6 +113,8 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
         user = client(request).auth.get_user(credentials.credentials).user
     except AuthApiError:
         raise HTTPException(401, 'Your session expired. Please sign in again.')
+    except AuthError as error:
+        raise HTTPException(503, 'Sign-in could not be checked. Try again.') from error
     if not user:
         raise HTTPException(401, 'Sign in to use Cozy Trips.')
     mark_verified_user(request, user)

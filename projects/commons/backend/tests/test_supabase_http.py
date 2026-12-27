@@ -53,6 +53,26 @@ def test_resilient_supabase_client_uses_http1_and_preserves_session_config():
         client.storage.session.close()
 
 
+def test_token_check_recovers_from_a_dropped_connection():
+    client = create_resilient_supabase_client(
+        "http://127.0.0.1:54321", "sb_publishable_ci_placeholder", postgrest_client_timeout=15)
+    session = client.auth._http_client
+    try:
+        assert client.auth.admin._http_client is session
+        assert session._transport._inner._pool._http2 is False
+        session._transport._inner = _FlakyTransport([
+            httpx.RemoteProtocolError("ConnectionTerminated"),
+            httpx.Response(200, json={
+                "id": "user-1", "aud": "authenticated", "app_metadata": {}, "user_metadata": {},
+                "created_at": "2026-12-27T00:00:00Z"}),
+        ])
+        assert client.auth.get_user("token").user.id == "user-1"
+    finally:
+        session.close()
+        client.postgrest.session.close()
+        client.storage.session.close()
+
+
 def test_resilient_supabase_client_keeps_env_proxy_mounts_on_http1(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
     client = create_resilient_supabase_client(
