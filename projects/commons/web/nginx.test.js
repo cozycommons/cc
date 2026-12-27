@@ -60,11 +60,16 @@ describe('enforced CSP', () => {
         expect(policy).not.toContain('/account/');
         continue;
       }
-      const frameAncestors = name === 'dice' ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+      const frameAncestors = ['dice', 'workoutCanvas'].includes(name) ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
       for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');
       expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);
     }
+  });
+  it('allows only same-origin embeds of the isolated Workout preview and blocks network connections', () => {
+    expect(policies.workoutCanvas).toContain("frame-ancestors 'self'; frame-src 'none'; form-action 'none'");
+    expect(policies.workoutCanvas).toContain("connect-src 'none';");
+    expect(policies.canvas).not.toContain('workout.cozycommons.dev');
   });
   it('permits only the Arcade player frame and the Black Ops file page on general pages and no frames on credentials', () => {
     const frameSources = policy => policy.match(/(?:^|; )frame-src ([^;]+)/)[1];
