@@ -1,3 +1,4 @@
+import { ORDER } from './replay-layers.js';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import * as THREE from 'three';
 
@@ -43,7 +44,7 @@ function createLabHarness({ choosingSpot, onSnapshot } = {}) {
     onSnapshot,
     enabled: true,
   });
-  return { lab, panel, camera, onSeek, onTeleportCamera, onLookFromEye };
+  return { lab, scene, panel, camera, onSeek, onTeleportCamera, onLookFromEye };
 }
 
 function flushMicrotasks() {
@@ -486,4 +487,16 @@ describe('flash-lab async safety & auto-throw', () => {
     await flushMicrotasks();
     expect(panel.textContent).not.toContain('Ghost after close');
   });
+});
+
+it('keeps recorded and hypothetical tubes distinct and all guides out of the depth buffer', () => {
+  const { scene, lab } = createLabHarness();
+  const guides = scene.children[0].children;
+  const paths = guides.filter(o => o.renderOrder === ORDER.path);
+  expect(paths.map(o => o.material.color.getHex())).toEqual([0xff9d47, 0x4ef2a1]);
+  for (const item of guides) {
+    expect(item.material.depthWrite).toBe(false);
+    expect(item.material.depthTest).toBe(item.renderOrder < ORDER.aim);
+  }
+  lab.dispose();
 });

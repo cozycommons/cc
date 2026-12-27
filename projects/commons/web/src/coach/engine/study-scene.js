@@ -1,7 +1,6 @@
+import { HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
 import * as THREE from "three";
 
-const RECORDED = 0xff9d47;
-const HYPOTHETICAL = 0x4ef2a1;
 const APPROACH_SECONDS = 2.5;
 const TRACK_GAP = 0.5;
 const SHORTER_PEEK_METRES = 0.5;
@@ -85,7 +84,7 @@ function flight(flash, W) {
 }
 
 function marker(name, geometry, color, options = {}) {
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...options }));
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color, ...WORLD_FX, ...options }));
   mesh.name = name;
   return mesh;
 }
@@ -100,7 +99,7 @@ function trail(name, points, color, radius, height = 0) {
   if (!segments.length) return null;
   const mesh = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(radius, radius, 1, 8),
-    new THREE.MeshBasicMaterial({ color }),
+    new THREE.MeshBasicMaterial({ color, ...WORLD_FX }),
     segments.length,
   );
   mesh.name = name;
@@ -151,7 +150,10 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
   }
 
   function add(item) {
-    if (item) overlay.add(item);
+    if (item) {
+      item.renderOrder = item.isInstancedMesh || item.isLine ? ORDER.path : ORDER.guide;
+      overlay.add(item);
+    }
     return item;
   }
 
@@ -218,7 +220,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     const stop = alternative ? shorterStop(points) : null;
     if (stop) {
       const ghost = add(marker("Hypothetical shorter peek", new THREE.CapsuleGeometry(0.23, 1.29, 5, 12),
-        HYPOTHETICAL, { wireframe: true, transparent: true, opacity: 0.55, depthWrite: false }));
+        HYPOTHETICAL, { wireframe: true, opacity: 0.55 }));
       ghost.position.copy(stop);
       const stopRing = add(marker("Hypothetical stop", new THREE.RingGeometry(0.16, 0.21, 24), HYPOTHETICAL,
         { side: THREE.DoubleSide }));
@@ -229,7 +231,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
         comparison = { end, stop, opponent, eye };
         const line = new THREE.Line(
           new THREE.BufferGeometry().setFromPoints([stop.clone().add(eye), opponent.clone().add(eye)]),
-          new THREE.LineDashedMaterial({ color: HYPOTHETICAL, dashSize: 0.23, gapSize: 0.15 }),
+          new THREE.LineDashedMaterial({ color: HYPOTHETICAL, ...WORLD_FX, dashSize: 0.23, gapSize: 0.15 }),
         );
         line.name = "Hypothetical sightline at contact";
         line.computeLineDistances();
@@ -260,7 +262,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     const orb = add(marker(name + " projectile", new THREE.SphereGeometry(0.13, 12, 8), color));
     const burst = popTime == null ? null : add(marker(name + " pop",
       new THREE.SphereGeometry(0.28, 16, 12), color,
-      { transparent: true, opacity: 0.8, depthWrite: false }));
+      { opacity: 0.8 }));
     if (burst) burst.position.copy(points.at(-1).position);
     return {
       ...data,

@@ -134,14 +134,14 @@ export function drawDuration(kind) {
 
 // Integrate stride rate once per track so speed changes don't reset the cycle
 // or multiply a small speed difference by the entire elapsed round.
-export function gaitTrack(id, rows) {
+export function gaitTrack(id, rows, unitsPerMetre = 1) {
   let hash = 0;
   for (const ch of id) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
   let phase = (hash >>> 0) / 2 ** 32 * 2 * Math.PI;
   const keys = rows.map(([t, x, y], i) => {
     if (i) {
       const [prev, px, py] = rows[i - 1], dt = t - prev;
-      if (dt > 0) phase += dt * (5 + Math.min(9, 1.45 * Math.hypot(x - px, y - py) / dt));
+      if (dt > 0) phase += dt * (5 + Math.min(9, 1.45 * Math.hypot(x - px, y - py) / (dt * unitsPerMetre)));
     }
     return [t, phase];
   });

@@ -1,3 +1,4 @@
+import { ORDER } from "./replay-layers.js";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import * as THREE from "three";
@@ -43,6 +44,13 @@ test("shorter peek walks back along the recorded approach to the opponent at con
   assert.ok(study.camera.position.y > 2);
   assert.ok(Math.abs(study.target.y - 1.45) < 1e-10);
   assert.ok(study.item("Recorded approach").isInstancedMesh);
+  for (const [name, color] of [["Recorded approach", 0xff9d47], ["Hypothetical shorter peek", 0x4ef2a1]]) {
+    const item = study.item(name);
+    assert.equal(item.material.color.getHex(), color);
+    assert.equal(item.material.depthTest, true);
+    assert.equal(item.material.depthWrite, false);
+    assert.equal(item.renderOrder, item === ghost ? ORDER.guide : ORDER.path);
+  }
 
   study.update({ ...selection, t: 4.1 });
   assert.ok(!study.camera.position.equals(pose));

@@ -46,7 +46,11 @@ test("alternating actual, simulated and paused frames do not mix trails or retai
   const body=find("Flash in flight"), tail=find("Flash wake"), flare=find("Flash flare");
   const wake=tail.instanceMatrix.array.slice(), origin=body.position.clone();
   const opacity=flare.material.opacity;
-  update(other,7.7);
+  assert.equal(tail.material.color.getHex(),0xff9d47);
+  assert.equal(tail.material.depthWrite,false);
+  assert.equal(flare.material.depthWrite,false);
+  update(other,7.7,null,0,0x4ef2a1);
+  assert.equal(tail.material.color.getHex(),0x4ef2a1);
   assert.equal(body.position.z,1);
   assert.notDeepEqual(tail.instanceMatrix.array,wake);
   update(flight,8);
@@ -58,6 +62,7 @@ test("alternating actual, simulated and paused frames do not mix trails or retai
   update(flight,7.7);
   assert.equal(body.visible,true);
   assert.equal(find("Flash wake"),tail);
+  assert.equal(tail.material.color.getHex(),0xff9d47);
   assert.deepEqual(tail.instanceMatrix.array,wake);
   assert.ok(body.position.equals(origin));
   assert.equal(flare.material.opacity,opacity);

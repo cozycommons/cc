@@ -1,3 +1,4 @@
+import { ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
 import { disposeObjects } from "./replay-resources.js";
 
 // An original replay effect. All animation is a function of the round clock:
@@ -47,26 +48,28 @@ export function createFlashVisual(THREE, parent, setW) {
   const material = color => new THREE.MeshBasicMaterial({ color, toneMapped:false });
   const casing = material(0x24203a), core = material(0xfff4b0);
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(.085,.085,.24,8), core);
+  barrel.renderOrder = ORDER.projectile;
   body.add(barrel);
   const cap = new THREE.CylinderGeometry(.092,.107,.078,8);
   for (const sign of [-1,1]) {
     const end = new THREE.Mesh(cap, casing);
     end.position.y = sign*.095;
     end.rotation.x = sign<0 ? Math.PI : 0;
+    end.renderOrder = ORDER.projectile;
     body.add(end);
   }
   const tail = new THREE.InstancedMesh(new THREE.CylinderGeometry(1,1,1,5,1,true),
-    new THREE.MeshBasicMaterial({color:0xff866b, transparent:true, opacity:.85,
-      depthWrite:false, toneMapped:false}), SEGMENTS);
+    new THREE.MeshBasicMaterial({color:RECORDED, ...WORLD_FX, opacity:.85, toneMapped:false}), SEGMENTS);
   tail.name = "Flash wake";
+  tail.renderOrder = ORDER.path;
   tail.frustumCulled = false;
   pool.add(tail);
   function sprite(name, color, map) {
     const item = new THREE.Sprite(new THREE.SpriteMaterial({
-      color, map, transparent:true, depthWrite:false, toneMapped:false
+      color, map, ...WORLD_FX, toneMapped:false
     }));
     item.name = name;
-    item.renderOrder = 4;
+    item.renderOrder = ORDER.burst;
     pool.add(item);
     return item;
   }
@@ -78,7 +81,7 @@ export function createFlashVisual(THREE, parent, setW) {
 
   function hide() { pool.visible=false; }
   hide();
-  function update(f,t,camera,width) {
+  function update(f,t,camera,width,pathColor = RECORDED) {
     const pop = f?.pop;
     if (!pop || t>=pop[0]+BURST_SECONDS) return hide();
     const age=t-pop[0], rows=f.path;
@@ -98,6 +101,7 @@ export function createFlashVisual(THREE, parent, setW) {
       flare.material.rotation=.32;
       return;
     }
+    tail.material.color.setHex(pathColor);
     const elapsed=t-rows[0][0];
     const bounce=f.bounces?.[0]?.[0];
     const winding=bounce!=null && t>=bounce;

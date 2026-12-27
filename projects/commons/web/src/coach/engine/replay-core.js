@@ -1,3 +1,4 @@
+import { fadeBarrier, HUD_FX, HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
 import { CAST_RING_LIFE, castWindow, shotWindow, utilityWindow } from "./replay-events.js";
 import { replayPerformance } from "./replay-performance.js";
 import { disposeObjects } from "./replay-resources.js";
@@ -729,7 +730,7 @@ export function runViewer(game, opening = null, options = {}) {
   const models = game.csgo && !reference ? csgoModels(() => { frozenFrame = ""; }) : null;
   const ringGeo = models && new THREE.RingGeometry(0.61, 0.90, 48).rotateX(-Math.PI / 2);
   const ringMats = models && Object.fromEntries(Object.entries(TEAM_COLOR).map(([team, color]) =>
-    [team, new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, depthTest: false })]));
+    [team, new THREE.MeshBasicMaterial({ color, ...HUD_FX })]));
   const drawGun = gunOverlay(renderer, models);
   const sourceFx = game.sourceEffects?.(scene, models);
   let sourceBlinds = [], scoped = false;
@@ -1620,11 +1621,13 @@ export function runViewer(game, opening = null, options = {}) {
         const rig = soldier(scene, color, EYE, BODY, info.me, {
           agent: info.agent || info.name,
           weapon: primaryWeapon.get(p) || "vandal",
-          xrayColor, trackMesh, models, team: info.team,
+          xrayColor, trackMesh, models, team: info.team, ground: map.ground,
+          // Source also lowers the tracked capsule center by the same amount.
+          eyeDrop: (game.crouchEyeDrop || 0) * (game.source ? 2 : 1),
         });
         const lookGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-        const look = new THREE.Line(lookGeo, new THREE.LineBasicMaterial({ color }));
-        look.renderOrder = 3;
+        const look = new THREE.Line(lookGeo, new THREE.LineBasicMaterial({ color, ...WORLD_FX }));
+        look.renderOrder = ORDER.path;
         look.frustumCulled = false;
         scene.add(look);
         const label = document.createElement("div");
@@ -1640,7 +1643,7 @@ export function runViewer(game, opening = null, options = {}) {
         const ring = models && new THREE.Mesh(ringGeo, ringMats[info.team]);
         if (ring) {
           ring.name = "Ground ring";
-          ring.renderOrder = 8;
+          ring.renderOrder = ORDER.observer;
           ring.visible = false;
           rig.body.add(ring);
         }
@@ -1650,9 +1653,7 @@ export function runViewer(game, opening = null, options = {}) {
       for (const pair of actors) labelActors.push(pair);
       actorsMatchKey = nextMatchKey;
     }
-    if (csgoReplay) {
-      for (const [id, actor] of actors) actor.phaseAt = gaitTrack(id, R.tracks[id]);
-    }
+    for (const [id, actor] of actors) actor.phaseAt = gaitTrack(id, R.tracks[id], unitsPerMetre);
     meP = Object.keys(R.players).find((p) => R.players[p].me) || null;
     const myDeath = meP ? deathsByPlayer.get(meP)?.[0] : null;
     roundKiller = myDeath && myDeath.kill.killer !== meP && actors.has(myDeath.kill.killer) ? myDeath.kill.killer : null;
@@ -1909,7 +1910,9 @@ export function runViewer(game, opening = null, options = {}) {
   const tracerGeo = new THREE.BufferGeometry();
   tracerGeo.setAttribute("position", tracerAttr);
   tracerGeo.setDrawRange(0, 0);
-  const tracer = new THREE.LineSegments(tracerGeo, new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.85 }));
+  const tracer = new THREE.LineSegments(tracerGeo, new THREE.LineBasicMaterial({ color: 0xffe08a, ...WORLD_FX, opacity: 0.85 }));
+  tracer.name = "Bullet tracers";
+  tracer.renderOrder = ORDER.tracer;
   tracer.frustumCulled = false;
   fx.add(tracer);
   let prevTracerCount = 0;
@@ -1917,7 +1920,6 @@ export function runViewer(game, opening = null, options = {}) {
   const flashGeo = new THREE.SphereGeometry(0.18, 10, 8);
   const flashBallMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const popGeo = new THREE.SphereGeometry(1, 16, 12);
-  const flashLineMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
 
   const flashBallPool = [];
   const popBurstPool = [];
@@ -1999,9 +2001,10 @@ export function runViewer(game, opening = null, options = {}) {
   const spikeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), spikeCoreMat);
   spikeCore.position.y = 0.36;
   const spikeBeaconMat = new THREE.MeshBasicMaterial({
-    color: 0xff7043, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xff7043, ...WORLD_FX, opacity: 0.72, side: THREE.DoubleSide,
   });
   const spikeBeacon = new THREE.Mesh(stepRingGeo, spikeBeaconMat);
+  spikeBeacon.renderOrder = ORDER.floor;
   spikeBeacon.position.y = 0.04;
   spikeGroup.add(spikeBase, spikeCore, spikeBeacon);
   spikeGroup.visible = false;
@@ -2009,10 +2012,11 @@ export function runViewer(game, opening = null, options = {}) {
   function getWorldMuzzleSprite(idx) {
     if (!worldMuzzlePool[idx]) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: worldGlowTex, color: 0xfff2c6, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+        map: worldGlowTex, color: 0xfff2c6, blending: THREE.AdditiveBlending, ...WORLD_FX, toneMapped: false,
       }));
       s.visible = false;
       fx.add(s);
+      s.renderOrder = ORDER.burst;
       worldMuzzlePool[idx] = s;
     }
     return worldMuzzlePool[idx];
@@ -2021,11 +2025,13 @@ export function runViewer(game, opening = null, options = {}) {
     if (!impactSparkPool[idx]) {
       const grp = new THREE.Group();
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: worldGlowTex, color: 0xffc864, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false,
+        map: worldGlowTex, color: 0xffc864, blending: THREE.AdditiveBlending, ...WORLD_FX, toneMapped: false,
       }));
       const ring = new THREE.Mesh(impactRingGeo, new THREE.MeshBasicMaterial({
-        color: 0xffd27a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xffd27a, ...WORLD_FX, opacity: 0.8, side: THREE.DoubleSide,
       }));
+      sprite.renderOrder = ORDER.burst;
+      ring.renderOrder = ORDER.floor;
       grp.add(sprite, ring);
       grp.visible = false;
       fx.add(grp);
@@ -2036,10 +2042,11 @@ export function runViewer(game, opening = null, options = {}) {
   function getStepRingMesh(idx) {
     if (!stepRingPool[idx]) {
       const m = new THREE.Mesh(stepRingGeo, new THREE.MeshBasicMaterial({
-        color: 0xe6dccb, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xe6dccb, ...WORLD_FX, opacity: 0.35, side: THREE.DoubleSide,
       }));
       m.visible = false;
       fx.add(m);
+      m.renderOrder = ORDER.floor;
       stepRingPool[idx] = m;
     }
     return stepRingPool[idx];
@@ -2047,10 +2054,11 @@ export function runViewer(game, opening = null, options = {}) {
   function getCastRingMesh(idx) {
     if (!castRingPool[idx]) {
       const m = new THREE.Mesh(castRingGeo, new THREE.MeshBasicMaterial({
-        color: 0xffe77a, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xffe77a, ...WORLD_FX, opacity: 0.75, side: THREE.DoubleSide,
       }));
       m.visible = false;
       fx.add(m);
+      m.renderOrder = ORDER.floor;
       castRingPool[idx] = m;
     }
     return castRingPool[idx];
@@ -2059,12 +2067,13 @@ export function runViewer(game, opening = null, options = {}) {
     if (!dashGhostPool[idx]) {
       const grp = new THREE.Group();
       const body = new THREE.Mesh(dashGhostGeo, new THREE.MeshBasicMaterial({
-        color: 0x7ad7ff, transparent: true, opacity: 0.34, depthWrite: false,
+        color: 0x7ad7ff, ...WORLD_FX, opacity: 0.34,
       }));
       const streak = new THREE.Mesh(dashStreakGeo, new THREE.MeshBasicMaterial({
-        color: 0xbef5ff, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+        color: 0xbef5ff, ...WORLD_FX, opacity: 0.45, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       }));
       streak.position.z = -0.35;
+      body.renderOrder = streak.renderOrder = ORDER.core;
       grp.add(body, streak);
       grp.visible = false;
       fx.add(grp);
@@ -2076,15 +2085,17 @@ export function runViewer(game, opening = null, options = {}) {
     if (!warpPillarPool[idx]) {
       const grp = new THREE.Group();
       const outer = new THREE.Mesh(warpPillarGeo, new THREE.MeshBasicMaterial({
-        color: 0x8b6eff, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+        color: 0x8b6eff, ...WORLD_FX, opacity: 0.48, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       }));
       const core = new THREE.Mesh(warpCoreGeo, new THREE.MeshBasicMaterial({
-        color: 0xe2d9ff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+        color: 0xe2d9ff, ...WORLD_FX, opacity: 0.72, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
       }));
       const ring = new THREE.Mesh(castRingGeo, new THREE.MeshBasicMaterial({
-        color: 0xa78bfa, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xa78bfa, ...WORLD_FX, opacity: 0.75, side: THREE.DoubleSide,
       }));
       ring.position.y = 0.06;
+      outer.renderOrder = core.renderOrder = ORDER.core;
+      ring.renderOrder = ORDER.floor;
       grp.add(outer, core, ring);
       grp.visible = false;
       fx.add(grp);
@@ -2100,12 +2111,13 @@ export function runViewer(game, opening = null, options = {}) {
       attr.setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute("position", attr);
       const mat = new THREE.LineBasicMaterial({
-        color: 0xa78bfa, transparent: true, opacity: 0.65, depthWrite: false, blending: THREE.AdditiveBlending,
+        color: 0xa78bfa, ...WORLD_FX, opacity: 0.65, blending: THREE.AdditiveBlending,
       });
       const line = new THREE.Line(geo, mat);
       line.frustumCulled = false;
       line.visible = false;
       fx.add(line);
+      line.renderOrder = ORDER.path;
       warpArcPool[idx] = line;
     }
     return warpArcPool[idx];
@@ -2118,10 +2130,11 @@ export function runViewer(game, opening = null, options = {}) {
     if (!wallShardPool[idx]) {
       const grp = new THREE.Group();
       const mat = new THREE.MeshStandardMaterial({
-        color: 0xbdf8ff, emissive: 0x3bc2d4, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.12, transparent: true, opacity: 0.9,
+        color: 0xbdf8ff, emissive: 0x3bc2d4, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.12, ...WORLD_FX, opacity: 0.9,
       });
       const shards = SHARD_VECS.map((_, sIdx) => {
         const m = new THREE.Mesh(wallShardGeo, mat);
+        m.renderOrder = ORDER.barrier;
         m.scale.set(0.75 + (sIdx % 3) * 0.28, 1.15 - (sIdx % 2) * 0.3, 0.65 + (sIdx % 2) * 0.35);
         grp.add(m);
         return m;
@@ -2136,14 +2149,17 @@ export function runViewer(game, opening = null, options = {}) {
     if (!smokePool[idx]) {
       const grp = new THREE.Group();
       const dome = new THREE.Mesh(smokeGeo, new THREE.MeshStandardMaterial({
-        color: 0x7c8a9e, roughness: 0.92, metalness: 0.0, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false,
+        color: 0x7c8a9e, roughness: 0.92, metalness: 0.0, ...WORLD_FX, opacity: 0.88, side: THREE.DoubleSide,
       }));
       const core = new THREE.Mesh(smokeGeo, new THREE.MeshStandardMaterial({
-        color: 0x4b5563, roughness: 0.96, metalness: 0.0, transparent: true, opacity: 0.65, side: THREE.FrontSide, depthWrite: false,
+        color: 0x4b5563, roughness: 0.96, metalness: 0.0, ...WORLD_FX, opacity: 0.65, side: THREE.FrontSide,
       }));
       const rim = new THREE.Mesh(smokeRimGeo, new THREE.MeshBasicMaterial({
-        color: 0xdce8fa, transparent: true, opacity: 0.82, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xdce8fa, ...WORLD_FX, opacity: 0.82, side: THREE.DoubleSide,
       }));
+      core.renderOrder = ORDER.core;
+      dome.renderOrder = ORDER.smoke;
+      rim.renderOrder = ORDER.rim;
       grp.add(dome, core, rim);
       grp.visible = false;
       fx.add(grp);
@@ -2161,6 +2177,7 @@ export function runViewer(game, opening = null, options = {}) {
         roughness: 0.34,
         metalness: 0.14,
         transparent: false,
+        depthTest: true,
         opacity: 1.0,
         depthWrite: true,
       });
@@ -2180,9 +2197,8 @@ export function runViewer(game, opening = null, options = {}) {
       });
       const shellMat = new THREE.MeshBasicMaterial({
         color: 0xaef6fc,
-        transparent: true,
+        ...WORLD_FX,
         opacity: 0.14,
-        depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
       const block = new THREE.Mesh(wallGeo, mat);
@@ -2191,8 +2207,10 @@ export function runViewer(game, opening = null, options = {}) {
       const shell = new THREE.Mesh(wallShellGeo, shellMat);
       const edges = new THREE.LineSegments(
         wallEdgesGeo,
-        new THREE.LineBasicMaterial({ color: 0x1e6070, transparent: true, opacity: 0.9 }),
+        new THREE.LineBasicMaterial({ color: 0x1e6070, ...WORLD_FX, opacity: 0.9 }),
       );
+      block.renderOrder = base.renderOrder = cap.renderOrder = ORDER.solid;
+      shell.renderOrder = edges.renderOrder = ORDER.barrier;
       grp.add(block, base, cap, shell, edges);
       grp.visible = false;
       fx.add(grp);
@@ -2204,12 +2222,14 @@ export function runViewer(game, opening = null, options = {}) {
     if (!mollyPool[idx]) {
       const grp = new THREE.Group();
       const core = new THREE.Mesh(mollyGeo, new THREE.MeshBasicMaterial({
-        color: 0xff6e28, transparent: true, opacity: 0.34, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xff6e28, ...WORLD_FX, opacity: 0.34, side: THREE.DoubleSide,
       }));
       const ring = new THREE.Mesh(mollyRingGeo, new THREE.MeshBasicMaterial({
-        color: 0xffcb66, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
+        color: 0xffcb66, ...WORLD_FX, opacity: 0.72, side: THREE.DoubleSide,
       }));
       ring.position.y = 0.03;
+      core.renderOrder = ORDER.floor;
+      ring.renderOrder = ORDER.rim;
       grp.add(core, ring);
       grp.visible = false;
       fx.add(grp);
@@ -2221,15 +2241,17 @@ export function runViewer(game, opening = null, options = {}) {
     if (!knifePool[idx]) {
       const grp = new THREE.Group();
       const pulse = new THREE.Mesh(knifeGeo, new THREE.MeshBasicMaterial({
-        color: 0x6ec1ff, transparent: true, opacity: 0.14, wireframe: true, depthWrite: false,
+        color: 0x6ec1ff, ...WORLD_FX, opacity: 0.14, wireframe: true,
       }));
       const ring = new THREE.Mesh(knifeRingGeo, new THREE.MeshBasicMaterial({
-        color: 0x7ad7ff, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false,
+        color: 0x7ad7ff, ...WORLD_FX, opacity: 0.7, side: THREE.DoubleSide,
       }));
       const spire = new THREE.Mesh(knifeSpireGeo, new THREE.MeshStandardMaterial({
         color: 0x6ce5ff, emissive: 0x1b6d8a, emissiveIntensity: 0.8, roughness: 0.3, metalness: 0.5,
       }));
       spire.position.y = 0.28;
+      pulse.renderOrder = ORDER.core;
+      ring.renderOrder = ORDER.floor;
       grp.add(pulse, ring, spire);
       grp.visible = false;
       fx.add(grp);
@@ -2242,7 +2264,7 @@ export function runViewer(game, opening = null, options = {}) {
     let m = flashBallPool[i];
     if (!m) {
       m = new THREE.Mesh(flashGeo, flashBallMat);
-      m.renderOrder = 3;
+      m.renderOrder = ORDER.projectile;
       m.visible = false;
       fx.add(m);
       flashBallPool[i] = m;
@@ -2253,9 +2275,10 @@ export function runViewer(game, opening = null, options = {}) {
   function getPopBurst(i) {
     let m = popBurstPool[i];
     if (!m) {
-      m = new THREE.Mesh(popGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+      m = new THREE.Mesh(popGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, ...WORLD_FX, opacity: 0 }));
       m.visible = false;
       fx.add(m);
+      m.renderOrder = ORDER.burst;
       popBurstPool[i] = m;
     }
     return m;
@@ -2270,7 +2293,8 @@ export function runViewer(game, opening = null, options = {}) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", attr);
       geo.setDrawRange(0, 0);
-      l = new THREE.Line(geo, flashLineMat);
+      l = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: RECORDED, ...WORLD_FX, opacity: 0.6 }));
+      l.renderOrder = ORDER.path;
       l.frustumCulled = false;
       l.visible = false;
       fx.add(l);
@@ -2561,7 +2585,9 @@ export function runViewer(game, opening = null, options = {}) {
       if (selected===entry.f && flashVisual) {
         // The illustrated hand carries the flash past the eye until the first stable sample.
         if (study.casting(T) && T-f.t<.1) continue;
-        flashVisual.update(gameFlight(f,trial?.f===f ? study.trialKind : entry.f.kind),T,camera,stageW);
+        const hypothetical = trial?.f === f;
+        flashVisual.update(gameFlight(f, hypothetical ? study.trialKind : entry.f.kind), T, camera, stageW,
+          hypothetical ? HYPOTHETICAL : RECORDED);
         continue;
       }
       if (T <= end[0]) {
@@ -2573,6 +2599,7 @@ export function runViewer(game, opening = null, options = {}) {
         }
         if (count > 1) {
           const line = getFlashLine(lineIdx++);
+          line.material.color.setHex(trial?.f === f ? HYPOTHETICAL : RECORDED);
           const posArr = line.geometry.attributes.position.array;
           for (let j = 0; j < count; j++) {
             const pt = pts[j];
@@ -2869,10 +2896,7 @@ export function runViewer(game, opening = null, options = {}) {
       a.hasPose = visible;
       a.dead = isDead;
       a.body.visible = visible;
-      if (a.ring) {
-        a.ring.visible = !vp && !isDead;
-        a.ring.position.y = -BODY + 0.045 + (s?.[6] || 0) * 18 * 0.0254;
-      }
+      if (a.ring) a.ring.visible = !vp && !isDead;
       a.look.visible = visible && !moment && !vp && !isDead;
       a.setXray?.(xrayOn && !reference && !isDead);
       if (study?.coverage) a.body.visible = visible && p === vp;
@@ -2917,11 +2941,16 @@ export function runViewer(game, opening = null, options = {}) {
       const actorShotAge = actorLastShot !== undefined ? T - actorLastShot : Infinity;
       const actorAbilityAnim = !csgoReplay && !isDead ? activeAbilityAnim(p, T, actorShotAge, scratchActorAnim) : null;
       a.pose(s[4], s[5], moveSpeed, T, s[6] || 0, death ? Math.min(1, (T - death.t) / 0.38) : 0, study?.gameFlash ? 0 : blind.get(p) || 0, a.phaseAt, actorShotAge, actorAbilityAnim);
+      if (a.ring?.visible) {
+        a.ring.position.y = a.shadow.position.y + 0.025;
+        a.ring.quaternion.copy(a.shadow.quaternion);
+      }
       // Subtle 3D floor footstep ripples for running actors in observer / 3rd-person view
       if (!vp && !reference && !isDead && moveSpeed > 4.2 && stepRingIdx < 12) {
         const stepPhase = ((T + (p.charCodeAt(0) % 7) * 0.13) % 0.44) / 0.44;
         const sr = getStepRingMesh(stepRingIdx++);
-        sr.position.set(a.body.position.x, a.body.position.y - BODY + 0.04, a.body.position.z);
+        sr.position.copy(a.body.position).y += a.shadow.position.y + 0.025;
+        sr.quaternion.copy(a.shadow.quaternion);
         sr.scale.setScalar(0.35 + stepPhase * 1.45);
         sr.material.color.setHex(a.team === myTeam ? 0x8be4d8 : 0xff9a8b);
         sr.material.opacity = 0.34 * (1 - stepPhase);
@@ -3093,15 +3122,10 @@ export function runViewer(game, opening = null, options = {}) {
           wm.shellMat.opacity = isBreaking ? 0.55 * collapse : fortifying ? 0.24 + 0.14 * fortPulse : 0.11 * fade;
           wm.edges.material.color.setHex(isVyse ? 0xc084fc : fortifying ? 0xc8fbff : 0x1d5f6f);
 
-          // Keep core depthWrite=true whenever solid or fortifying so overlapping Sage blocks never Z-sort inside-out!
           const wallAlpha = isBreaking ? Math.max(0.08, collapse) : fade;
-          const fading = wallAlpha < 0.98;
-          if (wm.mat.transparent !== fading) {
-            wm.mat.transparent = fading;
-            wm.mat.depthWrite = !fading;
-            wm.mat.needsUpdate = true;
-          }
-          wm.mat.opacity = fading ? wallAlpha : 1.0;
+          fadeBarrier(wm.block, wallAlpha);
+          fadeBarrier(wm.base, wallAlpha);
+          fadeBarrier(wm.cap, wallAlpha);
           wm.edges.material.opacity = 0.88 * wallAlpha;
           wm.grp.visible = true;
         }

@@ -1,8 +1,10 @@
+import { createGroundProbe } from "./replay-ground.js";
 import { disposeObjects } from "./replay-resources.js";
 import { coachFetch } from "./coachBridge.js";
 import * as THREE from "three";
 
 export function createMap({ scene, renderer, sun, full, small, light, enableAO, cutaway, invalidate, W, EYE, $ }) {
+  const ground = createGroundProbe();
   let walls = [];
   let mapGroup = null, mapName = null, callouts = [], floorAt = () => null, mapCenter = new THREE.Vector3();
   let realGeometry = false;
@@ -72,6 +74,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
   }
 
   function clearMap() {
+    ground.clear();
     walls = [];
     full.skyDome = null;
     full.fog = null;
@@ -200,6 +203,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
           }
         }
       }
+      ground.indexWalls(walls);
       renderer.shadowMap.needsUpdate = true;
     }
 
@@ -348,6 +352,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     mapGroup.add(mesh);
     walls.push(mesh);
     scene.add(mapGroup);
+    ground.indexWalls(walls);
     // Centre the camera on played space, not distant decorative scenery.
     placeCallouts(M);
     realGeometry = true;
@@ -522,7 +527,7 @@ export function createMap({ scene, renderer, sun, full, small, light, enableAO, 
     mapName = null;
   }
 
-  return { load: round => buildMap(round.map), dispose, get walls() { return walls; }, get center() { return mapCenter; },
+  return { load: round => buildMap(round.map), dispose, ground, get walls() { return walls; }, get center() { return mapCenter; },
     get callouts() { return callouts; }, get solid() { return realGeometry; }, get details() { return mapDetails; },
     get playBounds() { return playBounds; }, get minimap() { return mapMinimap; } };
 }

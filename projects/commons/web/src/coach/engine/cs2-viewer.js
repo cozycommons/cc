@@ -1,3 +1,5 @@
+import { ORDER, WORLD_FX } from "./replay-layers.js";
+import { createGroundProbe } from "./replay-ground.js";
 import { grenadeWindow } from "./replay-events.js";
 import { disposeObjects } from "./replay-resources.js";
 import { throughSmoke } from "./replay-visibility.js";
@@ -80,6 +82,7 @@ async function readRound(id) {
 function createMap(source, viewer) {
   const { scene, renderer, cutCount, cutaway, W, $, reference } = viewer;
   const center = new THREE.Vector3(), eye = new THREE.Vector3(), walls = [];
+  const ground = createGroundProbe();
   const dark = new THREE.Color(0x05070a);
   const cube = new THREE.Group(), city = new THREE.Group();
   let loaded, foreground, backdrop, environment, worldFog, floorGrid;
@@ -87,6 +90,7 @@ function createMap(source, viewer) {
   let disposed = false;
 
   function clearLoaded() {
+    ground.clear();
     walls.length = 0;
     disposeObjects([foreground, backdrop, floorGrid], extraTextures);
     foreground = backdrop = floorGrid = null;
@@ -99,7 +103,7 @@ function createMap(source, viewer) {
 
   const map = {
     center,
-    walls,
+    ground, walls,
     callouts: [],
     solid: true,
     get hasBackdrop() { return !!backdrop; },
@@ -267,6 +271,7 @@ function createMap(source, viewer) {
           else o.removeFromParent();
         }
         scene.add(gltf.scene);
+        if (!reference) ground.indexWalls(walls);
         const aboutMap = $("about-map");
         if (aboutMap) aboutMap.textContent = "Showing static 3D map geometry for " + source.title + ".";
       } else if (res.status === 404 && !reference) {
@@ -330,7 +335,7 @@ function sourceEffects(scene, models) {
     if (!used || (batch && batch.instanceMatrix.count >= used)) return;
     const capacity = 2 ** Math.ceil(Math.log2(used));
     const material = batch?.material ?? new THREE.MeshBasicMaterial({
-      map: soft, vertexColors: true, transparent: true, depthWrite: false,
+      map: soft, vertexColors: true, ...WORLD_FX,
     });
     if (batch) {
       batch.removeFromParent();
@@ -342,7 +347,7 @@ function sourceEffects(scene, models) {
       .setUsage(THREE.DynamicDrawUsage));
     batch = new THREE.InstancedMesh(geometry, material, capacity);
     batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    batch.renderOrder = 6;
+    batch.renderOrder = ORDER.smoke;
     batch.frustumCulled = false;
     scene.add(batch);
   }
@@ -378,11 +383,11 @@ function sourceEffects(scene, models) {
   }
 
   let count = 0;
-  function shape(geometry, x, y, z, radius, height, color, opacity) {
+  function shape(geometry, x, y, z, radius, height, color, opacity, order = ORDER.core) {
     let mesh = pool[count++];
     if (!mesh) {
       mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+        ...WORLD_FX, side: THREE.DoubleSide,
       }));
       mesh.material.forceSinglePass = true;
       scene.add(mesh);
@@ -399,15 +404,15 @@ function sourceEffects(scene, models) {
     mesh.scale.set(radius, height, radius);
     mesh.material.color.setHex(color);
     mesh.material.opacity = opacity;
-    mesh.renderOrder = 5;
+    mesh.renderOrder = order;
     return mesh;
   }
 
   function burst([x, y, z], f, size, flash) {
     const r = size * Math.sqrt(0.05 + f);
-    shape(sphere, x, y, z, r, r, flash ? 0xffffff : 0xff761b, (1 - f) ** 2);
-    shape(sphere, x, y, z, r * 0.65, r * 0.65, flash ? 0xffffff : 0xffefa0, 1 - f);
-    shape(ring, x, y, z + 0.14, r * 1.6, 1, flash ? 0xffffff : 0xffad46, 1 - f);
+    shape(sphere, x, y, z, r, r, flash ? 0xffffff : 0xff761b, (1 - f) ** 2, ORDER.burst);
+    shape(sphere, x, y, z, r * 0.65, r * 0.65, flash ? 0xffffff : 0xffefa0, 1 - f, ORDER.burst);
+    shape(ring, x, y, z + 0.14, r * 1.6, 1, flash ? 0xffffff : 0xffad46, 1 - f, ORDER.burst);
   }
 
   const areas = [], areaPool = [];
@@ -434,7 +439,7 @@ function sourceEffects(scene, models) {
         const radius = g.kind === "smoke" ? 3.6 : 3.1;
         const rim = shape(ring, x, y, z + 0.12, radius, 1, 0xffffff, 0.95);
         rim.material.color.set(color);
-        rim.renderOrder = 7;
+        rim.renderOrder = ORDER.rim;
         const area = areaPool[areas.length] ??= {};
         area.g = g;
         area.color = color;
@@ -457,7 +462,7 @@ function sourceEffects(scene, models) {
             fade * 0.82 * Math.sin(Math.PI * f), a);
         }
       } else if (g.kind === "fire") {
-        shape(disc, x, y, z + 0.06, 3.4, 1, 0xe94709, 0.88 * fade);
+        shape(disc, x, y, z + 0.06, 3.4, 1, 0xe94709, 0.88 * fade, ORDER.floor);
         for (let i = 0; i < 32; i++) {
           const a = i * 2.4, d = (0.44 + 0.05 * Math.cos(i * 7)) * Math.sqrt(i);
           const u = x + d * Math.cos(a), v = y + d * Math.sin(a);
@@ -498,7 +503,7 @@ function sourceEffects(scene, models) {
         } else {
           shape(sphere, x, y, z, 0.17, 0.22 + 0.18 * pulse, color, 1);
         }
-        shape(ring, x, y, ringY, 0.45 + (age % 1) * 1.15, 1, color, 1 - (age % 1) * 0.8);
+        shape(ring, x, y, ringY, 0.45 + (age % 1) * 1.15, 1, color, 1 - (age % 1) * 0.8, ORDER.floor);
       }
     }
     resizeBatch();

@@ -1,3 +1,4 @@
+import { ORDER } from "./replay-layers.js";
 import { disposeObjects } from "./replay-resources.js";
 import * as THREE from "three";
 import { coachFetch } from "./coachBridge.js";
@@ -187,12 +188,12 @@ function createPlayer(model, xray, track, fallback, world) {
   for (const m of meshes) {
     m.skeleton = skeleton;
     m.material = m.material.clone();
-    m.renderOrder = 2;
+    m.renderOrder = ORDER.actor;
     track(m, "actors");
     const twin = m.clone(false);
     twin.skeleton = skeleton;
     twin.material = xray;
-    twin.renderOrder = 1;
+    twin.renderOrder = ORDER.xray;
     // Cover standing and crouching in model units. A per-material bind
     // sphere would cull the head or feet as they move outside the rest pose.
     twin.boundingSphere = m.boundingSphere = new THREE.Sphere(new V(0, 34, 0), 48);
@@ -276,14 +277,14 @@ function createPlayer(model, xray, track, fallback, world) {
           const parts = [];
           held.traverse(o => {
             if (!o.isMesh) return;
-            o.renderOrder = 2;
+            o.renderOrder = ORDER.actor;
             track(o, "actors");
             parts.push(o);
           });
           for (const part of parts) {
             const twin = part.clone(false);
             twin.material = xray;
-            twin.renderOrder = 1;
+            twin.renderOrder = ORDER.xray;
             track(twin, "xray");
             heldTwins.push(twin);
             part.parent.add(twin);

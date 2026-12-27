@@ -1,3 +1,4 @@
+import { ORDER } from "./replay-layers.js";
 import { afterEach, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import { coachFetch } from "./coachBridge.js";
@@ -97,6 +98,7 @@ test("detailed maps select PCF shadows directly", async () => {
   await map.load({ map: "test" });
   await map.details;
   expect(renderer.shadowMap.type).toBe(THREE.PCFShadowMap);
+  expect(renderer.shadowMap.autoUpdate).toBe(false);
   map.dispose();
 });
 
@@ -123,6 +125,9 @@ test("Source batches translucent smoke and fire for both cameras and releases sh
   expect(visible().some(o => o.isSprite)).toBe(false);
   const batch = visible().find(o => o.isInstancedMesh);
   expect(batch.count).toBe(19 + 64);
+  expect(batch.renderOrder).toBe(ORDER.smoke);
+  expect(batch.material.depthTest).toBe(true);
+  expect(visible().filter(o => o !== batch).map(o => o.renderOrder)).toEqual([ORDER.core, ORDER.floor]);
   expect(batch.material).toMatchObject({ transparent: true, depthWrite: false, vertexColors: true });
   const colors = batch.geometry.attributes.color;
   expect(colors.isInstancedBufferAttribute).toBe(true);

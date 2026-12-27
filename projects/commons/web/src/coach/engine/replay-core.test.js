@@ -1,3 +1,4 @@
+import { fadeBarrier, ORDER } from "./replay-layers.js";
 import React from "react";
 import { render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -144,5 +145,32 @@ test("first-person playback clears marks once when leaving a shot and keeps anal
     expect(sample[1]).toBe(99);
   } finally {
     unmount();
+  }
+});
+
+test("transparent tracers test solid depth before smoke without occluding subsequent layers", async () => {
+  const { viewer, unmount } = mount("replay=sample&view=round");
+  try {
+    await vi.waitFor(() => expect(viewer.round?.map).toBe("sample"));
+    const tracer = viewer.scene.getObjectByName("Bullet tracers");
+    expect(tracer.material).toMatchObject({ transparent: true, depthTest: true, depthWrite: false });
+    expect(tracer.renderOrder).toBe(ORDER.tracer);
+    expect(tracer.renderOrder).toBeGreaterThan(ORDER.floor);
+    expect(tracer.renderOrder).toBeLessThan(ORDER.core);
+    expect(ORDER.core).toBeLessThan(ORDER.smoke);
+    expect(ORDER.smoke).toBeLessThan(ORDER.path);
+  } finally {
+    unmount();
+  }
+});
+
+test("each pooled barrier part restores solid depth when a fade is rewound", () => {
+  const block = new THREE.Mesh();
+  for (const alpha of [1, 0.5, 0.1, 1]) {
+    fadeBarrier(block, alpha);
+    expect(block.material).toMatchObject({
+      opacity: alpha, transparent: alpha < 1, depthTest: true, depthWrite: alpha === 1,
+    });
+    expect(block.renderOrder).toBe(alpha === 1 ? ORDER.solid : ORDER.barrier);
   }
 });

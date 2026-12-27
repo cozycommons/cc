@@ -1,3 +1,6 @@
+import { createGroundProbe } from "./replay-ground.js";
+import { ORDER } from "./replay-layers.js";
+import { gaitTrack } from "./source-replay.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as THREE from "three";
 import { coachFetch } from "./coachBridge.js";
@@ -166,4 +169,169 @@ test("disposing mid-parse aborts requests, frees the late scene and suppresses i
   expect(models.c4()).toBeNull();
   expect(models.pending()).toBe(0);
   expect(invalidate).not.toHaveBeenCalled();
+});
+
+function procedural(ground) {
+  const lit = [], hidden = [];
+  const actor = soldier(new THREE.Scene(), 0x3b8ce0, 0.7112, 0.9144, false, {
+    ground, eyeDrop: 0.4572,
+    trackMesh(mesh, pass) { (pass === "actors" ? lit : hidden).push(mesh); },
+  });
+  const part = name => actor.body.getObjectByName(name);
+  const phase = gaitTrack("p", [[0, 0, 0], [1, 1, 0], [1.3, 2.5, 0], [2, 2.8, 0]]);
+  function pose({ pitch = 0, t = 1, speed = 0, duck = 0, blind = 0, shotAge } = {}) {
+    actor.pose(0, pitch, speed, t, duck, 0, blind, phase, shotAge);
+    actor.body.updateMatrixWorld();
+  }
+  return { actor, pose, lit, hidden, part };
+}
+
+test("the visor and armored shoulders track aim within the draw budget and with matching stencil twins", () => {
+  const { actor, pose, lit, hidden, part } = procedural();
+  const head = part("Head pivot"), shoulders = part("Shoulders");
+  expect(lit).toHaveLength(6);
+  expect(lit.length + hidden.length).toBeLessThanOrEqual(7 + 6 + 1);
+  expect(hidden).toHaveLength(lit.length - 1);
+  expect(hidden.every(m => !m.visible)).toBe(true);
+  actor.setXray(true);
+  pose({ pitch: 30 });
+  expect(head.rotation.z).toBeCloseTo(Math.PI / 6);
+  expect(shoulders.rotation.z).toBeCloseTo(Math.PI / 6);
+  expect(part("Torso").rotation.z).toBeCloseTo(0);
+  expect(head.children).toHaveLength(2);
+  for (const twin of hidden) {
+    const mesh = lit.find(m => m.geometry === twin.geometry);
+    expect(mesh.renderOrder).toBe(ORDER.actor);
+    if (mesh.isInstancedMesh) {
+      expect(twin.instanceMatrix).toBe(mesh.instanceMatrix);
+      expect(twin.count).toBe(2);
+    }
+    expect(twin.renderOrder).toBeLessThan(mesh.renderOrder);
+    expect(twin.visible).toBe(true);
+    expect(twin.matrixWorld.elements).toEqual(mesh.matrixWorld.elements);
+    expect(twin.material).toMatchObject({
+      depthTest: true, depthWrite: false, depthFunc: THREE.GreaterDepth, transparent: false,
+      stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilZPass: THREE.IncrementStencilOp,
+    });
+  }
+  const fill = lit[0].material.emissive.clone();
+  expect(fill.r).toBeGreaterThan(0);
+  expect(lit.at(-1).material.emissive.r).toBeGreaterThan(0);
+  pose({ pitch: 90, shotAge: 0, blind: 1 });
+  expect(head.rotation.z).toBeCloseTo(0.87);
+  expect(shoulders.rotation.z).toBeGreaterThan(Math.PI / 2);
+  expect(lit[0].material.emissive.r).toBeGreaterThan(fill.r);
+  pose({ pitch: -90 });
+  expect(head.rotation.z).toBeCloseTo(-1.05);
+  expect(shoulders.rotation.z).toBeCloseTo(-Math.PI / 2);
+  expect(lit[0].material.emissive).toEqual(fill);
+  actor.setXray(false);
+  expect(hidden.every(m => !m.visible)).toBe(true);
+  actor.dispose();
+});
+
+test("seeking to the same moving pose from either direction gives identical matrices across speed changes", () => {
+  const { actor, pose, lit } = procedural();
+  const matrices = () => lit.map(mesh => [
+    mesh.matrixWorld.toArray(), mesh.instanceMatrix?.array.slice(),
+  ]);
+  const target = { t: 1.2, speed: 4.5, pitch: 21, duck: 0.3 };
+  pose(target);
+  const direct = matrices();
+  for (let i = 0; i < 120; i++) pose({ t: i / 100, speed: i / 24 });
+  pose(target);
+  expect(matrices()).toEqual(direct);
+  pose({ ...target, t: 1.28 });
+  expect(matrices()).not.toEqual(direct);
+  pose(target);
+  expect(matrices()).toEqual(direct);
+  const metres = gaitTrack("p", [[0, 0, 0], [1, 3, 4]]);
+  const cm = gaitTrack("p", [[0, 0, 0], [1, 300, 400]], 100);
+  expect(cm(0.5)).toBe(metres(0.5));
+  actor.dispose();
+});
+
+test("crouch follows the recorded eye exactly while lowering hips and bending both knees over planted boots", () => {
+  const { actor, pose, part } = procedural();
+  const torso = part("Torso"), head = part("Head pivot");
+  const position = new THREE.Vector3();
+  let lastHip = Infinity, lastKnee = 0;
+  for (const duck of [0, 0.5, 1]) {
+    actor.body.position.y = 0.9144 - duck * 0.4572;
+    pose({ duck, pitch: 25 });
+    expect(head.getWorldPosition(position).y).toBeCloseTo(1.6256 - duck * 0.4572, 8);
+    expect(torso.getWorldPosition(position).y).toBeLessThan(lastHip);
+    lastHip = position.y;
+    const shins = part("Shins");
+    const thigh = new THREE.Matrix4(), shin = new THREE.Matrix4();
+    part("Thighs").getMatrixAt(0, thigh);
+    shins.getMatrixAt(0, shin);
+    const knee = new THREE.Euler().setFromRotationMatrix(thigh.invert().multiply(shin)).z;
+    expect(knee).toBeLessThan(lastKnee);
+    lastKnee = knee;
+    for (let i = 0; i < shins.count; i++) {
+      shins.getMatrixAt(i, shin);
+      const boot = new THREE.Box3().setFromBufferAttribute(
+        shins.geometry.attributes.position.clone().applyMatrix4(shin.premultiply(shins.matrixWorld)));
+      expect(boot.min.y).toBeCloseTo(0, 5);
+    }
+    expect(actor.shadow.getWorldPosition(position).y).toBeCloseTo(0.012);
+  }
+  expect(torso.position.x).toBeLessThan(-0.1);
+  const shins = part("Shins"), shin = new THREE.Matrix4();
+  for (const duck of [0, 0.25, 1]) {
+    actor.body.position.y = 0.9144 - duck * 0.4572;
+    for (let t = 0; t < 1; t += 0.05) {
+      pose({ duck, t, speed: 5.4 });
+      for (let i = 0; i < shins.count; i++) {
+        shins.getMatrixAt(i, shin);
+        const boot = new THREE.Box3().setFromBufferAttribute(
+          shins.geometry.attributes.position.clone().applyMatrix4(shin.premultiply(shins.matrixWorld)));
+        expect(boot.min.y).toBeGreaterThan(-1e-5);
+      }
+    }
+  }
+  actor.dispose();
+});
+
+test("ground probes follow transformed ramps, instanced stairs, map changes and flat fallback without idle rays", () => {
+  const ground = createGroundProbe();
+  const ramp = new THREE.Mesh(new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2));
+  ramp.rotation.z = Math.atan(0.5);
+  ramp.scale.set(1.5, 1, 1);
+  const steps = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.2, 1), new THREE.MeshBasicMaterial(), 2);
+  steps.setMatrixAt(0, new THREE.Matrix4().makeTranslation(0, 0, 0));
+  steps.setMatrixAt(1, new THREE.Matrix4().makeTranslation(1, 0.18, 0));
+  steps.position.x = 4;
+  ground.indexWalls([ramp]);
+  const sample = vi.spyOn(ground, "sample");
+  const { actor, pose } = procedural(ground);
+  const { body, shadow } = actor;
+  const up = new THREE.Vector3(0, 1, 0);
+  const height = () => shadow.getWorldPosition(new THREE.Vector3()).y;
+  body.position.set(0.2, 0.9144, 0);
+  pose();
+  expect(height()).toBeCloseTo(0.112);
+  expect(up.clone().applyQuaternion(shadow.quaternion).distanceTo(new THREE.Vector3(-0.5, 1, 0).normalize())).toBeLessThan(1e-6);
+  for (let i = 0; i < 20; i++) pose({ t: i, pitch: i });
+  body.position.x += 0.02;
+  pose();
+  expect(height()).toBeCloseTo(0.122);
+  expect(sample).toHaveBeenCalledOnce();
+  body.position.x = 4;
+  pose();
+  expect(height()).toBeCloseTo(0.012);
+  ground.indexWalls([ramp, steps]);
+  pose();
+  expect(height()).toBeCloseTo(0.112);
+  expect(up.clone().applyQuaternion(shadow.quaternion)).toEqual(up);
+  body.position.set(5, 1.05, 0);
+  pose();
+  expect(height()).toBeCloseTo(0.292);
+  body.position.y += 1;
+  pose();
+  expect(height()).toBeCloseTo(body.position.y - 0.9144 + 0.012);
+  expect(sample).toHaveBeenCalledTimes(5);
+  actor.dispose();
+  ground.clear();
 });
