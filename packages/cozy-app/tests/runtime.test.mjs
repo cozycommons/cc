@@ -14,7 +14,8 @@ let runtime
 before(async () => { runtime = await start('personal') })
 after(async () => { await runtime?.close() })
 
-test('rejects invalid names before serving actions', () => {
+test('rejects invalid names and defaults omitted scope to singleton', () => {
+  assert.equal(defineApp({ name: 'books', actions: {} }).scope, 'singleton')
   assert.throws(() => defineApp({ name: 'books', scope: 'users', actions: {} }), /Invalid Cozy App scope/)
   for (const key of ['constructor', 'then', 'a/b', '__proto__']) {
     assert.throws(() => defineApp({ name: 'books', scope: 'user', actions: { [key]: {} } }), /Invalid Cozy action/)

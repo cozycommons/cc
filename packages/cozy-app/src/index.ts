@@ -37,17 +37,18 @@ export function action<S extends Schema, Result>(definition: Action<S, Result>) 
 
 export interface App {
   name: string;
-  scope: 'user' | 'singleton';
+  scope?: 'singleton' | 'user';
   schema?: string;
   migrations?: readonly string[];
   actions: Record<string, Action>;
 }
 
-export function defineApp<const T extends App>(app: T): T {
+export function defineApp<const T extends App>(app: T): T & { scope: 'singleton' | 'user' } {
   if (!/^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}$/.test(app.name)) {
     throw new Error('Invalid Cozy App slug');
   }
-  if (app.scope !== 'user' && app.scope !== 'singleton') {
+  const scope = app.scope ?? 'singleton';
+  if (scope !== 'user' && scope !== 'singleton') {
     throw new Error('Invalid Cozy App scope');
   }
   for (const name of Object.keys(app.actions)) {
@@ -55,5 +56,5 @@ export function defineApp<const T extends App>(app: T): T {
       throw new Error(`Invalid Cozy action name: ${name}`);
     }
   }
-  return app;
+  return { ...app, scope };
 }
